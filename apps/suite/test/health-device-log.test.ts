@@ -139,6 +139,30 @@ it.each([
   expect(waiting(account).entries).toEqual(kind === "reading" ? [newer] : []);
 });
 
+it("serializes different entries when two tabs read the queue in different orders", async () => {
+  const store = createHealthDataStore(createDemoPod({ root }).fetch, root, owner);
+  await store.initialize();
+  const next = { ...reading, id: crypto.randomUUID(), note: "A second reading" };
+  keepEntry(account, reading);
+  keepEntry(account, next);
+  const read = store.read;
+  let owners = 0;
+  let peak = 0;
+  vi.spyOn(store, "read").mockImplementation(async (...args) => {
+    peak = Math.max(peak, ++owners);
+    try {
+      return await read(...args);
+    } finally {
+      owners--;
+    }
+  });
+  await Promise.all([sendEntry(store, account, reading), sendEntry(store, account, next)]);
+  expect(peak).toBe(1);
+  expect(waiting(account).entries).toEqual([]);
+  const { document } = await read("observations/2026-11.ttl");
+  expect([...document.observations]).toHaveLength(4);
+});
+
 it.each([true, false])("lets only one tab send an as-needed dose (Web Locks %s)", async (locks) => {
   const { store, entry, logged } = await medicine();
   const unscheduled = { ...entry, scheduledAt: null };

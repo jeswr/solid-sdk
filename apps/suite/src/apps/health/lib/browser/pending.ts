@@ -17,7 +17,7 @@ import {
   sameReading,
   storedReading,
 } from "../model";
-import { withEntryLock } from "./entry-lock";
+import { withQueueLock } from "./entry-lock";
 import { HEALTH_PENDING_PREFIX } from "./pending-key";
 
 type Account = Pick<PodSession, "webId" | "storageUrl" | "mode" | "active">;
@@ -115,7 +115,7 @@ function processEntry(account: Account, candidate: PendingEntry, action: Action)
   const check = () => {
     if (!active(account) || !present()) throw stale;
   };
-  return withEntryLock(entry.id, async () => {
+  return withQueueLock(async () => {
     let confirmed = false;
     let settled = false;
     try {

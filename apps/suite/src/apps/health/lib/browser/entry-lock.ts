@@ -1,12 +1,12 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-const LOCK = "suite.health.sync";
+export const HEALTH_QUEUE_LOCK = "suite.health.sync";
 
 /** Only the creator of this empty database owns the fallback lock. Another tab can
  * delete it only after the owner closes its connection (also automatic on a crash).
  * An abandoned database is therefore safe to clear. No records or account IDs here. */
 function openLock() {
   return new Promise<IDBDatabase | null>((resolve, reject) => {
-    const request = indexedDB.open(LOCK);
+    const request = indexedDB.open(HEALTH_QUEUE_LOCK);
     let created = false;
     request.onupgradeneeded = () => {
       created = true;
@@ -21,16 +21,17 @@ function openLock() {
 }
 function releaseLock() {
   return new Promise<void>((resolve, reject) => {
-    const request = indexedDB.deleteDatabase(LOCK);
+    const request = indexedDB.deleteDatabase(HEALTH_QUEUE_LOCK);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve();
   });
 }
 
-/** Hold through retries, any requested Undo and removal of the local copy. If neither
- * API is usable, leave the entry for review instead of racing an unknown sender. */
-export async function withEntryLock<T>(id: string, work: () => Promise<T>): Promise<T> {
-  if (navigator.locks) return navigator.locks.request(`${LOCK}:${id}`, work);
+/** Tabs can list entries in different orders. Give the queue one owner through
+ * retries, any requested Undo and removal of the local copy. If neither API works,
+ * leave the entry for review instead of racing an unknown sender. */
+export async function withQueueLock<T>(work: () => Promise<T>): Promise<T> {
+  if (navigator.locks) return navigator.locks.request(HEALTH_QUEUE_LOCK, work);
   for (;;) {
     const lock = await openLock();
     if (!lock) {
