@@ -335,6 +335,58 @@ describe.sequential("real CSS 7.2 migration security", () => {
     expect(result.aclWritten).toEqual([]);
   });
 
+  it.each([
+    false,
+    true,
+  ])("never fills or removes an intervening empty PDF on CSS (refuse fill %s)", async (refuse) => {
+    const { next, source, destination, run, intercept } = await interruptedMove();
+    await putFixture(source, "note", "my notes", "text/plain");
+    await putFixture(source, "other", "keep moving", "text/plain");
+    const to = `${destination.root}note`;
+    let edited: string | null = null;
+    const changes: string[] = [];
+    intercept(async (url, init) => {
+      if (
+        edited &&
+        (url === to || url === `${to}.acl`) &&
+        ["PUT", "DELETE"].includes(init?.method as string)
+      ) {
+        changes.push(`${init?.method} ${url}`);
+        if (refuse && url === to && init?.method === "PUT")
+          return new Response(null, { status: 415 });
+      }
+      const response = await next.fetch(url, init);
+      if (
+        url === to &&
+        init?.method === "PUT" &&
+        response.ok &&
+        new Headers(init.headers).has("if-none-match")
+      ) {
+        expect(response.headers.has("etag")).toBe(false);
+        const other = await next.fetch(to, {
+          method: "PUT",
+          headers: { "content-type": "application/pdf" },
+          body: "",
+        });
+        expect(other.ok).toBe(true);
+        edited = (await next.fetch(to, { method: "HEAD" })).headers.get("etag");
+      }
+      return response;
+    });
+    const result = await run();
+    expect(edited).toBeTruthy();
+    const kept = await destination.http.get(to);
+    expect(kept.status).toBe(200);
+    expect(kept.headers.get("content-type")).toBe("application/pdf");
+    expect(kept.headers.get("etag")).toBe(edited);
+    expect(changes).toEqual([]);
+    expect(result.copied).toEqual([`${destination.root}other`]);
+    expect(result.skipped).toContainEqual({
+      url: `${source.root}note`,
+      reason: reasons.targetChanged,
+    });
+  });
+
   it("finishes folder sharing after a stop, a 429 and a lost PUT reply, leaving broken Turtle behind", async () => {
     const old = await target("acp");
     const next = await target("wac");

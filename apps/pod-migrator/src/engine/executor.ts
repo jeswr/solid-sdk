@@ -29,7 +29,7 @@ import {
   requireRepresentation,
   requireStored,
 } from "./rdf.js";
-import { type MoveRow, pendingMoves, placeholderType } from "./record.js";
+import { type MoveRow, ownership, pendingMoves, placeholderType } from "./record.js";
 import { contentHash, download, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { pauseFor } from "./retry.js";
 import {
@@ -236,15 +236,17 @@ export async function executeMigration(
   }
   const checkCancel = () => opts.signal?.throwIfAborted();
   /** Created in the step that is running, so still empty. */
-  let created: string | undefined;
-  let createdTag: string | undefined;
+  let created: { entry: (typeof active)[number]; etag: string | undefined } | undefined;
   /** Whether the bytes of a file are on their way, and not the small things around it. */
   let filling = false;
   /** Takes back the empty item that was being filled. */
   async function takeBack(): Promise<void> {
-    const item = created;
+    const saved = created;
     created = undefined;
-    if (item === undefined || !strongTag(createdTag)) return;
+    if (!saved || !strongTag(saved.etag)) return;
+    const { sourceUrl, targetUrl: item } = saved.entry.state.resource;
+    const createdTag = saved.etag;
+    const receipt = receipts.get(sourceUrl);
     try {
       const head = await state.target.http.head(item);
       if (
@@ -261,7 +263,8 @@ export async function executeMigration(
         aclUrls.get(item),
         true,
       );
-      if (document?.etag !== aclEtags.get(item)) return;
+      const proof = ownership(receipt, head, aclUrls.get(item), document);
+      if (!proof.owned && !(proof.marked && !document && !receipt?.aclEtag)) return;
       const empty = item.endsWith("/")
         ? (await targetMembers(state.target, item)).length === 0
         : head.headers.get("content-length") === "0";
@@ -671,27 +674,27 @@ export async function executeMigration(
       checkCancel();
       current = entry.state.resource.targetUrl;
       if (!entry.state.exists) {
-        await record(entry, "creating", { marker: crypto.randomUUID() });
+        const marker = crypto.randomUUID();
+        await record(entry, "creating", { marker, contentType: "text/turtle" });
         const response = requireStored(
           await state.target.http.put(current, "", {
-            contentType: "text/turtle",
+            contentType: placeholderType("text/turtle", marker),
             ifNoneMatch: "*",
           }),
         );
-        created = current;
-        createdTag =
-          response.headers.get("etag") ??
-          (await state.target.http.head(current)).headers.get("etag") ??
-          undefined;
+        const head = requireOk(await state.target.http.head(current));
+        const tag = response.headers.get("etag") ?? head.headers.get("etag") ?? undefined;
+        created = { entry, etag: tag };
         const acl =
           aclLink(response, current, state.target.root) ??
-          aclLink(await state.target.http.head(current), current, state.target.root);
+          aclLink(head, current, state.target.root);
         if (acl) {
           targetInventory.set(current, acl);
           aclUrls.set(current, acl);
         }
       }
-      if (!entry.state.exists || entry.state.needsLock) await lock(entry);
+      if (!entry.state.exists || entry.state.needsLock)
+        await lock(entry, created?.etag ?? entry.state.targetEtag);
       created = undefined;
       progress("lock", index + 1, containers.length, current);
     };
@@ -731,13 +734,18 @@ export async function executeMigration(
             ifNoneMatch: "*",
           }),
         );
-        created = current;
         etag = placeholder.headers.get("etag") ?? undefined;
-        // CSS answers a create with 201 and no ETag: read it from the empty placeholder.
+        // CSS answers with 201 and no ETag. Zero bytes alone could already
+        // belong to another writer. Recover a tag only from our unique marker.
         let acl = aclLink(placeholder, current, state.target.root);
         if (!etag || !acl) {
           const head = await state.target.http.head(current);
-          if (!etag && head.ok && head.headers.get("content-length") === "0")
+          if (
+            !etag &&
+            head.ok &&
+            ownership(receipts.get(entry.state.resource.sourceUrl), head, undefined, undefined)
+              .marked
+          )
             etag = head.headers.get("etag") ?? undefined;
           acl ??= aclLink(head, current, state.target.root);
         }
@@ -745,7 +753,7 @@ export async function executeMigration(
           targetInventory.set(current, acl);
           aclUrls.set(current, acl);
         }
-        createdTag = etag;
+        created = { entry, etag };
       }
       if (!strongTag(etag)) {
         created = undefined;

@@ -68,7 +68,7 @@ export function createPodHttp(opts: {
     if (actual.status !== 200)
       throw new PauseError("network", "The new pod could not confirm the write");
     let same = false;
-    if (typeof body === "string" && init.contentType === "text/turtle") {
+    if (typeof body === "string" && extractMediaType(init.contentType) === "text/turtle") {
       // A folder listing is server-generated. Re-plan that ambiguous creation
       // without assuming an existing folder belongs to this request.
       if (url.endsWith("/")) throw new PauseError("network", "Check that the folder arrived");

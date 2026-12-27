@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { expect, it } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import type { MoveRow } from "../../src/engine/record.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
 
@@ -124,4 +125,44 @@ it("does not open a file saved again with identical bytes while its grant is pen
   const { result } = await run();
   expect(result.stillPrivate).toContain(to);
   expect(target.access.get(target.acl(to))).toBe(lock);
+});
+
+it.each([
+  "application/pdf",
+  "text/plain",
+  "text/plain; move=someone-else",
+])("does not adopt an empty %s when creation returned no version", async (type) => {
+  const { source, target, from, to, run } = await move(false);
+  source.store(`${source.root}other`, "also");
+  let tag: string | undefined;
+  target.afterWrite = (url) => {
+    if (url === to && !tag) {
+      target.store(to, "", type);
+      tag = target.data.get(to)?.etag;
+    }
+  };
+  const { result } = await run();
+  expect(tag).toBeTruthy();
+  expect(target.data.get(to)).toMatchObject({ type, etag: tag, bytes: new Uint8Array() });
+  expect(result.skipped).toContainEqual({ url: from, reason: reasons.targetChanged });
+  expect(result.copied).toEqual([`${target.root}other`]);
+  expect(
+    target.requests.filter(
+      (r) => (r.url === to || r.url === target.acl(to)) && ["PUT", "DELETE"].includes(r.method),
+    ),
+  ).toHaveLength(1);
+});
+
+it("leaves an unmarked folder alone if a different one appeared before a failed lock", async () => {
+  const { target, to, run } = await move(true);
+  target.afterWrite = (url) => {
+    if (url === to) {
+      target.store(to, "", "text/turtle");
+      target.denied.set(`PUT ${target.acl(to)}`, 413);
+    }
+  };
+  const { result } = await run();
+  expect(result.verified).toBe(false);
+  expect(target.data.has(to)).toBe(true);
+  expect(target.requests.every((r) => r.method !== "DELETE")).toBe(true);
 });
