@@ -289,6 +289,29 @@ describe("choosing what to move", () => {
       Reflect.deleteProperty(navigator, "wakeLock");
     }
   });
+  it.each([
+    reasons.unchecked,
+    reasons.changed,
+    reasons.targetChanged,
+    reasons.links,
+    reasons.missing,
+    reasons.ruleChanged,
+    reasons.refused,
+  ])("does not claim a copy is absent when the check failed: %s", async (reason) => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      verified: false,
+      copied: [],
+      skipped: [{ url: `${old}contacts/index.ttl`, reason }],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "Some copies need checking" })).toBeVisible();
+    expect(screen.getByText(`contacts/index.ttl: ${reason}`)).toBeInTheDocument();
+    expect(screen.queryByText(/stayed only in your old pod|old pod only/)).toBeNull();
+    expect(screen.queryByText(/The check at the end did not run/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
   it("lists the reason even when the only file is damaged", async () => {
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,

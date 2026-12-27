@@ -259,6 +259,19 @@ function ProgressView({
   );
 }
 
+// A file left out of the count can still be in the new pod, for example
+// when a post-upload check failed or the old file changed in the meantime.
+const uncertainCopies = new Set<string>([
+  reasons.unchecked,
+  reasons.changed,
+  reasons.targetChanged,
+  reasons.links,
+  reasons.missing,
+  reasons.ruleChanged,
+  reasons.refused,
+  reasons.unreviewed,
+]);
+
 /** What became of every file, whichever way the run ended. */
 function outcome({ plan, target }: RunReport, result: MigrationResult) {
   const first = result.paused && !result.stopped ? undefined : result.failed[0]?.url;
@@ -280,6 +293,7 @@ function outcome({ plan, target }: RunReport, result: MigrationResult) {
   const there = new Set(result.copied);
   const halted = plan?.resources?.find(({ sourceUrl }) => sourceUrl === stoppedAt);
   return {
+    uncertain: result.skipped.some(({ reason }) => uncertainCopies.has(reason)),
     /** One when the run stopped at a file, which then did not arrive. */
     unfinished: Number(halted?.kind === "resource" && !there.has(halted.targetUrl)),
     /** Copies that could not keep their name, so that they can be found. */
@@ -317,6 +331,8 @@ function resultTitle(
   if (after.failed) return "The move stopped before the end";
   if (result.cleanup) return "Check your new pod";
   if (result.unshared?.length) return "Sharing is not finished";
+  if (!result.verified && (after.uncertain || result.copied.length || after.already.length))
+    return "Some copies need checking";
   const behind = after.leftOut.length + after.tooBig.length;
   if (result.copied.length)
     return behind ? `Copied, except ${files(behind)}` : "Your move is finished";
@@ -359,9 +375,11 @@ function ResultView({ report }: { report: RunReport }) {
         </p>
       ) : (
         <p>
-          {inPlace || result.folders?.length
-            ? "Your old pod still has everything. Here is what is in the new one."
-            : "Everything was left out, so your files are in the old pod only. Do not delete the old pod."}
+          {after.uncertain || result.cleanup
+            ? "We left your old pod unchanged. Check the files listed below."
+            : inPlace || result.folders?.length
+              ? "Your old pod still has everything. Here is what is in the new one."
+              : "Everything was left out, so your files are in the old pod only. Do not delete the old pod."}
         </p>
       )}
       {result && after && (
@@ -369,8 +387,13 @@ function ResultView({ report }: { report: RunReport }) {
           {behind > 0 && (
             <section className="notice error" aria-label="What stayed behind">
               <p>
-                <strong>{files(behind)} stayed only in your old pod.</strong> The list is below.
-                Keep your old pod until you have everything you need.
+                <strong>
+                  {files(behind)}{" "}
+                  {after.uncertain || result.cleanup
+                    ? "left out of the count."
+                    : "stayed only in your old pod."}
+                </strong>{" "}
+                The list is below. Keep your old pod until you have everything you need.
               </p>
             </section>
           )}
@@ -433,7 +456,9 @@ function ResultView({ report }: { report: RunReport }) {
                     ? "Some links still point to the earlier copies. See the files left out below."
                     : result.skipped.some(({ reason }) => reason === reasons.changed)
                       ? "An old file changed during the move. Its copy may be out of date. Keep your old pod and check the files listed below."
-                      : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
+                      : after.uncertain
+                        ? "We couldn’t check every copy. Keep your old pod and check the files listed below."
+                        : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
               </p>
             )}
           {report.leaving && result.verified && inPlace && (

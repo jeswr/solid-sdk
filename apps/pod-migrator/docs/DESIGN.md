@@ -220,8 +220,10 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
    parameter fails verification, including on zero-byte files. Check the current source
    version and available type. With a weak or missing validator, reread the source and
    compare the input and rewritten output. Repeat these checks after recording a grant
-   intent, before sharing and on a retry. Drift after upload prevents verification and
-   removes the item from the counts. Sharing left to finish is reported separately.
+   intent, before sharing and on a retry. Drift after upload and a file-specific read-back
+   failure both prevent verification. Remove that item from the counts and continue checking
+   the others. Its copy may still be present. A persistent service outage pauses the move.
+   Sharing left to finish is reported separately.
    The downloadable report lists checked folders separately.
    App registrations use only confirmed locations, including empty folders. A claim of
    owner-only access, even after a quota refusal, requires a fresh effective-policy check.
