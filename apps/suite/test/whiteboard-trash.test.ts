@@ -291,6 +291,21 @@ it("removes the drawing with the last of the rows that a board has in Trash", as
   expect(await status(board.blob)).toBe(404);
 });
 
+it("counts only recovery copies that are still in Trash when removing the last board", async () => {
+  const { boards, board, client, pod, status, parts, refusing, trash } = await setup();
+  refusing.when = (method, url) => method === "DELETE" && url === board.descriptor && 412;
+  await boards.remove(board).catch(() => {});
+  refusing.when = () => false;
+  await boards.remove(board);
+  const [stale, last] = await trash();
+  if (!stale || !last) throw new Error("Expected two copies in Trash");
+  // Another tab removed the first file and closed before updating the index.
+  expect((await pod.fetch(stale.url, { method: "DELETE" })).ok).toBe(true);
+  expect((await deleteForever(client, DRIVE, [last])).failed).toEqual([]);
+  for (const url of [last.url, ...parts]) expect(await status(url)).toBe(404);
+  expect(await trash()).toEqual([]);
+});
+
 it("closes what is left of a board that has gone already", async () => {
   const { pod, boards, board, share, audience, trash } = await setup();
   await share();

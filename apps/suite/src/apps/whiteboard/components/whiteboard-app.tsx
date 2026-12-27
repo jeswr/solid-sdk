@@ -1229,6 +1229,13 @@ function Boards({ session }: { session: PodSession }) {
         headerSlot={headerSlot}
         me={session.webId}
         watch={watch}
+        liveSession={
+          talkedAbout &&
+          podPictures.current.has(board.id) &&
+          board.blob.startsWith(session.storageUrl)
+            ? session
+            : undefined
+        }
         made={made.current.get(board.id)}
         joined={joined.current.get(firstIds.current.get(board.id) ?? "")}
         onShare={

@@ -258,6 +258,7 @@ export function SharedBoardView({
         readOnly={!access.canEdit}
         headerSlot={headerSlot}
         watch={lookOften}
+        liveSession={account ? session : undefined}
         me={access.canEdit || access.remarks ? session.webId : undefined}
         remarks={access.remarks}
         keepReply={keepReply}
