@@ -1506,6 +1506,28 @@ describe("storages of other kinds", () => {
     expect(urls).toEqual([first, last]);
     expect((await store.answers(model)).answers).toHaveLength(ANSWERS_PER_PAGE - 1);
   }, 20_000);
+  it.each([
+    "saved again",
+    "removed",
+  ])("asks for a fresh list when an answer is %s as pages change", async (change) => {
+    const at = `${Answers}first.ttl`;
+    const { store, files, storage } = await plain([{ kind: "resource", url: at }]);
+    const model = await tea(store);
+    const words = async (value: string) =>
+      (await writeAnswer(model, `${at}#response`, { [firstOf(model)]: value })).body;
+    files.set(at, await words("Original"));
+    const read = storage.readRdf;
+    let calls = 0;
+    vi.spyOn(storage, "readRdf").mockImplementation(async (url) => {
+      if (++calls === 2) {
+        if (change === "removed") files.delete(url);
+        else files.set(url, await words("Later"));
+      }
+      return read(url);
+    });
+    await expect(store.answers(model, 99)).rejects.toThrow("The answers changed during the read");
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
   it("reads every page of answers, the newest first, however they are listed", async () => {
     const count = 6 * ANSWERS_PER_PAGE + 1;
     const { store, files } = await plain([

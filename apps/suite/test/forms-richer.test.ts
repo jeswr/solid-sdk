@@ -768,6 +768,27 @@ describe("files", () => {
     expect(await (await pod.fetch(changed)).text()).toBe("Later");
     expect(pod.has(files[1] as string)).toBe(false);
   });
+  it("keeps an upload with an unselected answer or an unconfirmed version", async () => {
+    const { store, model, pod, values, options } = await sending(1);
+    const ready = await sendFiles(model, values, options);
+    await sendAnswer(model, ready.values, { ...options, files: ready.files });
+    const selected = await store.answers(model);
+    const at = selected.answers[0]?.urls[0] as string;
+    const [upload, other] = [...ready.files.keys()] as [string, string];
+    const alone = await store.prepareAnswerDeletion([upload], model, selected);
+    expect(await alone()).toEqual([upload]);
+    const real = pod.fetch;
+    vi.spyOn(pod, "fetch").mockImplementation(async (input, init) =>
+      init?.method === "HEAD" && String(input) === upload
+        ? new Response(null, { status: 503 })
+        : real(input, init),
+    );
+    const confirm = await store.prepareAnswerDeletion([at, upload, other], model, selected);
+    expect(await confirm()).toEqual([upload]);
+    expect(pod.has(upload)).toBe(true);
+    expect(pod.has(other)).toBe(false);
+    expect(pod.has(at)).toBe(false);
+  });
   it("are not sent twice when only some arrived", async () => {
     const { model, values, options, pod, tokens } = await sending();
     const real = pod.fetch;
