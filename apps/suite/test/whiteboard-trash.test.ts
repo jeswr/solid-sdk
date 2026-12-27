@@ -469,8 +469,68 @@ it("keeps a board for thirty whole days and checks the drawing before disposal",
   const result = await purgeExpired(client, DRIVE, { now: new Date(last + 1) });
   expect(result.failed).toHaveLength(1);
   expect(await status(board.blob)).toBe(200);
-  expect((await restoreItems(client, DRIVE, await trash())).failed).toEqual([]);
-  expect((await boards.read(board.id)).scene.elements[0]?.id).toBe("c");
+  expect((await restoreItems(client, DRIVE, await trash())).failed).toHaveLength(1);
+  expect(await status(board.id)).toBe(404);
+  expect((await (await pod.fetch(board.blob)).json()).elements[0]?.id).toBe("c");
+  expect(await trash()).toHaveLength(1);
+});
+
+it.each([
+  "replaced",
+  "missing",
+  "without a version",
+  "unrecorded",
+  "during restore",
+])("restores a board only with its recorded drawing (%s)", async (condition) => {
+  let changed: (() => Promise<unknown>) | undefined;
+  let hide = false;
+  const { boards, board, trash, client, pod, status, parts } = await setup(
+    async (url, method, response) => {
+      if (method === "PUT" && url === `${DRIVE}.trash/index.ttl` && changed) {
+        await changed();
+        changed = undefined;
+      }
+      if (hide && method === "HEAD" && url.endsWith("/plan.excalidraw"))
+        response.headers.delete("etag");
+      return response;
+    },
+  );
+  await boards.remove(board);
+  const entries = await trash();
+  const entry = entries[0];
+  if (!entry) throw new Error("Expected a recovery copy");
+  const replacement = JSON.stringify(drawing("different"));
+  const replace = () =>
+    pod.fetch(board.blob, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: replacement,
+    });
+  if (condition === "replaced") await replace();
+  if (condition === "during restore") changed = replace;
+  if (condition === "missing") await pod.fetch(board.blob, { method: "DELETE" });
+  if (condition === "without a version") hide = true;
+  if (condition === "unrecorded") {
+    const url = `${DRIVE}.trash/index.ttl`;
+    const current = await client.readRdf(url);
+    if (!current) throw new Error("Expected the Trash index");
+    const index = trashIndexFrom(current.dataset);
+    index.record(entry.url).sourceVersions.clear();
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTrashIndex(index),
+    });
+  }
+  const result = await restoreItems(client, DRIVE, entries);
+  expect(result.done).toEqual([]);
+  expect(result.failed).toHaveLength(1);
+  expect(await status(board.id)).toBe(404);
+  expect(await status(entry.url)).toBe(200);
+  expect(await status(parts[1] as string)).toBe(200);
+  if (["replaced", "during restore"].includes(condition))
+    expect(await (await pod.fetch(board.blob)).text()).toBe(replacement);
+  expect(await trash()).toHaveLength(1);
 });
 
 it("checks the selected Trash item before removing any of its parts", async () => {
@@ -486,7 +546,11 @@ it("checks the selected Trash item before removing any of its parts", async () =
   });
   expect((await deleteForever(client, DRIVE, entries)).failed).toHaveLength(1);
   for (const file of parts) expect(await status(file)).toBe(200);
-  expect((await deleteForever(client, DRIVE, await trash())).failed).toEqual([]);
+  // Refresh cannot turn a replacement into the board's original recovery file.
+  expect((await restoreItems(client, DRIVE, await trash())).failed).toHaveLength(1);
+  expect((await deleteForever(client, DRIVE, await trash())).failed).toHaveLength(1);
+  expect(await (await pod.fetch(url)).text()).toBe(`${body}\n`);
+  for (const file of parts) expect(await status(file)).toBe(200);
 });
 
 it("removes only the drawing named by the board", async () => {

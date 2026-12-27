@@ -113,6 +113,13 @@ export class TrashTraversalChangedError extends Error {
   }
 }
 
+export class BoardFilesKeptError extends DriveError {
+  constructor(url: string) {
+    super("conflict", 412, url);
+    this.message = `Couldn't confirm “${nameOf(url)}”. The board stays in Trash.`;
+  }
+}
+
 export class TrashRestorePartialError extends Error {
   readonly kind = "trash-restore-partial";
   constructor(readonly remaining: readonly { url: string; error: unknown }[]) {
@@ -974,7 +981,7 @@ async function runTrash(
           record.status = partial.includes(entry) ? "partial" : "complete";
           // Discovery by the other half must retain the versions returned by
           // the move, even when the selected rows came from a later listing.
-          if (record.pairedWith && entry.etag)
+          if ((record.pairedWith || isBoardOriginal(client, entry.original)) && entry.etag)
             record.sourceVersions.add(JSON.stringify([entry.url, entry.etag]));
           record.leaseOwner = undefined;
           record.leaseUntil = undefined;
@@ -1478,23 +1485,22 @@ async function restoreEntriesUnlocked(
     try {
       const slot = slotOf(driveRoot, entry);
       validateOriginal(client, driveRoot, entry);
-      let restoredLocation: string | undefined;
-      let paired: TrashRecord | undefined;
+      let record!: TrashRecord;
       const status = await requireTrashEntry(
         client,
         driveRoot,
         entry,
         false,
         undefined,
-        (record) => {
-          restoredLocation = record.restoredLocation;
-          if (record.pairedWith) paired = record;
+        (found) => {
+          record = found;
         },
       );
+      let restoredLocation = record.restoredLocation;
       // Check both halves before writing either destination. A discovery read
       // can supply a missing partner, never replace the selection's validator.
       let source = entry;
-      if (paired) {
+      if (record.pairedWith) {
         const current = await client.stat(entry.url, confirmationOptions(entry));
         if (!current.etag || current.etag.startsWith("W/"))
           throw new DriveError("missing-validator", 409, entry.url);
@@ -1502,7 +1508,7 @@ async function restoreEntriesUnlocked(
           throw new DriveError("conflict", 412, entry.url);
         // A resumed folder merge can already have moved some children.
         if (!restoredLocation || !entry.original.endsWith("/"))
-          checkRecoveryVersion(paired, current.etag);
+          checkRecoveryVersion(record, current.etag);
         if (entry.etag === undefined)
           source = { ...entry, etag: current.etag, ...discoveryOptions(current) };
       }
@@ -1514,12 +1520,17 @@ async function restoreEntriesUnlocked(
         validateOriginal(client, driveRoot, { ...entry, original: restoredLocation });
       const occupied = status !== "partial" && (await exists(client, entry.original));
       // A board's drawing, versions and comments belong to this exact name.
-      if (
-        isBoardOriginal(client, entry.original) &&
-        (status === "deleting" ||
-          (restoredLocation ? restoredLocation !== entry.original : occupied))
-      )
-        throw new DriveError("conflict", 409, entry.original);
+      const guards: ResourceIdentity[] = [];
+      if (isBoardOriginal(client, entry.original)) {
+        if (
+          status === "deleting" ||
+          (restoredLocation ? restoredLocation !== entry.original : occupied)
+        )
+          throw new DriveError("conflict", 409, entry.original);
+        const { drawing, canvas } = await boardDrawing(client, entry, record);
+        if (!canvas) throw new BoardFilesKeptError(drawing);
+        guards.push(canvas);
+      }
       // Workbook and presentation RDF contains absolute internal links. Restoring to a different slug
       // would leave them pointing at the file now there, so retain the trash copy.
       // Recorded restores instead resume through the identity/content checks below.
@@ -1555,7 +1566,7 @@ async function restoreEntriesUnlocked(
       return {
         entry,
         source,
-        guards: [] as ResourceIdentity[],
+        guards,
         slot,
         status,
         merge,
@@ -1736,7 +1747,9 @@ async function restoreEntriesUnlocked(
           entry.url,
           target,
           { kind: "preserve-source" },
-          { ...confirmationOptions(source), sourceGuards: plan.guards },
+          plan.guards.length
+            ? { ...confirmationOptions(source), sourceGuards: plan.guards }
+            : confirmationOptions(source),
         );
       // The client verifies original or owner-only ACLs on missing ancestors first.
       await removeRecoveryMarker(client, driveRoot, entry);
@@ -1866,19 +1879,10 @@ async function shownPictures(
   }
 }
 
-/**
- * The drawing, earlier versions and comments of a board stay in its folder while it is in Trash.
- * They go before the board does, so that one that can't be removed keeps its row to try again from.
- */
-async function removeBoardParts(
-  client: DriveClient,
-  driveRoot: string,
-  entry: TrashEntry,
-): Promise<void> {
+/** Both Restore and Delete for ever refer to the same captured pair. A name
+ * alone is never enough to adopt a different drawing at its old address. */
+async function boardDrawing(client: DriveClient, entry: TrashEntry, record: TrashRecord) {
   const { url, original } = entry;
-  if (!isBoardOriginal(client, original)) return;
-  validateOriginal(client, driveRoot, entry);
-  if (await exists(client, original)) return;
   const { parseScene } = await import("@jeswr/solid-drawing");
   const file = await client.readRdf(url);
   if (!file?.etag || file.etag !== entry.etag || file.etag.startsWith("W/"))
@@ -1890,10 +1894,34 @@ async function removeBoardParts(
     (drawing !== `${stem}.excalidraw` && drawing !== `${stem}.excalidraw.json`)
   )
     throw new DriveError("invalid-trash-record", 409, url);
-  const canvas = await client.stat(drawing).catch((error: unknown) => {
+  checkRecoveryVersion(record, file.etag);
+  const current = await client.stat(drawing).catch((error: unknown) => {
     if (!isMissingItem(error)) throw error;
     return undefined;
   });
+  if (!current) return { drawing, stem };
+  const { etag } = current;
+  if (
+    !etag ||
+    !/^"[^"]*"$/.test(etag) ||
+    !record.sourceVersions.has(JSON.stringify([drawing, etag]))
+  )
+    throw new BoardFilesKeptError(drawing);
+  return { drawing, stem, canvas: { url: drawing, etag, ...discoveryOptions(current) } };
+}
+
+/** Remove the remaining parts before the board so an interruption keeps a row to retry. */
+async function removeBoardParts(
+  client: DriveClient,
+  driveRoot: string,
+  entry: TrashEntry,
+  captured: TrashRecord,
+): Promise<void> {
+  const { url, original } = entry;
+  if (!isBoardOriginal(client, original)) return;
+  validateOriginal(client, driveRoot, entry);
+  if (await exists(client, original)) return;
+  const { drawing, stem, canvas } = await boardDrawing(client, entry, captured);
   const others: TrashEntry[] = [];
   // Persist the choice before removing any part. A retry can finish it, and Restore
   // can never bring back a descriptor that has already lost one of its parts.
@@ -1903,9 +1931,7 @@ async function removeBoardParts(
       record.originalLocation !== original ||
       record.restoredLocation ||
       record.trashedAt?.getTime() !== entry.trashedAt.getTime() ||
-      (canvas &&
-        record.sourceVersions.size > 1 &&
-        !record.sourceVersions.has(JSON.stringify([drawing, canvas.etag])))
+      (canvas && !record.sourceVersions.has(JSON.stringify([drawing, canvas.etag])))
     )
       throw new DriveError("conflict", 409, url);
     record.status = "deleting";
@@ -1933,10 +1959,13 @@ async function deleteForeverUnlocked(
   for (const entry of entries) {
     try {
       slotOf(driveRoot, entry);
-      await requireTrashEntry(client, driveRoot, entry);
+      let captured!: TrashRecord;
+      await requireTrashEntry(client, driveRoot, entry, false, undefined, (record) => {
+        captured = record;
+      });
       const archive = await capturePolicyArchive(client, entry.url);
       client.bindRecoveryPolicy?.(entry.url, archive);
-      await removeBoardParts(client, driveRoot, entry);
+      await removeBoardParts(client, driveRoot, entry, captured);
       await removeTrashItem(client, entry.url, entry.etag, entry.verifyHeaders);
       await removeRecoveryMarker(client, driveRoot, entry);
       await removePolicyArchive(client, entry.url, archive);
