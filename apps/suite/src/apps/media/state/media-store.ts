@@ -94,6 +94,10 @@ export class MediaStore {
   private queue = Promise.resolve();
   private active = true;
   private importController: AbortController | undefined;
+  /** What a running import still has to write, which later changes to the same titles wait for. */
+  private importing:
+    | { checked: Promise<void>; titles: Map<string, PromiseWithResolvers<void>> }
+    | undefined;
   private opening: Promise<MediaRepository> | undefined;
   /** Nothing is opened until the first load or save, so making a store asks the pod nothing. */
   constructor(
@@ -313,20 +317,26 @@ export class MediaStore {
     this.pending.push(edit);
     ++this.readGeneration;
     this.publish();
-    const settled = this.queue
-      .then(() => {
+    const importing = this.importing;
+    const inTurn = () => {
+      const written = this.queue.then(() => {
         if (edit.conflict) throw edit.conflict;
         return write();
-      })
-      .finally(() => {
-        this.pending = this.pending.filter((item) => item.generation !== edit.generation);
-        this.publish();
       });
-    this.queue = settled.then(
-      () => {},
-      () => {},
-    );
-    return settled;
+      this.queue = written.then(
+        () => {},
+        () => {},
+      );
+      return written;
+    };
+    // Other titles need not wait for a long import, only for the check that starts it.
+    const settled = importing
+      ? importing.checked.then(() => importing.titles.get(edit.id)?.promise).then(inTurn)
+      : inTurn();
+    return settled.finally(() => {
+      this.pending = this.pending.filter((item) => item.generation !== edit.generation);
+      this.publish();
+    });
   }
   /**
    * One session-scoped job; scans all existing records before optimistic batch insertion.
@@ -342,8 +352,9 @@ export class MediaStore {
     // A person can start writing a review on an optimistic new item.
     // Wait for the import to give it a real URL and version before saving it.
     const before = this.queue;
-    const finished = Promise.withResolvers<void>();
-    this.queue = finished.promise;
+    const checked = Promise.withResolvers<void>();
+    const titles = new Map<string, PromiseWithResolvers<void>>();
+    this.importing = { checked: checked.promise, titles };
     const controller = new AbortController();
     this.importController = controller;
     ++this.readGeneration;
@@ -458,6 +469,8 @@ export class MediaStore {
       }
       for (const [id, target] of targets) this.baseline.set(id, target);
       this.pending = edits.concat(this.pending);
+      for (const { id } of edits) titles.set(id, Promise.withResolvers());
+      checked.resolve();
       publish();
       for (
         let offset = 0;
@@ -493,6 +506,7 @@ export class MediaStore {
         );
         const settled = new Set(batch.map((edit) => edit.generation));
         this.pending = this.pending.filter((edit) => !settled.has(edit.generation));
+        for (const { id } of batch) titles.get(id)?.resolve();
         publish();
       }
       // Lists must refer to the newly saved works. On a partial failure, keep them for the
@@ -532,7 +546,9 @@ export class MediaStore {
       const remaining = new Set(edits.map((edit) => edit.generation));
       this.pending = this.pending.filter((edit) => !remaining.has(edit.generation));
       this.importController = undefined;
-      finished.resolve();
+      this.importing = undefined;
+      checked.resolve();
+      for (const title of titles.values()) title.resolve();
       publish();
     }
     return { ...job };

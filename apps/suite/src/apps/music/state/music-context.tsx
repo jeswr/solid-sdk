@@ -120,10 +120,18 @@ interface Subject extends Pick<Unsaved, "what" | "act"> {
   /** Whether an earlier try got there after all. Default: `seen` is what the change makes it. */
   there?: (snapshot: MusicSnapshot) => boolean;
 }
+const shownPlaylist = ({ name, description, tracks }: MusicPlaylist) => [name, description, tracks];
 const playlistContent = (id: string) => (snapshot: MusicSnapshot) => {
   const found = snapshot.playlists.find((playlist) => playlist.id === id);
-  return found && [found.name, found.description, found.tracks];
+  return found && shownPlaylist(found);
 };
+/** What someone sees of these songs. A deletion takes only songs that still look like this. */
+const shownSongs = (snapshot: MusicSnapshot | undefined, ids: ReadonlySet<string>) =>
+  JSON.stringify(
+    snapshot?.library.tracks.flatMap(({ id, title, artist, albumTitle }) =>
+      ids.has(id) ? [[id, title, artist, albumTitle]] : [],
+    ),
+  );
 type State = {
   status: "loading" | "ready" | "empty" | "error";
   snapshot?: MusicSnapshot;
@@ -822,9 +830,16 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           ...snapshot,
           playlists: snapshot.playlists.filter((p) => p.id !== playlist.id),
         }),
-        async () => {
-          // The menu can stay open through a refresh. Delete only the version it showed.
-          await deletePlaylist(session.fetch, session.storageUrl, playlist, async (data) => {
+        async (snapshot) => {
+          // The menu can stay open through a refresh. Delete only the list it showed, in the
+          // version that our own earlier changes have given it by now.
+          const now = snapshot.playlists.find(({ id }) => id === playlist.id);
+          if (
+            !now ||
+            JSON.stringify(shownPlaylist(now)) !== JSON.stringify(shownPlaylist(playlist))
+          )
+            throw new MusicWriteError(412, now?.etag ?? null);
+          await deletePlaylist(session.fetch, session.storageUrl, now, async (data) => {
             saved = (await trash.save({ kind: "playlist", data })).item;
           });
         },
@@ -975,6 +990,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           ? named("song", tracks(baseline.current)?.[0]?.title)
           : `${going.size} songs`;
       const id = ids.join(" ");
+      const shown = shownSongs(state.snapshot, going);
       const downloaded = tracks(baseline.current)?.flatMap(({ contentUrl }) =>
         contentUrl && latestDownloads.current.kept.has(contentUrl) ? contentUrl : [],
       );
@@ -985,6 +1001,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         { id, what, act: "delete", seen: tracks },
         (snapshot) => withoutTracks(snapshot, going),
         async (snapshot) => {
+          if (shownSongs(snapshot, going) !== shown) throw new MusicWriteError(412, null);
           const album = snapshot.library.albums.find(
             ({ tracks }) =>
               tracks.length === going.size && tracks.every((track) => going.has(track.id)),
@@ -995,7 +1012,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
               session.fetch,
               session.storageUrl,
               going,
-              state.snapshot?.library,
+              snapshot.library,
               async (data) => {
                 archived = await trash.save({
                   kind: album && going.size > 1 ? "album" : "songs",
