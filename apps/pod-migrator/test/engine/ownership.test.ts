@@ -235,6 +235,56 @@ it("leaves an unmarked folder alone if a different one appeared before a failed 
   expect(target.requests.every((r) => r.method !== "DELETE")).toBe(true);
 });
 
+it("does not adopt an independent unmarked folder when the response cannot identify the creation", async () => {
+  const { target, to, run } = await move(true);
+  target.afterWrite = (url) => {
+    if (url === to) target.store(to, "", "text/turtle");
+  };
+  const { result } = await run();
+  expect(target.data.has(to)).toBe(true);
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(await target.permissions(to)).toEqual(new Set());
+  expect(result.verified).toBe(false);
+  expect(target.requests.every((request) => request.method !== "DELETE")).toBe(true);
+});
+
+it.each([
+  "created",
+  "updated",
+  "elsewhere",
+])("checks the live folder creation when the server generates its listing (%s)", async (response) => {
+  const { source, target, to } = await move(true);
+  const side = target.side();
+  const http = side.http;
+  side.http = {
+    ...http,
+    head: async (url, init) => {
+      const answer = await http.head(url, init);
+      if (url === to) {
+        answer.headers.set("content-type", "text/turtle");
+        answer.headers.delete("content-length");
+      }
+      return answer;
+    },
+    put: async (url, body, init) => {
+      const stored = await http.put(url, body, init);
+      if (url !== to) return stored;
+      expect(stored.status).toBe(201);
+      expect(init.ifNoneMatch).toBe("*");
+      return new Response(null, {
+        status: response === "updated" ? 205 : 201,
+        headers: { location: response === "elsewhere" ? target.root : to },
+      });
+    },
+  };
+  const options = { source: source.side(), target: side, leaving: true };
+  const plan = await planMigration(options);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), options);
+  expect(result.verified).toBe(response === "created");
+  expect(await target.permissions(to)).toEqual(new Set(response === "created" ? ["read"] : []));
+  expect(target.requests.some((r) => r.method === "DELETE")).toBe(false);
+});
+
 it("does not open a filled file without a content version", async () => {
   const { target, from, to, rows, run } = await move(false);
   target.afterWrite = (url) => {

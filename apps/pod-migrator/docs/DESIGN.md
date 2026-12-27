@@ -747,6 +747,12 @@ neutral type and random identifier saved before creation. An intervening empty f
 without this identifier belongs to someone else. The locked fill uses the original
 content type, even for an empty source.
 
+CSS generates a folder listing and discards media type parameters on folders. A
+live 201 with the exact folder Location after conditional creation permits an attempt
+to install its first uniquely marked lock, only while it is empty and has no access
+document. The response alone cannot authorize deletion or later sharing. A lost
+response or closed tab requires a fresh review.
+
 Every access PUT uses distinct rule identifiers. Read back the owner lock, verify its
 identifier, resource and member rules, and pin a strong validator before filling.
 For a grant without a response validator, read the specific grant back immediately.

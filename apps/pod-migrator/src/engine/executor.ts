@@ -773,7 +773,19 @@ export async function executeMigration(
           }),
         );
         const head = requireOk(await state.target.http.head(current));
-        const tag = response.headers.get("etag") ?? head.headers.get("etag") ?? undefined;
+        const issued = response.headers.get("etag");
+        // CSS generates a container's listing and drops media parameters.
+        // A live conditional 201 naming this folder lets us try to create
+        // its first marked lock after checking emptiness. It never authorizes
+        // deletion or a later grant, and cannot be inferred after a stop.
+        if (
+          !strongTag(issued) &&
+          !ownership(receipts.get(entry.state.resource.sourceUrl), head, undefined, undefined)
+            .marked &&
+          !(response.status === 201 && response.headers.get("location") === current)
+        )
+          throw new TypeError("The new pod could not confirm the folder. Make a new plan.");
+        const tag = issued ?? head.headers.get("etag") ?? undefined;
         created = { entry, etag: tag };
         const acl =
           aclLink(response, current, state.target.root) ??
