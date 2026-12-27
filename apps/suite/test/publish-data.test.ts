@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import { openPublishRepository } from "@jeswr/solid-publish";
@@ -5,6 +6,7 @@ import { toast } from "@jeswr/suite-ui";
 import { describe, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/publish/demo/sample";
 import { connectPublish } from "../src/apps/publish/lib/data/connect";
+import { createPublishWorkspace } from "../src/apps/publish/state/workspace";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -39,6 +41,36 @@ function sessionFixture() {
   return { pod, session };
 }
 describe("Publish session and demo seeding", () => {
+  it("removes a header from settings opened while the previous look reaches readers", async () => {
+    const { session, pod } = sessionFixture();
+    const repo = await connectPublish(session);
+    const workspace = createPublishWorkspace(repo, root, vi.fn());
+    await workspace.load();
+    const [site] = workspace.getSnapshot().sites;
+    if (!site) throw new Error("Missing site");
+    const picture = await repo.addPicture(site, new Blob(["image"], { type: "image/png" }));
+    const header = `${repo.publicUrl(site)}header-${picture.split("/").at(-1)}`;
+    const data = { ...site.data, description: "A new description" };
+    const look = { picture, modified: new Date() };
+    expect(await workspace.settings(site.url, data, { from: site, look })).toBe(true);
+    // The dialog can open as soon as the settings are saved. As on the server,
+    // even a PUT of identical settings would give the site a new ETag.
+    const [from] = workspace.getSnapshot().sites;
+    if (!from) throw new Error("Missing saved site");
+    expect(from.look?.data.picture).toBe(picture);
+    await vi.waitFor(() => expect(workspace.getSnapshot().pending).toBe(0));
+    expect((await pod.fetch(header)).status).toBe(200);
+    const saved = await workspace.settings(site.url, data, {
+      from,
+      look: { modified: new Date() },
+    });
+    expect(saved, workspace.getSnapshot().error ?? undefined).toBe(true);
+    await vi.waitFor(() => expect(workspace.getSnapshot().pending).toBe(0));
+    expect((await pod.fetch(header)).status).toBe(404);
+    expect((await pod.fetch(picture)).status).toBe(200);
+    workspace.dispose();
+  });
+
   it("uses the real shared repository to seed one fictional blog, three posts and About", async () => {
     const { session, pod } = sessionFixture();
     const repo = await connectPublish(session);

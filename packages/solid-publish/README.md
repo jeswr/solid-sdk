@@ -120,8 +120,11 @@ page's Markdown or `image`. Publishing copies the pictures a page uses beside it
 stay private, so a draft's pictures are never public. Updating removes copies no longer used,
 and unpublishing removes them all. Every rebuild looks for copies no longer used, so one that
 could not be removed is tried again. A missing picture is left out with a warning.
-Removal checks both the file type and the original bytes of public copies. Taking down a site
-checks known picture addresses even when its storage omits them from the folder listing.
+Before removing a header or page picture, Publish checks the public copy's type and bytes
+against the private original. It reports the address of any copy it cannot verify. Until
+the front page confirms an update, deleting an old draft keeps the originals needed for a
+retry. Taking down a site checks known picture addresses even when its storage omits them
+from the folder listing.
 
 ### Edits to a published page
 
@@ -203,7 +206,9 @@ published pages and `RENDER_VERSION`. It is written last, so it is only ever rig
 everything before it is in place. `isCurrent(site, listing)` compares it with what is stored.
 The app calls `refreshPublic` when it differs, which finishes an update that a closed tab cut
 short and brings older sites up to date after a change to the published HTML. A rebuild skips
-files that already match. Raise `RENDER_VERSION` whenever the published HTML changes.
+files that already match. When the public address stays the same, it rechecks the site version
+without rewriting the settings while a dialog may be open. Raise `RENDER_VERSION` whenever
+the published HTML changes.
 
 ### Publishing
 

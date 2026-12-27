@@ -1110,6 +1110,17 @@ export function publishRepository(
     const original = await storage.read(source);
     if (sameBytes(await original.bytes(), await file.bytes())) return file;
   }
+  async function removeCopy(source: string, url: string) {
+    const copy = await matchingCopy(source, url);
+    if (!copy) {
+      onWarning(
+        `Publish kept ${url} because it couldn't verify the picture. It may still be public.`,
+      );
+      return false;
+    }
+    await storage.delete(url, { ifMatch: validator(copy.etag) });
+    return true;
+  }
   /** Check the addresses we published even if the server omitted them from its listing. */
   async function copiesIn(directory: string, prefix: string, known: Iterable<string>) {
     const copies = new Map<string, string>();
@@ -1132,8 +1143,7 @@ export function publishRepository(
     for (const [name, url] of await copiesIn(directory, "", known?.keys() ?? [])) {
       if (keep.has(name)) continue;
       const source = known?.get(name) ?? new URL(`images/${name}`, site.url).href;
-      const copy = await matchingCopy(source, url);
-      if (copy) await storage.delete(url, { ifMatch: validator(copy.etag) });
+      await removeCopy(source, url);
     }
   }
   function sameBytes(left: Uint8Array, right: Uint8Array) {
@@ -1162,10 +1172,7 @@ export function publishRepository(
     for (const [name, url] of await copiesIn(root, "header-", known)) {
       if (url === root + keep) continue;
       const source = new URL(`images/${name}`, site.url).href;
-      // The prefix alone is not enough to claim somebody else's file.
-      const copy = await matchingCopy(source, url);
-      if (copy) await storage.delete(url, { ifMatch: validator(copy.etag) });
-      else if (source === site.look?.data.picture) await assertOwnerOnly(url);
+      if (!(await removeCopy(source, url)) && source === picture) await assertOwnerOnly(url);
     }
   }
   /** Copy a page's private pictures beside its public HTML. Names are unique to their bytes. */
@@ -1470,6 +1477,12 @@ export function publishRepository(
       await requireCurrent(site);
       await permissions(root, true);
     }
+    // Even an identical PUT changes the version on some pods. A settings
+    // dialog opened during this refresh still has the current site.
+    if (site.data.publicUrl === root) {
+      await requireCurrent(site);
+      return site;
+    }
     return writeSite(site, { ...site.data, publicUrl: root });
   }
   const writeFeed = (site: RenderSite, pages: readonly PageData[]) =>
@@ -1623,6 +1636,8 @@ export function publishRepository(
     // Only edits that were part of the selected page belong to this deletion.
     const edits = page.changes ? seen : undefined;
     if (site.data.publicUrl) {
+      // The remaining pages must not put back a header removed in another tab.
+      await requireLook(site);
       // The front page can only say that one page is leaving, so an earlier one goes first.
       const left = await leavingPage(site, listing, page);
       if (left) return unpublish((await unpublish(site, left)).site, page, deletion);
@@ -1688,6 +1703,14 @@ export function publishRepository(
           parsePage,
         );
         if (invalid.length) return undefined;
+        // The old public pages and header may still need their originals
+        // for a byte comparison until the front page confirms the update.
+        if (
+          folder === "pages/" &&
+          site.data.publicUrl &&
+          !(await isCurrent(site, { items, invalid }))
+        )
+          return undefined;
         for (const file of items) {
           if (removing.get(file.url) === file.etag) continue;
           for (const url of picturesOf(file.data).values()) used.add(url);
