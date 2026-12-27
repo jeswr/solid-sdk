@@ -383,9 +383,14 @@ function append(waiting: Operation[], next: Operation, sent: Operation[]): Opera
     );
   const earlier = same.find((op) => targetOf(op) === targetOf(next));
   if (!earlier) {
-    const removing = sent.find((op) => targetOf(op) === targetOf(next));
-    if (next.kind === "put" && removing?.kind === "take off" && !removing.restore)
-      return [...waiting, restoreOf(removing)];
+    const previous = sent.find((op) => targetOf(op) === targetOf(next));
+    if (next.kind === "put" && previous?.kind === "take off" && !previous.restore)
+      return [...waiting, restoreOf(previous)];
+    // The other tab can still be showing the value from before this request.
+    if (next.kind === "field" && previous?.kind === "field")
+      return [...waiting, { ...next, from: previous.to }];
+    if (next.kind === "booking" && previous?.kind === "booking")
+      return [...waiting, { ...next, from: previous.to }];
     return [...waiting, next];
   }
   const others = waiting.filter((op) => op !== earlier);
@@ -412,27 +417,11 @@ function append(waiting: Operation[], next: Operation, sent: Operation[]): Opera
   return waiting;
 }
 
-/** A response covers exactly the values that were sent. Rebase later typing on them. */
-function afterSave(sent: Operation, pending: Operation): Operation[] {
-  if (sent.kind === "field" && pending.kind === "field")
-    return sent.to === pending.to ? [] : [{ ...pending, from: sent.to }];
-  if (sent.kind === "booking" && pending.kind === "booking")
-    return sameBooking(sent.to, pending.to) ? [] : [{ ...pending, from: sent.to }];
-  if ("text" in sent && "text" in pending)
-    return line(pending, afterLine(sent), afterLine(pending));
-  if (sent.kind === "new trip" && pending.kind === "new trip")
-    return differences(
-      { trips: [sent.trip], reservations: [] },
-      { trips: [pending.trip], reservations: [] },
-    );
-  if (
-    sent.kind === "put" &&
-    pending.kind === "put" &&
-    sent.create &&
-    !sameBooking(sent.item, pending.item)
-  )
-    return [{ kind: "booking", id: sent.item.id, from: sent.item, to: pending.item }];
-  return [];
+/** Only the first edit of a target may be sent or settled. A stale prompt
+ * cannot acknowledge an edit that has changed in another tab. */
+function pendingIndex(waiting: Operation[], op: Operation) {
+  const index = waiting.findIndex((other) => targetOf(other) === targetOf(op));
+  return JSON.stringify(waiting[index]) === JSON.stringify(op) ? index : -1;
 }
 
 type Device = () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -449,7 +438,11 @@ export function keptChanges(device: Device, key: string) {
         const trip = creating?.find((item) => item.id === op.id);
         if (!trip || op.kind !== "new trip") return [op];
         const original = { ...op, trip, sending: true as const };
-        return [original, ...afterSave(original, op)];
+        const later = differences(
+          { trips: [trip], reservations: [] },
+          { trips: [op.trip], reservations: [] },
+        );
+        return [original, ...later];
       });
       return { ...rest, waiting };
     } catch {
@@ -487,8 +480,8 @@ export function keptChanges(device: Device, key: string) {
       const sending = crypto.randomUUID();
       const batch: Operation[] = [];
       for (const op of ops) {
-        const index = kept.waiting.findIndex((other) => targetOf(other) === targetOf(op));
-        if (JSON.stringify(kept.waiting[index]) !== JSON.stringify(op)) return;
+        const index = pendingIndex(kept.waiting, op);
+        if (index < 0) return;
         const sent = { ...op, sending };
         kept.waiting[index] = sent;
         batch.push(sent);
@@ -497,15 +490,15 @@ export function keptChanges(device: Device, key: string) {
     },
     settle(op: Operation, decision: "sent" | "declined" = "sent") {
       const kept = read();
-      const first = kept?.waiting.find((other) => targetOf(other) === targetOf(op));
-      if (!kept || !first || first.sending !== op.sending) return false;
-      const waiting = kept.waiting.flatMap((other) => {
-        // A declined move must never send just the removal.
-        if (decision === "declined" && !other.sending && moves(op, other)) return [];
-        if (other !== first) return [other];
-        return first.sending ? [] : afterSave(op, first);
-      });
-      return write({ ...kept, waiting: sorted(waiting) });
+      if (!kept) return false;
+      const index = pendingIndex(kept.waiting, op);
+      if (index < 0) return false;
+      // Declining a move also cancels its unsent unlink.
+      const waiting = kept.waiting.filter(
+        (other, at) =>
+          at !== index && !(decision === "declined" && !other.sending && moves(op, other)),
+      );
+      return write({ ...kept, waiting });
     },
     readdress(from: string, to: string) {
       const kept = read();
@@ -536,7 +529,7 @@ export type KeptChanges = ReturnType<typeof keptChanges>;
  * so the sender can still account for the removal's result. */
 const visible = (waiting: Operation[]) => {
   const reversed = new Set(waiting.filter(restoring).map(keyOf));
-  return waiting.filter((op) => restoring(op) || !reversed.has(keyOf(op)));
+  return waiting.filter((op) => !op.sending || restoring(op) || !reversed.has(keyOf(op)));
 };
 
 export const over = (changes: OfflineChanges | undefined, saved: Records): Records =>
@@ -766,8 +759,11 @@ export const queued = (changes: OfflineChanges | undefined) => {
       op.kind === "field" && op.field === "name" ? [[op.id, op.to as string] as const] : [],
     ),
   );
+  // The shell lists the latest intent for each target once, even while a
+  // previous value of the same field is still being sent.
+  const latest = new Map(changes?.waiting.map((op) => [targetOf(op), op]));
   return changes
-    ? visible(changes.waiting).map((op) => ({
+    ? [...latest.values()].map((op) => ({
         id: `trips ${keyOf(op)}`,
         label: `${restoring(op) ? "Restore" : op.kind === "new trip" || (op.kind === "put" && op.create) ? "Add" : op.kind === "delete trip" ? "Delete" : op.kind === "take off" ? "Remove" : "Change"} ${aboutOf(op, { trips: [], reservations: [] }, names.get(op.id))}`,
         where: "Trips",
