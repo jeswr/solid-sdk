@@ -156,6 +156,35 @@ it("also reserves a new name when the listing omits a private folder", async () 
   expect((await storage.head(site.url)).etag).toBe(site.etag);
 });
 
+it("finishes a claimed page deletion while keeping and reporting a later edit", async () => {
+  const { repo, site, page, picture, storage, open, warning, wrap } = await setup();
+  const gone = await repo.trashPage(site, page);
+  const cut = open(
+    wrap({
+      async delete(url, options) {
+        if (url === picture) throw new Error("Offline");
+        return storage.delete(url, options);
+      },
+    }),
+  );
+  await expect(cut.deletePage(site, gone.page)).rejects.toThrow("Offline");
+  const folder = await storage.create(new URL("./", site.url).href, null, {
+    name: "changes",
+    kind: "container",
+  });
+  const words = await serializePage(`${folder.url}one.ttl`, { ...pageData, body: "Later words" });
+  const later = await storage.create(folder.url, words, {
+    name: "one.ttl",
+    contentType: "text/turtle",
+  });
+  const [pending] = (await repo.listPages(site)).trash;
+  expect(pending?.erasing).toBe(true);
+  await open().deletePage(site, pending as StoredPage);
+  expect(await (await storage.read(later.url)).text()).toBe(words);
+  expect(warning).toHaveBeenCalledWith(expect.stringContaining(later.url));
+  expect((await repo.listPages(site)).trash).toEqual([]);
+});
+
 it("keeps replacements through a second attempt to finish deleting", async () => {
   const { repo, site, page, picture, replace, storage, open, warning, version, wrap } =
     await setup();

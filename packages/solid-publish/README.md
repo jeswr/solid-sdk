@@ -136,6 +136,9 @@ An edit written during deletion or on a device with a slow clock can be absent f
 draft. Restore keeps those words privately in Version history. Before replacing or clearing
 unseen edits, Publish also saves any distinct words there, even when ordinary history is
 off. If that copy fails, the operation stops with the original edits in place.
+Moving the restored draft to Trash again records the recovered changes file with its history.
+A later edit stays available on restore. Once permanent deletion has started, Publish leaves
+any later edit in storage and reports its address.
 
 ### Version history
 

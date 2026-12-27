@@ -1724,10 +1724,13 @@ export function publishRepository(
     assertKept(site, page);
     const open = Boolean(site.data.publicUrl) && !(await isClosed(site));
     await assertOwnerOnly(page.url);
-    if (page.changes) await assertOwnerOnly(changesUrl(site, page));
+    // A restored draft may still have the changes file that Restore copied
+    // into history. Only a fresh deletion can record that version.
+    const changes = page.changes ?? (await seenChanges(site, page));
+    if (changes) await assertOwnerOnly(changesUrl(site, page));
     const was = { page, open };
     const deleted = new Date();
-    const note = await receipt(page.url, await pageFiles(site, page));
+    const note = await receipt(page.url, await pageFiles(site, page, changes));
     if (page.data.status === "published")
       return { ...(await unpublish(site, page, { deleted, note })), was };
     await assertDraftIsPrivate(site, page);
@@ -1903,12 +1906,12 @@ export function publishRepository(
     });
     return files.filter((file) => file !== undefined);
   }
-  async function pageFiles(site: StoredSite, page: StoredPage) {
+  async function pageFiles(site: StoredSite, page: StoredPage, changes = page.changes) {
     const versions = await readAll<PageData>(await versionUrls(site, page), parsePage);
     if (versions.invalid.length)
       onWarning("Some earlier versions could not be read. They were kept in your storage.");
     const sources = [...versions.items];
-    if (page.changes) sources.push({ ...page.changes, url: changesUrl(site, page) });
+    if (changes) sources.push({ ...changes, url: changesUrl(site, page) });
     const own = new URL("images/", site.url).href;
     const pictures = new Set(
       [page, ...sources]
@@ -1951,10 +1954,15 @@ export function publishRepository(
     const note = page.data.deleted ? await recordedFiles(page) : await receipt(page.url, files);
     if (page.data.status === "published") current = await unpublish(site, page);
     else await assertDraftIsPrivate(site, page);
-    const left = await readChanges(changesUrl(site, page));
+    let left = await readChanges(changesUrl(site, page));
     // The original edits may still be here after a lost reply. A new edit must stay.
     const eligible = await recorded(page.url, note, left ? [...files, left] : files);
-    if (left && !eligible.includes(left)) throw changedElsewhere();
+    if (left && !eligible.includes(left)) {
+      // Before the claim, Restore can still recover the edit. After it,
+      // finish the recorded deletion and leave the reported file in place.
+      if (!page.erasing) throw changedElsewhere();
+      left = undefined;
+    }
     const removing = await claim(current.page, note);
     const images = new URL("images/", site.url).href;
     const pictures = eligible.filter(({ url }) => url.startsWith(images));

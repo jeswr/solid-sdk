@@ -1101,3 +1101,52 @@ test("opens a same-named site at its own address with no earlier drafts", async 
   await audit(page);
   await capture(page, "publish-fresh-site");
 });
+
+test("keeps a later edit in history and allows a restored draft to be deleted again", async ({
+  page,
+}) => {
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "A slower Sunday", exact: true }).click();
+  await title(page).fill("Selected draft");
+  await saved(page);
+  const changed = (await savedSnapshot(page)).resources.find(
+    ([url]) => url.includes("/publish/field-journal/changes/") && url.endsWith(".ttl"),
+  );
+  if (!changed) throw new Error("Expected private changes");
+  const [url, file] = changed;
+  const words = new TextDecoder().decode(file.body);
+  expect(words).toContain("Selected draft");
+  const body = new TextEncoder().encode(words.replace("Selected draft", "Later writing"));
+  const remove = async () => {
+    await button(page, "More").click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("Deleted “Selected draft”")).toBeVisible();
+  };
+  await remove();
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: [
+      ...snapshot.resources.filter(([at]) => at !== url),
+      [url, { ...file, body, etag: '"late-edit"', modified: Date.now() }],
+    ],
+  }));
+  await open(page, "/publish?view=trash");
+  await button(page, "Restore Selected draft").click();
+  await expect(page.getByText("Trash is empty")).toBeVisible();
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "Selected draft", exact: true }).click();
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: "Version history" }).click();
+  const history = page.getByRole("dialog", { name: "Version history" });
+  await expect(button(history, /Later writing/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+  await remove();
+  await open(page, "/publish?view=trash");
+  await button(page, "Delete forever: Selected draft").click();
+  await button(page.getByRole("alertdialog"), "Delete forever").click();
+  await expect(page.getByText("Deleted “Selected draft” for good")).toBeVisible();
+  await open(page);
+  await expect(page.getByText("Trash is empty")).toBeVisible();
+  expect((await savedSnapshot(page)).resources.some(([at]) => at === url)).toBe(false);
+});
