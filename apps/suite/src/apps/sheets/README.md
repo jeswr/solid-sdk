@@ -254,7 +254,9 @@ and its edits stay on the device until it can.
 
 Opening someone else's workbook does not change its file. One made before workbooks had an instance
 id is edited without a log until the first save here gives it one, and the grid then reopens on
-that log. If the first write is refused, the workbook opens view only.
+that log. If the first write is refused, the workbook opens view only. A write refused later locks the
+grid, which goes on showing others' cells. What this person had at that moment stays apart from them,
+on the device and for a copy, so somebody else's value in the same cell never replaces an unsent one.
 
 "Make a copy" writes a new workbook from any shared one. Anonymous views never acquire a
 writer or consume another account's pending edits. The demo session cannot grant access to

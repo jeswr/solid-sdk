@@ -160,7 +160,8 @@ export class WorkbookCollaboration {
   /** A view-only layout for sheets found only on this device. Never published to the owner. */
   recoveredSnapshot?: Snapshot;
   earlierCopy?: Awaited<ReturnType<typeof earlierCopy>>;
-  private device?: { id: string; state: Uint8Array; layout: Snapshot };
+  private device: { id: string; state: Uint8Array; layout: Snapshot } | undefined;
+  private layout!: Snapshot;
 
   private differences() {
     return this.device && differingRows(this.device.state, this.doc, this.device.layout);
@@ -390,8 +391,13 @@ export class WorkbookCollaboration {
     sheetStates(this.doc).observe(({ keysChanged }, transaction) => {
       if (transaction.local) for (const id of keysChanged) this.addedHere.add(id);
     });
-    this.doc.on("update", (_update: Uint8Array, origin: unknown) => {
+    this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       this.changes++;
+      // A half-typed value is put in the grid just after the refusal.
+      if (this.writeRefusal && this.device && origin !== this.provider) {
+        this.device.state = Y.mergeUpdates([this.device.state, update]);
+        this.mirror?._storeUpdate(update, origin);
+      }
       if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + THERE_FOR_MS;
     });
     this.provider.on("error", (error) => {
@@ -422,7 +428,24 @@ export class WorkbookCollaboration {
     if (this.writeRefusal) return;
     this.writeRefusal = error;
     this.presence.abort();
+    this.keepOwn();
     for (const listener of this.refusedListeners) listener();
+  }
+
+  /**
+   * What others write from now on can replace, in the grid, a word that was never sent. Keep this
+   * person's own state apart from it, here for a copy and on the device for the next opening.
+   */
+  private keepOwn() {
+    this.device = {
+      id: crypto.randomUUID(),
+      state: Y.encodeStateAsUpdate(this.doc),
+      layout: this.layout,
+    };
+    if (!this.mirror) return;
+    this.doc.off("update", this.mirror._storeUpdate);
+    // Tidying the device's copy would write the whole document to it.
+    clearTimeout(this.mirror._storeTimeoutId);
   }
 
   /** Only called after an explicit transition back to Write. Keep any failed
@@ -434,6 +457,11 @@ export class WorkbookCollaboration {
     this.readRefusal = undefined;
     this.listRefusal = undefined;
     this.currentUntil = 0;
+    if (this.device && this.mirror) {
+      this.mirror._storeUpdate(Y.encodeStateAsUpdate(this.doc), this.provider);
+      this.doc.on("update", this.mirror._storeUpdate);
+    }
+    this.device = undefined;
     this.rewatch?.();
   }
 
@@ -593,6 +621,7 @@ export class WorkbookCollaboration {
     this.requireOpen();
     if (typeof snapshot.id === "string") this.instanceId = snapshot.id;
     this.openedSheets = new Set((snapshot as unknown as IWorkbookData).sheetOrder);
+    this.layout = snapshot;
     this.savedLayout(snapshot);
     // Sign-out can happen before the initial read or Web Lock resolves. Register
     // now so it can stop the open and wait for any local transactions to settle.

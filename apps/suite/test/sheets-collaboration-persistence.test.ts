@@ -1471,6 +1471,76 @@ it("goes on showing others' changes to somebody who may no longer write", async 
   expect(unwatched).toHaveBeenCalled();
 });
 
+it("keeps a refused person's words when somebody else fills in the same cell", async () => {
+  // The other value could win the cell, and the unsent one was then in neither grid, copy nor device.
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb") as {
+    IDBFactory: new () => IDBFactory;
+    IDBKeyRange: typeof globalThis.IDBKeyRange;
+  };
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const h = await harness();
+  const book = await h.service.create({ title: "Shared", snapshot });
+  const open = async (readOnly: boolean) =>
+    (await h.service.collaborate?.(
+      book.container,
+      book.snapshot,
+      readOnly,
+    )) as WorkbookCollaboration;
+  const runtime = await open(false);
+  const log = `${book.container}collab/${book.snapshot.id}/`;
+  const theirs = new Y.Doc();
+  Y.applyUpdate(theirs, Y.encodeStateAsUpdate(runtime.doc));
+  theirs.clientID = 0xffffffff;
+  runtime.onRefused(() => edit(runtime, "Half typed"));
+  h.setHook((call) =>
+    call.method === "PUT" && call.url.startsWith(log)
+      ? new Response(null, { status: 403 })
+      : undefined,
+  );
+  try {
+    edit(runtime, "Too late");
+    await expect(runtime.flush()).rejects.toMatchObject({ status: 403 });
+    h.setHook(() => undefined);
+    edit({ doc: theirs } as WorkbookCollaboration, "Theirs");
+    await h.pod.fetch(`${log}theirs`, {
+      method: "PUT",
+      headers: { "content-type": "application/octet-stream" },
+      body: Y.encodeStateAsUpdate(theirs) as BodyInit,
+    });
+    await expect(runtime.sync()).rejects.toMatchObject({ status: 403 });
+    expect(JSON.stringify(runtime.doc.toJSON())).toContain("Theirs");
+    expect(JSON.stringify(runtime.doc.toJSON())).not.toContain("Half typed");
+    expect(JSON.stringify(runtime.snapshotForCopy(book.snapshot))).toContain("Half typed");
+    await runtime.destroy().catch(() => {});
+    const later = await open(true);
+    expect(JSON.stringify(later.snapshotForCopy(book.snapshot))).toContain("Half typed");
+    await later.destroy();
+    // Allowed to write again: the device keeps the whole spreadsheet, and a copy is only the grid.
+    const again = await open(false);
+    const denied = new SheetStorageError(403, null);
+    (again as unknown as { refuse: (error: Error) => void }).refuse(denied);
+    again.resumeWriting();
+    edit(again, "Written again");
+    await again.flush();
+    expect(again.snapshotForCopy(book.snapshot)).toBe(book.snapshot);
+    const { mirror } = again as unknown as { mirror: IndexeddbPersistence };
+    const kept = new Y.Doc();
+    Y.applyUpdate(kept, new Uint8Array(await mirror.get("confirmed")));
+    expect(JSON.stringify(sheetStates(kept))).toContain("Written again");
+    await again.destroy();
+    const last = await open(true);
+    expect(last.unsent).toBe(false);
+    await last.destroy();
+  } finally {
+    h.setHook(() => undefined);
+    await runtime.destroy().catch(() => {});
+    vi.unstubAllGlobals();
+  }
+});
+
 it("reports the running count of skipped changes once per new file while open", async () => {
   const t = transport();
   const { runtime } = await t.open();
