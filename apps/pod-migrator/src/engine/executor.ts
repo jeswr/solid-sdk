@@ -116,7 +116,7 @@ export async function executeMigration(
   const stillPrivate = new Set(
     resources.filter((entry) => entry.staysPrivate).map((entry) => entry.state.resource.targetUrl),
   );
-  for (const entry of resources.filter((entry) => entry.skipped || entry.shareOnly)) {
+  for (const entry of resources.filter((entry) => entry.skipped)) {
     if (entry.state.match && !entry.leftOut) continue;
     result.skipped.push({
       url: entry.state.resource.sourceUrl,
@@ -1058,9 +1058,15 @@ export async function executeMigration(
         undefined,
         stillSafe,
       );
-      if (!shared) return;
+      if (!shared) {
+        accounted.delete(current);
+        return;
+      }
       waiting.delete(current);
       await record(entry, "shared");
+      // Grants run inside out. A resumed folder can now be checked as
+      // a known child when we inspect the listing of its parent.
+      accounted.set(current, entry);
       progress("grant", index + 1, grants.length, current);
     };
     let waitingForRoom: string[] = [];

@@ -308,6 +308,7 @@ function resultTitle(
   if (result.stopped === "quota") return "Your new pod is full";
   if (result.paused) return "The move is paused";
   if (after.failed) return "The move stopped before the end";
+  if (result.unshared?.length) return "Sharing is not finished";
   const behind = after.leftOut.length + after.tooBig.length;
   if (result.copied.length)
     return behind ? `Copied, except ${files(behind)}` : "Your move is finished";

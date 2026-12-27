@@ -419,6 +419,59 @@ async function example(writeEtags = false) {
   return { source, target, sides, previous, run, stop, check };
 }
 
+it.each([
+  "wac",
+  "acp",
+] as const)("one Continue restores all four levels of nested %s sharing", async (system) => {
+  const { source, target } = await pods("acp", system);
+  const paths = ["d/", "d/e/", "d/e/f/", "d/e/f/g/"];
+  const file = "d/e/f/g/data";
+  for (const path of paths) {
+    const url = source.root + path;
+    source.store(url, "", "text/turtle");
+    source.setAcl(url, await acl(source, url, policy(grant(undefined, { appliesTo: "both" }))));
+  }
+  source.store(source.root + file, "contents");
+  const rows = new Map<string, MoveRow>();
+  const run = async (stop?: AbortController) => {
+    const sides = {
+      source: source.side(),
+      target: target.side(),
+      leaving: true,
+      journal: {
+        previous: structuredClone(rows),
+        async put(row: MoveRow) {
+          rows.set(row.sourceUrl, structuredClone(row));
+        },
+      },
+    };
+    const plan = await planMigration(sides);
+    return executeMigration(finalizePlan(plan, resolve(plan)), {
+      ...sides,
+      signal: stop?.signal,
+      onProgress({ phase }) {
+        if (phase === "copy") stop?.abort();
+      },
+    });
+  };
+  expect((await run(new AbortController())).cancelled).toBe(true);
+  for (const path of [...paths, file])
+    expect(await target.permissions(target.root + path)).toEqual(new Set());
+  const after = target.requests.length;
+  const next = await run();
+  expect(next).toMatchObject({ verified: true, failed: [], copied: [] });
+  expect(next.unshared).toBeUndefined();
+  expect(next.stillPrivate).toBeUndefined();
+  expect(next.skipped.filter((s) => paths.includes(s.url.slice(source.root.length)))).toEqual([]);
+  expect(
+    target.requests.slice(after).some((r) => r.method === "PUT" && r.url === target.root + file),
+  ).toBe(false);
+  for (const path of [...paths, file]) {
+    expect(await target.permissions(target.root + path)).toEqual(new Set(["read"]));
+    expect(rows.get(source.root + path)?.stage).toBe("verified");
+  }
+});
+
 it("can close the tab after every delivered request and resume without a broader permission at any write", async () => {
   const attempt = async (cut: number) => {
     const { source, target, sides, check } = await example();

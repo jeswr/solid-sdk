@@ -272,7 +272,7 @@ describe.sequential("real CSS 7.2 migration security", () => {
     const source = await emptyFolder(old, "acp");
     const destination = await emptyFolder(next, "wac");
     const saved = new Map<string, MoveRow>();
-    const run = async (signal?: AbortSignal) => {
+    const run = async (signal?: AbortSignal, onCopy?: () => void) => {
       const journal = {
         previous: structuredClone(saved),
         async put(row: MoveRow) {
@@ -282,7 +282,13 @@ describe.sequential("real CSS 7.2 migration security", () => {
       const sides = { source, target: destination, leaving: true, journal };
       const plan = await planMigration(sides);
       const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
-      return executeMigration(finalizePlan(plan, choices), { ...sides, signal });
+      return executeMigration(finalizePlan(plan, choices), {
+        ...sides,
+        signal,
+        onProgress({ phase }) {
+          if (phase === "copy") onCopy?.();
+        },
+      });
     };
     function intercept(fetcher: typeof fetch) {
       destination.http = createPodHttp({
@@ -334,6 +340,35 @@ describe.sequential("real CSS 7.2 migration security", () => {
     const file = await destination.http.get(to);
     expect(file.headers.get("content-type")).toBe("application/pdf");
     expect(await file.text()).toBe(data);
+  });
+
+  it("opens nested public folders and the file in one Continue on CSS", async () => {
+    const { old, source, destination, run } = await interruptedMove();
+    const folders = ["d/", "d/e/", "d/e/f/"];
+    for (const path of folders) {
+      await putFixture(source, path, "");
+      await setAccess(source, "acp", source.root + path, [
+        ownerRule(old.webId, true),
+        { public: true, scope: "both", allow: ["read"] },
+      ]);
+    }
+    const file = "d/e/f/note";
+    await putFixture(source, file, "my note", "text/plain");
+    const stop = new AbortController();
+    expect((await run(stop.signal, () => stop.abort())).cancelled).toBe(true);
+    const status = () =>
+      Promise.all(
+        [...folders, file].map(async (path) => {
+          const response = await boundedFetch(destination.root + path);
+          await response.arrayBuffer();
+          return response.status;
+        }),
+      );
+    expect(await status()).toEqual([401, 401, 401, 401]);
+    const result = await run();
+    expect(result).toMatchObject({ verified: true, copied: [], failed: [] });
+    expect(await status()).toEqual([200, 200, 200, 200]);
+    expect(result.unshared).toBeUndefined();
   });
 
   it("preserves a private folder when its owner saved the same lock again after a lost reply", async () => {

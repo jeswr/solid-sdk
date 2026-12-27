@@ -738,6 +738,22 @@ describe("a move kept after closing the tab", () => {
     expect(sessionStorage.getItem("pod-migrator:run-report:v1")).toBeNull();
   });
 
+  it("says that sharing is unfinished even when all the files have arrived", async () => {
+    vi.mocked(executeMigration).mockResolvedValueOnce({
+      ...result,
+      copied: [],
+      skipped: [{ url: `${sourceRoot}notes.txt`, reason: "It is already in the new pod" }],
+      unshared: [`${targetRoot}folder/`],
+    });
+    await review();
+    chooseAll();
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await screen.findByRole("button", { name: "Continue" });
+    expect(screen.getByRole("heading", { name: "Sharing is not finished" })).toBeVisible();
+    expect(screen.queryByText(/Everything is in your new pod already/)).toBeNull();
+  });
+
   it("blocks a stale review from another tab before execution", async () => {
     await review();
     const other = await openMove(pair, settings);
