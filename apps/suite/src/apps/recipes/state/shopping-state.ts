@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   applyShoppingListOperations,
   EMPTY_SHOPPING_LIST,
@@ -13,7 +14,7 @@ import {
 import { StorageError } from "@jeswr/storage-client";
 import { onDiscardUnsaved } from "@/lib/session/device-storage";
 import { isoDay } from "../lib/recipes";
-import { forgetOld, moveToPod, parseShopping } from "../lib/shopping";
+import { forgetOld, moveToPod, parseShopping, undoRecipeChange } from "../lib/shopping";
 import {
   copyKey as copyKeyFor,
   deviceKey,
@@ -39,7 +40,12 @@ export interface ShoppingSnapshot {
   /** A pod that can't keep a list leaves it on this device. */
   place: "pod" | "device";
 }
-type Queued = ShoppingListOperation & { id: string };
+type Queued = ShoppingListOperation & {
+  id: string;
+  recipe?: boolean;
+  /** Undo must not replace a later change to the servings. */
+  expected?: number | null;
+};
 
 /** Quick ticks go to the pod together. */
 const PAUSE_MS = 700;
@@ -72,7 +78,41 @@ const settles = (change: ShoppingListOperation) =>
     : change.op === "setAmount"
       ? `amount ${change.key}`
       : undefined;
-const plain = ({ id: _, ...change }: Queued) => change as ShoppingListOperation;
+const plain = ({ id: _, recipe: _recipe, expected: _expected, ...change }: Queued) =>
+  change as ShoppingListOperation;
+const operations = (stored: unknown) =>
+  parseShoppingListOperations(stored).filter(
+    (change): change is Queued => "id" in change && typeof change.id === "string",
+  );
+const applies = (list: ShoppingListData, change: Queued) =>
+  change.op !== "setAmount" ||
+  change.expected === undefined ||
+  (list.amounts[change.key] ?? null) === change.expected;
+
+/** A receipt for each field still owned by an Add. A later edit to that
+ * field retires its receipt, including when a second tab sends the queue. */
+function receipts(before: ShoppingListData, changes: Queued[], earlier: Queued[]) {
+  const byField = new Map(earlier.map((change) => [settles(change), change]));
+  const applied = new Map<string, Queued>();
+  for (const change of changes) {
+    const field = settles(change);
+    if (!field) continue;
+    // A retry of a batch another tab already saved can be a no-op. Keep its receipt.
+    if (change.recipe && byField.get(field)?.id === change.id) continue;
+    const previous = applied.get(field);
+    applied.set(field, change);
+    byField.delete(field);
+    if (!change.recipe) continue;
+    const [undo] = undoRecipeChange(before, change, previous);
+    if (undo)
+      byField.set(field, {
+        ...undo,
+        id: change.id,
+        ...(change.op === "setAmount" && { expected: change.amount }),
+      });
+  }
+  return [...byField.values()];
+}
 
 /**
  * The one shopping list of a recipe box. A change is kept on this device at once and shown, and is
@@ -105,17 +145,16 @@ export function createShoppingState(
   const savedKey = place === "device" ? copyKey : queueKey;
   /** Whether what was last written here outlives this page. */
   let kept = true;
-  const queue = () =>
-    parseShoppingListOperations(readDevice(queueKey)).filter(
-      (change): change is Queued => "id" in change && typeof change.id === "string",
-    );
+  const queue = () => operations(readDevice(queueKey));
+  const recent = () => operations((readDevice(copyKey) as { undo?: unknown } | undefined)?.undo);
   /** Changes that no longer fit are left out of the picture; the pod decides about them. */
   const shown = (changes: Queued[]) => {
     const list = copy ?? EMPTY_SHOPPING_LIST;
+    const applicable = changes.filter((change) => applies(list, change));
     try {
-      return applyShoppingListOperations(list, changes);
+      return applyShoppingListOperations(list, applicable);
     } catch {
-      return changes.reduce((now, change) => {
+      return applicable.reduce((now, change) => {
         try {
           return applyShoppingListOperations(now, [change]);
         } catch {
@@ -143,10 +182,18 @@ export function createShoppingState(
     if (snapshot.temporary !== temporary) onBusy(snapshot.temporary);
     for (const listener of listeners) listener();
   };
-  const takeCopy = (list: ShoppingListData) => {
+  const takeCopy = (list: ShoppingListData, undo = recent()) => {
     copy = list;
     failed = false;
-    if (keepCopy && alive) kept = writeDevice(copyKey, list);
+    if (keepCopy && alive) {
+      const got = new Set(list.got);
+      const valid = undo.filter((change) =>
+        change.op === "untick"
+          ? got.has(change.key)
+          : change.op === "setAmount" && applies(list, change),
+      );
+      kept = writeDevice(copyKey, valid.length ? { ...list, undo: valid } : list);
+    }
   };
   const putQueue = (changes: Queued[]) => {
     if (!changes.length) removeDevice(queueKey);
@@ -156,6 +203,7 @@ export function createShoppingState(
     clearTimeout(timer);
     timer = setTimeout(() => void send(), delay);
   };
+  const undoRequested = new Set<string>();
   async function send(): Promise<void> {
     clearTimeout(timer);
     if (sending) {
@@ -169,10 +217,26 @@ export function createShoppingState(
       await inTurn(queueKey, async () => {
         // Read here, since another tab may just have sent them.
         for (let changes = queue(); changes.length; changes = queue()) {
-          const saved = await store.changeShoppingList(changes.map(plain));
+          let prior = copy ?? EMPTY_SHOPPING_LIST;
+          let applied = changes;
+          const saved = await store.changeShoppingList(
+            changes.some((change) => change.recipe || change.expected !== undefined)
+              ? (before) => {
+                  prior = before;
+                  applied = changes.filter((change) => applies(before, change));
+                  return applied.map(plain);
+                }
+              : changes.map(plain),
+          );
           const sent = new Set(changes.map(({ id }) => id));
-          takeCopy(saved);
-          putQueue(queue().filter(({ id }) => !sent.has(id)));
+          const undo = receipts(prior, applied, recent());
+          const pending = queue();
+          const remaining = pending.filter(({ id }) => !sent.has(id));
+          // Absence from the queue can also mean another tab sent it. Only an
+          // explicit Undo reverses a write, ahead of any newer work.
+          const cancelled = undo.filter(({ id }) => sent.has(id) && undoRequested.has(id));
+          takeCopy(saved, undo);
+          putQueue([...cancelled, ...remaining]);
         }
       });
       problem = undefined;
@@ -185,6 +249,7 @@ export function createShoppingState(
             ? "access"
             : "unreachable";
     }
+    undoRequested.clear();
     sending = false;
     if (sendAgain && alive) schedule(0);
     else if (problem && alive) {
@@ -215,7 +280,7 @@ export function createShoppingState(
     emit();
   }
   /** Keeps the changes and shows them. False when the list would be too long. */
-  function change(changes: readonly ShoppingListOperation[]): boolean {
+  function change(changes: readonly ShoppingListOperation[], recipeId?: string): boolean {
     const before = shown(queue());
     const next = parseShoppingListOperations([
       ...forgetOld(before, isoDay(new Date())),
@@ -227,19 +292,52 @@ export function createShoppingState(
     } catch {
       return false;
     }
+    const batch = next.map((change) => ({
+      ...change,
+      id: recipeId ?? crypto.randomUUID(),
+      ...(recipeId && { recipe: true }),
+    }));
     if (place === "device") {
-      takeCopy(after);
+      takeCopy(after, receipts(before, batch, recent()));
       emit();
       return true;
     }
     const settled = new Set(next.map(settles));
     putQueue([
-      ...queue().filter((earlier) => !settles(earlier) || !settled.has(settles(earlier))),
-      ...next.map((change) => ({ ...change, id: crypto.randomUUID() })),
+      ...queue().filter(
+        (earlier) =>
+          recipeId || earlier.recipe || !settled.has(settles(earlier)) || !settles(earlier),
+      ),
+      ...batch,
     ]);
     emit();
     schedule(PAUSE_MS);
     return true;
+  }
+  /** Cancel by batch ID until sent. Once sent, reverse only confirmed changes. */
+  function addRecipe(changes: readonly ShoppingListOperation[]) {
+    const id = crypto.randomUUID();
+    if (!change(changes, id)) return;
+    const reverse = () => {
+      const later = new Set(queue().map(settles));
+      // The storage event for the saved list may not have reached this tab yet.
+      // Check the amount on the actual pod version when sending.
+      const undo = recent().filter((item) => item.id === id && !later.has(settles(item)));
+      return !undo.length || change(undo);
+    };
+    return () => {
+      const pending = queue();
+      if (!pending.some((item) => item.id === id)) return reverse();
+      putQueue(pending.filter((item) => item.id !== id));
+      emit();
+      if (sending) undoRequested.add(id);
+      // Another tab may already be committing this batch. Once its turn ends,
+      // reverse only what it confirmed, if anything.
+      void inTurn(queueKey, async () => {
+        reverse();
+      });
+      return true;
+    };
   }
   const onOnline = () => void refresh();
   const onHidden = () => {
@@ -256,6 +354,7 @@ export function createShoppingState(
     }),
     onDiscardUnsaved((owner) => {
       if (owner !== webId) return;
+      undoRequested.clear();
       putQueue([]);
       emit();
     }),
@@ -275,6 +374,7 @@ export function createShoppingState(
     },
     getSnapshot: () => snapshot,
     change,
+    addRecipe,
     /** Reads the list the first time it is looked at. */
     open() {
       if (opened) return;

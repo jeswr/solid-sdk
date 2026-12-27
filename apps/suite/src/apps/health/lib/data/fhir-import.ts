@@ -22,7 +22,7 @@ import {
 import { pause } from "../pause";
 import { SIMPLE, schedule, toFhirRecords } from "./export";
 import { byKnownMonth, MOST_IN_A_MONTH } from "./import";
-import { changeShard, type HealthStore, NO_TIME } from "./metrics";
+import { changeShard, type HealthStore } from "./metrics";
 import {
   type ClinicalKind,
   isRecordDate,
@@ -34,6 +34,7 @@ import {
 
 interface Reading {
   sample: Omit<Measurement, "iri">;
+  day?: string;
   diastolic?: number;
   began: boolean;
   key: string;
@@ -46,6 +47,7 @@ interface Item {
 export interface HealthFile {
   readings: Reading[];
   records: (Item & { id: string })[];
+  conflictingMedicines: (Item & { id: string })[];
   workouts: number;
   doses: number;
   unsupported: number;
@@ -81,7 +83,9 @@ function reading(resource: ObservationResource, counts: Map<string, number>): Re
   const code = resource.code.coding[0].code;
   const sleep = code === METRIC_CODES.sleepDuration.code;
   const untimed = isRecordDate(time);
-  const at = new Date(untimed ? `${time}T12:00:00` : time);
+  // Only use a UTC date to choose the monthly document. Persist the original
+  // calendar day so a reader in another time zone never sees a made-up time.
+  const at = new Date(untimed ? `${time}T12:00:00Z` : time);
   const [line, detail, extra] = resource.note[0].text.split("\n", 3);
   const source = line?.startsWith("Source: ") ? line.slice(8).trim() : "";
   if (!source || source.length > 256 || extra !== undefined) return;
@@ -128,12 +132,12 @@ function reading(resource: ObservationResource, counts: Map<string, number>): Re
     key,
     occurrence,
     began,
+    ...(untimed ? { day: time } : {}),
     sample: {
       kind,
       at,
       source,
       value: sleep ? duration : amount,
-      ...(untimed ? { note: NO_TIME } : {}),
     },
     ...(diastolic === undefined ? {} : { diastolic }),
   };
@@ -184,10 +188,48 @@ function record(resource: Clinical, timeZone: string): Item | undefined {
   return medicine(resource, draft) ? { kind: "medications", draft } : undefined;
 }
 
+const recordKey = ({ date, name }: RecordDraft) =>
+  JSON.stringify([date, name.trim().toLowerCase()]);
+
+/** The restore key can hold only one prescription. Resolve the entire file before
+ * offering any of its medicines, so file order can never choose a dose. */
+function separatePrescriptions(plan: HealthFile) {
+  const regimens = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const { kind, draft } of plan.records) {
+    if (kind !== "medications") continue;
+    const key = recordKey(draft);
+    const signature = JSON.stringify([
+      draft.dose,
+      draft.frequency,
+      [...draft.times].sort(),
+      draft.timeZone,
+      draft.endDate,
+    ]);
+    if (regimens.has(key) && regimens.get(key) !== signature) conflicts.add(key);
+    regimens.set(key, signature);
+  }
+  if (!conflicts.size) return;
+  const records = plan.records;
+  plan.records = [];
+  for (const item of records) {
+    if (item.kind === "medications" && conflicts.has(recordKey(item.draft)))
+      plan.conflictingMedicines.push(item);
+    else plan.records.push(item);
+  }
+}
+
 /** Local preview only. No patient links, requests or writes. */
 export function previewHealthFile(json: string): HealthFile {
   const bundle = assertFhirBundle(JSON.parse(json));
-  const plan: HealthFile = { readings: [], records: [], workouts: 0, doses: 0, unsupported: 0 };
+  const plan: HealthFile = {
+    readings: [],
+    records: [],
+    conflictingMedicines: [],
+    workouts: 0,
+    doses: 0,
+    unsupported: 0,
+  };
   const counts = new Map<string, number>();
   const zone = localZone();
   for (const { resource } of bundle.entry ?? []) {
@@ -208,13 +250,12 @@ export function previewHealthFile(json: string): HealthFile {
       else plan.unsupported++;
     }
   }
+  separatePrescriptions(plan);
   return plan;
 }
 
 const EVER = { start: new Date(-8.64e15), end: new Date(8.64e15) };
 const blank = (): RestoreProgress => ({ added: 0, kept: 0, full: 0 });
-const recordKey = ({ date, name }: RecordDraft) =>
-  JSON.stringify([date, name.trim().toLowerCase()]);
 
 /**
  * Export UUIDs and resource numbers change on each download. Instead, match the reading as
@@ -277,7 +318,7 @@ export async function saveHealthFile(
         else if (parts.length > room) saved.full++;
         else {
           for (const part of parts) {
-            addMeasurement(document, part);
+            addMeasurement(document, part, item.day);
             document.observation(part.iri).patient = owner;
           }
           room -= parts.length;

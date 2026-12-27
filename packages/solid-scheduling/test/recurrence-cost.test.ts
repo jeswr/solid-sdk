@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** A repeating event in a pod may be written by anyone, and expanding it must not hold up a page. */
 import { describe, expect, it } from "vitest";
 import {
@@ -52,6 +53,15 @@ it("keeps numbered monthly weekdays in the model and across months of different 
     );
   for (const frequency of ["DAILY", "WEEKLY", "YEARLY"] as const)
     expect(() => validateRule({ frequency, byDay: ["1FR"] })).toThrow("weekday");
+});
+
+it("refuses mixed monthly weekdays instead of losing the Mondays and first Tuesday", () => {
+  const march = (byDay: RecurrenceRule["byDay"]) =>
+    starts(event("2027-03-01", { frequency: "MONTHLY", byDay }), "2027-03-01", "2027-04-01");
+  expect(march(["MO"])).toHaveLength(5);
+  expect(march(["1TU", "-1FR"])).toEqual(["2027-03-02", "2027-03-26"]);
+  expect(() => march(["MO", "1TU"])).toThrow(/numbered weekdays/);
+  expect(() => march(["-1FR", "MO"])).toThrow(/numbered weekdays/);
 });
 
 describe("a series made to be slow", () => {

@@ -21,7 +21,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn() }),
 }));
 // Radix portals must be imported after the DOM harness installs document.
-const { HealthProvider } = await import("../src/apps/health/state/health-context");
+const { HealthProvider, useHealth } = await import("../src/apps/health/state/health-context");
+const { WaitingToSend } = await import("../src/apps/health/state/device-log");
 const { MedicationToday } = await import("../src/apps/health/components/medication-today");
 const { RecordsView } = await import("../src/apps/health/components/records-view");
 const { MetricView } = await import("../src/apps/health/components/metric-view");
@@ -263,6 +264,110 @@ it("keeps a dose offline only by choice and shows that it has yet to reach the p
     await connection(true);
     Reflect.deleteProperty(navigator, "onLine");
   }
+});
+
+it.each([
+  "daily",
+  "none",
+] as const)("keeps an offline dose of 5 mg for review without crediting its 10 mg replacement (%s)", async (frequency) => {
+  const { session, store, add } = await setup();
+  await add("medications", "pill", { frequency, dose: "5 mg" });
+  const [before] = await loadRecords(store, "medications");
+  if (!before?.etag) throw new Error("Missing prescription");
+  const entry = {
+    type: "dose" as const,
+    id: `dose-${crypto.randomUUID()}`,
+    statement: before.iri,
+    name: before.name,
+    etag: before.etag,
+    outcome: "taken" as const,
+    at: NOW.toISOString(),
+    scheduledAt: frequency === "daily" ? shift(NOW, 0).toISOString() : null,
+  };
+  keepEntry(session, entry);
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "pill",
+    { ...before, dose: "10 mg" },
+    { etag: before.etag },
+    NOW,
+  );
+  function Summary() {
+    const { device, clock } = useHealth();
+    return h("div", null, h(MedicationToday), h(WaitingToSend, { device, clock }));
+  }
+  try {
+    const view = await mount(h(HealthProvider, { session, children: h(Summary) }));
+    await eventually(() => expect(view.host.textContent).toContain("The medicine changed"));
+    await eventually(() => expect(view.host.textContent).toContain("10 mg"));
+    expect(waiting(session).entries).toEqual([entry]);
+    expect(await loadDoses(store, doseRange(NOW))).toEqual([]);
+    const expected = frequency === "daily" ? "1 to take now" : "No dose logged";
+    expect(view.host.textContent).toContain(expected);
+    await view.unmount();
+    const list = await mount(
+      h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+    );
+    await eventually(() => expect(list.host.textContent).toContain("10 mg"));
+    await eventually(() =>
+      expect(list.host.textContent).toContain(frequency === "daily" ? "Due today" : expected),
+    );
+    expect(list.host.textContent).not.toContain("Last taken");
+  } finally {
+    localStorage.clear();
+  }
+});
+
+it("abandons a queued Undo if its device copy disappears during a write conflict", async () => {
+  let writes = 0;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (init?.method === "PUT" && /\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))) {
+      writes++;
+      if (writes === 1) {
+        localStorage.clear();
+        return new Response(null, { status: 412 });
+      }
+    }
+    return next(input, init);
+  });
+  await add("medications", "pill");
+  const dose = {
+    id: `dose-${crypto.randomUUID()}`,
+    statement: `${ROOT}health/medications/pill.ttl#it`,
+    outcome: "taken" as const,
+    at: NOW,
+    scheduledAt: shift(NOW, 0),
+  };
+  await logDoses(store, OWNER, [dose]);
+  keepEntry(session, {
+    ...dose,
+    type: "dose",
+    name: "Example pill",
+    etag: '"previous"',
+    at: dose.at.toISOString(),
+    scheduledAt: dose.scheduledAt.toISOString(),
+  });
+  function Screen() {
+    const { device, clock, saving } = useHealth();
+    return h(
+      "div",
+      { "data-saving": saving },
+      h(MedicationToday),
+      h(WaitingToSend, { device, clock }),
+    );
+  }
+  const view = await mount(h(HealthProvider, { session, children: h(Screen) }));
+  await eventually(() => expect(view.host.textContent).toContain("The medicine changed"));
+  await click(button("Undo Example pill", view.host));
+  await eventually(() => {
+    expect(writes).toBeGreaterThan(0);
+    expect(view.host.querySelector("[data-saving]")?.getAttribute("data-saving")).toBe("0");
+  });
+  expect(writes).toBe(1);
+  expect(await loadDoses(store, doseRange(NOW))).toMatchObject([{ outcome: "taken" }]);
+  await eventually(() => button("Undo Example pill", view.host));
 });
 
 it("undoes a dose on the pod even if its local receipt couldn't be cleared", async () => {

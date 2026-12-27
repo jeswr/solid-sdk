@@ -217,6 +217,7 @@ function Envelope({
             month={month}
             key={month}
             assigned={assigned}
+            canRestore={linked}
           />
           {!withheld && carried !== 0 && (
             <span>

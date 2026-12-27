@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { EVENT_STATUS, type Invitation } from "@jeswr/solid-events";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -10,7 +11,7 @@ import {
 import { discoverCalendars, isPrivateCalendar } from "@/apps/calendar/state/repository";
 import type { CalendarInfo } from "@/apps/calendar/state/view";
 import type { PodSession } from "@/lib/session/pod-session";
-import { calendarEntry } from "../lib/calendar";
+import { calendarBlock, calendarEntry } from "../lib/calendar";
 
 const live = (event: Invitation | undefined) =>
   event?.publication === "published" && event.eventStatus !== EVENT_STATUS.cancelled;
@@ -83,6 +84,12 @@ export function ownCalendar(session: PodSession) {
   async function follow(url: string, adding: boolean, sure: boolean) {
     const event = latest.get(url) as Invitation;
     const was = shown.get(url) ?? event;
+    const blocked = live(event) && calendarBlock(event);
+    if (blocked) {
+      toast.warning(`Couldn't copy '${event.name}'. ${blocked}`);
+      // The last successful version is still the one to compare on edit or cancellation.
+      return;
+    }
     const found = await discoverCalendars(session);
     if (!live(event)) await takeOut(event, sure ? undefined : was, found);
     else {

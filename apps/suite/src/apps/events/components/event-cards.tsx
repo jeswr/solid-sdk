@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   currentDate,
@@ -96,7 +97,7 @@ export function EventCard({
   const day = firstDate(event, now)?.day;
   const repeats = repeatText(event, false);
   const summary = summariseRsvps(
-    day ? repliesOn(state.replies, day) : state.replies,
+    repliesOn(state.replies, day),
     { ...date, url: entities.Event.subject(event.url) },
     now,
   );

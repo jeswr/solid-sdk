@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   currentDate,
@@ -15,7 +16,7 @@ import { Badge, Button } from "@jeswr/suite-ui";
 import { CalendarDays, Globe2, MapPin, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
-import { calendarSkips } from "../lib/calendar";
+import { calendarBlock, calendarSkips } from "../lib/calendar";
 import { period } from "../lib/format";
 import { deviceZone } from "../lib/forms";
 import { mapHref } from "../lib/links";
@@ -71,6 +72,7 @@ export function EventHeader({
   const status = statusOf(event);
   const date = picked ? onDate(event, picked) : currentDate(event);
   const repeats = repeatText(event);
+  const blocked = calendarBlock(event);
   return (
     <header className="ev-head">
       {image && shown && (
@@ -107,12 +109,14 @@ export function EventHeader({
                     time zone.
                   </span>
                 )}
-                {calendarSkips(event, picked) && (
+                {calendarSkips(event, picked) ? (
                   <span className="ev-repeats">
                     The clocks jump forward. Calendar skips this date
-                    {repeatOf(event)?.count && " and may show an extra date at the end"}. Use the
-                    time shown here.
+                    {repeatOf(event)?.count && " and may show an extra date at the end"}. Add the
+                    dates by hand.
                   </span>
+                ) : (
+                  blocked && <span className="ev-repeats">{blocked}</span>
                 )}
               </span>
             ) : (

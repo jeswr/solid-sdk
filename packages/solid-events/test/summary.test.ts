@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, it } from "vitest";
-import { type Reply, RSVP_RESPONSE, summariseRsvps } from "../src/index.js";
+import { laterReply, type Reply, RSVP_RESPONSE, summariseRsvps } from "../src/index.js";
 
 const event = { url: "https://host.example/events/1/index.ttl#it" };
 const reply = (patch: Partial<Reply> = {}): Reply => ({
@@ -13,6 +14,28 @@ const reply = (patch: Partial<Reply> = {}): Reply => ({
   additionalGuests: 2,
   repliedAt: new Date("2026-11-11T12:00:00Z"),
   ...patch,
+});
+it("compares partial receipts by their best known time, then by pod URL", () => {
+  const older = reply();
+  const same = { repliedAt: older.repliedAt };
+  expect(laterReply({}, same)).toBe(false);
+  expect(laterReply(same, {})).toBe(false);
+  expect(laterReply(same, same)).toBe(false);
+  expect(laterReply(older, same)).toBe(true);
+  expect(laterReply(same, older)).toBe(false);
+  const receivedAt = new Date(+older.repliedAt + 1_000);
+  expect(laterReply({ receivedAt }, older)).toBe(true);
+  expect(laterReply(older, { receivedAt })).toBe(false);
+});
+it("orders different guests with the same receipt time by URL", () => {
+  const first = reply({
+    agent: undefined,
+    verifiedAgent: undefined,
+    displayName: "Jo",
+    guestKey: "one",
+  });
+  const second = { ...first, url: `${first.url}2`, guestKey: "two" };
+  expect(summariseRsvps([second, first], event).unverified).toEqual([first, second]);
 });
 it("tallies an empty invitation without capacity", () => {
   expect(summariseRsvps([], event)).toMatchObject({

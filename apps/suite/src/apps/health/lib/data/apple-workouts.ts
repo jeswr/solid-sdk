@@ -53,7 +53,7 @@ export function appleWorkoutPlace(
 const pathOf = (place: string) => `${FOLDER}${place.split("#")[0]}`;
 const byAddress = (document: HealthDocument) =>
   new Map(workouts(document).map((workout) => [workout.iri, workout]));
-// Calories are left out: only a file gives them, and it may have done so later than the rest.
+// Direct deletion accepts a later calorie fill. Undo also checks who supplied that energy.
 const same = (a: WorkoutSummary, b: WorkoutSummary) =>
   a.start?.getTime() === b.start?.getTime() &&
   a.end?.getTime() === b.end?.getTime() &&
@@ -66,7 +66,7 @@ const AT_ONCE = 200;
 /** Health reads a document whole and none over 16 MiB, so a year with more couldn't be opened. */
 export const MOST_IN_A_YEAR = 10_000;
 
-/** Only the missing fields filled in on an existing workout. */
+/** Only fields we filled in. A digest alone is a file upload without a year edit. */
 export interface WorkoutFill {
   iri: string;
   calories?: number;
@@ -151,7 +151,7 @@ export async function saveAppleWorkouts(
   items: readonly AppleWorkout[],
   fingerprint: (identity: string) => Promise<string>,
   onYear: (saved: SavedYear) => void,
-  onTry: (saved: SavedYear) => void = () => {},
+  onInterrupted: (receipts: Pick<SavedYear, "added" | "filled">) => void = () => {},
   options: Partial<RouteChoice> = {},
 ): Promise<void> {
   const { files, signal } = options;
@@ -175,42 +175,66 @@ export async function saveAppleWorkouts(
     signal?.throwIfAborted();
     let saved = emptyYear();
     const uploaded = new Map<string, RouteReceipt>();
-    let beforeWrite = true;
+    let unconfirmed = false;
     let stopAfter: number | undefined;
     const reported = new Set<string>();
     try {
-      await changeShard(store, path, async (document) => {
-        beforeWrite = true;
-        saved = emptyYear();
-        const there = byAddress(document);
-        let batch: RouteCandidate[] = [];
-        for (const [index, item] of year.entries()) {
-          const through = stopAfter ?? year.length;
-          if (index >= through) break;
-          if (index % AT_ONCE === AT_ONCE - 1) await pause();
-          // Cancel can arrive during the read or a pause, with or without routes.
-          // Only files already sent need us to finish writing their links.
-          if (!uploaded.size) signal?.throwIfAborted();
-          const candidate = prepare(document, owner, there, item, saved);
-          if (!choice) continue;
-          if (candidate.references.length) batch.push(candidate);
-          if (batch.length === ROUTES_AT_ONCE || (index + 1 === through && batch.length)) {
-            await attachRoutes(store, document, choice, batch, saved.routes, uploaded, initialize);
+      await changeShard(
+        store,
+        path,
+        async (document) => {
+          saved = emptyYear();
+          const there = byAddress(document);
+          let batch: RouteCandidate[] = [];
+          for (const [index, item] of year.entries()) {
+            const through = stopAfter ?? year.length;
+            if (index >= through) break;
+            if (index % AT_ONCE === AT_ONCE - 1) await pause();
+            // Cancel can arrive during the read or a pause, with or without routes.
+            // Only files already sent need us to finish writing their links.
             if (!uploaded.size) signal?.throwIfAborted();
-            for (const { iri } of batch) reported.add(iri);
-            choice.onRoutes?.(completed + reported.size);
-            batch = [];
+            const candidate = prepare(document, owner, there, item, saved);
+            if (!choice) continue;
+            if (candidate.references.length) batch.push(candidate);
+            if (batch.length === ROUTES_AT_ONCE || (index + 1 === through && batch.length)) {
+              await attachRoutes(
+                store,
+                document,
+                choice,
+                batch,
+                saved.routes,
+                uploaded,
+                initialize,
+              );
+              if (!uploaded.size) signal?.throwIfAborted();
+              for (const { iri } of batch) reported.add(iri);
+              choice.onRoutes?.(completed + reported.size);
+              batch = [];
+            }
+            if (signal?.aborted) stopAfter ??= index + 1;
           }
-          if (signal?.aborted) stopAfter ??= index + 1;
-        }
-        if (!uploaded.size) signal?.throwIfAborted();
-        onTry(saved);
-        beforeWrite = false;
-        return saved.filled.length + saved.added.length > 0;
-      });
+          // Freeze the whole prepared prefix before the first PUT. Cancel during
+          // that PUT must not truncate a retry before its last batch is linked.
+          stopAfter ??= year.length;
+          if (!uploaded.size) signal?.throwIfAborted();
+          return saved.filled.length + saved.added.length > 0;
+        },
+        {
+          onUnconfirmed: () => {
+            unconfirmed = true;
+          },
+        },
+      );
     } catch (error) {
-      // No attempt to write the year, but there may be a route to take back.
-      if (beforeWrite && uploaded.size) onTry({ ...emptyYear(), filled: [...uploaded.values()] });
+      // A lost reply can leave both edits and files. A refusal, or a failed
+      // reread after a conflict, can leave only our own unlinked uploads.
+      if (unconfirmed) onInterrupted(saved);
+      else {
+        const filled: WorkoutFill[] = [];
+        for (const { iri, routeDigest } of uploaded.values())
+          if (routeDigest) filled.push({ iri, routeDigest });
+        if (filled.length) onInterrupted({ added: [], filled });
+      }
       throw error;
     }
     completed += reported.size;
@@ -245,19 +269,18 @@ interface UndoItem {
 async function unlink(
   store: HealthStore,
   document: HealthDocument,
-  change: SavedWorkout | WorkoutFill,
+  change: { iri: string; gpx?: string | undefined; routeDigest?: string },
 ): Promise<"unchanged" | "removed" | "replaced"> {
-  const { iri, routeDigest } = change;
-  if (!routeDigest) return "unchanged";
-  // A retry with routes off can save the summary without a link after an earlier
-  // attempt uploaded the file. The digest is still our receipt for that address.
+  const { iri, gpx, routeDigest } = change;
+  if (!gpx && !routeDigest) return "unchanged";
+  // A receipt can cover the link, the file, or both. Never remove an
+  // unattached upload if another import has since linked it to the workout.
   const expected = ownRoute(store, iri).gpx;
-  const gpx = change.gpx ?? expected;
   const file = routeFields(document, iri);
   if (
-    gpx !== expected ||
-    (file.specified && (file.gpx !== gpx || file.format !== "application/gpx+xml")) ||
-    !(await removeMatchingRoute(store, { iri, gpx, routeDigest }))
+    (gpx && gpx !== expected) ||
+    (file.specified && (!gpx || file.gpx !== gpx || file.format !== "application/gpx+xml")) ||
+    (routeDigest && !(await removeMatchingRoute(store, { iri, routeDigest })))
   )
     return "replaced";
   if (!file.gpx) return "unchanged";
@@ -286,8 +309,14 @@ export async function undoAppleWorkouts(
     year.set(iri, item);
     return item;
   }
-  for (const workout of added) itemFor(workout.iri).added = workout;
-  for (const change of filled) itemFor(change.iri).filled = change;
+  for (const workout of added) {
+    const item = itemFor(workout.iri);
+    item.added = { ...item.added, ...workout };
+  }
+  for (const change of filled) {
+    const item = itemFor(change.iri);
+    item.filled = { ...item.filled, ...change };
+  }
   let kept = 0;
   for (const [path, year] of years) {
     let left = 0;
@@ -298,18 +327,22 @@ export async function undoAppleWorkouts(
       let changed = false;
       for (const [iri, { added: workout, filled: fill }] of year) {
         const now = there.get(iri);
-        const link = await unlink(
-          store,
-          document,
-          (workout?.routeDigest ? workout : (fill ?? workout)) as SavedWorkout | WorkoutFill,
-        );
+        const link = await unlink(store, document, { ...workout, ...fill, iri });
         if (link === "removed") changed = true;
         let keep = link === "replaced";
         if (workout) {
           // An interrupted import can add a workout on its first try and fill in
           // the route on the next. Only a link verified by unlink belongs to us.
           const expected = link === "removed" ? { ...workout, gpx: now?.gpx } : workout;
-          if (now && !keep && same(now, expected)) taken.push(iri);
+          const calories = fill?.calories ?? workout.calories;
+          if (
+            now &&
+            !keep &&
+            same(now, expected) &&
+            now.calories === calories &&
+            (calories !== undefined || !energyOf(document, iri).hasValue)
+          )
+            taken.push(iri);
           else if (now || mentions(document, iri)) keep = true;
         } else if (!now) keep ||= mentions(document, iri);
         else if (fill?.calories !== undefined && now.calories !== undefined) {

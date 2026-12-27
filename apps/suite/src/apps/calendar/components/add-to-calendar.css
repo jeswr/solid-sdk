@@ -1,12 +1,17 @@
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
 /* Used inside other apps, so it stands apart from calendar.css. */
 .cal-add {
   display: grid;
   gap: 12px;
   width: min(320px, calc(100vw - 24px));
+  max-height: min(85dvh, var(--radix-popover-content-available-height, 85dvh));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   font-size: var(--text-base);
 }
 .cal-add > *,
+.cal-add-review p,
 .cal-add form,
 .cal-add [role="alert"] {
   margin: 0;
@@ -16,6 +21,7 @@
   font-weight: 600;
 }
 .cal-add form,
+.cal-add-review,
 .cal-add [role="alert"] {
   display: grid;
   gap: 12px;

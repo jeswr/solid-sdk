@@ -77,6 +77,9 @@ Patches compare the edited envelopes with their displayed values, retain other a
 and use strong ETags/create preconditions. On 412 only an already fulfilled intent succeeds;
 other changes are surfaced without overwriting them. Copying a month requires a target whose
 assignments are absent or all zero; any concurrent nonzero assignment still prevents copying.
+Only the tab whose write succeeded can offer Undo. Before restoring assignments, Money
+checks that each category is still present and eligible for spending, even for a zero row
+that a merge would have left unchanged.
 
 ## Category targets
 
@@ -92,3 +95,9 @@ targets. Merging a category leaves its target alone so Undo can reveal it again.
 Removing a target clears its membership, target fields and unshared amount, preserving
 other records, metadata and all budget assignments. Saving uses the same owner check
 and conditional writes as other budget files.
+
+When setting money aside, tabs use a Web Lock per Money folder and currency where supported.
+The app checks the available pool before the write and again afterwards. A pod cannot
+update two monthly files atomically. If the full contribution no longer fits, Money tries
+to restore just that assignment to its previous value. If the value changed or the result
+is uncertain, it asks the person to check the assignment and Ready to assign.

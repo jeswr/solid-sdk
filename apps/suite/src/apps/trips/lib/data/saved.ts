@@ -18,14 +18,31 @@ export const MAX_SAVED = 1024 * 1024;
 export const savedTripsKey = (webId: string, storageUrl: string) =>
   `${SAVED_TRIPS_PREFIX}${webId}\u0000${storageUrl}`;
 
-export type SeenReaders = Record<string, Readers>;
+/** A revoked editor may have attached a booking. Remember only that sharing happened.
+ * The current audience alone determines whether replay requires consent. */
+export type SeenAudience = Readers & { sharedBefore?: true };
+export type SeenReaders = Record<string, SeenAudience>;
+export function previousReaders(seen: SeenReaders | undefined, id: string): SeenAudience {
+  const before = seen?.[id];
+  return before &&
+    Array.isArray(before.people) &&
+    Array.isArray(before.editors) &&
+    typeof before.link === "boolean"
+    ? before
+    : NOBODY;
+}
+
 /** The audience when these records were shown. Unknown permissions never imply consent. */
 export function seenReaders(
   { trips, reservations }: TripSnapshot,
   store: Pick<TripsStore, "readers">,
+  wasShared?: (id: string) => boolean,
 ): SeenReaders {
   return Object.fromEntries(
-    [...trips, ...reservations].map(({ id }) => [id, store.readers(id) ?? NOBODY]),
+    [...trips, ...reservations].map(({ id }) => {
+      const current = store.readers(id) ?? NOBODY;
+      return [id, wasShared?.(id) ? { ...current, sharedBefore: true } : current];
+    }),
   );
 }
 export interface SavedTrips {

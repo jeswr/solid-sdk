@@ -59,22 +59,22 @@ export async function loadBudgetHistory(client: MoneyClient): Promise<BudgetFile
 
 const keyOf = (row: Allocation) => JSON.stringify([row.categoryId, row.amount.currency]);
 const nonzero = (rows: readonly Allocation[]) => rows.filter((row) => row.amount.minor !== 0);
-function same(left: readonly Allocation[], right: readonly Allocation[]) {
-  return (
-    left.length === right.length &&
-    left.every((row) =>
-      right.some((other) => keyOf(row) === keyOf(other) && row.amount.minor === other.amount.minor),
-    )
+export function hasAssignments(rows: readonly Allocation[], expected: readonly Allocation[]) {
+  return expected.every((row) =>
+    rows.some((other) => keyOf(row) === keyOf(other) && row.amount.minor === other.amount.minor),
   );
 }
+function same(left: readonly Allocation[], right: readonly Allocation[]) {
+  return left.length === right.length && hasAssignments(right, left);
+}
 
-/** Patch only the edited envelopes. A stale intent cannot replace somebody else's assignments. */
+/** Patch only the edited envelopes. Only a confirmed write earns an Undo action. */
 export async function saveBudgetAssignments(
   client: MoneyClient,
   month: string,
   changes: readonly Allocation[],
   expected: readonly Allocation[],
-  guard: boolean | "unchanged" = false,
+  guard: boolean | "unchanged" | "undo" = false,
 ) {
   validateBudget(month, changes);
   validateBudget(month, expected);
@@ -94,12 +94,13 @@ export async function saveBudgetAssignments(
   // different category, must not spend the same pool twice or offer Undo for another writer.
   if (guard === "unchanged") {
     if (!same(current, expected)) throw new MoneyIoError(412);
-    return write();
+    await write();
+    return "written" as const;
   }
-  const emptyOnly = guard;
+  const emptyOnly = guard === true;
   const touched = (rows: readonly Allocation[]) => rows.filter((row) => keys.has(keyOf(row)));
   const comparable = (rows: readonly Allocation[]) => (emptyOnly ? nonzero(rows) : rows);
-  await reconcileMutation(
+  return reconcileMutation(
     current,
     (rows) =>
       same(comparable(touched(rows)), comparable(changes)) &&
@@ -110,6 +111,12 @@ export async function saveBudgetAssignments(
         (emptyOnly && nonzero(current).length > 0)
       )
         throw new MoneyIoError(412);
+      // Merging skips zero amounts, so a matching month can still refer to a former category.
+      if (guard === "undo") {
+        const eligible = spendingCategoryIds((await loadCategories(client)).categories);
+        if (changes.some(({ categoryId }) => !eligible.has(categoryId)))
+          throw new MoneyIoError(412);
+      }
       await write();
     },
     async () => {
@@ -184,6 +191,12 @@ export function incomeCategoryIds(categories: readonly Category[]): Set<string> 
   }
   walk(categoryTree(categories), false);
   return ids;
+}
+
+/** Only a current spending category can hold a target or have an assignment restored. */
+export function spendingCategoryIds(categories: readonly Category[]) {
+  const income = incomeCategoryIds(categories);
+  return new Set(categories.map(({ id }) => id).filter((id) => !income.has(id)));
 }
 
 /**

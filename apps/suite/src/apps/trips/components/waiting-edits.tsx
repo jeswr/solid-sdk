@@ -2,12 +2,7 @@
 "use client";
 import { Button, Textarea } from "@jeswr/suite-ui";
 import { useDiscardQuestion } from "@/components/discard-question";
-import {
-  changeText,
-  differences,
-  type OfflineChanges,
-  type Operation,
-} from "../lib/data/offline-changes";
+import { changeText, type OfflineChanges, type Operation } from "../lib/data/offline-changes";
 import { TicketButton } from "./tickets";
 
 /** Offline changes can be copied even when the trip itself is no longer shared. */
@@ -50,7 +45,7 @@ export function WaitingEdits({
           aria-label="Your changes"
           readOnly
           rows={4}
-          value={differences(waiting.base, waiting.now).map(changeText).join("\n\n")}
+          value={waiting.waiting.map(changeText).join("\n\n")}
         />
       )}
       <div className="tr-actions">

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * Events that repeat. One document holds them all: it says when the first date is, how it repeats
  * (an iCalendar rule), by which time zone's clock, and which days are left out. Every date is known
@@ -81,13 +82,16 @@ function wallOf(instant: number, zone: string): number {
 }
 /** When the zone's clock shows that: the first time if it does twice, and as much later as the
  * clocks jump if it never does. */
-function instantOf(wall: number, zone: string): number {
-  const [before, after] = [wall - DAY, wall + DAY].map(
-    (near) => wall - (wallOf(near, zone) - near),
-  );
-  const right = [before, after].filter((at) => wallOf(at as number, zone) === wall) as number[];
-  return right.length ? Math.min(...right) : (before as number);
+function resolveWall(wall: number, zone: string) {
+  if (zone === "UTC") return { instant: wall, shifted: false };
+  // At a repeated time the offset from the day before gives the first occurrence.
+  const before = wall - (wallOf(wall - DAY, zone) - (wall - DAY));
+  if (wallOf(before, zone) === wall) return { instant: before, shifted: false };
+  const after = wall - (wallOf(wall + DAY, zone) - (wall + DAY));
+  if (wallOf(after, zone) === wall) return { instant: after, shifted: false };
+  return { instant: before, shifted: true };
 }
+const instantOf = (wall: number, zone: string): number => resolveWall(wall, zone).instant;
 export const dayKey = (date: Date): string => date.toISOString().slice(0, 10);
 /** The value a day has in the model. */
 export const dayDate = (day: string): Date => new Date(`${day}T00:00:00Z`);
@@ -220,13 +224,17 @@ function dateAt(
   const zone = event.timeZone as string;
   const first = wallOf(+startDate, zone);
   const start = wall === first ? startDate : new Date(instantOf(wall, zone));
+  let deadline = rsvpDeadline;
+  if (rsvpDeadline && wall !== first) {
+    const due = instantOf(wall - first + wallOf(+rsvpDeadline, zone), zone);
+    // A missing local time can jump past the meeting. Keep the first date's lead time then.
+    deadline = new Date(due > +start ? +start - (+startDate - +rsvpDeadline) : due);
+  }
   return {
     day,
     start,
     ...(endDate && { end: new Date(+start + +endDate - +startDate) }),
-    ...(rsvpDeadline && {
-      deadline: new Date(instantOf(wall - first + wallOf(+rsvpDeadline, zone), zone)),
-    }),
+    ...(deadline && { deadline }),
   };
 }
 
@@ -309,12 +317,45 @@ export function currentDate<Event extends Timing>(event: Event, now = new Date()
 
 /** The replies that count for one date: those about every date, and those about this one. The
  * newest of a person's then says whether they come, so answering for all dates later replaces
- * what they said about one. */
+ * what they said about one. With no day (a one-off invitation), only undated answers count. */
 export function repliesOn<Reply extends Pick<RsvpData, "onDate">>(
   replies: readonly Reply[],
-  day: string,
+  day: string | undefined,
 ): Reply[] {
   return replies.filter((reply) => !reply.onDate || dayKey(reply.onDate) === day);
+}
+
+/** Both checks use the original schedule, including dates that can be restored.
+ * Keep a few results so rendering or changing the end needn't scan a long series again. */
+const schedules = new Map<string, { shortest: number; shifted: boolean }>();
+function inspectSchedule(event: Timing, repeat: Repeat) {
+  const zone = event.timeZone as string;
+  const key = JSON.stringify([+event.startDate, zone, event.repeats]);
+  const known = schedules.get(key);
+  if (known) return known;
+  let previous: number | undefined;
+  let shortest = Infinity;
+  let shifted = false;
+  for (const { wall } of daysOf(event, repeat)) {
+    if (previous === undefined) {
+      previous = +event.startDate;
+      continue;
+    }
+    const resolved = resolveWall(wall, zone);
+    shortest = Math.min(shortest, resolved.instant - previous);
+    shifted ||= resolved.shifted;
+    previous = resolved.instant;
+  }
+  const result = { shortest, shifted };
+  if (schedules.size >= 32) schedules.clear();
+  schedules.set(key, result);
+  return result;
+}
+
+/** Does Events move a missing local start forward where iCalendar would omit it? */
+export function hasClockGap(event: Timing): boolean {
+  const repeat = repeatOf(event);
+  return !!repeat && inspectSchedule(event, repeat).shifted;
 }
 
 /** Refuses a repetition that can't be kept to. */
@@ -326,7 +367,10 @@ export function validateRepeat(event: Timing): void {
   }
   const repeat = repeatOf(event);
   if (!repeat) throw new TypeError("Choose how the event repeats");
+  if (!event.endDate) return;
+  const length = +event.endDate - +event.startDate;
+  // Each offset is less than a day from UTC. Short events cannot overlap across this gap.
   const days = { day: 1, week: 7, month: 28 }[repeat.every] * repeat.interval;
-  if (event.endDate && +event.endDate - +event.startDate > days * DAY)
+  if (length > (days - 2) * DAY && length > inspectSchedule(event, repeat).shortest)
     throw new TypeError("Each date has to end before the next one starts");
 }

@@ -235,7 +235,7 @@ it("doesn't start or loop uploads for an account that just signed out", async ()
   } finally {
     await view.unmount();
     resume.resolve();
-    forgetEntry(session, entry);
+    await forgetEntry(session, entry);
   }
 });
 

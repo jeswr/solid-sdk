@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -63,7 +64,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { dateLocale } from "@/lib/dates";
-import { calendarDate, calendarEntry } from "../lib/calendar";
+import { calendarBlock, calendarDate, calendarEntry } from "../lib/calendar";
 import { count, moment, nameList } from "../lib/format";
 import { guestListText } from "../lib/guest-list-text";
 import { dateOn, planChange, planOf } from "../lib/invitations";
@@ -182,7 +183,6 @@ export function OrganiserDetail({
   const [access, setAccess] = useState<"private" | "shared" | "unknown">("private");
   const settled = saving === 0;
   const hosted = useHostedList(controller, fetch, event, replies, settled);
-  const current = summariseRsvps(replies.state.replies, event);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again after every change
   useEffect(() => {
     if (!stored || !draft || !settled) return;
@@ -218,9 +218,8 @@ export function OrganiserDetail({
   const chosen = useMemo(() => (day ? dateOn(event, day) : undefined), [event, day]);
   const picked = dates && (chosen ?? dates.first);
   const shownEvent = picked ? onDate(event, picked) : event;
-  const shownReplies = picked
-    ? repliesOn(replies.state.replies, picked.day)
-    : replies.state.replies;
+  const shownReplies = repliesOn(replies.state.replies, picked?.day);
+  const current = summariseRsvps(picked ? replies.state.replies : shownReplies, event);
   const counts = useMemo(
     () =>
       dates && !draft && replies.state.status === "ready"
@@ -487,7 +486,7 @@ export function OrganiserDetail({
                 Edit
               </Button>
             )}
-            {live && (
+            {live && !calendarBlock(event) && (
               <AddToCalendar
                 session={session}
                 entries={[calendarEntry(event)]}
@@ -740,11 +739,7 @@ export function OrganiserDetail({
           ) : (
             <RepliesPanel
               event={shownEvent}
-              replies={
-                picked
-                  ? { ...replies, state: { ...replies.state, replies: shownReplies } }
-                  : replies
-              }
+              replies={{ ...replies, state: { ...replies.state, replies: shownReplies } }}
               invitees={guests}
               organiser
               date={picked && longDay(picked.start)}

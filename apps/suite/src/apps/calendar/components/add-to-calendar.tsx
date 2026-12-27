@@ -8,7 +8,9 @@ import Link from "next/link";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
 import type { PodSession } from "@/lib/session/pod-session";
+import type { CalendarEvent } from "../lib/model";
 import {
+  type AddedEntry,
   type AddResult,
   addEntries,
   addedHref,
@@ -18,11 +20,12 @@ import {
   lastCalendarKey,
   removeAdded,
   resultMessage,
+  updateSchedule,
   usualCalendar,
 } from "../state/add-to-calendar";
 import { mayStillLoad } from "../state/first-calendar";
 import { CalendarPrivacyError, createCalendar, discoverCalendars } from "../state/repository";
-import { type CalendarInfo, PALETTE } from "../state/view";
+import { type CalendarInfo, eventDateRange, PALETTE, recurrenceSummary } from "../state/view";
 import "./add-to-calendar.css";
 
 export type { CalendarEntry } from "../state/add-to-calendar";
@@ -37,6 +40,18 @@ type State =
   | { step: "failed"; message: string; retry: () => void };
 
 const plural = (count: number) => (count === 1 ? "event" : `${count} events`);
+
+function Schedule({ event }: { event: CalendarEvent }) {
+  const rule = event.recurrence;
+  return (
+    <>
+      {eventDateRange(event)}
+      {rule && <> · {recurrenceSummary(rule)}</>}
+      {rule && event.timeZone && <> · {event.timeZone}</>}
+      {rule?.exceptDate?.length ? <> · {rule.exceptDate.length} skipped</> : null}
+    </>
+  );
+}
 
 /** The second occurrence of a local time when clocks go back can't be written as a
  * recurring local start. Keep the event visible and never give someone the wrong time. */
@@ -142,6 +157,18 @@ export function AddToCalendar({
       await removeAdded(session, result.entries);
       show({ step: "removed" });
     });
+  const update = (done: Extract<State, { step: "done" }>, entry: AddedEntry) =>
+    attempt(async (show) => {
+      show({ step: "working", label: "Updating schedule…" });
+      const updated = await updateSchedule(session, entry);
+      show({
+        ...done,
+        result: {
+          ...done.result,
+          entries: done.result.entries.map((one) => (one === entry ? updated : one)),
+        },
+      });
+    });
   const download = () =>
     void downloadCalendar(
       entries,
@@ -204,9 +231,31 @@ export function AddToCalendar({
           <>
             {state.result.entries.length > 0 && (
               <p role="status" className="cal-add-done">
-                <Check size={16} aria-hidden="true" />
+                {!state.result.entries.some((item) => item.different?.review) && (
+                  <Check size={16} aria-hidden="true" />
+                )}
                 {resultMessage(state.result)}
               </p>
+            )}
+            {state.result.entries.map(
+              (entry) =>
+                entry.different?.review && (
+                  <div key={entry.url} className="cal-add-review">
+                    <p>
+                      <strong>Saved in {entry.calendar.title}</strong>
+                      <br />
+                      <Schedule event={entry.different.saved} />
+                    </p>
+                    <p>
+                      <strong>New dates for {entry.different.review.offered.name}</strong>
+                      <br />
+                      <Schedule event={entry.different.review.offered} />
+                    </p>
+                    <Button type="button" onClick={() => void update(state, entry)}>
+                      Update schedule
+                    </Button>
+                  </div>
+                ),
             )}
             {state.result.failed.length > 0 && (
               <div role="alert">

@@ -33,6 +33,7 @@ import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
+import { readChanges as compactTrips } from "@/apps/trips/lib/data/edit-log";
 import {
   SAVED_TRIPS_PREFIX,
   SPARE_TICKETS_PREFIX,
@@ -92,6 +93,8 @@ interface Unsaved extends Base {
   atSignOut: "unsaved";
   /** Counted by the app's own code when absent. */
   counts?: UnsavedKind;
+  /** Drop cached records stored alongside older edits. Keep the edits themselves. */
+  compact?: (storage: DeviceStorage, key: string) => void;
   /** What one key holds, as names that are equal for the same piece of work. */
   items?: (rest: string, value: string | null) => string[];
 }
@@ -353,7 +356,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // New event forms and unsent replies, including a guest's separate replies to individual dates.
   {
     prefix: "events:form:",
-    owns: byWebId,
+    owns: (rest, { webId }) => rest.split("\0", 1)[0] === webId,
     signedOut: (rest) => rest.startsWith("anonymous\0"),
     shared: true,
     atSignOut: "delete",
@@ -440,6 +443,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     shared: "storage",
     atSignOut: "unsaved",
     counts: "trips",
+    compact: compactTrips,
     items: (rest, value) => listItems(rest, value, "waiting"),
   },
   // A note typed on a recipe, until Recipes has saved it. Removed when it is.
@@ -652,7 +656,9 @@ export function purgeDeviceKeys(
   for (const storage of storages) {
     eachKey(
       storage,
-      (entry) => entry.atSignOut === "delete" && !(entry.shared === true && inUse),
+      (entry) =>
+        (entry.atSignOut === "delete" || (entry.atSignOut === "unsaved" && !!entry.compact)) &&
+        !(entry.shared === true && inUse),
       (entry, key, rest) => {
         if (entry.shared === "storage" && listed.some((other) => rest === webIdAndStorage(other)))
           return;
@@ -660,6 +666,7 @@ export function purgeDeviceKeys(
           ? entry.owns(rest, account, () => storage.getItem(key))
           : !entry.signedOut?.(rest);
         if (!mine) return;
+        if (entry.atSignOut === "unsaved") return entry.compact?.(storage, key);
         const { remove } = entry as Deleted;
         if (remove) remove(storage, key);
         else storage.removeItem(key);
@@ -684,10 +691,13 @@ export function clearCopiedKeys(
   for (const webId of new Set(webIds))
     eachKey(
       storage,
-      (entry) => entry.atSignOut === "delete" && !!entry.copy,
+      (entry) =>
+        (entry.atSignOut === "delete" && !!entry.copy) ||
+        (entry.atSignOut === "unsaved" && !!entry.compact),
       (entry, key, rest) => {
         const account = { id: "", webId, storageUrl: "", kind: "solid" } as const;
-        if (!entry.owns(rest, account, () => storage?.getItem(key) ?? null)) return;
+        if (!storage || !entry.owns(rest, account, () => storage.getItem(key))) return;
+        if (entry.atSignOut === "unsaved") return entry.compact?.(storage, key);
         const { remove } = entry as Deleted;
         if (remove && storage) remove(storage, key);
         else storage?.removeItem(key);

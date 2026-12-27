@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Editing and removing bookings, and deleting trips, through the ordered journal.
 import {
@@ -92,6 +93,13 @@ function setup(overrides: Partial<Record<keyof TripsStore, unknown>> = {}) {
 }
 
 describe("a form that is open while the trip changes elsewhere", () => {
+  it("accepts a new state with the same fields and a different version tag", () => {
+    const { state } = setup();
+    expect(state.refusal(a.id, { ...a, etag: '"older"' })).toBeUndefined();
+    expect(state.refusal(manual.id, { ...manual, etag: '"older"' })).toBeUndefined();
+    expect(state.refusal(a.id, { ...a, checklist: "- [ ] Phone" })).toBe("changed");
+    expect(state.refusal(manual.id, { ...manual, title: "Old title" })).toBe("changed");
+  });
   // The packing list was left out, so a form saved its older list over things ticked off since.
   it.each([
     "notes",

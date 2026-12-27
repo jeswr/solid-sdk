@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
   type Calendar,
@@ -62,6 +63,9 @@ export function validateRule(rule: RecurrenceRule): void {
     )
   )
     throw new TypeError("Invalid weekday");
+  // rrule intersects these two sets, but BYDAY calls for their union.
+  if (rule.byDay?.some(isMonthlyWeekday) && !rule.byDay.every(isMonthlyWeekday))
+    throw new TypeError("A monthly rule can’t mix plain and numbered weekdays.");
   if (
     rule.byMonthDay?.some((day) => !Number.isInteger(day) || (day !== -1 && (day < 1 || day > 31)))
   )

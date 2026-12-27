@@ -1,5 +1,8 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, test } from "@playwright/test";
+import { HEALTH_QUEUE_LOCK } from "../../src/apps/health/lib/browser/entry-lock";
+import { HEALTH_PENDING_PREFIX } from "../../src/apps/health/lib/browser/pending-key";
+import { serialiseFhirBundle } from "../../src/apps/health/lib/fhir";
 import { seedDemoSession } from "../demo-session";
 import { accessible, ready, resetHealthDemo } from "./helpers";
 
@@ -27,6 +30,95 @@ test("answering last night's Iron still leaves tonight's dose to come", async ({
   await expect(page.getByRole("button", { name: /Iron, Yesterday/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Taken Iron", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Taken Vitamin D, Yesterday/ })).toBeVisible();
+});
+
+test("a Los Angeles morning log leaves yesterday's missed evening dose in the London summary", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2027-01-01T16:00:00Z"));
+  await ready(page, "/health/import", "Import");
+  const file = serialiseFhirBundle(
+    {
+      medications: [
+        {
+          id: "west",
+          name: "West Coast",
+          start: "2027-01-01",
+          dosageText: "One, Daily at 08:00 and 20:00 (America/Los_Angeles)",
+        },
+      ],
+      conditions: [],
+      observations: [],
+    },
+    { clock: () => new Date(), uuid: () => crypto.randomUUID() },
+  );
+  const card = page.getByRole("region", { name: "Health FHIR file" });
+  await card.getByLabel("Choose a Health FHIR file").setInputFiles({
+    name: "medicine.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(file),
+  });
+  await card
+    .getByRole("checkbox", { name: "Include these medicines and dose times" })
+    .press("Space");
+  await card.getByRole("button", { name: "Import 1 item" }).press("Enter");
+  await expect(card).toContainText("Added 1 item.");
+  await ready(page, "/health", "Summary");
+  await page.getByRole("button", { name: "Taken West Coast", exact: true }).press("Enter");
+  await expect(page.getByRole("button", { name: "Undo West Coast", exact: true })).toBeFocused();
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  await page.clock.setFixedTime(new Date("2027-01-03T02:00:00Z"));
+  await ready(page, "/health", "Summary");
+  await expect(
+    page.getByRole("button", { name: /Taken West Coast, Yesterday, 0?4:00/ }),
+  ).toBeVisible();
+});
+
+test("an offline answer for a previous prescription remains available only for review", async ({
+  page,
+  context,
+}) => {
+  const taken = page.getByRole("button", { name: "Taken Vitamin D", exact: true });
+  await expect(taken).toBeVisible();
+  // Keep the real offline device's queue aside while another device edits the demo pod.
+  const offlineCopy = async () => {
+    await context.setOffline(true);
+    try {
+      await taken.press("Enter");
+      await page.getByRole("button", { name: "Keep on this device" }).press("Enter");
+      await expect(page.getByRole("button", { name: "Undo Vitamin D", exact: true })).toBeVisible();
+      const entry = await page.evaluate((prefix) => {
+        const key = Object.keys(localStorage).find((key) => key.startsWith(prefix));
+        if (!key) throw new Error("No offline dose");
+        const value = localStorage.getItem(key) as string;
+        localStorage.removeItem(key);
+        return { key, value };
+      }, HEALTH_PENDING_PREFIX);
+      await page.goto("about:blank");
+      return entry;
+    } finally {
+      await context.setOffline(false);
+    }
+  };
+  const previous = await offlineCopy();
+  await ready(page, "/health/medications", "Medicines");
+  await page.getByRole("button", { name: "Vitamin D", exact: true }).click();
+  await page.getByRole("button", { name: "Edit medicine", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit medicine" });
+  await edit.getByLabel("Dose", { exact: true }).fill("10 mg");
+  await edit.getByRole("button", { name: "Save record" }).press("Enter");
+  await expect(edit).toBeHidden();
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  await page.evaluate(({ key, value }) => localStorage.setItem(key, value), previous);
+  await ready(page, "/health", "Summary");
+  const waiting = page.getByRole("region", { name: "Unsent Health entries" });
+  await expect(waiting).toContainText("Some entries need attention.");
+  await waiting.getByText("Review unsent entries").press("Enter");
+  await expect(waiting.getByRole("alert")).toContainText("The medicine changed.");
+  await expect(waiting).toContainText("Vitamin D");
+  await expect(taken).toBeVisible();
+  await expect(page.getByRole("region", { name: "Medicines", exact: true })).toContainText("10 mg");
+  await expect(page.getByRole("button", { name: "Undo Vitamin D", exact: true })).toHaveCount(0);
 });
 
 test("log a medicine as needed and see the same time on its card", async ({ page }) => {
@@ -72,4 +164,62 @@ test("log a medicine as needed and see the same time on its card", async ({ page
   await expect(form).toContainText("Health doesn't send notifications");
   await expect(form.getByLabel("Dose time", { exact: true })).toBeVisible();
   await accessible(page);
+});
+
+test("two tabs reconnect with one dose, then Undo stays undone after reload", async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  await other.clock.setFixedTime(new Date("2026-11-01T12:00:00Z"));
+  await ready(other, "/health", "Summary");
+  const unsent = (tab: typeof page) => tab.getByRole("region", { name: "Unsent Health entries" });
+  const recent = (tab: typeof page) => tab.getByRole("list", { name: "As needed" });
+  for (const tab of [page, other])
+    await expect(
+      recent(tab).getByRole("button", { name: "Log a dose of Loratadine" }),
+    ).toBeVisible();
+  try {
+    await context.setOffline(true);
+    await recent(page).getByRole("button", { name: "Log a dose of Loratadine" }).press("Enter");
+    await page.getByRole("button", { name: "Keep on this device" }).press("Enter");
+    for (const tab of [page, other])
+      await expect(unsent(tab)).toContainText("1 entry on this device");
+    // Keep the lock until BOTH tabs have requested it, making the race deterministic.
+    await page.evaluate((name) => {
+      return new Promise<void>((ready) => {
+        void navigator.locks.request(
+          name,
+          () =>
+            new Promise<void>((release) => {
+              window.addEventListener("releaseDose", () => release(), { once: true });
+              ready();
+            }),
+        );
+      });
+    }, HEALTH_QUEUE_LOCK);
+    await context.setOffline(false);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async (key) =>
+            (await navigator.locks.query()).pending?.filter((item) => item.name === key).length,
+          HEALTH_QUEUE_LOCK,
+        ),
+      )
+      .toBe(2);
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event("releaseDose")));
+    await context.setOffline(false);
+  }
+  for (const tab of [page, other]) {
+    await expect(unsent(tab)).toBeHidden();
+    await expect(recent(tab)).toContainText("Last taken just now");
+  }
+  await recent(page).getByRole("button", { name: "Undo last dose of Loratadine" }).press("Enter");
+  await expect(recent(other)).not.toContainText("just now");
+  await ready(other, "/health", "Summary");
+  await expect(recent(other)).toBeVisible();
+  await expect(recent(other)).not.toContainText("just now");
+  await expect(unsent(other)).toBeHidden();
 });

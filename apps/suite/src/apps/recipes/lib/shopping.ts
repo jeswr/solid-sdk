@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   AISLES,
   aisleOf,
@@ -242,8 +243,30 @@ export function recipeRows(
   });
 }
 
-/** Add the chosen amount and just the matching preview ticks in one change. Undo leaves
- * anything already in the basket alone. */
+/** Only the amount and ticks that this addition changed. For a pod write, use the
+ * list the write actually replaced, which may differ from the preview. */
+export function undoRecipeChange(
+  before: ShoppingListData,
+  change: ShoppingListOperation,
+  earlier?: ShoppingListOperation,
+): ShoppingListOperation[] {
+  if (change.op === "tick") {
+    const bought = earlier ? earlier.op === "tick" : before.got.includes(change.key);
+    if (!bought) return [untick(change.key)];
+  }
+  if (change.op === "setAmount") {
+    const amount =
+      earlier?.op === "setAmount" ? earlier.amount : (before.amounts[change.key] ?? null);
+    if (amount !== change.amount) return [requestedAmount(change.key, amount)];
+  }
+  return [];
+}
+const requestedAmount = (key: string, amount: number | null): ShoppingListOperation => ({
+  op: "setAmount",
+  key,
+  amount,
+});
+/** Add the chosen amount and just the matching preview ticks in one change. */
 export function addRecipe(
   key: string,
   factor: number,
@@ -253,15 +276,13 @@ export function addRecipe(
 ) {
   const after = project({ ...list, amounts: { ...list.amounts, [key]: factor } });
   const moved = after.rows.filter((row) => !row.ticked && ticked.includes(row.id));
+  const changes: ShoppingListOperation[] = [
+    requestedAmount(key, factor),
+    ...moved.map((row) => tick(row.key)),
+  ];
   return {
-    changes: [
-      { op: "setAmount", key, amount: factor } as const,
-      ...moved.map((row) => tick(row.key)),
-    ],
-    undo: [
-      { op: "setAmount", key, amount: list.amounts[key] ?? null } as const,
-      ...moved.map((row) => untick(row.key)),
-    ],
+    changes,
+    undo: changes.flatMap((change) => undoRecipeChange(list, change)),
     moved: moved.map((row) => row.id),
   };
 }

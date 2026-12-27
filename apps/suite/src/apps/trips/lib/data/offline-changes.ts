@@ -1,61 +1,41 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
-/**
- * Changes made to trips with no connection. What is kept is the trips as last read (`base`) and as
- * the person left them (`now`). The changes are whatever differs between the two, so making one
- * twice changes nothing, and one that the pod holds already is recognised as saved.
- */
+/** One record for each edit that still needs to reach the pod. */
 import {
   includes,
-  NOBODY,
   type Reservation,
   type ReservationInput,
   sameDetails,
+  standsFor,
   type Trip,
-  type TripSnapshot,
   type TripsStore,
 } from "@jeswr/solid-trips";
+import type { TripsState } from "../../state/trips-state";
 import { kindLabels } from "../booking-form";
-import { addItems, readNotes, readWords, removeItem, tickItem, writeText } from "../packing";
-import { type SeenReaders, savedStore } from "./saved";
+import { addItems, removeItem, tickItem, writeText } from "../packing";
+import { merged, onto, type TripsStoreWithLinks, withoutBookings } from "./booking-links";
+import {
+  byId,
+  changesBetween,
+  compact,
+  type Edit,
+  FIELDS,
+  type Field,
+  keyOf,
+  like,
+  type OfflineChanges,
+  type Operation,
+  packingChanges,
+  type Records,
+  readChanges,
+  type Value,
+  valueIn,
+} from "./edit-log";
+import { previousReaders, type SeenReaders, savedStore } from "./saved";
 
-export type Records = Pick<TripSnapshot, "trips" | "reservations">;
-export interface OfflineChanges {
-  base: Records;
-  now: Records;
-  /** When the last change was made, in milliseconds. */
-  at: number;
-  /** After losing access, or a competing edit, wait for a decision before sending again. */
-  paused?: "access" | "conflict" | "missing" | "size";
-  readers?: SeenReaders | undefined;
-  /** The versions offered to the pod. Another tab can still edit the waiting trips. */
-  creating?: Trip[] | undefined;
-}
-/** The dates go together: one of each version could end a trip before it begins. */
-type Field = "name" | "destination" | "dates" | "cover" | "archived" | "notes";
-const FIELDS: readonly Field[] = ["name", "destination", "dates", "cover", "archived", "notes"];
-type Value = string | boolean | undefined;
-export type Operation =
-  | { kind: "new trip"; id: string; trip: Trip }
-  | { kind: "field"; id: string; field: Field; from: Value; to: Value }
-  /** `nth`: how many items with the same words stand before it. */
-  | { kind: "pack" | "unpack" | "tick"; id: string; text: string; nth: number; done: boolean }
-  /** `create`: the booking is new too, and not only new to this trip. */
-  | { kind: "put"; id: string; item: Reservation; create: boolean }
-  | { kind: "booking"; id: string; from: Reservation; to: Reservation }
-  | { kind: "take off"; id: string; item: Reservation }
-  | { kind: "delete trip"; id: string; trip: Trip };
+export type { OfflineChanges, Operation, Records } from "./edit-log";
+export { keyOf } from "./edit-log";
 
-/** A change to a trip's details, notes or packing list. */
-type Edit = Extract<Operation, { kind: "field" | "pack" | "unpack" | "tick" }>;
-
-const byId = <T extends { id: string }>(records: readonly T[], id: string) =>
-  records.find((record) => record.id === id);
-const valueIn = (trip: Trip, field: Field): Value => {
-  if (field === "dates") return `${trip.startDate} ${trip.endDate}`;
-  if (field === "notes") return readNotes(trip.notes).text.trim() || undefined;
-  return trip[field] || undefined;
-};
 const patchFor = (trip: Trip, field: Field, to: Value): Partial<Trip> => {
   if (field === "dates") {
     const [startDate, endDate] = (to as string).split(" ") as [string, string];
@@ -64,84 +44,32 @@ const patchFor = (trip: Trip, field: Field, to: Value): Partial<Trip> => {
   if (field === "notes") return { notes: writeText(trip.notes, (to as string | undefined) ?? "") };
   return { [field]: to };
 };
-/** The name of one change, the same each time it is worked out. */
-export function keyOf(op: Operation): string {
-  const more =
-    op.kind === "field"
-      ? op.field
-      : "text" in op
-        ? `${op.nth} ${op.text}`
-        : "item" in op
-          ? op.item.id
-          : "";
-  return `${op.kind} ${op.id} ${more}`.trim();
-}
-
-const like = (trip: Trip, text: string) =>
-  readWords(trip).packing.filter((item) => item.text === text);
-function packingChanges(was: Trip, now: Trip): Operation[] {
-  const texts = new Set([...readWords(was).packing, ...readWords(now).packing].map((i) => i.text));
-  return [...texts].flatMap((text) => {
-    const before = like(was, text);
-    const after = like(now, text);
-    const op = (kind: "pack" | "unpack" | "tick", nth: number, done: boolean): Operation => ({
-      kind,
-      id: now.id,
-      text,
-      nth,
-      done,
-    });
-    return [
-      ...after.flatMap(({ done }, nth) => {
-        const old = before[nth];
-        if (!old) return [op("pack", nth, done)];
-        return old.done === done ? [] : [op("tick", nth, done)];
-      }),
-      // From the last one, so that the others keep their places.
-      ...before.slice(after.length).map((_, at) => op("unpack", before.length - 1 - at, false)),
-    ];
-  });
-}
 const sameBooking = (a: Reservation, b: Reservation) => a.trust === b.trust && sameDetails(a, b);
 
-/** What the person changed, in an order in which it can be saved. */
-export function differences(base: Records, now: Records): Operation[] {
-  const added: Operation[] = [];
-  const changed: Operation[] = [];
-  const put: Operation[] = [];
-  const off: Operation[] = [];
-  for (const trip of now.trips) {
-    let was = byId(base.trips, trip.id);
-    if (!was) {
-      was = { ...trip, reservations: [] };
-      added.push({ kind: "new trip", id: trip.id, trip: was });
-    }
-    for (const field of FIELDS) {
-      const from = valueIn(was, field);
-      const to = valueIn(trip, field);
-      if (from !== to) changed.push({ kind: "field", id: trip.id, field, from, to });
-    }
-    changed.push(...packingChanges(was, trip));
-    for (const id of trip.reservations) {
-      const item = byId(now.reservations, id);
-      if (item && !was.reservations.includes(id))
-        put.push({ kind: "put", id: trip.id, item, create: !byId(base.reservations, id) });
-    }
-    for (const id of was.reservations) {
-      const item = byId(base.reservations, id);
-      if (item && !trip.reservations.includes(id))
-        off.push({ kind: "take off", id: trip.id, item });
-    }
-  }
-  const booked = now.reservations.flatMap((to): Operation[] => {
-    const from = byId(base.reservations, to.id);
-    return from && !sameBooking(from, to) ? [{ kind: "booking", id: to.id, from, to }] : [];
-  });
-  const deleted = base.trips
-    .filter(({ id }) => !byId(now.trips, id))
-    .map((trip): Operation => ({ kind: "delete trip", id: trip.id, trip }));
-  return [...added, ...changed, ...booked, ...put, ...off, ...deleted];
+/** A copy replaces its original links in the same write, including old queues
+ * where the addition and removals were recorded separately. */
+function replacements(ops: Operation[]): Operation[] {
+  const paired = new Set<Operation>();
+  return ops
+    .map((op) => {
+      if (op.kind !== "put" || !op.create || !op.item.trust || op.replaces) return op;
+      const replaces = ops.flatMap((other) => {
+        if (other.kind !== "take off" || other.id !== op.id || paired.has(other)) return [];
+        const old = other.item;
+        if (
+          old.origin ||
+          !(standsFor(op.item, old) || sameDetails(op.item, { ...old, source: undefined }))
+        )
+          return [];
+        paired.add(other);
+        return [old];
+      });
+      return replaces.length ? { ...op, replaces } : op;
+    })
+    .filter((op) => !paired.has(op));
 }
+export const differences = (base: Records, now: Records): Operation[] =>
+  replacements(changesBetween(base, now, sameBooking, sameDetails));
 
 /** A trip with one change to its details, notes or packing list made. */
 function change(trip: Trip, op: Edit): Trip {
@@ -155,11 +83,27 @@ function change(trip: Trip, op: Edit): Trip {
   const ref = { field, text, nth: items.slice(0, op.nth).filter((i) => i.field === field).length };
   return { ...trip, ...(op.kind === "tick" ? tickItem(trip, ref, done) : removeItem(trip, ref)) };
 }
+type Removal = Extract<Operation, { kind: "delete trip" | "take off" }>;
+export const restoring = (op: Operation): op is Removal & { restore: true } =>
+  (op.kind === "delete trip" || op.kind === "take off") && !!op.restore;
+
 /** The records with a change made. One that was made already changes nothing. */
 export function apply(records: Records, op: Operation): Records {
   const { trips, reservations } = records;
   const onTrip = (next: (trip: Trip) => Trip) =>
     trips.map((trip) => (trip.id === op.id ? next(trip) : trip));
+  if (restoring(op)) {
+    if (op.kind === "take off")
+      return apply(records, { kind: "put", id: op.id, item: op.item, create: false });
+    const current = byId(trips, op.id);
+    return {
+      trips: current ? trips : [...trips, op.trip],
+      reservations: [
+        ...reservations,
+        ...op.bookings.filter((item) => !byId(reservations, item.id)),
+      ],
+    };
+  }
   switch (op.kind) {
     case "new trip":
       return byId(trips, op.id) ? records : { trips: [...trips, op.trip], reservations };
@@ -172,20 +116,16 @@ export function apply(records: Records, op: Operation): Records {
           item.id === op.id ? { ...op.to, etag: item.etag } : item,
         ),
       };
-    case "put":
+    case "put": {
+      const drop = new Set(op.replaces?.map((item) => item.id));
       return {
-        trips: onTrip((trip) => ({
-          ...trip,
-          reservations: [...new Set([...trip.reservations, op.item.id])],
-        })),
+        trips: onTrip((trip) => onto(withoutBookings(trip, drop), [op.item])),
         reservations: byId(reservations, op.item.id) ? reservations : [...reservations, op.item],
       };
+    }
     case "take off":
       return {
-        trips: onTrip((trip) => ({
-          ...trip,
-          reservations: trip.reservations.filter((id) => id !== op.item.id),
-        })),
+        trips: onTrip((trip) => withoutBookings(trip, new Set([op.item.id]))),
         reservations,
       };
     default:
@@ -197,20 +137,38 @@ const samePlan = (a: Trip, b: Trip) =>
   FIELDS.every((field) => valueIn(a, field) === valueIn(b, field)) &&
   packingChanges(a, b).length === 0;
 
+const missingFile = (op: Operation, latest: Records, owns?: TripsStore["owns"]) =>
+  op.kind === "put" && !op.create && owns?.(op.item) && !byId(latest.reservations, op.item.id);
+
 /**
  * How a change stands against what the pod holds now.
  * "done": the pod has it. "gone": what it is about was deleted. "both": that changed there too.
  */
-export function standing(op: Operation, base: Records, latest: Records) {
+export function standing(op: Operation, latest: Records, owns?: TripsStore["owns"]) {
   const trip = byId(latest.trips, op.id);
+  if (restoring(op)) return op.kind === "take off" && !trip ? "gone" : "ready";
   switch (op.kind) {
     case "new trip":
       return trip ? "done" : "ready";
     case "delete trip": {
       if (!trip) return "done";
       const was = op.trip;
-      const seen = new Set(byId(base.trips, op.id)?.reservations);
-      return !samePlan(was, trip) || trip.reservations.some((id) => !seen.has(id))
+      const seen = new Set(was.reservations);
+      // Inline bookings disappear with the trip. Their IDs survive an editor's changes.
+      const changed = trip.inline?.some((item) => {
+        const original = byId(was.inline ?? op.bookings, item.id);
+        return !original || !sameBooking(original, item);
+      });
+      // Cleanup can remove the trip's unused manual bookings as well.
+      const changedFile = op.bookings.some((item) => {
+        if (!owns?.(item) || !trip.reservations.includes(item.id)) return false;
+        const current = byId(latest.reservations, item.id);
+        return !current || !sameBooking(item, current);
+      });
+      return changed ||
+        changedFile ||
+        !samePlan(was, trip) ||
+        trip.reservations.some((id) => !seen.has(id))
         ? "both"
         : "ready";
     }
@@ -222,6 +180,14 @@ export function standing(op: Operation, base: Records, latest: Records) {
     }
     case "put":
       if (!trip) return "gone";
+      if (missingFile(op, latest, owns)) return "gone";
+      if (op.replaces && !trip.reservations.includes(op.item.id)) {
+        for (const old of op.replaces) {
+          const current = byId(latest.reservations, old.id);
+          if (!current || !trip.reservations.includes(old.id) || !sameBooking(old, current))
+            return "both";
+        }
+      }
       return trip.reservations.includes(op.item.id) ? "done" : "ready";
     case "take off": {
       if (!trip?.reservations.includes(op.item.id)) return "done";
@@ -242,11 +208,11 @@ export function standing(op: Operation, base: Records, latest: Records) {
   }
 }
 /** What a new record was saved as, if the pod gave it an address other than the one it had here. */
-export function savedElsewhere(op: Operation, base: Records, latest: Records): string | undefined {
+export function savedElsewhere(op: Operation, latest: Records): string | undefined {
   if (op.kind === "new trip" && !byId(latest.trips, op.id))
     return latest.trips.find(
       (trip) =>
-        !byId(base.trips, trip.id) &&
+        !op.known?.includes(trip.id) &&
         !!op.trip.created &&
         trip.created === op.trip.created &&
         samePlan(op.trip, trip),
@@ -254,7 +220,12 @@ export function savedElsewhere(op: Operation, base: Records, latest: Records): s
   if (op.kind === "put" && op.create && !byId(latest.reservations, op.item.id))
     return byId(latest.trips, op.id)?.reservations.find((id) => {
       const item = byId(latest.reservations, id);
-      return item && !byId(base.reservations, id) && sameDetails(item, op.item);
+      return (
+        item &&
+        !op.known?.includes(id) &&
+        !op.replaces?.some((old) => old.id === id) &&
+        sameDetails(item, op.item)
+      );
     });
   return undefined;
 }
@@ -288,39 +259,165 @@ export function addressed(records: Records, storageUrl: string): Records {
   });
 }
 
+/** The old and new values of one packing line. Missing means it wasn't in the list. */
+type PackingEdit = Extract<Edit, { text: string }>;
+const beforeLine = (op: PackingEdit) =>
+  op.kind === "pack" ? undefined : op.kind === "tick" ? !op.done : op.done;
+const afterLine = (op: PackingEdit) => (op.kind === "unpack" ? undefined : op.done);
+function line(op: PackingEdit, from: boolean | undefined, to: boolean | undefined): Operation[] {
+  if (from === to) return [];
+  if (to === undefined) return [{ ...op, kind: "unpack", done: from as boolean }];
+  return [{ ...op, kind: from === undefined ? "pack" : "tick", done: to }];
+}
+const targetOf = (op: Operation) =>
+  keyOf(
+    "text" in op
+      ? { ...op, kind: "tick" }
+      : op.kind === "put"
+        ? { kind: "take off", id: op.id, item: op.item }
+        : op,
+  );
+const order = (op: Operation) => {
+  if (restoring(op)) return -1;
+  switch (op.kind) {
+    case "new trip":
+      return 0;
+    case "booking":
+      return 2;
+    case "put":
+      return op.create ? 3 : 4;
+    case "take off":
+      return 5;
+    case "delete trip":
+      return 6;
+    default:
+      return 1;
+  }
+};
+const sorted = (ops: Operation[]) => ops.sort((a, b) => order(a) - order(b));
+
+/** Work back to the trip as last read, so that deleting an edited trip still checks
+ * the pod against the original. Reversing the order preserves repeated packing lines. */
+function original(
+  op: Extract<Operation, { kind: "delete trip" }>,
+  previous: Operation[],
+): Operation {
+  let trip = op.trip;
+  const bookings = new Map(op.bookings.map((item) => [item.id, item]));
+  for (const earlier of previous.reverse()) {
+    if (earlier.kind === "field") trip = change(trip, { ...earlier, to: earlier.from });
+    else if ("text" in earlier) {
+      const reverse = line(earlier, afterLine(earlier), beforeLine(earlier))[0] as PackingEdit;
+      trip = change(trip, reverse);
+    } else if ("item" in earlier) {
+      if (earlier.kind === "put") bookings.delete(earlier.item.id);
+      const old = earlier.kind === "put" ? (earlier.replaces ?? []) : [earlier.item];
+      for (const item of old) bookings.set(item.id, item);
+      trip = onto(withoutBookings(trip, new Set([earlier.item.id])), old);
+    }
+  }
+  return { ...op, trip, bookings: [...bookings.values()] };
+}
+
+/** Compose a new edit with the earlier one it supersedes. Untouched operations from
+ * other tabs survive even when this tab has never seen their trip. */
+function append(waiting: Operation[], next: Operation): Operation[] {
+  const same = waiting.filter((op) => op.id === next.id);
+  const rest = waiting.filter((op) => op.id !== next.id);
+  const fresh = same.find((op) => op.kind === "new trip");
+  if (next.kind === "delete trip") {
+    // Repeating a deletion must not replace the before-image already being sent.
+    if (same.some((op) => op.kind === "delete trip" && !op.restore)) return waiting;
+    return fresh ? rest : [...rest, original(next, same)];
+  }
+  if (next.kind === "new trip") {
+    const removal = same.find((op) => op.kind === "delete trip");
+    if (removal) {
+      const reservations = removal.bookings;
+      return [
+        ...rest,
+        ...(removal.sending ? [{ ...removal, restore: true as const }] : []),
+        ...differences(
+          { trips: [removal.trip], reservations },
+          { trips: [next.trip], reservations },
+        ),
+      ];
+    }
+  }
+  if (fresh && (next.kind === "field" || "text" in next))
+    return waiting.map((op) => (op === fresh ? { ...fresh, trip: change(fresh.trip, next) } : op));
+  if (
+    next.kind === "booking" &&
+    waiting.some((op) => op.kind === "put" && op.create && op.item.id === next.id)
+  )
+    return waiting.map((op) =>
+      op.kind === "put" && op.item.id === next.id ? { ...op, item: next.to } : op,
+    );
+  const earlier = same.find((op) => targetOf(op) === targetOf(next));
+  if (!earlier) return [...waiting, next];
+  const others = waiting.filter((op) => op !== earlier);
+  if (earlier.kind === "field" && next.kind === "field")
+    return earlier.from === next.to ? others : [...others, { ...next, from: earlier.from }];
+  if (earlier.kind === "booking" && next.kind === "booking")
+    return sameBooking(earlier.from, next.to)
+      ? others
+      : [...others, { ...next, from: earlier.from }];
+  if ("text" in earlier && "text" in next)
+    return [...others, ...line(next, beforeLine(earlier), afterLine(next))];
+  if (earlier.kind === "put" && next.kind === "take off") {
+    // A new booking may have been moved before its first save.
+    const remaining = others.map((op) =>
+      earlier.create && op.kind === "put" && op.item.id === next.item.id
+        ? { ...op, create: true }
+        : op,
+    );
+    for (const item of earlier.replaces ?? [])
+      remaining.push({ kind: "take off", id: next.id, item });
+    return remaining;
+  }
+  if (earlier.kind === "take off" && next.kind === "put")
+    return earlier.sending ? [...others, { ...earlier, restore: true }] : others;
+  return waiting;
+}
+
+/** A response covers exactly the values that were sent. Rebase later typing on them. */
+function afterSave(sent: Operation, pending: Operation): Operation[] {
+  if (restoring(pending) && !restoring(sent)) return [pending];
+  if (sent.kind === "field" && pending.kind === "field")
+    return sent.to === pending.to ? [] : [{ ...pending, from: sent.to }];
+  if (sent.kind === "booking" && pending.kind === "booking")
+    return sameBooking(sent.to, pending.to) ? [] : [{ ...pending, from: sent.to }];
+  if ("text" in sent && "text" in pending)
+    return line(pending, afterLine(sent), afterLine(pending));
+  if (sent.kind === "new trip" && pending.kind === "new trip")
+    return differences(
+      { trips: [sent.trip], reservations: [] },
+      { trips: [pending.trip], reservations: [] },
+    );
+  if (
+    sent.kind === "put" &&
+    pending.kind === "put" &&
+    sent.create &&
+    !sameBooking(sent.item, pending.item)
+  )
+    return [{ kind: "booking", id: sent.item.id, from: sent.item, to: pending.item }];
+  return [];
+}
+
 type Device = () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
 /** The changes kept for one account. Every tab reads and writes the same ones. */
 export function keptChanges(device: Device, key: string) {
   const read = (): OfflineChanges | undefined => {
     try {
-      const { base, now, at, paused, readers, creating } =
-        JSON.parse(device().getItem(key) ?? "null") ?? {};
-      const whole = [base, now].every(
-        (records) => Array.isArray(records?.trips) && Array.isArray(records.reservations),
-      );
-      return whole && typeof at === "number"
-        ? {
-            base,
-            now,
-            at,
-            ...(paused && { paused }),
-            ...(readers && { readers }),
-            ...(Array.isArray(creating) && { creating }),
-          }
-        : undefined;
+      const edits = readChanges(device(), key);
+      return edits && { ...edits, waiting: replacements(edits.waiting) };
     } catch {
       return undefined;
     }
   };
-  /** False if the device didn't take them. */
   const write = (changes: OfflineChanges): boolean => {
-    const ops = differences(changes.base, changes.now);
-    const waiting = ops.map(keyOf);
-    const creating = changes.creating?.filter((trip) =>
-      ops.some((op) => op.kind === "new trip" && op.id === trip.id),
-    );
     try {
-      if (waiting.length) device().setItem(key, JSON.stringify({ ...changes, creating, waiting }));
+      if (changes.waiting.length) device().setItem(key, JSON.stringify(compact(changes)));
       else device().removeItem(key);
       return true;
     } catch {
@@ -333,72 +430,98 @@ export function keptChanges(device: Device, key: string) {
       const kept = read();
       if (kept) write({ ...kept, paused: reason });
     },
-    /** Adds what changed from `before` to `after`, to whatever another tab kept meanwhile. */
     add(before: Records, after: Records, at = Date.now(), readers?: SeenReaders): boolean {
       const kept = read();
-      if (!kept) return write({ base: before, now: after, at, readers });
-      // Records this one has not held before are taken as they were read.
-      const lacking = (records: Records): Records => ({
-        trips: [
-          ...records.trips,
-          ...before.trips.filter(
-            ({ id }) => !byId(kept.base.trips, id) && !byId(kept.now.trips, id),
-          ),
-        ],
-        reservations: [
-          ...records.reservations,
-          ...before.reservations.filter(
-            ({ id }) => !byId(kept.base.reservations, id) && !byId(kept.now.reservations, id),
-          ),
-        ],
-      });
-      return write({
-        ...kept,
-        ...(readers && { readers: { ...readers, ...kept.readers } }),
-        base: lacking(kept.base),
-        now: differences(before, after).reduce(apply, lacking(kept.now)),
-        at,
-      });
+      const waiting = sorted(differences(before, after).reduce(append, kept?.waiting ?? []));
+      return write({ ...kept, waiting, at, readers: { ...readers, ...kept?.readers } });
     },
     /** Record the exact trip sent before a request that may outlive this tab. */
     start(changes: OfflineChanges, trip: Trip) {
       const others = (changes.creating ?? []).filter((earlier) => earlier.id !== trip.id);
       return write({ ...changes, creating: [...others, trip] });
     },
-    /** The pod has this change, or the person let it go. */
-    settle(op: Operation, decision: "sent" | "declined" = "sent"): void {
+    /** Another tab can undo a deletion while the request is on the wire. It must know
+     * that simply removing the edit can no longer cancel the request. */
+    sending(op: Removal, latest: Records) {
       const kept = read();
-      if (!kept) return;
-      let base = apply(kept.base, op);
-      if (decision === "declined" && op.kind === "put") {
-        // Declining a move also declines the removal from the original trip. Record
-        // both decisions together, so a reopen can never send the removal alone.
-        for (const other of differences(kept.base, kept.now))
-          if (other.kind === "take off" && other.item.id === op.item.id) base = apply(base, other);
-      }
-      write({ ...kept, base });
-    },
-    /** A new record was saved at another address than it was given here. */
-    readdress(from: string, to: string): void {
-      const kept = read();
-      if (kept)
+      const current = kept?.waiting.find((other) => keyOf(other) === keyOf(op));
+      if (!kept || !current || restoring(current)) return;
+      const trip = byId(latest.trips, op.id);
+      const sent: Removal =
+        op.kind === "delete trip" && trip
+          ? {
+              ...op,
+              sending: true,
+              trip,
+              bookings: latest.reservations.filter((item) => trip.reservations.includes(item.id)),
+            }
+          : { ...op, sending: true };
+      if (
         write({
           ...kept,
-          creating: kept.creating?.map((trip) => (trip.id === from ? { ...trip, id: to } : trip)),
-          base: readdressed(kept.base, from, to),
-          now: readdressed(kept.now, from, to),
-        });
+          waiting: kept.waiting.map((other) => (other === current ? sent : other)),
+        })
+      )
+        return kept;
     },
-    discard(): void {
-      write({ base: { trips: [], reservations: [] }, now: { trips: [], reservations: [] }, at: 0 });
+    settle(op: Operation, decision: "sent" | "declined" = "sent") {
+      const kept = read();
+      if (!kept) return;
+      const waiting = kept.waiting.flatMap((other) => {
+        // A declined move must never send just the removal.
+        if (
+          decision === "declined" &&
+          op.kind === "put" &&
+          other.kind === "take off" &&
+          other.item.id === op.item.id
+        )
+          return [];
+        return targetOf(op) === targetOf(other) ? afterSave(op, other) : [other];
+      });
+      write({ ...kept, waiting: sorted(waiting) });
+    },
+    readdress(from: string, to: string) {
+      const kept = read();
+      if (!kept) return;
+      const at = (id: string) => (id === from ? to : id);
+      const move = <T extends { id: string }>(record: T) => ({ ...record, id: at(record.id) });
+      const trip = (item: Trip) => ({ ...move(item), reservations: item.reservations.map(at) });
+      const waiting = kept.waiting.map((op): Operation => {
+        if (op.kind === "delete trip")
+          return { ...move(op), trip: trip(op.trip), bookings: op.bookings.map(move) };
+        if (op.kind === "new trip") return { ...move(op), trip: trip(op.trip) };
+        if ("item" in op) return { ...move(op), item: move(op.item) };
+        if (op.kind === "booking") return { ...move(op), from: move(op.from), to: move(op.to) };
+        return move(op);
+      });
+      const readers = { ...kept.readers };
+      if (readers[from]) readers[to] ??= readers[from];
+      write({ ...kept, waiting, readers, creating: kept.creating?.map(trip) });
+    },
+    discard() {
+      write({ waiting: [], at: 0 });
     },
   };
 }
 export type KeptChanges = ReturnType<typeof keptChanges>;
 
-/** The changes of a record, each over `saved`, the trips as last read. */
 export const over = (changes: OfflineChanges | undefined, saved: Records): Records =>
-  changes ? differences(changes.base, changes.now).reduce(apply, saved) : saved;
+  changes
+    ? changes.waiting.reduce((records, op) => {
+        // If a lost reply left the creation in the saved copy, only later edits are missing.
+        if (op.kind === "new trip" && byId(records.trips, op.id)) {
+          const sent = changes.creating?.find((trip) => trip.id === op.id);
+          if (sent) return afterSave({ ...op, trip: sent }, op).reduce(apply, records);
+        }
+        return apply(records, op);
+      }, saved)
+    : saved;
+
+/** Tickets that are still needed by a pending booking must survive upload cleanup. */
+export const waitingBookings = (changes: OfflineChanges | undefined) =>
+  changes?.waiting.flatMap((op) =>
+    op.kind === "booking" ? [op.to] : op.kind === "put" ? [op.item] : [],
+  ) ?? [];
 
 const plain = (records: Records): Records => ({
   trips: records.trips,
@@ -412,15 +535,15 @@ export function offlineStore(
   storageUrl: string,
   shown: Records,
   kept: (before: Records, after: Records) => boolean,
-): TripsStore {
+): TripsStoreWithLinks & { offline: true } {
   const store = savedStore(storageUrl);
   let held = plain(shown);
   /** The records at the last change handed over: a booking is new until its trip has it too. */
   let told = held;
-  const take = (next: Records) => {
-    if (differences(told, next).length) {
+  const take = (next: Records, before = told) => {
+    if (differences(before, next).length) {
       // Saying it is saved when the device is full would lose it.
-      if (!kept(told, next)) throw new Error("This device couldn't keep the change");
+      if (!kept(before, next)) throw new Error("This device couldn't keep the change");
       told = next;
     }
     held = next;
@@ -429,25 +552,33 @@ export function offlineStore(
     id && !id.startsWith("pending:") ? id : `${folder}${crypto.randomUUID()}.ttl#it`;
   const drop = async ({ id }: { id: string }) =>
     take({ ...held, reservations: held.reservations.filter((item) => item.id !== id) });
-  return {
-    ...store,
-    load: async () => held,
-    async saveTrip(trip) {
-      const now = new Date().toISOString();
-      const saved = {
-        ...trip,
-        id: addressIn(store.base, trip.id),
-        created: trip.created ?? now,
-        modified: now,
-      };
-      take({
-        ...held,
+  async function saveLinked(trip: Trip, items: readonly Reservation[]) {
+    // An external result already has a document. Only its link is new.
+    const existing = items.filter((item) => !store.owns(item));
+    const now = new Date().toISOString();
+    const saved = {
+      ...trip,
+      id: addressIn(store.base, trip.id),
+      created: trip.created ?? now,
+      modified: now,
+    };
+    take(
+      {
+        reservations: merged(held.reservations, existing),
         trips: byId(held.trips, saved.id)
           ? held.trips.map((entry) => (entry.id === saved.id ? saved : entry))
           : [...held.trips, saved],
-      });
-      return saved;
-    },
+      },
+      { ...told, reservations: merged(told.reservations, existing) },
+    );
+    return saved;
+  }
+  return {
+    ...store,
+    offline: true,
+    load: async () => held,
+    saveLinked,
+    saveTrip: (trip) => saveLinked(trip, []),
     async addReservation(input: ReservationInput, id?: string) {
       const item: Reservation = {
         ...input,
@@ -479,47 +610,76 @@ export function offlineStore(
 }
 
 /** The part of the Trips state that saving the changes later needs. */
-export interface Target {
-  getSnapshot(): TripSnapshot & { saving: number; error?: string | undefined };
-  subscribe(listener: () => void): () => void;
-  resolveId(id: string): string;
-  edit(id: string, patch: Partial<Omit<Trip, "id" | "etag">>): void;
-  editWords(
-    id: string,
-    change: (now: Pick<Trip, "notes" | "checklist">) => Pick<Trip, "notes" | "checklist">,
-  ): void;
-  add(trip: Trip): void;
-  put(tripId: string, create: readonly Reservation[], link: readonly Reservation[]): void;
-  editBooking(id: string, input: ReservationInput): void;
-  removeTrip(id: string): unknown;
-  removeBooking(id: string, tripId: string): unknown;
-}
+export type Target = Pick<
+  TripsState,
+  | "getSnapshot"
+  | "version"
+  | "resolveId"
+  | "edit"
+  | "editWords"
+  | "add"
+  | "put"
+  | "editBooking"
+  | "owns"
+  | "replaceBooking"
+  | "removeTrip"
+  | "restore"
+  | "removeBooking"
+>;
 const inputOf = ({ id: _id, etag: _etag, origin: _origin, ...input }: Reservation) => input;
 const isWords = (op: Operation) => "text" in op || (op.kind === "field" && op.field === "notes");
+
 /** Changes to one trip that take one request together. */
 const together = (a: Operation, b: Operation) =>
   a.id === b.id &&
   (isWords(a) ? isWords(b) : a.kind === "field" && b.kind === "field" && !isWords(b));
 
 /** Sends changes that take one request together. Answers whether the pod has them. */
-export function send(
+export async function send(
   ops: readonly Operation[],
   state: Target,
   signal: AbortSignal,
   /** The person has chosen this over what was written somewhere else. */
   chosen = false,
+  kept?: KeptChanges,
 ) {
   const [op] = ops as [Operation];
   const trip = byId(state.getSnapshot().trips, op.id);
   let overtaken = false;
-  if (op.kind === "new trip") state.add(op.trip);
-  else if (op.kind === "delete trip") state.removeTrip(op.id);
-  else if (op.kind === "booking") state.editBooking(op.id, inputOf(op.to));
-  else if (op.kind === "put")
-    state.put(op.id, op.create ? [op.item] : [], op.create ? [] : [op.item]);
-  else if (op.kind === "take off") state.removeBooking(op.item.id, op.id);
-  else if (isWords(op))
-    state.editWords(op.id, (now) =>
+  let saved: Promise<boolean>;
+  if (op.kind === "new trip") saved = state.add(op.trip);
+  else if (restoring(op))
+    saved =
+      op.kind === "delete trip"
+        ? state.restore(op.id, op.bookings, op.trip)
+        : state.restore(op.id, [op.item]);
+  else if (op.kind === "delete trip" || op.kind === "take off") {
+    const sent = kept?.sending(op, state.getSnapshot());
+    if (!kept || !sent) return false;
+    const undo =
+      op.kind === "delete trip"
+        ? state.removeTrip(op.id, previousReaders(sent.readers, op.id))
+        : state.removeBooking(op.item.id, op.id, true);
+    const removed = await undo.saved;
+    if (signal.aborted) return false;
+    const pending = kept.read()?.waiting.find((other) => keyOf(other) === keyOf(op));
+    if (!pending || !restoring(pending)) return removed;
+    // Use this request's actual before-image and the access it removed while available.
+    if (!(await undo()) || signal.aborted) return false;
+    kept.settle(pending);
+    return true;
+  } else if (op.kind === "booking")
+    saved = state.editBooking(op.id, inputOf(op.to), state.version(op.id));
+  else if (op.kind === "put") {
+    if (op.replaces) saved = state.replaceBooking(op.id, op.item, op.replaces);
+    else if (op.create) saved = state.put(op.id, [op.item], []);
+    else {
+      const item = byId(state.getSnapshot().reservations, op.item.id);
+      if (!item && state.owns(op.item)) return false;
+      saved = state.put(op.id, [], [item ?? op.item]);
+    }
+  } else if (isWords(op))
+    saved = state.editWords(op.id, (now) =>
       (ops as readonly Edit[]).reduce(
         (words, each) => {
           if (each.kind === "field" && !chosen) {
@@ -536,25 +696,15 @@ export function send(
       ),
     );
   else
-    state.edit(
+    saved = state.edit(
       op.id,
       (ops as readonly Extract<Operation, { kind: "field" }>[]).reduce(
         (patch, { field, to }) => Object.assign(patch, patchFor(trip as Trip, field, to)),
         {},
       ),
+      state.version(op.id),
     );
-  return new Promise<boolean>((resolve) => {
-    const look = () => {
-      const { saving, error } = state.getSnapshot();
-      if (saving && !signal.aborted) return;
-      stop();
-      signal.removeEventListener("abort", look);
-      resolve(!signal.aborted && !error && !overtaken);
-    };
-    const stop = state.subscribe(look);
-    signal.addEventListener("abort", look);
-    look();
-  });
+  return (await saved) && !signal.aborted && !overtaken;
 }
 const ABOUT: Record<Exclude<Field, "notes">, string> = {
   name: "name",
@@ -564,27 +714,34 @@ const ABOUT: Record<Exclude<Field, "notes">, string> = {
   archived: "place in the archive",
 };
 /** What a change is about, in words that stand in a sentence. */
-export function aboutOf(op: Operation, { trips }: Records): string {
+export function aboutOf(op: Operation, { trips }: Records, newName?: string): string {
   const booking = ({ title, provider, kind }: Reservation) =>
     `“${title ?? provider ?? (kind === "LodgingReservation" ? "Stay" : "Booking")}”`;
   if (op.kind === "booking") return `the booking ${booking(op.to)}`;
   if (op.kind === "put" || op.kind === "take off") return `the booking ${booking(op.item)}`;
-  const name = `“${"trip" in op ? op.trip.name : (byId(trips, op.id)?.name ?? "a trip")}”`;
+  const title = "trip" in op ? op.trip.name : (byId(trips, op.id)?.name ?? newName);
+  const name = `“${title ?? "a trip"}”`;
   if ("text" in op) return `the packing list of ${name}`;
   if (op.kind !== "field") return `the trip ${name}`;
   return `the ${op.field === "notes" ? "notes" : ABOUT[op.field]} of ${name}`;
 }
 /** The changes that wait, as the shell lists them. */
-export const queued = (changes: OfflineChanges | undefined) =>
-  changes
-    ? differences(changes.base, changes.now).map((op) => ({
+export const queued = (changes: OfflineChanges | undefined) => {
+  const names = new Map(
+    changes?.waiting.flatMap((op) =>
+      op.kind === "field" && op.field === "name" ? [[op.id, op.to as string] as const] : [],
+    ),
+  );
+  return changes
+    ? changes.waiting.map((op) => ({
         id: `trips ${keyOf(op)}`,
-        label: `${op.kind === "new trip" || (op.kind === "put" && op.create) ? "Add" : op.kind === "delete trip" ? "Delete" : op.kind === "take off" ? "Remove" : "Change"} ${aboutOf(op, changes.now)}`,
+        label: `${restoring(op) ? "Restore" : op.kind === "new trip" || (op.kind === "put" && op.create) ? "Add" : op.kind === "delete trip" ? "Delete" : op.kind === "take off" ? "Remove" : "Change"} ${aboutOf(op, { trips: [], reservations: [] }, names.get(op.id))}`,
         where: "Trips",
         queuedAt: new Date(changes.at),
         state: "pending" as const,
       }))
     : [];
+};
 export interface Replayed {
   /** Changed in the pod as well: the pod's version stands until the person has chosen. */
   both: Operation[];
@@ -611,8 +768,7 @@ export async function replay(
   while (!signal.aborted) {
     const changes = kept.read();
     if (!changes) break;
-    const { base, now } = changes;
-    const ops = differences(base, now).filter((op) => !passed.has(keyOf(op)));
+    const ops = changes.waiting.filter((op) => !passed.has(keyOf(op)));
     const [op] = ops;
     if (!op) break;
     const latest = state.getSnapshot();
@@ -633,7 +789,7 @@ export async function replay(
       op.kind === "new trip"
         ? { ...op, trip: changes.creating?.find((trip) => trip.id === op.id) ?? op.trip }
         : op;
-    const elsewhere = savedElsewhere(sent, base, latest);
+    const elsewhere = savedElsewhere(sent, latest);
     if (elsewhere) {
       passed.add(keyOf(op));
       kept.readdress(op.kind === "put" ? op.item.id : op.id, elsewhere);
@@ -652,20 +808,11 @@ export async function replay(
       passed.add(keyOf(op));
       continue;
     }
-    const stands = moved(result.gone) ? "done" : standing(op, base, latest);
+    const stands = moved(result.gone) ? "done" : standing(op, latest, state.owns);
     const wider = (id: string) => {
       const audience = options?.readers(id);
       if (!audience) return false;
-      const before = changes.readers?.[id];
-      return !includes(
-        before &&
-          Array.isArray(before.people) &&
-          Array.isArray(before.editors) &&
-          typeof before.link === "boolean"
-          ? before
-          : NOBODY,
-        audience,
-      );
+      return !includes(previousReaders(changes.readers, id), audience);
     };
     if (
       (stands === "ready" || stands === "both") &&
@@ -677,7 +824,8 @@ export async function replay(
     else if (stands !== "ready") {
       if (stands === "gone") result.gone.push(op);
       passed.add(keyOf(op));
-      if (stands !== "gone" || !options?.retainMissing) kept.settle(sent);
+      if (stands !== "gone" || !(options?.retainMissing || missingFile(op, latest, state.owns)))
+        kept.settle(sent);
     } else if (op.kind === "new trip" && !kept.start(changes, op.trip)) {
       pass(result.failed, op);
     } else {
@@ -685,9 +833,9 @@ export async function replay(
         op,
         ...ops
           .slice(1)
-          .filter((other) => together(op, other) && standing(other, base, latest) === "ready"),
+          .filter((other) => together(op, other) && standing(other, latest) === "ready"),
       ];
-      if (await send(batch, state, signal)) {
+      if (await send(batch, state, signal, false, kept)) {
         for (const each of batch) {
           passed.add(keyOf(each));
           kept.settle(each);
@@ -730,7 +878,7 @@ export function changeText(op: Operation): string {
       const label =
         key === "reservationNumber"
           ? "confirmation number"
-          : key.replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase());
+          : key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`);
       return `${label}: ${value}`;
     });
   const headings = {
@@ -740,5 +888,12 @@ export function changeText(op: Operation): string {
     put: "Add booking",
     "take off": "Remove booking",
   };
-  return [headings[op.kind], ...details].join("\n");
+  return [
+    restoring(op)
+      ? op.kind === "delete trip"
+        ? "Restore trip"
+        : "Restore booking"
+      : headings[op.kind],
+    ...details,
+  ].join("\n");
 }

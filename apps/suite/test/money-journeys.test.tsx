@@ -21,6 +21,7 @@ vi.mock("next/navigation", () => ({
 import { BackLayerProvider, Toaster, toast } from "@jeswr/suite-ui";
 import { AddTransactionProvider } from "../src/apps/money/components/add-transaction";
 import { BudgetScreen, BudgetSummary } from "../src/apps/money/components/budget";
+import { CopyOption, useBudgetCopy } from "../src/apps/money/components/budget-copy";
 import { CategoriesScreen } from "../src/apps/money/components/categories";
 import { dateText } from "../src/apps/money/components/format";
 import { ImportScreen } from "../src/apps/money/components/import";
@@ -46,7 +47,7 @@ import {
   createTransfer,
   updateTransaction,
 } from "../src/apps/money/lib/data/ledger";
-import { MERGE_STOPPED } from "../src/apps/money/lib/data/merge-category";
+import { MERGE_STOPPED, mergeCategory } from "../src/apps/money/lib/data/merge-category";
 import { saveRules } from "../src/apps/money/lib/data/rules";
 import { saveTarget } from "../src/apps/money/lib/data/targets";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
@@ -600,6 +601,44 @@ it("covers a category that is over from one with money left, and takes it back",
   press("Undo");
   await waitFor(() => expect([assigned("Coffee"), assigned("Food")]).toEqual(["10.00", "90.00"]));
   await settled();
+});
+
+it.each([
+  "move",
+  "assignment",
+] as const)("refuses Undo after a category was cleared by %s and then merged", async (kind) => {
+  const f = await open(() => <BudgetScreen />, {
+    paid: [["Pay", "100", "2026-11-01"]],
+    budget: { Food: -5000 },
+  });
+  await saveBudgetAssignments(
+    f.session,
+    "2026-11",
+    [{ categoryId: f.id("Food"), amount: amountOf("GBP", 5000) }],
+    [],
+  );
+  await act(() => state.refresh());
+  if (kind === "move") {
+    press("Move money");
+    const dialog = await screen.findByRole("dialog", { name: "Move money" });
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "50" } });
+    await pick("To", /^Food/);
+    press("Move money", dialog);
+    await screen.findByText("Moved £50.00 from Ready to assign to Food");
+  } else assign("Food", "0");
+  await settled();
+  const undo = screen.getByRole("button", {
+    name: kind === "move" ? "Undo" : "Undo assignment for Food (GBP)",
+  });
+  await mergeCategory(f.session, f.id("Food"), f.id("Fun"));
+  const after = await loadBudgetHistory(f.session);
+  expect(after[1]?.assignments[0]?.amount.minor).toBe(0);
+  fireEvent.click(undo);
+  expect(state.budgets.find(({ month }) => month === "2026-12")?.assignments[0]?.amount.minor).toBe(
+    0,
+  );
+  await settled();
+  expect(await loadBudgetHistory(f.session)).toEqual(after);
 });
 
 it("moves what is ready to assign, and says so when there is nothing to move", async () => {
@@ -1357,6 +1396,51 @@ it("shows what a target needs, sets aside only what is ready, and offers Undo", 
   expect(state.targets).toHaveLength(1);
 });
 
+it.each([
+  true,
+  false,
+])("explains a competing reservation without a success toast (can restore = %s)", async (restore) => {
+  const f = await open(() => <BudgetScreen />, { paid: [["Pay", "100"]] });
+  const other = { ...f.session };
+  await saveTarget(
+    other,
+    {
+      categoryId: f.id("Food"),
+      amount: amountOf("GBP", 10000),
+      start: "2026-12",
+      repeat: "P1M",
+    },
+    undefined,
+  );
+  await act(() => state.refresh());
+  let reserved = false;
+  const race: typeof other.fetch = async (input, init) => {
+    if (!String(input).endsWith("budgets/2026-12.ttl") || init?.method !== "PUT")
+      return other.fetch(input, init);
+    if (reserved) return restore ? other.fetch(input, init) : new Response(null, { status: 403 });
+    const response = await other.fetch(input, init);
+    reserved = true;
+    await saveBudgetAssignments(
+      other,
+      "2027-01",
+      [{ categoryId: f.id("Fun"), amount: amountOf("GBP", 10000) }],
+      [],
+    );
+    return response;
+  };
+  Object.assign(f.session, { fetch: race });
+  press("Set aside £100.00 for Food");
+  await shows(restore ? "The amount was put back" : "Couldn't confirm the amount set aside");
+  await settled();
+  expect(screen.queryByText("Set aside £100.00 for Food")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  const history = await loadBudgetHistory(other);
+  expect(history.map((file) => file.assignments[0]?.amount.minor)).toEqual([
+    restore ? 0 : 10000,
+    10000,
+  ]);
+});
+
 it("keeps a target draft after validation, discard and failed writes, and hides unavailable targets", async () => {
   const f = await open(() => <BudgetScreen />, { paid: [["Pay", "25"]] });
   const { fetch } = f.session;
@@ -1792,6 +1876,93 @@ it("keeps invalid typing when a saved assignment changes elsewhere", async () =>
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it.each([
+  "before",
+  "during",
+] as const)("offers no Undo when another tab saves the same £100 %s submission", async (when) => {
+  const f = await open(() => <BudgetScreen />, { paid: [["Pay", "100"]] });
+  const other = { ...f.session };
+  const match = () =>
+    saveBudgetAssignments(
+      other,
+      "2026-12",
+      [{ categoryId: f.id("Food"), amount: amountOf("GBP", 10000) }],
+      [],
+    );
+  let writes = 0;
+  const fetch: typeof f.session.fetch = async (input, init) => {
+    if (String(input).endsWith("budgets/2026-12.ttl") && init?.method === "PUT") {
+      writes++;
+      if (when === "during") await match();
+    }
+    return other.fetch(input, init);
+  };
+  Object.assign(f.session, { fetch });
+  if (when === "before") await match();
+  const field = assign("Food", "100");
+  await settled();
+  expect(field.value).toBe("100.00");
+  expect(writes).toBe(when === "before" ? 0 : 1);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Undo assignment for Food (GBP)" })).toBeNull();
+  expect((await loadBudgetHistory(f.session))[0]?.assignments[0]?.amount.minor).toBe(10000);
+});
+
+it("waits for a confirmed assignment before navigating and ignores repeated input", async () => {
+  await open(() => <BudgetScreen />, { paid: [["Pay", "100"]] });
+  const field = assign("Food", "0");
+  expect(state.saving).toBe(false);
+  fireEvent.keyDown(field, { key: "Tab" });
+  assign("Food", "20");
+  press("Next month");
+  expect(navigation.push).not.toHaveBeenCalled();
+  await settled();
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/money/budget?m=2027-01"));
+});
+
+it("keeps a newer assignment draft through an earlier save, even when too large to store", async () => {
+  await open(() => <BudgetScreen />, { paid: [["Pay", "100"]] });
+  const field = assign("Food", "20");
+  const typed = "9999999999999999";
+  act(() => field.focus());
+  fireEvent.change(field, { target: { value: typed } });
+  await settled();
+  expect(field.value).toBe(typed);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(screen.getByRole("alert").textContent).toContain("Enter an exact amount");
+  expect(field.value).toBe(typed);
+  act(() => field.focus());
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(field.value).toBe("20.00");
+});
+
+it("keeps a failed clear until dismissed and returns focus to the saved assignment", async () => {
+  const f = await open(() => <BudgetScreen />, { budget: { Food: 500 } });
+  const { fetch } = f.session;
+  const deny: typeof fetch = (input, init) =>
+    String(input).endsWith("budgets/2026-12.ttl") && init?.method === "PUT"
+      ? Promise.resolve(new Response(null, { status: 403 }))
+      : fetch(input, init);
+  Object.assign(f.session, { fetch: deny });
+  const amount = assign("Food", "");
+  await screen.findByRole("button", { name: "Restore 0 for Food (GBP)" });
+  expect(leavingNeedsWarning()).toBe(true);
+  press("Dismiss draft for Food (GBP)");
+  expect(document.activeElement).toBe(amount);
+  expect(amount.value).toBe("5.00");
+  expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("does not offer an impossible Undo while editing an old assignment for a removed category", async () => {
+  await open(() => <BudgetScreen />, { budget: { Gone: 1000 } });
+  const amount = assign("Removed category 1", "5");
+  await settled();
+  expect(amount.value).toBe("5.00");
+  expect(
+    screen.queryByRole("button", { name: "Undo assignment for Removed category 1 (GBP)" }),
+  ).toBeNull();
+});
+
 it("doesn't undo a later assignment saved elsewhere", async () => {
   const f = await open(() => <BudgetScreen />, { paid: [["Pay", "100"]] });
   const amount = assign("Food", "15");
@@ -1881,6 +2052,47 @@ it("shows the cost of copying, skips removed categories and undoes only untouche
   expect(state.budgets.find((row) => row.month === "2026-11")?.assignments).toEqual(
     expect.arrayContaining(old),
   );
+  expect(screen.queryByRole("button", { name: "Undo copied amounts" })).toBeNull();
+});
+
+it("shows the release from a negative copy but refuses it while figures are incomplete", async () => {
+  function WithheldCopy() {
+    const { copy } = useBudgetCopy("2026-12", [], true);
+    const rows = useMoney().categories.map(({ id }) => ({
+      categoryId: id,
+      amount: amountOf("GBP", -8000),
+    }));
+    return <CopyOption label="Copy" rows={rows} currencies={[]} secondary onCopy={copy} />;
+  }
+  const f = await open(() => <WithheldCopy />, { names: ["Food"] });
+  const button = screen.getByRole("button", { name: "Copy" });
+  const note = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+  expect(note?.textContent).toContain("£80.00 left to assign");
+  fireEvent.click(button);
+  await settled();
+  expect(await loadBudgetHistory(f.session)).toEqual([]);
+});
+
+it("keeps Undo after a copy reversal fails, then forgets it when someone edits the last row", async () => {
+  const f = await open(() => <BudgetScreen />, {
+    paid: [["Grocer", "-22.40", "2026-11-01", "Food"]],
+  });
+  press("Start from your usual spending");
+  await settled();
+  const { fetch } = f.session;
+  const deny: typeof fetch = (input, init) =>
+    String(input).endsWith("budgets/2026-12.ttl") && init?.method === "PUT"
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : fetch(input, init);
+  Object.assign(f.session, { fetch: deny });
+  press("Undo copied amounts");
+  await settled();
+  expect(screen.getByRole("button", { name: "Undo copied amounts" })).toBeTruthy();
+  Object.assign(f.session, { fetch });
+  assign("Food", "25");
+  await settled();
+  assign("Food", "23");
+  await settled();
   expect(screen.queryByRole("button", { name: "Undo copied amounts" })).toBeNull();
 });
 
