@@ -1034,16 +1034,24 @@ To view or change such a folder, use the scope-aware pair. `readScopedGrants(fol
 returns `{ url, folder, contents, version }`, the roles on the folder itself and on its contents.
 `setScopedGrants(folderUrl, { folder, contents }, { ...options, expected })` sets the full
 explicit set for each scope in one conditional write to the folder's own access document. Both
-need `kind: "folder"` and the CSS dialect, and refuse a comments container. Setting needs a folder
-that already has its own access document, and you must keep Control on both scopes. Equal
+need `kind: "folder"` and the CSS dialect, and refuse a separate `commentsContainer`. Setting normally
+needs a folder with its own access document. You must keep Control on both scopes. Equal
 roles share one rule. Different roles get separate folder-only and contents-only rules, after
 which `readGrants` again reports `partial-scope` until the scopes match. While they differ,
 `setGrants`, `addGrant`, `removeGrant`, `movePreservingAccess` and access-request approvals all
 refuse the folder with `partial-scope`. Control inherited from an ancestor ACP policy also counts
 toward keeping Control. An inherited row in a selection keeps that person's direct rule, as with
-`setGrants`; leave it out to change the direct rule. Commenter is refused, because comments need
-a comments container. Scoped edits preserve existing seals and securing marks. Passing either
+`setGrants`. Leave it out to change the direct rule. Scoped edits preserve existing seals and securing marks. Passing either
 `securing` or `ownOnly` to `setScopedGrants` throws an `unsupported` RoleError before any I/O.
+
+For a verified comments folder, pass `commentFolder: folderUrl` to both calls. This binds the
+read token to the exact folder. A write requires the matching `expected` snapshot. Only in this
+mode can the folder role for a WebID be Commenter, which grants Read and Append on the folder.
+The contents have their own roles. Use Viewer to keep existing and future comments read-only.
+The first Commenter can create a policy with a conditional write. WAC copies the governing
+defaults, and ACP keeps inheriting from ancestors. Public, group and member Commenter grants
+are refused. The caller coordinates read access to the document and its other parts.
+
 Inherited rows are read-only and must match their governing source. They never overwrite an explicit selection for the same
 principal, regardless of row order. An unchanged role selection preserves that principal's
 existing modes, including chatroom Write and partial ACP contributions completed by

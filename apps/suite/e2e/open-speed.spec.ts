@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { suiteApps } from "@jeswr/suite-ui";
 import { expect, type Page, test } from "@playwright/test";
@@ -158,4 +159,66 @@ test("gives the open app the page to itself before preparing the others", async 
     );
   await expect.poll(async () => (await others()).length, { timeout: 20_000 }).toBeGreaterThan(0);
   expect(Math.min(...(await others()))).toBeGreaterThan(3000);
+});
+
+/** Only count requests for the selected view. Links to other pages may be prefetched. */
+function pageRequests(page: Page, param: string) {
+  const path = new URL(page.url()).pathname;
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === path &&
+      url.searchParams.has(param) &&
+      (request.isNavigationRequest() || url.searchParams.has("_rsc") || request.headers().rsc)
+    )
+      requests.push(url.pathname + url.search);
+  });
+  return requests;
+}
+
+test("Drive changes a filter locally and Back restores the folder", async ({ page }) => {
+  await seedDemoSession(page, { story: true });
+  await page.goto("/drive/my");
+  const rows = page.locator("tr[data-url]");
+  await expect(rows.first()).toBeVisible();
+  const all = await rows.count();
+  const requests = pageRequests(page, "type");
+  await page.getByRole("button", { name: /^Type/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Images", exact: true }).click();
+  await expect(page).toHaveURL("/drive/my?type=images");
+  await expect.poll(() => rows.count()).toBeLessThan(all);
+  expect(requests).toEqual([]);
+  await page.goBack();
+  await expect(page).toHaveURL("/drive/my");
+  await expect(rows).toHaveCount(all);
+  await page.goForward();
+  await expect(page).toHaveURL("/drive/my?type=images");
+  await expect.poll(() => rows.count()).toBeLessThan(all);
+  expect(requests).toEqual([]);
+});
+
+test("Mail keeps its list while reading beside it and opens a page on phones", async ({ page }) => {
+  await seedDemoSession(page, { story: true });
+  await page.goto("/mail/inbox");
+  const rows = page.locator("tr[data-thread]");
+  await expect(rows.nth(1)).toBeVisible();
+  const requests = pageRequests(page, "t");
+  await rows.first().locator(".mail-row-copy").click();
+  if ((page.viewportSize()?.width ?? 0) < 1024) {
+    await expect(page).toHaveURL(/\/mail\/t\//);
+    await expect(page.locator(".mail-message").first()).toBeVisible();
+  } else {
+    await expect(rows.first()).toHaveAttribute("aria-current", "true");
+    await expect(page).toHaveURL(/\/mail\/inbox\?t=/);
+    await expect(page.locator(".mail-message").first()).toBeVisible();
+    await page.keyboard.press("j");
+    await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+    expect(requests).toEqual([]);
+  }
+  await page.goBack();
+  await expect(page).toHaveURL("/mail/inbox");
+  await expect(rows.first()).toBeVisible();
+  await expect(page.locator(".mail-message")).toHaveCount(0);
+  expect(requests).toEqual([]);
 });

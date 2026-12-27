@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -194,6 +195,7 @@ function SessionCalendarProvider({
   latestConnection.current = connection;
   // Settings > Offline governs the saved copy; unknown (null) while the settings load.
   const preferences = useOptionalPreferences();
+  const sharedWeekStart = preferences?.ready ? preferences.preferences.weekStart : null;
   const keepOffline = !preferences
     ? true
     : preferences.ready
@@ -709,7 +711,7 @@ function SessionCalendarProvider({
         writable,
         audiences,
         checkAudience,
-        prefs,
+        prefs: sharedWeekStart == null ? prefs : { ...prefs, weekStart: sharedWeekStart },
         setPrefs,
         reload,
         revision,

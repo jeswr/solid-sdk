@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 import type { AgentRef } from "@jeswr/pod-access/roles";
 import type { SharingGeneralAccess, SharingGrantRestrictions } from "@jeswr/suite-ui";
@@ -40,6 +41,8 @@ export interface ShareCapabilities {
   managerRole: boolean;
 }
 export interface SharingAdapter {
+  /** A successful load reports every group with access to the item or its contents. */
+  readonly listsAllGroups?: boolean;
   load(url: string, signal: AbortSignal): Promise<SharingState>;
   setPerson(
     url: string,

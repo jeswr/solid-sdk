@@ -79,7 +79,7 @@ function SheetContent({
         {children}
         {showCloseButton && (
           <SheetPrimitive.Close asChild>
-            <IconButton label="Close" variant="ghost" className="absolute top-4 right-4">
+            <IconButton label="Close" variant="ghost" className="absolute top-4 end-4">
               <XIcon aria-hidden="true" strokeWidth={1.75} className="size-4" />
             </IconButton>
           </SheetPrimitive.Close>

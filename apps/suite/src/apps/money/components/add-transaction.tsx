@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
@@ -6,7 +7,7 @@ import { useMoney } from "../state/money-context";
 import { AccountDialog } from "./money-forms";
 import { type EntryKind, TransactionDialog } from "./transaction-dialog";
 
-type Start = { account?: AccountSummary | undefined; kind?: EntryKind };
+type Start = { account?: AccountSummary | undefined; kind?: EntryKind; quick?: boolean };
 const Context = createContext<(start?: Start) => void>(() => {});
 
 /** The one "Add transaction" sheet, opened from anywhere in Money. */
@@ -42,6 +43,7 @@ export function AddTransactionProvider({ children }: { children: ReactNode }) {
           if (!value) setStart(undefined);
         }}
         account={start?.account}
+        quick={start?.quick ?? false}
         kind={start?.kind ?? "out"}
       />
       <AccountDialog open={first} onOpenChange={setFirst} />

@@ -16,12 +16,12 @@ import { accepts, matches } from "./choices";
 import { useOneStop } from "./list-keys";
 import { Failed, Notice, PAGE, type PaneProps, useLoad, Waiting } from "./pane";
 import styles from "./picker.module.css";
-import { allDriveFiles, type DriveFile, folderView } from "./sources";
+import { allDriveFiles, type Documents, type DriveFile, folderView } from "./sources";
 
 const RECENT = 5;
 
 /** Drive: the files changed last, then its folders; or what matches the search. */
-export function DrivePane({ documents, ...props }: PaneProps & { documents: boolean }) {
+export function DrivePane({ documents, ...props }: PaneProps & { documents: Documents }) {
   const t = useT();
   const { query, accept, offline } = props;
   const { client, driveRoot, rootError, retryRoot } = useDrive();
@@ -69,7 +69,7 @@ export function DrivePane({ documents, ...props }: PaneProps & { documents: bool
     );
   if (listing.status === "loading" || !driveRoot) return <Waiting />;
   // Names kept on this device: a link to one is of use without a connection, its file is not.
-  if (offline && listing.saved && !documents)
+  if (offline && listing.saved && documents !== true)
     return <Failed place={name} offline retry={listing.reload} />;
   const view = folderView(titled ?? listing.items, client.storageUrl, documents);
   const files = view.files.filter(usable);
@@ -109,7 +109,7 @@ export function DrivePane({ documents, ...props }: PaneProps & { documents: bool
         !unusable && <Notice>{t("picker.noFiles")}</Notice>
       )}
       {unusable > 0 && <Notice>{t("picker.hidden", { count: unusable })}</Notice>}
-      {!folder && !documents && !accept && <p className={styles.hint}>{t("picker.documents")}</p>}
+      {!folder && documents === "office" && <p className={styles.hint}>{t("picker.documents")}</p>}
     </>
   );
 }

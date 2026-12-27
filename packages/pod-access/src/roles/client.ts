@@ -293,6 +293,12 @@ function editableRows(snapshot: Snapshot): Map<string, Row> {
     snapshot.own ? [snapshot.own] : snapshot.model === "wac" ? snapshot.documents : [],
   );
 }
+function initialPolicy(snapshot: Snapshot, ownOnly = false): Store {
+  const source = snapshot.documents[0];
+  return snapshot.model === "wac" && source && !ownOnly
+    ? materialize(source.dataset, source.resource, snapshot.resource, source.url)
+    : new Store();
+}
 async function plan(
   snapshot: Snapshot,
   desired: Map<string, Row>,
@@ -365,12 +371,9 @@ async function plan(
         document.url,
         "A source ETag is required to change sharing",
       );
-  const source = snapshot.documents[0];
   const dataset = snapshot.own
     ? new Store([...snapshot.own.dataset])
-    : snapshot.model === "wac" && source && !options.ownOnly
-      ? materialize(source.dataset, source.resource, snapshot.resource, source.url)
-      : new Store();
+    : initialPolicy(snapshot, options.ownOnly);
   if (snapshot.model === "wac") {
     for (const key of changes) {
       const row = desired.get(key) ?? (before.get(key) as Row);
@@ -876,10 +879,17 @@ export async function removeGrant(
 }
 type Scope = "folder" | "contents";
 const SCOPES: readonly Scope[] = ["folder", "contents"];
-/** Scoped roles exist only for a folder's own policy in the CSS dialect, without comments. */
-function requireScopedFolder(url: string, options: RolesOptions): void {
+interface CommentScope {
+  /** Only on this exact folder, Read + Append for a person means Commenter. Never on members. */
+  readonly commentFolder?: string;
+}
+type ScopedEdit = GrantMutationOptions & CommentScope & { expected?: ScopedGrantSnapshot };
+
+function requireScopedFolder(url: string, options: RolesOptions & CommentScope): void {
   if (options.kind !== "folder" || !url.endsWith("/"))
     throw roleError("unsupported", url, "Folder and contents roles apply only to folders");
+  if (options.commentFolder !== undefined && options.commentFolder !== url)
+    throw roleError("unsupported", url, "The selected comments folder must be the target");
   if ((options.implementation ?? "css") !== "css" || options.commentsContainer !== undefined)
     throw roleError(
       "unsupported",
@@ -887,13 +897,41 @@ function requireScopedFolder(url: string, options: RolesOptions): void {
       "Folder and contents roles support only the CSS dialect without a comments container",
     );
 }
-/** Project one scope: the folder's own rules for that scope plus governing ancestor rules. */
-function projectScope(snapshot: Snapshot, options: RolesOptions, scope: Scope): RoleGrant[] {
+/** Only the two exact modes can represent a comment grant. */
+function scopedRole(
+  row: Row,
+  snapshot: Snapshot,
+  options: RolesOptions & CommentScope,
+  scope: Scope,
+) {
+  if (
+    scope === "folder" &&
+    options.commentFolder &&
+    row.agent.type === "webid" &&
+    row.modes.size === 2 &&
+    row.modes.has("read") &&
+    row.modes.has("append")
+  )
+    return "commenter";
+  return role(row, snapshot.model, options);
+}
+function scopedVersion(snapshot: Snapshot, options: RolesOptions & CommentScope) {
+  const token = version(snapshot, options);
+  return options.commentFolder
+    ? (JSON.stringify([token, options.commentFolder]) as typeof token)
+    : token;
+}
+/** Project one scope from the folder's rules and the governing ancestor rules. */
+function projectScope(
+  snapshot: Snapshot,
+  options: RolesOptions & CommentScope,
+  scope: Scope,
+): RoleGrant[] {
   const members = scope === "contents";
   const effective = rows(snapshot, snapshot.documents, members);
   return snapshot.documents.flatMap((document) =>
     [...rows(snapshot, [document], members)].flatMap(([key, row]) => {
-      const projected = role(effective.get(key) as Row, snapshot.model, options);
+      const projected = scopedRole(effective.get(key) as Row, snapshot, options, scope);
       if (projected === undefined) return [];
       return [
         {
@@ -912,26 +950,26 @@ function projectScope(snapshot: Snapshot, options: RolesOptions, scope: Scope): 
  */
 export async function readScopedGrants(
   url: string,
-  options: RolesOptions,
+  options: RolesOptions & CommentScope,
 ): Promise<ScopedGrantSnapshot> {
+  options = { ...options };
   requireScopedFolder(url, options);
   const snapshot = await load(url, options);
   return {
     url,
     folder: projectScope(snapshot, options, "folder"),
     contents: projectScope(snapshot, options, "contents"),
-    version: version(snapshot, options),
+    version: scopedVersion(snapshot, options),
   };
 }
 function desiredScope(
   snapshot: Snapshot,
-  options: GrantMutationOptions,
+  options: ScopedEdit,
   scope: Scope,
   grants: readonly RoleGrant[],
 ): { current: Map<string, Row>; desired: Map<string, Row> } {
   const members = scope === "contents";
-  const own = snapshot.own as NonNullable<Snapshot["own"]>;
-  const current = rows(snapshot, [own], members);
+  const current = snapshot.own ? rows(snapshot, [snapshot.own], members) : editableRows(snapshot);
   const projected = projectScope(snapshot, options, scope);
   const explicit = new Set(grants.filter((g) => !g.inherited).map((g) => agentKey(g.agent)));
   const desired = new Map<string, Row>();
@@ -970,13 +1008,16 @@ function desiredScope(
     if (snapshot.model === "acp" && grant.agent.type === "group")
       throw roleError("unsupported", snapshot.resource, "ACP groups require a membership snapshot");
     // CSS dialect: a manager's Control is a resource mode, never a separate ACR grant.
-    const modes = rolesToModes(grant.role, "folder", { ...options, model: snapshot.model });
-    desired.set(key, { agent: grant.agent, modes: new Set(modes.resource) });
+    const modes =
+      grant.role === "commenter"
+        ? (["read", "append"] as const)
+        : rolesToModes(grant.role, "folder", { ...options, model: snapshot.model }).resource;
+    desired.set(key, { agent: grant.agent, modes: new Set(modes) });
   }
   // A richer explicit policy cannot silently disappear through a lossy role projection.
   for (const [key, row] of current)
     if (
-      role(row, snapshot.model, options) === undefined &&
+      scopedRole(row, snapshot, options, scope) === undefined &&
       !sameModes(row.modes, desired.get(key)?.modes ?? new Set())
     )
       throw roleError(
@@ -989,19 +1030,29 @@ function desiredScope(
 async function prepareScoped(
   url: string,
   selection: ScopedGrantSelection,
-  options: GrantMutationOptions & { expected?: ScopedGrantSnapshot },
+  options: ScopedEdit,
   announcements: Announcement[],
 ): Promise<Write[]> {
   requireScopedFolder(url, options);
+  if (options.commentFolder && !options.expected)
+    throw roleError(
+      "precondition-required",
+      url,
+      "Read and verify the comments folder before editing",
+    );
   const snapshot = await load(url, options);
   if (
     options.expected !== undefined &&
-    (options.expected.url !== url || options.expected.version !== version(snapshot, options))
+    (options.expected.url !== url || options.expected.version !== scopedVersion(snapshot, options))
   )
     throw roleError("conflict", url, "Grant snapshot is stale or does not cover this URL");
   const own = snapshot.own;
-  // Without its own policy a folder's two scopes are the same inherited rules.
-  if (!own)
+  // A first Commenter needs a folder-only grant. WAC inherits a copy of the governing
+  // defaults. ACP keeps its live inheritance. Both create conditionally, like plan().
+  if (
+    !own &&
+    !(options.commentFolder && selection.folder.some((g) => !g.inherited && g.role === "commenter"))
+  )
     throw roleError(
       "unsupported",
       url,
@@ -1044,14 +1095,14 @@ async function prepareScoped(
     );
   const validEtag = (etag: string | null): boolean =>
     etag !== null && /^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
-  for (const document of [own, ...snapshot.documents])
+  for (const document of snapshot.documents)
     if (!validEtag(document.etag))
       throw roleError(
         "precondition-required",
         document.url,
         "A source ETag is required to change sharing",
       );
-  const dataset = new Store([...own.dataset]);
+  const dataset = own ? new Store([...own.dataset]) : initialPolicy(snapshot);
   const agentOf = (key: string): AgentRef =>
     (
       plans.folder.desired.get(key) ??
@@ -1129,14 +1180,14 @@ async function prepareScoped(
       // Project direct and ancestor modes separately. The role on a displayed inherited
       // row includes the direct contribution that this edit may just have removed.
       const remaining = !next && inherited.get(key);
-      const inheritedRole = remaining && role(remaining, snapshot.model, options);
-      const previousRole = before && next && role(before, snapshot.model, options);
+      const inheritedRole = remaining && scopedRole(remaining, snapshot, options, scope);
+      const previousRole = before && next && scopedRole(before, snapshot, options, scope);
       announcements.push({
         url,
         agent: agent.id,
         scope,
         // desiredScope refuses changes to unprojectable direct rules.
-        role: role((next ?? before) as Row, snapshot.model, options) as Role,
+        role: scopedRole((next ?? before) as Row, snapshot, options, scope) as Role,
         outcome: previousRole ? "changed" : next ? "granted" : remaining ? "inherited" : "removed",
         ...(previousRole && { previousRole }),
         ...(inheritedRole && { inheritedRole }),
@@ -1147,7 +1198,7 @@ async function prepareScoped(
     {
       resource: snapshot.resource,
       url: snapshot.ownUrl,
-      etag: own.etag,
+      etag: own?.etag ?? null,
       body: await serialize(dataset),
       snapshot,
     },
@@ -1155,13 +1206,14 @@ async function prepareScoped(
 }
 /**
  * Set a folder's full role sets for the folder and for its contents separately. The folder must
- * have its own policy; the caller keeps Control on both scopes. With `expected` (from
+ * have its own policy except when adding the first Commenter to a verified commentFolder.
+ * The caller keeps Control on both scopes. With `expected` (from
  * `readScopedGrants`), any change since that read is a `conflict`. Unrelated rules are kept.
  */
 export async function setScopedGrants(
   url: string,
   selection: ScopedGrantSelection,
-  options: GrantMutationOptions & { expected?: ScopedGrantSnapshot },
+  options: ScopedEdit,
 ): Promise<SetGrantsResult> {
   requireNotifier(options);
   if ("securing" in options || "ownOnly" in options)
@@ -1172,8 +1224,13 @@ export async function setScopedGrants(
     const seen = new Set<string>();
     for (const input of selection[scope]) {
       const grant = copyGrant(input);
-      // Comments need a comments container, which this path refuses.
-      if (grant.role === "commenter" && !grant.inherited)
+      // Only individual people can post to the designated folder. Never give
+      // Append on its contents, or to a group or a general audience.
+      if (
+        grant.role === "commenter" &&
+        !grant.inherited &&
+        !(options.commentFolder === url && scope === "folder" && grant.agent.type === "webid")
+      )
         throw roleError("unsupported", url, "Folder and contents roles cannot grant Commenter");
       const id = `${agentKey(grant.agent)}:${grant.inherited}:${grant.inherited ? grant.source : ""}`;
       if (seen.has(id)) throw roleError("invalid-response", url, "Duplicate role grant");

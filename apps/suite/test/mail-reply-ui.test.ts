@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // biome-ignore-all lint/style/noNonNullAssertion: Tests establish fixture entries before use.
@@ -108,14 +109,28 @@ async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string
 it("links Reply, Reply all and Forward to a prefilled compose", async () => {
   expect(replyHref(first, "all")).toBe(`/mail/compose?reply=${encodeRef(first)}&mode=all`);
   const many = await mount(
-    h(ReplyActions, { iri: first, others: 2, subject: "Garden rota", thread, details: null }),
+    h(ReplyActions, {
+      iri: first,
+      others: 2,
+      subject: "Garden rota",
+      message: { owner: "alice", body: () => "" },
+      thread,
+      details: null,
+    }),
   );
   const links = [...many.host.querySelectorAll("a")].map((a) => a.textContent);
   expect(links).toEqual(["Reply", "Reply all", "Forward"]);
   expect(many.host.querySelector("nav")?.getAttribute("aria-label")).toBe("Answer this message");
   await many.unmount();
   const one = await mount(
-    h(ReplyActions, { iri: first, others: 1, subject: "Garden rota", thread, details: null }),
+    h(ReplyActions, {
+      iri: first,
+      others: 1,
+      subject: "Garden rota",
+      message: { owner: "alice", body: () => "" },
+      thread,
+      details: null,
+    }),
   );
   expect([...one.host.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
     "Reply",
@@ -133,6 +148,8 @@ it("prefills a reply all, saves it in the message's account and joins the conver
   expect(field(view.host, "To").value).toBe("mira@example.org");
   expect(field(view.host, "Cc").value).toBe("alex@example.org");
   expect(field(view.host, "Subject").value).toBe("Re: Garden rota");
+  expect(field(view.host, "Message").value).toBe("");
+  await click(button(view.host, "Show quoted text"));
   expect(field(view.host, "Message").value).toContain("> Who waters on Thursday?");
   await click(button(view.host, "Save draft"));
   await settle();
@@ -150,6 +167,10 @@ it("prefills a reply all, saves it in the message's account and joins the conver
   await settle();
   expect(edit.host.querySelector("h1")?.textContent).toBe("Edit draft");
   const save = vi.spyOn(client, "saveDraft");
+  // Expand to replace the whole draft, including the saved quote.
+  expect(field(edit.host, "Message").value).toBe("");
+  await click(button(edit.host, "Show quoted text"));
+  expect(field(edit.host, "Message").value).toContain("> Who waters on Thursday?");
   await type(field(edit.host, "Message"), "Me, Thursday.");
   await click(button(edit.host, "Save draft"));
   await settle();
@@ -485,11 +506,69 @@ it("puts the cursor above the quoted text of a reply, a reply to all and a forwa
     const view = await mount(h(ComposePage));
     await settle();
     const message = field(view.host, "Message");
+    expect(document.activeElement).toBe(message);
+    expect([message.selectionStart, message.selectionEnd]).toEqual([0, 0]);
+    if (mode !== "forward") {
+      expect(message.value).toBe("");
+      await click(button(view.host, "Show quoted text"));
+    }
     expect(message.value).toContain("Who waters on Thursday?");
     expect(document.activeElement).toBe(message);
     expect([message.selectionStart, message.selectionEnd]).toEqual([0, 0]);
     await view.unmount();
   }
+});
+it("keeps exactly one folded quote through writing, saving, reopening and replying", async () => {
+  mocks.params = new URLSearchParams({ reply: encodeRef(first), mode: "reply" });
+  const view = await mount(h(ComposePage));
+  await settle();
+  const message = field(view.host, "Message");
+  expect(message.value).toBe("");
+  expect(button(view.host, "Show quoted text").getAttribute("aria-expanded")).toBe("false");
+  await type(message, "I can.");
+  message.setSelectionRange(2, 2);
+  await click(button(view.host, "Show quoted text"));
+  const full = message.value;
+  expect(full).toMatch(/^I can\.\n\nOn .+ wrote:\n> Who waters on Thursday\?/);
+  expect(message.selectionStart).toBe(2);
+  expect(button(view.host, "Hide quoted text").getAttribute("aria-expanded")).toBe("true");
+  await click(button(view.host, "Hide quoted text"));
+  expect(message.value).toBe("I can.");
+  await click(button(view.host, "Save draft"));
+  await settle();
+  const link = mocks.router.replace.mock.calls[0]?.[0] as string;
+  const iri = decodeRef(decodeURIComponent(link.split("draft=")[1] as string));
+  expect((await client.draft(iri)).text).toBe(full);
+  await view.unmount();
+  mocks.params = new URLSearchParams({ draft: encodeRef(iri) });
+  const edit = await mount(h(ComposePage));
+  await settle();
+  const resumed = field(edit.host, "Message");
+  expect(resumed.value).toBe("I can.");
+  expect(resumed.selectionStart).toBe("I can.".length);
+  await type(resumed, "Yes.");
+  await click(button(edit.host, "Send"));
+  await settle();
+  const sent = (await client.thread(thread)).messages.at(-1);
+  expect(sent?.draft).toBe(false);
+  expect(sent?.quoted.segments.map((s) => s.text).join("")).toBe(full.replace("I can.", "Yes."));
+});
+it("never hides writing below an edited quote or reads it into the next draft", async () => {
+  const text = "My reply\n\nOn Friday, Pat wrote:\n> First?\nMy second answer";
+  const saved = await client.saveDraft("personal", {
+    to: ["p@example.com"],
+    cc: [],
+    subject: "Re: Garden",
+    text,
+    inReplyTo: first,
+  });
+  mocks.params = new URLSearchParams({ draft: encodeRef(saved.iri) });
+  const view = await mount(h(ComposePage));
+  await settle();
+  expect(field(view.host, "Message").value).toBe(text);
+  expect(view.host.textContent).not.toContain("Hide quoted text");
+  expect(view.host.textContent).not.toContain("Show quoted text");
+  await view.unmount();
 });
 it("opens a draft in its text and a new message at To", async () => {
   const input = { to: [], cc: [], subject: "Rota", text: "Dear all," };

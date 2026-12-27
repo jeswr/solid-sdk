@@ -1,9 +1,11 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import "./helpers/british-dates";
 import { describe, expect, it } from "vitest";
 import { directionsTo } from "../src/apps/calendar/state/directions";
 import { readTitle } from "../src/apps/calendar/state/editing";
 import { MAX_DESCRIPTION, MAX_NAME, suggestedText } from "../src/apps/calendar/state/new-event";
+import { emailSource, eventFromMail, eventMail } from "../src/lib/calendar-mail";
 
 const now = new Date("2026-10-18T09:00:00Z");
 const zone = "Europe/London";
@@ -29,6 +31,57 @@ describe("the text an address suggests for a new event", () => {
     });
     expect(name).toBe("\u{1f3b5}".repeat(MAX_NAME));
     expect(description).toBe("d".repeat(MAX_DESCRIPTION));
+  });
+});
+
+describe("turning an email into an event", () => {
+  const alice = "https://alice.example/#me";
+  const page = "https://suite.example/mail/t/YWJj";
+  const line = `From this email: ${page}`;
+  it("keeps a clean subject, the sender and the text in the same tab for the same account", () => {
+    const href = eventFromMail(
+      alice,
+      " Re: fwd: RE: Dinner",
+      line,
+      "How about Friday?",
+      "bob@example.com",
+    );
+    expect(href).toMatch(/^\/calendar\/e\/new\?mail=/);
+    expect(href).not.toMatch(/Dinner|example|Friday/);
+    const key = new URL(href, "https://suite.example").searchParams.get("mail");
+    expect(eventMail(key, "https://other.example/")).toBeUndefined();
+    expect(eventMail("another", alice)).toBeUndefined();
+    expect(eventMail(key, alice)).toEqual({
+      name: "Dinner",
+      description: line,
+      message: "How about Friday?",
+      guest: "bob@example.com",
+    });
+    const next = eventFromMail(alice, "Forward planning", line, "x".repeat(30000));
+    const draft = eventMail(next.split("=")[1] ?? "", alice);
+    expect(draft?.name).toBe("Forward planning");
+    expect(draft?.message.length).toBeLessThanOrEqual(MAX_DESCRIPTION - line.length - 2);
+    expect(draft?.guest).toBe("");
+    expect(eventMail(key, alice)).toBeUndefined();
+  });
+  it("only gives a short name to a link to this suite's own mail", () => {
+    const source = (description: string) => emailSource(description, "https://suite.example");
+    expect(source(line)).toEqual({ text: "", link: page, source: line });
+    expect(source(`How about Friday?\n\n${line}`)).toEqual({
+      text: "How about Friday?",
+      link: page,
+      source: line,
+    });
+    for (const bad of [
+      "Just text",
+      `${line}/other`,
+      `${line}?extra`,
+      line.replace("suite", "outside"),
+      line.replace("/t/", "/compose/"),
+      `${line} and more`,
+      "From this email: not a link",
+    ])
+      expect(source(bad)).toBeUndefined();
   });
 });
 

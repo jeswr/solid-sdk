@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { Editor } from "@tiptap/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,6 +14,8 @@ import {
 import { planKeepImport } from "../src/apps/notes/lib/keep";
 import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { keepFocus } from "../src/shell/focus-keeper";
+import { setPickerHost } from "../src/shell/pickers/pick";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -308,6 +311,56 @@ it.each([
   await click(button("Remove image"));
   expect(mocks.editor?.getHTML()).not.toContain("<img");
   await ui.unmount();
+});
+
+it("leaves the list where it was when the shell gives focus back to the note", async () => {
+  const s = await fixture();
+  const opener = document.createElement("button");
+  opener.textContent = "Birds";
+  document.body.append(opener);
+  mocks.context.opener = { current: opener };
+  const previous = globalThis.location;
+  vi.stubGlobal("location", window.location);
+  const stop = keepFocus();
+  try {
+    opener.focus();
+    const focus = vi.spyOn(opener, "focus");
+    const view = await mount(h(NoteDialog, { note: s.note }));
+    await vi.waitFor(() => expect(document.activeElement?.closest('[role="dialog"]')).toBeTruthy());
+    await view.unmount();
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(focus).not.toHaveBeenCalledWith();
+  } finally {
+    stop();
+    opener.remove();
+    vi.stubGlobal("location", previous);
+  }
+});
+
+it("opens this phone's pictures directly when editing an existing note", async () => {
+  const previous = globalThis.matchMedia;
+  const media = window.matchMedia.bind(window);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...media(query),
+    matches: query.includes("pointer: coarse") || query.includes("max-width"),
+  }));
+  const host = vi.fn();
+  const release = setPickerHost(host);
+  try {
+    const s = await fixture();
+    await mount(h(NoteDialog, { note: s.note }));
+    const input = document.querySelector<HTMLInputElement>(
+      '[aria-label="Choose note image"]',
+    ) as HTMLInputElement;
+    const opened = vi.spyOn(input, "click");
+    await click(button("Add image"));
+    expect(opened).toHaveBeenCalledOnce();
+    expect(host).not.toHaveBeenCalled();
+  } finally {
+    release();
+    vi.stubGlobal("matchMedia", previous);
+  }
 });
 
 it("pastes and drops images through the same accessible upload dialog", async () => {

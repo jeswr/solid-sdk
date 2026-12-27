@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 /**
  * Self-registration at a real Solid provider (02-suite-shell §8.2), driving
@@ -23,13 +24,13 @@ import {
 } from "@jeswr/pod-auth/registration";
 import {
   accountApiUrl,
-  type ProviderFailure,
   type ProviderPhase,
   type ProviderStep,
   providerFailure,
   providerHost,
 } from "../lib/registration-provider";
 import type { SignInHint, SignInOptions, SuiteAccount } from "../session/types";
+import type { RegistrationText } from "./english";
 import type { RegistrationPreview, RegistrationRequest, UsernameAvailability } from "./types";
 
 export interface ProviderRunDeps {
@@ -49,6 +50,15 @@ export interface ProviderRunDeps {
   saveName?(account: SuiteAccount, name: string): Promise<void>;
 }
 
+// Re-render a failed step when the language changes without repeating any request.
+// Capture only the public progress and error code, never the failed request or its cause.
+function runFailure(details: Parameters<typeof providerFailure>[0]) {
+  return {
+    ...providerFailure(details),
+    messageFor: (t: RegistrationText) => providerFailure(details, t).message,
+  };
+}
+
 export interface ProviderRunState {
   phase: "idle" | ProviderPhase;
   step: ProviderStep;
@@ -56,7 +66,7 @@ export interface ProviderRunState {
   /** The provider login ID the person types on the provider's sign-in page. */
   loginId: string | undefined;
   webId: string | undefined;
-  failure: ProviderFailure | null;
+  failure: ReturnType<typeof runFailure> | null;
 }
 
 const IDLE: ProviderRunState = {
@@ -204,7 +214,7 @@ export class ProviderRegistration {
             step: error instanceof ProviderError ? error.step : this.#state.step,
             loginId: created.loginId ?? this.#state.loginId,
             webId: created.webId ?? this.#state.webId,
-            failure: providerFailure({
+            failure: runFailure({
               code: error instanceof ProviderError ? error.code : "registration-failed",
               step: error instanceof ProviderError ? error.step : this.#state.step,
               created,
@@ -248,7 +258,7 @@ export class ProviderRegistration {
       const code = errorCode(error);
       this.#set({
         phase: "failed",
-        failure: providerFailure({
+        failure: runFailure({
           code: code === "mismatch" ? "identity-mismatch" : "registration-failed",
           step: "sign-in",
           created: { webId, ...(this.#state.loginId ? { loginId: this.#state.loginId } : {}) },

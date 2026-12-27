@@ -185,6 +185,7 @@ export function SharedNoteEditor({
       <NoteNews arrival={arrival} session={session} />
       <h1 className="sr-only">{draft.title || "Untitled note"}</h1>
       <textarea
+        dir="auto"
         rows={1}
         className="notes-title-input"
         aria-label="Note title"

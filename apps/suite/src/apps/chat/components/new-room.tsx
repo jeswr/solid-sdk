@@ -375,6 +375,7 @@ function NewConversation({
                     {group ? "Room name (optional)" : "Room name"}
                   </Label>
                   <Input
+                    dir="auto"
                     id={`${id}-name`}
                     value={name}
                     onChange={(event) => setName(event.target.value)}

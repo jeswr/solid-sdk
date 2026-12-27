@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 import { listRequests, MAX_MEMBERS } from "@jeswr/pod-access/requests-solid";
 import type { PodSession } from "@/lib/session/types";
@@ -17,7 +18,7 @@ import {
   UNDATED,
 } from "../lib/notifications-model";
 import { readAskedItem } from "../share/asked-item";
-import { REQUESTS_HREF } from "../share/requests-on";
+import { REQUEST_NOTIFICATIONS, REQUESTS_HREF } from "../share/requests-on";
 import type { BlockedSenders } from "./blocked-senders";
 
 type Reader = Pick<PodSession, "fetch" | "webId" | "storageUrl" | "mode">;
@@ -73,8 +74,7 @@ export function createAccessRequestSource({
   let limit = MAX_MEMBERS;
   let cut = false;
   return {
-    id: "pod-access-requests",
-    optional: true,
+    ...REQUEST_NOTIFICATIONS,
     older: () => (cut ? { more: limit < MOST, overflowing: limit >= MOST } : undefined),
     showOlder() {
       limit = Math.min(limit + MAX_MEMBERS, MOST);

@@ -241,6 +241,7 @@ export function RecipeForm({
             <div>
               <Label htmlFor="recipe-ingredients">Ingredients</Label>
               <Textarea
+                dir="auto"
                 id="recipe-ingredients"
                 name="ingredients"
                 rows={8}
@@ -256,6 +257,7 @@ export function RecipeForm({
             <div>
               <Label htmlFor="recipe-instructions">Method</Label>
               <Textarea
+                dir="auto"
                 id="recipe-instructions"
                 name="instructions"
                 rows={9}
@@ -269,6 +271,7 @@ export function RecipeForm({
             <div>
               <Label htmlFor="recipe-note">Notes</Label>
               <Textarea
+                dir="auto"
                 id="recipe-note"
                 name="note"
                 rows={3}
@@ -291,6 +294,7 @@ export function RecipeForm({
                 <div>
                   <Label htmlFor="recipe-description">Description</Label>
                   <Textarea
+                    dir="auto"
                     id="recipe-description"
                     name="description"
                     rows={2}

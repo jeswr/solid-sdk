@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -387,6 +388,24 @@ it("keeps only what a reader can use in a view-only spreadsheet", async () => {
   expect(print).toHaveBeenCalledOnce();
   await ui.render(h(SheetToolbar, { ...props, engine: null }));
   expect(named("Zoom: 100%").getAttribute("aria-disabled")).toBe("true");
+});
+
+it("keeps common formatting together on a tablet with room for More", async () => {
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(712);
+  try {
+    await mount(h(SheetToolbar, { ...props, engine: fake().engine, print: vi.fn() }));
+    const names = tools().map((tool) => tool.getAttribute("aria-label"));
+    expect(names).toContain("Number format: Automatic");
+    expect(names).toContain("Font: Arial");
+    expect(names).toContain("Bold");
+    expect(names[names.indexOf("Bold") + 1]).toBe("Italic");
+    expect(names.at(-1)).toBe("More tools");
+    await click(named("More tools"));
+    for (const name of ["Fewer decimal places", "More decimal places", "Show as a percentage"])
+      expect(named(name)).toBeDefined();
+  } finally {
+    width.mockRestore();
+  }
 });
 
 it("puts what does not fit behind one button, by name, and everything on a phone's bar", async () => {

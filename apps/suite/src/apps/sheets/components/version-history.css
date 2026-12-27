@@ -138,8 +138,8 @@
 @media (min-width: 640px) {
   .sht-history-dialog[data-slot="dialog-content"] {
     top: 0;
-    right: 0;
-    left: auto;
+    inset-inline-end: 0;
+    inset-inline-start: auto;
     height: 100dvh;
     max-height: 100dvh;
     translate: none;

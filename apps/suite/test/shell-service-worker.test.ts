@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
@@ -61,6 +62,9 @@ function scope(responses: Record<string, () => Response | Promise<Response>> = {
     location: { origin },
     navigator: { onLine: true },
     caches: {
+      async match(request: string, { cacheName }: { cacheName: string }) {
+        return stores.get(cacheName)?.match(request);
+      },
       async open(name: string) {
         const cache = stores.get(name) ?? new FakeCache();
         stores.set(name, cache);
@@ -622,9 +626,40 @@ describe("remember-page", () => {
     // The write that started before the clear never lands.
     const after = stores.get("suite-pages-v2") as FakeCache | undefined;
     expect(after?.entries.has(`${origin}/slow`) ?? false).toBe(false);
+    expect(after).toBeUndefined();
     // Later remembers work again.
     await dispatch("message", { data: { type: REMEMBER_PAGE, path: "/fast" } });
     expect((stores.get("suite-pages-v2") as FakeCache).entries.has(`${origin}/fast`)).toBe(true);
+  });
+
+  it("finishes a pending cache open before forgetting, even on a first visit", async () => {
+    const { dispatch, stores, sw } = await installed({ "/notes": () => page("notes") });
+    const opening = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const open = sw.caches.open.bind(sw.caches);
+    vi.spyOn(sw.caches, "open").mockImplementation(async (name) => {
+      if (name === "suite-pages-v2") {
+        opening.resolve();
+        await release.promise;
+      }
+      return open(name);
+    });
+    const pending = dispatch("message", { data: { type: REMEMBER_PAGE, path: "/notes" } });
+    await opening.promise;
+    const clearing = dispatch("message", { data: { type: "forget-pages" } });
+    await Promise.resolve();
+    release.resolve();
+    await Promise.all([pending, clearing]);
+    expect(stores.has("suite-pages-v2")).toBe(false);
+  });
+
+  it("an offline navigation after clearing uses the shell without creating a pages cache", async () => {
+    const { dispatch, stores } = await installed();
+    await dispatch("message", { data: { type: "forget-pages" } });
+    expect(await (await dispatch("fetch", { request: navigate("/missing") }))?.text()).toContain(
+      "<h1>offline</h1>",
+    );
+    expect(stores.has("suite-pages-v2")).toBe(false);
   });
 
   it("keeps the pages cache deleted when a remembered page's asset finishes after forget-pages", async () => {
@@ -649,7 +684,10 @@ describe("remember-page", () => {
 
   it("forget-pages leaves the app shell alone", async () => {
     const { dispatch, stores } = await installed();
-    await dispatch("message", { data: { type: "forget-pages" } });
+    await dispatch("message", { data: { type: REMEMBER_PAGE, path: "/search" } });
+    const postMessage = vi.fn(() => expect(stores.has("suite-pages-v2")).toBe(false));
+    await dispatch("message", { data: { type: "forget-pages" }, ports: [{ postMessage }] });
+    expect(postMessage).toHaveBeenCalledWith("forgotten");
     expect(stores.has("app-shell-v2")).toBe(true);
   });
 });

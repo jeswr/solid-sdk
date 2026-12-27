@@ -175,6 +175,7 @@ export function RsvpPanel({
           <div>
             <Label htmlFor={`${id}-name`}>Your name</Label>
             <Input
+              dir="auto"
               id={`${id}-name`}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -204,6 +205,7 @@ export function RsvpPanel({
               {own ? "Note (optional)" : "Note for the host (optional)"}
             </Label>
             <Textarea
+              dir="auto"
               id={`${id}-comment`}
               maxLength={2000}
               rows={2}

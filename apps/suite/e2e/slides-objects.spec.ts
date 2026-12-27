@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** Pictures, text boxes and shapes anywhere on a slide, by mouse, keyboard and touch. */
 import { readFile } from "node:fs/promises";
@@ -87,6 +88,14 @@ test("a text box is added, written in, dragged to the middle, undone, kept and p
   const box = object(page, /^Text box: Open on/);
   await page.keyboard.press("Escape");
   await expect(box).toBeFocused();
+  // The centre still moves the box, even when the slide is small and handles surround it.
+  await expect(box).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await box.evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2) === button;
+    }),
+  ).toBe(true);
   const before = await place(page, box);
   // Away from the middle, and back to within a few units of it, where it sticks.
   await drag(page, box, 120, 90);

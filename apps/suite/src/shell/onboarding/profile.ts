@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 /**
  * Profile editing for onboarding's "Make it yours" step (02-suite-shell §8.3).
@@ -16,6 +17,7 @@ import { type FieldSpec, normaliseField } from "@/apps/home/lib/forms/field-type
 import { applyFieldEdits } from "@/apps/home/lib/forms/subject-edit";
 import { saveFormEdits } from "@/apps/home/lib/forms/write";
 import type { SuiteAccount } from "../session/types";
+import { english } from "./english";
 
 export interface ProfileEditor {
   writable: boolean;
@@ -56,9 +58,10 @@ const PHOTO_FIELD: FieldSpec = normaliseField({
   mode: "iri",
 });
 
+type WriteProblem = "saveFailed" | "conflict" | "emptyName" | "type" | "size" | "uploadFailed";
 export class ProfileWriteError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(readonly reason: WriteProblem) {
+    super(english[reason]);
     this.name = "ProfileWriteError";
   }
 }
@@ -127,7 +130,7 @@ export async function loadProfileEditor(
   const save = async (fields: readonly FieldSpec[], values: Record<string, string>) => {
     for (let attempt = 1; ; attempt++) {
       current ??= await read();
-      if (!current) throw new ProfileWriteError("We couldn't save that. Please try again.");
+      if (!current) throw new ProfileWriteError("saveFailed");
       const { dataset, etag } = current;
       const result = await saveFormEdits(document, dataset, account.webId, fields, values, {
         etag,
@@ -142,12 +145,8 @@ export async function loadProfileEditor(
           };
         return;
       }
-      if (result.reason !== "stale")
-        throw new ProfileWriteError("We couldn't save that. Please try again.");
-      if (attempt === SAVE_ATTEMPTS)
-        throw new ProfileWriteError(
-          "Your profile changed somewhere else at the same time. Please try again.",
-        );
+      if (result.reason !== "stale") throw new ProfileWriteError("saveFailed");
+      if (attempt === SAVE_ATTEMPTS) throw new ProfileWriteError("conflict");
     }
   };
   let queue: Promise<unknown> = Promise.resolve();
@@ -162,15 +161,14 @@ export async function loadProfileEditor(
     saveName: (name) =>
       serial(() => {
         const value = name.trim();
-        if (!value) return Promise.reject(new ProfileWriteError("Enter a name."));
+        if (!value) return Promise.reject(new ProfileWriteError("emptyName"));
         return save(NAME_FIELDS, Object.fromEntries(NAME_FIELDS.map((field) => [field.id, value])));
       }),
     uploadPhoto: (file) =>
       serial(async () => {
         const target = photoUrlFor(document, file.type, now());
-        if (!target) throw new ProfileWriteError("Choose a JPEG, PNG, WebP or GIF image.");
-        if (file.size > MAX_PHOTO_BYTES)
-          throw new ProfileWriteError("Choose an image smaller than 5 MB.");
+        if (!target) throw new ProfileWriteError("type");
+        if (file.size > MAX_PHOTO_BYTES) throw new ProfileWriteError("size");
         const response = await fetchImpl(target, {
           method: "PUT",
           redirect: "error",
@@ -178,7 +176,7 @@ export async function loadProfileEditor(
           body: file,
         });
         void response.body?.cancel().catch(() => {});
-        if (!response.ok) throw new ProfileWriteError("We couldn't upload that photo.");
+        if (!response.ok) throw new ProfileWriteError("uploadFailed");
         await save([PHOTO_FIELD], { [PHOTO_FIELD.id]: target });
         return target;
       }),

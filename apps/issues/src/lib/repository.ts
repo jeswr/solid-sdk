@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
+import { listedResources } from "@jeswr/pod-access";
 import { wacAllowOf } from "@jeswr/storage-client";
 import { canonicalizeTaskDataset } from "./canonical-vocab";
 import { Store, DataFactory, Writer } from "n3";
 import type { DatasetCore } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
 import {
   Issue,
   Tracker,
@@ -559,11 +560,10 @@ export class Repository {
   private async members(): Promise<{ urls: string[]; canCreate: boolean } | undefined> {
     try {
       const { dataset, response } = await fetchRdf(this.containerUrl, opts(this.fetchImpl));
-      const container = new ContainerDataset(dataset, DataFactory).container;
-      const urls = [...(container?.contains ?? [])]
+      const urls = listedResources(dataset, this.containerUrl)
         .filter((r) => !r.isContainer)
         .map((r) => r.id)
-        .filter((id) => id !== this.containerUrl && id.endsWith(".ttl"));
+        .filter((id) => id.endsWith(".ttl"));
       return { urls, canCreate: wacAllowsWrite(response) };
     } catch (e) {
       if (e instanceof RdfFetchError && e.status === 404) return undefined; // not created yet

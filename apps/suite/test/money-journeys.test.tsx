@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -162,6 +163,9 @@ it("goes on to the next payment when the one just filed leaves the list", async 
     ],
   });
   const guess = screen.getByRole("button", { name: "File Bean There under Coffee" });
+  const row = guess.closest("li");
+  expect(row?.querySelector(".mon-tx-title")?.getAttribute("dir")).toBe("auto");
+  expect(row?.querySelector(".mon-amount")?.getAttribute("dir")).toBe("ltr");
   guess.focus();
   fireEvent.click(guess);
   // It used to leave focus nowhere, once for each payment filed.

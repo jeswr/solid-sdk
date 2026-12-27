@@ -57,7 +57,7 @@ export function ViewGroup({
               onClick={() => setCollapsed(!collapsed)}
             >
               {collapsed ? (
-                <ChevronRight size={16} aria-hidden="true" />
+                <ChevronRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
               ) : (
                 <ChevronDown size={16} aria-hidden="true" />
               )}

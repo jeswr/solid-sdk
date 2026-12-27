@@ -88,7 +88,7 @@ export function TreeToggle({
       {expanded ? (
         <ChevronDown size={16} aria-hidden="true" />
       ) : (
-        <ChevronRight size={16} aria-hidden="true" />
+        <ChevronRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
       )}
     </IconButton>
   );

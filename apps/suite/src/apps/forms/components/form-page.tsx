@@ -121,7 +121,7 @@ export function FormPage({
     <section className="fm-stack">
       <header className="fm-form-head">
         <Link href="/forms" className="fm-back">
-          <ChevronLeft aria-hidden="true" size={16} /> All forms
+          <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" size={16} /> All forms
         </Link>
         <div className="fm-toolbar">
           <div className="fm-form-name">
@@ -141,7 +141,7 @@ export function FormPage({
                   disabled={!canUndo}
                   onClick={() => draft.undo()}
                 >
-                  <Undo2 />
+                  <Undo2 className="suite-rtl-mirror" />
                 </IconButton>
                 <IconButton
                   variant="ghost"
@@ -149,7 +149,7 @@ export function FormPage({
                   disabled={!canRedo}
                   onClick={() => draft.redo()}
                 >
-                  <Redo2 />
+                  <Redo2 className="suite-rtl-mirror" />
                 </IconButton>
               </>
             )}

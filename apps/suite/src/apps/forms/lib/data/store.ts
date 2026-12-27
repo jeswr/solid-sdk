@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
@@ -336,7 +337,7 @@ export function createFormsStore(options: {
       return !!left && (same(graph, left.graph) || putOver(at, left.etag, graph, keepalive));
     }
   };
-  const listAnswers = async (form: FormModel) => {
+  const listAnswers = async (form: FormModel, dates = true) => {
     const folder = answersFolder(form.shape);
     const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
     try {
@@ -349,7 +350,7 @@ export function createFormsStore(options: {
         entries.push({
           url: entry.url,
           sent: entry.modified ?? undefined,
-          stamp: `${entry.modified?.getTime()}:${entry.size}`,
+          stamp: entry.modified ? `${entry.modified.getTime()}:${entry.size}` : "",
           size: entry.size ?? 0,
         });
         // Stopping part way would leave out some answers without saying which.
@@ -361,9 +362,25 @@ export function createFormsStore(options: {
       // The folder is made when the form is first opened.
       if (!missing(error)) throw error;
     }
-    entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
     const files = entries.filter(({ url }) => fileOwner(url));
-    return { answers: entries.filter(({ url }) => !fileOwner(url)), files };
+    const answers = entries.filter(({ url }) => !fileOwner(url));
+    if (dates) {
+      // Some servers list names alone. Ask the server, never the sender, for the time.
+      // An open form can collect any number of files. Bound the extra work to one page.
+      const undated = answers.filter((entry) => !entry.sent).slice(0, ANSWERS_PER_PAGE);
+      await mapConcurrent(undated, async (entry) => {
+        try {
+          const head = await storage.head(entry.url, { revalidate: true });
+          entry.sent = head.lastModified ?? undefined;
+          entry.stamp = head.etag ?? "";
+        } catch (error) {
+          // A server without HEAD still has readable answers.
+          if (interrupted(error)) throw error;
+        }
+      });
+    }
+    answers.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
+    return { answers, files };
   };
 
   return {
@@ -445,7 +462,7 @@ export function createFormsStore(options: {
       if (model.quiz) await discard(storage, keyUrl(url));
       await discard(storage, url);
     },
-    count: async (form) => (await listAnswers(form)).answers.length,
+    count: async (form) => (await listAnswers(form, false)).answers.length,
     arrivals: async (form) => (await listAnswers(form)).answers.map(({ sent }) => sent),
     async answers(form, asked = 0) {
       const { answers: listed, files } = await listAnswers(form);
@@ -469,8 +486,11 @@ export function createFormsStore(options: {
           try {
             let dataset = read.get(url)?.stamp === stamp ? read.get(url)?.dataset : undefined;
             if (!dataset) {
-              ({ dataset } = await storage.readRdf(url, { maxBytes: MAX_ANSWER_BYTES }));
-              read.set(url, { dataset, stamp });
+              ({ dataset } = await storage.readRdf(url, {
+                maxBytes: MAX_ANSWER_BYTES,
+                revalidate: true,
+              }));
+              if (stamp) read.set(url, { dataset, stamp });
             }
             const { subject, sender } = readEnvelope(dataset, form.shape);
             const values = {

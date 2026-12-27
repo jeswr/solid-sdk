@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
@@ -34,10 +35,12 @@ import {
   type RevokePlan,
   resolveClientName,
   splitGroupsFolder,
+  UncheckedAccessError,
   UnsupportedAccessError,
 } from "../lib/permissions";
 import { leftOverPlaces, removeLeftOver } from "../lib/permissions/left-over";
 import { changeLwsExpiry, isLwsGrantStorage, loadLwsPermissions } from "../lib/permissions/lws";
+import type { RestoreDelta } from "../lib/permissions/revoke";
 import { showsProfile } from "../lib/permissions/set-up";
 import {
   accessLeft,
@@ -72,6 +75,7 @@ export interface PermissionsState {
   unchecked?: string[] | undefined;
   /** The access records folder isn't proven owner-only, so purposes and expiry aren't shown. */
   recordsUntrusted?: boolean;
+  openToAll?: boolean;
   removed: Record<string, RemovedLine>;
   busy: boolean;
 }
@@ -131,6 +135,7 @@ export function permissionsReducer(
         ...action.snapshot,
         unchecked: action.snapshot.unchecked,
         recordsUntrusted: action.snapshot.recordsUntrusted === true,
+        openToAll: action.snapshot.openToAll === true,
         rows,
         removed,
         status: "ready",
@@ -305,8 +310,12 @@ const usable = (cache: SessionCache): PermissionsSnapshot | undefined =>
   cache.writing || cache.readAfter === cache.writes ? cache.snapshot : undefined;
 const CHANGED_ELSEWHERE = "This access was changed elsewhere, so it can't be restored here";
 const ANOTHER_WRITE = "Another change is saving. Try again in a moment.";
+const CHANGED_ACCOUNT = "Your account changed. Check access again.";
 function undoEntry(plan: RevokePlan, changes: RevokePlan, storage: string): UndoEntry {
   const items: Record<string, string[]> = {};
+  for (const delta of plan.restore ?? []) {
+    if (delta.copy) items[delta.source] = [relativePath(delta.copy.resource, storage)];
+  }
   for (const change of changes.changes) {
     const path = relativePath(change.resource, storage);
     const names = items[change.source] ?? [];
@@ -639,6 +648,20 @@ export function usePermissions() {
     [refresh, sessionCache],
   );
 
+  // A toast or a folder walk can outlive its page. Check again between reading
+  // and writing, even for sessions that share a fetch function.
+  const sameAccount = useCallback(
+    () => stateOwner.current === sessionCache && caches.get(session.fetch) === sessionCache,
+    [session.fetch, sessionCache],
+  );
+  const accountFetch = useCallback<typeof globalThis.fetch>(
+    (input, init) => {
+      if (!sameAccount()) throw new Error(CHANGED_ACCOUNT);
+      return session.fetch(input, init);
+    },
+    [sameAccount, session],
+  );
+
   /**
    * Restore a revoke. From a toast (`event` given), a click while another change saves
    * is announced and the toast, with its Undo, stays open.
@@ -646,7 +669,25 @@ export function usePermissions() {
   const undo = useCallback(
     async (token: string, event?: { preventDefault(): void }): Promise<void> => {
       const entry = sessionCache.undos.get(token);
-      if (!entry || !navigator.onLine) return;
+      if (!entry) return;
+      const changed = () => {
+        sessionCache.undos.delete(token);
+        toast.error(CHANGED_ACCOUNT);
+      };
+      if (!sameAccount()) return changed();
+      // A clean-up leaves no switch or row with a second Undo. Give the person
+      // another chance to restore the same checked versions after a lost connection.
+      const copies = entry.plan.restore?.some((delta) => delta.copy);
+      const retryCopies = (message: string) =>
+        toast.error(message, {
+          className: BUTTON_ONLY_TOAST,
+          action: { label: "Undo", onClick: (click) => void undo(token, click) },
+        });
+      if (!navigator.onLine) {
+        if (copies) retryCopies("You're offline. Connect and try again.");
+        else event?.preventDefault();
+        return;
+      }
       if (sessionCache.writing) {
         if (event) {
           event.preventDefault();
@@ -658,10 +699,10 @@ export function usePermissions() {
       const seq = ++generation.current;
       dispatch({ type: "undo-start" });
       // The result is always announced, even after navigating away from the page.
-      const live = () => mounted.current && seq === generation.current;
+      const live = () => mounted.current && seq === generation.current && sameAccount();
       try {
         await applyRevoke(entry.plan, {
-          fetch: session.fetch,
+          fetch: accountFetch,
           storage: session.storageUrl,
           webId: session.webId,
         });
@@ -669,6 +710,7 @@ export function usePermissions() {
         if (live()) dispatch({ type: "undo-done", token });
         toast.success("Access restored");
       } catch (error) {
+        if (!sameAccount()) return changed();
         const partial = error instanceof PartialRevokeError ? error : undefined;
         const cause = partial ? partial.cause : error;
         const restored = [...new Set(partial?.undo.restore?.map((delta) => delta.source))];
@@ -689,17 +731,24 @@ export function usePermissions() {
             dispatch(conflict ? { type: "undo-unavailable", token } : { type: "write-error" });
           const message = [
             ...(restored.length ? [`Access restored for ${itemNames(entry, restored)}.`] : []),
+            ...(cause instanceof UncheckedAccessError
+              ? ["We couldn't check the last change. Refresh to see who has access."]
+              : []),
             conflict
               ? `Access to ${itemNames(entry, [conflict])} was changed elsewhere, so it can't be restored here`
-              : `Couldn't restore access to ${itemNames(
+              : remaining.length &&
+                `Couldn't restore access to ${itemNames(
                   entry,
                   remaining.map((delta) => delta.source),
                 )}. Refresh and try again.`,
-          ].join(" ");
+          ]
+            .filter(Boolean)
+            .join(" ");
           // Stays until dismissed: once the line goes stale this is the only way back.
           if (remaining.length)
             toast.error(message, {
               duration: Number.POSITIVE_INFINITY,
+              ...(remaining.some((delta) => delta.copy) && { className: BUTTON_ONLY_TOAST }),
               action: {
                 label: "Undo remaining",
                 onClick: (click) => void undo(token, click),
@@ -712,17 +761,18 @@ export function usePermissions() {
           toast.error(CHANGED_ELSEWHERE);
         } else {
           if (live()) dispatch({ type: "write-error" });
-          toast.error("Couldn't restore access. Refresh and try again.");
+          if (copies) retryCopies("Couldn't restore access. Try again.");
+          else toast.error("Couldn't restore access. Refresh and try again.");
         }
       } finally {
         settle(lock, live());
       }
     },
-    [acquire, session, sessionCache, settle],
+    [accountFetch, acquire, sameAccount, session, sessionCache, settle],
   );
 
   const revoke = useCallback(
-    async (target: AgentRow | PermissionLine | "makePrivate") => {
+    async (target: AgentRow | PermissionLine | "makePrivate", protectSignIn = false) => {
       if (sessionCache.writing || !navigator.onLine) return;
       const current = stateRef.current;
       const line = typeof target !== "string" && "resources" in target ? target : undefined;
@@ -762,7 +812,7 @@ export function usePermissions() {
       const lock = acquire();
       const seq = ++generation.current;
       // The plan and its toast outlive the page; only this page's state needs it live.
-      const live = () => mounted.current && seq === generation.current;
+      const live = () => mounted.current && seq === generation.current && sameAccount();
       dispatch({ type: "start", row, ...(line ? { line } : {}) });
       let plan: RevokePlan = { changes: [] };
       try {
@@ -782,10 +832,12 @@ export function usePermissions() {
               )
             : planRevoke(activeRows[0] as AgentRow, "all", session.storageUrl, session.webId);
         const result = await applyRevoke(plan, {
-          fetch: session.fetch,
+          fetch: accountFetch,
           storage: session.storageUrl,
           webId: session.webId,
+          ...(session.mode !== "demo" && { protectSignIn }),
         });
+        if (!sameAccount()) throw new Error(CHANGED_ACCOUNT);
         const token = crypto.randomUUID();
         sessionCache.undos.set(token, undoEntry(result.undo, plan, session.storageUrl));
         if (live()) {
@@ -830,6 +882,10 @@ export function usePermissions() {
           },
         );
       } catch (error) {
+        if (!sameAccount()) {
+          toast.error(CHANGED_ACCOUNT);
+          return;
+        }
         if (live()) dispatch({ type: "write-error", ...(line ? { key: line.key } : {}) });
         const message =
           error instanceof UnsupportedAccessError
@@ -838,7 +894,9 @@ export function usePermissions() {
               ? "This change would remove your own access"
               : error instanceof ProfileNotKeptError
                 ? error.message
-                : `Couldn't change access for ${name}`;
+                : error instanceof PartialRevokeError && error.cause instanceof UncheckedAccessError
+                  ? `Changed access for ${name}, but couldn't check the result`
+                  : `Couldn't change access for ${name}`;
         if (error instanceof PartialRevokeError) {
           const token = crypto.randomUUID();
           sessionCache.undos.set(token, undoEntry(error.undo, plan, session.storageUrl));
@@ -854,7 +912,7 @@ export function usePermissions() {
         settle(lock, live());
       }
     },
-    [acquire, session, sessionCache, settle, undo],
+    [accountFetch, acquire, sameAccount, session, sessionCache, settle, undo],
   );
 
   /** Remove what is left over from folders that no longer give this row access. */
@@ -867,16 +925,39 @@ export function usePermissions() {
       if (!places.size) return;
       const lock = acquire();
       try {
-        const result = await removeLeftOver(row, places, session);
+        const restore: RestoreDelta[] = [];
+        const result = await removeLeftOver(
+          row,
+          places,
+          { fetch: accountFetch, storageUrl: session.storageUrl, webId: session.webId },
+          undefined,
+          (delta) => restore.push(delta),
+        );
+        if (!sameAccount()) {
+          toast.error(CHANGED_ACCOUNT);
+          return;
+        }
         const text = cleanUpText(row, result, session.storageUrl);
-        if (result.failed.length) toast.error(text, { duration: Infinity });
-        else toast.success(text, { duration: 8000 });
+        const notify = result.failed.length ? toast.error : toast.success;
+        const duration = result.failed.length ? Infinity : 8000;
+        if (!restore.length) notify(text, { duration });
+        else {
+          const token = crypto.randomUUID();
+          const plan = { changes: [], restore };
+          sessionCache.undos.set(token, undoEntry(plan, plan, session.storageUrl));
+          notify(text, {
+            duration,
+            className: BUTTON_ONLY_TOAST,
+            action: { label: "Undo", onClick: (click) => void undo(token, click) },
+          });
+        }
       } finally {
-        if (mounted.current) dispatch({ type: "settled" });
-        settle(lock, mounted.current);
+        const live = mounted.current && sameAccount();
+        if (live) dispatch({ type: "settled" });
+        settle(lock, live);
       }
     },
-    [acquire, session, sessionCache, settle],
+    [accountFetch, acquire, sameAccount, session, sessionCache, settle, undo],
   );
 
   /** A new end date for one line's LWS grants; refuses while another change saves. */

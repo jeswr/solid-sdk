@@ -1,8 +1,18 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Someone's own songs on a real server: added from files, put in a playlist, downloaded, and
 // played with the connection gone.
 import type { Page } from "@playwright/test";
-import { expect, PHONE, type SignedIn, settled, signedIn, test } from "./people";
+import {
+  expect,
+  onWrite,
+  PHONE,
+  type SignedIn,
+  setConnected,
+  settled,
+  signedIn,
+  test,
+} from "./people";
 
 /** A second of a quiet tone, so that each file is a different song. */
 function tone(pitch: number): Buffer {
@@ -117,8 +127,7 @@ test("Music adds songs, undoes a deletion, and plays a download without a connec
   });
   await settled(page);
 
-  // The person's own browser: the `context` fixture is another, empty one.
-  await page.context().setOffline(true);
+  await setConnected(page, false);
   try {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByText("No connection. Your downloaded songs still play.")).toBeVisible({
@@ -131,7 +140,7 @@ test("Music adds songs, undoes a deletion, and plays a download without a connec
       .poll(() => page.evaluate(() => document.querySelector("audio")?.currentTime ?? 0))
       .toBeGreaterThan(0.2);
   } finally {
-    await page.context().setOffline(false);
+    await setConnected(page, true);
   }
 
   // Once Undo is over, the song's file goes from the server as well.
@@ -186,8 +195,9 @@ test.describe("two people", () => {
 
     // Everything that is written from here on, for what must never change.
     const written: string[] = [];
-    page.on("request", (request) => {
-      if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) written.push(request.url());
+    await onWrite(page, ({ url }) => {
+      written.push(url);
+      return "send";
     });
     await page.getByRole("button", { name: "More actions for Tones for Bob", exact: true }).click();
     await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
@@ -224,7 +234,9 @@ test.describe("two people", () => {
     const songs = theirs.locator(".mus-row");
     await expect(songs).toHaveCount(2);
     await expect(songs.getByRole("button", { name: /^Play / })).toHaveCount(2, { timeout: 30_000 });
-    await songs.first().dblclick();
+    // A second tap on a phone would pause the song just started.
+    if (PHONE) await songs.first().tap();
+    else await songs.first().dblclick();
     await hears(theirs);
     // The next one follows by itself: each is a few seconds long.
     await expect(songs.nth(1)).toHaveAttribute("data-state", "playing", { timeout: 30_000 });

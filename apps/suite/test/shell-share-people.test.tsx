@@ -1,7 +1,9 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 // The share dialog finds contacts by name, lists people by name, and adds people and groups
 // through one box, one role and one button.
+import { readFileSync } from "node:fs";
 import type { SharingPerson } from "@jeswr/suite-ui";
 import { type Ref, useEffect, useImperativeHandle } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,6 +16,7 @@ import {
   waitFor,
   within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import userEvent from "../../../packages/suite-ui/node_modules/@testing-library/user-event";
 import { ABSENT } from "../src/lib/session/extension-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 import type { GroupsSession } from "../src/shell/groups/client";
@@ -264,6 +267,16 @@ it("never shares with a namesake of someone who has access", async () => {
   const { open, setPerson } = show({ contacts: [{ webId: EVIL, displayName: "Bob Meadow" }] });
   open();
   await screen.findByRole("listitem", { name: "Bob Meadow" });
+  const input = await box();
+  fireEvent.change(input, { target: { value: "Bob" } });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.queryByRole("list", { name: /selected/i })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+  add();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+  expect(setPerson).not.toHaveBeenCalled();
   await type("bob  meadow");
   expect((await screen.findByRole("alert")).textContent).toMatch(
     /More than one person matches .*Pick one from the list/,
@@ -271,8 +284,21 @@ it("never shares with a namesake of someone who has access", async () => {
   expect(setPerson).not.toHaveBeenCalled();
   // Picking shows the address, and then Add shares with exactly that one.
   await pick("bob", /evil\.example/);
+  expect(screen.queryByRole("alert")).toBeNull();
   add();
   await waitFor(() => expect(order).toEqual([EVIL]));
+});
+
+it("asks for a choice on a partial name and drops the warning once the person is chosen", async () => {
+  const { open, setPerson } = show({ contacts: [{ webId: DANA, displayName: "Dana Finch" }] });
+  open();
+  await type("dana");
+  expect((await screen.findByRole("alert")).textContent).toContain("Choose the person");
+  expect(setPerson).not.toHaveBeenCalled();
+  await pick("dan", /Dana Finch/);
+  expect(chips()).toContain(DANA);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(setPerson).not.toHaveBeenCalled();
 });
 
 it("shows the address a typed name leads to, and shares only at the next press", async () => {
@@ -292,6 +318,38 @@ it("shows the address a typed name leads to, and shares only at the next press",
   add();
   await waitFor(() => expect(order).toEqual([DANA]));
   expect(screen.queryByText(/Check that this is the right/)).toBeNull();
+});
+
+it.each([
+  "queued",
+  "double",
+  "role",
+])("a %s press delivered late cannot confirm a newly resolved name", async (kind) => {
+  const { open, setPerson } = show({
+    contacts: [{ webId: DANA, displayName: "Dana Finch" }],
+  });
+  open();
+  await type("Dana Finch");
+  expect(await screen.findByText(/Check that this is the right Dana Finch/)).toBeTruthy();
+  const button =
+    kind === "role"
+      ? screen.getByRole("radio", { name: "Viewer" })
+      : screen.getByRole("button", { name: "Share" });
+  const press =
+    kind === "role"
+      ? new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      : new MouseEvent("click", { bubbles: true, detail: kind === "double" ? 2 : 1 });
+  // Emulate a press that waited on the main thread while the address was appearing.
+  if (kind !== "double") Object.defineProperty(press, "timeStamp", { value: performance.now() });
+  await new Promise((resolve) => setTimeout(resolve, READ_ADDRESS_MS));
+  await act(async () => {
+    fireEvent(button, press);
+  });
+  expect(setPerson).not.toHaveBeenCalled();
+  expect(chips()).toContain(DANA);
+  expect(screen.getByText(/Check that this is the right Dana Finch/)).toBeTruthy();
+  add();
+  await waitFor(() => expect(order).toEqual([DANA]));
 });
 
 it("says that someone typed by name or address has access already", async () => {
@@ -547,4 +605,41 @@ it("keeps the box focused while Add is pressed, and takes a held Enter as one pr
   expect(fireEvent.mouseDown(button)).toBe(false);
   expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
   expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+});
+
+it("shares when Enter is pressed on the chosen role, once for a held key", async () => {
+  const { open, setPerson } = show();
+  open();
+  const editor = await screen.findByRole("radio", { name: "Editor" });
+  fireEvent.click(editor);
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(setPerson).not.toHaveBeenCalled();
+  await pick("dana", /Dana Finch/);
+  fireEvent.keyDown(editor, { key: "ArrowRight" });
+  fireEvent.keyDown(editor, { key: "Enter", repeat: true });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(setPerson).not.toHaveBeenCalled();
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(setPerson).toHaveBeenCalledOnce());
+  expect(setPerson.mock.calls[0]?.slice(1, 3)).toEqual([DANA, "editor"]);
+});
+
+it("reaches Share in a few Tabs, before everyone who has access, and shows it last", async () => {
+  show({ caps: telling }).open();
+  await pick("dana", /Dana Finch/);
+  const user = userEvent.setup();
+  (await box()).focus();
+  const button = screen.getByRole("button", { name: "Share" });
+  let tabs = 0;
+  while (document.activeElement !== button && tabs < 10) {
+    await user.tab();
+    tabs += 1;
+  }
+  // The role, whether to tell them, the message, Copy link, then Share.
+  expect(tabs).toBe(5);
+  expect(
+    button.compareDocumentPosition(screen.getByRole("region", { name: "People with access" })),
+  ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  const css = readFileSync("src/shell/share/share.module.css", "utf8");
+  expect(css).toMatch(/\.footer \{[^}]*\border: 1;/);
 });

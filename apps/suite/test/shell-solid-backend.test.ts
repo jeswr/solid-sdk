@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -17,7 +18,7 @@ import {
   UnknownAccountError,
   UnlockRefusedError,
 } from "@jeswr/pod-auth/accounts";
-import { NotALoginAddressError, type resolveLoginTarget } from "@jeswr/pod-auth/directory";
+import { NotALoginAddressError, resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import {
   type AuthSessionPlugin,
   createNativeCodeDriver,
@@ -2183,6 +2184,25 @@ describe("Solid shell over the account manager", () => {
       "cancelled",
     ],
     [Object.assign(new Error("broken"), { error: "server_error" }), "failed"],
+    // The library uses the same ending for the app's client ID and the user's profile.
+    ...[401, 403].map(
+      (status) =>
+        [
+          new Error("sign-in", {
+            cause: Object.assign(
+              new Error(`Client ID document could not be retrieved (${status})`),
+              { name: "ReactiveAuthenticationError" },
+            ),
+          }),
+          "failed",
+        ] as const,
+    ),
+    [
+      Object.assign(new Error(`${alice.webId} could not be retrieved (403)`), {
+        name: "ReactiveAuthenticationError",
+      }),
+      "profile-closed",
+    ],
     [new Error("secret access_token=must-not-be-shown"), "failed"],
   ] as const)("maps protocol failures safely: %s", async (error, code) => {
     const h = harness();
@@ -2203,6 +2223,70 @@ describe("Solid shell over the account manager", () => {
       new SignInError("invalid-url"),
     );
     expect(h.manager.add).not.toHaveBeenCalled();
+  });
+
+  describe("an account ID whose profile refuses visitors", () => {
+    // The real lookup, over a transport that answers for the profile and nothing else.
+    const lookUp = async (
+      hint: { webId: string } | { issuer: string },
+      answer: (url: string) => Response | Promise<Response>,
+    ) => {
+      const h = harness({
+        resolveTarget: resolveLoginTarget,
+        publicFetch: async (input) => answer(new Request(input).url),
+      });
+      const failure = await h.backend.signIn(hint).catch((error: unknown) => error);
+      expect(h.manager.add).not.toHaveBeenCalled();
+      return (failure as SignInError).code;
+    };
+    const profile = alice.webId.split("#")[0];
+    const notFound = () => new Response(null, { status: 404 });
+
+    it.each([401, 403])("says that the profile isn't public: %i", async (status) => {
+      expect(
+        await lookUp({ webId: ` ${alice.webId}` }, (url) =>
+          url === profile ? new Response(null, { status }) : notFound(),
+        ),
+      ).toBe("profile-closed");
+    });
+
+    it.each([
+      ["the profile is missing", notFound],
+      ["the server is failing", () => new Response(null, { status: 503 })],
+      ["the page is no profile", () => new Response("hello")],
+      [
+        "the refusal is a redirect's final response",
+        () =>
+          Object.defineProperties(new Response(null, { status: 403 }), {
+            redirected: { value: true },
+            url: { value: "https://issuer.example/login" },
+          }),
+      ],
+      [
+        "the refusal is about a different document",
+        () =>
+          Object.defineProperty(new Response(null, { status: 401 }), "url", {
+            value: "https://issuer.example/login",
+          }),
+      ],
+      ["there is no answer", () => Promise.reject(new TypeError("offline"))],
+    ])("does not say so when %s", async (_case, answer) => {
+      expect(await lookUp({ webId: alice.webId }, answer)).toBe("invalid-url");
+    });
+
+    it("does not say so when only the sign-in service lookup is refused", async () => {
+      expect(
+        await lookUp({ webId: alice.webId }, (url) =>
+          url === profile ? notFound() : new Response(null, { status: 403 }),
+        ),
+      ).toBe("invalid-url");
+    });
+
+    it("does not say so for a provider's address", async () => {
+      const closed = () => new Response(null, { status: 401 });
+      expect(await lookUp({ issuer: "https://id.example/" }, closed)).toBe("invalid-url");
+      expect(await lookUp({ webId: "https://id.example/" }, closed)).toBe("invalid-url");
+    });
   });
 
   it("preserves the field semantics when directory resolution finds the other kind", async () => {

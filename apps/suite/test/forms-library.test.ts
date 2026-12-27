@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 
@@ -1423,6 +1424,39 @@ describe("storages of other kinds", () => {
     expect(oldest).toMatchObject({ page: 6, pages: 7 });
     expect(oldest.answers.map(({ urls }) => urls[0])).toEqual([`${Answers}0.ttl`]);
   }, 30_000);
+  it("gets arrival times from the server when the folder only lists names", async () => {
+    const urls = ["one", "two", "three"].map((name) => `${Answers}${name}.ttl`);
+    const dates = [new Date(50_000), new Date(70_000)];
+    const head = vi.fn(async (at: string) => {
+      const index = urls.indexOf(at);
+      if (index === 2) throw new Error("no HEAD");
+      return { lastModified: dates[index], etag: null };
+    });
+    const { store, files } = await plain(
+      urls.map((url) => ({ kind: "resource", url, modified: null, size: null })),
+      { head },
+    );
+    const model = await tea(store);
+    const put = async (url: string, name: string) => {
+      files.set(
+        url,
+        (await writeAnswer(model, `${url}#it`, { [asked(model)[0]?.key as string]: name })).body,
+      );
+    };
+    for (const url of urls) await put(url, "Garlic");
+    expect(await store.count(model)).toBe(3);
+    expect(head).not.toHaveBeenCalled();
+    expect(await store.arrivals(model)).toEqual([dates[1], dates[0], undefined]);
+    expect(head).toHaveBeenCalledWith(urls[1], { revalidate: true });
+    const first = await store.answers(model);
+    expect(first.newest).toEqual(dates[1]);
+    expect(first.answers.map(({ urls }) => urls[0])).toEqual([urls[1], urls[0], urls[2]]);
+    // An empty stamp cannot vouch for a cached answer, even when HEAD wasn't available.
+    await put(urls[2] as string, "Leeks");
+    expect((await store.answers(model)).answers[2]?.values).toEqual({
+      [asked(model)[0]?.key as string]: ["Leeks"],
+    });
+  });
   it("copes with listings that leave out times and sizes", async () => {
     const { store, files } = await plain(
       ["0", "1"].map((name) => ({ kind: "resource", url: `${Answers}${name}.ttl` })),
@@ -1438,6 +1472,26 @@ describe("storages of other kinds", () => {
       { sent: undefined },
       { sent: undefined },
     ]);
+  });
+  it("reuses a dated answer only for its checked version and stops on a lost connection", async () => {
+    const url = `${Answers}a.ttl`;
+    const offline = new StorageError("network", { method: "HEAD", url });
+    const head = vi
+      .fn()
+      .mockResolvedValueOnce({ lastModified: new Date(1000), etag: '"1"' })
+      .mockResolvedValueOnce({ lastModified: new Date(1000), etag: '"1"' })
+      .mockResolvedValueOnce({ lastModified: new Date(1000), etag: '"2"' })
+      .mockRejectedValueOnce(offline);
+    const { store, files, storage } = await plain([{ kind: "resource", url }], { head });
+    const model = await tea(store);
+    files.set(url, (await writeAnswer(model, `${url}#it`, {})).body);
+    const read = vi.spyOn(storage, "readRdf");
+    await store.answers(model);
+    await store.answers(model);
+    expect(read).toHaveBeenCalledTimes(1);
+    await store.answers(model);
+    expect(read).toHaveBeenCalledTimes(2);
+    await expect(store.arrivals(model)).rejects.toBe(offline);
   });
   it("says so when too much was sent to list it all", async () => {
     const many = await plain(

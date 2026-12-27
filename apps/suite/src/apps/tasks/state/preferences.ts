@@ -1,9 +1,11 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { sharedAccountKey, sharedItemsForAccount } from "@jeswr/suite-sdk/shared";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { clearHiddenSharedForAccount, hideSharedForAccount } from "@/lib/shared/hidden";
+import { useWeekStart } from "@/shell/settings/preferences";
 import {
   defaultPreferences,
   type PreferenceAction,
@@ -159,7 +161,12 @@ export function useTasksPreferences() {
     },
     [owner],
   );
-  return { preferences, dispatch };
+  const weekStart = useWeekStart();
+  const current = useMemo(
+    () => (weekStart == null ? preferences : { ...preferences, weekStart }),
+    [preferences, weekStart],
+  );
+  return { preferences: current, dispatch };
 }
 
 /** Notify every mounted Tasks cache before removing its account preference entry. */

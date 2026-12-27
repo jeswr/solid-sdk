@@ -72,7 +72,7 @@ function SharedBody({
   const arrival = useBodyNews(note, editor);
   return (
     <article className="notes-shared-view">
-      <h1>{note.title || "Untitled note"}</h1>
+      <h1 dir="auto">{note.title || "Untitled note"}</h1>
       <p role="status">View only</p>
       <NoteNews arrival={arrival} session={session} />
       <EditorContent editor={editor} />

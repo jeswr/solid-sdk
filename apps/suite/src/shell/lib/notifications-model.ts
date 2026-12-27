@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 export type NotificationKind =
   | "shared"
@@ -55,6 +56,8 @@ export interface NotificationSource {
   id: string;
   /** Unavailable optional integrations contribute no items and do not block core readiness. */
   optional?: boolean;
+  /** Give a slow optional source one more read in the background before the next poll. */
+  retryOnTimeout?: boolean;
   list(signal: AbortSignal): Promise<SuiteNotification[]>;
   subscribe?(onChange: () => void): () => void;
   /**

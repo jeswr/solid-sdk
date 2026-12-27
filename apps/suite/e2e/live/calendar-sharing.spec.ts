@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Calendars shared between two real accounts on the live server.
-import { type Locator, type Page, test } from "@playwright/test";
+import { type Locator, type Page, type Response, test } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
 import {
   expect,
@@ -143,9 +144,35 @@ test("a calendar shared to view shows its events beside that person's own, until
   const dialog = await share(page, "Allotment");
   const row = withAccess(dialog);
   await row.getByRole("combobox").click();
+  // Limit this to the calendar document. Its folder also answers checks for individual events.
+  const checks = new Map<string, number>();
+  const saved = new Set<string>();
+  let requests = 0;
+  const observe = (response: Response) => {
+    if (
+      response.url().startsWith(alice.person.storage) &&
+      response.request().method() !== "OPTIONS"
+    )
+      requests++;
+    const path = new URL(response.url()).pathname;
+    if (!response.ok() || !/\/calendar\/[^/]+\.ttl\.ac[lr]$/.test(path)) return;
+    const method = response.request().method();
+    if (method === "GET") checks.set(path, (checks.get(path) ?? 0) + 1);
+    if (method === "PUT") saved.add(path);
+  };
+  page.on("response", observe);
   await page.getByRole("option", { name: "Remove access", exact: true }).click();
   // The calendar and its folder are closed and read again, one request after the other.
   await expect(row).toHaveCount(0, { timeout: 60_000 });
+  page.off("response", observe);
+  test
+    .info()
+    .annotations.push({ type: "calendar removal", description: `${requests} storage requests` });
+  expect(saved.size).toBe(1);
+  for (const path of saved) {
+    expect(checks.get(path)).toBeGreaterThanOrEqual(2);
+    expect(checks.get(path)).toBeLessThanOrEqual(4);
+  }
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await theirs.reload();
   await loaded(theirs);

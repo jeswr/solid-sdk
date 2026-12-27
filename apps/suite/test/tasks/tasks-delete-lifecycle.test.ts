@@ -14,6 +14,7 @@ import { Pod, storage, webId } from "./pod";
 
 const notices = vi.hoisted(() => ({ warning: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({
+  defaultRailPins: [],
   toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn(), warning: notices.warning },
 }));
 const switching = vi.hoisted(() => ({

@@ -1,5 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 "use client";
+import { weekDays } from "@/shell/lib/settings-preferences";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useCalendarState } from "../state/calendar-context";
 import { useDefaultView } from "../state/default-view";
 import { useSecondZone } from "../state/second-zone";
@@ -14,6 +17,7 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 /** `/calendar/settings`: default view, week start, default reminder, tasks and alerts. */
 export function CalendarSettings() {
   const { prefs, setPrefs, session, settingsPlace } = useCalendarState();
+  const preferences = useOptionalPreferences();
   const [view, setView] = useDefaultView(session.webId);
   const [secondZone, setSecondZone] = useSecondZone(session.webId);
   return (
@@ -38,13 +42,16 @@ export function CalendarSettings() {
         <select
           aria-label="Week starts on"
           value={prefs.weekStart}
-          onChange={(e) =>
+          onChange={(e) => {
+            const weekStart = weekDays.find((day) => String(day) === e.target.value);
+            if (weekStart === undefined) return;
+            preferences?.update("weekStart", weekStart);
             setPrefs((current) => ({
               ...current,
-              weekStart: Number(e.target.value),
+              weekStart,
               weekStartChosen: true,
-            }))
-          }
+            }));
+          }}
         >
           {DAYS.map((day, index) => (
             <option key={day} value={index}>

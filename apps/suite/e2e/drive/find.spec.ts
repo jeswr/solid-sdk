@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Finding things: a file by the words inside it, and the folder to move it to.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 
 test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
 
@@ -28,6 +30,37 @@ async function startMove(page: Page, name: string): Promise<Locator> {
   await expect(move).toBeVisible();
   return move;
 }
+
+test("changing a filter keeps the open folder and its menu on the same page", async ({ page }) => {
+  await page.goto("/drive/my");
+  await row(page, "Harbour Map").press("Enter");
+  await expect(page.getByRole("heading", { name: "Harbour Map", exact: true })).toBeVisible();
+  const folder = new URL(page.url()).pathname;
+  expect(folder).toMatch(/^\/drive\/f\//);
+  const opened = await page.evaluate(() => performance.timeOrigin);
+  let queries = 0;
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === folder && url.searchParams.has("type")) queries++;
+  });
+  await page.getByRole("button", { name: "Type", exact: true }).click();
+  const documents = page.getByRole("menuitemcheckbox", { name: "Documents", exact: true });
+  await documents.click();
+  await expect(documents).toBeChecked();
+  await expect(page).toHaveURL(
+    (url) => url.pathname === folder && url.searchParams.get("type") === "documents",
+  );
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(opened);
+  await page.keyboard.press("Escape");
+  await expect(documents).toHaveCount(0);
+  await historySettled(page);
+  await expect(page.getByRole("button", { name: "Documents", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(
+    (url) => url.pathname === folder && url.searchParams.get("type") === "documents",
+  );
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(opened);
+  expect(queries).toBe(0);
+});
 
 test("words inside a PDF find it, and show where they are", async ({ page }) => {
   await page.goto("/drive/my");

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   Badge,
@@ -18,6 +19,7 @@ import { ArrowLeft, MailOpen, Star, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { changeQuery } from "@/lib/change-query";
 import { formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
@@ -143,15 +145,19 @@ function MessageCard({
         </span>
         <span className="mail-message-person">
           <span className="mail-message-line">
-            <strong>{sender.name}</strong>
+            <strong dir="auto">{sender.name}</strong>
             {visible && !mine && sender.address && (
               <span className="mail-sender-address mail-muted">{`<${sender.address}>`}</span>
             )}
           </span>
           <span className="mail-message-line mail-message-to mail-muted">
-            {visible
-              ? addressees(message)
-              : (said.trim() || message.text).replace(/\s+/g, " ").trim().slice(0, 140)}
+            {visible ? (
+              addressees(message)
+            ) : (
+              <span dir="auto">
+                {(said.trim() || message.text).replace(/\s+/g, " ").trim().slice(0, 140)}
+              </span>
+            )}
           </span>
         </span>
         {message.undated ? (
@@ -179,14 +185,14 @@ function MessageCard({
             />
           ) : (
             <>
-              <div className="mail-message-text">
+              <div className="mail-message-text" dir="auto">
                 <MailText text={said.trimEnd()} />
               </div>
               {message.quoted.hasQuotedHistory && (
                 // A message that is nothing but history, such as a bare forward, shows it.
                 <details className="mail-quotes" open={!said.trim()}>
                   <summary>Show quoted text</summary>
-                  <blockquote>
+                  <blockquote dir="auto">
                     <MailText
                       text={message.quoted.segments
                         .filter((s) => !["body", "signature"].includes(s.kind))
@@ -236,6 +242,15 @@ function MessageCard({
               others={replyTargets(message)}
               sender={mine ? undefined : sender}
               subject={message.subject}
+              message={{
+                owner: session.webId,
+                body: () =>
+                  message.quoted.segments
+                    .filter((s) => s.kind === "body")
+                    .map((s) => s.text)
+                    .join("")
+                    .trim(),
+              }}
               thread={thread}
               details={
                 <dl className="mail-details">
@@ -355,18 +370,23 @@ export function ThreadView({
     const query = new URLSearchParams(params);
     if (beside) query.set("t", encodeRef(next));
     // Going back leads to the list, not through everything read on the way.
-    router.replace(
-      beside
-        ? `${pathname}?${query}`
-        : `/mail/t/${encodeRef(next)}?back=${encodeURIComponent(back)}`,
-      { scroll: !beside },
-    );
+    const href = beside
+      ? `${pathname}?${query}`
+      : `/mail/t/${encodeRef(next)}?back=${encodeURIComponent(back)}`;
+    if (!beside || !changeQuery(href, "replace")) router.replace(href, { scroll: !beside });
   };
   const step = (by: 1 | -1) => {
     const next = neighbour(comingNext() ?? iri, by);
     if (next) show(next);
   };
-  const close = () => router.push(back);
+  const close = () => {
+    if (!beside) return router.push(back);
+    // Closing the pane keeps the rest of the list's address, such as a chosen account.
+    const query = new URLSearchParams(params);
+    query.delete("t");
+    const list = query.toString() ? `${pathname}?${query}` : pathname;
+    if (!changeQuery(list, "push")) router.push(back);
+  };
   /** After filing or deleting: the next conversation beside a list, else back to the list. */
   const goOn = () => {
     const next = without(iri);
@@ -479,7 +499,7 @@ export function ThreadView({
                 />
               )}
               <AppHeading level={headingLevel} tabIndex={-1}>
-                {thread.subject}
+                <span dir="auto">{thread.subject}</span>
               </AppHeading>
               <div className="mail-chips">
                 {labels.map((iri) => {

@@ -1,10 +1,9 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { SharingPerson } from "@jeswr/suite-ui";
 import { Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import type { PodSession } from "@/lib/session/pod-session";
 import { refusalMessage } from "@/lib/wac-view";
 import { GroupRemovalContext } from "@/shell/groups/group-sharing";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
@@ -22,42 +21,6 @@ export type ShareTarget =
   | { readonly kind: "album"; readonly album: StoredAlbum }
   | { readonly kind: "photo"; readonly photo: LibraryPhoto };
 
-/** The people in the person's address book who can be shared with. */
-function useContacts(session: PodSession) {
-  const found = useMemo(
-    () =>
-      import("../lib/data/contacts")
-        .then(({ sharingContacts }) => sharingContacts(session))
-        // A person can still be added by their address.
-        .catch((): SharingPerson[] => []),
-    [session],
-  );
-  const [contacts, setContacts] = useState<SharingPerson[]>();
-  useEffect(() => {
-    let live = true;
-    void found.then((people) => live && setContacts(people));
-    return () => {
-      live = false;
-    };
-  }, [found]);
-  /** Names from the address book, unless reading it holds up the dialog. */
-  const names = useMemo(
-    () => async (): Promise<ReadonlyMap<string, string>> => {
-      const people = await Promise.race([
-        found,
-        new Promise<SharingPerson[]>((resolve) => setTimeout(resolve, 1500, [])),
-      ]);
-      return new Map([
-        ...people.flatMap(({ webId, displayName }) =>
-          displayName ? [[webId, displayName] as const] : [],
-        ),
-        [session.webId, session.displayName] as const,
-      ]);
-    },
-    [found, session],
-  );
-  return { contacts, names };
-}
 /** "Shared with 2 people", from the album's own access rules. */
 export function useSharedCount(url: string, changing: boolean): string | undefined {
   const { session } = usePhotos();
@@ -181,7 +144,6 @@ export async function refuseIfInSharedAlbum(
 }
 function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void }) {
   const { session, io, access } = usePhotos();
-  const { contacts, names } = useContacts(session);
   const album = target.kind === "album" ? target.album : undefined;
   const url = target.kind === "album" ? target.album.url : target.photo.url;
   const refs = useRef<readonly string[]>([]);
@@ -192,7 +154,9 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
       new PhotoSharingAdapter(
         url,
         new VerifiedWacSharingAdapter(session),
-        names,
+        // The dialog resolves account names and falls back to the address book.
+        // An alias here would hide the name on the account receiving access.
+        async () => new Map([[session.webId, session.displayName]]),
         async (change, write) => {
           const who = asPrincipal(change);
           if (change.view) {
@@ -233,7 +197,7 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
             );
         },
       ),
-    [session, url, single, io, access, names],
+    [session, url, single, io, access],
   );
   const count = album
     ? new Set(album.members).size - album.members.filter((ref) => !ref.startsWith(io.root)).length
@@ -276,7 +240,6 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
             window.location.href,
           ).href
         }
-        {...(contacts ? { contacts } : {})}
         groupSession={session}
         onSaved={({ change }) => {
           if (change !== "group") return;
@@ -310,9 +273,6 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
                 full size, with any location it holds.
               </li>
             )}
-            <li>
-              Send people the link: they aren't told. It opens in Solid Suite. Groups get a message.
-            </li>
           </ul>
         }
       />

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 // What Permissions, the share dialog and Settings say and ask about the account's own profile.
@@ -110,6 +111,30 @@ it("says that the profile stays, and has nothing to make private when only it is
   cleanup();
   show(line(CARD, ["read", "write"]));
   expect(makePrivate().disabled).toBe(false);
+});
+
+it.each([
+  "all",
+  "listing",
+])("asks before listing the storage address in the profile (%s)", (what) => {
+  const revoke = show(line(CARD), line(ROOT));
+  if (what === "all") fireEvent.click(makePrivate());
+  else fireEvent.click(screen.getAllByRole("switch")[1] as HTMLElement);
+  const dialog = screen.getByRole("alertdialog");
+  expect(dialog.textContent).toContain("Your profile will show your storage address");
+  if (what === "listing") {
+    expect(dialog.textContent).toContain("Hide the list in your top folder?");
+    expect(dialog.textContent).not.toContain("your whole pod");
+    expect(dialog.textContent).toContain("This won't change who can open the files inside");
+  }
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(revoke).not.toHaveBeenCalled();
+  if (what === "all") fireEvent.click(makePrivate());
+  else fireEvent.click(screen.getAllByRole("switch")[1] as HTMLElement);
+  fireEvent.click(
+    within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove access" }),
+  );
+  expect(revoke).toHaveBeenCalledWith(what === "all" ? "makePrivate" : line(ROOT), true);
 });
 
 it("warns before the profile's own switch closes it, with the safe answer first", async () => {

@@ -1,8 +1,15 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { checkOwnerOnly } from "@jeswr/pod-access";
-import { isRoleError, type RoleGrant, readGrants, setGrants } from "@jeswr/pod-access/roles";
+import {
+  type GrantSnapshot,
+  isRoleError,
+  type RoleGrant,
+  readGrants,
+  setGrants,
+} from "@jeswr/pod-access/roles";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import {
   createPodClient,
@@ -220,9 +227,9 @@ export function publishRepository(
       );
     }
   }
-  async function permissions(url: string, publicRead: boolean) {
+  async function permissions(url: string, publicRead: boolean, observed?: GrantSnapshot) {
     const options = grantOptions(url);
-    const expected = await currentGrants(url);
+    const expected = observed ?? (await currentGrants(url));
     const grants = [
       manager,
       ...(publicRead
@@ -258,7 +265,14 @@ export function publishRepository(
     return validator(current.etag);
   }
   async function assertOwnerOnly(url: string) {
-    const result = await checkOwnerOnly({ storage, url, ownerWebId: owner });
+    // The roles API above only supports CSS ACP. Require the same dialect here,
+    // including an explicit check for contradictory evidence in each policy.
+    const result = await checkOwnerOnly({
+      storage,
+      url,
+      ownerWebId: owner,
+      ...(model === "acp" && { accessModel: model, acpDialect: "css" as const }),
+    });
     if (!result.private)
       throw new PublicationError(
         `Couldn't verify owner-only permissions for ${url}: ${result.reasons
@@ -821,26 +835,25 @@ export function publishRepository(
   // A slug folder made owner-only by an earlier unpublish may still hold unrelated files, which
   // widening it would publish. Detect that read-only, so every refusal precedes any public write.
   // In a site that was closed, a folder that still has its page was closed with it.
-  async function hasRetainedFiles(directory: string, closed = false): Promise<boolean> {
-    if (!(await exists(directory))) return false;
+  async function checkFolder(directory: string, closed: boolean) {
     const access = await currentGrants(directory);
-    if (!access.grants.some((grant) => !grant.inherited)) return false;
-    const open = access.grants.filter((grant) => grant.agent.type === "public");
-    if (open.some((grant) => !grant.inherited)) return false;
+    if (!access.grants.some((grant) => !grant.inherited)) return;
+    const open = access.grants.some((grant) => grant.agent.type === "public");
+    if (access.grants.some((grant) => !grant.inherited && grant.agent.type === "public")) return;
     // A public grant from above reaches an ACP folder whatever its own rules say, so there only
     // the page tells a live folder with sharing of its own from one left by an unpublish.
-    if ((open.length || closed) && (await exists(new URL("index.html", directory).href)))
-      return false;
+    if ((open || closed) && (await exists(new URL("index.html", directory).href))) return;
     // Some pods list the folder's own access document.
     const policies = new Set(access.grants.map((grant) => grant.source));
-    for await (const entry of storage.listAll(directory)) if (!policies.has(entry.url)) return true;
-    return false;
+    for await (const entry of storage.listAll(directory))
+      if (!policies.has(entry.url)) throw new RetainedFilesError(directory);
+    return access;
   }
   async function assertNoRetainedFiles(slugs: readonly string[], site: StoredSite, closed = false) {
     for (const slug of slugs) {
       assertSlug(slug);
       const directory = new URL(`${slug}/`, publicUrl(site)).href;
-      if (await hasRetainedFiles(directory, closed)) throw new RetainedFilesError(directory);
+      if (await exists(directory)) await checkFolder(directory, closed);
     }
   }
   /** The page whose unpublish stopped part of the way, unless it is the one given. */
@@ -909,16 +922,17 @@ export function publishRepository(
       if (await exists(root)) await permissions(root, false);
       return writeSite(site, { ...site.data, publicUrl: undefined });
     }
-    const open = reopen || !closed;
     const publicRoot = await container(storage.root, "public");
     const sites = await container(publicRoot, "sites");
     await container(sites, siteKey(site));
     for (const { page, url, html } of work) {
       const directory = await container(root, page.slug);
       // Checked again here: files can appear between the pre-check and this write.
-      if (await hasRetainedFiles(directory, closed)) throw new RetainedFilesError(directory);
-      const access = await currentGrants(directory);
-      if (access.grants.some((grant) => !grant.inherited)) await permissions(directory, open);
+      const empty = await checkFolder(directory, closed);
+      // Only the explicitly published page may reclaim a private, empty slug folder.
+      // Never replace an existing page's own rules on a routine refresh.
+      if (empty && publishing?.data.slug === page.slug && !closed)
+        await permissions(directory, true, empty);
       await copyPictures(directory, page);
       await output(url, html, "text/html; charset=utf-8", incomplete);
     }
@@ -926,8 +940,9 @@ export function publishRepository(
       // A live page's folder may have been closed by a rule of its own.
       for (const { slug } of pages) {
         const directory = new URL(`${slug}/`, root).href;
-        const { grants } = await currentGrants(directory);
-        if (grants.some((grant) => !grant.inherited)) await permissions(directory, true);
+        const access = await currentGrants(directory);
+        if (access.grants.some((grant) => !grant.inherited))
+          await permissions(directory, true, access);
       }
     // Every page, not only those rewritten: removing an old picture may have failed last time.
     if (!incomplete)
@@ -941,7 +956,9 @@ export function publishRepository(
       copies,
       incomplete ? undefined : await publicationFingerprint(renderSite, pages),
     );
-    if (open) await permissions(root, true);
+    // A refresh can race with the owner closing the site in Permissions. Only an
+    // explicit first publication or reopening may change who can read the site.
+    if (!site.data.publicUrl || reopen) await permissions(root, true);
     return writeSite(site, { ...site.data, publicUrl: root });
   }
   const writeFeed = (site: RenderSite, pages: readonly PageData[]) =>
@@ -980,14 +997,16 @@ export function publishRepository(
         (await publicationFingerprint({ ...site.data, publicUrl: root }, pages))
     );
   }
-  async function verifySources(site: StoredSite) {
-    await assertOwnerOnly(sourceRoot);
-    await assertOwnerOnly(new URL("./", site.url).href);
-    await assertOwnerOnly(site.url);
+  async function verifySources(site: StoredSite, publishing?: StoredPage) {
+    await mapBounded(
+      [sourceRoot, new URL("./", site.url).href, site.url, new URL("pages/", site.url).href],
+      assertOwnerOnly,
+    );
     const listing = await listPages(site);
-    await assertOwnerOnly(new URL("pages/", site.url).href);
-    for (const page of listing.items)
-      if (page.data.status === "published") await assertOwnerOnly(page.url);
+    const sources = new Set<string>();
+    for (const page of listing.items) if (page.data.status === "published") sources.add(page.url);
+    if (publishing) sources.add(publishing.url);
+    await mapBounded([...sources], assertOwnerOnly);
     return listing;
   }
   async function refreshPublic(site: StoredSite, reopen = false): Promise<StoredSite> {
@@ -1009,8 +1028,7 @@ export function publishRepository(
     const reopen = confirmed === "reopen";
     if (!reopen && (await isClosed(site))) throw new SiteClosedError();
     await requireCurrent(site);
-    const listing = await verifySources(site);
-    await assertOwnerOnly(page.url);
+    const listing = await verifySources(site, page);
     const edits = await seenChanges(site, page);
     if (listing.invalid.length) {
       assertSlug(data.slug);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import { decodeRef } from "../../src/lib/refs";
@@ -91,6 +92,37 @@ test("says each cell, range, edit, undo and sheet as they change", async ({ page
   await hears(page, "Sheet2. blank, A1");
   await page.getByRole("tab", { name: "Sheet1" }).click();
   await hears(page, "Sheet1. blank, B4");
+});
+
+test("says what the caret passed, selected or deleted, and the reference picked with an arrow", async ({
+  page,
+}) => {
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await opened(page);
+  await page.keyboard.type("New date");
+  await press(page, "Enter");
+  await hears(page, "blank, A2");
+  await press(page, "ArrowUp");
+  await hears(page, "New date, A1");
+  await press(page, "F2");
+  await hears(page, "Editing New date");
+  await press(page, "ArrowLeft");
+  await hears(page, "e");
+  await press(page, "Shift+ArrowLeft");
+  await hears(page, "t selected");
+  await press(page, "Backspace");
+  await hears(page, "Deleted t");
+  expect(errors).toEqual([]);
+  await press(page, "Escape");
+  await hears(page, "New date, A1");
+  await page.keyboard.type("=");
+  await press(page, "ArrowRight");
+  await hears(page, "B1");
+  await press(page, "ArrowDown");
+  await hears(page, "B2");
+  await press(page, "Escape");
+  await hears(page, "New date, A1");
 });
 
 test("a held arrow key says only where it stops, and a repeated text is said again", async ({

@@ -164,7 +164,7 @@ function CalendarChoice({ calendar }: { calendar: CalendarInfo }) {
         aria-label={`Show ${calendar.title} calendar`}
       />
       <span className="cal-swatch" style={{ backgroundColor: calendar.colour }} />
-      <span>{calendar.title}</span>
+      <span dir="auto">{calendar.title}</span>
     </label>
   );
 }
@@ -408,14 +408,14 @@ function CalendarChrome({ children }: { children: ReactNode }) {
               label={`Previous ${view === "agenda" ? "30 days" : view}`}
               onClick={() => navigate(stepDate(view, date, -1))}
             >
-              <ChevronLeft size={20} aria-hidden="true" />
+              <ChevronLeft className="suite-rtl-mirror" size={20} aria-hidden="true" />
             </IconButton>
             <IconButton
               variant="ghost"
               label={`Next ${view === "agenda" ? "30 days" : view}`}
               onClick={() => navigate(stepDate(view, date, 1))}
             >
-              <ChevronRight size={20} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={20} aria-hidden="true" />
             </IconButton>
             <h1 className="cal-range">{rangeTitle(view, date, weekStart, phone)}</h1>
             <Popover open={picker} onOpenChange={setPicker}>

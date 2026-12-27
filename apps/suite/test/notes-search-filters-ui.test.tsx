@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { createRequire } from "node:module";
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { noteSearchHref, parseNoteSearch } from "../src/apps/notes/lib/search-filters";
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
+import { encodeRef } from "../src/lib/refs";
 import { act, h } from "./drive-ui-dom";
 
 const requireUi = createRequire(
@@ -20,13 +22,14 @@ const { default: userEvent } = requireUi(
 const mocks = vi.hoisted(() => ({
   context: {} as Record<string, unknown>,
   href: "/notes/search",
+  pathname: "/notes/search",
   listeners: new Set<() => void>(),
   push: vi.fn(),
 }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
-    usePathname: () => "/notes/search",
+    usePathname: () => mocks.pathname,
     useSearchParams: () =>
       new URLSearchParams(
         useSyncExternalStore(
@@ -68,6 +71,12 @@ vi.mock("../src/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session: mocks.context.session }),
 }));
 vi.mock("../src/apps/notes/state/reminders", () => ({ useNoteReminders: () => {} }));
+vi.mock("../src/apps/notes/components/note-dialog", () => ({
+  // biome-ignore lint/style/useNamingConvention: the component's own name.
+  get NoteDialog() {
+    throw Object.assign(new Error("Loading chunk 2 failed."), { name: "ChunkLoadError" });
+  },
+}));
 vi.mock("../src/components/interim-shell/suite-frame", async (original) => {
   const actual = await original<typeof import("../src/components/interim-shell/suite-frame")>();
   return {
@@ -107,6 +116,7 @@ const image = note("Image", { body: `<img src="${root}notes/media/a.png">` });
 const trash = note("Trashed garden", { labels: [label], body, location: "trashed" });
 beforeEach(() => {
   mocks.href = "/notes/search";
+  mocks.pathname = "/notes/search";
   mocks.push.mockReset().mockImplementation((href: string) => {
     mocks.href = href;
     for (const listener of mocks.listeners) listener();
@@ -162,6 +172,18 @@ const titles = () =>
     .queryAllByRole("article")
     .map((card) => within(card).getByRole("heading", { level: 3 }).textContent);
 const navigate = async (href: string) => act(() => mocks.push(href));
+
+it("can return to the list if a note's editor could not load", async () => {
+  mocks.pathname = `/notes/n/${encodeRef(garden.url)}`;
+  const close = vi.fn();
+  mocks.context.closeNote = close;
+  render(app());
+  const dialog = await screen.findByRole("dialog", { name: "We couldn't open the editor." });
+  expect(dialog.textContent).not.toContain("chunk");
+  expect(within(dialog).getByRole("button", { name: "Reload" })).toBeDefined();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Back to Notes" }));
+  expect(close).toHaveBeenCalledOnce();
+});
 
 it("offers available Types, Labels, Colours and Shared as native links with accessible names", async () => {
   render(app());

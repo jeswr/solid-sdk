@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   DropdownMenu,
@@ -15,6 +16,7 @@ import {
   Camera,
   Heading,
   ImagePlus,
+  Images,
   IndentDecrease,
   IndentIncrease,
   Italic,
@@ -30,8 +32,10 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
-import { Fragment, type KeyboardEvent, useEffect, useReducer, useState } from "react";
+import { Fragment, type KeyboardEvent, useEffect, useReducer } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { stepTask } from "../editor/checklist";
+import { useMedia } from "./note-pictures";
 
 interface Tool {
   id: string;
@@ -47,21 +51,8 @@ interface Tool {
 /** Whether the window is a phone's, where the toolbar has room for a handful of buttons. */
 export const useNarrowWindow = () => useMedia("(max-width: 639px)");
 
-function useMedia(query: string) {
-  const [matches, setMatches] = useState(false);
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia(query);
-    const update = () => setMatches(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, [query]);
-  return matches;
-}
-
-function moveFocus(event: KeyboardEvent<HTMLElement>) {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+function moveFocus(event: KeyboardEvent<HTMLElement>, step: number) {
+  if (!step && event.key !== "Home" && event.key !== "End") return;
   const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("button")];
   const at = buttons.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
@@ -71,7 +62,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
       ? 0
       : event.key === "End"
         ? buttons.length - 1
-        : (at + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+        : (at + step + buttons.length) % buttons.length;
   for (const button of buttons) button.tabIndex = -1;
   const target = buttons[next] as HTMLElement;
   target.tabIndex = 0;
@@ -82,6 +73,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 export function NoteToolbar({
   editor,
   onImage,
+  onPictures,
   onCamera,
   onImageAlt,
   onLink,
@@ -90,6 +82,7 @@ export function NoteToolbar({
   editor: Editor;
   /** Absent where pictures can't be added. */
   onImage?: () => void;
+  onPictures?: (() => void) | undefined;
   /** Takes a photo, on a phone or tablet. */
   onCamera?: () => void;
   onImageAlt?: () => void;
@@ -97,6 +90,7 @@ export function NoteToolbar({
   announce: (message: string) => void;
 }) {
   const narrow = useNarrowWindow();
+  const horizontal = useHorizontalStep();
   // A computer's file dialog has no camera to open.
   const handheld = useMedia("(pointer: coarse)");
   // Buttons follow the caret and undo history, which change without the note's text changing.
@@ -177,6 +171,9 @@ export function NoteToolbar({
       ...(onImage
         ? [{ id: "image", label: "Add image", icon: ImagePlus, first: true, run: onImage }]
         : []),
+      ...(onPictures
+        ? [{ id: "pictures", label: "Photos or Drive", icon: Images, run: onPictures }]
+        : []),
       ...(onCamera && handheld
         ? [{ id: "camera", label: "Take a photo", icon: Camera, first: true, run: onCamera }]
         : []),
@@ -239,7 +236,7 @@ export function NoteToolbar({
       className="notes-toolbar"
       role="toolbar"
       aria-label="Note formatting"
-      onKeyDown={moveFocus}
+      onKeyDown={(event) => moveFocus(event, horizontal(event.key))}
     >
       {row.map((tools, index) => (
         <Fragment key={tools[0]?.id}>

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -30,7 +31,7 @@ import type { SearchResult } from "@/shell/lib/search-results";
 import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
 import { isEditableTarget } from "@/shell/lib/shortcuts";
 import { appRegistry, visibleApps } from "@/shell/registry";
-import { WalkthroughDock } from "@/welcome/walkthrough";
+import { OptionalGuide } from "@/welcome/optional-guide";
 
 export type SuiteAppId = AppSlug;
 
@@ -287,7 +288,7 @@ export function SuiteFrame({
         </Sheet>
       ) : null}
       <BottomTabBar currentApp={app} apps={apps} showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS} />
-      <WalkthroughDock />
+      <OptionalGuide />
     </div>
   );
 }

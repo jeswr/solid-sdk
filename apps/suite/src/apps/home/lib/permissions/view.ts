@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
@@ -6,6 +7,7 @@ import { cleanName } from "../../../../lib/profile/display-name";
 import { decodeRef, encodeRef } from "../../../../lib/refs";
 import { roleLabel } from "./aggregate";
 import type { HomeCaps } from "./caps";
+import { DEMO_APP_ROOT } from "./demo-app";
 import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
 import { type LeftOverResult, leftOverPlaces } from "./left-over";
 import { PROFILE_PUBLIC } from "./profile-place";
@@ -186,6 +188,7 @@ const APP_FOLDERS: Readonly<Record<string, string>> = {
   publish: "Publish",
   sheets: "Sheets",
   slides: "Slides",
+  wallet: "Wallet",
   whiteboards: "Whiteboard",
 };
 
@@ -531,6 +534,7 @@ export function relativePath(url: string, storage: string): string {
 
 /** A folder's own name: its last path segment, or "your pod" for the storage root. */
 function folderName(value: string): string {
+  if (value === DEMO_APP_ROOT) return "NoteNest";
   const part = new URL(value).pathname.split("/").filter(Boolean).at(-1);
   if (!part) return "your pod";
   try {

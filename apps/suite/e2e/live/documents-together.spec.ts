@@ -10,6 +10,7 @@ import {
   newContext,
   pageErrors,
   type SignedIn,
+  setConnected,
   settled,
   sheetCsv,
   signedIn,
@@ -160,7 +161,7 @@ test.describe("in one document", () => {
     await bob.context.setOffline(false);
     await expect(body(theirs)).toHaveText("MEANWHILE Start. OFFLINE", SOON);
     await expect(body(page)).toHaveText("MEANWHILE Start. OFFLINE", SOON);
-    await bob.context.setOffline(true);
+    await setConnected(theirs, false);
     await caret(body(theirs), "End");
     await theirs.keyboard.type(" CLOSED");
     await expect(theirs.getByText(/^Offline/).first()).toBeVisible();
