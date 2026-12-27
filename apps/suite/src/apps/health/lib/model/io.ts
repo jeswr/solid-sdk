@@ -51,6 +51,8 @@ export type Precondition = { etag: string } | { create: true };
  */
 export interface WriteOptions {
   readonly confirm?: boolean;
+  /** Last synchronous check after serialization and privacy checks, just before the PUT. */
+  readonly onAttempt?: (() => void) | undefined;
 }
 export class HealthIoError extends Error {
   constructor(
@@ -210,7 +212,7 @@ export function createHealthStore(
     body: string,
     contentType: string,
     condition: Precondition,
-    options: WriteOptions & { onAttempt?: (() => void) | undefined } = {},
+    options: WriteOptions = {},
   ) {
     precondition(condition);
     const url = resolve(path);

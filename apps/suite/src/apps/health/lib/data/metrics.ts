@@ -314,8 +314,10 @@ export async function changeShard(
   path: string,
   edit: (document: HealthDocument) => MaybePromise<boolean | HealthDocument>,
   folder?: "doses/",
+  stillQueued?: (() => void) | undefined,
 ): Promise<void> {
   for (let attempt = 1; ; attempt++) {
+    stillQueued?.();
     const found = await readShard(store, path);
     let condition: Precondition = { create: true };
     if (found) {
@@ -328,7 +330,9 @@ export async function changeShard(
     await store.initialize();
     if (!found && folder) await store.ensureFolder(folder);
     try {
-      await store.write(path, edited === true ? document : edited, condition);
+      await store.write(path, edited === true ? document : edited, condition, {
+        onAttempt: stillQueued,
+      });
       return;
     } catch (error) {
       const raced = error instanceof HealthIoError && error.status === 412;

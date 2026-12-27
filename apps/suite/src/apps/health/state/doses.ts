@@ -32,7 +32,7 @@ const keyOf = (dose: Pick<DoseRecord, "statement" | "scheduledAt" | "iri">) =>
 /** The logged doses of the last two months, with a tap shown at once and undone if it fails. */
 export function useDoses(medicines: ReturnType<typeof useRecords>) {
   const { store, session, clock, mutate, opening, device } = useHealth();
-  const { entries, offline, keep, discard, sentDoses, sending, failures } = device;
+  const { entries, offline, keep, prepareUndo, sentDoses, failures } = device;
   const copies = useMemo(() => {
     const pending = new Map<string, { dose: DoseRecord; entry: PendingDose }>();
     for (const entry of entries)
@@ -151,14 +151,14 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
   const undo = useCallback(
     async (dose: DoseRecord) => {
       const pending = copies.get(dose.iri);
-      if (pending && !sending && local.has(dose.iri)) return discard(pending.entry);
-      return apply(keyOf(dose), null, async () => {
-        // A transfer already in flight finishes first on the same write queue.
-        await removeDose(store, dose);
-        if (pending && sameAnswer(pending.dose, dose)) discard(pending.entry);
-      });
+      if (pending && sameAnswer(pending.dose, dose)) {
+        const write = prepareUndo(pending.entry, local.has(dose.iri));
+        if (write) await apply(keyOf(dose), null, write);
+        return;
+      }
+      return apply(keyOf(dose), null, () => removeDose(store, dose));
     },
-    [store, apply, copies, local, discard, sending],
+    [store, apply, copies, local, prepareUndo],
   );
   return { status: state.status, doses, log, undo, local };
 }

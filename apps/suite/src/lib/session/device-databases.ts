@@ -124,6 +124,7 @@ export const SHARED_DATABASES: Readonly<Record<string, string>> = {
     "addresses of files whose access or deletion Drive still has to finish, with the access rules",
   "solid-suite-agent-keys": "keys that cannot be read out, which sign requests to an agent",
   "solid-suite-demo": "the demo pod's files",
+  "suite.health.sync": "an empty, temporary lock for Health tabs without Web Locks",
   "suite-tasks-documents":
     "the task documents each account has read; sign-out deletes the account's own from it",
   "suite.notes.reminders": "which note reminders were shown, so they show once",

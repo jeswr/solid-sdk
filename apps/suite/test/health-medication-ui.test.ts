@@ -320,6 +320,56 @@ it.each([
   }
 });
 
+it("abandons a queued Undo if its device copy disappears during a write conflict", async () => {
+  let writes = 0;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (init?.method === "PUT" && /\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))) {
+      writes++;
+      if (writes === 1) {
+        localStorage.clear();
+        return new Response(null, { status: 412 });
+      }
+    }
+    return next(input, init);
+  });
+  await add("medications", "pill");
+  const dose = {
+    id: `dose-${crypto.randomUUID()}`,
+    statement: `${ROOT}health/medications/pill.ttl#it`,
+    outcome: "taken" as const,
+    at: NOW,
+    scheduledAt: shift(NOW, 0),
+  };
+  await logDoses(store, OWNER, [dose]);
+  keepEntry(session, {
+    ...dose,
+    type: "dose",
+    name: "Example pill",
+    etag: '"previous"',
+    at: dose.at.toISOString(),
+    scheduledAt: dose.scheduledAt.toISOString(),
+  });
+  function Screen() {
+    const { device, clock, saving } = useHealth();
+    return h(
+      "div",
+      { "data-saving": saving },
+      h(MedicationToday),
+      h(WaitingToSend, { device, clock }),
+    );
+  }
+  const view = await mount(h(HealthProvider, { session, children: h(Screen) }));
+  await eventually(() => expect(view.host.textContent).toContain("The medicine changed"));
+  await click(button("Undo Example pill", view.host));
+  await eventually(() => {
+    expect(writes).toBeGreaterThan(0);
+    expect(view.host.querySelector("[data-saving]")?.getAttribute("data-saving")).toBe("0");
+  });
+  expect(writes).toBe(1);
+  expect(await loadDoses(store, doseRange(NOW))).toMatchObject([{ outcome: "taken" }]);
+  await eventually(() => button("Undo Example pill", view.host));
+});
+
 it("undoes a dose on the pod even if its local receipt couldn't be cleared", async () => {
   const { session, store, add } = await setup();
   await add("medications", "pill");
