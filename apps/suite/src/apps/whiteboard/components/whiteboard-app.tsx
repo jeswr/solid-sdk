@@ -610,6 +610,7 @@ function Boards({ session }: { session: PodSession }) {
                   access.warn,
                   marker.blob,
                   marker.drawingVersion ?? marker.etag,
+                  marker.parts,
                 );
                 access.finish();
               } catch {
@@ -844,6 +845,12 @@ function Boards({ session }: { session: PodSession }) {
     const at = Date.now();
     const warning = `deletion:${id}`;
     const recorded = deletions?.add(board, at, revision(id));
+    // Start while the person is looking at these files. The Undo interval or a
+    // subsequent page load must never add a later comment to this request.
+    const parts = repository.versions.capture(board).then((versions) => {
+      if (recorded) deletions?.rememberParts(id, at, versions);
+      return versions;
+    });
     if (!recorded) {
       unkept.current.add(warning);
       toast.warning("Couldn't record the deletion. Keep this tab open until it finishes.");
@@ -899,7 +906,7 @@ function Boards({ session }: { session: PodSession }) {
     const go = () => {
       clearTimeout(timer);
       if (!removals.current.delete(id)) return;
-      erase(repository, board, kept, writer, at, recorded === true, flushing);
+      erase(repository, board, kept, writer, at, parts, recorded === true, flushing);
     };
     const timer = setTimeout(go, UNDO_MS);
     removals.current.set(id, go);
@@ -911,6 +918,7 @@ function Boards({ session }: { session: PodSession }) {
     local: Board,
     writer: BoardAutosave | undefined,
     at: number,
+    parts: Promise<readonly string[]> | readonly string[],
     recorded = true,
     flushing?: Promise<void>,
   ) => {
@@ -958,14 +966,20 @@ function Boards({ session }: { session: PodSession }) {
           const checkRequest = () => {
             if (recorded && !pendingMove(id, at)) throw new Error("Move already handled");
           };
+          const captured = await parts;
           checkRequest();
           moving = true;
-          await pod.remove(saved, access.warn, () => {
-            checkRequest();
-            if (deletions && !deletions.closing(id, at))
-              throw new Error("Couldn't retire the deletion");
-            prepared = true;
-          });
+          await pod.remove(
+            saved,
+            access.warn,
+            () => {
+              checkRequest();
+              if (deletions && !deletions.closing(id, at))
+                throw new Error("Couldn't retire the deletion");
+              prepared = true;
+            },
+            captured,
+          );
         } catch (error) {
           // A missing board at removal is success. During the last save the person
           // still needs their drawing and the choice of keeping it as a copy.
@@ -1003,8 +1017,9 @@ function Boards({ session }: { session: PodSession }) {
       if (!removals.current.delete(id)) return;
       // Leaving early: another tab may still offer Undo, and the next visit takes this up again.
       if (Date.now() < until) return;
-      if (due(board)?.at === at)
-        return erase(pod, board, dirty.current.get(id) ?? board, undefined, at);
+      const marker = due(board);
+      if (marker?.at === at)
+        return erase(pod, board, dirty.current.get(id) ?? board, undefined, at, marker.parts ?? []);
       // The tab that asked for it has undone it, or has deleted the board itself.
       pod.read(id).then(
         (found) => {

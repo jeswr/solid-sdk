@@ -373,6 +373,33 @@ describe("boards on their way out", () => {
     list.remove("b1", 3);
     expect(list.matches("b1", null)).toBeUndefined();
   });
+  it("retains the first file list through a save and ignores late lists after Undo or closing", () => {
+    const list = new Deletions(memory(), ANA, "https://ana.example/");
+    list.add(board, 1);
+    list.remove(board.id, 1);
+    list.rememberParts(board.id, 1, ["old"]);
+    expect(list.list()).toEqual([]);
+    list.add(board, 2, "draft");
+    list.rememberParts(board.id, 2, ["first"]);
+    list.add({ ...board, etag: '"new"' }, 2, "saved");
+    list.rememberParts(board.id, 2, ["later"]);
+    expect(list.list()[0]?.parts).toEqual(["first"]);
+    list.closing(board.id, 2);
+    list.rememberParts(board.id, 2, ["later"]);
+    expect(list.list()[0]?.parts).toEqual(["first"]);
+    list.add(board, 3);
+    expect(list.list()[0]?.parts).toBeUndefined();
+  });
+  it("uses only intact file lists from a pending deletion", () => {
+    const storage = memory();
+    const list = new Deletions(storage, ANA, "https://ana.example/");
+    list.add(board, 1);
+    const [key] = storage.kept.keys();
+    for (const parts of ["file", [null], {}]) {
+      storage.kept.set(key as string, JSON.stringify([{ ...board, at: 1, parts }]));
+      expect(list.due(board)).toBeUndefined();
+    }
+  });
   it("retires a move before the final deletion even when the browser has run out of space", () => {
     const storage = memory();
     const list = new Deletions(storage, ANA, "https://ana.example/");

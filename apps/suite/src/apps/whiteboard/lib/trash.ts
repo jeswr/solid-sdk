@@ -19,7 +19,14 @@ import { wacView } from "@/lib/wac-view";
 import { wacOnlyFetch } from "../../../shell/share/verified-wac-adapter";
 import { privateAcl } from "../../drive/lib/client/access";
 import { createSolidDriveClient, DriveError } from "../../drive/lib/client/client";
-import { podTime, slotOf, trashFolderOf, trashItems } from "../../drive/lib/operations/operations";
+import { folderReceipt } from "../../drive/lib/client/server-gaps";
+import {
+  podTime,
+  prepareBoardFolders,
+  slotOf,
+  trashFolderOf,
+  trashItems,
+} from "../../drive/lib/operations/operations";
 import { trashEntries, trashIndexFrom } from "../../drive/lib/operations/trash-index";
 import { drawingDemoTransport } from "../demo/transport";
 import { type Board, boundedText } from "./drawing-io";
@@ -50,12 +57,46 @@ async function closeDemo(fetch: typeof globalThis.fetch, url: string): Promise<b
 }
 
 /** Verify effective access, including inherited access, on the drawing and both folders. */
-async function closed(session: PodSession, descriptor: string, drawing: string): Promise<boolean> {
+async function closed(
+  session: PodSession,
+  descriptor: string,
+  drawing: string,
+  parts: Set<string>,
+  receipts?: Map<string, string>,
+): Promise<boolean> {
   const { storageUrl: root, webId } = session;
   const send = createPodScopedFetch(root, { fetch: session.fetch });
-  const fetch: typeof globalThis.fetch = (input, init) =>
-    send(input, { ...init, cache: "no-store" });
-  const urls = [drawing, remarksOf(descriptor), descriptor.replace(/\.ttl$/, ".versions/")];
+  const folders = [remarksOf(descriptor), descriptor.replace(/\.ttl$/, ".versions/")];
+  const urls = [drawing, ...folders];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    // Some pods change a folder's version when we close its access. Only
+    // the response to that very write can certify the next folder version.
+    const target = (input instanceof Request ? input.url : String(input)).replace(
+      /\.a(?:cl|cr)$/,
+      "",
+    );
+    const folder =
+      (init?.method === "DELETE" || init?.method === "PUT") &&
+      folders.find((url) => target.startsWith(url));
+    const request = () => send(input, { ...init, cache: "no-store" });
+    if (!folder) return request();
+    const version = async (url: string) =>
+      JSON.stringify([url, (await send(url, head)).headers.get("etag")]);
+    const previous = await version(folder);
+    if (!parts.has(previous) || (target !== folder && !parts.has(await version(target))))
+      throw new Error("The board files changed");
+    const response = await request();
+    if (response.ok) {
+      const etag = folderReceipt(response.headers, folder);
+      if (etag) {
+        parts.delete(previous);
+        const next = JSON.stringify([folder, etag]);
+        parts.add(next);
+        receipts?.set(previous, next);
+      }
+    }
+    return response;
+  };
   const { storage } = await openPodClient(session, {
     send: session.mode === "demo" ? drawingDemoTransport(fetch, root) : fetch,
   });
@@ -120,6 +161,7 @@ function retryClosing(
   session: PodSession,
   descriptor: string,
   drawing: string,
+  parts: Set<string>,
   clear?: () => Promise<boolean>,
 ) {
   return async (): Promise<Outcome> => {
@@ -130,7 +172,7 @@ function retryClosing(
       return ok;
     };
     if (await back()) return "back";
-    if (!(await closed(session, descriptor, drawing))) return "open";
+    if (!(await closed(session, descriptor, drawing, parts))) return "open";
     if (!clear) return "closed";
     if (await back()) return "back";
     return (await clear()) ? "removed" : "left";
@@ -177,17 +219,29 @@ export async function closeBoardParts(
   blob?: string,
   repository?: WhiteboardRepository,
   etag?: string | null,
+  parts: readonly string[] = [],
 ): Promise<void> {
   // Only a permanent deletion in the registered folder may clear its two folders.
   // An older marker without the drawing's exact address cannot authorise that.
   const board = { id: descriptor, descriptor, blob: blob ?? "" };
+  const approved = new Set(parts);
   const clear =
     repository &&
     isDirectChild(descriptor, repository.container) &&
     isDirectChild(board.blob, repository.container) &&
     repository.versions.folderOf(board) &&
     !repository.goesToTrash(board)
-      ? () => repository.versions.remove(board, etag)
+      ? async () => {
+          try {
+            const removeFolders = await prepareBoardFolders(drive(session), descriptor, approved);
+            return await repository.versions.remove(board, etag, parts, async () => {
+              await removeFolders();
+              return true;
+            });
+          } catch {
+            return false;
+          }
+        }
       : undefined;
   if (!clear && !ownBoard(session, descriptor)) return;
   const drawing = canvasOf(descriptor);
@@ -195,6 +249,7 @@ export async function closeBoardParts(
     session,
     descriptor,
     blob === `${drawing}.json` ? blob : drawing,
+    approved,
     clear,
   );
   const result = await retry().catch(() => "open" as const);
@@ -221,9 +276,11 @@ export async function trashBoard(
   version: string,
   stillOpen: StillOpen,
   prepared?: () => void,
+  parts: readonly string[] = [],
 ): Promise<void> {
   const { descriptor, blob, etag, title } = board;
   const client = drive(session);
+  const approved = new Set(parts);
   let privateParts: boolean | undefined;
   try {
     const canvas = () =>
@@ -278,17 +335,21 @@ export async function trashBoard(
           ...item,
           name: title,
           size: (item.size ?? 0) + (drawing?.size ?? 0),
-          drawing: { url: blob, etag: drawing?.etag ?? null },
+          drawing: { url: blob, etag: drawing?.etag ?? null, parts },
           beforeDelete: async () => {
             await confirmDrawing();
             // Drive checks again at commit. Recheck the drawing each time, but walk the
             // history and close the comments only once for this move.
             if (privateParts !== undefined) return;
             // Close before the last DELETE so even a lost acknowledgement leaves the parts private.
-            privateParts = await closed(session, descriptor, blob).catch(() => false);
+            const receipts = new Map<string, string>();
+            privateParts = await closed(session, descriptor, blob, approved, receipts).catch(
+              () => false,
+            );
             await confirmDrawing();
             // An identical restore can have the same ETags. Never replay the final DELETE.
             prepared?.();
+            return receipts;
           },
         },
       ],
@@ -301,7 +362,7 @@ export async function trashBoard(
     // Gone already, such as when the page closed during an earlier attempt. What it left may not
     // have been closed yet.
     if (!(told instanceof StorageError && told.code === "not-found")) throw told;
-    return closeBoardParts(session, descriptor, stillOpen, blob);
+    return closeBoardParts(session, descriptor, stillOpen, blob, undefined, etag, parts);
   }
-  if (!privateParts) stillOpen(retryClosing(session, descriptor, blob));
+  if (!privateParts) stillOpen(retryClosing(session, descriptor, blob, approved));
 }

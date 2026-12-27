@@ -12,7 +12,7 @@
 
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { type PodDocument, parseDocument } from "@jeswr/solid-docs/document";
-import { docContainerUrls } from "@jeswr/solid-docs/layout";
+import { docContainerUrls, isDirectChild } from "@jeswr/solid-docs/layout";
 import type { QueueingStorageClient } from "@jeswr/suite-sdk/offline";
 import { Store } from "n3";
 import { mapConcurrent } from "../../../../lib/parallel";
@@ -781,8 +781,9 @@ export async function listTrash(
 
 interface TrashSource extends DriveItem {
   /** A board's drawing stays in place. Remember exactly which file went with the board. */
-  readonly drawing?: { url: string; etag: string | null };
-  readonly beforeDelete?: () => Promise<void>;
+  readonly drawing?: { url: string; etag: string | null; parts: readonly string[] };
+  /** A board can receive new folder versions from its own access changes. */
+  readonly beforeDelete?: () => Promise<undefined | ReadonlyMap<string, string>>;
 }
 
 export async function trashItems(
@@ -887,7 +888,7 @@ async function runTrash(
       entries.map(async (entry, index) => {
         const versions = await sourceVersions(client, entry.original);
         const drawing = items[index]?.drawing;
-        if (drawing) versions.push(JSON.stringify([drawing.url, drawing.etag]));
+        if (drawing) versions.push(JSON.stringify([drawing.url, drawing.etag]), ...drawing.parts);
         return [entry, versions] as const;
       }),
     );
@@ -946,7 +947,13 @@ async function runTrash(
           beforeDelete: async () => {
             await requireTrashEntry(client, driveRoot, entry, true, owner);
             await client.stat(entry.url);
-            await items[index]?.beforeDelete?.();
+            const receipts = await items[index]?.beforeDelete?.();
+            if (receipts?.size)
+              await updateIndex(client, driveRoot, (index) => {
+                const record = transferRecord(index, entry.url);
+                for (const [previous, next] of receipts)
+                  if (record.sourceVersions.delete(previous)) record.sourceVersions.add(next);
+              });
           },
         },
       );
@@ -1901,7 +1908,7 @@ async function boardDrawing(client: DriveClient, entry: TrashEntry, record: Tras
     if (!isMissingItem(error)) throw error;
     return undefined;
   });
-  if (!current) return { drawing, stem };
+  if (!current) return { drawing };
   const { etag } = current;
   if (
     !etag ||
@@ -1909,7 +1916,51 @@ async function boardDrawing(client: DriveClient, entry: TrashEntry, record: Tras
     !record.sourceVersions.has(JSON.stringify([drawing, etag]))
   )
     throw new BoardFilesKeptError(drawing);
-  return { drawing, stem, canvas: { url: drawing, etag, ...discoveryOptions(current) } };
+  return { drawing, canvas: { url: drawing, etag, ...discoveryOptions(current) } };
+}
+
+/** Check every part before retiring Restore, then check the exact tree Drive
+ * will delete. Only derive addresses from the board and direct listings, never
+ * from a saved record. A folder ETag need not reflect edits to its children. */
+export async function prepareBoardFolders(
+  client: DriveClient,
+  descriptor: string,
+  captured: ReadonlySet<string>,
+  advance?: (previous: string, next: string) => Promise<void>,
+) {
+  const check = (url: string, etag: string | undefined) => {
+    if (!etag || !/^"[^"]*"$/.test(etag) || !captured.has(JSON.stringify([url, etag])))
+      throw new BoardFilesKeptError(url);
+  };
+  const folders: DriveItem[] = [];
+  for (const ending of [".versions/", ".comments/"]) {
+    const url = descriptor.slice(0, -".ttl".length) + ending;
+    const folder = await client.stat(url).catch((error: unknown) => {
+      if (!isMissingItem(error)) throw new BoardFilesKeptError(url);
+    });
+    if (!folder) continue;
+    const children = await client.list(url).catch(() => {
+      throw new BoardFilesKeptError(url);
+    });
+    await mapConcurrent(children, async (item) => {
+      if (!isDirectChild(item.url, url)) throw new BoardFilesKeptError(item.url);
+      const child = await client.stat(item.url).catch(() => {
+        throw new BoardFilesKeptError(item.url);
+      });
+      check(item.url, child.etag);
+    });
+    check(url, folder.etag);
+    folders.push(folder);
+  }
+  return async () => {
+    for (const { url, etag, verifyHeaders } of folders)
+      await removeTrashItem(client, url, etag, verifyHeaders, {
+        check,
+        interrupted: async (next) => {
+          await advance?.(JSON.stringify([url, etag]), JSON.stringify([url, next]));
+        },
+      });
+  };
 }
 
 /** Remove the remaining parts before the board so an interruption keeps a row to retry. */
@@ -1922,8 +1973,21 @@ async function removeBoardParts(
   const { url, original } = entry;
   if (!isBoardOriginal(client, original)) return;
   validateOriginal(client, driveRoot, entry);
-  if (await exists(client, original)) return;
-  const { drawing, stem, canvas } = await boardDrawing(client, entry, captured);
+  if (!entry.etag) throw new BoardFilesKeptError(url);
+  if (await exists(client, original)) {
+    checkRecoveryVersion(captured, entry.etag);
+    return;
+  }
+  const { drawing, canvas } = await boardDrawing(client, entry, captured);
+  const approved = new Set(captured.sourceVersions);
+  const clear = await prepareBoardFolders(client, original, approved, async (previous, next) => {
+    await updateIndex(client, driveRoot, (index) => {
+      const record = index.record(url);
+      if (record.status !== "deleting" || !record.sourceVersions.delete(previous))
+        throw new BoardFilesKeptError(url);
+      record.sourceVersions.add(next);
+    });
+  });
   const others: TrashEntry[] = [];
   // Persist the choice before removing any part. A retry can finish it, and Restore
   // can never bring back a descriptor that has already lost one of its parts.
@@ -1933,7 +1997,7 @@ async function removeBoardParts(
       record.originalLocation !== original ||
       record.restoredLocation ||
       record.trashedAt?.getTime() !== entry.trashedAt.getTime() ||
-      (canvas && !record.sourceVersions.has(JSON.stringify([drawing, canvas.etag])))
+      [...approved].some((version) => !record.sourceVersions.has(version))
     )
       throw new DriveError("conflict", 409, url);
     record.status = "deleting";
@@ -1948,8 +2012,7 @@ async function removeBoardParts(
   }
   if (await exists(client, original)) return;
   if (canvas) await removeTrashItem(client, drawing, canvas.etag, canvas.verifyHeaders);
-  for (const ending of [".versions/", ".comments/"])
-    await removeTrashItem(client, `${stem}${ending}`);
+  await clear();
 }
 
 async function deleteForeverUnlocked(
@@ -1991,6 +2054,7 @@ async function removeTrashItem(
   url: string,
   etag?: string,
   verifyHeaders?: ResourceAssertion["verifyHeaders"],
+  tree?: NonNullable<Parameters<DriveClient["remove"]>[1]>["tree"],
 ): Promise<void> {
   try {
     const current = await client.stat(url);
@@ -2006,6 +2070,7 @@ async function removeTrashItem(
   try {
     await client.remove(url, {
       recursive: true,
+      ...(tree ? { tree } : {}),
       ...(etag !== undefined ? { ifMatch: etag } : {}),
       ...discoveryOptions({ verifyHeaders }),
     });

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { emptyScene, rectangle, type Scene } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
@@ -160,7 +161,7 @@ describe("earlier versions of a board", () => {
     // One that another tab may be keeping just now stays.
     expect(left).toContain(fresh.snapshot);
   });
-  it("go with the comments beside the board, once nobody else is let in there", async () => {
+  it("remove only the recorded comments, even when another arrives during a retry", async () => {
     await pod.versions.keep(board, drawing("a"));
     const folder = remarksOf(board.descriptor);
     await storage.create(pod.container, null, { exactUrl: folder, kind: "container" });
@@ -189,7 +190,9 @@ describe("earlier versions of a board", () => {
     await pod.remove(board);
     expect(closing).toHaveBeenCalledWith(board.descriptor);
     expect(order).toEqual(["closed"]);
-    await expect(storage.head(folder)).rejects.toThrow();
+    await expect(storage.head(`${folder}one.json`)).rejects.toThrow();
+    expect(await (await storage.read(`${folder}two.json`)).text()).toBe("{}");
+    await expect(storage.head(folder)).resolves.toBeDefined();
   });
   it("don't bring a deleted board back when its folders can't be cleared away", async () => {
     await pod.versions.keep(board, drawing("a"));

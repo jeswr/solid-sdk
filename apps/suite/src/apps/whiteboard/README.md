@@ -56,21 +56,30 @@ any delivered comment alone. When local storage is full, copy the text before le
 
 **Delete** offers **Undo** for six seconds. During that time the board can come back at
 the same address with its sharing intact. Whiteboard finishes saving before moving the
-description to Drive's Trash. It checks both file versions and records the move in the
-browser so a reload can finish it. The final deletion cannot be replayed after a restore.
+description to Drive's Trash. If the drawing had no version when it was opened,
+Whiteboard checks its contents against the saved drawing. A different drawing stays
+where it is. The browser records the request so a reload can finish it without
+repeating a deletion after a restore.
 
 The drawing, versions and comments stay in place. Whiteboard checks their access and
 makes them private. If the pod cannot confirm this, use **Try again** in the warning.
 Someone with a previous link might still be able to open those files until this succeeds.
 
 Use **Trash** in the sidebar, or **Open Trash** from a deleted board's link. Restore
-returns the description to its original address. Share the board again to invite others.
-**Delete for ever** and Drive's 30-day purge remove the remaining files. A changed
-drawing or a restored board is protected. An interrupted cleanup can be tried again.
+returns the description to its original address only with the drawing that went with
+it. Share the board again to invite others.
+
+Whiteboard records the versions of the drawing, history and comments when you choose
+**Delete**. **Delete for ever** checks those versions before removing anything. If a file
+has changed, arrived later or cannot be verified, Drive keeps the board in Trash and
+names the file or folder. This also protects older boards with no record of those files.
+If removal stops after it has started, Trash marks the deletion as incomplete. Use
+**Delete for ever** to finish. Automatic removal needs the pod's dates to confirm
+that the recovery copy has been in Trash for more than 30 days.
 
 Drive recognises the standard Solid collection and matching file names. For other
 registered folders or storage that assigns its own names, deletion is permanent after
-Undo. Cleanup in a registered Solid folder checks the saved drawing version again.
+Undo. Cleanup in a registered Solid folder uses the same checks for the remaining files.
 
 ## Local checks
 

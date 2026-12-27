@@ -236,10 +236,11 @@ it("checks the access endpoint and the latest rules again when resuming a move",
   });
   drawing = board.blob;
   versions = boards.versions.folderOf(board) as string;
+  const captured = await boards.versions.capture(board);
   await pod.fetch(board.descriptor, { method: "DELETE" });
   const warn = vi.fn();
   refuse = "head";
-  await boards.closeTrashed?.(board.id, warn);
+  await boards.closeTrashed?.(board.id, warn, board.blob, board.etag, captured);
   expect(warn).toHaveBeenCalledOnce();
   const retry = warn.mock.calls[0]?.[0] as () => Promise<string>;
   for (const problem of ["endpoint", "read", "etag", "write"] as const) {
