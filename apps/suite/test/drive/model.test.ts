@@ -213,7 +213,9 @@ describe("DriveContainerDataset", () => {
     requested.contains.add(new DriveResource(`${base}preferred.ttl`, store, DataFactory));
     expect(requested.entries.map((item) => item.name)).toEqual(["preferred.ttl"]);
     requested.contains.add(new DriveResource(`${base}photos/`, store, DataFactory));
-    requested.contains.add(new DriveResource("https://pod.example/outside.ttl", store, DataFactory));
+    requested.contains.add(
+      new DriveResource("https://pod.example/outside.ttl", store, DataFactory),
+    );
     expect(requested.entries.map((item) => item.name)).toEqual(["photos", "preferred.ttl"]);
   });
 
