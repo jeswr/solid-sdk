@@ -940,7 +940,7 @@
 /* AUTHORED-BY Claude Opus 5.6 */
 /* The character itself stays for the caret and the clipboard; its number is drawn over it. */
 .docs-removed-footnote[data-slot] {
-  max-height: calc(100dvh - 24px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
   gap: 14px;
 }
@@ -1355,7 +1355,7 @@
 .docs-page-setup-dialog[data-slot] {
   width: min(660px, calc(100vw - 32px));
   max-width: calc(100vw - 32px);
-  max-height: calc(100dvh - 24px - var(--keyboard-inset, 0px));
+  max-height: calc(100dvh - 32px - var(--keyboard-inset, 0px));
   padding: 20px;
   grid-template-rows: auto auto minmax(0, 1fr);
   gap: 12px;

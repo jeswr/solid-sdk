@@ -1683,11 +1683,11 @@ function frontMatterMapping(source: string): Map<string, unknown> | undefined {
 }
 
 /** Each sign and its note, however far apart. What has only one of the two stays as text. */
-function parseWithFootnotes(source: string) {
+function parseWithFootnotes(source: string, mode: "text" | "editable") {
   const parse = (text: string) => clean(markdown.parse(text), false, mappingSkipped);
   const found = (pattern: string) =>
     Array.from(source.matchAll(new RegExp(pattern, "gm")), (match) => match[1] as string);
-  const noted = new Set(found(`${FOOTNOTE.source}:`));
+  const noted = new Set(mode === "editable" ? found(`${FOOTNOTE.source}:`) : []);
   let labels = new Map(
     found(`${FOOTNOTE.source}(?!:)`)
       .filter((label) => noted.has(label))
@@ -1719,7 +1719,13 @@ function parseWithFootnotes(source: string) {
   }
 }
 
-export function importMarkdown(source: string, fileName: string) {
+/** Readers that only keep the document body need both parts of a footnote as text.
+ * Opt in to editable notes only when the caller also stores json.footnotes. */
+export function importMarkdown(
+  source: string,
+  fileName: string,
+  footnotes: "text" | "editable" = "text",
+) {
   if (new TextEncoder().encode(source).byteLength > MAX_IMPORT_BYTES)
     throw new Error("Choose a file of 50 MB or less");
   let title = fileName.replace(/\.(md|markdown)$/i, "");
@@ -1733,7 +1739,7 @@ export function importMarkdown(source: string, fileName: string) {
   }
   // Parse into the schema's inert nodes, then sanitize URLs and strip unsupported attrs.
   // Sanitizing the Markdown source as HTML would destroy code samples and autolinks.
-  const { json, notes, skipped } = parseWithFootnotes(body);
+  const { json, notes, skipped } = parseWithFootnotes(body, footnotes);
   if (!json.content?.length) json.content = [{ type: "paragraph" }];
   const result = normaliseImport(json, skipped);
   if (notes) result.json.footnotes = notes;

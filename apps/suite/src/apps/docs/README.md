@@ -38,7 +38,9 @@ depend on browser support for paged media.
 Insert > Footnote or Ctrl+Alt+F creates a numbered reference. Add Shift to move
 between a reference and its note. Escape returns from the note. Notes appear
 together after the text on screen and in browser prints. Word export uses native
-footnotes. Paste into another document to keep the notes. Inside a note,
+footnotes. Markdown files import paired references and definitions as editable
+notes. The Markdown reader keeps both parts as text by default for callers
+that only store the body. Paste into another document to keep the notes. Inside a note,
 pasting keeps the reference numbers and words as text. References use
 a single linked character that older editors understand.
 Each note lives in its own Yjs fragment in the `footnotes` map. Deleting a sign

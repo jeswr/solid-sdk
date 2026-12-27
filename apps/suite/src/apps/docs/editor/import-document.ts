@@ -93,7 +93,7 @@ export async function convertImport(
       }
     : /\.txt$/i.test(file.name)
       ? { ...importPlainText(source), title: file.name.replace(/\.[^.]+$/, "").slice(0, 200) }
-      : importMarkdown(source, file.name);
+      : importMarkdown(source, file.name, "editable");
   return {
     ...result,
     html: embedFootnotes(generateHTML(result.json, extensions), footnotesOf(result.json)),

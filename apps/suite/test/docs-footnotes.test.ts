@@ -308,12 +308,23 @@ describe("Word", () => {
 });
 
 describe("Markdown", () => {
+  it("keeps a matching reference and its definition in text and imports them as one editable note in a file", async () => {
+    const source = "The route[^a].\n\n[^a]: Check the **map**.";
+    const body = importMarkdown(source, "plan.md");
+    expect(read(body.json)).toEqual(["The route[^a].", "[^a]: Check the map."]);
+    expect(footnotesOf(body.json)).toEqual({});
+    const file = Object.assign(new File([source], "plan.md"), { text: async () => source });
+    const result = await convertImport(file, session, upload, () => {});
+    expect(read(result.json)).toEqual(["The route{Check the map.}."]);
+    expect(result.skipped).toEqual([]);
+    expect(result.html).toContain('role="doc-endnotes"');
+  });
   it("writes [^1] with the notes at the end and reads them back", () => {
     const markdown = exportMarkdown(text);
     expect(markdown).toBe(
       "# Plan[^1]\n\n**Sales[^2]**&#32;rose[^3]\\.\n\n- Item[^2]\n\n[^1]: On the title\n\n[^2]: **Audited**&#32;figures[\\!](https://example.org/a)\n\n    Two\n\n[^3]:",
     );
-    const { json, skipped } = importMarkdown(markdown, "plan.md");
+    const { json, skipped } = importMarkdown(markdown, "plan.md", "editable");
     expect(skipped).toEqual([]);
     expect(read(json)).toEqual(read(text));
   });
@@ -321,6 +332,7 @@ describe("Markdown", () => {
     const { json, skipped } = importMarkdown(
       "[^b]: Second\n    note\ncontinued\n\n    New *paragraph*\n[^a]: First\n\nOne[^a] two[^b] and[^a]\n\n> Quoted[^q]\n>\n> [^q]: In the quote\n\n| A[^t] | B |\n|---|---|\n| 1 | <span>x[^t]</span> |\n\n[^t]: In a table\n",
       "a.md",
+      "editable",
     );
     expect(skipped).toEqual([]);
     expect(read(json)).toEqual([
@@ -333,6 +345,7 @@ describe("Markdown", () => {
     const { json, skipped } = importMarkdown(
       "Alone[^1] `[^2]`\n\n[^2]: Kept\n\n[^3]: Also kept\n\n<p>[^4] <code>[^5]</code> [^9]</p>\n\n[^4]: Four\n\n[^5]: Five\n",
       "a.md",
+      "editable",
     );
     expect(read(json).join("|")).toBe(
       "Alone[^1] [^2]|[^2]: Kept|[^3]: Also kept|{Four} [^5] [^9]|[^5]: Five",
