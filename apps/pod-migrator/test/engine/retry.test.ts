@@ -9,6 +9,7 @@ import {
 } from "../../src/engine/index.js";
 import { reasons } from "../../src/engine/places.js";
 import { serialize } from "../../src/engine/rdf.js";
+import type { MoveRow } from "../../src/engine/record.js";
 import { readResourceBytes } from "../../src/engine/resource-body.js";
 import { pauseFor } from "../../src/engine/retry.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
@@ -564,6 +565,80 @@ it("pauses if the connection breaks while the file is arriving", async () => {
 function fileAt(side: { root: string }) {
   return `${side.root}a`;
 }
+
+it.each([
+  ["application/octet-stream", "429"],
+  ["application/octet-stream", "lost before"],
+  ["application/octet-stream", "lost after"],
+  ["application/octet-stream", "false success"],
+  ["text/plain", "lost before"],
+  ["text/plain", "429"],
+])("checks that an empty %s file really replaced the temporary item after %s", async (type, how) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = fileAt(source),
+    to = fileAt(target);
+  source.store(from, "", type);
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  const previous = new Map<string, MoveRow>();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous,
+      async put(row: MoveRow) {
+        previous.set(row.sourceUrl, row);
+      },
+    },
+  };
+  let attempts = 0;
+  sides.target.http = createPodHttp({
+    root: target.root,
+    fetch: async (url, init) => {
+      if (
+        url === to &&
+        init?.method === "PUT" &&
+        new Headers(init.headers).has("if-match") &&
+        ++attempts === 1
+      ) {
+        if (how === "429") return new Response(null, { status: 429 });
+        if (how === "false success") return new Response(null, { status: 205 });
+        if (how === "lost after") await target.fetch(url, init);
+        throw new TypeError("connection lost");
+      }
+      return target.fetch(url, init);
+    },
+  });
+  const run = async () => {
+    const plan = await planMigration(sides);
+    return executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  };
+  let result = await run();
+  if (how === "false success") {
+    expect(result.verified).toBe(false);
+    expect(previous.get(from)?.stage).not.toBe("verified");
+    expect(await target.permissions(to)).toEqual(new Set());
+    result = await run();
+  }
+  expect(attempts).toBe(how === "lost after" ? 1 : 2);
+  expect(result).toMatchObject({ verified: true, copied: [to], failed: [] });
+  expect(target.data.get(to)?.type).toBe(type);
+  expect(previous.get(from)).toMatchObject({ stage: "verified", contentType: type });
+  expect(await target.permissions(to)).toEqual(new Set(["read"]));
+});
+
+it("does not count another move’s empty marker as a completed copy", async () => {
+  const { source, target } = await pods();
+  source.store(fileAt(source), "", "application/octet-stream");
+  target.store(fileAt(target), "", "application/octet-stream; move=someone-else");
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  expect(plan.resources.find((r) => r.sourceUrl === fileAt(source))?.already).toBeUndefined();
+  expect(plan.report.find((r) => r.resourceUrl === fileAt(source))).toMatchObject({
+    severity: "needs-decision",
+    recommended: "per-resource",
+  });
+});
 
 it("recognizes a file with unchanged bytes and an unchanged ETag after losing the reply", async () => {
   const fetch = vi

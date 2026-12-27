@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // What a file of the old pod holds once it is ready for its place in the new one.
 
+import { extractMediaType } from "@jeswr/fetch-rdf";
 import { reasons } from "./places.js";
 import { requireOk, requireRepresentation } from "./rdf.js";
 import { contentHash, download, readResourceBytes } from "./resource-body.js";
@@ -28,6 +29,12 @@ export interface MovedContent {
 }
 export const versionOf = (response: Response) =>
   response.headers.get("etag") || response.headers.get("last-modified") || undefined;
+
+/** A zero-byte placeholder can have exactly the final bytes and base type.
+ * Its temporary parameter must be gone before counting it as a real file. */
+export const hasMarker = (type: string | null) => /;\s*move\s*=/i.test(type ?? "");
+export const finalFileType = (actual: string | null, expected: string) =>
+  !hasMarker(actual) && extractMediaType(actual) === extractMediaType(expected);
 
 /** If-Match must compare one opaque strong tag. A wildcard or list could replace another version. */
 export function strongTag(value: string | null | undefined): value is string {

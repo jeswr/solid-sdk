@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { extractMediaType } from "@jeswr/fetch-rdf";
 import { isOwnerLock, readAccess, readPublicGroups, writeAccess } from "./access.js";
-import { movedContent, SourceChanged, strongTag, versionOf } from "./content.js";
+import { finalFileType, movedContent, SourceChanged, strongTag, versionOf } from "./content.js";
 import { RUN_RECORD, reasons, refusedFile } from "./places.js";
 import {
   checkRoomAfterMove,
@@ -223,10 +223,7 @@ export async function executeMigration(
       const response = requireRepresentation(
         await state.target.http.get(url, { accept: copy.contentType, signal: opts.signal }),
       );
-      if (
-        extractMediaType(response.headers.get("content-type")) !==
-        extractMediaType(copy.contentType)
-      )
+      if (!finalFileType(response.headers.get("content-type"), copy.contentType))
         throw new TypeError("Content type verification failed");
       await readResourceBytes(response, url, { expectedHash: copy.hash });
       return response.headers.get("etag") ?? undefined;

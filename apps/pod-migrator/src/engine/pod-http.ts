@@ -3,6 +3,7 @@
 import { extractMediaType, parseRdf } from "@jeswr/fetch-rdf";
 import { normalizePodBase } from "@jeswr/guarded-fetch";
 import { createPodFetch } from "@jeswr/pod-export";
+import { finalFileType } from "./content.js";
 import { isomorphic } from "./isomorphism.js";
 import { PodFullError, parse } from "./rdf.js";
 import { ResourceReadError, readResourceBytes } from "./resource-body.js";
@@ -79,8 +80,7 @@ export function createPodHttp(opts: {
       // A server that strips it leaves this name for a fresh review.
       init.ifNoneMatch && body.length === 0
         ? actual.headers.get("content-type") === init.contentType
-        : extractMediaType(actual.headers.get("content-type")) ===
-          extractMediaType(init.contentType)
+        : finalFileType(actual.headers.get("content-type"), init.contentType)
     ) {
       const expected = typeof body === "string" ? new TextEncoder().encode(body) : body;
       try {

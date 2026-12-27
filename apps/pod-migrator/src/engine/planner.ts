@@ -9,6 +9,8 @@ import { groupBy } from "../group-by.js";
 import { detectAccessSystem, isOwnerLock, readAccess, readPublicGroups } from "./access.js";
 import { PlanBlock } from "./blocked.js";
 import {
+  finalFileType,
+  hasMarker,
   type MovedContent,
   modified,
   movedContent,
@@ -647,8 +649,7 @@ async function buildPlan(opts: {
   const compare = async (from: string, to: string): Promise<"same" | "empty" | "different"> => {
     const holds = async (there: Response, expected: Uint8Array, contentType: string) => {
       requireOk(there);
-      if (extractMediaType(there.headers.get("content-type")) !== extractMediaType(contentType))
-        return false;
+      if (!finalFileType(there.headers.get("content-type"), contentType)) return false;
       try {
         await readResourceBytes(there, to, { expected });
         matches.set(from, { hash: await contentHash(expected), contentType });
@@ -660,8 +661,10 @@ async function buildPlan(opts: {
     };
     try {
       const head = targetHeads.get(to) as Response;
+      const temporary = hasMarker(head.headers.get("content-type"));
       const previous = opts.journal?.previous.get(from);
       const verified =
+        !temporary &&
         previous?.sourceUrl === from &&
         previous.targetUrl === to &&
         previous.stage === "verified" &&
@@ -718,7 +721,8 @@ async function buildPlan(opts: {
       const length = head.headers.get("content-length");
       if (
         length === "0" &&
-        (bytes.length ||
+        (temporary ||
+          bytes.length ||
           (previous?.targetUrl === to &&
             previous.pending &&
             (["creating", "locking", "locked"].includes(previous.stage) ||
