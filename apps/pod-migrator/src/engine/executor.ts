@@ -29,7 +29,15 @@ import {
   requireRepresentation,
   requireStored,
 } from "./rdf.js";
-import { hasRuleMarker, type MoveRow, ownership, pendingMoves, placeholderType } from "./record.js";
+import {
+  couldBeUnmarkedPlaceholder,
+  hasRuleMarker,
+  type MoveRow,
+  ownership,
+  pendingMoves,
+  placeholderType,
+  UnconfirmedCreation,
+} from "./record.js";
 import { contentHash, download, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { pauseFor } from "./retry.js";
 import {
@@ -315,13 +323,6 @@ export async function executeMigration(
     result.cleanup ??= [];
     result.cleanup.push(item);
     log("warn", refused ? `An empty item stays at ${item}` : `Check for an empty item at ${item}`);
-  }
-  // There is no safe lock, fill or removal. Trying each remaining name
-  // could leave one more unidentifiable item for every file in the plan.
-  function stopUnconfirmed(): never {
-    reportEmpty(current);
-    result.stopped = "unconfirmed";
-    throw new TypeError(reasons.unconfirmed);
   }
   /** Takes back the empty item that was being filled. */
   async function takeBack(): Promise<void> {
@@ -822,7 +823,7 @@ export async function executeMigration(
             .marked &&
           !(response.status === 201 && response.headers.get("location") === current)
         )
-          stopUnconfirmed();
+          throw new UnconfirmedCreation();
         const tag = issued ?? head.headers.get("etag") ?? undefined;
         created = { entry, etag: tag };
         const acl =
@@ -885,17 +886,8 @@ export async function executeMigration(
             head.ok &&
             ownership(receipts.get(entry.state.resource.sourceUrl), head, undefined, undefined)
               .marked;
-          if (!strongTag(etag) && head.ok && !marked) {
-            // A different type, marker or non-empty file is evidence of
-            // an intervening edit to this one file. Leave that edit alone.
-            const type = head.headers.get("content-type");
-            const length = head.headers.get("content-length");
-            if (
-              (!length || length === "0") &&
-              (!type || finalFileType(type, "application/octet-stream"))
-            )
-              stopUnconfirmed();
-          }
+          if (!strongTag(etag) && head.ok && couldBeUnmarkedPlaceholder(head))
+            throw new UnconfirmedCreation();
           if (!strongTag(etag) && marked) etag = head.headers.get("etag") ?? undefined;
           acl ??= aclLink(head, current, state.target.root);
         }
@@ -1320,6 +1312,12 @@ export async function executeMigration(
       );
     }
   } catch (error) {
+    // There is no safe lock, fill or removal. Trying each remaining name
+    // could leave one more unidentifiable item for every file in the plan.
+    if (error instanceof UnconfirmedCreation) {
+      reportEmpty(current);
+      result.stopped = "unconfirmed";
+    }
     if (opts.signal?.aborted) {
       result.cancelled = true;
       log("warn", "Migration cancelled; completed writes retain their safe permissions");

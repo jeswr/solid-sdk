@@ -3,9 +3,10 @@
 import { extractMediaType, parseRdf } from "@jeswr/fetch-rdf";
 import { normalizePodBase } from "@jeswr/guarded-fetch";
 import { createPodFetch } from "@jeswr/pod-export";
-import { finalFileType, strongTag } from "./content.js";
+import { finalFileType, hasMarker, strongTag } from "./content.js";
 import { isomorphic } from "./isomorphism.js";
 import { PodFullError, parse } from "./rdf.js";
+import { couldBeUnmarkedPlaceholder, UnconfirmedCreation } from "./record.js";
 import { ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { PauseError, pauseFor, withRetries } from "./retry.js";
 import { podUrl } from "./target-url.js";
@@ -68,6 +69,10 @@ export function createPodHttp(opts: {
     if (actual.status === 401) throw new PauseError("signin", "Please sign in again");
     if (actual.status !== 200)
       throw new PauseError("network", "The new pod could not confirm the write");
+    const emptyCreate = init.ifNoneMatch && body.length === 0;
+    const type = actual.headers.get("content-type");
+    const missingMark =
+      emptyCreate && hasMarker(init.contentType) && couldBeUnmarkedPlaceholder(actual);
     let same = false;
     if (typeof body === "string" && extractMediaType(init.contentType) === "text/turtle") {
       // A folder listing is server-generated. Re-plan that ambiguous creation
@@ -76,11 +81,7 @@ export function createPodHttp(opts: {
       const expected = await parseRdf(body, "text/turtle", { baseIRI: url });
       same = isomorphic(expected, await parse(actual, url, undefined, init.signal, true));
     } else if (
-      // On a lost create reply require the placeholder's unique parameter.
-      // A server that strips it leaves this name for a fresh review.
-      init.ifNoneMatch && body.length === 0
-        ? actual.headers.get("content-type") === init.contentType
-        : finalFileType(actual.headers.get("content-type"), init.contentType)
+      emptyCreate ? type === init.contentType || missingMark : finalFileType(type, init.contentType)
     ) {
       const expected = typeof body === "string" ? new TextEncoder().encode(body) : body;
       try {
@@ -90,6 +91,9 @@ export function createPodHttp(opts: {
         if (pauseFor(error)) throw error;
       }
     } else await actual.body?.cancel();
+    // Even when the bytes are empty, only the exact mark can establish
+    // that this creation arrived. Never adopt or retry an unmarked one.
+    if (same && missingMark) throw new UnconfirmedCreation();
     if (same) return new Response(null, { status: 205, headers: actual.headers });
     if (init.ifMatch && actual.headers.get("etag") === init.ifMatch) {
       // Cloudflare can hide its rejection of a request over 100 MB. Only infer

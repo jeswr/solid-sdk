@@ -762,8 +762,9 @@ Resource `acp:Control` is inactive and is never emitted.
 CSS 7.2's `PutOperationHandler` returns 201/205 without an ETag for content and access
 documents. Recover an empty file's ETag by HEAD only with zero length and the exact
 neutral type and random identifier saved before creation. If the pod also strips the
-identifier from the neutral empty file, stop at the first unconfirmed creation. Add
-its address to `cleanup` and leave it untouched. A different type, another identifier
+identifier from the neutral empty file, stop at the first unconfirmed creation. Apply
+the same rule if the result check after a lost reply or a 429 finds those empty bytes.
+Add its address to `cleanup` and leave it untouched. A different type, another identifier
 or new bytes indicate a possible intervening edit to one file. Leave it alone and
 continue with its siblings. The locked fill uses the original content type, even for
 an empty source.
