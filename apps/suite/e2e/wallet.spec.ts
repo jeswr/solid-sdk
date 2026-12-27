@@ -8,6 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { credentialToJsonLd, generateKeyPairForSuite, issue } from "@jeswr/solid-vc";
 import { expect, type Page, test } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
+import { fadedIn } from "./axe-results";
 import { saved as calendarSaved, eventEditor } from "./calendar/fixtures";
 import { seedDemoSession } from "./demo-session";
 import { searchBox, searchFor } from "./header-search";
@@ -38,11 +39,13 @@ test.beforeEach(async ({ page }) => {
   });
   await expect(page.getByRole("button", { name: "Alice's passport", exact: true })).toBeVisible();
 });
-const axe = async (page: Page) =>
+const axe = async (page: Page) => {
+  await fadedIn(page);
   expect(
     (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
       .violations,
   ).toEqual([]);
+};
 /** In the sidebar of a wide screen; a round button on a smaller one. */
 const newCard = (page: Page) =>
   page

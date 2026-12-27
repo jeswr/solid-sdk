@@ -6,6 +6,7 @@ import { shiftDay } from "@jeswr/suite-insights";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 import { emptyHealth, ready, resetHealthDemo } from "./health/helpers";
+import { historySettled } from "./history";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 const accessible = async (page: Page) =>
@@ -551,9 +552,13 @@ test("hide weight alone across views and reloads and bring it back from Sources"
   await expect(page.getByRole("region", { name: "Steps", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Weight", exact: true })).toHaveCount(0);
   await page.goto("/insights/explore");
-  await page.getByRole("combobox", { name: "With", exact: true }).click();
+  const withMeasure = page.getByRole("combobox", { name: "With", exact: true });
+  await withMeasure.click();
+  await expect(page.getByRole("option", { name: "Sleep", exact: true })).toBeVisible();
   await expect(page.getByRole("option", { name: "Weight", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(withMeasure).toBeFocused();
+  await historySettled(page);
   await page.goto("/insights/sources");
   await details.press("Enter");
   await expect(weight).not.toBeChecked();
