@@ -1077,7 +1077,7 @@ export function DeckEditor({
             Comment on this slide
             <DropdownMenuShortcut>{shortcutKeys("Ctrl Alt M")}</DropdownMenuShortcut>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setCommentsOpen(true)}>
+          <DropdownMenuItem onSelect={choose(() => setCommentsOpen(true))}>
             Show comments{comments.open > 0 && ` (${comments.open})`}
           </DropdownMenuItem>
           <DropdownMenuSeparator />

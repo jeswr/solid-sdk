@@ -260,6 +260,26 @@ it("opens the linked deck with undo and redo disabled until something changes", 
   store.dispose();
   await view.unmount();
 });
+it("hands focus to the comments panel after the File menu closes", async () => {
+  const { view, button, labelled, store } = await open();
+  const toggle = labelled("Comments, 0 open");
+  await click(button("Show comments"));
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await click(button("Close"));
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  store.dispose();
+  await view.unmount();
+});
+it("checks access to the presentation list again only when asked", async () => {
+  const retry = vi.fn();
+  const view = await mount(h(SlidesWorkspace, { opening: { error: "forbidden", retry } }));
+  expect(retry).not.toHaveBeenCalled();
+  const check = view.host.querySelector<HTMLButtonElement>('[role="alert"] button');
+  expect(check?.textContent).toBe("Try again");
+  await click(check as HTMLButtonElement);
+  expect(retry).toHaveBeenCalledOnce();
+  await view.unmount();
+});
 // The search field was replaced as the presentations arrived, and took the typed words with it.
 it("keeps the header's search while presentations load", async () => {
   window.history.replaceState(null, "", "/slides");

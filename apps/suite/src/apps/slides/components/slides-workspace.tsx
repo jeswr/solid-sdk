@@ -84,12 +84,16 @@ function LibraryOpening({ error, retry }: SlidesOpening) {
         <AppHeading>Presentations</AppHeading>
       </header>
       {error ? (
-        <ErrorState error={error} actions={{ retry }}>
-          <p>
-            {error === "forbidden"
+        <ErrorState
+          error={error}
+          actions={{ retry }}
+          body={
+            error === "forbidden"
               ? "Your storage doesn't let Slides open your presentations. Any unsaved drafts stay on this device."
-              : "Reconnect to open your presentations. Any unsaved drafts stay on this device."}
-          </p>
+              : "Reconnect to open your presentations. Any unsaved drafts stay on this device."
+          }
+        >
+          {error === "forbidden" && <Button onClick={retry}>Try again</Button>}
         </ErrorState>
       ) : (
         <LoadingSkeleton preset="grid" label="Opening presentations" />
