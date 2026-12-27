@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
+  dayKey,
   entities,
   type Invitation,
   type InviteeData,
@@ -42,6 +44,7 @@ export function RepliesPanel({
   replies: { state, reload, loadMore },
   invitees = [],
   organiser = false,
+  date,
   actions,
   waitingAction,
   onRemove,
@@ -51,6 +54,8 @@ export function RepliesPanel({
   replies: ReturnType<typeof useReplies>;
   invitees?: readonly InviteeData[];
   organiser?: boolean;
+  /** Which date of an event that repeats this is about, in words. */
+  date?: string | undefined;
   actions?: React.ReactNode;
   /** Shown beside the people who have not answered. */
   waitingAction?: React.ReactNode;
@@ -78,7 +83,14 @@ export function RepliesPanel({
     <section className="ev-panel" aria-labelledby={`${id}-title`}>
       <div className="ev-panel-heading">
         <h2 ref={title} tabIndex={-1} id={`${id}-title`}>
-          {organiser ? "Replies" : "Who's coming"}
+          {organiser
+            ? date
+              ? "Replies for "
+              : "Replies"
+            : date
+              ? "Who's coming on "
+              : "Who's coming"}
+          {date}
         </h2>
         {actions}
       </div>
@@ -233,7 +245,12 @@ export function RepliesPanel({
             <AlertDialogTitle>Delete this reply?</AlertDialogTitle>
             <AlertDialogDescription>
               {removing &&
-                `The reply from ${nameOf(removing)} is deleted from your pod. This can't be undone. ${
+                (date || event.repeats) &&
+                (removing.onDate
+                  ? `This reply is only for ${date ?? dayKey(removing.onDate)}. `
+                  : "This reply covers every date. Replies for individual dates stay. ")}
+              {removing &&
+                `Deleting ${nameOf(removing)}'s reply from your pod can't be undone. ${
                   summary.earlierReplies.some(sameSender(removing))
                     ? "The one sent before it in the same name counts again. You can delete that too."
                     : "They can still open the event and reply again."

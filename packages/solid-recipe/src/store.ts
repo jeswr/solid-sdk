@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { defineModel } from "@jeswr/model-runtime";
 import {
   checkOwnerOnly,
@@ -101,8 +102,13 @@ export interface RecipeStore {
   shoppingListUrl?: string;
   /** The list, which is empty until something is on it. */
   readShoppingList(): Promise<ShoppingListData>;
-  /** Apply all the changes, or none, to the list as it is stored now. Returns the saved list. */
-  changeShoppingList(operations: readonly ShoppingListOperation[]): Promise<ShoppingListData>;
+  /** Apply all the changes, or none. A callback gets the actual prior list on each
+   * attempt, including after a conflict. Only its last result counts on success. */
+  changeShoppingList(
+    operations:
+      | readonly ShoppingListOperation[]
+      | ((before: ShoppingListData) => readonly ShoppingListOperation[]),
+  ): Promise<ShoppingListData>;
   /** Delete the version that was read. A recipe that is already gone counts as deleted. */
   remove(record: RecipeRecord): Promise<DeletedRecipe | undefined>;
   /** Whether a recipe's picture is in this pod, so that showing it contacts nobody else. */
@@ -860,7 +866,11 @@ export function recipeStore(
         for (let attempt = 1; attempt <= CHANGE_ATTEMPTS; attempt++) {
           const current = await readList(url);
           const stored = current?.stored ?? storedList(undefined);
-          const next = changeStoredList(stored, operations);
+          const changes =
+            typeof operations === "function"
+              ? operations(readableList(stored, current?.modified))
+              : operations;
+          const next = changeStoredList(stored, changes);
           if (!next) return readableList(stored, current?.modified);
           if (!current) {
             await requirePrivate(storage, container, ownerWebId);

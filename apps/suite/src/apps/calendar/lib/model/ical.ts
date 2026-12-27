@@ -7,7 +7,6 @@ import type {
   CalendarEvent,
   RecurrenceRule,
   Reminder,
-  Weekday,
 } from "@jeswr/solid-scheduling/events";
 import {
   asDate,
@@ -79,7 +78,7 @@ export function ruleToICal(rule: RecurrenceRule): string {
   if (rule.byMonth?.length) parts.push(`BYMONTH=${rule.byMonth.join(",")}`);
   return parts.join(";");
 }
-function ruleFromICal(value: string, timeZone: string): RecurrenceRule {
+export function ruleFromICal(value: string, timeZone: string): RecurrenceRule {
   // Reject fields the shared shape cannot represent, rather than silently changing a series.
   const bag = new Map(
     value
@@ -104,7 +103,7 @@ function ruleFromICal(value: string, timeZone: string): RecurrenceRule {
     interval: bag.has("INTERVAL") ? Number(bag.get("INTERVAL")) : undefined,
     count: bag.has("COUNT") ? Number(bag.get("COUNT")) : undefined,
     until: bag.has("UNTIL") ? parseICalDate(bag.get("UNTIL") as string, timeZone) : undefined,
-    byDay: bag.get("BYDAY")?.split(",") as Weekday[] | undefined,
+    byDay: bag.get("BYDAY")?.split(",") as RecurrenceRule["byDay"],
     byMonthDay: numbers("BYMONTHDAY"),
     byMonth: numbers("BYMONTH"),
   };

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { Dumbbell, Pencil, Plus, Route, Trash2, Upload } from "lucide-react";
@@ -8,6 +9,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import { decodeRef, encodeRef } from "@/lib/refs";
+import { appleWorkoutPlace } from "../lib/data/apple-workouts";
 import { deleteOwnWorkout, ownWorkoutId, UnansweredDeleteError } from "../lib/data/own-workouts";
 import {
   metresOf,
@@ -44,14 +46,17 @@ import {
   spanLabel,
 } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
+import { useGoals } from "../state/goals";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { useRouteMap, useShownWorkouts, WORKOUTS_AT_ONCE } from "../state/workout-list";
 import { useSvgWidth } from "./charts";
+import { WeeklyExercise } from "./goal-progress";
 import { UnitsButton } from "./units-button";
 import { WorkoutSheet } from "./workout-sheet";
 
 const noWorkouts = (items: WorkoutSummary[]) => items.length === 0;
 const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+const wholeText = (value: number) => Math.round(value).toLocaleString();
 function distance(item: WorkoutSummary) {
   const metres = metresOf(item);
   if (metres === null) return item.distance ?? "Not recorded";
@@ -222,8 +227,13 @@ function WorkoutList({ workouts }: { workouts: WorkoutSummary[] }) {
 }
 export function WorkoutsView() {
   const { store, invalidate, clock } = useHealth();
+  const { goals } = useGoals();
   const loader = useCallback(() => listWorkouts(store), [store]);
   const state = useHealthResource(loader, noWorkouts);
+  const weeks =
+    state.status === "ready" || state.status === "empty"
+      ? weeklyTotals(state.data, new Date())
+      : null;
   const [adding, setAdding] = useState(false);
   return (
     <div className="hlt-page hlt-narrow">
@@ -243,6 +253,11 @@ export function WorkoutsView() {
         </div>
       </header>
       {adding && <WorkoutSheet onClose={() => setAdding(false)} />}
+      {weeks && goals.weeklyExercise && (
+        <div className="hlt-panel">
+          <WeeklyExercise seconds={weeks.at(-1)?.seconds ?? 0} goal={goals.weeklyExercise} />
+        </div>
+      )}
       {state.status === "loading" ? (
         <LoadingSkeleton label="Loading workouts" />
       ) : state.status === "error" ? (
@@ -260,7 +275,7 @@ export function WorkoutsView() {
         />
       ) : (
         <>
-          <WeeklyDistance weeks={weeklyTotals(state.data, clock)} now={clock} />
+          {weeks && <WeeklyDistance weeks={weeks} now={clock} />}
           <WorkoutList workouts={state.data} />
         </>
       )}
@@ -360,6 +375,7 @@ function DeleteWorkout({
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
   const own = ownWorkoutId(store, workout) !== undefined;
+  const route = workout.gpx || appleWorkoutPlace(store, workout.iri);
   const bringBack = async (restore: () => Promise<void>) => {
     try {
       await mutate(restore, `“${workoutName(workout)}” is back`);
@@ -418,10 +434,24 @@ function DeleteWorkout({
     });
   };
   return (
-    <Button variant="outline" disabled={deleting} onClick={() => void remove()}>
-      <Trash2 size={16} aria-hidden="true" />
-      {deleting ? "Deleting…" : (label ?? "Delete")}
-    </Button>
+    <>
+      <Button
+        variant="outline"
+        disabled={deleting}
+        onClick={() => void remove()}
+        aria-describedby={
+          route ? (label ? "hlt-delete-other-route" : "hlt-delete-route") : undefined
+        }
+      >
+        <Trash2 size={16} aria-hidden="true" />
+        {deleting ? "Deleting…" : (label ?? "Delete")}
+      </Button>
+      {label && route && (
+        <p className="hlt-muted hlt-small" id="hlt-delete-other-route">
+          Deleting that workout also removes its route file, if any.
+        </p>
+      )}
+    </>
   );
 }
 export function WorkoutView({ reference }: { reference: string }) {
@@ -439,6 +469,7 @@ export function WorkoutView({ reference }: { reference: string }) {
   const state = useHealthResource(loader, notEmpty);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
   const own = loaded !== null && ownWorkoutId(store, loaded.workout) !== undefined;
+  const apple = loaded && appleWorkoutPlace(store, loaded.workout.iri);
   // Another app's workouts are its to change.
   const mine = own || (loaded !== null && importedId(store, loaded.workout) !== undefined);
   const speed = loaded && speedOf(loaded.workout);
@@ -505,12 +536,23 @@ export function WorkoutView({ reference }: { reference: string }) {
               <WorkoutSheet editing={loaded.workout} onClose={() => setEditing(false)} />
             )}
           </header>
+          {mine && (loaded.workout.gpx || apple) && (
+            <p className="hlt-muted hlt-small" id="hlt-delete-route">
+              {loaded.workout.gpx
+                ? "Deleting this workout also removes its route file."
+                : "Unlinked route files stay on your pod."}
+            </p>
+          )}
           <dl className="hlt-stats hlt-workout-stats">
             {[
               ["Distance", distance(loaded.workout)],
               ["Time", duration(loaded.workout)],
               [speed?.label ?? "Average pace", speed?.text ?? "Not recorded"],
               ["Climb", climb],
+              // Few files say, so this isn't shown as missing.
+              ...(loaded.workout.calories === undefined
+                ? []
+                : [["Calories", `${wholeText(loaded.workout.calories)} kcal`]]),
             ]
               // Nothing is missing from a workout somebody described themselves.
               .filter(([, value]) => !own || value !== "Not recorded")
@@ -586,10 +628,16 @@ export function WorkoutView({ reference }: { reference: string }) {
           ) : own ? null : (
             <EmptyState
               title="No route attached"
-              body="This workout has a summary without a recorded route."
+              body={
+                apple
+                  ? "If your Apple Health ZIP has this route, import it again and select “Import the routes”."
+                  : "This workout has a summary without a recorded route."
+              }
               primaryAction={
                 <Button asChild>
-                  <Link href="/health/import">Import a GPX route</Link>
+                  <Link href="/health/import">
+                    {apple ? "Import an Apple Health ZIP" : "Import a GPX route"}
+                  </Link>
                 </Button>
               }
             />
@@ -634,7 +682,7 @@ export function RouteDrawing({ segments, thumbnail }: { segments: Track; thumbna
       aria-label={
         thumbnail
           ? undefined
-          : `Workout route with ${count} points in ${segments.length} segments. North is up.`
+          : `Workout route with ${count} ${count === 1 ? "point" : "points"} in ${segments.length} ${segments.length === 1 ? "segment" : "segments"}. North is up.`
       }
     >
       {!thumbnail && (

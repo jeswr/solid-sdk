@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { checkOwnerOnly } from "@jeswr/pod-access";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -217,6 +218,23 @@ describe("the shopping list of a recipe box", () => {
       ownItems: [],
       got: [`${week} banana|`],
     });
+  });
+  it("bases Undo on the version actually changed, including a tick added during a conflict", async () => {
+    const { store, open, storage } = await setup();
+    await store.changeShoppingList([milk]);
+    const phone = open();
+    const write = storage.write.bind(storage);
+    vi.spyOn(storage, "write").mockImplementationOnce(async (...args) => {
+      await phone.changeShoppingList([banana]);
+      return write(...args);
+    });
+    const before: string[][] = [];
+    const saved = await store.changeShoppingList((list) => {
+      before.push(list.got);
+      return [banana, { op: "setAmount", key: `${week} soup`, amount: 2 }];
+    });
+    expect(before).toEqual([[], [banana.key]]);
+    expect(saved).toMatchObject({ got: [banana.key], amounts: { [`${week} soup`]: 2 } });
   });
   it("can be changed on a server that sends no version with a save", async () => {
     const { store, storage } = await setup();

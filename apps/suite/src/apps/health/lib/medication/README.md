@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Medication schedules and adherence
 
@@ -16,6 +17,10 @@ UI, persistence, dosage advice, or inferred spacing between doses.
   ordered `{ scheduleId, scheduledAt }` records in the half-open instant window.
   That pair identifies a dose across adjacent generation windows. The caller
   supplies an IANA time zone (or `UTC`) consistently for generation and logging.
+  With the optional fourth argument `"schedule-days"`, generation includes every slot
+  on the candidate local dates. Health matches logs against those complete days before
+  limiting the list to the reader's window. This keeps a morning log from also answering
+  an evening dose when the reader's midnight splits the prescription day.
 - `logDose(schedule, timeZone, logs, { scheduledAt, at, outcome })` returns a new
   log array and new records. `outcome` is `taken` or `skipped`; taking after the
   due instant records `late`, while taking at/before it records `taken`. There is

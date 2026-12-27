@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { DataFactory, Parser, Store, Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HILLS_PNG, REPORT_PDF, SUNSET_PNG } from "../src/lib/demo-pod/binaries";
@@ -35,6 +36,18 @@ function objects(store: Store, subject: string, predicate: string): string[] {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it("returns the stored modification time on POST as well as later reads", async () => {
+  let at = NOW + 731;
+  const pod = createDemoPod({ root: DEMO_ROOT, now: () => at });
+  const created = await pod.fetch(DEMO_ROOT, { method: "POST", body: "An answer" });
+  const url = created.headers.get("location") as string;
+  expect(created.status).toBe(201);
+  at += 60_000;
+  const read = await pod.fetch(url);
+  expect(read.headers.get("last-modified")).toBe(new Date(NOW).toUTCString());
+  expect(created.headers.get("last-modified")).toBe(read.headers.get("last-modified"));
 });
 
 describe("demo seed and binary fixtures", () => {

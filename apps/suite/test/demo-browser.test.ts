@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { createRequire } from "node:module";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { Doc } from "yjs";
@@ -397,6 +398,44 @@ it("shares one durable snapshot commit for concurrent mutations, including their
   const reloaded = await (await tab()).getDemoPod();
   for (let index = 0; index < 16; index++)
     expect(reloaded.has(`${DEMO_ROOT}drive/batch-${index}`)).toBe(true);
+});
+
+it("gathers Health samples arriving in separate turns during a commit into one following batch", async () => {
+  storage();
+  const pod = await (await tab()).getDemoPod();
+  const writing = Promise.withResolvers<void>();
+  const original = IDBObjectStore.prototype.put;
+  const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(function (
+    this: IDBObjectStore,
+    ...args: Parameters<typeof original>
+  ) {
+    const request = original.apply(this, args);
+    writing.resolve();
+    return request;
+  });
+  const changed = vi.fn();
+  pod.subscribe(changed);
+  const sample = (id: number) =>
+    pod.fetch(`${DEMO_ROOT}health/batch-${id}`, { method: "PUT", body: String(id) });
+  const first = sample(0);
+  await writing.promise;
+  // Each body becomes ready separately while the initial IndexedDB transaction is open.
+  const waiting: Promise<Response>[] = [];
+  for (let index = 1; index <= 8; index++) {
+    waiting.push(sample(index));
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  expect(changed).not.toHaveBeenCalled();
+  const responses = await Promise.all([first, ...waiting]);
+  expect(responses.every((response) => response.status === 201)).toBe(true);
+  expect(put).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledTimes(9);
+  const reloaded = await (await tab()).getDemoPod();
+  for (let index = 0; index <= 8; index++)
+    expect(await (await reloaded.fetch(`${DEMO_ROOT}health/batch-${index}`)).text()).toBe(
+      String(index),
+    );
 });
 
 it("replays batched conditional creates after another tab wins without losing unrelated writes", async () => {

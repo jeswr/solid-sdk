@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// The page has to exist before the menus load: they look for one as they do.
+import "../drive-ui-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { createTracker } from "../../src/apps/tasks/lib/model/tracker";

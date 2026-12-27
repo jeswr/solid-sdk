@@ -73,6 +73,7 @@ import type { Reply } from "./summary.js";
 
 const INVITATION_BYTES = 2 * 1024 * 1024;
 const REPLY_BYTES = 64 * 1024;
+const REPLY_LIST_BYTES = 2 * 1024 * 1024;
 const LIST_CONCURRENCY = 8;
 /** Another tab that keeps a guest list up to date can write it just before it is deleted. */
 const REMOVAL_PASSES = 5;
@@ -319,7 +320,7 @@ export async function readInvitation(
   const result = await fetchRdf(document, { fetch });
   const event = parseEvent(document, result.dataset);
   if (!event) throw new TypeError("This isn't a supported invitation");
-  validateEvent(event);
+  validateEvent(event, event);
   return { ...event, url: document, etag: result.etag };
 }
 export function publicEventFetch(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
@@ -351,6 +352,24 @@ export interface ReplyList {
   members: string[];
 }
 
+async function replyMembers(fetch: typeof globalThis.fetch, container: string) {
+  const listed = await readContainerMembers(fetch, container, {
+    scope: container,
+    maxBytes: REPLY_LIST_BYTES,
+  });
+  return (listed ?? []).map(({ url }) => url);
+}
+const replyFile = (url: string) =>
+  !url.endsWith("/") && !url.endsWith(".acl") && !url.endsWith(".acr");
+
+/** The guest's POST and the host's GET use the same clock. Without a valid
+ * server timestamp, laterReply uses the click time in the reply. */
+function replyReceipt(url: string, headers: Headers) {
+  const modified = headers.get("last-modified");
+  const receivedAt = modified ? new Date(modified) : undefined;
+  return receivedAt && Number.isFinite(+receivedAt) ? { url, receivedAt } : { url };
+}
+
 /** Keep per-file failures separate from container access denial.
  * Solid listings have no ordering/offset contract: list once, then page that snapshot.
  * fetch-rdf's exported streaming reader supplies the byte cap (storage boundedText is internal). */
@@ -367,11 +386,7 @@ export async function readReplies(
   let members: readonly string[] | undefined = options.members;
   if (!members) {
     try {
-      const listed = await readContainerMembers(transport, container, {
-        scope: container,
-        maxBytes: 2 * 1024 * 1024,
-      });
-      members = (listed ?? []).map(({ url }) => url);
+      members = await replyMembers(transport, container);
     } catch (error) {
       if (
         (error instanceof RdfFetchError && error.code === "PARSE_LIMIT") ||
@@ -389,9 +404,7 @@ export async function readReplies(
       throw error;
     }
   }
-  const files = members.filter(
-    (url) => !url.endsWith("/") && !url.endsWith(".acl") && !url.endsWith(".acr"),
-  );
+  const files = members.filter(replyFile);
   const page = files.slice(offset, offset + 200);
   const replies: (Reply | undefined)[] = new Array(page.length);
   let invalid = 0;
@@ -435,13 +448,10 @@ export async function readReplies(
       const reply = parsed[0] as RsvpData;
       validateRsvp(reply);
       if (reply.event !== entities.Event.subject(document)) throw new TypeError("Unrelated reply");
-      const modified = result.headers.get("last-modified");
-      const receivedAt = modified ? new Date(modified) : undefined;
       const creator = options.authenticatedCreator?.(url, result.response);
       replies[index] = {
         ...reply,
-        url,
-        ...(receivedAt && Number.isFinite(+receivedAt) ? { receivedAt } : {}),
+        ...replyReceipt(url, result.headers),
         ...(creator === reply.agent && creator ? { verifiedAgent: creator } : {}),
       };
     } catch {
@@ -469,7 +479,9 @@ export async function appendRsvp(
   fetch: typeof globalThis.fetch,
   event: Invitation,
   reply: RsvpData,
-  id: string = crypto.randomUUID(),
+  // Last-Modified has only second precision. Keep the existing URL tiebreak in submission
+  // order on pods that honour Slug, without using the claimed repliedAt as a server time.
+  id: string = `r-${Date.now().toString().padStart(16, "0")}-${crypto.randomUUID()}`,
 ): Promise<Reply> {
   validateRsvp(reply);
   if (reply.event !== entities.Event.subject(event.url))
@@ -500,13 +512,7 @@ export async function appendRsvp(
   });
   if (new URL(saved).hash || new URL(saved).search || saved.endsWith("/"))
     throw new Error("The pod returned an invalid reply location");
-  const modified = response.headers.get("last-modified");
-  const receivedAt = modified ? new Date(modified) : undefined;
-  return {
-    ...safeReply,
-    url: saved,
-    ...(receivedAt && Number.isFinite(+receivedAt) ? { receivedAt } : {}),
-  };
+  return { ...safeReply, ...replyReceipt(saved, response.headers) };
 }
 
 const webIdOf = (guest: InviteeData & { webId: string }) => guest.webId;
@@ -1087,7 +1093,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   async function change(existing: Invitation, data: EventData): Promise<Invitation> {
     data = { ...data };
     existing = { ...existing };
-    validateEvent(data);
+    // A legacy schedule can only come from this exact stored version. The caller's
+    // copy (even with the right ETag) is not evidence that it was already there.
+    if (data.repeats) existing = (await judged(existing, "edit")).stored;
+    validateEvent(data, existing);
     assertWithinPodScope(base, existing.url);
     if (data.organizer !== owner || existing.organizer !== owner)
       throw new TypeError("Only the organiser can edit this invitation");
@@ -1192,27 +1201,53 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   async function writeGuestList(
     event: Invitation,
     guests: (list: GuestList) => readonly ListedGuest[],
+    ensureCurrent?: (present?: ReadonlySet<string>) => void,
   ): Promise<GuestList | undefined> {
     const { storage } = await getClient();
     const there = await storedGuestList(storage, event.url);
     if (!there?.open) return undefined;
     const list = { ...there.list, guests: [...guests(there.list)] };
-    if (sameGuests(list.guests, there.list.guests)) return there.list;
-    const body = await serializeGuestList(event.url, list, listFactory());
-    if (hiding.has(event.url)) return undefined;
+    const body = sameGuests(list.guests, there.list.guests)
+      ? undefined
+      : await serializeGuestList(event.url, list, listFactory());
+    // Another device may have received or removed a reply before this tab read the
+    // public list. Its ETag alone can't catch either change, even when clearing it.
+    let present: Set<string> | undefined;
+    if (body !== undefined && ensureCurrent) {
+      const container = new URL("rsvps/", event.url).href;
+      present = new Set((await replyMembers(fresh, container)).filter(replyFile));
+    }
+    // The list and reply URLs can both be unchanged after the host moves a meeting.
+    // Check even a no-op so the caller can regenerate an out-of-date list.
+    const { stored } = await judged(event, "update the guest list for");
+    if (hiding.has(event.url) || stored.publication !== "published" || !showsGuestList(stored))
+      return undefined;
+    if (body === undefined) return there.list;
+    // The host may have deleted a reply or started a newer update during serialization.
+    ensureCurrent?.(present);
     const { created } = await storage.write(guestListUrl(event.url), body, {
       contentType: "text/turtle",
       ifMatch: there.etag,
     });
-    if (!created) return list;
     // Hidden from another tab since it was read? Some servers (Community Solid Server) take a
     // write that asks for a certain version when the document is gone, and make it anew. Others
     // say the same of any write: then the event still says that there is a list, and it is open.
+    let now: Invitation | undefined;
+    let shown = false;
     try {
-      const now = await readInvitation(fresh, event.url);
-      if (showsGuestList(now) && (await storedGuestList(storage, event.url))?.open) return list;
-    } catch {
-      // The event may be gone too. Nothing says that the list should be there.
+      now = await readInvitation(fresh, event.url);
+      shown =
+        !created ||
+        (showsGuestList(now) && (await storedGuestList(storage, event.url))?.open === true);
+    } catch (cause) {
+      // The event may be gone too. Nothing says that a list made anew should be there.
+      if (!created) throw cause;
+    }
+    if (now && shown) {
+      // The invitation may have changed while the list was on its way, and an update that ran
+      // in between can have found nothing to correct. Then the caller makes the list again.
+      if (now.etag !== stored.etag) throw changed(event.url);
+      return list;
     }
     await removeGuestList(storage, event.url);
     return undefined;
@@ -1531,21 +1566,24 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     },
     /** Write who is coming to a list that guests can see. `guests` is given what the list says now,
      * and returns what it should say. Never makes a list: one that was taken away stays away, and one
-     * that is being hidden is left to go. */
+     * that is being hidden is left to go. `ensureCurrent` can throw to stop an obsolete write
+     * immediately before it goes out, including one that follows a slow earlier write.
+     * It receives the URLs still in the replies folder. */
     async updateGuestList(
       event: Invitation,
       guests: (list: GuestList) => readonly ListedGuest[],
+      ensureCurrent?: (present?: ReadonlySet<string>) => void,
     ): Promise<GuestList | undefined> {
       assertWithinPodScope(base, event.url);
       const before = listUpdates.get(event.url);
       let waited = true;
       const update = (async () => {
         waited = await settledSoon(before);
-        return writeGuestList(event, guests);
+        return writeGuestList(event, guests, ensureCurrent);
       })();
       const done = Promise.allSettled([update, before]).then(async () => {
         // The earlier one may have written its older names after this one looked.
-        if (!waited) await Promise.allSettled([writeGuestList(event, guests)]);
+        if (!waited) await Promise.allSettled([writeGuestList(event, guests, ensureCurrent)]);
       });
       listUpdates.set(event.url, done);
       return update;

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** How each kind of file reads as an item, with the gaps and faults that real files have. */
 import type { PodItem } from "@jeswr/pod-ask";
 import { serializeBookmark } from "@jeswr/solid-bookmark";
@@ -150,6 +151,31 @@ describe("events", () => {
     });
     return { url, dataset: store };
   };
+  it("uses the next date and its own reply deadline when a meeting was skipped", async () => {
+    const series = {
+      startDate: new Date("2026-12-21T15:00:00Z"),
+      endDate: new Date("2026-12-21T17:00:00Z"),
+      rsvpDeadline: new Date("2026-12-20T12:00:00Z"),
+      timeZone: "UTC",
+      repeats: "FREQ=WEEKLY;COUNT=3",
+      skippedDates: [new Date("2026-12-28")],
+    };
+    const next = await one(await hosted(series));
+    expect(next).toMatchObject({
+      href: expect.stringMatching(/^\/events\?event=/),
+      start: "2027-01-04T15:00:00.000Z",
+      end: "2027-01-04T17:00:00.000Z",
+    });
+    expect(facts(next)["reply by"]).toBe("2027-01-03T12:00:00.000Z");
+    expect(
+      await read(
+        await hosted({
+          ...series,
+          skippedDates: [new Date("2026-12-21"), ...series.skippedDates, new Date("2027-01-04")],
+        }),
+      ),
+    ).toEqual([]);
+  });
   it("reads an event made in Events, and not one that was called off", async () => {
     const event = await one(
       await hosted({

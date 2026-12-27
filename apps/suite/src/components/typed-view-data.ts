@@ -80,6 +80,13 @@ export async function typedViewData(
   } = {},
 ): Promise<TypedViewData> {
   const node = subjectOf(dataset, subject);
+  // Project only the display fields. Raw data and edit forms keep the original series.
+  const meeting = node.types.includes(`${NS.SCHEMA}Event`)
+    ? await import("../apps/events/lib/agenda").then(({ invitationData, scheduledEvent }) => {
+        const event = invitationData(TermAs.term(node).value, dataset);
+        return event && scheduledEvent(event);
+      })
+    : undefined;
   const predicates = [
     ...new Set(
       [...dataset.match(TermAs.term(node))].map((quad) => canonicalize(quad.predicate.value)),
@@ -115,7 +122,14 @@ export async function typedViewData(
         if (dateFields.has(descriptor.key)) {
           const dateOnly = isCalendarDate(term) || /^\d{4}-\d{2}-\d{2}$/.test(term.value);
           // Calendar dates retain their lexical day; only instants use the display time zone.
-          const date = new Date(dateOnly ? `${term.value.slice(0, 10)}T00:00:00Z` : term.value);
+          const projected =
+            descriptor.key === "start"
+              ? meeting?.startDate
+              : descriptor.key === "end"
+                ? meeting?.endDate
+                : undefined;
+          const date =
+            projected ?? new Date(dateOnly ? `${term.value.slice(0, 10)}T00:00:00Z` : term.value);
           return Number.isFinite(date.getTime())
             ? new Intl.DateTimeFormat(options.locale ?? "en", {
                 dateStyle: "medium",

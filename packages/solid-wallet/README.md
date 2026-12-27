@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # @jeswr/solid-wallet
 
 Generated document-vault metadata and a private Solid repository for Suite Wallet.
@@ -89,19 +90,34 @@ deployment configuration. Suite supplies none and fails closed on ACP deployment
 changes between them remain possible. The demo pod does not enforce permissions;
 its ACL documents exercise this same code path without providing real isolation.
 
-The app retains loaded data in memory while offline, requires a connection for
-writes, and rolls back failed optimistic changes. There is no durable document
-cache or outbox. Deletion has an eight-second undo window before its conditional
-pod delete. Attachments and original credentials remain for undo and recovery;
-permanent orphan cleanup is deferred. Closing the view flushes pending deletes immediately and lets in-flight saves finish
-against their original session. Failures still reach the failure callback; detached
-views receive no state updates.
-
-Deferred: expiry notifications/Calendar integration; credential presentation
-(OID4VP/share links); Apple/Google pass import; encryption at rest;
-orphan cleanup; a durable encrypted cache/outbox; LWS and ESS ACP provisioning.
-
 The generator supports this profile without schema changes. Singleton trim is
 not a supported config guard, so forms trim names and SHACL requires nonblank
-names. solid-vc has no public arbitrary RDF-to-verification-object converter;
-unsupported JSON-LD projections therefore report why they cannot be checked.
+names. solid-vc has no public arbitrary RDF-to-verification-object converter,
+so unsupported JSON-LD projections report why they cannot be checked.
+
+## Copies and deletion in Suite Wallet
+
+With offline copies enabled, Suite keeps card data in local storage and checked
+photos and PDFs in IndexedDB, separately for each WebID and storage root. The
+files are limited to 10 MiB each, 64 MiB and 100 files in total. Older files
+can be evicted. The app does not encrypt these copies or cache original credential
+files. A device that is offline cannot learn about a later access change on the pod.
+Turn off offline copies, clear the copies or sign out to remove them from the device.
+Archiving hides a card and its expiry alerts on this device until sign-out. It
+does not change the record on the pod.
+
+Changing a card requires a connection. Closing Wallet lets saves finish against
+the original session and sends pending deletes immediately. While Wallet stays
+open, each deletion can be undone for eight seconds, latest first. Once a delete
+or replacement succeeds, the app checks the card list again before attempting
+to delete an unused attachment directly inside `wallet/files/` with its current
+ETag. A shared reference or an unreadable card keeps the file. Original
+credentials stay in `wallet/credentials/`. An interrupted save may leave an
+unattached upload. The app does not sweep the folder for unused files.
+
+Two photos share one JPEG in the single attachment field. Ticket time, gate
+and seat use labelled lines in Notes. A ticket goes to Calendar as an all-day
+event with its local time in the name. The number and code fields stay in Wallet.
+
+The app has no offline write queue, credential presentation via OID4VP or
+provisioning for LWS and ESS ACP.

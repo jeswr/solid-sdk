@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
+import { createGoalStore } from "../src/apps/health/lib/data/goals";
 import { loadUnits, saveUnits } from "../src/apps/health/lib/data/unit-settings";
 import { setChosenUnits } from "../src/apps/health/lib/display-units";
 import type { MetricKind } from "../src/apps/health/lib/model";
@@ -45,6 +47,33 @@ const submit = () =>
       .querySelector('[role="dialog"] form')
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
+
+it("edits a target in stones and pounds without rounding it on an unrelated save", async () => {
+  const { store, show } = await setup("weight", 72.1);
+  const goalStore = createGoalStore(store);
+  await goalStore.save({ weight: 71.23456 }, { create: true });
+  await saveUnits(store, { weight: "st" });
+  const { host } = await show(h(MetricView, { metric: "weight" }));
+  await says(host, "Target weight 11 st");
+  await click(control("Edit goals"));
+  await eventually(() => expect(field("Stones").value).toBe("11"));
+  await fill(field("Steps a day"), "8000");
+  await submit();
+  await eventually(async () =>
+    expect(await goalStore.read()).toEqual({ weight: 71.23456, steps: 8000 }),
+  );
+  await eventually(() => expect((control("Edit goals") as HTMLButtonElement).disabled).toBe(false));
+  await click(control("Edit goals"));
+  await fill(field("Pounds"), "14");
+  await submit();
+  await says(document.body, "Pounds must be less than 14");
+  await fill(field("Stones"), "10");
+  await fill(field("Pounds"), "8");
+  await submit();
+  await eventually(async () =>
+    expect((await goalStore.read()).weight).toBeCloseTo(148 * 0.45359237),
+  );
+});
 
 it("shows weights in stones once they are chosen, and keeps what is stored", async () => {
   const { store, show } = await setup("weight", 72.1);
@@ -283,6 +312,38 @@ it("previews a route file in the chosen units", async () => {
     ),
   );
 });
+it("sets minutes of exercise on the Goals sheet and compares them with this week's workouts", async ({
+  onTestFinished,
+}) => {
+  const { show, store } = await setup("weight", 72.1);
+  const goalStore = createGoalStore(store);
+  const metric = await show(h(MetricView, { metric: "weight" }));
+  await eventually(() => expect((control("Set goals") as HTMLButtonElement).disabled).toBe(false));
+  await click(control("Set goals"));
+  await fill(field("Minutes of exercise a week"), "1.5");
+  await submit();
+  await says(document.body, "Enter a whole number of minutes");
+  await fill(field("Minutes of exercise a week"), "40");
+  await submit();
+  await eventually(async () => expect(await goalStore.read()).toEqual({ weeklyExercise: 40 }));
+  await metric.unmount();
+  // A Friday afternoon keeps the whole workout within this week.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-30T18:00:00") });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { host } = await show(h(WorkoutsView));
+  await says(host, "0 of 40 min");
+  await click(control("Add workout"));
+  await fill(document.querySelector('[aria-label="Minutes"]') as HTMLElement, "40");
+  await submit();
+  await says(host, "40 of 40 min");
+  expect(host.textContent).toContain("Goal reached");
+  expect(
+    host.querySelector('[aria-label="Weekly exercise goal"]')?.getAttribute("aria-valuenow"),
+  ).toBe("100");
+});
+
 it("counts workouts in miles", async () => {
   const ui = await healthUi(ROOT);
   await saveUnits(ui.store, { distance: "mi" });

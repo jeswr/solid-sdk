@@ -9,5 +9,6 @@ export {
   sameGuests,
 } from "./guest-list.js";
 export * from "./model.js";
+export * from "./repeat.js";
 export * from "./repository.js";
 export * from "./summary.js";

@@ -1,6 +1,20 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { InviteeData, Reply, RsvpSummary, RsvpTally } from "@jeswr/solid-events";
-import { RSVP_RESPONSE } from "@jeswr/solid-events";
+import type {
+  EventDate,
+  Invitation,
+  InviteeData,
+  Reply,
+  RsvpSummary,
+  RsvpTally,
+} from "@jeswr/solid-events";
+import {
+  dayKey,
+  entities,
+  onDate,
+  RSVP_RESPONSE,
+  repliesOn,
+  summariseRsvps,
+} from "@jeswr/solid-events";
 
 /** One response's replies, with names that were checked kept apart from those that were not. */
 export interface ReplyGroup {
@@ -52,6 +66,31 @@ export function replyOverview(
       : null,
     replies: current.length,
   };
+}
+
+/** "5 going" for each date of an event that repeats, as the panel for that date counts them. */
+export function goingOn(
+  event: Invitation,
+  replies: readonly Reply[],
+  dates: readonly EventDate[],
+): ReadonlyMap<string, string> {
+  const going = (day: string, date: EventDate) => {
+    const summary = summariseRsvps(repliesOn(replies, day), {
+      ...onDate(event, date),
+      url: entities.Event.subject(event.url),
+    });
+    return `${replyOverview(summary, [], false).tally.attending} going`;
+  };
+  // Most dates have no reply of their own, and those all have the same count.
+  const own = new Set(replies.flatMap((reply) => (reply.onDate ? dayKey(reply.onDate) : [])));
+  let usual: string | undefined;
+  return new Map(
+    dates.map((date) => {
+      if (own.has(date.day)) return [date.day, going(date.day, date)];
+      usual ??= going(date.day, date);
+      return [date.day, usual];
+    }),
+  );
 }
 
 /** How many people replies speak for: whoever comes can bring others. */

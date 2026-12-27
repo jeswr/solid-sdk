@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { PlaceData, PlacePatch, PlacesSnapshot } from "@jeswr/solid-places";
@@ -112,6 +113,8 @@ interface PlaceFormProps extends PlaceStart {
   /** Open a place that turns out to be there already. */
   openPlace?: ((url: string) => void) | undefined;
   offline: boolean;
+  /** A standalone new place can wait on this device. A visit needs a saved address. */
+  canWait?: boolean;
   submitLabel: string;
   submit: (data: NewPlace) => Promise<void>;
   cancel: () => void;
@@ -134,6 +137,7 @@ export function PlaceForm({
   lists = NO_LISTS,
   openPlace,
   offline,
+  canWait = false,
   submitLabel,
   submit,
   cancel,
@@ -408,6 +412,7 @@ export function PlaceForm({
         event.preventDefault();
         // A dialog's form is inside the page's tree; its submission is its own.
         event.stopPropagation();
+        if (busy || (offline && !canWait)) return;
         if (!name.trim()) return setProblem("Give the place a name.");
         if (!position)
           return setProblem(
@@ -579,8 +584,12 @@ export function PlaceForm({
           Cancel
         </Button>
         {ready && (
-          <Button ref={save} type="submit" disabled={offline || !!busy}>
-            {busy === "saving" ? "Saving…" : submitLabel}
+          <Button ref={save} type="submit" disabled={(offline && !canWait) || !!busy}>
+            {busy === "saving"
+              ? "Saving…"
+              : offline && canWait
+                ? "Save on this device"
+                : submitLabel}
           </Button>
         )}
       </div>

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { diaryDay, shift } from "../diary-time";
 import type { Measurement, MetricKind, Range } from "../model";

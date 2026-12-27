@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import type { CredentialCheck, WalletRecord } from "@jeswr/solid-wallet";
 import {
@@ -12,6 +13,8 @@ import {
 } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import {
+  Archive,
+  ArchiveRestore,
   Copy,
   Eye,
   EyeOff,
@@ -21,14 +24,17 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { ticketEntry } from "../lib/calendar-entry";
 import { type CodedItem, showsCode } from "../lib/card-code";
 import { cardType, issuerText, numberTail, ownTags } from "../lib/card-types";
 import { expiryAlert, expiryText, longDate } from "../lib/dates";
 import { whyFileStays } from "../lib/files";
+import { noteLinks } from "../lib/note-links";
+import { readTicket } from "../lib/ticket";
 import { useWallet } from "../state/wallet-context";
+import { DELETE_UNDO_SECONDS } from "../state/wallet-state";
 import { AttachedFile } from "./attached-file";
 import { CardCodeView, useCardCode, useWakeLock } from "./card-code-view";
 import { CardFace } from "./card-face";
@@ -46,6 +52,7 @@ export function ItemDetail({
   renew,
   remove,
   show,
+  archive,
   onChecked,
   focusCard,
   cameFrom,
@@ -57,6 +64,7 @@ export function ItemDetail({
   renew: () => void;
   remove: () => void;
   show: () => void;
+  archive?: { archived: boolean; change: (next: boolean) => boolean };
   onChecked: (state: CredentialCheck["state"]) => void;
   focusCard: () => void;
   /** Back from the form this opened ("edit" or "renew"): the keyboard carries on from its button. */
@@ -72,12 +80,16 @@ export function ItemDetail({
   const editButton = useRef<HTMLButtonElement>(null);
   const renewButton = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(!type.secret);
+  const hint = useId();
+  const deletion = useId();
+  const [archiveError, setArchiveError] = useState(false);
   const entry = ticketEntry(item);
   const locked = snapshot.busy.includes(item.url);
   const now = new Date();
   const alert = expiryAlert(item, now);
   const expiry = expiryText(item, now);
   const claimed = !!item.credential;
+  const ticket = type.dated && readTicket(item.notes);
   const stays =
     item.file && whyFileStays({ ...item, file: item.file }, snapshot, session.storageUrl);
   const tail = numberTail(item.identifier);
@@ -113,6 +125,7 @@ export function ItemDetail({
             </div>
           )}
           <CardFace type={type} size="large">
+            {ticket && <TicketLine {...ticket} />}
             {item.identifier && (
               <div className="wallet-face-number">
                 <span>{type.numberLabel}</span>
@@ -131,7 +144,10 @@ export function ItemDetail({
             </div>
           </CardFace>
           <div className="wallet-row wallet-card-actions">
-            {(item.identifier || item.file || item.code) && (
+            {(item.identifier ||
+              item.file ||
+              item.code ||
+              (ticket && (ticket.time || ticket.seat || ticket.gate))) && (
               <Button onClick={show}>
                 {showsCode(item) ? (
                   <ScanBarcode aria-hidden="true" />
@@ -209,7 +225,30 @@ export function ItemDetail({
               {fields.map(([label, value]) => (
                 <div key={label} data-wide={label === "Notes"}>
                   <dt>{label}</dt>
-                  <dd>{value}</dd>
+                  <dd>
+                    {label === "Notes"
+                      ? noteLinks(value).map(({ href, text, offset }) =>
+                          href ? (
+                            <a
+                              href={href}
+                              key={offset}
+                              rel="noopener noreferrer"
+                              aria-label={
+                                href.startsWith("tel:")
+                                  ? `Call ${text}`
+                                  : href.startsWith("mailto:")
+                                    ? `Email ${text}`
+                                    : undefined
+                              }
+                            >
+                              {text}
+                            </a>
+                          ) : (
+                            text
+                          ),
+                        )
+                      : value}
+                  </dd>
                 </div>
               ))}
             </dl>
@@ -224,21 +263,71 @@ export function ItemDetail({
                 <RenewalReminder item={{ ...item, expires: item.expires }} />
               )}
               {entry && <AddToCalendar session={session} entries={[entry]} disabled={locked} />}
-              <Button variant="ghost" className="wallet-delete" onClick={remove} disabled={locked}>
+              <Button
+                variant="ghost"
+                className="wallet-delete"
+                onClick={() => !locked && online && remove()}
+                disabled={locked}
+                aria-describedby={deletion}
+              >
                 <Trash2 aria-hidden="true" /> Delete
               </Button>
             </fieldset>
           </OnlineGate>
-          {(item.file || item.credential) && (
-            <p className="wallet-muted">
-              Deleting removes the card{item.file && !stays && " and its attached file"}.
-              {stays && ` Its attached file stays, because ${stays}.`}
-              {item.credential &&
-                " The attached credential stays in your Drive, in the wallet folder."}
-            </p>
+          <p id={deletion} className="wallet-muted">
+            {(item.file || item.credential) && (
+              <>
+                Deleting removes the card{item.file && !stays && " and its attached file"}.
+                {stays && ` Its attached file stays, because ${stays}.`}
+                {item.credential &&
+                  " The attached credential stays in your Drive, in the wallet folder."}{" "}
+              </>
+            )}
+            You can undo a deletion for {DELETE_UNDO_SECONDS} seconds or until you leave Wallet.
+            After that, this can't be undone.
+          </p>
+          {archive && (
+            <div className="wallet-archive-choice">
+              <Button
+                variant="outline"
+                aria-describedby={hint}
+                disabled={locked}
+                onClick={() => {
+                  if (!locked) setArchiveError(!archive.change(!archive.archived));
+                }}
+              >
+                {archive.archived ? (
+                  <ArchiveRestore aria-hidden="true" />
+                ) : (
+                  <Archive aria-hidden="true" />
+                )}
+                {archive.archived ? "Return to Wallet" : "Archive on this device"}
+              </Button>
+              <p id={hint} role="status" className="wallet-muted">
+                {archive.archived
+                  ? "In Archive on this device until you sign out. Your pod still has the card."
+                  : "Hide this card and its Wallet expiry alerts here until you sign out. Your pod keeps the card."}
+              </p>
+              {archiveError && (
+                <p role="alert">
+                  Couldn't change the archive. Check this device's storage and try again.
+                </p>
+              )}
+            </div>
           )}
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function TicketLine({ time, gate, seat }: ReturnType<typeof readTicket>) {
+  if (!time && !seat && !gate) return null;
+  return (
+    <div className="wallet-ticket-line">
+      {time && <strong>{time}</strong>}
+      {gate && <span>Gate {gate}</span>}
+      {seat && <span>Seat {seat}</span>}
+    </div>
   );
 }

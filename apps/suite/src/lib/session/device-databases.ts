@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * The per-account IndexedDB databases of `device-storage.ts`'s list: whole documents and
  * workbooks, the queue of changes made offline and photos still to upload. A copy whose edits all reached the pod is
@@ -15,6 +16,12 @@ import {
   knownWorkbookStores,
   workbookMirrorName,
 } from "@/apps/sheets/lib/collaboration/mirror-name";
+import {
+  TICKET_COPIES_PREFIX,
+  TICKET_UPLOADS_PREFIX,
+  ticketsWait,
+} from "@/apps/trips/lib/data/offline-key";
+import { WALLET_FILES_PREFIX } from "@/apps/wallet/state/offline-cache-key";
 import type { DeviceAccount } from "./device-storage";
 
 type Owner = Pick<DeviceAccount, "webId" | "storageUrl">;
@@ -73,6 +80,17 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
   { prefix: "suite.music.downloads:", holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite.docs.comments:", holds: "queue", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.pictures:", holds: "queue", as: "edits", read: webIdFirst },
+  { prefix: WALLET_FILES_PREFIX, holds: "document", as: "copy", read: webIdFirst },
+  // Pending tickets are part of the unsaved booking already counted in Trips.
+  {
+    prefix: TICKET_UPLOADS_PREFIX,
+    holds: "document",
+    as: "copy",
+    waits: ticketsWait,
+    read: webIdFirst,
+  },
+  // Tickets of coming trips, to open without a connection.
+  { prefix: TICKET_COPIES_PREFIX, holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.draft:", holds: "document", as: "edits", read: webIdFirst },
   {
@@ -114,6 +132,7 @@ export const SHARED_DATABASES: Readonly<Record<string, string>> = {
     "addresses of files whose access or deletion Drive still has to finish, with the access rules",
   "solid-suite-agent-keys": "keys that cannot be read out, which sign requests to an agent",
   "solid-suite-demo": "the demo pod's files",
+  "suite.health.sync": "an empty, temporary lock for Health tabs without Web Locks",
   "suite-tasks-documents":
     "the task documents each account has read; sign-out deletes the account's own from it",
   "suite.notes.reminders": "which note reminders were shown, so they show once",
