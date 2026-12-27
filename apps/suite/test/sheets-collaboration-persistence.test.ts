@@ -623,6 +623,60 @@ it.each([
 it.each([
   false,
   true,
+])("recovers an edit to an existing cell after another tab opens a replacement (flush=%s)", async (flush) => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb");
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const h = await harness();
+  const runtimes: WorkbookCollaboration[] = [];
+  try {
+    const old = await h.service.create({ title: "Two tabs", snapshot });
+    const first = (await h.service.collaborate?.(
+      old.container,
+      old.snapshot,
+      false,
+    )) as WorkbookCollaboration;
+    runtimes.push(first);
+    await first.flush();
+    await createWorkbookService({ ...h.options, webId: "another-browser" }).remove(old.container);
+    const replacement = await h.service.create({ title: "Two tabs", snapshot });
+    expect(replacement.container).toBe(old.container);
+    const second = (await h.service.collaborate?.(
+      replacement.container,
+      replacement.snapshot,
+      false,
+    )) as WorkbookCollaboration;
+    runtimes.push(second);
+    const retired = `${workbookMirrorName(WEBID, old.container, old.snapshot.id as string)}:retired`;
+    expect((await indexedDB.databases()).map(({ name }) => name)).not.toContain(retired);
+    edit(first, "Late change");
+    if (flush) await first.flush().catch(() => {});
+    await first.sync();
+    expect(first.isRetired).toBe(true);
+    const recovered = new Y.Doc();
+    const { openLocalMirror } = await import("@jeswr/y-solid/local");
+    const archive = await openLocalMirror(retired, recovered);
+    try {
+      expect(JSON.stringify(sheetStates(recovered).toJSON())).toContain("Late change");
+      expect(recovered.store.pendingStructs).toBeNull();
+      expect(recovered.store.pendingDs).toBeNull();
+      await second.sync();
+      expect(JSON.stringify(sheetStates(second.doc).toJSON())).not.toContain("Late change");
+    } finally {
+      await archive.destroy();
+      recovered.destroy();
+    }
+  } finally {
+    await Promise.all(runtimes.map((runtime) => runtime.destroy().catch(() => {})));
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  false,
+  true,
 ])("stops a live old publisher before repair after deletion (recreated=%s)", async (recreated) => {
   const { IDBFactory, IDBKeyRange } = createRequire(
     `${process.cwd()}/../../packages/solid-offline/package.json`,

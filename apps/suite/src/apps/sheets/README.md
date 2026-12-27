@@ -294,6 +294,11 @@ have a durable IndexedDB mirror scoped to the signed-in WebID and workbook URL. 
 merges that mirror with the pod log and re-sends unconfirmed edits. Snapshot metadata and
 other snapshot-only features retain best-effort teardown saves; the contract has no keepalive option.
 
+When another tab opens a replacement, the old mirror keeps the confirmed state needed
+to recover late cell edits. Those edits stay with the original workbook instance.
+Its recovery copy can open on its own, even if the old tab finished a save to the
+superseded log. Sign-out keeps the copy if an edit arrived before it could be archived.
+
 `window.__sheetsEngine` exists only in builds with `NEXT_PUBLIC_DEV_FIXTURES=1` for browser
 round-trip tests. The list route never imports the Univer preset or its facade at runtime.
 

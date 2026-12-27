@@ -4,7 +4,14 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
-import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
+import {
+  applyUpdate,
+  Doc,
+  encodeStateAsUpdate,
+  encodeStateVector,
+  mergeUpdates,
+  Map as YMap,
+} from "yjs";
 import {
   clearLocalMirrors,
   coversUpdates,
@@ -207,6 +214,120 @@ it("quarantines unversioned and superseded pending mirrors without merging them 
   const remaining = (await factory.databases()).map((entry) => entry.name);
   for (const name of ["registry", "third", "registry:retired", "first:retired"])
     expect(remaining).not.toContain(name);
+});
+
+it.each([
+  "cell change",
+  "text insertion",
+  "deletion",
+  "acknowledged change",
+])("reopens a late %s from the old instance's archive alone", async (change) => {
+  await prepareLocalMirror("registry", "old");
+  const { doc, mirror } = await open("old");
+  const cells = new YMap<string>();
+  doc.getMap("sheet").set("cells", cells);
+  cells.set("A1", "Original");
+  doc.getText("body").insert(0, "Original text");
+  await confirm(mirror);
+  await prepareLocalMirror("registry", "new");
+  const next = await open("new");
+  next.doc.getText("body").insert(0, "Replacement");
+  expect((await factory.databases()).map(({ name }) => name)).not.toContain("old:retired");
+
+  if (change === "cell change" || change === "acknowledged change") cells.set("A1", "Edited");
+  if (change === "text insertion") doc.getText("body").insert(8, " edited");
+  if (change === "deletion") doc.getText("body").delete(0, 9);
+  if (change === "acknowledged change") await confirm(mirror);
+  await mirror.destroy();
+  await retireLocalMirror("registry", "old");
+
+  const registry = (await open("registry")).mirror;
+  expect(await registry.get("activeMirror")).toBe("new");
+  expect(JSON.parse(await registry.get("retiredMirrors"))).toEqual(["old:retired"]);
+  const recovered = await open("old:retired");
+  expect(recovered.doc.getMap("sheet").toJSON()).toEqual(doc.getMap("sheet").toJSON());
+  expect(recovered.doc.getText("body").toString()).toBe(doc.getText("body").toString());
+  expect(recovered.doc.store.pendingStructs).toBeNull();
+  expect(recovered.doc.store.pendingDs).toBeNull();
+  expect(await hasUnconfirmedLocalState(recovered.mirror)).toBe(true);
+  const current = await open("new");
+  expect(current.doc.getText("body").toString()).toBe("Replacement");
+  expect(current.doc.getMap("sheet").size).toBe(0);
+});
+
+it("keeps the dependencies of successive late writers in one recoverable copy", async () => {
+  await prepareLocalMirror("registry", "old");
+  const first = await open("old");
+  first.doc.getText().insert(0, "Original");
+  await confirm(first.mirror);
+  const second = await open("old");
+  await prepareLocalMirror("registry", "new");
+  first.doc.getText().insert(8, " ending");
+  await first.mirror.destroy();
+  await retireLocalMirror("registry", "old");
+  second.doc.getText().insert(0, "First ");
+  await second.mirror.destroy();
+  await retireLocalMirror("registry", "old");
+  const recovered = await open("old:retired");
+  expect(recovered.doc.getText().toString()).toBe("First Original ending");
+  expect(recovered.doc.store.pendingStructs).toBeNull();
+});
+
+it("keeps the original state and active pointer until its recovery base commits", async () => {
+  await prepareLocalMirror("registry", "old");
+  const old = await open("old");
+  old.doc.getText().insert(0, "Confirmed");
+  await confirm(old.mirror);
+  const put = FakeObjectStore.prototype.put;
+  const spy = vi.spyOn(FakeObjectStore.prototype, "put").mockImplementation(function (
+    this: IDBObjectStore,
+    ...args: unknown[]
+  ) {
+    const request = put.apply(this, args);
+    if (args[1] === "retiredBase") this.transaction.abort();
+    return request;
+  });
+  await expect(prepareLocalMirror("registry", "new")).rejects.toBeDefined();
+  spy.mockRestore();
+  expect(await (await open("registry")).mirror.get("activeMirror")).toBe("old");
+  expect((await open("old")).doc.getText().toString()).toBe("Confirmed");
+  old.doc.getText().insert(9, " and edited");
+  await prepareLocalMirror("registry", "new");
+  expect((await open("old:retired")).doc.getText().toString()).toBe("Confirmed and edited");
+});
+
+it("clears a retained base with its namespace only while it is still clean", async () => {
+  await prepareLocalMirror("registry", "old");
+  const old = await open("old");
+  old.doc.getText("body").insert(0, "Confirmed");
+  await confirm(old.mirror);
+  await prepareLocalMirror("registry", "new");
+  await old.mirror.destroy();
+  await clearLocalMirrors("registry");
+  expect((await factory.databases()).map(({ name }) => name)).not.toContain("old");
+});
+
+it("leaves a previous copy untouched if its owner or contents cannot be verified", async () => {
+  await prepareLocalMirror("registry", "old");
+  const { doc, mirror } = await open("old");
+  doc.getText().insert(0, "Kept");
+  await confirm(mirror);
+  await prepareLocalMirror("registry", "new");
+  await mirror.set("other", "New metadata");
+  const db = mirror.db as IDBDatabase;
+  const count = () =>
+    new Promise<number>((resolve) => {
+      const rows = db.transaction("updates").objectStore("updates").count();
+      rows.onsuccess = () => resolve(rows.result);
+    });
+  const before = await count();
+  await expect(clearLocalMirrors("registry", (name) => name === "new")).rejects.toBeInstanceOf(
+    LocalMirrorError,
+  );
+  await expect(clearLocalMirrors("registry")).rejects.toBeInstanceOf(LocalMirrorError);
+  expect(await count()).toBe(before);
+  expect(await mirror.get("other")).toBe("New metadata");
+  expect(await (await open("registry")).mirror.get("activeMirror")).toBe("new");
 });
 
 it("clears an unused namespace and rejects corrupt registry metadata without losing pending data", async () => {

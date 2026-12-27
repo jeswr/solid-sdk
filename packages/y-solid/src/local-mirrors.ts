@@ -271,7 +271,18 @@ async function withMirror<T>(name: string, action: (mirror: IndexeddbPersistence
   }
 }
 
-/** Isolate an obsolete incarnation; only unacknowledged updates merit retention. */
+const EMPTY = new Uint8Array([0, 0]);
+
+/** The last confirmed state before replacement. An older publisher can still
+ * append deltas and even overwrite "confirmed" after its log has gone away. */
+function retiredBase(name: string, value: unknown) {
+  if (value === undefined) return;
+  if (Object.prototype.toString.call(value) !== "[object ArrayBuffer]")
+    throw new LocalMirrorError(name, new Error("Unrecognised local recovery state"));
+  return new Uint8Array(value as ArrayBuffer);
+}
+
+/** Isolate an obsolete incarnation. Only unacknowledged work goes in the archive. */
 async function retire(
   mirror: IndexeddbPersistence,
   registry: IndexeddbPersistence,
@@ -279,10 +290,21 @@ async function retire(
 ) {
   const database = await mirror._db;
   for (;;) {
+    const base = retiredBase(mirror.name, await mirror.get("retiredBase"));
+    if (base) {
+      try {
+        applyUpdate(mirror.doc, base, mirror);
+      } catch (cause) {
+        throw new LocalMirrorError(mirror.name, cause);
+      }
+    }
     // Another tab can append after hydration, or compact all the update keys.
     await loadPersistedLocalState(mirror.doc, mirror);
-    const pending = await hasUnconfirmedLocalState(mirror);
     const baseline = encodeStateAsUpdate(mirror.doc);
+    const pending = base
+      ? !coversUpdates(base, [baseline])
+      : await hasUnconfirmedLocalState(mirror);
+    const retain = !pending && !base && !sameBytes(baseline, EMPTY);
     if (pending) {
       const retired = `${mirror.name}:retired`;
       await withMirror(retired, async (archive) => {
@@ -298,10 +320,14 @@ async function retire(
       // A durable but unlisted archive is not recoverable through this namespace.
       // Keep the source until the registry has committed too.
       await updateRegistry(registry, { archive: retired }, owns);
+    } else if (retain && mirror !== registry) {
+      await updateRegistry(registry, { source: mirror.name }, owns);
     }
     const cleared = await new Promise<boolean>((resolve, reject) => {
       const transaction = database.transaction(["updates", "custom"], "readwrite");
       const updates = transaction.objectStore("updates");
+      const custom = transaction.objectStore("custom");
+      const current = custom.get("retiredBase");
       const keys = updates.getAllKeys();
       const request = updates.getAll();
       let cleared = false;
@@ -312,11 +338,22 @@ async function retire(
         }
         // Keep verification and deletion in one transaction. If another tab wrote
         // during archival, include its update in a new archive before retrying.
+        if (
+          base
+            ? Object.prototype.toString.call(current.result) !== "[object ArrayBuffer]" ||
+              !sameBytes(base, new Uint8Array(current.result))
+            : current.result !== undefined
+        )
+          return;
         if (!coversUpdates(baseline, request.result)) return;
+        // A later edit may refer to any original cell, character or deletion.
+        // Retain one base off the live update stream, atomically with clearing it.
+        // Once archived, the archive itself holds those dependencies.
+        if (pending) custom.put(EMPTY.buffer, "retiredBase");
+        else if (retain) custom.put(Uint8Array.from(baseline).buffer, "retiredBase");
         updates.clear();
         // The unversioned mirror also holds the registry. Preserve that and
         // any metadata introduced by a newer tab.
-        const custom = transaction.objectStore("custom");
         custom.delete("confirmed");
         custom.delete("pending");
         cleared = true;
@@ -331,6 +368,16 @@ async function retire(
 /** The application knows its naming scheme. A stored pointer alone must not
  * authorise it to open or delete another account's database. */
 type OwnsInstance = (name: string) => boolean;
+function retained(namespace: string, value: unknown, owns?: OwnsInstance): string[] {
+  if (value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    !value.every((name) => typeof name === "string" && (!owns || owns(name)))
+  )
+    throw new LocalMirrorError(namespace, new Error("Unrecognised recovery source"));
+  return value;
+}
+
 function registered(
   namespace: string,
   active: unknown,
@@ -364,7 +411,7 @@ function registered(
  * neither remove a new active pointer nor replace another tab's list of recoverable edits. */
 async function updateRegistry(
   registry: IndexeddbPersistence,
-  change: { archive: string } | { previous: unknown; next?: string },
+  change: { archive: string } | { source: string } | { previous: unknown; next?: string },
   owns?: OwnsInstance,
 ) {
   const database: IDBDatabase = await registry._db;
@@ -372,12 +419,17 @@ async function updateRegistry(
     const tx = database.transaction("custom", "readwrite");
     const store = tx.objectStore("custom");
     const active = store.get("activeMirror");
+    const sources = store.get("retainedMirrors");
     const list = store.get("retiredMirrors");
     let failure: unknown;
     list.onsuccess = () => {
       try {
         const names = new Set(registered(registry.name, active.result, list.result, owns));
-        if ("archive" in change) names.add(change.archive);
+        const bases = new Set(retained(registry.name, sources.result, owns));
+        if ("source" in change) {
+          bases.add(change.source);
+          store.put([...bases], "retainedMirrors");
+        } else if ("archive" in change) names.add(change.archive);
         else if (active.result === change.previous) {
           if (change.next === undefined) store.delete("activeMirror");
           else store.put(change.next, "activeMirror");
@@ -418,14 +470,51 @@ export async function prepareLocalMirror(namespace: string, name: string, owns?:
   });
 }
 
+/** Opening a provider would itself append a row. Only inspect an existing
+ * database and require that nothing except the recovery state remains. */
+async function checkRetained(name: string) {
+  let db: IDBDatabase | undefined;
+  try {
+    db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onupgradeneeded = () => request.transaction?.abort();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const { updates } = await readRows(db);
+    const store = db.transaction("custom").objectStore("custom");
+    const base = store.get("retiredBase");
+    const keys = store.getAllKeys();
+    await new Promise<void>((resolve, reject) => {
+      store.transaction.oncomplete = () => resolve();
+      store.transaction.onabort = () => reject(store.transaction.error);
+    });
+    const state = retiredBase(name, base.result);
+    if (
+      db.objectStoreNames.length !== 2 ||
+      keys.result.length !== 1 ||
+      !state ||
+      !coversUpdates(state, []) ||
+      !updates.every((update) => sameBytes(update, EMPTY))
+    )
+      throw new Error("The previous local copy has changed");
+  } catch (cause) {
+    throw new LocalMirrorError(name, cause);
+  } finally {
+    db?.close();
+  }
+}
+
 /** Explicit deletion discards this namespace's active and retired local mirrors. */
 export async function clearLocalMirrors(namespace: string, owns?: OwnsInstance) {
   const names = await withMirror(namespace, async (registry) => {
     const active: unknown = await registry.get("activeMirror");
-    return [
-      ...registered(namespace, active, await registry.get("retiredMirrors"), owns),
-      ...(typeof active === "string" ? [active] : []),
-    ];
+    const archives = registered(namespace, active, await registry.get("retiredMirrors"), owns);
+    const sources = retained(namespace, await registry.get("retainedMirrors"), owns);
+    // A former publisher may have stopped before it could register its late edit.
+    // Check all recorded sources before removing any part of the namespace.
+    for (const name of sources) await checkRetained(name);
+    return [...archives, ...sources, ...(typeof active === "string" ? [active] : [])];
   });
   for (const name of new Set([...names, namespace])) await clearDocument(name);
 }

@@ -146,8 +146,12 @@ export async function clearSentCopy(webId: string, workbook: string): Promise<bo
       (typeof active !== "string" || !owns(active) || (await inspect(active, keep)))
     )
       return false;
-    await clearLocalMirrors(namespace, owns);
-    return true;
+    // An older tab may have left edits in a previous instance before it could
+    // register an archive. Leave the workbook listed if cleanup cannot prove it safe.
+    return clearLocalMirrors(namespace, owns).then(
+      () => true,
+      () => false,
+    );
   });
 }
 

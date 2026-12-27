@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
-import { openLocalMirror } from "@jeswr/y-solid/local";
+import { openLocalMirror, prepareLocalMirror } from "@jeswr/y-solid/local";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { Doc, encodeStateAsUpdate } from "yjs";
@@ -25,6 +25,7 @@ import type {
 import { openedWorkbooks, rememberWorkbook } from "../src/apps/sheets/lib/opened-shared";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { settleCopies } from "../src/lib/session/device-databases";
 import { act, click, h, mount } from "./drive-ui-dom";
 import { harness, snapshot } from "./sheets-workbook-helpers";
 
@@ -452,6 +453,33 @@ it("keeping one copy retains a later pending edit from a second tab", async () =
   } finally {
     await again.destroy();
   }
+});
+
+it.each([
+  "clean",
+  "edited",
+  "acknowledged by the old tab",
+])("checks the previous workbook at sign-out even after a replacement (%s)", async (state) => {
+  const here = await shared();
+  const workbook = here.book.container;
+  const registry = workbookMirrorName(BOB.webId, workbook);
+  const name = workbookMirrorName(BOB.webId, workbook, "previous");
+  await prepareLocalMirror(registry, name);
+  const doc = new Doc();
+  const mirror = await openLocalMirror(name, doc);
+  doc.getText().insert(0, "First");
+  await mirror.set("confirmed", Uint8Array.from(encodeStateAsUpdate(doc)).buffer);
+  await prepareLocalMirror(registry, workbookMirrorName(BOB.webId, workbook, "current"));
+  if (state !== "clean") doc.getText().insert(5, " and late");
+  if (state === "acknowledged by the old tab")
+    await mirror.set("confirmed", Uint8Array.from(encodeStateAsUpdate(doc)).buffer);
+  await mirror.destroy();
+  doc.destroy();
+  const clean = state === "clean";
+  expect((await settleCopies([BOB], { remove: false })).spreadsheets).toBe(clean ? 0 : 1);
+  expect(await clearSentCopy(BOB.webId, workbook)).toBe(clean);
+  expect((await names()).includes(name)).toBe(!clean);
+  expect((await names()).includes(registry)).toBe(!clean);
 });
 
 it("defers clearing a sent copy while another editor can append to it", async () => {

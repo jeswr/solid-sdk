@@ -21,7 +21,14 @@ export function workbookInstances(webId: string, workbook: string) {
   };
 }
 
-const notes = new Set(["activeMirror", "retiredMirrors", "confirmed", "pending"]);
+const notes = new Set([
+  "activeMirror",
+  "retiredMirrors",
+  "retainedMirrors",
+  "retiredBase",
+  "confirmed",
+  "pending",
+]);
 /** Treat any store or key we don't know as potentially unsent work. */
 export async function knownWorkbookStores(database: IDBDatabase): Promise<boolean> {
   const stores = database.objectStoreNames;
@@ -34,7 +41,9 @@ export async function knownWorkbookStores(database: IDBDatabase): Promise<boolea
     tx.oncomplete = () =>
       resolve(
         keys.result.every((key) => Number.isSafeInteger(key) && Number(key) > 0) &&
-          names.result.every((key) => typeof key === "string" && notes.has(key)),
+          names.result.every((key) => typeof key === "string" && notes.has(key)) &&
+          // A save to the superseded log cannot confirm an edit to the old copy.
+          !(names.result.includes("retiredBase") && names.result.includes("confirmed")),
       );
     tx.onabort = () => reject(tx.error);
   });
