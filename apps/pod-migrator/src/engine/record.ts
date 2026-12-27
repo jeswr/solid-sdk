@@ -38,7 +38,10 @@ export const pendingMoves = new WeakMap<
   { source: PodHttp; rows: ReadonlyMap<string, MoveRow> }
 >();
 
-export const placeholderType = (type: string, marker: string) => `${type}; move=${marker}`;
+// A WAC default may make this empty name visible until its lock is written.
+// Folder creation uses an empty RDF listing. Never disclose a file's type.
+export const placeholderType = (url: string, marker: string) =>
+  `${url.endsWith("/") ? "text/turtle" : "application/octet-stream"}; move=${marker}`;
 export const lockPrefix = (url: string, marker: string) => `${url}?migration=${marker}`;
 
 /** A write intent, the shape of a policy and a digest of identical data are
@@ -54,9 +57,8 @@ export function ownership(
   const etag = head.headers.get("etag");
   const marked =
     !!row?.marker &&
-    !!row.contentType &&
     head.headers.get("content-length") === "0" &&
-    head.headers.get("content-type") === placeholderType(row.contentType, row.marker);
+    head.headers.get("content-type") === placeholderType(row.targetUrl, row.marker);
   const lock =
     !!row &&
     !!acl &&

@@ -21,6 +21,58 @@ import { RdfNode } from "./rdf-node.js";
 const folders = ["public/", "one/"] as const;
 
 it.each([
+  "",
+  "private bytes",
+])("reveals only a neutral empty item until the file is locked (%s)", async (data) => {
+  const { source, target } = await pods("acp", "wac");
+  const src = `${source.root}office/`,
+    dest = `${target.root}office/`;
+  const from = `${src}a`,
+    to = `${dest}a`;
+  source.store(src, "", "text/turtle");
+  target.store(dest, "", "text/turtle");
+  target.setAcl(dest, await acl(target, dest, policy(grant(undefined, { appliesTo: "both" }))));
+  source.store(from, data, "application/pdf");
+  const previous = new Map<string, MoveRow>();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous,
+      async put(row: MoveRow) {
+        previous.set(row.sourceUrl, row);
+      },
+    },
+  };
+  const run = async (signal?: AbortSignal) => {
+    const plan = await planMigration(sides);
+    return executeMigration(finalizePlan(plan, resolve(plan)), { ...sides, signal });
+  };
+  const stop = new AbortController();
+  target.afterWrite = (url) => {
+    if (url === to) {
+      stop.abort();
+      stop.signal.throwIfAborted();
+    }
+  };
+  expect((await run(stop.signal)).cancelled).toBe(true);
+  expect(await source.permissions(from)).toEqual(new Set());
+  const seen = await target.publicFetch(to);
+  expect(seen.status).toBe(200);
+  expect(await seen.text()).toBe("");
+  expect(seen.headers.get("content-type")).toBe(
+    `application/octet-stream; move=${previous.get(from)?.marker}`,
+  );
+  target.afterWrite = undefined;
+  const result = await run();
+  expect(result).toMatchObject({ verified: true, copied: [to] });
+  expect((await target.publicFetch(to)).status).toBe(401);
+  expect(target.data.get(to)?.type).toBe("application/pdf");
+  expect(target.data.get(to)?.bytes).toEqual(source.data.get(from)?.bytes);
+});
+
+it.each([
   false,
   true,
 ])("distinguishes an empty file from its placeholder after closing during upload (delivered %s)", async (delivered) => {

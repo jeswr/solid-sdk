@@ -294,6 +294,48 @@ describe.sequential("real CSS 7.2 migration security", () => {
     return { old, next, source, destination, saved, run, intercept };
   }
 
+  it.each([
+    "",
+    "private bytes",
+  ])("shows no file type or data before locking a file in a public folder on CSS (%s)", async (data) => {
+    const { next, source, destination, saved, run, intercept } = await interruptedMove();
+    const folder = `${destination.root}office/`,
+      to = `${folder}a`;
+    const from = `${source.root}office/a`;
+    await putFixture(source, "office/", "");
+    await putFixture(source, "office/a", data, "application/pdf");
+    await putFixture(destination, "office/", "");
+    await setAccess(destination, "wac", folder, [
+      ownerRule(next.webId, true),
+      { public: true, scope: "both", allow: ["read"] },
+    ]);
+    const stop = new AbortController();
+    intercept(async (url, init) => {
+      stop.signal.throwIfAborted();
+      const response = await next.fetch(url, init);
+      if (url === to && init?.method === "PUT" && response.ok) {
+        await response.arrayBuffer();
+        stop.abort();
+        stop.signal.throwIfAborted();
+      }
+      return response;
+    });
+    expect((await run(stop.signal)).cancelled).toBe(true);
+    expect((await boundedFetch(from)).status).toBe(401);
+    const visible = await boundedFetch(to);
+    expect(visible.status).toBe(200);
+    expect((await visible.arrayBuffer()).byteLength).toBe(0);
+    expect(visible.headers.get("content-type")).toBe(
+      `application/octet-stream; move=${saved.get(from)?.marker}`,
+    );
+    intercept(next.fetch);
+    expect(await run()).toMatchObject({ verified: true, copied: [to] });
+    expect((await boundedFetch(to)).status).toBe(401);
+    const file = await destination.http.get(to);
+    expect(file.headers.get("content-type")).toBe("application/pdf");
+    expect(await file.text()).toBe(data);
+  });
+
   it("preserves a private folder when its owner saved the same lock again after a lost reply", async () => {
     const { old, next, source, destination, saved, run, intercept } = await interruptedMove();
     const from = `${source.root}photos/`,

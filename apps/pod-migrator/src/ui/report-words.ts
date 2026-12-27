@@ -22,9 +22,9 @@ const leaveOutFolder: Words = {
 
 /** Said when a folder that stays as it is lets in more people than the old pod's folder. */
 export const widerFolder = (places: string) =>
-  `More people can look into the new pod’s folder than into the old one: ${places}. They can see the names of the files you copy there. They can open a file only if they could before.`;
+  `More people can look into the new pod’s folder than into the old one: ${places}. They can see the names of the files you copy there. They may see an empty file until we lock it. We add the file’s type and contents only after that.`;
 export const widerTop =
-  "More people can look into the top folder of your new pod than into the old one. They can see the names of what you copy there, and may be able to add things. They can open a file only if they could before.";
+  "More people can look into the top folder of your new pod than into the old one. They can see the names of what you copy there, and may be able to add things. They may see an empty file until we lock it. We add the file’s type and contents only after that.";
 export const emptyFile =
   "The file in the new pod is empty. An earlier move may have stopped before copying it.";
 /** What replacing such a file does, unlike replacing one that has something in it. */

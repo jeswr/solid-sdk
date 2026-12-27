@@ -689,7 +689,7 @@ export async function executeMigration(
         await record(entry, "creating", { marker, contentType: "text/turtle" });
         const response = requireStored(
           await state.target.http.put(current, "", {
-            contentType: placeholderType("text/turtle", marker),
+            contentType: placeholderType(current, marker),
             ifNoneMatch: "*",
           }),
         );
@@ -741,7 +741,7 @@ export async function executeMigration(
         // only for the empty request. The actual upload uses the original type.
         const placeholder = requireStored(
           await state.target.http.put(current, new Uint8Array(), {
-            contentType: placeholderType(contentType, marker),
+            contentType: placeholderType(current, marker),
             ifNoneMatch: "*",
           }),
         );
