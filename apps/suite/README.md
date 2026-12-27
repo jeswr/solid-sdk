@@ -10,7 +10,8 @@ The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm wor
 - In [Forms](src/apps/forms/README.md), add a picture to a question or to the top of a form.
   Shuffle choices or grid columns for each answer. Share offers a link, QR code and email.
   New answers appear in Notifications for forms the account has visited on this device.
-  Opening a notice takes you to Answers. Open in Sheets copies the current page of answers.
+  Sending the same answer again counts once. Opening a notice takes you to Answers.
+  Open in Sheets copies the current page of answers.
   Choose Data, then Refresh form answers in Sheets to bring later answers into a new tab.
 - In Publish, select a site and open Settings to change its theme, accent colour, header
   picture and footer links. Save settings updates an open site. A site made private in
@@ -20,6 +21,8 @@ The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm wor
   saves a private draft. Update is a separate action.
 - Deleted pages and sites stay in Trash for 30 days. Restore brings back pages as drafts and
   sites closed to readers. If permanent deletion is interrupted, use Finish deleting.
+  Publish keeps files it cannot match to the versions recorded on deletion and reports their
+  addresses. Edits saved during deletion remain available in Version history after a restore.
   See [the publishing package](../../packages/solid-publish/README.md) for storage, version
   and access rules.
 

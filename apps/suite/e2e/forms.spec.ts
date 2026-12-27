@@ -4,6 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fadedIn } from "./axe-results";
+import { savedSnapshot } from "./demo-storage";
 import { capture, demo, localOnly } from "./forms-publish";
 import { historySettled } from "./history";
 
@@ -801,6 +802,41 @@ test("an email carries the answer link and new answers open from notifications",
   await page.goto("/notifications");
   await expect(page.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible();
   await expect(notice).toHaveCount(0);
+});
+
+test("sending the same saved response twice gives one notice and one answer", async ({ page }) => {
+  await start(page, /^Sign-up sheet/);
+  await page.getByLabel("Form title", { exact: true }).fill("Garden shifts");
+  const link = await openToAll(page);
+  await page.goto(link);
+  await page.getByRole("textbox", { name: /^Your name/ }).fill("Ash");
+  await page.getByRole("checkbox", { name: "Morning", exact: true }).click();
+
+  // Both tabs hold the same answer id, as when the first reply was lost.
+  const retry = await page.context().newPage();
+  await retry.goto(link);
+  await expect(retry.getByRole("textbox", { name: /^Your name/ })).toHaveValue("Ash");
+  await expect(retry.getByRole("checkbox", { name: "Morning", exact: true })).toBeChecked();
+  for (const tab of [page, retry]) {
+    await button(tab, "Send answers").click();
+    await expect(tab.getByRole("heading", { name: "Your answers were sent" })).toBeVisible();
+  }
+  await retry.close();
+  const shape = new URL(link).searchParams.get("form") as string;
+  const folder = shape.replace(/\.ttl#form$/, "-answers/");
+  const { resources } = await savedSnapshot(page);
+  expect(
+    resources.filter(
+      ([url]) => url.startsWith(folder) && url.includes(".ttl") && !url.endsWith(".acl"),
+    ),
+  ).toHaveLength(2);
+  await page.goto("/notifications");
+  await page.getByRole("link", { name: /Open 1 new answer to “Garden shifts”/ }).click();
+  await expect(page.getByRole("heading", { name: "1 answer", exact: true })).toBeVisible();
+  await page.goto("/forms");
+  await expect(
+    page.getByRole("link", { name: "1 answer to Garden shifts", exact: true }),
+  ).toBeVisible();
 });
 
 test("Enter chooses a single matching contact and the author still decides whether to share", async ({

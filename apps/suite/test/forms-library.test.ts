@@ -1465,6 +1465,22 @@ describe("storages of other kinds", () => {
       { sent: undefined },
     ]);
   });
+  it("counts a resent answer once when a listing omits times and sizes", async () => {
+    const entries = ["first", "second"].map((name) => ({
+      kind: "resource",
+      url: `${Answers}${name}.ttl`,
+      contentType: "text/turtle; charset=utf-8",
+    }));
+    const { store, files } = await plain(entries);
+    const model = await tea(store);
+    const { body } = await writeAnswer(model, `${Answers}first.ttl#response`, {
+      [firstOf(model)]: "Green",
+    });
+    for (const { url } of entries) files.set(url, body);
+    expect((await store.answers(model)).answers).toHaveLength(1);
+    expect(await store.count(model)).toBe(1);
+    expect(await store.arrivals(model)).toEqual([undefined]);
+  });
   it("says so when too much was sent to list it all", async () => {
     const many = await plain(
       Array.from({ length: 50_001 }, (_, index) => ({

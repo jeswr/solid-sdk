@@ -3,6 +3,8 @@
 import dns from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { toValues } from "../src/apps/forms/lib/answers";
+import { sendAnswer } from "../src/apps/forms/lib/data/fill";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
 import { answersFolder } from "../src/apps/forms/lib/form-url";
 import { countNew, markSeen, signalAnswers } from "../src/apps/forms/lib/seen";
@@ -169,4 +171,99 @@ it("keeps an empty access check out of arrival notifications", async () => {
   expect(await source.list(signal())).toEqual([]);
   await receive(name);
   expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+});
+
+it("counts a retried answer once in the tray, the forms list and Answers", async () => {
+  const { source, form, session, library, requests } = await fixture();
+  const { model, url } = form;
+  const { store } = library;
+  const id = crypto.randomUUID();
+  const send = (text: string, sender?: string) =>
+    sendAnswer(model, toValues(model, { [model.fields[0]?.key as string]: text }), {
+      id,
+      session,
+      route: "own",
+      sender,
+    });
+  markSeen(ALICE, url, []);
+  await send("Green");
+  const [first] = await source.list(signal());
+  expect(first?.title).toBe("1 new answer to “Meetup”");
+  await send("Green");
+  const received = await store.answers(model);
+  expect(received.answers).toHaveLength(1);
+  expect(received.answers[0]?.urls).toHaveLength(2);
+  requests.length = 0;
+  expect(await source.list(signal())).toEqual([first]);
+  expect(await store.count(model)).toBe(1);
+  expect(await store.arrivals(model)).toEqual([first?.createdAt]);
+  expect(requests.some(({ url }) => url.includes("/marks/"))).toBe(false);
+  markSeen(ALICE, url, [received.newest], received.newestCount);
+  await send("Green");
+  expect(await source.list(signal())).toEqual([]);
+  await send("Sunny");
+  await send("Sunny", BOB);
+  const alerts = await source.list(signal());
+  expect(alerts[0]?.title).toBe("2 new answers to “Meetup”");
+  expect(JSON.stringify(alerts)).not.toMatch(/Sunny|Green|bob\.example/);
+  expect((await store.answers(model)).answers).toHaveLength(3);
+  expect(await store.count(model)).toBe(3);
+});
+
+it("counts a distinct answer in the same storage tick as a retried answer", async () => {
+  const { source, form, session, library } = await fixture();
+  const { model, url } = form;
+  const { store } = library;
+  const values = toValues(model, { [model.fields[0]?.key as string]: "Green" });
+  const send = (id: string) => sendAnswer(model, values, { id, session, route: "own" });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const id = crypto.randomUUID();
+    await send(id);
+    await send(id);
+    const page = await store.answers(model);
+    expect(page.newestCount).toBe(1);
+    markSeen(ALICE, url, [page.newest], page.newestCount);
+    await send(crypto.randomUUID());
+    expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+    expect(countNew(ALICE, url, await store.arrivals(model))).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("recognises a retry when storage assigns an unrelated document name", async () => {
+  const { source, form, session, library, folder, pod } = await fixture();
+  const { model, url } = form;
+  markSeen(ALICE, url, []);
+  const values = toValues(model, { [model.fields[0]?.key as string]: "Original" });
+  await sendAnswer(model, values, { id: "survey-1", session, route: "own" });
+  const copy = await (await pod.fetch(`${folder}survey-1.ttl`)).text();
+  const posted = await pod.fetch(folder, {
+    method: "POST",
+    headers: { "content-type": "text/turtle", slug: "fresh.ttl" },
+    body: copy,
+  });
+  expect(posted.ok).toBe(true);
+  expect((await library.store.answers(model)).answers).toHaveLength(1);
+  expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+  expect(await library.store.count(model)).toBe(1);
+});
+
+it("keeps equally sized unreadable arrivals separate and out of the notice text", async () => {
+  const { source, form, library, folder, pod } = await fixture();
+  markSeen(ALICE, form.url, []);
+  for (const name of ["one.ttl", "two.ttl"]) {
+    const response = await pod.fetch(folder + name, {
+      method: "PUT",
+      body: "Unreadable private content",
+      headers: { "content-type": "text/turtle" },
+    });
+    expect(response.ok).toBe(true);
+  }
+  const notices = await source.list(signal());
+  expect(notices[0]?.title).toBe("2 new answers to “Meetup”");
+  expect(JSON.stringify(notices)).not.toContain("private content");
+  expect(await library.store.count(form.model)).toBe(2);
+  expect((await library.store.answers(form.model)).unreadable).toHaveLength(2);
 });

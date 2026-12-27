@@ -224,6 +224,22 @@ function onceOther(form: FormModel) {
   return compileForm(formToShapes({ ...shapeOf(form), fields }), form.shape);
 }
 
+/** The same identity in Answers, the forms list and notifications. A sender
+ * cannot suppress another answer just by giving theirs the same name. */
+function answerReader(form: FormModel) {
+  const model = readingModel(form);
+  const once = onceOther(form);
+  return (dataset: DatasetCore) => {
+    const { subject, sender } = readEnvelope(dataset, form.shape);
+    const values = {
+      ...(once && parse(once, subject, dataset)),
+      ...parse(model, subject, dataset),
+    };
+    const id = JSON.stringify([subject, sender, Object.entries(values)]);
+    return { subject, sender, values, id };
+  };
+}
+
 /** Put one answer into words the author's app can read back, addressed to one form. */
 export async function writeAnswer(
   form: FormModel,
@@ -269,9 +285,9 @@ export interface FormsStore {
   tidyPictures(stored: StoredForm): Promise<void>;
   /** Deletes the form and every answer to it. Close it first. */
   remove(stored: StoredForm): Promise<void>;
-  /** How many answers are in the folder, without reading them. */
+  /** How many answers are in the folder, counting a retried answer once. */
   count(form: FormModel): Promise<number>;
-  /** When each answer in the folder arrived, newest first, without reading them. */
+  /** When each answer first arrived, newest first. */
   arrivals(form: FormModel): Promise<(Date | undefined)[]>;
   /** One page of answers, newest first. A page past the end gives the last one. */
   answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
@@ -697,13 +713,12 @@ export function createFormsStore(options: {
       if (model.deleted) await storage.delete(url, { ifMatch: etag as string });
       else await discard(storage, url);
     },
-    count: async (form) => (await listAnswers(storage, form)).answers.length,
-    arrivals: (form) => answerTimes(storage, form.shape),
+    count: async (form) => (await answerTimes(storage, form)).length,
+    arrivals: (form) => answerTimes(storage, form),
     async answers(form, asked = 0) {
       const { answers: listed, files } = await listAnswers(storage, form);
       const filesOf = Map.groupBy(files, ({ url }) => fileOwner(url));
-      const model = readingModel(form);
-      const once = onceOther(form);
+      const readAnswer = answerReader(form);
       const tooLarge = ({ size }: { size: number }) => size > MAX_ANSWER_BYTES;
       // Things too large to be answers are known without reading them, and take no answer's place.
       const unreadable = listed.filter(tooLarge).map(({ url }) => url);
@@ -725,11 +740,7 @@ export function createFormsStore(options: {
               ({ dataset } = await storage.readRdf(url, { maxBytes: MAX_ANSWER_BYTES }));
               read.set(url, { dataset, stamp });
             }
-            const { subject, sender } = readEnvelope(dataset, form.shape);
-            const values = {
-              ...(once && parse(once, subject, dataset)),
-              ...parse(model, subject, dataset),
-            };
+            const { subject, sender, values, id } = readAnswer(dataset);
             // Everything that came with it, also what it doesn't mention, goes when it is deleted.
             const own = filesOf.get(nameOf(subject.split("#")[0] as string));
             const answer = {
@@ -743,7 +754,7 @@ export function createFormsStore(options: {
                 ),
               }),
             };
-            return { subject, answer };
+            return { id, answer };
           } catch (error) {
             // One document that makes the storage fail must not hide the other answers.
             const server = error instanceof StorageError && error.code === "server";
@@ -755,16 +766,19 @@ export function createFormsStore(options: {
           }
         },
       );
+      const copies = new Set<string>();
       for (const result of results) {
         if (!result) continue;
-        // The same answer sent twice names itself the same way. Its content must match too, so
-        // nobody can hide an answer by naming theirs after it.
-        const { subject, answer } = result;
-        const id = JSON.stringify([subject, answer.sender, Object.entries(answer.values)]);
+        const { id, answer } = result;
         const twin = found.get(id);
-        if (twin) twin.urls.push(...answer.urls);
-        else found.set(id, answer);
+        if (twin) {
+          // The list is newest first. Keep every address for deletion but use
+          // the original arrival for the count of answers already seen.
+          copies.add(twin.urls.at(-1) as string);
+          twin.urls.push(...answer.urls);
+        } else found.set(id, answer);
       }
+      const arrivals = listed.filter(({ url }) => !copies.has(url));
       return {
         answers: [...found.values()],
         ...(vanished ? { vanished: true } : {}),
@@ -773,7 +787,7 @@ export function createFormsStore(options: {
         pages,
         total: possible.length,
         newest: listed[0]?.sent,
-        newestCount: listed.filter(({ sent }) => sent?.getTime() === listed[0]?.sent?.getTime())
+        newestCount: arrivals.filter(({ sent }) => sent?.getTime() === listed[0]?.sent?.getTime())
           .length,
       };
     },
@@ -803,7 +817,13 @@ export function createFormsStore(options: {
 
 async function listAnswers(storage: StorageClient, form: Pick<FormModel, "shape">) {
   const folder = answersFolder(form.shape);
-  const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
+  const entries: {
+    url: string;
+    sent: Date | undefined;
+    stamp: string;
+    size: number;
+    possibleAnswer: boolean;
+  }[] = [];
   try {
     for await (const entry of storage.listAll(folder, {
       maxBytes: MAX_LISTING_BYTES,
@@ -823,6 +843,7 @@ async function listAnswers(storage: StorageClient, form: Pick<FormModel, "shape"
         sent: entry.modified ?? undefined,
         stamp: `${entry.modified?.getTime()}:${entry.size}`,
         size: entry.size ?? 0,
+        possibleAnswer: !entry.contentType || /^text\/turtle(?:\s*;|$)/i.test(entry.contentType),
       });
       // Stopping part way would leave out some answers without saying which.
       if (entries.length > MAX_LISTED) throw new TooManyAnswersError();
@@ -838,8 +859,65 @@ async function listAnswers(storage: StorageClient, form: Pick<FormModel, "shape"
   return { answers: entries.filter(({ url }) => !fileOwner(url)), files };
 }
 
-/** Folder metadata alone tells the notifications tray what has arrived. */
-export async function answerTimes(storage: StorageClient, shape: string) {
+async function answerTimes(storage: StorageClient, form: FormModel) {
+  return (await listedArrivals(storage, form.shape)).distinct(form);
+}
+
+/** Check the listing first. Only a collision needs a private comparison, and
+ * only dates leave Forms. Neither the name nor the size proves two answers agree. */
+export async function listedArrivals(storage: StorageClient, shape: string) {
   const { answers } = await listAnswers(storage, { shape });
-  return answers.map(({ sent }) => sent);
+  const times = answers.map(({ sent }) => sent);
+  return {
+    times,
+    async distinct(form: FormModel, signal?: AbortSignal, since?: number) {
+      // The same POST can get any name. Use the size of the submitted
+      // Turtle only to rule out comparisons, never as proof of a match.
+      const groups = Map.groupBy(
+        answers.filter(({ possibleAnswer, size }) => possibleAnswer && size <= MAX_ANSWER_BYTES),
+        ({ size }) => size,
+      );
+      const possible = [...groups.values()].filter(
+        (group) =>
+          group.length > 1 &&
+          (since === undefined || group.some(({ sent }) => Number(sent) >= since)),
+      );
+      if (!possible.length) return times;
+      const readAnswer = answerReader(form);
+      const copies = new Set<string>();
+      for (const group of possible) {
+        // Only short, in-memory comparison keys survive each bounded read.
+        const keys = await mapConcurrent(
+          group,
+          async ({ url }) => {
+            signal?.throwIfAborted();
+            try {
+              const { dataset } = await storage.readRdf(url, {
+                maxBytes: MAX_ANSWER_BYTES,
+                revalidate: true,
+                ...(signal && { signal }),
+              });
+              const { id } = readAnswer(dataset);
+              const key = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
+              return String.fromCharCode(...new Uint8Array(key));
+            } catch {
+              // Unreadable documents still need the author's attention.
+              return undefined;
+            }
+          },
+          3,
+        );
+        // Newest first, so each matching older document supersedes a retry.
+        const seen = new Map<string, string>();
+        for (const [index, { url }] of group.entries()) {
+          const key = keys[index];
+          if (!key) continue;
+          const later = seen.get(key);
+          if (later) copies.add(later);
+          seen.set(key, url);
+        }
+      }
+      return answers.filter(({ url }) => !copies.has(url)).map(({ sent }) => sent);
+    },
+  };
 }

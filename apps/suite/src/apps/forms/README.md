@@ -155,8 +155,9 @@ folder too large to list is an error of its own (`TooManyAnswersError`), never a
 
 A sender's address is shown as something the sender said, with the name it has in the reader's own
 contacts, if any. Nothing that an answer mentions is ever fetched: reading the profile at that
-address would tell its owner when the answer is read. The time is the storage's own. Copies of one answer count once, when both their name and their content
-match. Answers stay readable after a question's choices or limits change (`readingModel`).
+address would tell its owner when the answer is read. The time is the storage's own. Retries
+count once when the answer id, sender and answers match. Answers stay readable after a question's
+choices or limits change (`readingModel`).
 
 "New" counts compare with the newest answer seen on this device (`lib/seen.ts`, removed at
 sign-out), because reading never writes to the storage. The device keeps both the newest time
@@ -166,9 +167,11 @@ spreadsheet (`state/answers-workbook.ts`). In Sheets, Data → Refresh form answ
 with the latest answers from all pages. Earlier sheets stay as they were.
 
 The notification tray uses this same device history. It starts quietly on a new device,
-then counts arrivals using the storage's folder listings. It reads a form only when there
-are new arrivals, so it can show the title and leave out deleted forms. It never fetches an
-answer, a file or a quiz key. Closing a form keeps the notice until its answers are seen.
+then checks folder listings for new arrivals before reading the title of a form outside Trash.
+When several answer documents have the same listed size or lack sizes, Forms compares those
+possible retries privately. A match uses the first arrival time. Unreadable documents stay
+separate. Only times and the form title reach the tray. Attachments and quiz keys are never
+opened for this check. Closing a form keeps the notice until its answers are seen.
 With device storage unavailable the list of answers still works, but no new count is shown.
 
 ## Editing

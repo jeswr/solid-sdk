@@ -20,7 +20,7 @@ export function createFormNotificationSource(session: FormReaderSession): Notifi
       signal.throwIfAborted();
       const seen = knownForms(session.webId, folder);
       if (!seen.size) return [];
-      const [{ formCandidates, readCandidate }, { answerTimes }] = await Promise.all([
+      const [{ formCandidates, readCandidate }, { listedArrivals }] = await Promise.all([
         import("@/apps/forms/lib/data/browse"),
         import("@/apps/forms/lib/data/store"),
       ]);
@@ -31,15 +31,16 @@ export function createFormNotificationSource(session: FormReaderSession): Notifi
         async (url): Promise<SuiteNotification | undefined> => {
           signal.throwIfAborted();
           try {
-            const times = await answerTimes(storage, `${url}#form`);
-            const latest = times[0];
+            const arrivals = await listedArrivals(storage, `${url}#form`);
             const since = seen.get(url);
-            if (!latest || !since) return;
-            const count = newSince(times, since);
-            if (!count) return;
+            if (!since || !newSince(arrivals.times, since)) return;
             signal.throwIfAborted();
             const form = await readCandidate(storage, url);
             if (form.deleted) return;
+            const times = await arrivals.distinct(form, signal, since.when);
+            const latest = times[0];
+            const count = newSince(times, since);
+            if (!latest || !count) return;
             const title = form.label?.trim() || "Untitled form";
             return {
               id: `forms:${url}:${latest.getTime()}:${times.filter((at) => at?.getTime() === latest.getTime()).length}:${count}`,
