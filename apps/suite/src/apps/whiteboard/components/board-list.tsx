@@ -39,7 +39,7 @@ import { boardUpdated, recentBoards, searchBoards, shapeCount, updatedLabel } fr
 import { withoutComments } from "../lib/comments";
 import type { Board } from "../lib/repository";
 import { canShare } from "../lib/sharing";
-import { BOARD_FILES, saveBoardFile } from "./board-file";
+import { BOARD_FILES } from "./board-file";
 import { NameDialog } from "./name-dialog";
 
 const BoardThumbnail = memo(function BoardThumbnail({ scene }: { scene: Scene }) {
@@ -79,6 +79,7 @@ function summary(board: Board): string {
     count ? `${count} ${count === 1 ? "shape" : "shapes"}` : "Empty",
   ].join(" · ");
 }
+export type BoardExport = "copy" | (typeof BOARD_FILES)[number];
 export function BoardList({
   boards,
   hasShared,
@@ -90,6 +91,7 @@ export function BoardList({
   onOpen,
   onNew,
   onCreate,
+  onExport,
   onRename,
   onShare,
   onDelete,
@@ -107,6 +109,7 @@ export function BoardList({
   onOpen: (board: Board) => void;
   onNew: () => void;
   onCreate: (title: string, scene: Scene, open?: boolean) => void;
+  onExport: (board: Board, destination: BoardExport) => void;
   onRename: (board: Board, title: string) => void;
   /** Absent where nothing can be shared from here. */
   onShare?: ((board: Board) => void) | undefined;
@@ -297,7 +300,7 @@ export function BoardList({
                         {BOARD_FILES.map((file) => (
                           <DropdownMenuItem
                             key={file.extension}
-                            onSelect={() => void saveBoardFile(board, file)}
+                            onSelect={() => onExport(board, file)}
                           >
                             {file.label}
                           </DropdownMenuItem>
@@ -314,9 +317,7 @@ export function BoardList({
                     <DropdownMenuItem
                       // Its pictures are still in the pod, so a copy made now would lack them.
                       disabled={!!board.awaiting?.length}
-                      onSelect={() =>
-                        onCreate(`Copy of ${board.title}`, withoutComments(board.scene))
-                      }
+                      onSelect={() => onExport(board, "copy")}
                     >
                       <Copy size={16} aria-hidden="true" />
                       Make a copy

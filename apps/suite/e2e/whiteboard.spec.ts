@@ -154,6 +154,31 @@ test("Delete and Undo keep keyboard focus in the board list", async ({ page }) =
   await expect(canvasOf(page)).toBeVisible();
 });
 
+test("downloads and copies include a label saved after the list opened", async ({ page }) => {
+  await boardWithBox(page, "Footpath");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const list = await page.context().newPage();
+  await list.goto("/whiteboard");
+  const menu = list.getByRole("button", { name: "Actions for Footpath", exact: true });
+  await expect(menu).toBeVisible();
+
+  await canvasOf(page).press("Enter");
+  await page.getByLabel("Label", { exact: true }).fill("Meeting point");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /rectangle “Meeting point”/)).toHaveCount(1);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+
+  await menu.click();
+  await list.getByRole("menuitem", { name: "Download", exact: true }).press("ArrowRight");
+  const saved = list.waitForEvent("download");
+  await list.getByRole("menuitem", { name: "Excalidraw file" }).click();
+  expect(await readFile(await (await saved).path(), "utf8")).toContain("Meeting point");
+  await boardAction(list, "Footpath", "Make a copy");
+  await list.getByRole("button", { name: "Open Copy of Footpath", exact: true }).click();
+  await expect(shape(list, /rectangle “Meeting point”/)).toHaveCount(1);
+  await list.close();
+});
+
 test("a board's menu shares it, copies its link and downloads it", async ({ page }) => {
   await page.goto("/whiteboard");
   await page.getByRole("button", { name: "Actions for Garden beds", exact: true }).click();

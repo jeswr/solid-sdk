@@ -861,6 +861,7 @@ it("memoises thumbnail SVGs across unrelated list rerenders and regenerates edit
     onNew() {},
     onOpen() {},
     onCreate() {},
+    onExport() {},
     onRename() {},
     onDelete() {},
   };

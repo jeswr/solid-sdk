@@ -81,8 +81,9 @@ import { UNDO_MS } from "../lib/undo-time";
 import type { Arrival, BoardAutosave } from "../state/autosave";
 import { mergeBoardFields } from "../state/board-fields";
 import { isSameScene } from "../state/history";
+import { saveBoardFile } from "./board-file";
 import { BoardLink } from "./board-link";
-import { BoardList } from "./board-list";
+import { type BoardExport, BoardList } from "./board-list";
 import { BoardEditor } from "./editor";
 import { NewBoardDialog } from "./new-board-dialog";
 import { OpenedBoardList } from "./opened-boards";
@@ -1161,6 +1162,41 @@ function Boards({ session }: { session: PodSession }) {
   );
   const latestRepository = useRef(repository);
   latestRepository.current = repository;
+  /** Only an open editor watches for changes. A preview can be older than the saved drawing. */
+  const exportFromList = async (board: Board, destination: BoardExport) => {
+    const { id, descriptor } = board;
+    let source = board;
+    if (descriptor) {
+      const here = () =>
+        live.current &&
+        latestRepository.current === repository &&
+        !openId.current &&
+        !deleting.current.has(id) &&
+        !removed.current.has(id);
+      // A just-closed editor can still be incorporating someone else's changes into its save.
+      const writer = writers.current.get(id)?.writer;
+      if (writer) await writer.flush();
+      if (!here()) return;
+      const draft = dirty.current.get(id);
+      if (draft && pendingFields.current.get(id)?.has("scene")) {
+        // Export is also the way out when a drawing cannot be saved.
+        source = draft;
+        toast.warning(
+          "Using the unsaved drawing on this device. Open the board to check for other edits.",
+        );
+      } else {
+        const saved = await repository?.read(descriptor).catch(() => null);
+        if (!here()) return;
+        if (!saved) {
+          toast.error("Couldn't load the latest board. Check your connection and try again.");
+          return;
+        }
+        source = draft ? { ...saved, title: draft.title } : saved;
+      }
+    }
+    if (destination === "copy") create(`Copy of ${source.title}`, withoutComments(source.scene));
+    else await saveBoardFile(source, destination);
+  };
   const loadMore = async () => {
     if (!repository) return;
     const unread = repository.unreadable.length;
@@ -1339,6 +1375,7 @@ function Boards({ session }: { session: PodSession }) {
               onOpen={(b) => show(b.id)}
               onNew={() => setNaming(true)}
               onCreate={create}
+              onExport={exportFromList}
               onRename={rename}
               onShare={session.mode === "extension" ? undefined : (b) => setSharing(b.id)}
               onDelete={remove}

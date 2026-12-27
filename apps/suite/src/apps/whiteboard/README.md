@@ -5,6 +5,9 @@
 Open `/whiteboard` to start a board, import an Excalidraw file or return to a shared board.
 On the list, press **C** to create a board. Each card has a menu for sharing, copying a
 link, downloading, renaming, copying and deleting. Copies and downloads omit comments.
+Both read the saved drawing and title again when you choose the action. If you have
+an unsaved drawing, Whiteboard tells you it is using the copy on this device. If it
+cannot check a saved board, it asks you to try again.
 
 Whiteboard opens up to 100 drawings at a time. **Show more boards** keeps the current
 list and loads the next page. Search checks the loaded boards, with **Search more boards**
