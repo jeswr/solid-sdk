@@ -51,7 +51,7 @@ export function targetProgress(
   const remaining = BigInt(target.amount.minor) - BigInt(carried);
   // Spread a shortfall over the months left. Any surplus offsets money moved out in full.
   const share =
-    remaining > 0n ? (remaining + BigInt(monthsLeft - 1)) / BigInt(monthsLeft) : remaining;
+    remaining > 0 ? (remaining + BigInt(monthsLeft - 1)) / BigInt(monthsLeft) : remaining;
   const shortfall = share - BigInt(integer(envelope?.assigned ?? 0));
   const needed = checked(Math.max(0, Number(shortfall)));
   const setAside = Math.max(0, Math.min(needed, integer(ready)));
