@@ -151,6 +151,7 @@ it.each([
   const accounts: AccountsContextValue = {
     active: user,
     accounts: [user],
+    backendKinds: ["demo"],
     status: "ready",
     isActiveAccount: () => active,
     fetchFor: () => accounts.fetch,

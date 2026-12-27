@@ -32,6 +32,8 @@ export function refusedRead({ sources }: LastRead) {
   return sources.some((s) => s.denied) && !sources.some((s) => s.status === "found");
 }
 
+const hasSources = (saved: SavedRead | SavedStart): saved is SavedRead => "sources" in saved;
+
 function restore(source: SavedSource, start: string, end: string): Source {
   const { id, status, droppedPoints } = source;
   const app = APPS[id];
@@ -147,7 +149,7 @@ export class InsightsCopy {
       const now = new Date(saved.now);
       const { startedAt } = saved;
       const version = { now, ...(startedAt !== undefined && { startedAt }) };
-      if (!("sources" in saved)) return version;
+      if (!hasSources(saved)) return version;
       if (saved.timeZone !== this.timeZone) return;
       const end = calendarDay(now, this.timeZone);
       const year = saved.year === true;
@@ -215,10 +217,10 @@ export class InsightsCopy {
     try {
       // A hide choice can come from an older tab or while this write waits for its lock.
       // Apply it to the winning copy without ever taking numbers from the older read.
-      const saved = stale ? current : this.daily(read);
+      const saved: SavedRead | SavedStart = stale ? current : this.daily(read);
       const off = readOff(this.webId);
       let changed = !stale;
-      if (off.length && "sources" in saved)
+      if (off.length && hasSources(saved))
         saved.sources = saved.sources.map((source) => {
           if (off.includes(source.id) && source.status !== "off") {
             changed = true;
