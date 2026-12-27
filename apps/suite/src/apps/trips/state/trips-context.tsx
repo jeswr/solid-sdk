@@ -222,7 +222,6 @@ export function TripsProvider({
             (unsaved) => reportUnsaved(session, unsaved),
             tripAccess(session),
             {
-              seen: waiting?.base,
               prepareTickets: (input) =>
                 uploads.prepare(
                   input,

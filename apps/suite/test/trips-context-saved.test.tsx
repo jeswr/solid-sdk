@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, assert, beforeEach, expect, it, vi, onTestFinished as whenDone } from "vitest";
+import { BookingEditor, TripEditor } from "../src/apps/trips/components/editors";
 import { StorageNotice } from "../src/apps/trips/components/storage-notice";
 import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { openTrips } from "../src/apps/trips/lib/data/open";
@@ -180,6 +181,75 @@ const saved = (name = "Porto") =>
     key,
     JSON.stringify({ at: 1, trips: [{ ...trip, name, etag: "1" }], reservations: [booking] }),
   );
+it.each([
+  "trip",
+  "booking",
+] as const)("keeps a %s form and its draft if a reconnect with an empty queue brought new notes", async (what) => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  whenDone(() => vi.unstubAllGlobals());
+  saved();
+  connection = "offline";
+  const close = vi.fn();
+  const live = opened();
+  const notes = "New notes on another device";
+  if (what === "trip")
+    live.snapshot.trips = live.snapshot.trips.map((value) => ({ ...value, notes }));
+  else
+    live.snapshot.reservations = live.snapshot.reservations.map((value) => ({ ...value, notes }));
+  vi.mocked(openTrips).mockRejectedValueOnce(gone).mockResolvedValue(live);
+  await act(async () => {
+    root.render(
+      <ConnectionContext value={context}>
+        <TripsProvider session={session} fallback={() => null}>
+          {what === "trip" ? (
+            <TripEditor trip={trip} close={close} />
+          ) : (
+            <BookingEditor
+              trip={trip}
+              booking={{
+                ...booking,
+                id: booking.id as string,
+                kind: "FoodEstablishmentReservation",
+              }}
+              close={close}
+            />
+          )}
+        </TripsProvider>
+      </ConnectionContext>,
+    );
+  });
+  const form = document.querySelector("form");
+  assert.isNotNull(form);
+  const input = form.querySelector<HTMLInputElement>(
+    what === "trip" ? '[name="name"]' : 'input[type="text"], input:not([type])',
+  );
+  assert.isNotNull(input);
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      input,
+      "My draft",
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(localStorage.getItem(changes)).toBeNull();
+  await setConnection("online");
+  expect(openTrips).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(live.store.saveTrip).not.toHaveBeenCalled();
+  expect(live.store.updateReservation).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  expect(form.textContent).toContain("was changed somewhere else");
+  expect(input.value).toBe("My draft");
+});
 it("keeps a change made with no connection, also when closed, and saves it once back", async () => {
   saved();
   connection = "offline";

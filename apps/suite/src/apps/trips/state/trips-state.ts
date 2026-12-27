@@ -159,12 +159,9 @@ export function createTripsState(
   /** Changes who can view a trip or booking. Without it, nothing here does. */
   access?: TripAccess,
   {
-    seen,
     keepUnsent,
     prepareTickets,
   }: {
-    /** What was on screen before: a form open on a record that differs now is not saved over it. */
-    seen?: Pick<TripSnapshot, "trips" | "reservations"> | undefined;
     /**
      * Handed the records as the pod last held them and as the person left them, when the pod
      * can't be reached. True if they were kept, and then nothing more is sent from here.
@@ -243,7 +240,6 @@ export function createTripsState(
     compare(({ trips }) => trips, sameTrip);
     compare(({ reservations }) => reservations, sameBooking);
   }
-  if (seen) noteVersions(seen, { ...initial, ...seen });
   /** The order in which this page's changes were made, by the last one saved of each field. */
   const saved = new Map<string, number>();
   let order = 0;
@@ -1042,12 +1038,16 @@ export function createTripsState(
     /** Which version of a trip or booking is on screen: hand it to `edit` or `editBooking`. */
     version: versionOf,
     /** Why a change to a trip or booking can't be saved, before it is even tried. */
-    refusal(id: string, opened: number): "changed" | "deleted" | undefined {
-      const there = [...view.trips, ...view.reservations].some(
-        (item) => item.id === actual(id) || item.id === id,
-      );
-      if (!there) return "deleted";
-      return opened === versionOf(id) ? undefined : "changed";
+    refusal(id: string, opened: number | Trip | Reservation): "changed" | "deleted" | undefined {
+      const current = [...view.trips, ...view.reservations].find((item) => is(item, id));
+      if (!current) return "deleted";
+      const matches =
+        typeof opened === "number"
+          ? opened === versionOf(id)
+          : "kind" in opened
+            ? "kind" in current && sameBooking(opened, current)
+            : "reservations" in current && sameTrip(opened, current);
+      return matches ? undefined : "changed";
     },
     edit,
     editWords,
