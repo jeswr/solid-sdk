@@ -44,7 +44,17 @@ class NoTripError extends Error {
 class SharingError extends Error {}
 /** What an earlier try of an undo put back can't be read just now. */
 class UncheckedError extends Error {}
+/** Only unused files the owner has been shown are candidates for explicit cleanup. */
+export interface KeptBookings {
+  tripId: string;
+  name: string;
+  count: number;
+  unused: readonly Reservation[];
+  remove(id: string): Promise<boolean>;
+  dismiss(): void;
+}
 export interface TripsView extends TripSnapshot {
+  retained?: readonly KeptBookings[];
   saving: number;
   error?: string | undefined;
 }
@@ -174,11 +184,20 @@ export function createTripsState(
   } = {},
 ) {
   let confirmed = initial;
+  const retained = new Map<string, KeptBookings>();
+  // Revoking an editor doesn't tell us which links that person already added.
+  const shared = new Set<string>();
+  function rememberSharing(trip: Trip) {
+    const readers = store.readers?.(trip.id);
+    if (trip.inline?.length || (readers && !includes(NOBODY, readers))) shared.add(trip.id);
+  }
+  initial.trips.forEach(rememberSharing);
   /** A booking we created for this trip stays ours to share with it only for as long
    * as it stays on it. Someone else may have put it back after it left. */
   const addedHere = new Map<string, string>();
   function confirm(snapshot: TripSnapshot) {
     confirmed = snapshot;
+    snapshot.trips.forEach(rememberSharing);
     for (const [id, on] of addedHere)
       if (!confirmed.trips.some((trip) => trip.id === on && trip.reservations.includes(id)))
         addedHere.delete(id);
@@ -288,6 +307,7 @@ export function createTripsState(
     view = {
       ...pending.reduce((snapshot, op) => op.apply(snapshot), confirmed),
       saving: pending.length,
+      ...(retained.size && { retained: [...retained.values()] }),
       error,
     };
     for (const listener of listeners) listener();
@@ -616,6 +636,7 @@ export function createTripsState(
     const what = whole && trip ? `trip ${trip.name}` : first ? bookingName(first) : "booking";
     return (onSaved, onFailed) => {
       deletion.undone = true;
+      if (whole) retained.delete(actual(tripId));
       return enqueue({
         of: { what, act: "put back" },
         restores: true,
@@ -951,10 +972,73 @@ export function createTripsState(
     deletion: Deletion,
   ): Promise<{ free: Reservation[]; unsure: Reservation[] }> {
     if (!owned.length || deletion.undone) return { free: [], unsure: [] };
-    const { ids: used, complete } = await store.bookingsInUse();
+    const { ids: used, complete } = await store
+      .bookingsInUse()
+      .catch(() => ({ ids: new Set<string>(), complete: false }));
     if (deletion.undone) return { free: [], unsure: [] };
     const free = owned.filter((item) => !used.has(item.id));
     return complete ? { free, unsure: [] } : { free: [], unsure: free };
+  }
+  /** Explain which files stayed in Drive. A decision to delete one of them goes
+   * through the same queue as Undo and repeats the ownership, version and usage checks. */
+  function keepBookings(trip: Trip, count: number, choices: Reservation[], deletion: Deletion) {
+    if (!alive || deletion.undone || "offline" in store) return;
+    if (!count) {
+      retained.delete(trip.id);
+      return;
+    }
+    const current = () => alive && retained.get(trip.id) === notice;
+    const notice: KeptBookings = {
+      tripId: trip.id,
+      name: trip.name,
+      count,
+      unused: choices,
+      dismiss() {
+        if (!current()) return;
+        retained.delete(trip.id);
+        publish(view.error);
+      },
+      async remove(id) {
+        const selected = choices.find((item) => item.id === id);
+        if (!selected || !current()) return false;
+        let removed = false;
+        await enqueue({
+          of: { what: bookingName(selected), act: "delete" },
+          apply: (snapshot) => snapshot,
+          persist: async (snapshot) => {
+            const candidates = ownedOnlyBy(snapshot, trip.id, [id]);
+            const { free } = await unused(candidates, deletion);
+            if (!current()) return snapshot;
+            const remaining = choices.filter((item) => item !== selected);
+            if (!free.length) {
+              keepBookings(trip, count, remaining, deletion);
+              onFailure("Kept the booking because another trip may use it.");
+              return snapshot;
+            }
+            try {
+              // removeReservation reads the file again and deletes only that version.
+              await store.removeReservation(selected);
+            } catch {
+              deletion.unsure = true;
+              keepBookings(trip, count, remaining, deletion);
+              onFailure(
+                "Couldn't confirm the booking was deleted. Check trips/reservations in Drive.",
+              );
+              return snapshot;
+            }
+            removed = true;
+            noteReaders(deletion, [id]);
+            keepBookings(trip, count - 1, remaining, deletion);
+            return {
+              ...snapshot,
+              reservations: snapshot.reservations.filter((item) => item.id !== id),
+            };
+          },
+        });
+        return removed;
+      },
+    };
+    retained.set(trip.id, notice);
   }
   /**
    * Take a booking off a trip. One the person added is deleted with it; one from the mail
@@ -1205,20 +1289,31 @@ export function createTripsState(
           const seen = new Set(shown?.reservations.map(actual));
           if (trip.reservations.some((item) => !seen.has(item)))
             throw new ChangedSinceOpenedError();
+          rememberSharing(trip);
           await store.deleteTrip(trip);
           noteReaders(deletion, [trip.id]);
-          // A trip's links alone don't say who put a booking on it. Editors may already
-          // have left. On a shareable store, only remove files we created for this trip here.
-          const privateStore = !access && !store.readers?.(trip.id)?.editors.length;
-          const eligible = trip.reservations.filter((id) => privateStore || addedTo(id, trip.id));
-          const { free: doomed, unsure } = await unused(
-            ownedOnlyBy(snapshot, trip.id, eligible),
+          // deleteTrip has just checked the trip's readers. A private trip may own
+          // bookings created in another session. After sharing, require a known addition
+          // here or the owner's explicit decision about an unused file.
+          const readers = store.readers?.(trip.id);
+          const privateTrip =
+            !shared.has(trip.id) && (!access || (!!readers && !isShared(readers)));
+          const { free, unsure } = await unused(
+            ownedOnlyBy(snapshot, trip.id, trip.reservations),
             deletion,
           );
+          const offered: Reservation[] = [];
           const kept = new Set<Reservation>(unsure);
           const removed: Reservation[] = [];
-          for (const item of doomed) {
+          for (const item of free) {
             if (deletion.undone) break;
+            if (
+              !addedTo(item.id, trip.id) &&
+              (!privateTrip || isShared(store.readers?.(item.id)))
+            ) {
+              offered.push(item);
+              continue;
+            }
             try {
               await store.removeReservation(item);
               noteReaders(deletion, [item.id]);
@@ -1238,6 +1333,7 @@ export function createTripsState(
             (item) => trip.reservations.includes(item.id) && !removed.includes(item),
           );
           await closeTo(trip.id, left, deletion);
+          keepBookings(trip, left.filter((item) => store.owns(item)).length, offered, deletion);
           return {
             ...snapshot,
             trips,
@@ -1351,6 +1447,7 @@ export function createTripsState(
           .filter((item) => trip.reservations.includes(item.id) && store.owns(item))
           .map(({ id }) => id),
       ]);
+      rememberSharing(trip);
       publish(view.error);
     },
     /**

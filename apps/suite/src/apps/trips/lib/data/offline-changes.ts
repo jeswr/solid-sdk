@@ -165,7 +165,16 @@ export function standing(op: Operation, latest: Records, owns?: TripsStore["owns
         const original = byId(was.inline ?? op.bookings ?? [], item.id);
         return !original || !sameBooking(original, item);
       });
-      return changed || !samePlan(was, trip) || trip.reservations.some((id) => !seen.has(id))
+      // Cleanup can remove the trip's unused manual bookings as well.
+      const changedFile = op.bookings?.some((item) => {
+        if (!owns?.(item) || !trip.reservations.includes(item.id)) return false;
+        const current = byId(latest.reservations, item.id);
+        return !current || !sameBooking(item, current);
+      });
+      return changed ||
+        changedFile ||
+        !samePlan(was, trip) ||
+        trip.reservations.some((id) => !seen.has(id))
         ? "both"
         : "ready";
     }

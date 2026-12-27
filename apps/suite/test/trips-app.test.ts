@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // The whole app on a pod in memory that can fail: what a form holds must survive it.
 import "./drive-ui-dom";
@@ -332,4 +333,43 @@ it("ticks the packing list without undoing what another device wrote in the note
     name: "Lisboa",
     ...saved,
   });
+});
+
+it("names the location and count when a deleted trip's booking is used elsewhere", async () => {
+  const [trip] = (await other.load()).trips;
+  if (!trip) throw new Error("Expected an open trip");
+  await other.saveTrip({ ...trip, id: "pending:again", name: "Faro", etag: undefined });
+  await choose("More actions for this trip", "Delete");
+  const kept = [...document.querySelectorAll("[role=status]")].find((item) =>
+    item.textContent?.includes("Kept 1 booking"),
+  );
+  expect(kept?.textContent).toContain("Lisbon");
+  expect(kept?.textContent).toContain("trips/reservations");
+  expect(kept?.textContent).toContain("Drive");
+  expect(labelled("Delete Casa Azul")).toBeUndefined();
+  expect((await other.load()).reservations).toHaveLength(1);
+  await press("Dismiss");
+  expect(document.body.textContent).not.toContain("Kept 1 booking");
+});
+
+it("shows the exact unused booking and confirms before cleanup", async () => {
+  const store = mocks.store as TripsStore;
+  const [trip] = (await other.load()).trips;
+  if (!trip) throw new Error("Expected an open trip");
+  const readers = store.readers;
+  vi.spyOn(store, "readers").mockImplementation((id) =>
+    id === trip.id ? { people: ["another"], editors: ["another"], link: false } : readers(id),
+  );
+  vi.spyOn(store, "bookingLinks").mockResolvedValue({ trips: new Map(), complete: true });
+  await choose("More actions for this trip", "Delete");
+  expect(document.body.textContent).toContain("Kept 1 booking");
+  await press("Delete Casa Azul");
+  expect(question()?.textContent).toContain("Casa Azul");
+  await press("Keep booking");
+  expect((await other.load()).reservations).toHaveLength(1);
+  await press("Delete Casa Azul");
+  await press("Delete booking");
+  await wait();
+  expect((await other.load()).reservations).toEqual([]);
+  expect(document.body.textContent).not.toContain("Kept 1 booking");
 });
