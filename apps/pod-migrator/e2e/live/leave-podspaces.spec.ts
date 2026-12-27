@@ -137,6 +137,8 @@ test("a closed tab resumes the public and one-person folders after a lost connec
   const mine = await communityPerson(stack.fetch, "fran");
   const oldPod = await service.createPod(me.webId);
   const folders = ["everyone/", "friend/"];
+  const excluded = "keep-here.txt";
+  await service.seed(oldPod + excluded, "stay here", "text/plain", { owner: me.webId });
   for (const folder of folders) {
     await service.seed(oldPod + folder, "", "text/turtle", {
       rules: folder === "everyone/" ? "public-reads" : "friend-reads",
@@ -149,6 +151,9 @@ test("a closed tab resumes the public and one-person folders after a lost connec
   const before = service.snapshot(oldPod);
   const page = await context.newPage();
   await plan(page, "again", me, mine);
+  await page.getByText("Choose what to move", { exact: true }).click();
+  await page.getByRole("checkbox", { name: excluded }).uncheck();
+  await expect(page.getByText(/Staying behind: keep-here/)).toBeVisible();
   let lost = 0;
   let throttled = false;
   let uploads = 0;
@@ -197,6 +202,7 @@ test("a closed tab resumes the public and one-person folders after a lost connec
   expect(lost).toBe(3);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByRole("button", { name: "Start the move" })).toBeVisible();
+  await expect(page.getByText(/Staying behind: keep-here/)).toBeVisible();
   await start(page, "again");
   // Hold the first recheck before any grant. Even a second tab with the right accounts
   // cannot acquire the destination lock while this tab is running.
@@ -211,11 +217,16 @@ test("a closed tab resumes the public and one-person folders after a lost connec
     await page.getByRole("button", { name: "Stop the move" }).click();
   } finally {
     gate.resolve();
-    await second.close();
   }
   await expect(page.getByRole("heading", { name: "You stopped the move" })).toBeVisible();
   expect(uploads).toBe(2);
   await page.close();
+  await second.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(second.getByRole("button", { name: "Start the move" })).toBeVisible();
+  await expect(second.getByText(/Staying behind: keep-here/)).toBeVisible();
+  await second.getByText("Choose what to move", { exact: true }).click();
+  await expect(second.getByRole("checkbox", { name: excluded })).not.toBeChecked();
+  await second.close();
   async function check(shared: boolean) {
     for (const folder of folders) {
       for (const part of ["", "note.txt"]) {
@@ -239,12 +250,14 @@ test("a closed tab resumes the public and one-person folders after a lost connec
   const saved = fresh.getByRole("region", { name: "Saved move" });
   await saved.getByRole("button", { name: "Continue" }).click();
   await expect(fresh.getByRole("button", { name: "Start the move" })).toBeVisible();
+  await expect(fresh.getByText(/Staying behind: keep-here/)).toBeVisible();
   await start(fresh, "resumed");
   await expect(fresh.getByText("The copies are checked", { exact: true })).toBeVisible({
     timeout: 60_000,
   });
   await expect(fresh.getByText(/Still private in your new pod/)).toBeHidden();
   expect(uploadsAfterReopen).toEqual([]);
+  expect(await status(mine.fetch, mine.pod + excluded)).toBe(404);
   await check(true);
   expect(service.snapshot(oldPod)).toEqual(before);
   await fresh.getByRole("button", { name: "Remove move record" }).click();

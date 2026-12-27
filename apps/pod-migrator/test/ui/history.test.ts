@@ -109,6 +109,53 @@ it("scopes records to both WebIDs, both roots, direction, folder and link choice
   expect(await listMoves(pair)).toEqual([saved]);
 });
 
+it("keeps exclusions and decisions in the same row as a later receipt", async () => {
+  const { stores } = browserHistory();
+  const move = await openMove(pair, options);
+  const file = row(1);
+  const choices = {
+    account: { registrations: false, profile: true },
+    answers: new Map([[file.sourceUrl, { id: "owner-only" as const }]]),
+  };
+  const saved = await move.run(
+    [file.sourceUrl],
+    async () => {
+      await move.journal.put(file);
+      return false;
+    },
+    choices,
+  );
+  const retry = await openMove(pair, options, saved.id);
+  expect(retry.excluded).toEqual([file.sourceUrl]);
+  expect(retry.choices).toEqual(choices);
+  expect(stores.get("items")?.size).toBe(1);
+  expect(retry.journal.previous.get(file.sourceUrl)).toMatchObject(file);
+  await expect(openMove(pair, options, "a different move")).rejects.toThrow(/saved choices/i);
+});
+
+it.each([
+  "answer",
+  "account",
+])("refuses to resume a move with an incomplete %s choice", async (part) => {
+  const { stores } = browserHistory();
+  const move = await openMove(pair, options);
+  const url = row(0).sourceUrl;
+  const saved = await move.run([], async () => false, {
+    account: { registrations: false, profile: false },
+    answers: new Map([[url, { first: "skip", second: "owner-only" }]]),
+  });
+  if (part === "answer")
+    stores
+      .get("items")
+      ?.set(JSON.stringify([saved.id, url]), { sourceUrl: url, answers: { first: "skip" } });
+  else {
+    const data = stores.get("moves");
+    const key = data?.keys().next().value as string;
+    data?.set(key, { ...saved, account: { registrations: false } });
+  }
+  await expect(openMove(pair, options, saved.id)).rejects.toThrow(/saved choices/i);
+});
+
 it("excludes a second writer and reader while copying and rejects plans prepared before another tab wrote", async () => {
   const { held } = browserHistory();
   const first = await openMove(pair, options),

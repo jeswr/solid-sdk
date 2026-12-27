@@ -24,6 +24,7 @@ import {
   finalizePlanInSteps,
   type MigrationPlan,
   type MigrationResult,
+  type OptionId,
   type PodSide,
   type Progress,
   planMigration,
@@ -44,6 +45,8 @@ import { assertDisjoint, checkedDestination } from "./engine/target-url.js";
 import {
   accountPair,
   listMoves,
+  MissingChoices,
+  type MoveOptions,
   openMove,
   type PreparedMove,
   RecordConflict,
@@ -602,6 +605,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   const [moves, setMoves] = useState<SavedMove[]>([]);
   const [saved, setSaved] = useState<SavedMove | null>(null);
   const prepared = useRef<PreparedMove | null>(null);
+  const continuing = useRef<{ id: string; options: MoveOptions } | undefined>(undefined);
+  const [priorAnswers, setPriorAnswers] = useState<Resolutions>({});
   const [accepted, setAccepted] = useState(false);
   // A run that an account change ended, until its last request has settled.
   const [stopping, setStopping] = useState(false);
@@ -719,6 +724,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     operation.current?.abort();
     operation.current = null;
     prepared.current = null;
+    continuing.current = undefined;
+    setPriorAnswers({});
     setSaved(null);
     setMoves([]);
     setPlan(null);
@@ -832,9 +839,17 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setError(null);
   }
 
-  async function prepare(resuming = false, resume?: SavedMove): Promise<void> {
-    if (!source || !target || !pair || operation.current || (resume && resume.pair !== pair.key))
+  async function prepare(resuming = false, selected?: SavedMove): Promise<void> {
+    if (
+      !source ||
+      !target ||
+      !pair ||
+      operation.current ||
+      (selected && selected.pair !== pair.key)
+    )
       return;
+    const resume = resuming ? (selected ?? continuing.current) : undefined;
+    continuing.current = resume;
     const place = resume?.options.destination ?? destination;
     if (!place) return;
     const settings = resume?.options ?? {
@@ -872,9 +887,14 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       last.target.root === target.root &&
       last.target.webId === target.ownerWebId;
     try {
-      const move = await openMove(pair, settings);
+      const move = await openMove(pair, settings, resume?.id);
       controller.signal.throwIfAborted();
-      if (resume) setLeftOut(move.excluded);
+      const restoring = move.prior && !move.prior.done;
+      if (restoring) {
+        continuing.current = move.prior;
+        setLeftOut([...new Set([...move.excluded, ...(resuming && !selected ? leftOut : [])])]);
+        setAccountChoice(move.choices.account);
+      }
       let painted: Progress["phase"] | undefined;
       let paint = 0;
       const next = await planMigration({
@@ -910,22 +930,41 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       setOldAccount(account);
       prepared.current = move;
       setPlan(next);
-      setResolutions(
-        Object.fromEntries(
-          next.report
-            .filter(
-              (item) =>
-                item.severity === "info" &&
-                item.options.some((option) => option.id === item.recommended),
-            )
-            .map((item) => [item.id, item.recommended]),
-        ),
-      );
+      const answers: Record<string, OptionId> = {},
+        prior: Record<string, OptionId> = {};
+      for (const item of next.report) {
+        if (item.severity === "info") {
+          if (item.options.some((o) => o.id === item.recommended))
+            answers[item.id] = item.recommended;
+          continue;
+        }
+        const choice = restoring
+          ? move.choices.answers.get(item.resourceUrl)?.[item.id]
+          : resuming && !selected
+            ? resolutions[item.id]
+            : undefined;
+        if (!choice || !item.options.some((o) => o.id === choice)) continue;
+        // Never apply a past replacement or permission grant to a fresh
+        // version. Show the earlier answer and ask the person again.
+        if (
+          item.kind === "protected-target" ||
+          item.kind === "finish" ||
+          choice === "overwrite" ||
+          choice === "expand" ||
+          (item.kind === "not-shared" && choice === "per-resource")
+        )
+          prior[item.id] = choice;
+        else answers[item.id] = choice;
+      }
+      setPriorAnswers(prior);
+      setResolutions(answers);
     } catch (error) {
       if (generation.current === current) {
         const pause = pauseFor(error);
         if (controller.signal.aborted) setStep(2);
-        else if (pause || error instanceof RecordConflict) {
+        else if (error instanceof MissingChoices || (resume && pause?.reason === "storage")) {
+          setError(new MissingChoices().message);
+        } else if (pause || error instanceof RecordConflict) {
           setPausedPlan(true);
           setError(pause ? pauseWords[pause.reason] : (error as RecordConflict).message);
         } else
@@ -1082,40 +1121,62 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     };
     let entered = false;
     try {
-      const finished = await move.run(leftOut, async () => {
-        controller.signal.throwIfAborted();
-        entered = true;
-        setPrevious(null);
-        setSaved(null);
-        persist();
-        const phases = new Set<Progress["phase"]>();
-        let paint = 0;
-        const result = await executeMigration(executable, {
-          source,
-          target,
-          signal: controller.signal,
-          onProgress: (value) => {
-            if (generation.current !== current) return;
-            journal.progress = value;
-            const first = !phases.has(value.phase);
-            if (first) {
-              phases.add(value.phase);
-              journal.log.push({ at: new Date().toISOString(), message: phaseLabels[value.phase] });
-              persist();
-            }
-            if (first || performance.now() >= paint || value.done === value.total) {
-              setProgress(value);
-              paint = performance.now() + 80;
-            }
-          },
-        });
-        journal = { ...journal, status: "finished", result };
-        if (generation.current === current) {
-          const account = await setUpAccount(executable.plan, result, target, controller.signal);
-          if (account) journal = { ...journal, account };
-        }
-        return result.verified && !result.unshared?.length;
-      });
+      const answers = new Map<string, Record<string, OptionId>>();
+      for (const item of questions) {
+        const choice = resolutions[item.id];
+        if (item.severity !== "needs-decision" || !choice) continue;
+        const values = answers.get(item.resourceUrl) ?? {};
+        values[item.id] = choice;
+        answers.set(item.resourceUrl, values);
+      }
+      // A file deliberately skipped in a clash stays excluded even if the
+      // clash disappears and there is no longer a question to answer.
+      const omitted = new Set(leftOut);
+      for (const resource of plan.resources)
+        if (resource.targetUrl !== target.root && excluded.has(resource.sourceUrl))
+          omitted.add(resource.sourceUrl);
+      const finished = await move.run(
+        [...omitted],
+        async () => {
+          controller.signal.throwIfAborted();
+          entered = true;
+          continuing.current = { id: move.id, options: move.options };
+          setPrevious(null);
+          setSaved(null);
+          persist();
+          const phases = new Set<Progress["phase"]>();
+          let paint = 0;
+          const result = await executeMigration(executable, {
+            source,
+            target,
+            signal: controller.signal,
+            onProgress: (value) => {
+              if (generation.current !== current) return;
+              journal.progress = value;
+              const first = !phases.has(value.phase);
+              if (first) {
+                phases.add(value.phase);
+                journal.log.push({
+                  at: new Date().toISOString(),
+                  message: phaseLabels[value.phase],
+                });
+                persist();
+              }
+              if (first || performance.now() >= paint || value.done === value.total) {
+                setProgress(value);
+                paint = performance.now() + 80;
+              }
+            },
+          });
+          journal = { ...journal, status: "finished", result };
+          if (generation.current === current) {
+            const account = await setUpAccount(executable.plan, result, target, controller.signal);
+            if (account) journal = { ...journal, account };
+          }
+          return result.verified && !result.unshared?.length;
+        },
+        { answers, account: accountChoice },
+      );
       if (generation.current === current) setSaved(finished);
     } catch (error) {
       if (!entered) {
@@ -1485,6 +1546,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   )}
                   <PlanReport
                     plan={{ ...plan, report: questions }}
+                    priorAnswers={priorAnswers}
                     people={people}
                     sourceRoot={source?.root ?? ""}
                     targetRoot={target?.root}
@@ -1500,7 +1562,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                       offer={offer}
                       choice={accountChoice}
                       root={target.root}
-                      onChange={setAccountChoice}
+                      onChange={(next) => {
+                        setAccepted(false);
+                        setAccountChoice(next);
+                      }}
                     />
                   )}
                   <details>

@@ -608,6 +608,94 @@ describe("a move kept after closing the tab", () => {
     rewriteIris: false,
     rewriteWebId: false,
   };
+  it.each([
+    false,
+    true,
+  ])("keeps the saved exclusions on every Continue after a tab conflict (%s)", async (conflict) => {
+    const options = {
+      ...settings,
+      destination: `${targetRoot}here/`,
+      leaving: true,
+      rewriteIris: true,
+      rewriteWebId: true,
+    };
+    const omit = `${sourceRoot}keep-here.txt`;
+    const first = await openMove(pair, options);
+    const next = structuredClone(samplePlan);
+    next.resources.push({
+      kind: "resource",
+      sourceUrl: omit,
+      targetUrl: `${options.destination}keep-here.txt`,
+    });
+    next.stats.resources++;
+    vi.mocked(planMigration).mockResolvedValue(next);
+    await first.run([omit], async () => {
+      if (conflict) {
+        render(<App connections={fakeConnections()} />);
+        for (let i = 0; i < 2; i++) {
+          fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+          expect(await screen.findByRole("alert")).toHaveTextContent(/Another tab is moving files/);
+        }
+        expect(planMigration).not.toHaveBeenCalled();
+      }
+      return false;
+    });
+    if (!conflict) render(<App connections={fakeConnections()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const start = await screen.findByRole("button", { name: "Start the move" });
+    expect(vi.mocked(planMigration).mock.calls[0]?.[0]).toMatchObject({
+      targetContainer: options.destination,
+      rewriteIris: true,
+      rewriteWebId: true,
+      leaving: true,
+    });
+    expect(screen.getByText(/Staying behind: keep-here/)).toBeVisible();
+    chooseAll();
+    accept();
+    fireEvent.click(start);
+    await screen.findByRole("heading", { name: "Your move is finished" });
+    expect(vi.mocked(finalizePlan).mock.calls[0]?.[2]).toEqual([omit]);
+    expect((await openMove(pair, options)).excluded).toEqual([omit]);
+  });
+
+  it.each([
+    "items",
+    "moves",
+  ])("does not offer another Continue when the saved %s can no longer be read", async (store) => {
+    const { stores } = browserHistory();
+    const first = await openMove(pair, settings);
+    await first.run([`${sourceRoot}private`], async () => false);
+    render(<App connections={fakeConnections()} />);
+    const go = await screen.findByRole("button", { name: "Continue" });
+    stores.get(store)?.clear();
+    fireEvent.click(go);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/saved choices/i);
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(planMigration).not.toHaveBeenCalled();
+    expect(executeMigration).not.toHaveBeenCalled();
+  });
+
+  it("continues with the same answers after a closed tab but still requires confirmation", async () => {
+    vi.mocked(executeMigration).mockResolvedValueOnce({
+      ...result,
+      verified: false,
+      cancelled: true,
+    });
+    await review();
+    chooseAll();
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await screen.findByRole("heading", { name: "You stopped the move" });
+    cleanup();
+    sessionStorage.clear();
+    render(<App connections={fakeConnections()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const again = await screen.findByRole("button", { name: "Start the move" });
+    expect(again).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Leave out the group/ })).toBeChecked();
+    accept();
+    expect(again).toBeEnabled();
+  });
   it("offers Continue for these accounts after tab storage is gone, reloads rows and options, then offers removal", async () => {
     const dest = `${targetRoot}moved/`,
       url = `${sourceRoot}notes.txt`;

@@ -16,7 +16,7 @@ import {
   widerTop,
 } from "./report-words.js";
 
-type Item = MigrationPlan["report"][number];
+type Item = MigrationPlan["report"][number] & { prior?: OptionId };
 const PAGE = 100;
 
 const grouped = (items: readonly Item[], key: (item: Item) => string) => [
@@ -30,6 +30,7 @@ const questionKey = (item: Item) =>
     // Who gets access must never hide behind another group's name.
     ...[item.group?.url, item.group?.members],
     item.unchangedCopy,
+    item.prior,
   ]);
 
 function Dates({ item }: { item: Item }) {
@@ -176,6 +177,12 @@ function Question({
         <span className="report-path">{where}</span>
         {waiting > 0 && <span className="badge attention">Your choice needed</span>}
       </div>
+      {first.prior && (
+        <p className="muted">
+          Last time you chose “{optionWords(first.kind, first.prior, isFolder(first)).label}”. Check
+          this choice again.
+        </p>
+      )}
       {first.group && (
         <p className="report-group-members">
           Group: {first.group.url}
@@ -312,6 +319,7 @@ function Suggestions({
 
 export function PlanReport({
   plan,
+  priorAnswers,
   sourceRoot,
   targetRoot = "",
   leftOut = [],
@@ -319,6 +327,7 @@ export function PlanReport({
   onChange,
   people = [],
 }: {
+  priorAnswers?: Resolutions;
   targetRoot?: string;
   /** What the person left out before the questions. */
   leftOut?: readonly string[];
@@ -329,7 +338,9 @@ export function PlanReport({
   resolutions: Resolutions;
   onChange: (values: Resolutions) => void;
 }) {
-  const questions = plan.report.filter((item) => item.severity === "needs-decision");
+  const questions = plan.report
+    .filter((item) => item.severity === "needs-decision")
+    .map((item) => ({ ...item, prior: priorAnswers?.[item.id] }));
   const notes = plan.report.filter((item) => item.severity === "info");
   const open = questions.filter((item) => !resolutions[item.id] && item.recommended !== "abort");
   return (

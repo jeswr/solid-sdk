@@ -1,7 +1,9 @@
 // AUTHORED-BY GPT-6.3 Astra
 import type { MoveJournal, MoveRow } from "./engine/record.js";
 import { PauseError } from "./engine/retry.js";
-import type { PodSide } from "./engine/types.js";
+import { optionDescriptions } from "./engine/translation.js";
+import type { PodSide, Resolutions } from "./engine/types.js";
+import type { AccountChoice } from "./ui/NewAccount.js";
 
 /** Only identities, settings, versions and digests cross the storage boundary. */
 type Identity = Pick<PodSide, "root" | "ownerWebId">;
@@ -25,18 +27,50 @@ export interface SavedMove {
   revision: string;
   updatedAt: number;
   done: boolean;
+  account: AccountChoice;
+  exclusions: number;
+  decisions: number;
 }
 interface Item {
   sourceUrl: string;
   row?: MoveRow;
-  excluded?: true;
+  excluded?: boolean;
+  answers?: Resolutions;
+}
+export interface MoveChoices {
+  account: AccountChoice;
+  answers: Map<string, Resolutions>;
+}
+function decisionCount(answers: Map<string, Resolutions>): number {
+  let count = 0;
+  for (const values of answers.values())
+    for (const value of Object.values(values)) {
+      if (!Object.hasOwn(optionDescriptions, value)) throw new MissingChoices();
+      count++;
+    }
+  return count;
 }
 export interface PreparedMove {
+  id: string;
+  options: MoveOptions;
+  prior?: SavedMove;
+  choices: MoveChoices;
   journal: MoveJournal;
   excluded: string[];
-  run: (excluded: readonly string[], action: () => Promise<boolean>) => Promise<SavedMove>;
+  run: (
+    excluded: readonly string[],
+    action: () => Promise<boolean>,
+    choices?: MoveChoices,
+  ) => Promise<SavedMove>;
 }
 export class RecordConflict extends Error {}
+export class MissingChoices extends Error {
+  constructor() {
+    super(
+      "We couldn’t load your saved choices. Nothing was copied. Review what to move in a new plan.",
+    );
+  }
+}
 const storageError = () =>
   new PauseError(
     "storage",
@@ -180,14 +214,23 @@ function receipt(row: MoveRow): MoveRow {
   };
 }
 
-export async function openMove(pair: Pair, settings: MoveOptions): Promise<PreparedMove> {
+export async function openMove(
+  pair: Pair,
+  settings: MoveOptions,
+  expectedId?: string,
+): Promise<PreparedMove> {
   const { destination, leaving, rewriteIris, rewriteWebId } = settings;
   const options = { destination, leaving, rewriteIris, rewriteWebId };
   const previous = new Map<string, MoveRow>();
   const excluded = new Set<string>();
+  const answers = new Map<string, Resolutions>();
   const prior = await exclusive(pair, async (db) => {
     const found = await current(db, pair, options);
+    // A retry must never turn a missing or replaced move into a fresh
+    // plan with all files selected.
+    if (expectedId && (found?.id !== expectedId || found.done)) throw new MissingChoices();
     if (!found) return;
+    if (found.pair !== pair.key || !found.id) throw new MissingChoices();
     const limit = 512;
     let after: string | undefined;
     for (;;) {
@@ -197,33 +240,66 @@ export async function openMove(pair: Pair, settings: MoveOptions): Promise<Prepa
       for (const item of batch) {
         if (item.row) previous.set(item.sourceUrl, item.row);
         if (item.excluded) excluded.add(item.sourceUrl);
+        if (item.answers) answers.set(item.sourceUrl, item.answers);
       }
       if (batch.length < limit) break;
       after = (batch[limit - 1] as Item).sourceUrl;
     }
+    if (
+      !found.done &&
+      (excluded.size !== found.exclusions ||
+        decisionCount(answers) !== found.decisions ||
+        typeof found.account?.registrations !== "boolean" ||
+        typeof found.account.profile !== "boolean")
+    )
+      throw new MissingChoices();
     return found;
   });
   const id = prior?.id ?? crypto.randomUUID();
-  let active: IDBDatabase | undefined;
+  const choices = { answers, account: prior?.account ?? { registrations: true, profile: false } };
+  let active:
+    | { db: IDBDatabase; chosen: Set<string>; answers: Map<string, Resolutions> }
+    | undefined;
   const journal: MoveJournal = {
     previous,
     async put(row) {
       if (!active) throw changed();
       const { sourceUrl } = row;
-      await transact(active, ["items"], "readwrite", (tx) => {
-        tx.objectStore("items").put({ sourceUrl, row: receipt(row) }, [id, sourceUrl]);
+      const { db, chosen, answers } = active;
+      await transact(db, ["items"], "readwrite", (tx) => {
+        tx.objectStore("items").put(
+          {
+            sourceUrl,
+            row: receipt(row),
+            excluded: chosen.has(sourceUrl),
+            answers: answers.get(sourceUrl),
+          },
+          [id, sourceUrl],
+        );
         return undefined;
       });
     },
   };
   return {
+    id,
+    options,
     journal,
+    prior,
+    choices,
     excluded: [...excluded],
-    run: (leaveOut, action) =>
+    run: (leaveOut, action, selection = choices) =>
       exclusive(pair, async (db) => {
         // A plan may have sat on the review screen while a different tab finished.
         const latest = await current(db, pair, options);
         if (latest?.revision !== prior?.revision) throw changed();
+        const chosen = new Set(leaveOut);
+        const next = new Map<string, Resolutions>();
+        for (const [url, values] of selection.answers) {
+          const entries = Object.entries(values).filter(([, value]) =>
+            Object.hasOwn(optionDescriptions, value),
+          );
+          if (entries.length) next.set(url, Object.fromEntries(entries));
+        }
         const saved: SavedMove = {
           id,
           pair: pair.key,
@@ -231,20 +307,39 @@ export async function openMove(pair: Pair, settings: MoveOptions): Promise<Prepa
           revision: crypto.randomUUID(),
           updatedAt: Date.now(),
           done: false,
+          exclusions: chosen.size,
+          decisions: decisionCount(next),
+          account: {
+            registrations: selection.account.registrations,
+            profile: selection.account.profile,
+          },
         };
-        const chosen = new Set(leaveOut);
         await transact(db, ["moves", "items"], "readwrite", (tx) => {
           tx.objectStore("moves").put(saved, key(pair, options));
           const items = tx.objectStore("items");
-          for (const sourceUrl of new Set([...excluded, ...chosen])) {
-            if (chosen.has(sourceUrl) === excluded.has(sourceUrl)) continue;
+          for (const sourceUrl of new Set([
+            ...excluded,
+            ...chosen,
+            ...answers.keys(),
+            ...next.keys(),
+          ])) {
+            const values = next.get(sourceUrl);
+            if (
+              chosen.has(sourceUrl) === excluded.has(sourceUrl) &&
+              JSON.stringify(values) === JSON.stringify(answers.get(sourceUrl))
+            )
+              continue;
             const row = previous.get(sourceUrl);
-            if (!row && !chosen.has(sourceUrl)) items.delete([id, sourceUrl]);
-            else items.put({ sourceUrl, row, excluded: chosen.has(sourceUrl) }, [id, sourceUrl]);
+            if (!row && !chosen.has(sourceUrl) && !values) items.delete([id, sourceUrl]);
+            else
+              items.put({ sourceUrl, row, excluded: chosen.has(sourceUrl), answers: values }, [
+                id,
+                sourceUrl,
+              ]);
           }
           return undefined;
         });
-        active = db;
+        active = { db, chosen, answers: next };
         try {
           saved.done = await action();
         } finally {
