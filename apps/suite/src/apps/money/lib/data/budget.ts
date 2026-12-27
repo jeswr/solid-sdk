@@ -68,7 +68,7 @@ function same(left: readonly Allocation[], right: readonly Allocation[]) {
   );
 }
 
-/** Patch only the edited envelopes. A stale intent cannot replace somebody else's assignments. */
+/** Patch only the edited envelopes. Only a confirmed write earns an Undo action. */
 export async function saveBudgetAssignments(
   client: MoneyClient,
   month: string,
@@ -94,12 +94,13 @@ export async function saveBudgetAssignments(
   // different category, must not spend the same pool twice or offer Undo for another writer.
   if (guard === "unchanged") {
     if (!same(current, expected)) throw new MoneyIoError(412);
-    return write();
+    await write();
+    return "written" as const;
   }
   const emptyOnly = guard;
   const touched = (rows: readonly Allocation[]) => rows.filter((row) => keys.has(keyOf(row)));
   const comparable = (rows: readonly Allocation[]) => (emptyOnly ? nonzero(rows) : rows);
-  await reconcileMutation(
+  return reconcileMutation(
     current,
     (rows) =>
       same(comparable(touched(rows)), comparable(changes)) &&

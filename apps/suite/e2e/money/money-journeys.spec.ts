@@ -572,6 +572,33 @@ test("monthly review links to a shortfall, then to just the payments left out of
   await expect(rows(page)).toHaveCount(4);
   await noSidewaysScroll(page);
 });
+test("only the tab that wrote an assignment can undo it", async ({ page }) => {
+  const next = "/money/budget?m=2026-12";
+  const amount = (tab: Page) => tab.getByRole("textbox", { name: "Assigned to Fun (GBP)" });
+  const undo = (tab: Page) => tab.getByRole("button", { name: "Undo assignment for Fun (GBP)" });
+  await openMoney(page, next);
+  await expect(amount(page)).toHaveValue("0.00");
+  const other = await page.context().newPage();
+  await other.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
+  await openMoney(other, next);
+  await expect(amount(other)).toHaveValue("0.00");
+  await amount(page).fill("100");
+  await amount(other).fill("100");
+  await amount(other).press("Enter");
+  await expect(undo(other)).toBeEnabled();
+  await amount(page).press("Enter");
+  await expect(amount(page)).toHaveValue("100.00");
+  await saved(page);
+  await expect(undo(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Restore 100 / })).toHaveCount(0);
+  await undo(other).press("Enter");
+  await saved(other);
+  await expect(amount(other)).toHaveValue("0.00");
+  await page.reload();
+  await expect(amount(page)).toHaveValue("0.00");
+  await noSidewaysScroll(page);
+});
+
 test("an assignment lost to a concurrent change can be restored, retried and undone", async ({
   page,
 }) => {
