@@ -242,8 +242,10 @@ they are shown in the view-only grid, and this device drops them once they are i
 If another edit wins the same cell, the copy starts with “On this device”. It lists the
 different local words, including formulae as text, by sheet and original cell address.
 The copy must contain those words as well as the current grid before cleanup can proceed.
-If an offline import added cells on a sheet missing from both the saved layout and the
-owner's log, it opens as “Recovered sheet 1”. The cell log lacks the original tab name.
+An import missing from the saved layout opens as “Recovered sheet 1”, even if its
+cells already reached the log. The log lacks the original tab name. Sign-out keeps
+those cells until a layout accounts for them. A saved checkpoint also records tabs
+that were deliberately removed, so those stay out of the grid.
 The saved copy must include the sheets and their cells before the local edits can be cleared.
 A workbook the account can no longer read at all shows an error,
 and its edits stay on the device until it can.

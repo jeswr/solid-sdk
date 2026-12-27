@@ -427,6 +427,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     let indexEtag = previousIndexEtag;
     try {
       snapshotEtag = await io.snapshotEtag(container, snapshot, publishedSnapshot);
+      collaboration?.savedLayout(snapshot);
       pendingVerification = undefined;
       await writeSheets(container, sheets, derived, undefined, { storage, io });
       for (let attempt = 0; ; attempt++) {
@@ -767,7 +768,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       return trashed;
     },
     async dropUnsent(container, copied) {
-      container = sharedLink(container);
+      container = isOwn(container) ? checked(container) : sharedLink(container);
       const active = collaborations.get(container);
       if (!active?.readOnly) return;
       const { id, state, included } = active.copiedEdits();

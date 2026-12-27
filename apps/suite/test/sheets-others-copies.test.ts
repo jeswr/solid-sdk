@@ -15,6 +15,7 @@ import {
   axes,
   cells,
   LOCAL_ORIGIN,
+  SEED_ORIGIN,
   seedSheets,
   sheetStates,
 } from "../src/apps/sheets/lib/collaboration/model";
@@ -426,6 +427,71 @@ it("shows the local sheet beside the saved sheets after write access ends", asyn
   } finally {
     await editor.unmount();
   }
+});
+
+it.each([
+  false,
+  true,
+])("offers an imported tab until its layout is saved, including across sign-out (%s)", async (signOut) => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  const imported = snapshot(undefined, true);
+  writer.doc.transact(() => seedSheets(writer.doc, imported), SEED_ORIGIN);
+  await writer.flush();
+  here.access.writes = false;
+  await expect(service.save(opened.container, imported, opened.version)).rejects.toThrow();
+  await writer.destroy();
+  const sent = here.writes.slice();
+  if (signOut) expect((await settleCopies([BOB], { remove: true })).spreadsheets).toBe(1);
+  const editor = await openEditor(here);
+  try {
+    const options = mocks.mount.mock.calls[0]?.[1];
+    if (!options?.collaboration) throw new Error("Expected an open workbook");
+    expect(sheetStates(options.collaboration.doc).has("other")).toBe(true);
+    expect(options.snapshot.sheetOrder).toEqual(["data", "other"]);
+    expect(options.snapshot.sheets).toMatchObject({ other: { name: "Recovered sheet 1" } });
+    expect(labelled("Keep my changes as a copy")).toBeTruthy();
+    expect((await here.visit()).opened.snapshot.sheetOrder).toEqual(["data"]);
+    expect(here.writes).toEqual(sent);
+    const copy = service.create({ title: "Saved", snapshot: imported, copy: true });
+    expect(await mocks.service?.dropUnsent?.(opened.container, copy)).toBe(true);
+    expect((await service.open((await copy).container)).snapshot.sheetOrder).toEqual([
+      "data",
+      "other",
+    ]);
+  } finally {
+    await editor.unmount();
+  }
+  const next = await here.visit();
+  const viewer = await here.collaborate(next.service, next.opened.snapshot, true);
+  expect(viewer.unsent).toBe(false);
+  await viewer.destroy();
+});
+
+it.each([
+  false,
+  true,
+])("respects a saved layout including an intentional tab removal (%s)", async (removed) => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  const imported = snapshot(undefined, true);
+  writer.doc.transact(() => seedSheets(writer.doc, imported), SEED_ORIGIN);
+  const saved = {
+    ...(removed ? opened.snapshot : imported),
+    id: opened.snapshot.id as string,
+    collaboration: writer.checkpoint(),
+  };
+  await service.save(opened.container, saved, opened.version);
+  await writer.destroy();
+  expect((await settleCopies([BOB], { remove: false })).spreadsheets).toBe(0);
+  here.access.writes = false;
+  const next = await here.visit();
+  const viewer = await here.collaborate(next.service, next.opened.snapshot, true);
+  expect(viewer.unsent).toBe(false);
+  expect(viewer.recoveredSnapshot).toBeUndefined();
+  await viewer.destroy();
 });
 
 it("chooses a distinct recovery name and checks the same revision the copy started with", async () => {

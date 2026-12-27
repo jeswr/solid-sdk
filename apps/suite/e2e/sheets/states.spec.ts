@@ -180,6 +180,43 @@ test("a copy keeps the cells on an imported sheet when writing is refused", asyn
   expect(sheets[1]).toBe(csv);
 });
 
+test("a copy keeps an uploaded tab when its layout still needs saving after reload", async ({
+  page,
+}, info) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  const original = page.url();
+  const container = decodeRef(new URL(original).pathname.split("/").at(-1) as string);
+  const csv = "Item,Amount\r\nTea,42\r\n";
+  const result = await page.evaluate(
+    ({ container, csv }) => {
+      sessionStorage.setItem("sheets-refused-log", `${container}workbook.json`);
+      return window.__sheetsEngine?.importCsv(csv, { mode: "new-sheet", name: "Receipts" });
+    },
+    { container, csv },
+  );
+  expect(result?.status).toBe("imported");
+  await waitForEngine(page, false);
+  await page.evaluate((url) => sessionStorage.setItem("sheets-read-only", url), container);
+  await page.reload();
+  await waitForEngine(page, false);
+  const keep = page.getByRole("button", { name: "Keep my changes as a copy" });
+  await expect(keep).toBeVisible();
+  const imported = await page.evaluate(() => {
+    const engine = window.__sheetsEngine;
+    if (!engine) throw new Error("Expected a spreadsheet");
+    return (engine.snapshot().sheetOrder as string[])[1];
+  });
+  expect(imported).toBeTruthy();
+  await accessible(page, info, "recovery-import");
+  await keep.click();
+  await expect(page).not.toHaveURL(original);
+  await waitForEngine(page);
+  await page.reload();
+  await waitForEngine(page);
+  expect(await page.evaluate((id) => window.__sheetsEngine?.exportCsv(id), imported)).toBe(csv);
+});
+
 test("a refused list only reads again on request and shows no old titles", async ({
   page,
 }, info) => {

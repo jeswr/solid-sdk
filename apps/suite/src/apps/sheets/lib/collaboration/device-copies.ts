@@ -44,7 +44,8 @@ export async function showUnsentEdits(
   doc: Doc,
   origin: unknown,
   confirmed?: Uint8Array,
-): Promise<Uint8Array | false> {
+  missingTabs?: (copy: Doc) => Set<string>,
+) {
   const name = workbookMirrorName(webId, workbook, instanceId);
   if ((await databases())?.includes(name) === false) return false;
   const [{ applyUpdate, Doc, encodeStateAsUpdate }, local] = await Promise.all([
@@ -57,10 +58,14 @@ export async function showUnsentEdits(
     unlock = await holdCopy(workbookMirrorName(webId, workbook));
     const mirror = await local.openLocalMirror(name, copy);
     try {
-      if (!(await local.hasUnconfirmedLocalState(mirror, async () => confirmed))) return false;
+      // A log update can reach the pod before the layout that exposes its tab.
+      // Don't let a read of that log confirm the only copy of an unplaced sheet.
+      const missing = missingTabs?.(copy);
+      if (!missing?.size && !(await local.hasUnconfirmedLocalState(mirror, async () => confirmed)))
+        return false;
       const state = encodeStateAsUpdate(copy);
       applyUpdate(doc, state, origin);
-      return state;
+      return { state, missing };
     } finally {
       await mirror.destroy();
     }

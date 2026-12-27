@@ -899,7 +899,7 @@ export function SheetEditor({ container }: { container: string }) {
       const copying = service.create({ title: name, snapshot, copy: true });
       // Capture the local state before awaiting the pod. Later edits need their own copy.
       const release =
-        leaving && state.shared && state.readOnly
+        leaving && (state.shared || unsent) && state.readOnly
           ? service.dropUnsent?.(container, copying).catch(() => false)
           : undefined;
       const copy = await copying;
