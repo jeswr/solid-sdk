@@ -155,8 +155,10 @@ and makes no folders or access changes.
 
 ## Reading answers
 
-Anyone can write to an open form's folder. `FormsStore.answers` lists all of it, sorts it newest
-first, and reads one page at a time. Documents too large to be answers are set aside unread, so they
+Anyone can write to an open form's folder. `FormsStore.answers` groups retries across the whole
+listing before dividing it into pages, newest first. For other pages it can compare short keys
+without keeping the answers in memory. Deleting an answer includes all recorded copies on any
+page. Documents too large to be answers are set aside unread, so they
 take no answer's place. It keeps only the form's own questions and counts what it cannot read. A
 folder too large to list is an error of its own (`TooManyAnswersError`), never a partial list.
 
@@ -179,8 +181,8 @@ with the latest answers from all pages. Earlier sheets stay as they were.
 
 The notification tray uses this same device history. It starts quietly on a new device,
 then checks folder listings for new arrivals before reading the title of a form outside Trash.
-When several answer documents have the same listed size or lack sizes, Forms compares those
-possible retries privately. A match uses the first arrival time. Unreadable documents stay
+Forms compares possible retries privately even if they differ in size or have different file
+names. A match uses the first arrival time. Unreadable documents stay
 separate. Only times and the form title reach the tray. Attachments and quiz keys are never
 opened for this check. Closing a form keeps the notice until its answers are seen.
 With device storage unavailable the list of answers still works, but no new count is shown.

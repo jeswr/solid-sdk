@@ -258,6 +258,12 @@ function answerReader(form: FormModel) {
   };
 }
 
+/** Compare bounded reads without retaining everyone’s words in the listing. */
+async function comparisonKey(id: string) {
+  const key = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
+  return String.fromCharCode(...new Uint8Array(key));
+}
+
 /** Put one answer into words the author's app can read back, addressed to one form. */
 export async function writeAnswer(
   form: FormModel,
@@ -336,7 +342,16 @@ export function createFormsStore(options: {
   /** The last thing this tab tried to save, to recognise its own save after a lost reply. */
   const attempts = new Map<string, Store>();
   /** A cached answer and its version must always come from the same read. */
-  const read = new Map<string, { dataset: DatasetCore; stamp: string; etag: string | null }>();
+  const read = new Map<
+    string,
+    {
+      form: FormModel;
+      stamp: string;
+      etag: string | null;
+      key: string;
+      answer?: ReturnType<ReturnType<typeof answerReader>> & { dataset: DatasetCore };
+    }
+  >();
   /** Pictures that were shown or added in this tab, so that Undo can put a deleted one back. */
   const held = new Map<string, { blob: Blob; etag: string | null }>();
   const uploads = new Map<string, { etag: string; blob: Blob }>();
@@ -983,66 +998,89 @@ export function createFormsStore(options: {
       for (const { url, sent } of files)
         if (!owners.has(fileOwner(url) as string) && Number(sent) < waited) unreadable.push(url);
       const possible = listed.filter((entry) => !tooLarge(entry));
-      const pages = Math.max(1, Math.ceil(possible.length / ANSWERS_PER_PAGE));
+      // Group the whole listing before choosing a page. Off the requested
+      // page keep just a comparison key and the version that supplied it.
+      const start = asked * ANSWERS_PER_PAGE;
+      const shown = new Set(possible.slice(start, start + ANSWERS_PER_PAGE));
+      const vanished = new Set<string>();
+      const inspect = async ({ url, stamp }: (typeof possible)[number], display: boolean) => {
+        const known = read.get(url);
+        if (known?.stamp === stamp && known.form === form && (!display || known.answer))
+          return known;
+        let etag: string | null = null;
+        try {
+          const file = await storage.readRdf(url, { maxBytes: MAX_ANSWER_BYTES, revalidate: true });
+          etag = file.etag;
+          const answer = readAnswer(file.dataset);
+          const item = {
+            form,
+            stamp,
+            etag,
+            key: await comparisonKey(answer.id),
+            ...(display && { answer: { ...answer, dataset: file.dataset } }),
+          };
+          read.set(url, item);
+          return item;
+        } catch (error) {
+          const server = error instanceof StorageError && error.code === "server";
+          if (interrupted(error) && !server) throw error;
+          if (missing(error)) vanished.add(url);
+          else if (etag) observed.set(url, etag);
+          return undefined;
+        }
+      };
+      const checked = await mapConcurrent(possible, async (entry) => ({
+        entry,
+        item: await inspect(entry, shown.has(entry)),
+      }));
+      const groups = [...Map.groupBy(checked, ({ item, entry }) => item?.key ?? entry).values()];
+      const pages = Math.max(1, Math.ceil(groups.length / ANSWERS_PER_PAGE));
       const page = Math.min(asked, pages - 1);
-      let vanished = false;
-      const found = new Map<string, Answer>();
       const results = await mapConcurrent(
-        possible.slice(page * ANSWERS_PER_PAGE, (page + 1) * ANSWERS_PER_PAGE),
-        async ({ url, sent, stamp }) => {
-          try {
-            let file = read.get(url);
-            if (file?.stamp !== stamp) {
-              const { dataset, etag } = await storage.readRdf(url, {
-                maxBytes: MAX_ANSWER_BYTES,
-                revalidate: true,
-              });
-              file = { dataset, stamp, etag };
-              read.set(url, file);
-            }
-            const { dataset, etag } = file;
-            observed.set(url, etag);
-            const { subject, sender, values, id } = readAnswer(dataset);
-            const own = filesOf.get(nameOf(subject.split("#")[0] as string));
-            const answer = {
-              urls: [url],
-              sent,
-              sender,
-              values,
-              ...(own && {
-                files: new Map(
-                  own.map(({ url }) => {
-                    const name = readFileName(dataset, url);
-                    if (name) observed.set(url, null);
-                    return [url, fileName(name ?? "")];
-                  }),
-                ),
-              }),
-            };
-            return { id, answer };
-          } catch (error) {
-            // One document that makes the storage fail must not hide the other answers.
-            const server = error instanceof StorageError && error.code === "server";
-            if (interrupted(error) && !server) throw error;
-            // Deleted from another tab while the list was being read.
-            if (missing(error)) vanished = true;
-            else unreadable.push(url);
-            return undefined;
+        groups.slice(page * ANSWERS_PER_PAGE, (page + 1) * ANSWERS_PER_PAGE),
+        async (group) => {
+          const first = group[0] as (typeof checked)[number];
+          const { url, sent } = first.entry;
+          if (!first.item) {
+            if (!vanished.has(url)) unreadable.push(url);
+            return;
           }
+          // A group can move onto the requested page when retries collapse.
+          const current = first.item.answer ? first.item : await inspect(first.entry, true);
+          if (!current?.answer || current.key !== first.item.key)
+            throw new Error("The answers changed during the read.");
+          const { subject, sender, values, id, dataset } = current.answer;
+          const own = filesOf.get(nameOf(subject.split("#")[0] as string));
+          const urls = group.map(({ entry, item }) => {
+            observed.set(
+              entry.url,
+              entry === first.entry ? current.etag : (item as NonNullable<typeof item>).etag,
+            );
+            return entry.url;
+          });
+          const answer = {
+            urls,
+            sent,
+            sender,
+            values,
+            ...(own && {
+              files: new Map(
+                own.map(({ url }) => {
+                  const name = readFileName(dataset, url);
+                  if (name) observed.set(url, null);
+                  return [url, fileName(name ?? "")];
+                }),
+              ),
+            }),
+          };
+          return { id, answer };
         },
       );
-      const copies = new Set<string>();
-      for (const result of results) {
-        if (!result) continue;
-        const { id, answer } = result;
-        const twin = found.get(id);
-        if (twin) {
-          // The list is newest first. Keep every address for deletion but use
-          // the original arrival for the count of answers already seen.
-          copies.add(twin.urls.at(-1) as string);
-          twin.urls.push(...answer.urls);
-        } else found.set(id, answer);
-      }
+      const found = results.filter((item) => item !== undefined);
+      // First arrival counts, even when a later copy is displayed.
+      const copies = new Set(
+        groups.flatMap((group) => group.slice(0, -1).map(({ entry }) => entry.url)),
+      );
       // Keep the version of each unreadable item before showing it.
       await mapConcurrent(unreadable, async (url) => {
         if (observed.has(url)) return;
@@ -1065,14 +1103,14 @@ export function createFormsStore(options: {
       });
       const arrivals = listed.filter(({ url }) => !copies.has(url));
       return {
-        answers: [...found.values()],
+        answers: found.map(({ answer }) => answer),
         versions: observed,
-        retryKeys: [...found.keys()],
-        ...(vanished ? { vanished: true } : {}),
+        retryKeys: found.map(({ id }) => id),
+        ...(vanished.size ? { vanished: true } : {}),
         unreadable,
         page,
         pages,
-        total: possible.length,
+        total: groups.length,
         newest: listed[0]?.sent,
         newestCount: arrivals.filter(({ sent }) => sent?.getTime() === listed[0]?.sent?.getTime())
           .length,
@@ -1184,52 +1222,39 @@ export async function listedArrivals(storage: StorageClient, shape: string) {
   return {
     times,
     async distinct(form: FormModel, signal?: AbortSignal, since?: number) {
-      // The same POST can get any name. Use the size of the submitted
-      // Turtle only to rule out comparisons, never as proof of a match.
-      const groups = Map.groupBy(
-        answers.filter(({ possibleAnswer, size }) => possibleAnswer && size <= MAX_ANSWER_BYTES),
-        ({ size }) => size,
+      // Equivalent answers can have different names and serialised lengths.
+      const possible = answers.filter(
+        ({ possibleAnswer, size }) => possibleAnswer && size <= MAX_ANSWER_BYTES,
       );
-      const possible = [...groups.values()].filter(
-        (group) =>
-          group.length > 1 &&
-          (since === undefined || group.some(({ sent }) => Number(sent) >= since)),
-      );
-      if (!possible.length) return times;
+      if (
+        possible.length < 2 ||
+        (since !== undefined && !possible.some(({ sent }) => Number(sent) >= since))
+      )
+        return times;
       const readAnswer = answerReader(form);
-      const copies = new Set<string>();
-      for (const group of possible) {
-        // Only short, in-memory comparison keys survive each bounded read.
-        const keys = await mapConcurrent(
-          group,
-          async ({ url }) => {
-            signal?.throwIfAborted();
-            try {
-              const { dataset } = await storage.readRdf(url, {
-                maxBytes: MAX_ANSWER_BYTES,
-                revalidate: true,
-                ...(signal && { signal }),
-              });
-              const { id } = readAnswer(dataset);
-              const key = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
-              return String.fromCharCode(...new Uint8Array(key));
-            } catch {
-              // Unreadable documents still need the author's attention.
-              return undefined;
-            }
-          },
-          3,
-        );
-        // Newest first, so each matching older document supersedes a retry.
-        const seen = new Map<string, string>();
-        for (const [index, { url }] of group.entries()) {
-          const key = keys[index];
-          if (!key) continue;
-          const later = seen.get(key);
-          if (later) copies.add(later);
-          seen.set(key, url);
-        }
-      }
+      const keys = await mapConcurrent(
+        possible,
+        async ({ url }) => {
+          signal?.throwIfAborted();
+          try {
+            const { dataset } = await storage.readRdf(url, {
+              maxBytes: MAX_ANSWER_BYTES,
+              revalidate: true,
+              ...(signal && { signal }),
+            });
+            return await comparisonKey(readAnswer(dataset).id);
+          } catch {
+            // Unreadable documents still need the author's attention.
+            return undefined;
+          }
+        },
+        3,
+      );
+      // The listing is newest first. Count each answer at its first arrival.
+      const groups = Map.groupBy(possible, (entry, i) => keys[i] ?? entry);
+      const copies = new Set(
+        [...groups.values()].flatMap((group) => group.slice(0, -1).map(({ url }) => url)),
+      );
       return answers.filter(({ url }) => !copies.has(url)).map(({ sent }) => sent);
     },
   };

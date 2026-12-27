@@ -1467,6 +1467,45 @@ describe("storages of other kinds", () => {
         buildForm("https://x.example/a.ttl#form", { label: "Tea" }, [["text", "Name"]]),
       )
     ).model;
+  it("groups retries before paging and deletes just the recorded copies", async () => {
+    const entries = Array.from({ length: ANSWERS_PER_PAGE + 1 }, (_, index) => ({
+      kind: "resource",
+      url: `${Answers}${index}.ttl`,
+      modified: new Date(1_000_000 - index * 1000),
+    }));
+    const removed = vi.fn(async (url: string, options: { ifMatch: string }) => {
+      expect(options.ifMatch).toBe(`"${url}"`);
+      entries.splice(
+        entries.findIndex((entry) => entry.url === url),
+        1,
+      );
+    });
+    const { store, files, storage } = await plain(entries, { delete: removed });
+    const model = await tea(store);
+    const first = entries[0]?.url as string;
+    const last = entries.at(-1)?.url as string;
+    for (const { url } of entries) {
+      const { body } = await writeAnswer(model, `${url === last ? first : url}#response`, {
+        [firstOf(model)]: "The same words",
+      });
+      files.set(url, url === last ? `${body}\n` : body);
+    }
+    const read = storage.readRdf;
+    vi.spyOn(storage, "readRdf").mockImplementation(async (url) => ({
+      ...(await read(url)),
+      etag: `"${url}"`,
+    }));
+    const page = await store.answers(model);
+    const urls = page.answers[0]?.urls ?? [];
+    const confirm = await store.prepareAnswerDeletion(urls, model, page);
+    expect(await confirm()).toEqual([]);
+    expect(entries.some(({ url }) => url === last)).toBe(false);
+    expect(entries.some(({ url }) => url === first)).toBe(false);
+    expect(removed).toHaveBeenCalledTimes(2);
+    expect(page).toMatchObject({ total: ANSWERS_PER_PAGE, pages: 1 });
+    expect(urls).toEqual([first, last]);
+    expect((await store.answers(model)).answers).toHaveLength(ANSWERS_PER_PAGE - 1);
+  }, 20_000);
   it("reads every page of answers, the newest first, however they are listed", async () => {
     const count = 6 * ANSWERS_PER_PAGE + 1;
     const { store, files } = await plain([
