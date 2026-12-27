@@ -36,6 +36,7 @@ import {
   PartialRevokeError,
   ProfileNotKeptError,
   RestoreConflictError,
+  UncheckedAccessError,
 } from "../src/apps/home/lib/permissions";
 import { type PermissionsBinding, usePermissions } from "../src/apps/home/state/permissions";
 
@@ -506,6 +507,28 @@ it("rolls failed writes back and offers a persistent Undo when only part of a wr
       duration: Infinity,
       action: expect.objectContaining({ label: "Undo" }),
     }),
+  );
+});
+
+it("says so when a change was saved but couldn't be checked, both ways", async () => {
+  await mount(h(Probe));
+  const delta = { source: `${ROOT}drive/Work/.acl`, remove: [], add: ["rule"] };
+  const unchecked = () =>
+    new PartialRevokeError(
+      { changes: [], restore: [delta] },
+      new UncheckedAccessError(new TypeError("offline")),
+    );
+  mocks.apply.mockRejectedValueOnce(unchecked());
+  await act(() => binding.revoke(bob));
+  expect(mocks.error).toHaveBeenLastCalledWith(
+    "Changed access for bob.test, but couldn't check the result",
+    expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
+  );
+  const undo = mocks.error.mock.lastCall?.[1]?.action.onClick as () => void;
+  mocks.apply.mockRejectedValueOnce(unchecked());
+  await act(async () => undo());
+  expect(mocks.error.mock.lastCall?.[0]).toMatch(
+    /^Access restored for .+\. We couldn't check the last change\. Refresh to see who has access\.$/,
   );
 });
 

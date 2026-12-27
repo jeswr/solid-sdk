@@ -384,7 +384,7 @@ export function ThreadView({
     // Closing the pane keeps the rest of the list's address, such as a chosen account.
     const query = new URLSearchParams(params);
     query.delete("t");
-    const list = query.size ? `${pathname}?${query}` : pathname;
+    const list = query.toString() ? `${pathname}?${query}` : pathname;
     if (!changeQuery(list, "push")) router.push(back);
   };
   /** After filing or deleting: the next conversation beside a list, else back to the list. */

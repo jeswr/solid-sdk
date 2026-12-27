@@ -46,7 +46,9 @@ test("a message keeps a document, spreadsheet and presentation as Office attachm
   await expect(files).toHaveText(names);
 });
 
-test("Settings counts the photos and other files that Drive counts", async ({ page }) => {
+test("Drive and Settings both leave the bundled sample files out of the storage used", async ({
+  page,
+}) => {
   await page.goto("/drive");
   if ((page.viewportSize()?.width ?? 1280) < 1024)
     await page
@@ -54,20 +56,20 @@ test("Settings counts the photos and other files that Drive counts", async ({ pa
       .first()
       .click();
   const drive = page.locator(".drv-usage");
-  const used = drive.locator("strong");
-  await expect(used).toHaveText(/^[\d,.]+ MB$/, { timeout: 30_000 });
-  const megabytes = Number.parseFloat(await used.innerText());
+  await expect(drive.locator("strong")).toHaveText(/^[\d,.]+ kB$/i, { timeout: 30_000 });
+  await expect(drive).toContainText("Sample files don't use storage.");
   await drive.getByRole("link", { name: "See all your storage" }).click();
-  const total = page.getByRole("region", { name: "Storage usage" }).getByRole("status");
-  await expect(total).toHaveText(/^[\d,.]+ MB used/);
-  expect(Number.parseFloat(await total.innerText())).toBeGreaterThanOrEqual(megabytes);
+  const region = page.getByRole("region", { name: "Storage usage" });
+  await expect(region.getByRole("status")).toHaveText(/^[\d,.]+ [kM]B used/i);
+  await expect(
+    page.getByText("Sample files don't use storage, so they're left out."),
+  ).toBeVisible();
   await expect(
     page
       .getByRole("region", { name: "Largest items" })
       .getByRole("listitem")
-      .filter({ hasText: /\.jpg in drive .+ · [1-9]\d\d(?:\.\d)? KB/ })
-      .first(),
-  ).toBeVisible();
+      .filter({ hasText: /\.jpg in drive/ }),
+  ).toHaveCount(0);
 });
 
 test("every app of the demo tells the same story", async ({ page }) => {

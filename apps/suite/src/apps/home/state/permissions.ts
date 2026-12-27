@@ -35,6 +35,7 @@ import {
   type RevokePlan,
   resolveClientName,
   splitGroupsFolder,
+  UncheckedAccessError,
   UnsupportedAccessError,
 } from "../lib/permissions";
 import { leftOverPlaces, removeLeftOver } from "../lib/permissions/left-over";
@@ -730,13 +731,19 @@ export function usePermissions() {
             dispatch(conflict ? { type: "undo-unavailable", token } : { type: "write-error" });
           const message = [
             ...(restored.length ? [`Access restored for ${itemNames(entry, restored)}.`] : []),
+            ...(cause instanceof UncheckedAccessError
+              ? ["We couldn't check the last change. Refresh to see who has access."]
+              : []),
             conflict
               ? `Access to ${itemNames(entry, [conflict])} was changed elsewhere, so it can't be restored here`
-              : `Couldn't restore access to ${itemNames(
+              : remaining.length &&
+                `Couldn't restore access to ${itemNames(
                   entry,
                   remaining.map((delta) => delta.source),
                 )}. Refresh and try again.`,
-          ].join(" ");
+          ]
+            .filter(Boolean)
+            .join(" ");
           // Stays until dismissed: once the line goes stale this is the only way back.
           if (remaining.length)
             toast.error(message, {
@@ -887,7 +894,9 @@ export function usePermissions() {
               ? "This change would remove your own access"
               : error instanceof ProfileNotKeptError
                 ? error.message
-                : `Couldn't change access for ${name}`;
+                : error instanceof PartialRevokeError && error.cause instanceof UncheckedAccessError
+                  ? `Changed access for ${name}, but couldn't check the result`
+                  : `Couldn't change access for ${name}`;
         if (error instanceof PartialRevokeError) {
           const token = crypto.randomUUID();
           sessionCache.undos.set(token, undoEntry(error.undo, plan, session.storageUrl));

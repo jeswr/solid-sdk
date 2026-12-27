@@ -293,7 +293,8 @@ function useFilters() {
         if (next.app) search.set("app", next.app);
         else search.delete("app");
       }
-      const href = search.size ? `${pathname}?${search}` : pathname;
+      const query = search.toString();
+      const href = query ? `${pathname}?${query}` : pathname;
       if (!changeQuery(href, "push", params)) router.replace(href, { scroll: false });
     },
     [params, pathname, router, types, modified, range],

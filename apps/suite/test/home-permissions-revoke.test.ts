@@ -19,6 +19,7 @@ import {
   RestoreConflictError,
   type RevokeChange,
   type RevokePlan,
+  UncheckedAccessError,
   UnsupportedAccessError,
 } from "../src/apps/home/lib/permissions";
 import { recordsFrom } from "../src/apps/home/lib/permissions/records";
@@ -1305,6 +1306,28 @@ describe("WAC revocation and inverse plans", () => {
       ],
     });
     await same(await pod.graph(), body(`${shared} ${foreign}`));
+  });
+  it("keeps the way back when a saved change can't be read back", async () => {
+    const pod = fixture();
+    let saved = false;
+    const error = await applyRevoke(
+      { changes: [change()] },
+      {
+        storage: ROOT,
+        webId: OWNER,
+        fetch: async (input, init) => {
+          if (saved) throw new TypeError("offline");
+          const response = await pod.fetch(input, init);
+          if (init?.method === "PUT") saved = response.ok;
+          return response;
+        },
+      },
+    ).catch((caught: unknown) => caught);
+    expect(saved).toBe(true);
+    expect(error).toBeInstanceOf(PartialRevokeError);
+    expect((error as PartialRevokeError).cause).toBeInstanceOf(UncheckedAccessError);
+    await pod.apply((error as PartialRevokeError).undo);
+    await same(await pod.graph(), body());
   });
   it("returns undo for completed documents if a later document fails", async () => {
     const pod = fixture();

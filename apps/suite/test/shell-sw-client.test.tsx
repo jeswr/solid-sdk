@@ -183,8 +183,7 @@ describe("account change in a live tab", () => {
     await settle();
     expect(store.stored.has("suite-pages-v1")).toBe(true);
     await mounted.render(view("bob"));
-    await act(async () => {});
-    expect(store.stored.has("suite-pages-v1")).toBe(false);
+    await vi.waitFor(() => expect(store.stored.has("suite-pages-v1")).toBe(false));
   });
   it("does nothing outside an account provider or while loading", async () => {
     const store = caches(ALL);
@@ -213,8 +212,7 @@ describe("root registration", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubGlobal("navigator", { serviceWorker: { register: vi.fn(async () => ({})) } });
     await mount(h(ServiceWorkerRegistration));
-    await act(async () => {});
-    expect(store.stored.has("suite-pages-v1")).toBe(false);
+    await vi.waitFor(() => expect(store.stored.has("suite-pages-v1")).toBe(false));
   });
 });
 

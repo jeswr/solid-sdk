@@ -1272,6 +1272,36 @@ describe("contacts without an account", () => {
     fireEvent.change(input, { target: { value } });
     return input;
   };
+  it("does not build the address book or request profiles just to open a dialog", () => {
+    const profile = vi.fn(useProfile);
+    render(
+      <PeoplePicker
+        contacts={{ people: [contact], state: { kind: "ready" } }}
+        value={[]}
+        onChange={() => {}}
+        query=""
+        onQueryChange={() => {}}
+        useProfile={profile}
+        openOnFocus={false}
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    const suggestions = screen.getByRole("listbox", { hidden: true });
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    expect(profile).not.toHaveBeenCalled();
+    expect(suggestions.childElementCount).toBe(0);
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(profile).toHaveBeenCalledWith(contact.webId);
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+      "Bram from profile",
+    );
+    fireEvent.blur(input);
+    // Keep mounted options when Tab leaves the input, so the dialog won't take focus.
+    expect(suggestions.hidden).toBe(true);
+    expect(suggestions.childElementCount).toBe(1);
+  });
   it("can wait for a click, a key or a letter before it lists anybody", () => {
     function Waiting() {
       const [query, onQueryChange] = useState("");

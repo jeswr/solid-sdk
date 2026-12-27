@@ -811,6 +811,13 @@ export class PartialRevokeError extends Error {
     super("Some access changes completed; undo is available for those changes");
   }
 }
+/** The server accepted a change, but the rules couldn't be read back to check it. */
+export class UncheckedAccessError extends Error {
+  override name = "UncheckedAccessError";
+  constructor(override readonly cause: unknown) {
+    super("The access change was saved but could not be checked");
+  }
+}
 /** Whether this page can't take the access away. Grants on LWS are records, not rules in a document. */
 export function removalUnsupported(entry: PermissionResource | RevokeChange): boolean {
   if (entry.system !== "acp") return entry.system === "lws";
@@ -1017,7 +1024,15 @@ export async function applyRevoke(
           throw new AclConflictError();
         }
         if (!response.ok) throw new Error(`Access update failed (${response.status})`);
-        if (!(await rulesWereSaved(http, url, body))) throw new AclConflictError();
+        let saved: boolean;
+        try {
+          saved = await rulesWereSaved(http, url, body);
+        } catch (cause) {
+          // The server took the change. Only the check afterwards failed, so keep its way back.
+          undo.restore?.push(delta);
+          throw new UncheckedAccessError(cause);
+        }
+        if (!saved) throw new AclConflictError();
         undo.restore?.push(delta);
         break;
       }

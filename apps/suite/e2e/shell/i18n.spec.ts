@@ -18,6 +18,10 @@ for (const locale of ["en-GB", "ar"])
       ["/tasks/today", [".tsk-label-filter .tsk-label-chip"]],
     ] as const)
       test(`${path} keeps signs, counts and units with their words`, async ({ page }) => {
+        // Early in the day the story has no steps or sleep yet, so read it in the afternoon.
+        const afternoon = new Date();
+        afternoon.setUTCHours(15, 0, 0, 0);
+        await page.clock.setFixedTime(afternoon);
         await seedDemoSession(page, { story: true });
         await page.goto(path);
         await expect(page.locator("html")).toHaveAttribute("dir", rtl ? "rtl" : "ltr");

@@ -237,6 +237,10 @@ export function PeoplePicker({
     chosenCount.current = value.length;
   }, [value.length]);
   const [open, setOpen] = useState(false);
+  // Until the list is first opened, or something is typed, it holds nobody and looks nobody up:
+  // opening a dialog must not read every contact's profile.
+  const [used, setUsed] = useState(false);
+  if (!used && (open || query)) setUsed(true);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [error, setError] = useState<EntryError>();
   const problem = queryError || (error && t(`sharing.${error}`));
@@ -395,7 +399,7 @@ export function PeoplePicker({
   return (
     <div className="su-people-picker su-stack">
       {/* Keep profile lookups mounted while contacts are filtered out. */}
-      {candidates.map((person) => (
+      {(used ? candidates : []).map((person) => (
         <ContactProfile
           key={person.webId}
           webId={person.webId}
@@ -528,7 +532,7 @@ export function PeoplePicker({
             {t("sharing.noMore")}
           </div>
         )}
-        {options.map((option, index) => (
+        {(used ? options : []).map((option, index) => (
           <div
             role="option"
             tabIndex={-1}
