@@ -373,3 +373,20 @@ it("shows the exact unused booking and confirms before cleanup", async () => {
   expect((await other.load()).reservations).toEqual([]);
   expect(document.body.textContent).not.toContain("Kept 1 booking");
 });
+
+it("offers Undo immediately and doesn't announce a deletion that was refused", async () => {
+  const reply = Promise.withResolvers<void>();
+  vi.spyOn(mocks.store as TripsStore, "deleteTrip").mockImplementationOnce(
+    async () => reply.promise,
+  );
+  await choose("More actions for this trip", "Delete");
+  const pending = toasts().join();
+  const undo = labelled("Undo");
+  await act(async () => reply.reject(new Error("refused")));
+  await wait();
+  expect(undo).toBeDefined();
+  expect(pending).not.toContain("Deleted 'Lisbon'");
+  expect(toasts().join()).not.toContain("Deleted 'Lisbon'");
+  expect(toasts().join()).toContain("Couldn't save this change");
+  expect((await other.load()).trips).toHaveLength(1);
+});

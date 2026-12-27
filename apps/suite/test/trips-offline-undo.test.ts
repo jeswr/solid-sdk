@@ -14,7 +14,7 @@ import { createTripsState } from "../src/apps/trips/state/trips-state";
 import { stay, tripsPod } from "./trips-pod";
 
 const toast = vi.hoisted(() => vi.fn());
-vi.mock("@jeswr/suite-ui", () => ({ toast: { success: toast } }));
+vi.mock("@jeswr/suite-ui", () => ({ toast: Object.assign(toast, { success: toast }) }));
 
 async function away(whole = true) {
   const t = await tripsPod();
@@ -78,7 +78,7 @@ it.each([
   const held = t.second.read();
   const cached = over(held, t.state.getSnapshot());
   expect(cached.trips[0]?.reservations).toEqual([t.room.id]);
-  expect(held?.waiting.map(changeText)[0]).toContain("Restore " + what);
+  expect(held?.waiting.map(changeText)[0]).toContain(`Restore ${what}`);
   if (what === "trip") {
     const empty = over(held, { trips: [], reservations: [] });
     expect(empty.trips[0]?.reservations).toEqual([t.room.id]);

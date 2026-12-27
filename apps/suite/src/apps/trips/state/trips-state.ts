@@ -92,7 +92,7 @@ type Queued = Pending & { complete(saved: boolean): void };
 export type Refused = (message: string) => void;
 /** Puts back what was deleted. It can be called again after it fails, and adds nothing twice. */
 export type Undo = (onSaved?: (local: boolean) => void, onFailed?: () => void) => Promise<boolean>;
-type Removal = Undo & { saved: Promise<boolean> };
+export type Removal = Undo & { saved: Promise<boolean> };
 /** What the undo of a deletion needs to know about it. */
 interface Deletion {
   /** The records just before it, as the pod held them. */
