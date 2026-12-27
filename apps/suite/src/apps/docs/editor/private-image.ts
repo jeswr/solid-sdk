@@ -168,6 +168,8 @@ export function privateImage(
           } else anchor = undefined;
           const text = imageCaption(current.attrs.caption);
           caption.textContent = text ?? "";
+          if (dom.dataset.docsImageState === "loading") dom.setAttribute("aria-busy", "true");
+          else dom.removeAttribute("aria-busy");
           const waiting = dom.dataset.docsImageState === "waiting";
           dom.hidden = waiting;
           const parts: Node[] = [anchor ?? dom];

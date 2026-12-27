@@ -188,6 +188,11 @@ test("keeps a picture and its keyboard description when the tab closes during up
   await expect(card.getByLabel(/Describe this picture/)).toBeFocused();
   await expect(card.getByRole("status")).toContainText("Press Enter to save");
   await page.keyboard.type("Sun over the green hills");
+  // The local picture is visible before its first upload has even completed.
+  await expect
+    .poll(() => body.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(card.locator("img")).toBeVisible();
   await page.screenshot({
     path: `e2e/screenshots/docs-picture-description-${info.project.name}.png`,
   });
@@ -318,6 +323,8 @@ test("keeps a picture replacement and caption through a tab closing mid-upload",
   });
   await details.getByLabel(/Describe this image/).fill("The hill in the evening");
   await details.getByLabel("Caption (optional)").fill("After the walk");
+  for (const name of ["Cancel", "Replace image"])
+    await expect(details.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
   await page.screenshot({
     animations: "disabled",
     path: `e2e/screenshots/docs-picture-replace-${info.project.name}.png`,

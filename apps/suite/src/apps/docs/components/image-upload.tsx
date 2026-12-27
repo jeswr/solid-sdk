@@ -219,11 +219,11 @@ export function ImageUpload({
         if (!open && state !== "uploading") cancel();
       }}
     >
-      <SelectionAnchor editor={editor} />
+      <SelectionAnchor editor={editor} formHeight={captioned ? 490 : undefined} />
       <EditorPopoverContent
         editor={editor}
         aria-label="Image alt text"
-        className={className}
+        className={captioned ? `docs-image-details ${className ?? ""}` : className}
         // A click elsewhere would throw away the picture that is waiting here, and choosing one in
         // the file picker is part of this form.
         onInteractOutside={(event) => {

@@ -1266,6 +1266,18 @@
   max-width: 100%;
   height: auto;
 }
+/* Until the private bytes are available the image has no src. Keep its alt
+   text accessible without showing the browser's broken image icon. */
+@media screen {
+  .docs-image:has(.docs-private-image[aria-busy="true"]) {
+    background: var(--surface-2);
+    border-radius: var(--radius-md);
+  }
+  .docs-private-image[aria-busy="true"] {
+    min-height: 72px;
+    opacity: 0;
+  }
+}
 .docs-page p.is-editor-empty:first-child::before {
   color: var(--foreground-muted);
   content: attr(data-placeholder);
@@ -1543,6 +1555,19 @@
 .docs-form-note {
   color: var(--foreground-muted);
   font-size: 13px;
+}
+.docs-image-details[data-slot] {
+  max-height: var(--radix-popover-content-available-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.docs-image-details .docs-form {
+  gap: 8px;
+}
+.docs-image-details button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .docs-picture-question {
   width: 300px;
