@@ -2,7 +2,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { type PendingDose, pendingDose } from "../lib/browser/pending";
+import { LogConflict, type PendingDose, pendingDose } from "../lib/browser/pending";
 import {
   type DoseOutcome,
   type DoseRecord,
@@ -16,7 +16,7 @@ import { loadDosesFor } from "../lib/data/opening";
 import type { ClinicalRecord } from "../lib/data/records";
 import { diaryDay } from "../lib/diary-time";
 import { unreachable } from "./device-log";
-import { useHealth, useHealthResource } from "./health-context";
+import { useHealth, useHealthResource, type useRecords } from "./health-context";
 
 interface Edit {
   key: string;
@@ -30,9 +30,9 @@ const keyOf = (dose: Pick<DoseRecord, "statement" | "scheduledAt" | "iri">) =>
   dose.scheduledAt ? `${dose.statement} ${dose.scheduledAt.getTime()}` : dose.iri;
 
 /** The logged doses of the last two months, with a tap shown at once and undone if it fails. */
-export function useDoses() {
+export function useDoses(medicines: ReturnType<typeof useRecords>) {
   const { store, session, clock, mutate, opening, device } = useHealth();
-  const { entries, offline, keep, discard, sentDoses, sending } = device;
+  const { entries, offline, keep, discard, sentDoses, sending, failures } = device;
   const copies = useMemo(() => {
     const pending = new Map<string, { dose: DoseRecord; entry: PendingDose }>();
     for (const entry of entries)
@@ -56,12 +56,25 @@ export function useDoses() {
   // A lost reply or a failed storage removal can leave a local copy of an
   // answer that is already on the pod. Its Undo must reach the pod too.
   const local = useMemo(() => {
-    if (!copies.size || !loaded) return copies;
+    if (!copies.size) return copies;
+    const versions = new Map(
+      "data" in medicines ? medicines.data.map(({ iri, etag }) => [iri, etag]) : [],
+    );
     const waiting = new Map(copies);
+    // Only credit the prescription that was open when the person logged this dose.
+    // Keep every copy in the review queue, including conflicts found before a refresh.
+    for (const [iri, { entry }] of waiting)
+      if (
+        !entry.etag ||
+        versions.get(entry.statement) !== entry.etag ||
+        failures.get(entry.id) instanceof LogConflict
+      )
+        waiting.delete(iri);
+    if (!loaded) return waiting;
     for (const dose of loaded.records) waiting.delete(dose.iri);
     if (sentDoses !== loaded.sentDoses) for (const dose of sentDoses) waiting.delete(dose.iri);
     return waiting;
-  }, [copies, loaded, sentDoses]);
+  }, [copies, loaded, sentDoses, medicines, failures]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a fresh read retires finished edits
   useEffect(() => {
     setEdits((current) =>

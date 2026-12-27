@@ -64,7 +64,7 @@ export function useDeviceLog(
   const [list, setList] = useState(none);
   const [sending, setSending] = useState(false);
   const [sentDoses, setSentDoses] = useState<DoseRecord[]>([]);
-  const [failures, setFailures] = useState(new Map<string, string>());
+  const [failures, setFailures] = useState(new Map<string, Error>());
   const busy = useRef(false);
   const tried = useRef(new Set<string>());
   const live = useRef(false);
@@ -135,7 +135,7 @@ export function useDeviceLog(
         forgetEntry(session, entry);
       } catch {
         setFailures((previous) =>
-          new Map(previous).set(entry.id, "Couldn't remove the copy here."),
+          new Map(previous).set(entry.id, new Error("Couldn't remove the copy here.")),
         );
       }
       refresh();
@@ -150,7 +150,7 @@ export function useDeviceLog(
       if (!batch.length) return;
       busy.current = true;
       setSending(true);
-      const errors = new Map<string, string>();
+      const errors = new Map<string, Error>();
       const sent: DoseRecord[] = [];
       try {
         await mutate(
@@ -167,8 +167,10 @@ export function useDeviceLog(
                 errors.set(
                   entry.id,
                   error instanceof LogConflict || error instanceof HealthPrivacyError
-                    ? error.message
-                    : "Couldn't confirm this entry on your pod. Check your connection and try again.",
+                    ? error
+                    : new Error(
+                        "Couldn't confirm this entry on your pod. Check your connection and try again.",
+                      ),
                 );
               }
             }
@@ -288,7 +290,7 @@ export function WaitingToSend({ device, clock }: { device: DeviceLog; clock: Dat
                   {entry.type === "reading" && entry.note && (
                     <p className="hlt-waiting-note">{entry.note}</p>
                   )}
-                  {failures.has(entry.id) && <p role="alert">{failures.get(entry.id)}</p>}
+                  {failures.has(entry.id) && <p role="alert">{failures.get(entry.id)?.message}</p>}
                   <button
                     className="hlt-text-button"
                     type="button"
