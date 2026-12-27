@@ -55,7 +55,7 @@ import {
   Undo2,
   UserPlus,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { calendarEntry } from "../lib/calendar";
 import { count, moment, nameList } from "../lib/format";
@@ -63,6 +63,7 @@ import { guestListText } from "../lib/guest-list-text";
 import { planChange, planOf } from "../lib/invitations";
 import { changeEmail, guestPage, invitationEmail, noteEmail } from "../lib/links";
 import { replyOverview } from "../lib/overview";
+import { sessionGuard } from "../lib/reply-session";
 import { EventDeletionError, explain } from "../state/controller";
 import { useEvents } from "../state/events-context";
 import { useHostedList } from "../state/guest-list";
@@ -95,12 +96,13 @@ function useShareSheet(): boolean {
   }, []);
   return available;
 }
-function shareInviteLink(event: Invitation) {
+function shareInviteLink(event: Invitation, active: () => boolean) {
+  if (!active()) return;
   navigator
-    .share({ title: event.name, url: guestPage(event.url, window.location.origin) })
+    .share({ title: event.name, url: guestPage(event.url) })
     .catch((error: unknown) => {
       // Closing the sheet is a choice, not a failure.
-      if ((error as { name?: string }).name !== "AbortError") copyInviteLink(event);
+      if ((error as { name?: string }).name !== "AbortError") copyInviteLink(event, active);
     });
 }
 type Confirm = "publish" | "unshare" | "open" | "cancel" | "delete";
@@ -109,16 +111,17 @@ const NAMES_SHOWN = 12;
 
 function HostCalendarTime({ event }: { event: Invitation }) {
   const { session, controller } = useEvents();
+  const active = useMemo(() => sessionGuard(session), [session]);
   const [review, setReview] = useState<TimeReview>();
   const [problem, setProblem] = useState("");
   useEffect(() => {
     let current = true;
     void hostedTime(session, event).then(
       (result) => {
-        if (current) setReview(result);
+        if (current && active()) setReview(result);
       },
       (error) => {
-        if (current)
+        if (current && active())
           setProblem(
             error?.status === 403
               ? "You don't have access to this calendar."
@@ -129,11 +132,12 @@ function HostCalendarTime({ event }: { event: Invitation }) {
     return () => {
       current = false;
     };
-  }, [session, event]);
+  }, [session, event, active]);
   if (problem) return <p role="status">{problem}</p>;
   if (!review) return null;
   return (
     <CalendarTime
+      active={active}
       review={review}
       check={() => controller.repository.read(event.url)}
       dismiss={() => setReview(undefined)}
@@ -158,6 +162,7 @@ export function OrganiserDetail({
   onDeleted(): void;
 }) {
   const { session, controller, saving } = useEvents();
+  const active = useMemo(() => sessionGuard(session), [session]);
   const fetch = ownEventFetch(session);
   const draft = event.publication === "draft";
   const cancelled = event.eventStatus === EVENT_STATUS.cancelled;
@@ -188,16 +193,16 @@ export function OrganiserDetail({
     setListFailed(false);
     void controller.repository.invitees(event).then(
       (rows) => {
-        if (live) setInvitees(rows);
+        if (live && active()) setInvitees(rows);
       },
       () => {
-        if (live) setListFailed(true);
+        if (live && active()) setListFailed(true);
       },
     );
     return () => {
       live = false;
     };
-  }, [controller, event.url, stored, attempt]);
+  }, [controller, event.url, stored, attempt, active]);
   // A publication that failed part way can leave people able to open what is a draft again.
   const [access, setAccess] = useState<"private" | "shared" | "unknown">("private");
   const settled = saving === 0;
@@ -209,16 +214,16 @@ export function OrganiserDetail({
     let live = true;
     void controller.repository.isShared(event).then(
       (shared) => {
-        if (live) setAccess(shared ? "shared" : "private");
+        if (live && active()) setAccess(shared ? "shared" : "private");
       },
       () => {
-        if (live) setAccess("unknown");
+        if (live && active()) setAccess("unknown");
       },
     );
     return () => {
       live = false;
     };
-  }, [controller, event.url, event.etag, stored, draft, settled]);
+  }, [controller, event.url, event.etag, stored, draft, settled, active]);
   const guests = invitees ?? [];
   const reachable = guests.filter(({ webId }) => webId);
   const busy = saving > 0 || !stored;
@@ -264,12 +269,14 @@ export function OrganiserDetail({
     try {
       saved = await controller.submit(data, changes, opened);
     } catch (error) {
+      if (!active()) return;
       reread();
       if (!(error instanceof PublicationError)) throw error;
       // The changes are saved; only sharing them failed, which this page can repeat.
       toast.error(error.message);
       return undefined;
     }
+    if (!active()) return;
     if (changes.added.length || changes.removed.length) reread();
     // Until that is read, and if it can't be, nobody who was taken off is written to.
     const removed = new Set<string | undefined>(changes.removed);
@@ -283,7 +290,9 @@ export function OrganiserDetail({
     // Publishing tells everyone on the list; an edit tells only the people it added.
     void (
       opened.publication === "draft" ? latest(saved, guests) : Promise.resolve(changes.added)
-    ).then((people) => sendInvitations(controller, saved, people));
+    ).then((people) => {
+      if (active()) void sendInvitations(controller, saved, people, session);
+    });
     return saved;
   }
   /** The stored guest list, which another tab may have changed before this one published. */
@@ -292,10 +301,14 @@ export function OrganiserDetail({
   async function publish(send: boolean) {
     controller.save({ ...event, publication: "published", modified: new Date() }, [], event);
     await controller.settled();
+    if (!active()) return;
     const saved = controller.saved(event.url);
     if (saved?.publication !== "published") return;
     toast.success("Event published");
-    if (send) await sendInvitations(controller, saved, await latest(saved, guests));
+    if (send) {
+      const people = await latest(saved, guests);
+      if (active()) await sendInvitations(controller, saved, people, session);
+    }
   }
   /** Guests hear of it only when the person ticked that, and only once it is saved. */
   async function cancel(tell: boolean) {
@@ -306,6 +319,7 @@ export function OrganiserDetail({
       event,
     );
     await controller.settled();
+    if (!active()) return;
     const saved = controller.saved(event.url);
     if (saved?.eventStatus !== EVENT_STATUS.cancelled) return;
     await afterCancelling(session, saved, {
@@ -321,34 +335,42 @@ export function OrganiserDetail({
     let guestList: InviteeData[];
     try {
       const { total } = await readReplies(fetch, event.url);
+      if (!active()) return;
       if (total !== 0) return setConfirm("delete");
       guestList = await controller.guestsToKeep(event);
     } catch {
-      return setConfirm("delete");
+      if (active()) setConfirm("delete");
+      return;
     }
+    if (!active()) return;
     let failure: unknown;
     const gone = await controller.remove(event, guestList, (error) => {
       failure = error;
     });
+    if (!active()) return;
     // Offered again after a failure, for as long as putting it back hasn't worked.
     const undo = {
       duration: 10_000,
       action: {
         label: "Undo",
-        onClick: () =>
+        onClick: () => {
+          if (!active()) return;
           void controller.restore(event, guestList).then((restored) => {
+            if (!active()) return;
             if (restored) toast.success(`'${event.name}' is back`);
             else
               toast.error(
                 `Couldn't bring back '${event.name}'. Check your connection, then try Undo again.`,
                 undo,
               );
-          }),
+          });
+        },
       },
     };
     if (!gone) {
       // Only the answer may have been lost: then it is gone, and can still be put back.
       await controller.refresh();
+      if (!active()) return;
       if (controller.saved(event.url)) {
         setAttempt((n) => n + 1);
         // Its guest list may have gone already, so Undo is offered for what is left too.
@@ -370,28 +392,28 @@ export function OrganiserDetail({
     navigator.clipboard
       .writeText(guestListText(event, replyOverview(summary, guests, complete), complete))
       .then(
-        () => toast.success("Guest list copied"),
-        () => toast.error("Couldn't copy the guest list. Allow this site to use the clipboard."),
+        () => active() && toast.success("Guest list copied"),
+        () => active() && toast.error("Couldn't copy the guest list. Allow this site to use the clipboard."),
       );
   }
-  const page = () => guestPage(event.url, window.location.origin);
+  const page = () => guestPage(event.url);
   const act: Record<Confirm, (tell: boolean) => void> = {
     publish: () => void publish(event.visibility === "invitees" || invitable > 0),
     unshare: () =>
       void controller.unshare(event).then((done) => {
-        if (done) toast.success("The event is a private draft again");
+        if (done && active()) toast.success("The event is a private draft again");
       }),
     open: () =>
       void controller.openToLink(event).then((done) => {
-        if (done)
+        if (done && active())
           toast.success("Anyone with the link can open it now", {
-            action: { label: "Copy link", onClick: () => copyInviteLink(event) },
+            action: { label: "Copy link", onClick: () => copyInviteLink(event, active) },
           });
       }),
     cancel: (tell) => void cancel(tell),
     delete: () =>
       void controller.remove(event, guests).then((done) => {
-        if (!done) return;
+        if (!done || !active()) return;
         toast.success(`Deleted '${event.name}'`);
         onDeleted();
       }),
@@ -410,12 +432,12 @@ export function OrganiserDetail({
       Invite people
     </Button>
   ) : sheet ? (
-    <Button disabled={busy} onClick={() => shareInviteLink(event)}>
+    <Button disabled={busy} onClick={() => shareInviteLink(event, active)}>
       <Share2 size={16} aria-hidden="true" />
       Share invite link
     </Button>
   ) : (
-    <Button disabled={busy} onClick={() => copyInviteLink(event)}>
+    <Button disabled={busy} onClick={() => copyInviteLink(event, active)}>
       <Copy size={16} aria-hidden="true" />
       Copy invite link
     </Button>
@@ -456,13 +478,13 @@ export function OrganiserDetail({
                 {live && (
                   <>
                     {(event.visibility === "invitees" || sheet) && (
-                      <DropdownMenuItem onSelect={() => copyInviteLink(event)}>
+                      <DropdownMenuItem onSelect={() => copyInviteLink(event, active)}>
                         <Copy aria-hidden="true" />
                         Copy invite link
                       </DropdownMenuItem>
                     )}
                     {event.visibility === "invitees" && sheet && (
-                      <DropdownMenuItem onSelect={() => shareInviteLink(event)}>
+                      <DropdownMenuItem onSelect={() => shareInviteLink(event, active)}>
                         <Share2 aria-hidden="true" />
                         Share invite link
                       </DropdownMenuItem>
@@ -470,7 +492,7 @@ export function OrganiserDetail({
                     <DropdownMenuItem asChild>
                       <a
                         className="ev-menu-link"
-                        href={invitationEmail(event, guestPage(event.url, window.location.origin))}
+                        href={invitationEmail(event, guestPage(event.url))}
                       >
                         <Mail aria-hidden="true" />
                         Email invitation
@@ -479,7 +501,7 @@ export function OrganiserDetail({
                     <DropdownMenuItem asChild>
                       <a
                         className="ev-menu-link"
-                        href={guestPage(event.url, window.location.origin)}
+                        href={guestPage(event.url)}
                         target="_blank"
                         rel="noreferrer"
                       >
@@ -504,7 +526,7 @@ export function OrganiserDetail({
                 )}
                 {live && reachable.length > 0 && (
                   <DropdownMenuItem
-                    onSelect={() => void sendInvitations(controller, event, guests)}
+                    onSelect={() => void sendInvitations(controller, event, guests, session)}
                   >
                     <Send aria-hidden="true" />
                     Send to guests' inboxes
@@ -542,7 +564,7 @@ export function OrganiserDetail({
                       title="Gives your guests access again, for example after publishing failed part way"
                       onSelect={() =>
                         void controller.reshare(event).then((shared) => {
-                          if (shared) toast.success("Your guests' access is up to date");
+                          if (shared && active()) toast.success("Your guests' access is up to date");
                         })
                       }
                     >
@@ -589,7 +611,7 @@ export function OrganiserDetail({
               guests: toTell,
               rest: others,
             });
-            answeredChange();
+            if (active()) answeredChange();
           }}
           onEmail={() =>
             void emailGuests(session, everyone, (to) =>
@@ -621,7 +643,7 @@ export function OrganiserDetail({
                     disabled={busy}
                     onClick={() =>
                       void controller.unshare(event).then((done) => {
-                        if (done) toast.success("Only you can open it now");
+                        if (done && active()) toast.success("Only you can open it now");
                       })
                     }
                   >
@@ -651,10 +673,12 @@ export function OrganiserDetail({
               onRemove={(reply) =>
                 void controller.repository.removeReply(event, reply.url).then(
                   () => {
+                    if (!active()) return;
                     replies.remove(reply);
                     toast.success("Reply deleted");
                   },
                   () => {
+                    if (!active()) return;
                     toast.error("Couldn't confirm that the reply was deleted. Try again.");
                     replies.reload();
                   },
@@ -673,7 +697,7 @@ export function OrganiserDetail({
                     variant="ghost"
                     size="sm"
                     disabled={busy}
-                    onClick={() => void sendInvitations(controller, event, waiting)}
+                    onClick={() => void sendInvitations(controller, event, waiting, session)}
                   >
                     Remind them
                   </Button>
@@ -688,12 +712,12 @@ export function OrganiserDetail({
                   disabled={busy}
                   onShow={() =>
                     void controller.showGuests(event, true).then((done) => {
-                      if (done) toast.success("Guests can see who's coming");
+                      if (done && active()) toast.success("Guests can see who's coming");
                     })
                   }
                   onHide={() =>
                     void controller.showGuests(event, false).then((done) => {
-                      if (done) toast.success("The list is hidden from guests again");
+                      if (done && active()) toast.success("The list is hidden from guests again");
                     })
                   }
                 />
@@ -819,6 +843,7 @@ export function OrganiserDetail({
             session={session}
             own
             onReply={(reply) => {
+              if (!active()) return;
               replies.add(reply);
               setOpen(undefined);
             }}

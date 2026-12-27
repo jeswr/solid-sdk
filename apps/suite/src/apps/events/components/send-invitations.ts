@@ -1,18 +1,21 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { Invitation, InviteeData } from "@jeswr/solid-events";
 import { toast } from "@jeswr/suite-ui";
 import { shortWebId } from "@/lib/profile/display-name";
 import type { PodSession } from "@/lib/session/pod-session";
 import { count, nameList } from "../lib/format";
 import { cancellationEmail, changeEmail, guestPage } from "../lib/links";
+import { sessionGuard } from "../lib/reply-session";
 import { emailsOf } from "../state/contacts";
 import type { EventsController } from "../state/controller";
 import { tellGuests } from "../state/telling";
 
-export function copyInviteLink(event: Invitation): void {
-  navigator.clipboard.writeText(guestPage(event.url, window.location.origin)).then(
-    () => toast.success("Invite link copied"),
-    () => toast.error("Couldn't copy the link. Open the guest page and copy its address instead."),
+export function copyInviteLink(event: Invitation, current: () => boolean): void {
+  if (!current()) return;
+  navigator.clipboard.writeText(guestPage(event.url)).then(
+    () => current() && toast.success("Invite link copied"),
+    () => current() && toast.error("Couldn't copy the link. Open the guest page and copy its address instead."),
   );
 }
 /** Open a draft in the person's own mail program. */
@@ -40,9 +43,12 @@ export async function afterCancelling(
     rest,
   }: { guests: readonly InviteeData[]; tell: boolean; rest?: string | undefined },
 ): Promise<void> {
+  const current = sessionGuard(session);
+  if (!current()) return;
   const { reached, missed } = tell
     ? await tellGuests(session, event, guests, "cancelled")
     : { reached: [], missed: [...guests] };
+  if (!current()) return;
   const said = [
     "Event cancelled.",
     reached.length > 0 && `Sent to the Solid inbox of ${names(reached)}.`,
@@ -62,9 +68,10 @@ export async function afterCancelling(
     session,
     missed.map(({ webId }) => webId),
   );
+  if (!current()) return;
   toast.warning(said, {
     duration: 30_000,
-    action: { label: "Email guests", onClick: () => openEmail(cancellationEmail(event, emails)) },
+    action: { label: "Email guests", onClick: () => { if (current()) openEmail(cancellationEmail(event, emails)); } },
   });
 }
 /** Tell guests that when or where an event is has changed, and say who could not be reached.
@@ -83,7 +90,10 @@ export async function tellOfChange(
     rest?: string | undefined;
   },
 ): Promise<void> {
+  const current = sessionGuard(session);
+  if (!current()) return;
   const { reached, missed } = await tellGuests(session, event, guests, "changed");
+  if (!current()) return;
   const said = [
     reached.length > 0 && `Sent to the Solid inbox of ${names(reached)}.`,
     missed.length > 0 && `Couldn't reach ${names(missed)} through their inbox.`,
@@ -95,16 +105,19 @@ export async function tellOfChange(
     toast.success(said);
     return;
   }
-  const page = guestPage(event.url, window.location.origin);
+  const page = guestPage(event.url);
   toast.warning(said, {
     duration: 30_000,
     action: {
       label: "Email guests",
-      onClick: () =>
-        void emailsOf(
+      onClick: async () => {
+        if (!current()) return;
+        const emails = await emailsOf(
           session,
           missed.map(({ webId }) => webId),
-        ).then((emails) => openEmail(changeEmail(before, event, page, emails))),
+        );
+        if (current()) openEmail(changeEmail(before, event, page, emails));
+      },
     },
   });
 }
@@ -114,8 +127,11 @@ export async function emailGuests(
   webIds: readonly (string | undefined)[],
   draft: (to: readonly string[]) => string,
 ): Promise<void> {
+  const current = sessionGuard(session);
+  if (!current()) return;
   const people = new Set(webIds.filter((webId) => webId && webId !== session.webId));
   const emails = await emailsOf(session, [...people]);
+  if (!current()) return;
   openEmail(draft(emails));
   const missing = people.size - emails.length;
   if (missing > 0)
@@ -128,15 +144,18 @@ export async function sendInvitations(
   controller: EventsController,
   event: Invitation,
   guests: readonly InviteeData[],
+  session: PodSession,
 ): Promise<void> {
+  const current = sessionGuard(session);
   const people = guests.filter((guest) => guest.webId);
-  if (!people.length) return;
-  const copy = { label: "Copy link", onClick: () => copyInviteLink(event) };
+  if (!people.length || !current()) return;
+  const copy = { label: "Copy link", onClick: () => copyInviteLink(event, current) };
   try {
     const results = await controller.repository.notify(
       event,
       people.map((guest) => guest.webId as string),
     );
+    if (!current()) return;
     const missed = people.filter((_, index) => !results[index]?.delivered);
     if (!missed.length) {
       toast.success(`Invitation sent to ${count(people.length, "guest")}`);
@@ -147,6 +166,7 @@ export async function sendInvitations(
       { action: copy, duration: 10_000 },
     );
   } catch {
+    if (!current()) return;
     toast.error("Couldn't send the invitations. You can share the invite link instead.", {
       action: copy,
     });

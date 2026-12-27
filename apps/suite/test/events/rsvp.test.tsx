@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY GPT-6.3 Astra
 
 import { EVENT_STATUS, type Invitation, RSVP_RESPONSE } from "@jeswr/solid-events";
 import { withJournalLock } from "@jeswr/solid-offline/journal";
@@ -216,6 +217,117 @@ it.each([
     });
   }
 });
+function guest(id: string, active: () => boolean = () => true): PodSession {
+  return {
+    webId: `https://${id}.example/me`,
+    storageUrl: `https://${id}.example/`,
+    displayName: "Tavi",
+    mode: "demo",
+    active,
+    resume: () => false,
+    reset: vi.fn(),
+    subscribe: vi.fn(),
+    fetch: vi.fn(),
+  };
+}
+
+async function edit(host: HTMLElement, field: string, value: string) {
+  const input = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(field);
+  if (!input) throw new Error(`Missing ${field}`);
+  await act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it.each(["offline", "changed", "sent", "failed while open", "reopened"])(
+  "keeps the latest fields if I amend a reply while sending (%s)",
+  async (outcome) => {
+    localStorage.clear();
+    const session = guest("amend");
+    forgetReplies(session.webId);
+    const slow = deferred<Invitation>();
+    const again = vi.fn(() => slow.promise);
+    const fetch = vi.fn(async (input: RequestInfo | URL) => sent(input));
+    const onReply = vi.fn();
+    const props = { event, session, fetch, onReply };
+    let view = await mount(h(RsvpPanel, { ...props, again }));
+    await edit(view.host, "textarea", "The submitted note");
+    await act(() => submit(view.host.querySelector("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(again).toHaveBeenCalledOnce());
+    if (outcome === "reopened") {
+      await view.unmount();
+      view = await mount(h(RsvpPanel, props));
+    }
+    await edit(view.host, "input", "My new name");
+    await edit(view.host, '[name="additionalGuests"]', "3");
+    await edit(view.host, "textarea", "  The newer note  ");
+    await act(() => (view.host.querySelectorAll("button")[1] as HTMLButtonElement).click());
+    if (outcome !== "failed while open") await view.unmount();
+    await act(async () => {
+      if (outcome === "sent") slow.resolve(event);
+      else if (outcome === "changed") slow.resolve({ ...event, location: "New hall" });
+      else slow.reject(new Error("offline"));
+      await withJournalLock(receiptKey(session.webId, event.url), async () => {});
+    });
+    if (outcome === "failed while open") await view.unmount();
+    const saved = readReceipt(session.webId, event.url);
+    if (outcome === "sent")
+      expect(saved).toMatchObject({ response: RSVP_RESPONSE.yes, comment: "The submitted note" });
+    else expect(saved).toBeUndefined();
+    const fresh = await mount(h(RsvpPanel, props));
+    expect(fresh.host.querySelector("textarea")?.value).toBe("  The newer note  ");
+    expect(fresh.host.querySelector("input")?.value).toBe("My new name");
+    expect(fresh.host.querySelector('button[aria-pressed="true"]')?.textContent).toBe("Maybe");
+    expect(fresh.host.textContent).toContain("Unsent reply");
+    if (outcome === "sent") expect(fresh.host.textContent).toContain("You replied: Going");
+    await act(() => (fresh.host.querySelector("button") as HTMLButtonElement).click());
+    expect(fresh.host.querySelector<HTMLInputElement>('[name="additionalGuests"]')?.value).toBe("3");
+    await act(() => submit(fresh.host.querySelector("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(onReply.mock.lastCall?.[0]?.comment).toBe("The newer note"));
+    expect(fresh.host.textContent).not.toContain("Unsent reply");
+    expect(readReceipt(session.webId, event.url)).toMatchObject({ displayName: "My new name", additionalGuests: 3 });
+  },
+);
+
+it.each(["original", "amended", "signed out"])(
+  "only offers a pending reply to the returning account (%s)",
+  async (kind) => {
+    localStorage.clear();
+    let active = true;
+    const session = guest("switch", () => active);
+    forgetReplies(session.webId);
+    const pending = deferred<Invitation>();
+    const again = vi.fn(() => pending.promise);
+    const fetch = vi.fn();
+    const onReply = vi.fn();
+    const props = { event, session, fetch, again, onReply };
+    const view = await mount(h(RsvpPanel, props));
+    await edit(view.host, "textarea", "Private note");
+    await act(() => submit(view.host.querySelector("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(again).toHaveBeenCalledOnce());
+    if (kind !== "original") await edit(view.host, "textarea", "Private amendment");
+    active = false;
+    await view.unmount();
+    if (kind === "signed out") forgetReplies(session.webId);
+    const other = await mount(h(RsvpPanel, { ...props, session: guest("other") }));
+    notices.error.mockClear();
+    pending.reject(new Error("offline"));
+    await withJournalLock(receiptKey(session.webId, event.url), async () => {});
+    expect(other.host.querySelector("textarea")?.value).toBe("");
+    expect(notices.error).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(onReply).not.toHaveBeenCalled();
+    expect(readReceipt(session.webId, event.url)).toBeUndefined();
+    const back = await mount(h(RsvpPanel, { ...props, session: guest("switch") }));
+    expect(back.host.querySelector("textarea")?.value).toBe(
+      kind === "signed out" ? "" : kind === "amended" ? "Private amendment" : "Private note",
+    );
+    expect(back.host.textContent?.includes("Unsent reply")).toBe(kind !== "signed out");
+    expect(again).toHaveBeenCalledOnce();
+  },
+);
+
 it("says who will see the answer above the button that sends it", async () => {
   localStorage.clear();
   const shown = async (patch: Partial<Invitation>, props = {}) => {

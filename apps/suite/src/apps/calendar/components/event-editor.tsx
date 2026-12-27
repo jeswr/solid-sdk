@@ -801,16 +801,16 @@ function EventEditor({
         try {
           const editor = new GuestEvent(session);
           const current = await editor.open(host, initial);
-          if (!live) return;
+          if (!live || session.active?.() === false) return;
           invitations.current = editor;
           setHosting(current);
           setHostNote(current ? "" : `${local} Edit the invitation in Events.`);
         } catch (error) {
-          if (live) setHostNote(`${guestProblem(error, "open")} ${local}`);
+          if (live && session.active?.() !== false) setHostNote(`${guestProblem(error, "open")} ${local}`);
         }
       },
       () => {
-        if (live) setHostNote(`Couldn't check the invitation. ${local}`);
+        if (live && session.active?.() !== false) setHostNote(`Couldn't check the invitation. ${local}`);
       },
     );
     return () => {
@@ -927,29 +927,33 @@ function EventEditor({
   /** Set at the first press, so that a second one before anything is redrawn saves nothing more. */
   const working = useRef(false);
   async function persist(action: "save" | "delete", mode: SeriesMode, shared?: CalendarEvent) {
-    if (working.current) return;
+    const active = () => session.active?.() !== false;
+    if (working.current || !active()) return;
     working.current = true;
     setBusy(true);
     let source: StoredItem<CalendarEvent> | undefined;
     try {
       await invitations.current?.confirm();
+      if (!active()) return;
       source = invitations.current?.stored ?? confirmed.current;
       if (action === "delete") {
         setScope(undefined);
         await remove(source, initial.start, mode);
-        close(placeOf(initial, true));
+        if (active()) close(placeOf(initial, true));
         return;
       }
       const edited = shared ?? assembled();
       setScope(undefined);
       setError("");
       const target: CalendarInfo = calendar ?? (await createFirst());
+      if (!active()) return;
       let created: string | undefined;
       let draft: EmailDraft | undefined;
       if (shared) {
         const { GuestEvent } = await import("../state/guest-event").catch(() => {
           throw new Error("Couldn't load invitations. Your changes are still here. Try again.");
         });
+        if (!active()) return;
         invitations.current ??= new GuestEvent(session);
         draft = await invitations.current.save({
           source,
@@ -970,6 +974,7 @@ function EventEditor({
         );
         created = await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
       }
+      if (!active()) return;
       // A new event never starts in someone else's calendar by itself.
       if (!target.shared) editing?.remember(target.url);
       const invite =
@@ -980,6 +985,7 @@ function EventEditor({
         });
       const note = inviteNote(edited);
       const finish = () => {
+        if (!active()) return;
         setSavedEvent({
           ...savedEventOf(edited, target.url),
           ...(invite ? { invite } : {}),
@@ -991,6 +997,7 @@ function EventEditor({
       else finish();
     } catch (failure) {
       working.current = false;
+      if (!active()) return;
       let message =
         failure instanceof Error ? failure.message : "Couldn't save this event. Please retry.";
       // applySeriesPlan already tried to remove any replacement; one left means that failed.
@@ -998,6 +1005,7 @@ function EventEditor({
         message = "Couldn't finish saving. Save again to retry cleanup; your draft is still here.";
       if (shared && invitations.current) {
         const { guestProblem } = await import("../state/guest-event");
+        if (!active()) return;
         const stored = invitations.current.stored;
         if (stored) {
           confirmed.current = stored;
@@ -1019,9 +1027,9 @@ function EventEditor({
         if (latest) confirmed.current = latest;
         message = "This event changed elsewhere. Review your draft and save again.";
       }
-      setError(message);
+      if (active()) setError(message);
     } finally {
-      setBusy(false);
+      if (active()) setBusy(false);
     }
   }
   function request(action: "save" | "delete") {

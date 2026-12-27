@@ -19,8 +19,13 @@ import { calendarEntry } from "@/apps/events/lib/calendar";
 import { inviteesFrom, MAX_INVITED } from "@/apps/events/lib/forms";
 import { planChange, planOf, rememberHostOffer } from "@/apps/events/lib/invitations";
 import { guestPage, invitationEmail } from "@/apps/events/lib/links";
-import { replySession } from "@/apps/events/lib/reply-session";
-import { EventChangedError, EventsController, explain } from "@/apps/events/state/controller";
+import { sessionGuard } from "@/apps/events/lib/reply-session";
+import {
+  EventChangedError,
+  EventsController,
+  explain,
+  withInvitationLock,
+} from "@/apps/events/state/controller";
 import type { PodSession } from "@/lib/session/pod-session";
 import { type CalendarEvent, calendarIO, type StoredItem } from "../lib/model";
 import { entryDocumentName, entryEvent, sameEntry } from "./add-to-calendar";
@@ -126,19 +131,20 @@ function sameGuests(expected: readonly InviteeData[], listed: readonly InviteeDa
  */
 export class GuestEvent {
   private readonly controller: EventsController;
-  private readonly device;
+  private readonly current;
   private readonly id = crypto.randomUUID();
   private draft?: Invitation;
   private revised?: Invitation;
+  private reviewed: Hosting | undefined;
   /** Guest records this form has successfully put on its private draft. */
   private readonly added = new Map<string, InviteeData>();
   private entry?: StoredItem<CalendarEvent>;
   private pending: StoredItem<CalendarEvent> | undefined;
   private move:
-    | { url: string; data: CalendarEvent; check(): Promise<string | undefined> }
+    | { url: string; data: CalendarEvent; check(): Promise<string | undefined>; finish?: () => Promise<void> }
     | undefined;
   constructor(private readonly session: PodSession) {
-    this.device = replySession(session.webId);
+    this.current = sessionGuard(session);
     this.controller = new EventsController(
       createEventsRepository({
         fetch: session.fetch,
@@ -147,6 +153,8 @@ export class GuestEvent {
         demo: session.mode === "demo",
         factory: DataFactory,
         checkInvitees: (url, listed) => {
+          if (url === this.reviewed?.event.url && !sameGuests(this.reviewed.guests, listed))
+            throw new EventChangedError();
           if (url !== this.draft?.url) return;
           // An identical account, name and time can be another tab's replacement record.
           if (
@@ -158,7 +166,9 @@ export class GuestEvent {
       }),
       // Only submit() is used here. It reports errors to the form.
       guestProblem,
-      toast.warning,
+      (message) => {
+        if (this.current()) toast.warning(message);
+      },
     );
   }
 
@@ -187,12 +197,13 @@ export class GuestEvent {
    * Only the exact contents just written are a starting point for another edit. */
   async confirm(): Promise<void> {
     if (this.move) {
-      const { url, data, check } = this.move;
+      const { url, data, check, finish } = this.move;
       const etag = await check();
       if (etag) {
         const found = await storedEvent(this.session, url);
         if (found?.url !== url || found.etag !== etag) throw new EventChangedError();
         await versionOf(async () => found, url, data);
+        await finish?.();
         this.entry = found;
       }
       this.move = undefined;
@@ -271,11 +282,8 @@ export class GuestEvent {
       throw new EventChangedError();
     // Guest records can change independently of the invitation. For a new draft, the
     // repository also checks the exact records when it removes or grants access.
-    const checkGuests = async () => {
-      const listed = await repository.invitees(invitation);
-      if (hosting && !sameGuests(hosting.guests, listed)) throw new EventChangedError();
-    };
-    await checkGuests();
+    const listed = await repository.invitees(invitation);
+    if (hosting && !sameGuests(hosting.guests, listed)) throw new EventChangedError();
     const uid = entities.Event.subject(invitation.url);
     const url = new URL(entryDocumentName(uid), target.container).href;
     const written = { ...edited, uid, inCalendar: `${target.url}#it` };
@@ -283,8 +291,11 @@ export class GuestEvent {
     const from = this.entry ?? source;
     const progress: SeriesReplacement = {
       current: replacement.current,
-      trackMove: (check) => {
+      trackMove: (check, retry) => {
         this.move = { url, data: written, check };
+        if (retry) this.move.finish = async () => {
+          if (await storedEvent(this.session, from.url)) await retry();
+        };
       },
     };
     try {
@@ -309,8 +320,8 @@ export class GuestEvent {
     }
     this.entry = { url, data: written, etag: null };
     await this.confirm();
-    await checkGuests();
     if (!before) {
+      await repository.invitees(invitation);
       for (const webId of this.added.keys()) {
         if (additions.some((guest) => guest.webId === webId)) continue;
         await repository.removeInvitee(invitation, webId);
@@ -322,16 +333,24 @@ export class GuestEvent {
         for (const guest of missing) this.added.set(guest.webId as string, guest);
       }
     }
-    // On an existing invitation never give a new guest access to text the host just removed.
-    const saved = await controller.submit(data, { added: [], removed: [] }, invitation);
-    if (this.device.ended) throw new GuestError("You've signed out.");
+    // Check the guests the host saw up to the write itself. Only then add anyone new,
+    // so they can't see text the host just removed.
+    this.reviewed = hosting;
+    let saved: Invitation;
+    try {
+      saved = await controller.submit(data, { added: [], removed: [] }, invitation);
+    } finally {
+      this.reviewed = undefined;
+    }
+    if (!this.current()) throw new GuestError("You've signed out.");
     rememberHostOffer(this.session, saved, true);
     if (before && additions.length) {
       this.revised = saved;
-      await repository.addInvitees(saved, additions);
+      await withInvitationLock(saved.url, () => repository.addInvitees(saved, additions));
+      if (!this.current()) return;
     }
     // All writes are confirmed. A failed delivery must never repeat the save.
-    if (additions.length) void sendInvitations(controller, saved, additions);
+    if (additions.length) void sendInvitations(controller, saved, additions, this.session);
     if (hosting?.guests.length && planChange(planOf(hosting.event), saved))
       void tellOfChange(this.session, {
         before: hosting.event,
@@ -342,7 +361,8 @@ export class GuestEvent {
     return {
       label: "Email invitation",
       recipients: emails.join(", "),
-      open(value) {
+      open: (value) => {
+        if (!this.current()) return "Open this invitation again with the account you used.";
         const addresses = value.split(/[,\n]/);
         if (addresses.length + people.length > MAX_INVITED)
           return `Invite up to ${MAX_INVITED} people at a time.`;
@@ -352,7 +372,7 @@ export class GuestEvent {
           if (!email) return "Check the email addresses. Separate them with commas.";
           to.set(email.toLowerCase(), email);
         }
-        const link = guestPage(saved.url, window.location.origin);
+        const link = guestPage(saved.url);
         openEmail(invitationEmail(saved, link, [...to.values()]));
       },
     };

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Changing who is invited, and deleting, on the memory pod through the real pod-access code.
 
 import { readContainerMembers } from "@jeswr/ldp-container";
@@ -6,6 +7,7 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   appendRsvp,
+  createEventsRepository,
   EVENT_STATUS,
   type EventData,
   entities,
@@ -369,6 +371,27 @@ const ownerModes = async (pod: Awaited<ReturnType<typeof open>>, target: string)
   (await pod.access.grants(target)).filter((g) => g.agent === OWNER).flatMap((g) => g.modes);
 
 for (const model of ["wac", "acp"] as const) {
+  it(`checks reviewed guests just before editing an already shared invitation on ${model}`, async () => {
+    const pod = await open(model);
+    const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+    const editor = createEventsRepository({
+      owner: OWNER,
+      storageRoot: ROOT,
+      fetch: pod.fetch,
+      ...(model === "acp" && { acpDialect: "css" }),
+      checkInvitees: (at, guests) => {
+        expect(at).toBe(url);
+        if (guests.some((person) => person.webId !== CLEO)) throw new Error("Unreviewed guest");
+      },
+    });
+    const other = between(pod.storage, () => pod.repository.addInvitees(event, [guest(TAVI)]));
+    const result = await editor.update(event, { ...event, description: "For Cleo" }).catch((e) => e);
+    expect(other.ran).toBe(true);
+    expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"], [TAVI]: ["read"] });
+    expect(await pod.repository.read(url)).toEqual(event);
+    expect(result).toEqual(new Error("Unreviewed guest"));
+  });
+
   it(`can stop a publication on ${model} when the reviewed list changes during sharing`, async () => {
     const pod = await open(model, {
       checkInvitees: (at, guests) => {

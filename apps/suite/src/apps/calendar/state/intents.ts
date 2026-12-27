@@ -14,6 +14,7 @@ import { buildEvent, CalendarHttpError } from "../lib/model";
 import type { SeriesMode, SeriesReplacement } from "./editing";
 import { reviveEventWrite } from "./outbox";
 import type { EventWrite } from "./repository";
+import { isRefusal } from "./write-status";
 
 type Create = Extract<EventWrite, { kind: "create" }>;
 type Change = Exclude<EventWrite, { kind: "create" }>;
@@ -439,6 +440,12 @@ export function createSeriesIntents(
               return (await read(original.url)) ? undefined : etag;
             }),
           );
+          // During a move the original may still disappear after a timeout. Keep the
+          // verified copy and the checkpoint. Replay can finish the conditional DELETE.
+          if (operation.mode === "all" && !isRefusal(error)) {
+            recovery.warn(pendingWarning);
+            throw error;
+          }
         }
         try {
           // A lost original response must be reconciled before removing its replacement.

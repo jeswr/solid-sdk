@@ -4,7 +4,7 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { parseLinkHeaders } from "@jeswr/storage-capabilities";
 import { wacView } from "@/lib/wac-view";
 import type { CalendarDate, CalendarEvent, StoredItem } from "../lib/model";
-import { CalendarHttpError, calendarIO } from "../lib/model";
+import { CalendarHttpError, calendarIO, deserializeDataset, isEntryDocument, serializeDataset, versionEntry } from "../lib/model";
 import { planSeriesEdit, type SeriesMode, type SeriesMutations } from "./editing";
 import type { CalendarAccount } from "./repository";
 import { createTrash, type Deletion, TRASH_DAYS } from "./trash";
@@ -80,7 +80,13 @@ const NEW = { "If-None-Match": "*" };
  */
 async function putBack(account: CalendarAccount, url: string, copy: StoredCopy): Promise<void> {
   const send = transport(account);
-  const { document, rules } = copy;
+  const { rules } = copy;
+  let { document } = copy;
+  if (isEntryDocument(url)) {
+    const dataset = await deserializeDataset(document.body, url);
+    versionEntry(url, dataset);
+    document = { type: "text/turtle", body: await serializeDataset(dataset) };
+  }
   if (!rules) {
     await put(send, url, document, NEW);
     return;

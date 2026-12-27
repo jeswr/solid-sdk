@@ -19,6 +19,7 @@ import { entryDocumentName, isEntryDocument } from "./add-to-calendar";
 import type { WrittenChange } from "./outbox";
 import type { CalendarAccount, EventWrite } from "./repository";
 import { accountOf, type CalendarInfo, dateKey, type Occurrence } from "./view";
+import { isRefusal } from "./write-status";
 
 /** The calendar whose events folder an address is in. */
 export const calendarHolding = (
@@ -294,7 +295,7 @@ export interface SeriesMutations {
 export interface SeriesReplacement {
   current: { url: string; etag: string | null; durable?: boolean } | undefined;
   /** A caller with more work to do can check a move whose last response was lost. */
-  trackMove?(check: () => Promise<string | undefined>): void;
+  trackMove?(check: () => Promise<string | undefined>, finish?: () => Promise<void>): void;
 }
 export async function removeReplacement(
   mutations: SeriesMutations,
@@ -410,6 +411,14 @@ export async function applySeriesPlan({
       else await mutations.delete(source.url, etag, compound);
     } else if (plan.original) created = await create(plan.original, false);
   } catch (failure) {
+    const version = replacement.current?.etag;
+    if (moving && version && !isRefusal(failure)) {
+      // The copy is confirmed, but the original DELETE may still land. The editor
+      // must verify the copy before it can finish the move without a journal.
+      replacement.current = undefined;
+      replacement.trackMove?.(async () => version, () => mutations.delete(source.url, etag, true, true));
+      throw failure;
+    }
     // Compensate before the preview goes, so the old occurrence never shows beside a
     // replacement; if that delete fails, `replacement` keeps it for the caller to retry.
     await removeReplacement(mutations, replacement).catch(() => undefined);

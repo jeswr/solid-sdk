@@ -57,9 +57,10 @@ export function AddToCalendar({
   // Only the latest click may report: closing and reopening starts again.
   const run = useRef(0);
   async function attempt(work: (show: (state: State) => void) => Promise<void>) {
+    if (session.active?.() === false) return;
     const mine = ++run.current;
     const show = (next: State) => {
-      if (run.current === mine) setState(next);
+      if (run.current === mine && session.active?.() !== false) setState(next);
     };
     try {
       await work(show);
@@ -80,6 +81,7 @@ export function AddToCalendar({
     attempt(async (show) => {
       show({ step: "working", label: `Adding to ${target.title}…` });
       const result = await addEntries(session, calendars, target, entries);
+      if (session.active?.() === false) return;
       try {
         localStorage.setItem(lastCalendarKey(session.webId), target.url);
       } catch {
@@ -91,6 +93,7 @@ export function AddToCalendar({
     attempt(async (show) => {
       show({ step: "working", label: "Finding your calendars…" });
       const { calendars, warnings } = await discoverCalendars(session);
+      if (session.active?.() === false) return;
       const [only] = calendars;
       const unread = warnings.find(({ error }) => !isGone(error));
       if (unread) throw unread.error;
@@ -105,6 +108,7 @@ export function AddToCalendar({
     attempt(async (show) => {
       show({ step: "working", label: "Creating your calendar…" });
       const url = await createCalendar(session, "Personal", PALETTE[0] as string);
+      if (session.active?.() === false) return;
       const { calendars } = await discoverCalendars(session);
       const made = calendars.find((calendar) => calendar.url === url);
       if (!made) throw new Error("The new calendar could not be read");

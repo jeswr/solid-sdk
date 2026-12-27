@@ -17,12 +17,13 @@ import {
   tellOfChange,
 } from "../src/apps/events/components/send-invitations";
 import { calendarEntry } from "../src/apps/events/lib/calendar";
-import { EventChangedError } from "../src/apps/events/state/controller";
+import { EventChangedError, EventsController } from "../src/apps/events/state/controller";
 import { ownCalendar } from "../src/apps/events/state/own-calendar";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { purgeAccountRecords } from "../src/lib/session/app-draft-cleanup";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { PUBLIC_SUITE_URL } from "../src/lib/urls";
 import "./drive-ui-dom";
 
 vi.mock("../src/apps/events/components/send-invitations", () => ({
@@ -133,6 +134,7 @@ it("saves one private invitation and one matching entry, then tells the guest on
     expect.anything(),
     expect.objectContaining({ url: event.url }),
     [expect.objectContaining(guest)],
+    session,
   );
   const uid = calendarEntry(event).source;
   const url = new URL(entryDocumentName(uid), calendar.container).href;
@@ -186,6 +188,44 @@ it("does not bring a host record back when the editor finishes publishing after 
   expect(await repo.list()).toMatchObject([{ publication: "published" }]);
   expect(Object.keys(localStorage).filter((key) => key.startsWith("events:reply:"))).toEqual([]);
   expect(sendInvitations).not.toHaveBeenCalled();
+});
+
+it("doesn't tell guests after switching accounts while the new guest is being added", async () => {
+  await save.save(change());
+  const item = save.stored as StoredItem<CalendarEvent>;
+  const [event] = await repo.list();
+  if (!event) throw new Error("Missing invitation");
+  let active = true;
+  const editor = new GuestEvent({ ...session, active: () => active });
+  const hosting = await editor.open(event.url, item.data);
+  refuse = (method, url) => {
+    if (method === "PUT" && url.includes("/invitees/")) active = false;
+    return undefined;
+  };
+  vi.clearAllMocks();
+  const input = {
+    ...change(item),
+    hosting,
+    guests: { people: [other], emails: [] },
+    edited: { ...item.data, location: "Private venue" },
+  };
+  await editor.save(input).catch(() => undefined);
+  expect(active).toBe(false);
+  expect(sendInvitations).not.toHaveBeenCalled();
+  expect(tellOfChange).not.toHaveBeenCalled();
+});
+
+it("does not open the previous account's email draft", async () => {
+  let active = true;
+  const editor = new GuestEvent({ ...session, active: () => active });
+  const email = await editor.save({
+    ...change(),
+    guests: { people: [], emails: ["sam@example.org"] },
+  });
+  if (!email) throw new Error("Missing email draft");
+  active = false;
+  email.open(email.recipients);
+  expect(openEmail).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -257,6 +297,53 @@ it.each([
   expect(attempts).toBe(failure === "refused" ? 2 : 1);
   expect(sendInvitations).toHaveBeenCalledOnce();
 });
+
+it.each(["journal", "form"])(
+  "keeps the copy when a move times out before the original DELETE lands (%s)",
+  async (path) => {
+    const url = `${calendar.container}walk.ttl`;
+    await io.saveEvent(url, { ...appointment(), uid: "walk" }, { create: true });
+    const input = change(await io.loadEvent(url));
+    let delayed: (() => Promise<Response>) | undefined;
+    const account: PodSession = {
+      ...session,
+      fetch: async (input, init) => {
+        if (init?.method === "DELETE" && String(input) === url) {
+          if (delayed) return new Response(null, { status: 403 });
+          delayed = () => session.fetch(input, init);
+          return new Response(null, { status: 504 });
+        }
+        return session.fetch(input, init);
+      },
+    };
+    const box = createEventOutbox(DEMO_WEBID, localStorage,
+      eventMutations(account, vi.fn(), vi.fn(), vi.fn()), vi.fn(), vi.fn(),
+      { ...account, notice: vi.fn(), warn: vi.fn() },
+    );
+    const mutations = path === "journal"
+      ? { ...input.mutations, compound: box.compound, resolve: box.resolve }
+      : { ...input.mutations, delete: calendarIO(account.fetch, DEMO_ROOT).removeEvent };
+    const editor = new GuestEvent(account);
+    await expect(editor.save({ ...input, mutations })).rejects.toMatchObject({ status: 504 });
+    expect(delayed).toBeDefined();
+    expect((await session.fetch(url)).status).toBe(200);
+    const copies = await addresses();
+    expect(copies).toHaveLength(1);
+    // Refusal of a retry tells us nothing about the first request.
+    await expect(editor.confirm()).rejects.toMatchObject({ status: 403 });
+    expect(await addresses()).toEqual(copies);
+    expect((await repo.list())[0]?.publication).toBe("draft");
+    expect(sendInvitations).not.toHaveBeenCalled();
+    expect((await delayed?.())?.ok).toBe(true);
+    expect((await session.fetch(url)).status).toBe(404);
+    const copy = await io.loadEvent(copies[0] as string);
+    expect(copy?.data.description).toBe(input.edited.description);
+    await editor.save({ ...input, mutations, edited: { ...input.edited, name: "My new title" } });
+    expect(await addresses()).toEqual(copies);
+    expect((await repo.list())[0]).toMatchObject({ publication: "published", name: "My new title" });
+    expect(sendInvitations).toHaveBeenCalledOnce();
+  },
+);
 
 it("leaves the original in place and the draft private on a calendar refusal, then retries that draft", async () => {
   const url = `${calendar.container}walk.ttl`;
@@ -331,6 +418,7 @@ it("updates a linked event and tells the existing and new guests about the same 
     expect.anything(),
     expect.objectContaining({ url: event.url }),
     [expect.objectContaining(other)],
+    session,
   );
   expect(input.mutations.create).not.toHaveBeenCalled();
 });
@@ -372,6 +460,24 @@ it("offers an addressed email draft only after the person asked to share by link
   expect(decodeURIComponent(vi.mocked(openEmail).mock.calls[0]?.[0] as string)).toContain(
     "bcc=sam@example.org,lee@example.org",
   );
+});
+
+it("the invitation emailed from the installed app opens on the Suite website", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  try {
+    const email = await save.save({
+      ...change(),
+      guests: { people: [], emails: ["sam@example.org"] },
+    });
+    if (!email) throw new Error("No invitation draft");
+    email.open(email.recipients);
+    const mail = new URL(vi.mocked(openEmail).mock.calls[0]?.[0] as string);
+    const page = new URL(mail.searchParams.get("body")?.split("\n").at(-1) as string);
+    expect(page.href.split("?")[0]).toBe(`${PUBLIC_SUITE_URL}/events/view`);
+    expect(page.searchParams.get("event")).toBe((await repo.list())[0]?.url);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it("refuses to share an all-day event, a repeat, someone else's calendar, or a guest list that needs fixing", async () => {
@@ -521,6 +627,67 @@ it("refuses a guest added as publication reads the final audience", async () => 
   expect(await repo.invitees(event)).toHaveLength(2);
   expect(result).toBeInstanceOf(EventChangedError);
   expect(sendInvitations).not.toHaveBeenCalled();
+});
+
+it("keeps an edit private when a guest joins a published invitation during its version check", async () => {
+  await save.save(change());
+  const item = save.stored as StoredItem<CalendarEvent>;
+  const [event] = await repo.list();
+  if (!event) throw new Error("Missing invitation");
+  let joined = false;
+  const editor = new GuestEvent({
+    ...session,
+    fetch: async (input, init) => {
+      if (!joined && init?.method === "HEAD" && String(input) === event.url && editor.stored) {
+        joined = true;
+        await repo.addInvitees(event, [
+          { ...other, event: `${event.url}#it`, invitedAt: new Date(now) },
+        ]);
+        expect((await repo.read(event.url)).etag).toBe(event.etag);
+      }
+      return session.fetch(input, init);
+    },
+  });
+  const hosting = await editor.open(event.url, item.data);
+  expect(hosting?.guests).toMatchObject([guest]);
+  const edited = { ...item.data, description: "For Sam alone", location: "South pier" };
+  const result = await editor.save({ ...change(item), edited, hosting }).catch((error) => error);
+  expect(joined).toBe(true);
+  expect((await io.loadEvent(item.url))?.data.description).toBe(edited.description);
+  expect((await repo.read(event.url)).description).toBe(event.description);
+  expect(await repo.invitees(event)).toHaveLength(2);
+  expect(result).toBeInstanceOf(EventChangedError);
+  expect(tellOfChange).not.toHaveBeenCalled();
+  expect(sendInvitations).toHaveBeenCalledOnce();
+});
+
+it("serialises a second tab's guest change with the final invitation write", async () => {
+  await save.save(change());
+  const item = save.stored as StoredItem<CalendarEvent>;
+  const [event] = await repo.list();
+  if (!event) throw new Error("Missing invitation");
+  const failed = vi.fn();
+  const tab = new EventsController(repo, failed);
+  const editor = new GuestEvent({
+    ...session,
+    fetch: async (input, init) => {
+      if (init?.method === "PUT" && String(input) === event.url) {
+        void tab.invite(event, [
+          { ...other, event: `${event.url}#it`, invitedAt: new Date(now) },
+        ]);
+        // Let the other tab run while the conditional write is still in flight.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      return session.fetch(input, init);
+    },
+  });
+  const hosting = await editor.open(event.url, item.data);
+  const edited = { ...item.data, description: "For Sam alone" };
+  await editor.save({ ...change(item), edited, hosting });
+  await tab.settled();
+  expect((await repo.read(event.url)).description).toBe(edited.description);
+  expect(await repo.invitees(event)).toMatchObject([guest]);
+  expect(failed).toHaveBeenCalledWith(expect.any(EventChangedError));
 });
 
 it("explains failures without exposing a private address", async () => {

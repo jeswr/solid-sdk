@@ -27,7 +27,7 @@ import {
   responseText,
   writeReceipt,
 } from "../lib/invitations";
-import { replySession } from "../lib/reply-session";
+import { type ReplyDraft, replySession, sessionGuard } from "../lib/reply-session";
 
 const RESPONSES = [
   [RSVP_RESPONSE.yes, Check],
@@ -44,14 +44,7 @@ const needsAnotherLook = (shown: Invitation, now: Invitation) =>
   now.publication !== shown.publication ||
   planChange(planOf(shown), now) !== undefined;
 
-export function RsvpPanel({
-  event,
-  fetch,
-  session,
-  again,
-  onReply,
-  own = false,
-}: {
+interface RsvpProps {
   event: Invitation;
   fetch: typeof globalThis.fetch;
   session?: PodSession | undefined;
@@ -60,43 +53,47 @@ export function RsvpPanel({
   onReply(reply: Reply, answered: Invitation): void;
   /** The organiser adding themselves to their own event. */
   own?: boolean;
-}) {
+}
+
+export function RsvpPanel(props: RsvpProps) {
+  return <ReplyForm key={receiptKey(props.session?.webId, props.event.url)} {...props} />;
+}
+
+function ReplyForm({ event, fetch, session, again, onReply, own = false }: RsvpProps) {
   const id = useId();
-  const [response, setResponse] = useState<RsvpData["response"]>(RSVP_RESPONSE.yes);
-  const [sent, setSent] = useState<RsvpData["response"]>();
+  const [{ device, active, receipt, held }] = useState(() => {
+    const device = replySession(session?.webId);
+    const active = sessionGuard(session);
+    const receipt = active() ? readReceipt(session?.webId, event.url) : undefined;
+    const draft = active() ? device.unsent.get(event.url) : undefined;
+    // A different anonymous guest may have replied on this device.
+    const held = !session && receipt?.guestKey && receipt.guestKey !== draft?.guestKey ? undefined : draft;
+    return { device, active, receipt, held };
+  });
+  const [draft, setDraft] = useState<ReplyDraft>(() => held ?? {
+    response: receipt?.response ?? RSVP_RESPONSE.yes,
+    name: receipt?.displayName ?? session?.displayName ?? "",
+    extra: String(receipt?.additionalGuests ?? 0),
+    comment: receipt?.comment ?? "",
+    guestKey: receipt?.guestKey ?? crypto.randomUUID(),
+  });
+  const { response, name, extra, comment } = draft;
+  const [sent, setSent] = useState(receipt?.response);
   const [sending, setSending] = useState(false);
-  const [unsent, setUnsent] = useState(false);
-  const [name, setName] = useState(session?.displayName ?? "");
-  const [extra, setExtra] = useState("0");
-  const [comment, setComment] = useState("");
-  const guestKey = useRef<string>(crypto.randomUUID());
-  const revision = useRef(0);
+  const [unsent, setUnsent] = useState(Boolean(held));
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
-    const receipt = readReceipt(session?.webId, event.url);
-    if (receipt?.guestKey) guestKey.current = receipt.guestKey;
-    if (receipt?.response) {
-      setResponse(receipt.response);
-      setSent(receipt.response);
-    }
-    if (receipt?.displayName !== undefined) setName(receipt.displayName);
-    if (receipt?.additionalGuests !== undefined) setExtra(String(receipt.additionalGuests));
-    if (receipt?.comment !== undefined) setComment(receipt.comment);
-    const draft = replySession(session?.webId).unsent.get(event.url);
-    setUnsent(Boolean(draft));
-    if (draft) {
-      guestKey.current = receipt?.guestKey ?? draft.guestKey;
-      setResponse(draft.response);
-      setName(draft.name);
-      setExtra(draft.extra);
-      setComment(draft.comment);
-    }
     return () => {
       live.current = false;
-      ++revision.current;
     };
-  }, [event.url, session?.webId]);
+  }, []);
+  function edit(change: Partial<ReplyDraft>) {
+    if (!active()) return;
+    const next = { ...draft, ...change };
+    device.unsent.set(event.url, next);
+    setDraft(next);
+  }
   const closed = event.eventStatus !== EVENT_STATUS.scheduled || event.publication !== "published";
   const over = (event.endDate ?? event.startDate) < new Date();
   const deadlinePassed = event.rsvpDeadline && event.rsvpDeadline < new Date();
@@ -128,36 +125,23 @@ export function RsvpPanel({
         <form
           onSubmit={(formEvent) => {
             formEvent.preventDefault();
-            if (sending) return;
+            if (sending || !active()) return;
             const reply: RsvpData = {
               event: entities.Event.subject(event.url),
               ...(session ? { agent: session.webId } : {}),
               displayName: name.trim(),
-              guestKey: guestKey.current,
+              guestKey: draft.guestKey,
               response,
               additionalGuests: response === RSVP_RESPONSE.yes ? Number(extra || 0) : 0,
               comment: comment.trim(),
               repliedAt: new Date(),
             };
-            const generation = ++revision.current;
-            const device = replySession(session?.webId);
+            // Keep raw fields through navigation or an account switch. Only a confirmed
+            // send of this exact draft can clear it. Later edits belong to the next reply.
+            device.unsent.set(event.url, draft);
             setSending(true);
-            // Moving to another page ends this form, not the reply. The shell can still finish
-            // a requested save after closing the app, but never after an account change.
-            const current = () => live.current && generation === revision.current;
-            const keepIfClosed = () => {
-              if (!current())
-                device.unsent.set(event.url, {
-                  response,
-                  name,
-                  extra,
-                  comment,
-                  guestKey: reply.guestKey ?? guestKey.current,
-                });
-            };
             const canFinish = () =>
-              !device.ended &&
-              (session?.active?.() !== false || (!live.current && session.resume?.() === true));
+              active() || (!device.ended && !live.current && session?.resume?.() === true);
             const send = async () => {
               if (!canFinish()) return;
               const now = (await again?.()) ?? event;
@@ -181,20 +165,22 @@ export function RsvpPanel({
             void withJournalLock(receiptKey(session?.webId, event.url), send).then(
               (result) => {
                 if (!canFinish()) return;
-                if (current()) setSending(false);
+                if (live.current) setSending(false);
                 if (!result) {
-                  keepIfClosed();
+                  if (!active()) return;
+                  if (live.current) setUnsent(true);
                   toast.warning(
                     "Your reply wasn't sent, because the host has just changed this event. Check the details, then send it.",
                   );
                   return;
                 }
-                device.unsent.delete(event.url);
-                if (current()) {
-                  setUnsent(false);
+                if (device.unsent.get(event.url) === draft) device.unsent.delete(event.url);
+                if (live.current) {
+                  setUnsent(device.unsent.has(event.url));
                   setSent(response);
                 }
                 onReply(result.result, result.now);
+                if (!active()) return;
                 if (result.saved)
                   toast.success(own ? "You're on the list" : "Your reply has been sent");
                 else
@@ -203,9 +189,11 @@ export function RsvpPanel({
                   );
               },
               (error: unknown) => {
-                if (!canFinish()) return;
-                if (current()) setSending(false);
-                keepIfClosed();
+                if (!active()) return;
+                if (live.current) {
+                  setSending(false);
+                  setUnsent(true);
+                }
                 toast.error(
                   (error as { status?: number }).status === 403
                     ? "You don't have access. Your reply wasn't sent."
@@ -223,7 +211,7 @@ export function RsvpPanel({
                 className="ev-response-option"
                 variant={response === value ? "default" : "outline"}
                 aria-pressed={response === value}
-                onClick={() => setResponse(value)}
+                onClick={() => edit({ response: value })}
               >
                 <Icon size={16} aria-hidden="true" />
                 {responseText(value)}
@@ -235,7 +223,7 @@ export function RsvpPanel({
             <Input
               id={`${id}-name`}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => edit({ name: e.target.value })}
               required
               maxLength={100}
               autoComplete="name"
@@ -253,7 +241,7 @@ export function RsvpPanel({
                 max={20}
                 step={1}
                 value={extra}
-                onChange={(e) => setExtra(e.target.value)}
+                onChange={(e) => edit({ extra: e.target.value })}
               />
             </div>
           )}
@@ -266,7 +254,7 @@ export function RsvpPanel({
               maxLength={2000}
               rows={2}
               value={comment}
-              onChange={(e) => setComment(e.target.value)}
+              onChange={(e) => edit({ comment: e.target.value })}
               placeholder="Dietary needs, arrival time…"
             />
           </div>

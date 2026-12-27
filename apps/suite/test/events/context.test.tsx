@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { setGrants } from "@jeswr/pod-access/roles";
 import { EVENT_STATUS } from "@jeswr/solid-events";
 import { toast } from "@jeswr/suite-ui";
@@ -59,6 +60,28 @@ it("owns an account controller, refreshes on online/subscription and fences it a
   await controller.refresh();
   expect(controller.snapshot()).toBe(before);
 });
+it("keeps background notices with the active account", async () => {
+  let active = true;
+  const session = { ...fixture(), active: () => active };
+  const view = await mount(h(EventsProvider, { session, children: h(Probe) }));
+  await vi.waitFor(() => expect(view.host.textContent).toBe("Ready"));
+  const warning = vi.spyOn(toast, "warning");
+  const error = vi.spyOn(toast, "error");
+  const alert = () => {
+    value.controller.onWarning("Check your event");
+    value.controller.onFailure(new Error("Could not save"));
+  };
+  alert();
+  expect(warning).toHaveBeenCalledOnce();
+  expect(error).toHaveBeenCalledOnce();
+  active = false;
+  alert();
+  expect(warning).toHaveBeenCalledOnce();
+  expect(error).toHaveBeenCalledOnce();
+  warning.mockRestore();
+  error.mockRestore();
+});
+
 // The access that an organiser had given to a draft in another app went without a word.
 it("says so when an edit takes away access that somebody had to a draft", async () => {
   vi.mocked(ensureEventsSample).mockResolvedValue(undefined);

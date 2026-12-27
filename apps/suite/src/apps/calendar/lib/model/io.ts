@@ -22,6 +22,16 @@ import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { createConcurrentMapper } from "@/lib/parallel";
 
+export function isEntryDocument(url: string): boolean {
+  return /\/from-[0-9a-f]{40}\.ttl$/.test(url);
+}
+
+/** Entries made by another app reuse the same address. Give the document (not the
+ * event) a fresh version so even a content-based ETag can't revive an old DELETE. */
+export function versionEntry(url: string, dataset: DatasetCore, version = crypto.randomUUID()) {
+  new ModelNode(url, dataset, DataFactory).setText(`${NS.SCHEMA}version`, version);
+}
+
 export class CalendarHttpError extends Error {
   constructor(
     readonly status: number,
@@ -82,12 +92,32 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
     const data = parse(finalUrl, dataset);
     return data === undefined ? undefined : { url: finalUrl, etag, data };
   }
+  async function current(url: string, expected: string) {
+      strongEtag(expected);
+      let latest: Awaited<ReturnType<typeof fetchRdf>>;
+      try {
+        latest = await fetchRdf(document(url), {
+          fetch: scoped,
+          headers: { "Cache-Control": "no-cache" },
+        });
+      } catch (error) {
+        // Transport errors propagate as they are.
+        if (!(error instanceof RdfFetchError && error.status !== undefined)) throw error;
+        const gone = error.status === 404 || error.status === 410;
+        throw new CalendarHttpError(gone ? 412 : error.status, null);
+      }
+      // Never merge another document's objects, or another version's, into this one.
+      if (latest.url !== document(url) || latest.etag !== expected)
+        throw new CalendarHttpError(412, latest.etag ?? null);
+      return latest;
+  }
   async function put(
     url: string,
     dataset: DatasetCore,
     precondition: { create: true } | { etag: string },
   ): Promise<string | null> {
     document(url);
+    if (isEntryDocument(url)) versionEntry(url, dataset);
     const headers = new Headers({ "Content-Type": "text/turtle" });
     if ("create" in precondition) headers.set("If-None-Match", "*");
     else headers.set("If-Match", strongEtag(precondition.etag));
@@ -155,23 +185,13 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
         const series = await (origin?.stored ?? stored)(source);
         return put(url, buildEvent(url, data, series, source), precondition);
       }
-      const expected = strongEtag(precondition.etag);
-      let latest: Awaited<ReturnType<typeof fetchRdf>>;
-      try {
-        latest = await fetchRdf(document(url), {
-          fetch: scoped,
-          headers: { "Cache-Control": "no-cache" },
-        });
-      } catch (error) {
-        // Transport errors propagate as they are.
-        if (!(error instanceof RdfFetchError && error.status !== undefined)) throw error;
-        const gone = error.status === 404 || error.status === 410;
-        throw new CalendarHttpError(gone ? 412 : error.status, null);
-      }
-      // Never merge another document's objects, or another version's, into this one.
-      if (latest.url !== document(url) || latest.etag !== expected)
-        throw new CalendarHttpError(412, latest.etag ?? null);
+      const latest = await current(url, precondition.etag);
       return put(url, buildEvent(url, data, latest.dataset), precondition);
+    },
+    /** Keep every statement, including ones the event editor cannot represent. */
+    async renewEntry(url: string, etag: string) {
+      const { dataset } = await current(url, etag);
+      return put(url, dataset, { etag });
     },
     listResources,
     async eventsInRange(
