@@ -144,6 +144,17 @@ export function isPictureFile(name: string, contentType: string | null) {
   return PICTURE_NAME.test(name) && contentType?.split(";")[0] === pictureType(name);
 }
 
+// An empty record is distinct from an older form with no record. Never
+// write a deletion that the next read would reject as too large.
+const EMPTY_RECEIPT = "# forms-files-v1 \n";
+function fittingReceipt(turtle: string, receipt: string) {
+  if (!receipt) return "";
+  const room = MAX_FORM_BYTES - new TextEncoder().encode(turtle).byteLength;
+  if (room < EMPTY_RECEIPT.length)
+    throw new Error("This form is too large to record the deletion.");
+  return receipt.length <= room ? receipt : EMPTY_RECEIPT;
+}
+
 const strongVersion = (etag: string | null): etag is string => !!etag && /^"[^"\r\n]*"$/.test(etag);
 async function fileStamp(form: string, url: string, etag: string) {
   const bytes = new TextEncoder().encode(JSON.stringify([form, url, etag]));
@@ -309,7 +320,7 @@ export interface FormsStore {
   /** Delete pictures that were left behind when a page closed before the form named them. */
   tidyPictures(stored: StoredForm): Promise<void>;
   /** Deletes the form and every answer to it. Close it first. */
-  remove(stored: StoredForm, onKept?: (urls: string[]) => void): Promise<void>;
+  remove(stored: StoredForm, onKept?: (urls: string[]) => void, reason?: "expiry"): Promise<void>;
   /** How many answers are in the folder, counting a retried answer once. */
   count(form: FormModel): Promise<number>;
   /** When each answer first arrived, newest first. */
@@ -493,14 +504,14 @@ export function createFormsStore(options: {
     };
     return { stored, dataset: result.dataset };
   };
-  // A receipt only authorises versions found independently in the form's own
-  // folders. A missing or stripped comment can only leave more files behind.
-  const parts = async (form: StoredForm) => {
+  // For older Trash entries, only readable answers and the uploads they
+  // name, dated no later than the deletion, can be identified independently.
+  const parts = async (form: StoredForm, older?: Date) => {
     const { model } = form;
     const files = new Map<string, string | null>();
     if (model.quiz) {
       const key = keyUrl(form.url);
-      if (await exists(storage, key)) files.set(key, form.key?.etag ?? null);
+      if (await exists(storage, key)) files.set(key, older ? null : (form.key?.etag ?? null));
     }
     let answers: string;
     try {
@@ -510,6 +521,9 @@ export function createFormsStore(options: {
     }
     const pictures = picturesFolder(model.shape);
     const shown = picturesOf(model);
+    const readOlder = (older || form.erasing) && answerReader(model);
+    const unverified = (folder: string, modified?: Date | null) =>
+      older && (folder !== answers || !modified || modified > older);
     for (const folder of [answers, pictures]) {
       try {
         const before = await storage.head(folder, { revalidate: true });
@@ -524,6 +538,7 @@ export function createFormsStore(options: {
           if (
             child.kind !== "resource" ||
             !/^[^/?#]+$/.test(name) ||
+            unverified(folder, child.modified) ||
             (folder === pictures && !shown.has(name))
           ) {
             files.set(url, null);
@@ -535,8 +550,15 @@ export function createFormsStore(options: {
         const claimed = new Set<string>();
         await mapConcurrent(children, async (url) => {
           try {
+            // A listing can predate a correction. Date the version itself.
+            const checked = older && (await storage.head(url, { revalidate: true }));
+            if (unverified(folder, checked?.lastModified)) {
+              files.set(url, null);
+              return;
+            }
             if (folder === pictures || fileOwner(url)) {
-              const { contentType, etag } = await storage.head(url, { revalidate: true });
+              const { contentType, etag } =
+                checked ?? (await storage.head(url, { revalidate: true }));
               files.set(
                 url,
                 folder === answers || isPictureFile(url.slice(folder.length), contentType)
@@ -549,14 +571,18 @@ export function createFormsStore(options: {
               maxBytes: MAX_ANSWER_BYTES,
               revalidate: true,
             });
-            const { subject } = readEnvelope(dataset, model.shape);
+            if (checked && (etag !== checked.etag || !strongVersion(etag))) {
+              files.set(url, null);
+              return;
+            }
+            const { subject } = readOlder ? readOlder(dataset) : readEnvelope(dataset, model.shape);
             const id =
               subject.startsWith(answers) &&
               /^([\w-]+)\.ttl#response$/.exec(subject.slice(answers.length))?.[1];
             if (id)
               for (const file of uploads.get(id) ?? [])
                 if (readFileName(dataset, file)) claimed.add(file);
-            files.set(url, id ? etag : null);
+            files.set(url, id || (readOlder && subject.startsWith(`${url}#`)) ? etag : null);
           } catch (error) {
             if (missing(error)) return;
             if (folder === pictures || interrupted(error)) throw error;
@@ -564,7 +590,7 @@ export function createFormsStore(options: {
           }
         });
         for (const url of children) if (fileOwner(url) && !claimed.has(url)) files.set(url, null);
-        files.set(folder, before.etag);
+        files.set(folder, unverified(folder, before.lastModified) ? null : before.etag);
       } catch (error) {
         if (!missing(error)) throw error;
       }
@@ -574,10 +600,14 @@ export function createFormsStore(options: {
   async function receiptOf(form: StoredForm) {
     const file = await storage.read(form.url, { revalidate: true, maxBytes: MAX_FORM_BYTES });
     if (file.etag !== form.etag) throw new FormChangedError((await readForm(form.url)).stored);
-    return /^# forms-files-v1 [\da-f ]*\n/.exec(await file.text())?.[0] ?? "";
+    const text = await file.text();
+    // A damaged or newer record grants no permission to infer one.
+    return (
+      /^# forms-files-v1 [\da-f ]*\n/.exec(text)?.[0] ??
+      (/^# forms-files-/m.test(text) ? EMPTY_RECEIPT : "")
+    );
   }
-  async function recordParts(form: StoredForm) {
-    const files = await parts(form);
+  async function recordParts(form: StoredForm, files: Map<string, string | null>) {
     const tags = await mapConcurrent([...files], async ([url, etag]) =>
       strongVersion(etag) ? fileStamp(form.url, url, etag) : "",
     );
@@ -624,10 +654,7 @@ export function createFormsStore(options: {
     receipt = "",
   ) => {
     const turtle = await serialize(graph);
-    const body =
-      receipt && new TextEncoder().encode(receipt + turtle).byteLength <= MAX_FORM_BYTES
-        ? receipt + turtle
-        : turtle;
+    const body = fittingReceipt(turtle, receipt) + turtle;
     // Only the tab that actually restored this version may undo its previous access change.
     const previous = attempts.get(url);
     if (retry) attempts.set(url, graph);
@@ -871,7 +898,7 @@ export function createFormsStore(options: {
         model.deleted
           ? stored.model.deleted
             ? await receiptOf(stored)
-            : await recordParts(stored)
+            : await recordParts(stored, await parts(stored))
           : "",
       );
       // On the way out there is no time to wait for one save before the other.
@@ -947,26 +974,30 @@ export function createFormsStore(options: {
         if (version) await deleteVersion(storage, address, version);
       }
     },
-    async remove(form, onKept) {
+    async remove(form, onKept, reason) {
       const { url, model, erasing } = form;
       let { etag } = form;
-      const partsNow = await parts(form);
+      let receipt = model.deleted ? await receiptOf(form) : "";
+      // Only a fresh Delete forever can record an older entry's answers.
+      // Expiry and Finish deleting always use the record already on file.
+      const older =
+        model.deleted && !receipt && !erasing && reason !== "expiry"
+          ? new Date(model.deleted)
+          : undefined;
+      const partsNow = await parts(form, older);
       if (model.deleted) {
-        const receipt = await receiptOf(form);
+        // Claim the exact deletion before touching its files. A retry uses
+        // the same receipt even after the original tab closes.
+        if (!erasing) {
+          const turtle = await serialize(documentOf({ ...model, shape: `${url}#deleting` }));
+          receipt = fittingReceipt(turtle, older ? await recordParts(form, partsNow) : receipt);
+          await put(url, etag, receipt + turtle, false);
+        }
         const known = new Set(receipt.trimEnd().split(" "));
         await mapConcurrent([...partsNow], async ([address, version]) => {
           if (!strongVersion(version) || !known.has(await fileStamp(url, address, version)))
             partsNow.set(address, null);
         });
-        // Claim the exact deletion before touching its files. A retry uses
-        // the same receipt even after the original tab closes.
-        if (!erasing)
-          await put(
-            url,
-            etag,
-            receipt + (await serialize(documentOf({ ...model, shape: `${url}#deleting` }))),
-            false,
-          );
         const { stored } = await readForm(url);
         if (
           !stored.erasing ||

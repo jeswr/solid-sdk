@@ -94,8 +94,8 @@ location, before they are sent (`components/prepare-picture.ts`, with Publish's 
   On moving a form to Trash, Forms records versions of the pictures, answers, folders and
   private key in a Turtle comment. It contains no file names or answers. Delete forever,
   automatic expiry and interrupted deletions use that same record and conditional requests.
-  If the record is missing, a file has changed or a folder cannot be verified, Forms keeps
-  those items and shows their locations. A failed copy can remove only its own uploads.
+  Without a record, pictures stay in storage. Forms shows the locations of files it could
+  not verify. A failed copy can remove only its own uploads.
 - Opening a form checks every file in the folder against the saved picture names and types.
   Retrying a picture upload at an existing address checks both the type and the bytes.
   An access check removes only its own temporary document, using its original version.
@@ -217,6 +217,10 @@ can undo its access change. A lost reply leaves the restored form private.
 Moving a form to Trash records the versions of its pictures, quiz key, answers and named
 uploads. Forms checks that the files belong to this form before removing them. It leaves
 unrecognised or changed files and any folder that still holds something, and lists what stayed.
+
+For older entries without a record, only an explicit Delete forever can record readable answers
+to this form and the uploads they name. Storage must confirm their versions and date them no
+later than the deletion. Automatic expiry and Finish deleting use only an existing record.
 
 Before removing anything permanently, the store conditionally changes the shape subject from
 `#form` to `#deleting`. The form stays in Trash with Finish deleting if a request is interrupted.
