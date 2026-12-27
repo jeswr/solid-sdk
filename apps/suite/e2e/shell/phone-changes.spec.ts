@@ -107,7 +107,9 @@ test("the first task can wait before this phone has ever opened the Inbox", asyn
   await page.goto("/settings/offline");
   await connected(page, false);
   await page.goto("/tasks/inbox");
-  await expect(page.getByRole("heading", { name: "Your Inbox is empty" })).toBeVisible();
+  // It used to say "Your Inbox is empty", which nobody can know before the pod has answered.
+  const unread = page.getByText("Can't reach your tasks");
+  await expect(unread).toBeVisible();
   await page.keyboard.press("q");
   const title = page.getByRole("textbox", { name: "Task title", exact: true });
   await title.fill("Catch the first train");
@@ -119,12 +121,14 @@ test("the first task can wait before this phone has ever opened the Inbox", asyn
   await expect(waiting(page)).toBeVisible();
   await page.reload();
   await expect(train).toContainText("Waiting to sync");
+  await expect(unread).toBeVisible();
   await page.goto("/settings/offline");
   await expect(waiting(page)).toBeVisible();
   await settled(page);
   await page.goto("/tasks/inbox");
   await expect(train).toHaveCount(1);
   await expect(train).not.toContainText("Waiting to sync");
+  await expect(unread).toBeHidden();
 });
 
 test("Tasks keeps a new task and a rename in order, and refuses permanent deletion offline", async ({
