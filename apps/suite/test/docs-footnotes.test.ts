@@ -528,6 +528,39 @@ describe("Markdown", () => {
     expect(read(json)).toEqual(["FirstLast{More}"]);
     expect(json.content?.[0]?.content?.[1]?.type).toBe("hardBreak");
   });
+  it("keeps a colon after a reference in the sentence and its definition in the note", async () => {
+    const source = "Fact[^a]: here\n\n[^a]: Hello";
+    const file = Object.assign(new File([source], "notes.md"), { text: async () => source });
+    const { json, skipped } = await convertImport(file, session, upload, () => {});
+    expect(read(json)).toEqual(["Fact{Hello}: here"]);
+    expect(skipped).toEqual([]);
+    expect(read(importMarkdown(exportMarkdown(json), "again.md", "editable").json)).toEqual(
+      read(json),
+    );
+    expect(read(importMarkdown(source, "body.md").json)).toEqual(["Fact[^a]: here", "[^a]: Hello"]);
+  });
+
+  it("recognises colons beside repeated references in containers and keeps unpaired signs literal", () => {
+    const source = [
+      "> One[^x]: first",
+      "- Two[^x]:second",
+      "Unused[^y]: here",
+      "`Code[^z]: sample`",
+      "[^x]: Rule",
+      "[^z]: Keep this",
+    ].join("\n\n");
+    const { json, skipped } = importMarkdown(source, "list.md", "editable");
+    expect(read(json)).toEqual([
+      "One{Rule}: first",
+      "Two{Rule}:second",
+      "Unused[^y]: here",
+      "Code[^z]: sample",
+      "[^z]: Keep this",
+    ]);
+    expect(new Set(jsonFootnotes(json)).size).toBe(1);
+    expect(skipped).toEqual([{ label: "Footnotes preserved as text", count: 1 }]);
+  });
+
   it("keeps both definitions in the text when a note label is ambiguous", () => {
     const source = "Plan[^a] and notes[^b]\n\n[^a]: Earlier\n\n[^a]: Later\n\n[^b]: Confirmed";
     const { json } = importMarkdown(source, "notes.md", "editable");
