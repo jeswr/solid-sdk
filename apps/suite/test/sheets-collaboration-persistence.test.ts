@@ -1501,6 +1501,8 @@ it("keeps a refused person's words when somebody else fills in the same cell", a
       : undefined,
   );
   try {
+    // The device tidies a long record a second later, by writing the whole document again.
+    for (let i = 0; i < 520; i++) edit(runtime, `Draft ${i}`);
     edit(runtime, "Too late");
     await expect(runtime.flush()).rejects.toMatchObject({ status: 403 });
     h.setHook(() => undefined);
@@ -1514,10 +1516,17 @@ it("keeps a refused person's words when somebody else fills in the same cell", a
     expect(JSON.stringify(runtime.doc.toJSON())).toContain("Theirs");
     expect(JSON.stringify(runtime.doc.toJSON())).not.toContain("Half typed");
     expect(JSON.stringify(runtime.snapshotForCopy(book.snapshot))).toContain("Half typed");
+    await new Promise((resolve) => setTimeout(resolve, 1200));
     await runtime.destroy().catch(() => {});
     const later = await open(true);
     expect(JSON.stringify(later.snapshotForCopy(book.snapshot))).toContain("Half typed");
-    await later.destroy();
+    // Then the right to read goes too.
+    (later as unknown as { refuse: (error: Error, reading: boolean) => void }).refuse(
+      new SheetStorageError(403, null),
+      true,
+    );
+    expect(JSON.stringify(later.snapshotForCopy(book.snapshot))).toContain("Half typed");
+    await later.destroy().catch(() => {});
     // Allowed to write again: the device keeps the whole spreadsheet, and a copy is only the grid.
     const again = await open(false);
     const denied = new SheetStorageError(403, null);

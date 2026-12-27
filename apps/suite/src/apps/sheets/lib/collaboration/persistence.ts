@@ -397,6 +397,7 @@ export class WorkbookCollaboration {
       if (this.writeRefusal && this.device && origin !== this.provider) {
         this.device.state = Y.mergeUpdates([this.device.state, update]);
         this.mirror?._storeUpdate(update, origin);
+        this.keepUntidied();
       }
       if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + THERE_FOR_MS;
     });
@@ -437,15 +438,20 @@ export class WorkbookCollaboration {
    * person's own state apart from it, here for a copy and on the device for the next opening.
    */
   private keepOwn() {
+    // Losing the right to read as well must not replace what was kept before others wrote.
+    if (this.device) return;
     this.device = {
       id: crypto.randomUUID(),
       state: Y.encodeStateAsUpdate(this.doc),
       layout: this.layout,
     };
-    if (!this.mirror) return;
-    this.doc.off("update", this.mirror._storeUpdate);
-    // Tidying the device's copy would write the whole document to it.
-    clearTimeout(this.mirror._storeTimeoutId);
+    if (this.mirror) this.doc.off("update", this.mirror._storeUpdate);
+    this.keepUntidied();
+  }
+
+  /** Tidying the device's copy would write the whole document to it, others' values included. */
+  private keepUntidied() {
+    clearTimeout(this.mirror?._storeTimeoutId);
   }
 
   /** Only called after an explicit transition back to Write. Keep any failed
