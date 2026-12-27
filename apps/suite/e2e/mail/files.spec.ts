@@ -189,9 +189,20 @@ test("a conversation prints as its messages, without the app around them", async
   await expect(page.locator(".mail-message-content")).toHaveCount(await messages.count());
 
   await page.emulateMedia({ media: "print", colorScheme: "dark" });
-  await expect(page.locator(".suite-shell")).toHaveCSS("background-color", "rgb(255, 255, 255)");
-  await expect(page.locator(".mail-thread")).toHaveCSS("color", "rgb(0, 0, 0)");
-  await expect(messages.first().locator("time")).toHaveCSS("color", "rgb(68, 68, 68)");
+  // The browser's own black on white, whatever the screen shows.
+  const paper = await page.evaluate(() => {
+    const sheet = document.body.appendChild(document.createElement("div"));
+    sheet.style.cssText = "color-scheme: light; background: Canvas; color: CanvasText";
+    const { backgroundColor, color } = getComputedStyle(sheet);
+    sheet.style.color = "color-mix(in srgb, CanvasText 73%, Canvas)";
+    const muted = getComputedStyle(sheet).color;
+    sheet.remove();
+    return { background: backgroundColor, ink: color, muted };
+  });
+  expect(paper.background).not.toBe(screenColour);
+  await expect(page.locator(".suite-shell")).toHaveCSS("background-color", paper.background);
+  await expect(page.locator(".mail-thread")).toHaveCSS("color", paper.ink);
+  await expect(messages.first().locator("time")).toHaveCSS("color", paper.muted);
   await expect(
     page.getByRole("heading", { name: "A bright afternoon by the river", exact: true }),
   ).toBeVisible();

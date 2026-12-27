@@ -914,25 +914,26 @@
   border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
-/* On paper: the open conversation, in dark ink also when the screen is dark. */
+/* On paper: the open conversation, in dark ink also when the screen is dark.
+   `color-scheme` makes the system colours black on white. */
 @media print {
   html:has(.mail-thread),
   body:has(.mail-thread),
   .suite-shell:has(.mail-thread) {
     color-scheme: light;
-    background: #fff;
-    color: #000;
+    background: Canvas;
+    color: CanvasText;
   }
   .mail-thread {
-    --foreground: #000;
-    --foreground-muted: #444;
-    --primary: #000;
-    --app-mail: #000;
+    --foreground: CanvasText;
+    --foreground-muted: color-mix(in srgb, CanvasText 73%, Canvas);
+    --primary: CanvasText;
+    --app-mail: CanvasText;
     --surface: transparent;
     --surface-2: transparent;
-    --border: #bbb;
+    --border: color-mix(in srgb, CanvasText 27%, Canvas);
     padding: 0;
-    color: #000;
+    color: CanvasText;
   }
   .suite-shell .mail-thread :focus-visible {
     outline: none;
@@ -994,7 +995,7 @@
   .mail-attachment {
     border: 0;
     padding: 0;
-    color: #000;
+    color: CanvasText;
     background: none;
   }
 }
