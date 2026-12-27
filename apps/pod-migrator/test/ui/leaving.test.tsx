@@ -520,19 +520,31 @@ describe("choosing what to move", () => {
     expect(big.getByText(/ask its service for more room/)).toBeVisible();
   });
 
-  it("finishes with a reason for keeping a folder private after a copied file was left out", async () => {
+  it.each([
+    "file",
+    "folder",
+  ])("shows how to share a folder kept private by a left-out %s", async (kind) => {
     const folder = `${fresh}photos/`;
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,
       copied: [`${fresh}notes.txt`],
-      skipped: [{ url: `${old}photos/me.jpg`, reason: reasons.leftOut }],
+      skipped: [
+        {
+          url: old + (kind === "file" ? "photos/me.jpg" : "photos/trip/"),
+          reason: reasons.leftOut,
+        },
+      ],
       stillPrivate: [folder],
       foldersWithKeptItems: [folder],
     });
     await review();
     await run();
+    expect(screen.getByRole("heading", { name: "Some folders stayed private" })).toBeVisible();
     expect(screen.getByText("Still private in your new pod (1)")).toBeVisible();
-    expect(screen.getByText(/Sharing this folder could reveal/)).toBeVisible();
+    expect(screen.getByText(/Sharing this folder could reveal/).closest("li")).toHaveTextContent(
+      "photos/",
+    );
+    expect(screen.getByText(/Keep the move record/)).toHaveTextContent(/include.*again.*share/i);
     expect(screen.queryByText(/stayed only in your old pod/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove move record" })).toBeVisible();

@@ -335,6 +335,7 @@ function resultTitle(
   if (result.unshared?.length) return "Sharing is not finished";
   if (!result.verified && (after.uncertain || result.copied.length || after.already.length))
     return "Some copies need checking";
+  if (result.foldersWithKeptItems?.length) return "Some folders stayed private";
   const behind = after.leftOut.length + after.tooBig.length;
   if (result.copied.length)
     return behind ? `Copied, except ${files(behind)}` : "Your move is finished";

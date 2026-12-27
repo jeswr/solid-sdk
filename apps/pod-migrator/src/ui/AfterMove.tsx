@@ -141,12 +141,18 @@ export function StillPrivate({
       <p className="muted">
         Only you can open these in the new pod. Check who should have access before you share them.
       </p>
+      {held.size > 0 && (
+        <p>
+          Keep the move record. Include those items again in a later plan to share their folders.
+          We’ll check the files and rules first.
+        </p>
+      )}
       <ul>
         {urls.slice(0, 200).map((url) => (
           <li key={url} className="report-path">
             {podPath(url, root)}
             {held.has(url) && (
-              <span> Sharing this folder could reveal files you left out or chose to keep.</span>
+              <span> Sharing this folder could reveal items you left out or chose to keep.</span>
             )}
           </li>
         ))}

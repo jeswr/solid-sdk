@@ -215,9 +215,11 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      parent rule. A default cannot change access to a child, even if an owner made it
      private while the old pod still allowed public Read.
      A listed item the person excluded or chose to keep can block the grant on its
-     folder and on enclosing folders. Finish those folders without granting access or
-     leaving the grant pending. Report the reason only for folders confirmed private
-     at the end. A skipped file absent from the listing cannot block the folder.
+     folder and on enclosing folders. Keep each grant pending with its lock version.
+     Exclude it from the prompt to continue this plan after verification. A later
+     plan that includes the item can finish sharing after the same ownership and
+     child checks. Report the reason only for folders confirmed private at the end.
+     A skipped file absent from the listing cannot block the folder.
      Serialize and validate the grant before the last checks. On every attempt, check
      descendants and groups first, then read old rules from the root down, ending
      with the folder's own rule. For a file, read back the copy, check the original

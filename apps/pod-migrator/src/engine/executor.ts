@@ -1065,8 +1065,8 @@ export async function executeMigration(
         for (const child of await targetMembers(state.target, parentUrl, opts.signal)) {
           const entry = accounted.get(child);
           if (!entry) {
-            // A deliberate omission that is actually in this listing is
-            // final. Carry that decision up through nested folders. An
+            // A deliberate omission in this listing holds back the folder
+            // for this plan. Carry it up through nested folders. An
             // unexpected child or a transient failure can still be retried.
             if (keptItems.has(child) || foldersWithKeptItems.has(child))
               foldersWithKeptItems.add(folder);
@@ -1194,7 +1194,6 @@ export async function executeMigration(
       );
       if (!shared) {
         accounted.delete(current);
-        if (foldersWithKeptItems.has(current)) waiting.delete(current);
         return;
       }
       waiting.delete(current);
@@ -1250,6 +1249,9 @@ export async function executeMigration(
       if (!entry.skipped && !waiting.has(current)) await record(entry, "verified");
       progress("verify", index + 1, checked.length, current);
     }
+    // Keep the pending sharing receipt and its lock version for a later
+    // plan. Continue cannot make progress with the same exclusions.
+    for (const folder of foldersWithKeptItems) waiting.delete(folder);
     if (stillPrivate.size || waitingForRoom.length) {
       for (const entry of resources) {
         const { targetUrl, kind } = entry.state.resource;
@@ -1306,9 +1308,7 @@ export async function executeMigration(
               ? reasons.links
               : !checked.length
                 ? "No copies to check"
-                : result.stopped
-                  ? "What arrived is verified"
-                  : "Migration verified",
+                : "What arrived is verified",
       );
     }
   } catch (error) {
