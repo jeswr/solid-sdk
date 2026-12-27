@@ -106,6 +106,31 @@ it("puts a picture beside a question, says what it shows, and takes it out again
   await waitFor(() => expect(pod.has(url)).toBe(true), { timeout: 5_000 });
 });
 
+it("keeps what is typed about a new picture while it replaces another", async () => {
+  // The words used to vanish when the picture arrived.
+  const { choose, stored } = await setup();
+  await choose("top of the form");
+  const words = () => screen.findByLabelText("What the picture shows");
+  fireEvent.change(await words(), { target: { value: "The old stall" } });
+  await waitFor(async () => expect((await stored()).picture?.description).toBe("The old stall"));
+  const first = (await stored()).picture?.name;
+  let arrive = () => {};
+  prepared.make.mockImplementationOnce(
+    () => new Promise((resolve) => (arrive = () => resolve(png()))),
+  );
+  await choose("top of the form");
+  fireEvent.change(await words(), { target: { value: "The new stall" } });
+  await waitFor(() => expect(prepared.make).toHaveBeenCalledTimes(2));
+  arrive();
+  await waitFor(async () => {
+    const { picture } = await stored();
+    expect(picture?.name).not.toBe(first);
+    expect(picture?.description).toBe("The new stall");
+  });
+  await choose("top of the form");
+  await waitFor(async () => expect((await stored()).picture?.description ?? "").toBe(""));
+});
+
 it("puts a picture where its question has moved to, and nowhere once the question is gone", async () => {
   const { button, choose, stored, form } = await setup();
   const waiting: (() => void)[] = [];

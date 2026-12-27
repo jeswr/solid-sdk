@@ -45,9 +45,14 @@ export function PictureEditor({
     setAdding(true);
     setProblem(undefined);
     try {
+      const said = picture?.description ?? "";
       const added = await pictures.add(file);
-      // What was said of the picture it replaces isn't true of this one.
-      change(() => added);
+      // What was said of the picture it replaces isn't true of this one. Words typed while
+      // it was being added are about the new one.
+      change((now) => {
+        const typed = now?.description;
+        return typed && typed !== said ? { ...added, description: typed } : added;
+      });
       arriving.current = "words";
     } catch (error) {
       setProblem(
