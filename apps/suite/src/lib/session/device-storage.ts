@@ -353,7 +353,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // New event forms and unsent replies, including a guest's separate replies to individual dates.
   {
     prefix: "events:form:",
-    owns: byWebId,
+    owns: (rest, { webId }) => rest.split("\0", 1)[0] === webId,
     signedOut: (rest) => rest.startsWith("anonymous\0"),
     shared: true,
     atSignOut: "delete",
