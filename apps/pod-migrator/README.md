@@ -203,6 +203,8 @@ SUITE_E2E_CHROMIUM=/path/to/chromium pnpm --filter @jeswr/app-pod-migrator test:
   300 files alongside damaged Turtle, a 429, a lost connection and a closed tab. A second tab
   tries to continue during the move. The tests check that an excluded file stays behind
   and that a public folder and a folder shared with one friend regain their sharing.
+  One journey leaves out a copied file, reloads the page and includes the file again.
+  It checks that the folder regains its sharing without another upload.
 - `e2e/live/move.spec.ts` moves a pod between two plain Community Solid Servers.
 
 `podspaces.ts` stands in for PodSpaces: WebIDs outside the pod, one storage origin, and rules that
