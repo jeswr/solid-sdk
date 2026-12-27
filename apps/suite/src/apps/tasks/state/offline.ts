@@ -224,6 +224,10 @@ function version({ title, dueDate, allDay, state }: TaskDetails): string {
 export class TasksOffline {
   private cleared = false;
   private deviceInbox = false;
+  /** What Tasks shows is only what was added here: the pod's own tasks were never read. */
+  get unread(): boolean {
+    return this.deviceInbox;
+  }
   private readonly receipts = new Set<
     (url: string, local: string, remote: string | null) => void
   >();
@@ -1405,9 +1409,12 @@ export class OfflineTaskStore extends IssuesTaskStore {
     options: ConstructorParameters<typeof IssuesTaskStore>[0],
     readonly online: () => boolean,
     private readonly inOrder?: TasksOffline["ordered"],
-    private readonly saved?: Pick<TasksOffline, "savedMember" | "keepMember">,
+    private readonly saved?: Pick<TasksOffline, "savedMember" | "keepMember" | "unread">,
   ) {
     super(options);
+  }
+  override get unread() {
+    return this.saved?.unread ?? false;
   }
   protected override async savedMember(url: string, modified: number) {
     return this.saved?.savedMember(url, modified);

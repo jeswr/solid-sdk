@@ -56,6 +56,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
 }));
 
 import { ShareProject } from "../../src/apps/tasks/components/share-project";
+import { CrossProjectView } from "../../src/apps/tasks/components/views/cross-project-view";
 import { ProjectView } from "../../src/apps/tasks/components/views/project-view";
 import { TasksConflicts } from "../../src/apps/tasks/state/offline-session";
 
@@ -90,6 +91,40 @@ it("renders cached task rows offline and the not-available-offline state for an 
     ),
   );
   expect(missing.host.textContent).toContain("Not available offline");
+});
+
+it("doesn't call the Inbox empty while the pod's own tasks have never been read", async () => {
+  const f = await frameCache();
+  cache = f.cache;
+  const unread = vi.spyOn(cache.store, "unread", "get").mockReturnValue(true);
+  const inbox = () => mount(h(Offline, null, h(ProjectView, { inbox: true })));
+  const empty = await inbox();
+  expect(empty.host.textContent).toContain("Can't reach your tasks");
+  expect(empty.host.textContent).not.toContain("Your Inbox is empty");
+  const buttons = [...empty.host.querySelectorAll("button")].map((item) => item.textContent);
+  expect(buttons).toContain("Add task");
+  expect(buttons).toContain("Retry");
+  await empty.unmount();
+  const today = await mount(
+    h(
+      Offline,
+      null,
+      h(CrossProjectView, { title: "Today", rows: [], count: 0, emptyTitle: "All done" }),
+    ),
+  );
+  expect(today.host.textContent).toContain("Can't reach your tasks");
+  expect(today.host.textContent).not.toContain("All done");
+  await today.unmount();
+  await cache.createTask(f.inbox, { title: "Added here" });
+  const added = await inbox();
+  expect(added.host.textContent).toContain("Added here");
+  expect(added.host.querySelector(".tsk-unread")?.textContent).toContain("Can't reach your tasks");
+  await added.unmount();
+  unread.mockRestore();
+  connection = "online";
+  const back = await inbox();
+  expect(back.host.textContent).not.toContain("Can't reach your tasks");
+  await back.unmount();
 });
 
 it("explains why sharing is unavailable offline without opening a sharing adapter", async () => {
