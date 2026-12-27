@@ -8,6 +8,7 @@ import {
   planMigration,
 } from "../../src/engine/index.js";
 import { RUN_RECORD, reasons } from "../../src/engine/places.js";
+import type { MoveRow } from "../../src/engine/record.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -249,6 +250,86 @@ async function shared(path = "file") {
   }
   return { source, target, from, to, sides, review };
 }
+
+it.each([
+  "copy",
+  "last copy",
+  "sharing",
+  "retry",
+  "grant",
+  "private",
+  "weak",
+  "already there",
+])("checks the current old file before sharing and verifying after an edit at %s", async (when) => {
+  const { source, target, from, to, sides } = await shared("a");
+  const other = `${target.root}z`;
+  source.store(`${source.root}z`, "healthy");
+  if (when === "private") source.setAcl(from, await acl(source, from));
+  if (when === "already there") target.store(to, "copy me");
+  const write = (value: string) => {
+    source.store(from, value);
+    const file = source.data.get(from);
+    if (file && when === "weak") file.etag = 'W/"unchanged"';
+  };
+  write("copy me");
+  let edited = false;
+  function edit() {
+    write("final");
+    edited = true;
+  }
+  if (when === "retry")
+    sides.target.http = createPodHttp({
+      root: target.root,
+      fetch: async (url, init) => {
+        if (
+          !edited &&
+          url === target.acl(to) &&
+          init?.method === "PUT" &&
+          new Headers(init.headers).has("if-match")
+        ) {
+          edit();
+          return new Response(null, { status: 429 });
+        }
+        return target.fetch(url, init);
+      },
+    });
+  const rows = new Map<string, MoveRow>();
+  const plan = await planMigration({
+    ...sides,
+    journal: {
+      previous: rows,
+      async put(row) {
+        rows.set(row.sourceUrl, row);
+        if (when === "sharing" && row.sourceUrl === from && row.stage === "sharing") edit();
+      },
+    },
+  });
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+    ...sides,
+    onProgress({ phase, current, done, total }) {
+      if (phase === "copy" && current === to && when === "copy") edit();
+      if (
+        phase === "copy" &&
+        done === total &&
+        !["copy", "sharing", "grant", "retry"].includes(when)
+      )
+        edit();
+      if (phase === "grant" && current === to && when === "grant") edit();
+    },
+  });
+  expect(edited).toBe(true);
+  expect(result.copied).toEqual([other]);
+  expect(result.skipped.filter((s) => s.url === from)).toEqual([
+    { url: from, reason: reasons.changed },
+  ]);
+  expect(result.verified).toBe(false);
+  expect(rows.get(from)?.stage).not.toBe("verified");
+  expect(rows.get(`${source.root}z`)?.stage).toBe("verified");
+  if (when !== "grant") {
+    expect(await target.permissions(to)).toEqual(new Set());
+    expect(result.stillPrivate).toContain(to);
+  }
+});
 
 it.each([
   "delete",

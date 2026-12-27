@@ -224,17 +224,22 @@ it("keeps a concurrent destination edit that wins the If-Match race", async () =
   source.store(`${source.root}two`, "ok");
   const path = `${target.root}one`;
   target.store(path, "before");
+  const reviewed = target.data.get(path)?.etag;
   const options = { source: source.side(), target: target.side() };
   const plan = await planMigration(options);
   source.responses.set(`GET ${source.root}one`, () => {
     target.store(path, "concurrent edit");
-    return new Response("replace");
+    // Keep the reviewed type unchanged so the conditional PUT actually races the edit.
+    return new Response("replace", { headers: { "content-type": "text/plain" } });
   });
   const result = await executeMigration(
     finalizePlan(plan, resolve(plan, { "target-exists": "overwrite" })),
     options,
   );
   expect(result.copied).toEqual([`${target.root}two`]);
+  expect(
+    target.requests.find((r) => r.url === path && r.method === "PUT")?.headers.get("if-match"),
+  ).toBe(reviewed);
   expect(result.skipped).toContainEqual({
     url: `${source.root}one`,
     reason: reasons.targetChanged,

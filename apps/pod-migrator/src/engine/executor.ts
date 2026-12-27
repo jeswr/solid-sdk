@@ -232,6 +232,7 @@ export async function executeMigration(
   const written = new Map<string, EffectivePolicy>();
   const oldLinks: string[] = [];
   const omitted = new Set<string>();
+  const outdated = new Set<string>();
   const problems: MigrationResult["failed"] = [];
   function omit(entry: (typeof active)[number], reason: string, error: unknown) {
     const { sourceUrl, targetUrl } = entry.state.resource;
@@ -919,6 +920,28 @@ export async function executeMigration(
         )
         .map((e) => [e.state.resource.targetUrl, e]),
     );
+    // Check the original after the grant intent has committed (also on each
+    // retry), and once more after reading the copy back for the final receipt.
+    // A stale copy must not count as an arrival or unlock a parent folder.
+    async function currentCopy(entry: (typeof active)[number]) {
+      const { targetUrl } = entry.state.resource;
+      const expected = copies.get(targetUrl);
+      if (expected) {
+        try {
+          await checkSource(entry, expected);
+        } catch (error) {
+          if (!(error instanceof SourceChanged)) throw error;
+          outdated.add(targetUrl);
+          accounted.delete(targetUrl);
+          copies.delete(targetUrl);
+          waiting.delete(targetUrl);
+          stillPrivate.add(targetUrl);
+          omit(entry, error.reason, error);
+          return false;
+        }
+      }
+      return true;
+    }
     // A new child (including one added during a pause) has never been proved.
     // WAC stops at the child's own ACL. ACP adds member controls even across
     // explicit rules, so prove the actual subtree again against the new default.
@@ -1023,6 +1046,7 @@ export async function executeMigration(
               throw new TypeError("Target changed before sharing");
           }
           await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
+          if (!(await currentCopy(entry))) return false;
         }
         return true;
       };
@@ -1044,6 +1068,7 @@ export async function executeMigration(
       try {
         await share(index, entry);
       } catch (error) {
+        if (outdated.has(current)) continue;
         await podFull(error, true);
         waitingForRoom = grants
           .slice(index)
@@ -1058,6 +1083,7 @@ export async function executeMigration(
     for (const [index, entry] of checked.entries()) {
       checkCancel();
       current = entry.state.resource.targetUrl;
+      if (outdated.has(current)) continue;
       const expected = written.get(current);
       const [actual, etag] = await Promise.all([
         expected ? readWrittenAccess(current, opts.signal) : undefined,
@@ -1070,7 +1096,8 @@ export async function executeMigration(
       }
       if (entry.state.resource.kind === "container" && current !== state.target.root)
         folders.push(current);
-      if (!entry.skipped && !waiting.has(current)) await record(entry, "verified", { etag });
+      if ((await currentCopy(entry)) && !entry.skipped && !waiting.has(current))
+        await record(entry, "verified", { etag });
       progress("verify", index + 1, checked.length, current);
     }
     if (stillPrivate.size || waitingForRoom.length) {
@@ -1078,7 +1105,7 @@ export async function executeMigration(
         const { targetUrl, kind } = entry.state.resource;
         if (
           kind === "resource"
-            ? !copies.has(targetUrl)
+            ? !copies.has(targetUrl) && !outdated.has(targetUrl)
             : !entry.state.exists && !written.has(targetUrl)
         )
           stillPrivate.delete(targetUrl);
@@ -1116,16 +1143,18 @@ export async function executeMigration(
       result.failed.push(...problems);
     } else {
       const wrongLinks = result.skipped.some(({ reason }) => reason === reasons.links);
-      result.verified = !result.stopped && !wrongLinks;
+      result.verified = !result.stopped && !wrongLinks && !outdated.size;
       log(
         "info",
-        wrongLinks
-          ? reasons.links
-          : !checked.length
-            ? "No copies to check"
-            : result.stopped
-              ? "What arrived is verified"
-              : "Migration verified",
+        outdated.size
+          ? "Some copies could no longer be checked against the old files"
+          : wrongLinks
+            ? reasons.links
+            : !checked.length
+              ? "No copies to check"
+              : result.stopped
+                ? "What arrived is verified"
+                : "Migration verified",
       );
     }
   } catch (error) {
@@ -1143,6 +1172,12 @@ export async function executeMigration(
       result.failed.push({ url, error: message });
       log("error", message);
     }
+  }
+  if (outdated.size) {
+    result.copied = result.copied.filter((url) => !outdated.has(url));
+    result.skipped = result.skipped.filter(
+      ({ url, reason }) => reason !== reasons.already || !omitted.has(url),
+    );
   }
   if (!result.paused || result.stopped)
     for (const entry of active)

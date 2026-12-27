@@ -422,7 +422,9 @@ function ResultView({ report }: { report: RunReport }) {
                   ? "Each copy matches the old file with any link changes you chose."
                   : result.skipped.some(({ reason }) => reason === reasons.links)
                     ? "Some links still point to the earlier copies. See the files left out below."
-                    : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
+                    : result.skipped.some(({ reason }) => reason === reasons.changed)
+                      ? "An old file changed during the move. Its copy may be out of date. Keep your old pod and check the files listed below."
+                      : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
               </p>
             )}
           {report.leaving && result.verified && inPlace && (
