@@ -199,20 +199,23 @@ export async function executeMigration(
   ) {
     const { sourceUrl, targetUrl } = entry.state.resource;
     const previous = receipts.get(sourceUrl) ?? state.journal?.previous.get(sourceUrl);
-    const row: MoveRow = {
-      ...(stage !== "creating" && previous?.targetUrl === targetUrl ? previous : {}),
-      // Sharing-only runs may have just compared two newer versions. Keep
-      // their digest, type and validators together even in the intent row.
-      ...(entry.state.match ? { ...entry.state.match, etag: entry.state.targetEtag } : {}),
-      sourceUrl,
-      targetUrl,
-      stage,
-      pending: getsSharing(entry) && stage !== "shared" && stage !== "verified",
-      sourceVersion: entry.state.sourceVersion,
-      acl: aclUrls.get(targetUrl),
-      aclEtag: aclEtags.get(targetUrl),
-      ...extra,
-    };
+    const row: MoveRow =
+      stage === "removed"
+        ? { sourceUrl, targetUrl, stage, pending: false }
+        : {
+            ...(stage !== "creating" && previous?.targetUrl === targetUrl ? previous : {}),
+            // Sharing-only runs may have just compared two newer versions. Keep
+            // their digest, type and validators together even in the intent row.
+            ...(entry.state.match ? { ...entry.state.match, etag: entry.state.targetEtag } : {}),
+            sourceUrl,
+            targetUrl,
+            stage,
+            pending: getsSharing(entry) && stage !== "shared" && stage !== "verified",
+            sourceVersion: entry.state.sourceVersion,
+            acl: aclUrls.get(targetUrl),
+            aclEtag: aclEtags.get(targetUrl),
+            ...extra,
+          };
     await state.journal?.put(row);
     receipts.set(sourceUrl, row);
   }
@@ -276,14 +279,12 @@ export async function executeMigration(
     const { sourceUrl, targetUrl: item } = saved.entry.state.resource;
     const createdTag = saved.etag;
     const receipt = receipts.get(sourceUrl);
-    try {
-      const head = await state.target.http.head(item);
+    const ownedAndEmpty = async (head: Response) => {
       if (
-        !head.ok ||
         head.headers.get("etag") !== createdTag ||
         aclLink(head, item, state.target.root) !== aclUrls.get(item)
       )
-        return;
+        return false;
       const document = await readAccess(
         state.target,
         item,
@@ -293,14 +294,33 @@ export async function executeMigration(
         true,
       );
       const proof = ownership(receipt, head, aclUrls.get(item), document);
-      if (!proof.owned && !(proof.marked && !document && !receipt?.aclEtag)) return;
-      const empty = item.endsWith("/")
+      if (!proof.owned && !(proof.marked && !document && !receipt?.aclEtag)) return false;
+      return item.endsWith("/")
         ? (await targetMembers(state.target, item)).length === 0
         : head.headers.get("content-length") === "0";
-      if (empty) requireOk(await state.target.http.delete(item, { ifMatch: createdTag }));
-    } catch {
+    };
+    try {
+      const head = await state.target.http.head(item);
+      if (head.status !== 404) {
+        if (!(await ownedAndEmpty(requireOk(head)))) {
+          result.cleanup ??= [];
+          result.cleanup.push(item);
+          return;
+        }
+        const response = await state.target.http.delete(item, {
+          ifMatch: createdTag,
+          recheck: ownedAndEmpty,
+        });
+        if (response.status !== 404) requireOk(response);
+      }
+    } catch (error) {
+      result.cleanup ??= [];
+      result.cleanup.push(item);
       log("warn", `An empty item stays at ${item}`);
+      if (pauseFor(error)) throw error;
+      return;
     }
+    await record(saved.entry, "removed");
   }
   /** Nothing more fits: say so once. */
   async function podFull(error: unknown, sharing = false): Promise<void> {
@@ -1169,18 +1189,20 @@ export async function executeMigration(
       result.failed.push(...problems);
     } else {
       const wrongLinks = result.skipped.some(({ reason }) => reason === reasons.links);
-      result.verified = !result.stopped && !wrongLinks && !outdated.size;
+      result.verified = !result.stopped && !wrongLinks && !outdated.size && !result.cleanup;
       log(
         "info",
-        outdated.size
-          ? "Some copies could no longer be checked against the old files"
-          : wrongLinks
-            ? reasons.links
-            : !checked.length
-              ? "No copies to check"
-              : result.stopped
-                ? "What arrived is verified"
-                : "Migration verified",
+        result.cleanup
+          ? "Check the empty items left in the new pod"
+          : outdated.size
+            ? "Some copies could no longer be checked against the old files"
+            : wrongLinks
+              ? reasons.links
+              : !checked.length
+                ? "No copies to check"
+                : result.stopped
+                  ? "What arrived is verified"
+                  : "Migration verified",
       );
     }
   } catch (error) {

@@ -148,7 +148,14 @@ function readPreviousRun(): RunReport | null {
         !result.skipped.every(
           (entry) => typeof entry?.url === "string" && typeof entry.reason === "string",
         ) ||
-        ![result.oldLinks, result.stillPrivate, result.sharingLeft, result.folders].every(
+        ![
+          result.oldLinks,
+          result.stillPrivate,
+          result.sharingLeft,
+          result.folders,
+          result.cleanup,
+          result.unshared,
+        ].every(
           (urls) =>
             urls === undefined ||
             (Array.isArray(urls) && urls.every((url) => typeof url === "string")),
@@ -308,6 +315,7 @@ function resultTitle(
   if (result.stopped === "quota") return "Your new pod is full";
   if (result.paused) return "The move is paused";
   if (after.failed) return "The move stopped before the end";
+  if (result.cleanup) return "Check your new pod";
   if (result.unshared?.length) return "Sharing is not finished";
   const behind = after.leftOut.length + after.tooBig.length;
   if (result.copied.length)
@@ -456,6 +464,19 @@ function ResultView({ report }: { report: RunReport }) {
             <StillPrivate urls={result.stillPrivate} root={report.target.root} />
           )}
           {result.oldLinks && <OldLinks urls={result.oldLinks} />}
+          {result.cleanup && (
+            <FileList
+              open
+              title="Check these names in your new pod"
+              entries={result.cleanup.map((url) => ({
+                url,
+                reason: url.endsWith("/")
+                  ? "An empty folder may still be here"
+                  : "An empty file may still be here",
+              }))}
+              root={report.target.root}
+            />
+          )}
           <FileList
             open
             title="Files that were left out"

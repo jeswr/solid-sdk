@@ -738,6 +738,21 @@ describe("a move kept after closing the tab", () => {
     expect(sessionStorage.getItem("pod-migrator:run-report:v1")).toBeNull();
   });
 
+  it("lists any empty item whose removal could not be confirmed", async () => {
+    vi.mocked(executeMigration).mockResolvedValueOnce({
+      ...result,
+      verified: false,
+      cleanup: [`${targetRoot}unfinished.txt`],
+    });
+    await review();
+    chooseAll();
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await screen.findByRole("button", { name: "Continue" });
+    expect(screen.getByText(/unfinished.txt.*empty file may still be here/)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Your move is finished" })).toBeNull();
+  });
+
   it("says that sharing is unfinished even when all the files have arrived", async () => {
     vi.mocked(executeMigration).mockResolvedValueOnce({
       ...result,

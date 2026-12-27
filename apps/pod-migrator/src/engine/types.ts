@@ -44,7 +44,15 @@ export interface PodHttp {
       beforeRetry?: () => Promise<void>;
     },
   ): Promise<Response>;
-  delete(url: string, init?: { signal?: AbortSignal; ifMatch?: string }): Promise<Response>;
+  delete(
+    url: string,
+    init?: {
+      signal?: AbortSignal;
+      ifMatch?: string;
+      /** Check the lock and contents again before repeating a conditional delete. */
+      recheck?: (head: Response) => Promise<boolean>;
+    },
+  ): Promise<Response>;
 }
 export interface PodSide {
   root: string;
@@ -115,6 +123,8 @@ export interface MigrationResult {
   sharingLeft?: string[];
   /** New or existing items confirmed private instead of receiving the old sharing. */
   stillPrivate?: string[];
+  /** Empty items whose removal the new pod did not confirm. */
+  cleanup?: string[];
   /** Copies whose planned sharing is not set yet. The next run in this browser may finish it. */
   unshared?: string[] | undefined;
   /** Copied files that still mention the old pod's addresses, when links were to be updated. */

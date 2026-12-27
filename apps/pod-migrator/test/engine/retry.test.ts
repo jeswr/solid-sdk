@@ -433,6 +433,112 @@ it.each([
   expect(target.data.has(to)).toBe(false);
 });
 
+it.each([
+  "normal",
+  "429",
+  "lost before",
+  "lost after",
+  "new file",
+  "new lock",
+  "refused",
+  "busy",
+  "offline",
+  "signed out",
+  "unknown",
+])("reconciles a conditional cleanup without deleting owner edits (%s)", async (how) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = fileAt(source),
+    to = fileAt(target);
+  source.store(from, "refused content");
+  source.store(`${source.root}z`, "healthy");
+  const previous = new Map<string, MoveRow>();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous,
+      async put(row: MoveRow) {
+        previous.set(row.sourceUrl, row);
+      },
+    },
+  };
+  const trace: string[] = [];
+  let attempts = 0;
+  let saved: string | undefined;
+  sides.target.http = createPodHttp({
+    root: target.root,
+    fetch: async (url, init) => {
+      if (attempts && url === target.acl(to) && init?.method === "GET") trace.push("rule");
+      if (url === to) {
+        const guard = new Headers(init?.headers).get("if-match");
+        if (init?.method === "PUT" && guard) return new Response(null, { status: 415 });
+        if (init?.method === "HEAD" && attempts) {
+          trace.push("head");
+          if (how === "unknown") return new Response(null, { status: 403 });
+          if (how === "signed out") return new Response(null, { status: 401 });
+        }
+        if (init?.method === "DELETE") {
+          trace.push("delete");
+          attempts++;
+          expect(guard).toBeTruthy();
+          expect(guard).toBe(previous.get(from)?.etag);
+          if (how === "busy") return new Response(null, { status: 429 });
+          if (how === "offline") throw new TypeError("connection lost");
+          if (how === "refused") return new Response(null, { status: 403 });
+          if (attempts === 1 && how !== "normal") {
+            if (how === "lost after") await target.fetch(url, init);
+            if (how === "new file") {
+              target.store(to, "", "application/pdf");
+              saved = target.data.get(to)?.etag;
+            }
+            if (how === "new lock") {
+              const rule = target.access.get(target.acl(to));
+              target.setAcl(to, new TextDecoder().decode(rule?.bytes));
+              saved = target.access.get(target.acl(to))?.etag;
+            }
+            if (how === "429")
+              return new Response(null, { status: 429, headers: { "retry-after": "0" } });
+            throw new TypeError("connection lost");
+          }
+        }
+      }
+      return target.fetch(url, init);
+    },
+  });
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  if (["normal", "429", "lost before", "lost after"].includes(how)) {
+    expect(target.data.has(to)).toBe(false);
+    expect(result).toMatchObject({ verified: true, failed: [], copied: [`${target.root}z`] });
+    expect(result.skipped).toContainEqual({ url: from, reason: reasons.rejected });
+    expect(previous.get(from)).toEqual({
+      sourceUrl: from,
+      targetUrl: to,
+      stage: "removed",
+      pending: false,
+    });
+    expect(trace).toEqual(
+      how === "normal"
+        ? ["delete"]
+        : how === "lost after"
+          ? ["delete", "head"]
+          : ["delete", "head", "rule", "delete"],
+    );
+  } else {
+    expect(target.data.has(to)).toBe(true);
+    expect(attempts).toBe(how === "busy" || how === "offline" ? 3 : 1);
+    if (how === "new file") expect(target.data.get(to)?.etag).toBe(saved);
+    if (how === "new lock") expect(target.access.get(target.acl(to))?.etag).toBe(saved);
+    expect(result.verified).toBe(false);
+    expect(result.cleanup).toEqual([to]);
+    if (how === "busy") expect(result.paused).toBe("busy");
+    else if (how === "offline" || how === "unknown") expect(result.paused).toBe("network");
+    else if (how === "signed out") expect(result.paused).toBe("signin");
+    else expect(result.copied).toContain(`${target.root}z`);
+  }
+});
+
 it("treats 507 while filling as full and takes back only its own empty placeholder with If-Match", async () => {
   const { source, target } = await pods();
   source.store(`${source.root}a`, "a");

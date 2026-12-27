@@ -3,7 +3,7 @@
 import { extractMediaType, parseRdf } from "@jeswr/fetch-rdf";
 import { normalizePodBase } from "@jeswr/guarded-fetch";
 import { createPodFetch } from "@jeswr/pod-export";
-import { finalFileType } from "./content.js";
+import { finalFileType, strongTag } from "./content.js";
 import { isomorphic } from "./isomorphism.js";
 import { PodFullError, parse } from "./rdf.js";
 import { ResourceReadError, readResourceBytes } from "./resource-body.js";
@@ -122,10 +122,28 @@ export function createPodHttp(opts: {
         init.beforeRetry,
       );
     },
-    delete: (url, init = {}) =>
-      send(url, "DELETE", {
-        signal: init.signal,
-        headers: init.ifMatch ? { "If-Match": init.ifMatch } : undefined,
-      }),
+    delete: (url, init = {}) => {
+      const probe = async () => {
+        const head = await send(url, "HEAD", { signal: init.signal });
+        if (head.status === 404) return new Response(null, { status: 204 });
+        if (head.status === 401) throw new PauseError("signin", "Please sign in again");
+        if (!head.ok) throw new PauseError("network", "The new pod could not confirm the removal");
+        if (
+          head.headers.get("etag") !== init.ifMatch ||
+          (init.recheck && !(await init.recheck(head)))
+        )
+          return new Response(null, { status: 412 });
+        return undefined;
+      };
+      return send(
+        url,
+        "DELETE",
+        {
+          signal: init.signal,
+          headers: init.ifMatch ? { "If-Match": init.ifMatch } : undefined,
+        },
+        strongTag(init.ifMatch) ? probe : undefined,
+      );
+    },
   } satisfies PodHttp);
 }

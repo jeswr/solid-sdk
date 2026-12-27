@@ -14,6 +14,7 @@ export interface MoveRow {
     | "copied"
     | "sharing"
     | "shared"
+    | "removed"
     | "verified";
   acl?: string;
   aclEtag?: string;
