@@ -1,6 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { emptyScene, rectangle } from "@jeswr/excalidraw-scene";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { policyArchiveOf } from "../src/apps/drive/lib/client/ancestors";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash, purgeExpired, restoreItems } from "../src/apps/drive/lib/operations/operations";
@@ -123,6 +123,26 @@ it("uses only private grants when restoring an earlier archive", async () => {
   expect(await visible()).toEqual([false, false, false, false]);
 });
 
+it("checks the same private folders when discovery sends a Request", async () => {
+  const { boards, board, visible } = await shared((fetch) => fetch);
+  const open = clients.openPodClient;
+  const requests = vi
+    .spyOn(clients, "openPodClient")
+    .mockImplementation(async (session, options) => {
+      const transport = options?.send ?? session.fetch;
+      return open(session, { send: (input, init) => transport(new Request(input), init) });
+    });
+  try {
+    const warning = vi.fn();
+    await boards.remove(await boards.read(board.id), warning);
+    expect(requests).toHaveBeenCalled();
+    expect(warning).not.toHaveBeenCalled();
+    expect(await visible()).toEqual([false, false, false, false]);
+  } finally {
+    requests.mockRestore();
+  }
+});
+
 it("offers to check sharing again after a failed pod discovery", async () => {
   const { boards, board, visible } = await shared((fetch) => fetch);
   const warning = vi.fn();
@@ -187,9 +207,11 @@ it.each(
   const { boards, board, visible, files, owner, client, trash } = await shared(serve);
   await boards.remove(await boards.read(board.id));
   expect(await visible()).toEqual([false, false, false, false]);
-  const { failed, done } = await purgeExpired(client, drive, {
-    now: new Date(Date.now() + 31 * 86_400_000),
-  });
+  // Advance the pod as well as the client.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  vi.setSystemTime(Date.now() + 31 * 86_400_000);
+  const { failed, done } = await purgeExpired(client, drive);
   expect(failed).toEqual([]);
   expect(done).toHaveLength(1);
   for (const url of files) expect((await owner.fetch(url, { method: "HEAD" })).status).toBe(404);
@@ -234,10 +256,11 @@ it("checks the access endpoint and the latest rules again when resuming a move",
   });
   drawing = board.blob;
   versions = boards.versions.folderOf(board) as string;
+  const captured = await boards.versions.capture(board);
   await pod.fetch(board.descriptor, { method: "DELETE" });
   const warn = vi.fn();
   refuse = "head";
-  await boards.closeTrashed?.(board.id, warn);
+  await boards.closeTrashed?.(board.id, warn, board.blob, board.etag, captured);
   expect(warn).toHaveBeenCalledOnce();
   const retry = warn.mock.calls[0]?.[0] as () => Promise<string>;
   for (const problem of ["endpoint", "read", "etag", "write"] as const) {

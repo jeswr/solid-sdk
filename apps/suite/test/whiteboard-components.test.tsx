@@ -62,7 +62,11 @@ const repo = vi.hoisted(() => ({
   remove: vi.fn(),
   closeTrashed: vi.fn(),
   goesToTrash: (): boolean => false,
-  versions: { folderOf: () => null, saved: vi.fn() },
+  versions: {
+    folderOf: () => null,
+    saved: vi.fn(),
+    capture: vi.fn(async (): Promise<string[]> => []),
+  },
   unreadable: [],
   truncated: false,
   registration: { state: "registered" } as { state: string; reason?: string },
@@ -223,7 +227,7 @@ async function mount({
 }: {
   local?: ReturnType<typeof storage>;
   loaded?: Board;
-  expected?: Board;
+  expected?: Board | null;
 } = {}) {
   vi.stubGlobal("localStorage", local);
   repo.list.mockResolvedValue([loaded]);
@@ -239,7 +243,7 @@ async function mount({
     tree = render();
     const { boards, ready } = find(tree, BoardList).props;
     expect(ready).toBe(true);
-    expect(boards).toEqual([expected]);
+    expect(boards).toEqual(expected ? [expected] : []);
   });
   return { driver, render };
 }
@@ -636,7 +640,13 @@ describe("a deletion that an earlier page announced", () => {
     repo.closeTrashed.mockImplementationOnce(async (_id: string, warn: StillOpen) => warn(retry));
     listing.resolve([]);
     await vi.waitFor(() => expect(notices.error).toHaveBeenCalledOnce());
-    expect(repo.closeTrashed).toHaveBeenCalledWith(id, expect.any(Function), undefined, etag);
+    expect(repo.closeTrashed).toHaveBeenCalledWith(
+      id,
+      expect.any(Function),
+      undefined,
+      etag,
+      undefined,
+    );
     expect(JSON.parse(local.getItem(Deleting) as string)).toMatchObject([
       { id, closing: true, drawingVersion: etag },
     ]);
@@ -718,6 +728,7 @@ it("keeps a writer registered when Strict Mode re-registers it before the first 
       { ...board, etag: '"writer"' },
       expect.any(Function),
       expect.any(Function),
+      [],
     ),
   );
   expect(finish).toHaveBeenCalledOnce();
@@ -785,6 +796,7 @@ it("removes a retired writer without removing a newer registration for the same 
       { ...board, etag: '"fresh"' },
       expect.any(Function),
       expect.any(Function),
+      [],
     ),
   );
   expect(staleFinish).not.toHaveBeenCalled();
@@ -958,6 +970,26 @@ describe("finishing a move to Trash", () => {
       repo.rename.mockReset();
     };
   }
+  it("records the files present when Delete is chosen and uses only those after reload", async () => {
+    const local = storage();
+    const { render } = await mount({ local });
+    const parts = [JSON.stringify([`${board.id}.comments/one.json`, '"abc"'])];
+    repo.versions.capture.mockResolvedValueOnce(parts);
+    const resumed = storage();
+    repo.remove.mockImplementationOnce(async () => {
+      const [marker] = JSON.parse(local.getItem(key) as string);
+      resumed.setItem(key, JSON.stringify([{ ...marker, at: 0 }]));
+    });
+    listOf(render()).onDelete(board);
+    expect(repo.versions.capture).toHaveBeenCalledWith(board);
+    await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+    expect(repo.remove.mock.lastCall?.[3]).toEqual(parts);
+    expect(JSON.parse(resumed.getItem(key) as string)[0].parts).toEqual(parts);
+    await mount({ local: resumed, expected: null });
+    await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledTimes(2));
+    expect(repo.versions.capture).toHaveBeenCalledOnce();
+    expect(repo.remove.mock.lastCall?.[3]).toEqual(parts);
+  });
   it("never replays a move after a restore of identical bytes in another tab", async () => {
     const restore = withTrash();
     try {
@@ -1028,6 +1060,7 @@ describe("finishing a move to Trash", () => {
           received,
           expect.any(Function),
           expect.any(Function),
+          [],
         ),
       );
       expect(listOf(again()).boards).toEqual([]);
@@ -1047,7 +1080,12 @@ describe("finishing a move to Trash", () => {
       repo.save.mockResolvedValueOnce(saved);
       listOf(render()).onDelete(drawn);
       await vi.waitFor(() =>
-        expect(repo.remove).toHaveBeenCalledWith(saved, expect.any(Function), expect.any(Function)),
+        expect(repo.remove).toHaveBeenCalledWith(
+          saved,
+          expect.any(Function),
+          expect.any(Function),
+          [],
+        ),
       );
       expect(repo.save).toHaveBeenCalledOnce();
       expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([]);

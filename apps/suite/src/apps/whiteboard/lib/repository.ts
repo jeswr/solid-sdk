@@ -63,6 +63,7 @@ export class WhiteboardRepository extends DrawingIO {
         version: string,
         stillOpen: StillOpen,
         prepared?: () => void,
+        parts?: readonly string[],
       ) => Promise<void>)
     | undefined;
   /** Its title in Trash, if this is the owner and the recovery copy is still there. */
@@ -74,6 +75,7 @@ export class WhiteboardRepository extends DrawingIO {
         stillOpen: StillOpen,
         blob?: string,
         etag?: string | null,
+        parts?: readonly string[],
       ) => Promise<void>)
     | undefined;
   /**
@@ -102,7 +104,9 @@ export class WhiteboardRepository extends DrawingIO {
     board: Board,
     stillOpen: StillOpen = () => {},
     prepared?: () => void,
+    parts?: readonly string[],
   ): Promise<void> {
+    const captured = parts ?? (await this.versions.capture(board));
     const move = this.goesToTrash(board) && this.toTrash;
     if (move || (this.closeTrashed && this.versions.folderOf(board))) {
       // For an older board the version check itself can be the first read to
@@ -110,14 +114,14 @@ export class WhiteboardRepository extends DrawingIO {
       const ifMatch = await this.descriptorVersion(board).catch((error: unknown) => {
         if (!missing(error)) throw error;
       });
-      if (ifMatch && move) return move(board, ifMatch, stillOpen, prepared);
+      if (ifMatch && move) return move(board, ifMatch, stillOpen, prepared, captured);
       if (ifMatch) await this.removeRegistered(board, ifMatch, prepared);
-      return this.closeTrashed?.(board.descriptor, stillOpen, board.blob, board.etag);
+      return this.closeTrashed?.(board.descriptor, stillOpen, board.blob, board.etag, captured);
     }
     await super.remove(board);
     // First, so that nobody is still let into the folder if it can't be cleared away.
     if (this.versions.folderOf(board)) await this.closeRemarks?.(board.descriptor);
-    await this.versions.remove(board);
+    await this.versions.remove(board, undefined, captured);
   }
   /** Outside Drive's layout the saved drawing version must survive until cleanup. */
   private async removeRegistered(board: Board, ifMatch: string, prepared?: () => void) {
@@ -287,8 +291,8 @@ export async function openWhiteboards(session: PodSession) {
   if (client.storage.protocol === "solid" && client.storage.root === session.storageUrl) {
     repository.inTrash = async (id) => (await import("./trash")).inTrash(session, id);
     repository.toTrash = async (...args) => (await import("./trash")).trashBoard(session, ...args);
-    repository.closeTrashed = async (id, warn, blob, etag) =>
-      (await import("./trash")).closeBoardParts(session, id, warn, blob, repository, etag);
+    repository.closeTrashed = async (id, warn, blob, etag, parts) =>
+      (await import("./trash")).closeBoardParts(session, id, warn, blob, repository, etag, parts);
   }
   return repository;
 }
