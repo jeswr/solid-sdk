@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What the save form and the worker say to each other. Every text field here started on a web
@@ -45,6 +46,7 @@ export type CalendarAudience = 'private' | 'unknown' | 'shared' | 'public';
 /** For a save that may or may not have reached the pod. */
 export const UNCONFIRMED =
   'Something went wrong and we can’t confirm the save. Check your pod before trying again.';
+export const UNCONFIRMED_UNDO = 'We couldn’t confirm the undo. Check your pod before trying again.';
 
 export interface PageDraft {
   readonly url: string;
@@ -137,18 +139,17 @@ export type SaveRequest =
       readonly profileId: string;
       readonly url: string;
       readonly start?: string;
+      /** After a lost reply, check the edits too. A previous copy may have the same URL. */
+      readonly verify?: SaveItem;
     }
   | { readonly type: 'SOLID_SAVE_CALENDARS'; readonly profileId: string }
   | { readonly type: 'SOLID_SAVE_COMMIT'; readonly profileId: string; readonly item: SaveItem }
-<<<<<<< HEAD
-  | { readonly type: 'SOLID_SAVE_UNDO'; readonly undoId: string }
   /** `open` also sends what can be sent; `send` and `remove` name one item. */
   | {
       readonly type: 'SOLID_SAVE_WAITING';
       readonly action: 'list' | 'open' | 'send' | 'remove';
       readonly id?: string;
-    };
-=======
+    }
   | {
       readonly type: 'SOLID_SAVE_UPDATE';
       readonly profileId: string;
@@ -161,7 +162,6 @@ export type SaveRequest =
       readonly bookmark: BookmarkVersion;
     }
   | { readonly type: 'SOLID_SAVE_UNDO'; readonly undoId: string };
->>>>>>> ext/edit
 
 export interface SaveDraftResponse {
   readonly ok?: boolean;
@@ -177,6 +177,8 @@ export interface SaveDraftResponse {
 export interface SaveCheckResponse {
   readonly ok?: boolean;
   readonly error?: string;
+  /** The stored copy has the edits that were being sent. */
+  readonly matches?: boolean;
   /** Present when this page is already in the pod. */
   readonly saved?: {
     readonly openUrl: string;
@@ -201,6 +203,7 @@ export interface SaveCalendar {
 export interface SaveCalendarsResponse {
   readonly ok?: boolean;
   readonly error?: string;
+  readonly signedOut?: boolean;
   readonly calendars?: readonly SaveCalendar[];
   /** Some calendars exist but could not be read. */
   readonly incomplete?: boolean;
@@ -211,17 +214,17 @@ export interface SaveCommitResponse {
   /** The save may have reached the pod although it failed here. */
   readonly unconfirmed?: boolean;
   /** Nothing was sent; the save is kept here until it can be. */
-  readonly waiting?: 'offline' | 'unreachable';
+  readonly waiting?: 'offline' | 'unreachable' | 'reconnecting';
   /** The account has to sign in again before anything can be saved to it. */
   readonly signedOut?: boolean;
   readonly openUrl?: string;
   /** Present while the save can still be taken back. */
   readonly undoId?: string;
 }
-<<<<<<< HEAD
 /** A save kept on this computer until it can be sent. */
 export interface SaveWaiting {
   readonly id: string;
+  readonly profileId: string;
   readonly title: string;
   readonly account: string;
   readonly webId: string;
@@ -235,7 +238,7 @@ export interface SaveWaitingResponse {
   readonly ok?: boolean;
   readonly error?: string;
   readonly waiting?: readonly SaveWaiting[];
-=======
+}
 export interface SaveEditResponse {
   readonly ok?: boolean;
   readonly error?: string;
@@ -245,7 +248,6 @@ export interface SaveEditResponse {
   readonly changed?: boolean;
   /** Present when a removed bookmark can be put back. */
   readonly undoId?: string;
->>>>>>> ext/edit
 }
 export interface SaveUndoResponse {
   readonly ok?: boolean;

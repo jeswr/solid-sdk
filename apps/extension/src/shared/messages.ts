@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
@@ -14,7 +15,7 @@
 import type { FieldCategory } from '../content/formfill/detect';
 import type { FormFillField, FormFillValue } from './formfill';
 import type { SaveDefaults, SaveRequest } from './save';
-import type { AfterSignIn, SignInState, SignInStepRequest } from './sign-in';
+import type { AfterSignIn, LocalDraftRequest, SignInState, SignInStepRequest } from './sign-in';
 
 /** A namespacing tag on every page↔content postMessage so we ignore unrelated messages. */
 export const CHANNEL = 'solid-browser-ext' as const;
@@ -385,6 +386,7 @@ export type WorkerRequest =
   | LoginRequest
   | SignInRequest
   | SignInStepRequest
+  | LocalDraftRequest
   | SaveRequest
   | GetPendingLoginRequest
   | LoginDecisionMessage

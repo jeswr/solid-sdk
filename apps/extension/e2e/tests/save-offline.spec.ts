@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** Saving without a connection, against the local Community Solid Server. */
 import { createBookmarkRepository } from '@jeswr/solid-bookmark/pod';
@@ -5,7 +6,7 @@ import { createPodClient } from '@jeswr/storage-client';
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { ownerFetch } from '../setup/owner-fetch';
-import { openPopup, performLogin, TEST_WEBID } from './helpers';
+import { completeOidcLogin, endSession, openPopup, performLogin, TEST_WEBID } from './helpers';
 import { checkPermissionAccessibility, setPermissionViewport } from './permission-a11y';
 
 const SLOW = { timeout: 20_000 };
@@ -122,4 +123,51 @@ test('opening the popup sends what waits, and signing out removes it', async ({
   await expect(popup.locator('#waiting summary')).toBeHidden();
   const left = await popup.evaluate(async () => JSON.stringify(await chrome.storage.local.get()));
   expect(left).not.toContain(url);
+});
+
+test('rechecks an expired offline account on reconnect before any save is requested', async ({
+  context,
+  extensionId,
+}) => {
+  await performLogin(context, extensionId);
+  const { page } = await story(context);
+  await disconnect(context);
+  await endSession(context);
+  const popup = await openPopup(context, page);
+  await expect(popup.getByLabel('Title', { exact: true })).toHaveValue('A long read');
+  await expect(popup.locator('#waiting summary')).toBeHidden();
+  await reconnect(context);
+  await expect(popup.locator('#signed-out')).toBeVisible(SLOW);
+  await expect(popup.getByRole('button', { name: 'Save bookmark' })).toBeHidden();
+  await expect(popup.locator('#waiting summary')).toBeHidden();
+});
+
+test('keeps a page through offline expiry and waits for its owner after a refused refresh', async ({
+  context,
+  extensionId,
+}) => {
+  test.setTimeout(120_000);
+  await performLogin(context, extensionId);
+  const { page, url } = await story(context);
+  await disconnect(context);
+  await endSession(context);
+  const popup = await openPopup(context, page);
+  await popup.getByLabel('Title', { exact: true }).fill('Back after the train');
+  await popup.getByRole('button', { name: 'Save bookmark' }).press('Enter');
+  await expect(popup.getByRole('heading', { name: OFFLINE })).toBeFocused();
+  await expect(popup.locator('#waiting summary')).toBeVisible();
+  await reconnect(context);
+  await expect(popup.locator('#signed-out')).toBeVisible(SLOW);
+  const waiting = popup.getByRole('region', { name: 'Waiting to be saved' });
+  await expect(waiting.getByText('Sign in to save these.')).toBeVisible();
+  await expect(waiting.getByText('Back after the train')).toBeVisible();
+  await expect(waiting.getByRole('button', { name: /Save now/ })).toHaveCount(0);
+  expect(await saved(url)).toEqual([]);
+  await context.clearCookies();
+  const provider = context.waitForEvent('page');
+  await waiting.getByRole('button', { name: 'Sign in: Alex Wilder' }).press('Enter');
+  await completeOidcLogin(await provider);
+  await expect(popup.locator('#signed-in')).toBeVisible(SLOW);
+  await expect(popup.locator('#waiting summary')).toBeHidden(SLOW);
+  expect(await saved(url)).toMatchObject([{ title: 'Back after the train' }]);
 });

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What one account's saves have just read from its pod. The form opening asks for the documents
@@ -7,10 +8,14 @@
  * pressed Save: an older answer only decides whether the empty file for a bookmark may be made.
  */
 
+import { safeTargetUrl } from '../core/class-path';
+
 /** How old an answer may be, counted from when it was asked for. */
 export const MAX_AGE_MS = 60_000;
 const MAX_BYTES = 1_000_000;
 const MAX_FOLDERS = 10;
+const MAX_ANSWERS = 96;
+const MAX_TOTAL_BYTES = 4_000_000;
 /** Refusals and failures are asked again; a missing document is an answer. */
 const KEPT = new Set([200, 404, 410]);
 const ACCESS_ACCEPT = 'text/turtle, application/ld+json;q=0.9';
@@ -26,6 +31,8 @@ interface Answer {
 interface Held {
   readonly url: string;
   readonly at: number;
+  readonly order: number;
+  bytes: number;
   readonly accept: string;
   /** Undefined when the body was too large to keep: ask again. */
   readonly answer: Promise<Answer | undefined>;
@@ -98,19 +105,47 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export class RecentReads {
   private readonly held = new Map<string, Held>();
+  // Two different checks can start in the same millisecond. Only the order proves freshness.
+  private order = 0;
+  private bytes = 0;
+  private drop(key: string): void {
+    this.bytes -= this.held.get(key)?.bytes ?? 0;
+    this.held.delete(key);
+  }
+
+  private trim(): void {
+    for (const key of this.held.keys()) {
+      if (this.held.size <= MAX_ANSWERS && this.bytes <= MAX_TOTAL_BYTES && this.recent(key)) break;
+      this.drop(key);
+    }
+  }
+
   /** What this server adds to an address to name its access document. Only ever a guess. */
   private suffix: string | undefined;
 
   private ask(send: typeof fetch, method: string, url: string, headers: Headers): Held {
     const key = `${method} ${url}`;
     // No reader's own time limit applies, because others may be waiting for the same answer.
-    const answer = send(url, { method, headers }).then(take);
-    const held = { url, at: Date.now(), accept: headers.get('accept') ?? '', answer };
+    const answer = send(url, { method, headers, redirect: 'error' }).then(take);
+    const held = {
+      url,
+      at: Date.now(),
+      order: ++this.order,
+      bytes: 0,
+      accept: headers.get('accept') ?? '',
+      answer,
+    };
+    this.drop(key);
     this.held.set(key, held);
-    const drop = () => this.held.get(key) === held && this.held.delete(key);
+    this.trim();
+    const drop = () => this.held.get(key) === held && this.drop(key);
     answer.then((got) => {
-      if (!got || !KEPT.has(got.status)) drop();
-      else this.learn(url, got.headers);
+      if (this.held.get(key) !== held) return;
+      if (!got || !KEPT.has(got.status) || got.redirected) return drop();
+      held.bytes = got.body?.byteLength ?? 0;
+      this.bytes += held.bytes;
+      this.trim();
+      this.learn(url, got.headers);
     }, drop);
     return held;
   }
@@ -126,14 +161,14 @@ export class RecentReads {
   private recent(key: string, since = 0): Held | undefined {
     const held = this.held.get(key);
     const age = held ? Date.now() - held.at : -1;
-    return held && age >= 0 && age <= MAX_AGE_MS && held.at >= since ? held : undefined;
+    return held && age >= 0 && age <= MAX_AGE_MS && held.order >= since ? held : undefined;
   }
 
   /** A write changes the resource, what is in it and the folders above; a rule can change all. */
   private forget(url: string): void {
     const rule = this.suffix !== undefined && url.endsWith(this.suffix);
     for (const [key, held] of this.held)
-      if (rule || held.url.startsWith(url) || url.startsWith(held.url)) this.held.delete(key);
+      if (rule || held.url.startsWith(url) || url.startsWith(held.url)) this.drop(key);
   }
 
   /**
@@ -141,10 +176,15 @@ export class RecentReads {
    * view uses only what was asked for since it began.
    */
   view(root: string, send: typeof fetch, fresh = false): PodView {
-    const began = Date.now();
+    const began = this.order + 1;
+    const created = new Set<string>();
+    const inside = (url: string) => url.startsWith(root) && safeTargetUrl(url)?.href === url;
     const ahead = (from: string, older = false) => {
-      const since = older ? 0 : began;
-      if (!from.startsWith(root)) return;
+      if (!inside(from)) return;
+      // The actual policy link may differ from the guess. Apply the same boundary to
+      // every subsequent read, including access documents at unexpected addresses.
+      if (!older) fresh = true;
+      const since = fresh ? began : 0;
       let url = from;
       for (let level = 0; level < MAX_FOLDERS; level++) {
         const at = url;
@@ -171,6 +211,7 @@ export class RecentReads {
         } finally {
           // Whatever was read before this answer came may be from before the write.
           this.forget(url);
+          fresh = true;
         }
         const place = response.headers.get('location');
         const made =
@@ -179,19 +220,25 @@ export class RecentReads {
             : method === 'PUT'
               ? url
               : place && URL.canParse(place, url) && new URL(place, url).href;
-        // Whoever made it reads it and its access next, before anything is put in it.
-        if (made) {
-          ahead(made);
-          if (method === 'POST' && made.startsWith(root))
+        // An empty file or folder is checked next. For a populated document, wait
+        // for a confirmation read. Most are the final write of a save.
+        if (made && inside(made) && (method === 'PUT' || made.startsWith(url))) {
+          if (method === 'POST') {
+            ahead(made);
             this.ask(send, 'GET', made, new Headers({ accept: 'text/turtle' }));
+          } else if (made.endsWith('/')) ahead(made);
+          else created.add(made);
         }
         return response;
       }
       const request = new Request(input, init);
+      request.signal.throwIfAborted();
       const plain = ['range', 'if-match', 'if-none-match', 'if-modified-since'].every(
         (name) => !request.headers.has(name),
       );
       if (!plain) return send(input, init);
+      // A read back or a subsequent destination check needs the current parent rules too.
+      if (created.size && (created.has(url) || method === 'HEAD')) ahead(url);
       const accept = request.headers.get('accept') ?? '';
       const known = this.recent(`${method} ${url}`, fresh ? began : 0);
       const held = known ?? this.ask(send, method, url, request.headers);

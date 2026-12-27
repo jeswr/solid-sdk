@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** What the save form shows and sends while the page it is on is already a bookmark. */
 import type { BookmarkChanges, SavedBookmark } from '../shared/save';
@@ -45,6 +46,21 @@ export class BookmarkEdit {
   /** The fields that saving would change: those that differ from what is stored, or the page. */
   get typed(): readonly BookmarkField[] {
     return this.differing(this.saved ? shown(this.saved) : this.page);
+  }
+
+  /** Moving an edited field can also move the private text it started with. */
+  get carriesDetails(): boolean {
+    if (!this.saved) return false;
+    const stored = shown(this.saved);
+    return this.differing(this.filled).some((field) => {
+      const edit = this.held[field];
+      const original = stored[field];
+      if (!edit || !original || same(field, edit, this.page[field])) return false;
+      if (same(field, original, this.page[field])) return false;
+      // The page's title is often replaced outright. A title extended in place can bring
+      // the saved title along, just as an extra tag brings along the other tags.
+      return field !== 'title' || edit.includes(original);
+    });
   }
 
   /** Fill in the stored bookmark. What the person typed stays, unless they asked to drop it. */

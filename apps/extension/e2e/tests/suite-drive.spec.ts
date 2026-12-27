@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 /**
@@ -276,8 +277,18 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
     await expect(grid.getByText(seeded, { exact: true }).first()).toBeVisible();
   }
   // Adaptation 2: an extension session, never the demo pod.
+  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
+  const navigation = page.getByRole('dialog', { name: 'Drive navigation', exact: true });
+  if (narrow) {
+    await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).press('Enter');
+    await expect(navigation).toBeVisible();
+  }
   await expect(page.getByText('Using your pod through the Solid extension as')).toBeVisible();
   await expect(page.getByText("You're using a demo pod stored in this browser")).toHaveCount(0);
+  if (narrow) {
+    await page.keyboard.press('Escape');
+    await expect(navigation).toBeHidden();
+  }
 
   // The grant's root is the account's storage, and the page holds no credential.
   const session = await page.evaluate(() => {

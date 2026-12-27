@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 /**
  * Listener-lifecycle for the shared account surface (account-surface.ts) — the roborev finding
@@ -95,6 +96,75 @@ afterEach(() => {
 });
 
 describe('mountAccountSurface — listener lifecycle (long-lived side panel)', () => {
+  it.each([
+    'storage',
+    'channel',
+    'synchronous',
+  ])('keeps edits and retries a failed account lookup (%s)', async (stage) => {
+    const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+    const onAccount = vi.fn();
+    let failed = true;
+    Object.assign(chrome.runtime, {
+      sendMessage: (message: { type?: string }, reply: (response: unknown) => void) => {
+        if (message.type !== 'SOLID_GET_STATE' || !failed) return send(message, reply);
+        if (stage === 'synchronous') throw new Error('Internal error');
+        if (stage === 'channel') chrome.runtime.lastError = { message: 'Internal error' };
+        reply({ error: 'Internal error' });
+        chrome.runtime.lastError = undefined;
+      },
+    });
+    const surface = mountAccountSurface(resolveAccountSurfaceElements(), {
+      onAccount,
+      saving: () => failed,
+    });
+    liveMounts.push(surface);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain('We couldn’t check which account is signed in.'),
+    );
+    expect(document.body.textContent).not.toContain('Internal error');
+    expect(document.getElementById('signed-in')!.hidden).toBe(false);
+    expect(document.getElementById('signed-in')!.hasAttribute('data-signed-out')).toBe(true);
+    expect(document.getElementById('signed-out')!.hidden).toBe(true);
+    expect(onAccount).not.toHaveBeenCalled();
+    const retry = [...document.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Check account again',
+    )!;
+    failed = false;
+    retry.click();
+    await vi.waitFor(() => expect(onAccount).toHaveBeenCalledWith(null));
+    expect(retry.parentElement?.hidden).toBe(true);
+    expect(document.getElementById('signed-out')!.hidden).toBe(false);
+  });
+
+  it('offers a retry instead of a second sign-in while the account is unknown', async () => {
+    Object.assign(chrome.runtime, {
+      sendMessage: (_: unknown, reply: (state?: object) => void) => reply(),
+    });
+    mount();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain('We couldn’t check which account is signed in.'),
+    );
+    expect(document.getElementById('signed-out')!.hidden).toBe(true);
+    expect(document.getElementById('signed-in')!.hidden).toBe(true);
+    expect(document.getElementById('busy')!.hidden).toBe(true);
+  });
+
+  it('warns when sign-out cannot finish and leaves out storage internals', async () => {
+    const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+    Object.assign(chrome.runtime, {
+      sendMessage: (message: { type?: string }, reply: (response: unknown) => void) => {
+        if (message.type === 'SOLID_LOGOUT') reply({ error: 'Unexpected storage detail' });
+        else send(message, reply);
+      },
+    });
+    mount();
+    document.getElementById('account-menu')!.dispatchEvent(new CustomEvent('sign-out'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Sign-out couldn’t finish'));
+    expect(document.body.textContent).not.toContain('Unexpected storage detail');
+    expect(document.querySelector('#sign-in-progress [role=alert]')?.hasAttribute('hidden')).toBe(
+      false,
+    );
+  });
   it('does not start a stale refresh when logout completes after remount', async () => {
     let completeLogout!: () => void;
     const read = vi.fn(() => ({ isActive: true, webId: 'https://new.example/me' }));

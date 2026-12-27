@@ -23,7 +23,7 @@ import {
   PUBLISHED_CLIENT_ID_URL,
 } from './client-id';
 import { authorizationCode } from './core/authorization-response';
-import { boundedRequest } from './core/bounded-request';
+import { boundedRequest, REQUEST_LIMIT_MS } from './core/bounded-request';
 import { createDpopProof, dpopThumbprint, generateDpopKeyPair } from './core/dpop';
 import { sameIssuer, verifyIdToken } from './core/id-token';
 import { isLoopbackHost, isSecureUrl } from './core/origin-policy';
@@ -377,19 +377,36 @@ async function redeemCode(
   return { session, keyPair };
 }
 
-/** Refresh only the supplied profile's token set using its own persisted DPoP key. */
+/** A provider reply which still counts if the last caller has gone away. */
+export class RefreshRefused extends Error {}
+
+/** A provider can send the next nonce on any reply, including an explicit denial. */
+async function nonceChallenge(response: Response): Promise<boolean> {
+  const challenge = response.headers.get('www-authenticate') ?? '';
+  const error = /\berror\s*=\s*"?([^",\s]+)/i.exec(challenge)?.[1];
+  if (error && error !== 'use_dpop_nonce') return false;
+  try {
+    const body = (await response.text()).trim();
+    // Some providers give the challenge in the headers alone.
+    return !body || JSON.parse(body)?.error === 'use_dpop_nonce';
+  } catch {
+    return false;
+  }
+}
+
+/** Null means the browser lost its connection before the provider answered. */
 export async function refreshSession(
   session: StoredSession,
   keyPair: CryptoKeyPair,
   signal?: AbortSignal,
-): Promise<StoredSession> {
+): Promise<StoredSession | null> {
   signal?.throwIfAborted();
   if (!session.refreshToken) throw new Error('No refresh token; re-login required.');
   if (!session.dpopJkt || session.dpopJkt !== (await dpopThumbprint(keyPair.publicKey))) {
     throw new Error('Session does not match the profile DPoP key.');
   }
 
-  const grant = async (nonce?: string): Promise<Response> => {
+  const grant = async (nonce?: string): Promise<Response | null> => {
     const proof = await createDpopProof({
       keyPair,
       htm: 'POST',
@@ -397,8 +414,12 @@ export async function refreshSession(
       nonce,
     });
     signal?.throwIfAborted();
+    // A toolbar refresh has no page request deadline. Bound the headers and body,
+    // preserving cancellation when the last caller leaves.
+    const timeout = AbortSignal.timeout(REQUEST_LIMIT_MS);
     return fetch(session.tokenEndpoint, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', DPoP: proof },
       body: new URLSearchParams({
         grant_type: 'refresh_token',
@@ -406,34 +427,56 @@ export async function refreshSession(
         client_id: session.clientId,
         scope: SCOPE,
       }),
-      signal,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    }).catch((error: unknown) => {
+      signal?.throwIfAborted();
+      // Only a failed transport can defer refresh. A provider response is conclusive
+      // even if the browser happens to be offline by the time it is read.
+      if (!nonce && error instanceof TypeError && globalThis.navigator?.onLine === false)
+        return null;
+      throw error;
     });
   };
 
   let response = await grant();
+  if (!response) return null;
   if (response.status === 400 || response.status === 401) {
     const nonce = response.headers.get('dpop-nonce');
-    if (nonce) {
-      void response.body?.cancel().catch(() => {});
-      response = await grant(nonce);
-    }
+    if (nonce && (await nonceChallenge(response))) response = await grant(nonce);
   }
-  if (!response.ok) {
-    throw new Error(`Token refresh failed (${response.status}).`);
+  if (!response?.ok) {
+    throw new RefreshRefused(`Token refresh failed (${response?.status}).`);
   }
 
-  const tokens = (await response.json()) as {
+  const tokens = (await response.json().catch((error) => {
+    if (signal?.aborted && !(error instanceof SyntaxError)) throw error;
+    throw new RefreshRefused('The provider did not return a usable token.');
+  })) as {
     access_token: string;
     refresh_token?: string;
     expires_in?: number;
-  };
+    error?: unknown;
+  } | null;
+  const lifetime = tokens?.expires_in === undefined ? 600 : tokens.expires_in;
+  if (
+    !tokens ||
+    tokens.error !== undefined ||
+    typeof tokens.access_token !== 'string' ||
+    !tokens.access_token.trim() ||
+    (tokens.refresh_token !== undefined &&
+      (typeof tokens.refresh_token !== 'string' || !tokens.refresh_token.trim())) ||
+    !Number.isFinite(lifetime) ||
+    lifetime <= 0 ||
+    !Number.isFinite(lifetime * 1000)
+  )
+    throw new RefreshRefused('The provider did not return a usable token.');
   signal?.throwIfAborted();
 
   const updated: StoredSession = {
     ...session,
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token ?? session.refreshToken,
-    expiresAt: Date.now() + (tokens.expires_in ?? 600) * 1000,
+    expiresAt: Date.now() + lifetime * 1000,
   };
   return updated;
 }

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** Where a save may send the account's token, and what is written once it gets there. */
 import { createBookmarkRepository } from '@jeswr/solid-bookmark/pod';
@@ -22,6 +23,7 @@ import { listedStorages, openSavePod, podFetch, type SavePod } from '../src/back
 import type { SaveItem } from '../src/shared/save';
 import { MemoryPod, POD, WEBID } from './memory-pod';
 import { opaqueRedirect, redirectProbe } from './redirect-fixtures';
+import { saveAccess } from './save-access';
 
 const ORIGIN = 'https://pod.example';
 const PAGE = 'https://news.example/story?id=1';
@@ -187,6 +189,17 @@ describe('finding the pod', () => {
     expect((await open()).storageUrl).toBe(POD);
   });
 
+  it.each([
+    [401, 'signed-out'],
+    [403, 'forbidden'],
+    [404, 'no-storage'],
+    [429, 'busy'],
+    [500, 'no-storage'],
+    [507, 'full'],
+  ] as const)('distinguishes a %i from the profile server from a lost connection', async (status, code) => {
+    await expect(open(async () => new Response(null, { status }))).rejects.toMatchObject({ code });
+  });
+
   it('climbs to the nearest folder its server calls a storage when none is listed', async () => {
     pod.put(`${POD}profile/card`, `<${WEBID}> <http://xmlns.com/foaf/0.1/name> "A" .`);
     expect((await open()).storageUrl).toBe(POD);
@@ -233,6 +246,49 @@ describe('what is saved', () => {
     expect(
       writes.every(({ headers }) => headers.has('if-match') || headers.has('if-none-match')),
     ).toBe(true);
+  });
+  it.each([
+    [bookmark({ title: 'a'.repeat(301) }), /title/i],
+    [bookmark({ note: 'n'.repeat(10_001) }), /note/i],
+    [bookmark({ tags: 't'.repeat(61) }), /tag/i],
+    [bookmark({ tags: Array.from({ length: 31 }, (_, i) => `tag${i}`).join() }), /30 tags/],
+    [recipe({ description: 'd'.repeat(2_001) }), /description/i],
+    [event({ location: 'l'.repeat(301) }), /location/i],
+    [event({ allDay: false, start: '2027-03-04T24:00', end: '' }), /starts/],
+  ] as const)('leaves text to correct before writing anything: %#', async (item, reason) => {
+    await expect(saveItem(target, item, settings)).rejects.toThrow(reason);
+    expect(pod.requests.filter(({ method }) => !['HEAD', 'GET'].includes(method))).toEqual([]);
+  });
+
+  it.each([
+    'bookmark',
+    'event',
+  ] as const)('uses a later ETag for a %s only while the complete document still matches', async (kind) => {
+    const item = kind === 'bookmark' ? bookmark() : event();
+    for (const changed of [false, true]) {
+      pod = new MemoryPod();
+      const local = await open(async (input, init) => {
+        const request = new Request(input, init);
+        const result = await pod.fetch(request);
+        if (request.method === 'PUT' && result.ok) {
+          const body = pod.files.get(request.url)?.body;
+          if (body?.includes('news.example/story')) {
+            result.headers.delete('etag');
+            if (changed) pod.put(request.url, body.replace(/About it|Town Hall/g, 'Different'));
+          }
+        }
+        return result;
+      });
+      const saved = await saveItem(local, item, settings);
+      if (changed) {
+        expect(pod.files.get(saved.url)?.body).toContain('Different');
+        expect(saved.etag).toBeNull();
+      } else {
+        expect(saved.etag).toBeTruthy();
+        await undoSave(local, saved.url, saved.etag as string);
+        expect(pod.files.has(saved.url)).toBe(false);
+      }
+    }
   });
 
   it('writes a recipe the Recipes app reads back, naming the page it really came from', async () => {
@@ -370,6 +426,16 @@ describe('what is saved', () => {
     ] as const)('reads that it is %s: %#', async (expected, arrange) => {
       arrange();
       expect(await audience()).toBe(expected);
+    });
+
+    it('checks what a new event will inherit even when the folder itself is private', async () => {
+      const folder = FAMILY.replace('.ttl', '/');
+      pod.put(`${folder}.acl`, await saveAccess(folder, WEBID, 'folder-only'));
+      expect(await audience()).toBe('unknown');
+      await expect(
+        saveItem(target, event({ calendarUrl: FAMILY, audience: 'private' }), settings),
+      ).rejects.toMatchObject({ code: 'calendars' });
+      expect(stored()).toEqual([]);
     });
 
     it('stops when more people can see it than the form said', async () => {
@@ -552,6 +618,7 @@ it('turns form values into the calendar’s own dates', () => {
 
 it('splits, trims, limits and deduplicates tags', () => {
   expect(splitTags(' b, a ,,b\nc')).toEqual(['a', 'b', 'c']);
+  expect(splitTags(`one,${' '.repeat(300)}two`)).toEqual(['one', 'two']);
   expect(splitTags(Array.from({ length: 99 }, (_, i) => `t${i}`).join())).toHaveLength(30);
   expect(splitTags(7)).toEqual([]);
 });

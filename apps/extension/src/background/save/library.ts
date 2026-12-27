@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Writes a save with the same package, folder and Type Index entry as the Suite app that shows
@@ -7,15 +8,16 @@
  */
 
 import { checkOwnerOnlyAuto } from '@jeswr/pod-access';
-import { parseBookmark } from '@jeswr/solid-bookmark';
+import { buildBookmark, parseBookmark } from '@jeswr/solid-bookmark';
 import { createBookmarkRepository } from '@jeswr/solid-bookmark/pod';
 import { openRecipeStore, parseRecipe, type RecipeData } from '@jeswr/solid-recipe';
-import type { CalendarEvent } from '@jeswr/solid-scheduling/events';
+import { buildEvent, type CalendarEvent } from '@jeswr/solid-scheduling/events';
 import { createPodClient, type StorageClient, StorageError } from '@jeswr/storage-client';
 import { encodeRef } from '@jeswr/suite-sdk/refs';
 import { calendarIO } from '../../../../suite/src/apps/calendar/lib/model/io';
 import {
   type CalendarAccount,
+  calendarSlug,
   createCalendar,
   discoverCalendars,
   eventContainer,
@@ -26,7 +28,7 @@ import {
   PALETTE,
 } from '../../../../suite/src/apps/calendar/state/view';
 import { containerExists } from '../../../../suite/src/lib/existing-container';
-import type { CalendarAudience, SaveItem, SaveKind } from '../../shared/save';
+import type { CalendarAudience, SavedBookmark, SaveItem, SaveKind } from '../../shared/save';
 import { SUITE_URL } from '../../shared/suite';
 import { savableAddress } from './address';
 import { boundedRecipe, isDay, line, paragraphs } from './details';
@@ -73,18 +75,69 @@ export interface CollectionSettings {
   setItem(key: string, value: string): void;
 }
 
-function strong(etag: string | null | undefined): string | null {
-  return etag && etag !== '*' && !etag.startsWith('W/') ? etag : null;
+/** A single strong validator. A wildcard, list or weak validator cannot identify one version. */
+export function strong(etag: string | null | undefined): string | null {
+  return etag && /^"[!#-~\u0080-\u00ff]*"$/.test(etag) ? etag : null;
+}
+
+/** A server can omit the ETag on a write. Never offer to delete someone else's later edit. */
+async function versionForUndo(
+  storage: StorageClient,
+  url: string,
+  signal: AbortSignal,
+  written: () => ReturnType<typeof buildBookmark>,
+): Promise<string | null> {
+  try {
+    const { dataset, etag } = await storage.readRdf(url, {
+      maxBytes: MAX_ENTRY_BYTES,
+      revalidate: true,
+      signal,
+    });
+    const expected = written();
+    if (dataset.size === expected.size && [...expected].every((quad) => dataset.has(quad)))
+      return strong(etag);
+  } catch {
+    // The save stands, but it cannot be taken back here.
+  }
+  return null;
 }
 
 export function splitTags(value: unknown): string[] {
   if (typeof value !== 'string') return [];
   const tags = value
-    .slice(0, 4_000)
+    .slice(0, 8_000)
     .split(/[,\n]/)
-    .map((tag) => line(tag, 60))
+    .map((tag) => line(tag.trim(), 60))
     .filter(Boolean);
   return [...new Set(tags)].sort().slice(0, 30);
+}
+
+/** Page suggestions are bounded on extraction. Never silently cut a person's own edits. */
+export function checkLength(value: string, maximum: number, label: string): void {
+  if (typeof value !== 'string') throw new SaveError('invalid');
+  if (value.length > maximum && (value.length > maximum * 2 || [...value].length > maximum))
+    throw new SaveError(
+      'invalid',
+      `${label} is too long. Use up to ${maximum.toLocaleString()} characters.`,
+    );
+}
+
+export function checkTags(value: string): void {
+  checkLength(value, 4_000, 'The list of tags');
+  const tags = value
+    .split(/[,\n]/)
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+  if (new Set(tags).size > 30) throw new SaveError('invalid', 'Use up to 30 tags.');
+  for (const tag of tags) checkLength(tag, 60, 'A tag');
+}
+
+function checkFields(item: SaveItem): void {
+  checkLength(item.title, 300, item.kind === 'bookmark' ? 'The title' : 'The name');
+  checkLength(item.description, item.kind === 'event' ? 4_000 : 2_000, 'The description');
+  if (item.kind === 'event') checkLength(item.location ?? '', 300, 'The location');
+  else checkTags(item.tags);
+  if (item.kind === 'bookmark') checkLength(item.note, 10_000, 'The note');
 }
 
 function address(value: unknown): string {
@@ -96,6 +149,24 @@ function address(value: unknown): string {
 export async function client(pod: SavePod): Promise<StorageClient> {
   return (await createPodClient({ fetch: pod.fetch, storage: pod.storageUrl, signal: pod.signal }))
     .storage;
+}
+
+/** The same collection for new and edited bookmarks. Register it after the write. */
+export function bookmarks(
+  pod: SavePod,
+  storage: StorageClient,
+  settings: CollectionSettings,
+  register = false,
+) {
+  return createBookmarkRepository({
+    storage,
+    fetch: pod.fetch,
+    profile: pod.webId,
+    collectionStorage: settings,
+    ...(!register && storage.protocol === 'solid'
+      ? { index: { register: async () => undefined } }
+      : {}),
+  });
 }
 
 const account = (pod: SavePod): CalendarAccount => ({
@@ -117,7 +188,8 @@ export async function listCalendars(
   return { calendars, incomplete: warnings.length > 0 };
 }
 
-const AUDIENCES: readonly CalendarAudience[] = ['private', 'unknown', 'shared', 'public'];
+// A known group of readers cannot settle who else an unreadable rule would allow.
+const AUDIENCES: readonly CalendarAudience[] = ['private', 'shared', 'public', 'unknown'];
 const widest = (audiences: readonly CalendarAudience[]): CalendarAudience =>
   audiences.reduce((a, b) => (AUDIENCES.indexOf(b) > AUDIENCES.indexOf(a) ? b : a), 'private');
 
@@ -127,8 +199,9 @@ async function audienceOf(
   url: string,
   ownerWebId: string,
   signal: AbortSignal,
+  forNewMember = false,
 ): Promise<CalendarAudience> {
-  const access = await checkOwnerOnlyAuto({ storage, url, ownerWebId, signal });
+  const access = await checkOwnerOnlyAuto({ storage, url, ownerWebId, signal, forNewMember });
   if (access.private) return 'private';
   return widest(
     access.reasons.map(({ reason, subject, modes }) => {
@@ -152,6 +225,9 @@ export async function calendarAudience(
   try {
     const storage = await client({ ...pod, signal });
     if (storage.protocol !== 'solid') return 'unknown';
+    // The form and the save each have their own fresh view of both sets of rules.
+    pod.ahead?.(calendar.url);
+    pod.ahead?.(calendar.container);
     let folder = calendar.container;
     for (let level = 0; level < MAX_FOLDERS && folder !== storage.root; level++) {
       const missing = await storage.head(folder, { revalidate: true, signal }).then(
@@ -164,10 +240,13 @@ export async function calendarAudience(
       if (!missing) break;
       folder = new URL('../', folder).href;
     }
+    // The folder's own policy can say nothing about what a new event inherits.
     return widest(
-      await Promise.all(
-        [calendar.url, folder].map((url) => audienceOf(storage, url, pod.webId, signal)),
-      ),
+      await Promise.all([
+        audienceOf(storage, calendar.url, pod.webId, signal),
+        audienceOf(storage, folder, pod.webId, signal),
+        audienceOf(storage, folder, pod.webId, signal, true),
+      ]),
     );
   } catch {
     pod.signal.throwIfAborted();
@@ -197,6 +276,16 @@ function eventStart(value: CalendarEvent['start']): string {
   return typeof value === 'string' ? value : value.toISOString();
 }
 
+async function readRecipe(storage: StorageClient, url: string, signal: AbortSignal) {
+  const read = await storage.read(url, {
+    accept: 'text/turtle',
+    revalidate: true,
+    maxBytes: MAX_ENTRY_BYTES,
+    signal,
+  });
+  return parseRecipe(url, await read.text(), read.contentType ?? 'text/turtle');
+}
+
 /** Read what a listed resource holds with the package that owns the format. */
 async function describe(
   storage: StorageClient,
@@ -210,12 +299,7 @@ async function describe(
     return [item?.data.uid ? pageKey(item.data.uid, eventStart(item.data.start)) : null, null];
   }
   if (kind === 'recipe') {
-    const read = await storage.read(url, {
-      accept: 'text/turtle',
-      maxBytes: MAX_ENTRY_BYTES,
-      signal,
-    });
-    const recipe = await parseRecipe(url, await read.text(), read.contentType ?? 'text/turtle');
+    const recipe = await readRecipe(storage, url, signal);
     return [recipe?.url ?? null, recipe?.created?.toISOString() ?? null];
   }
   const { dataset } = await storage.readRdf(url, { maxBytes: MAX_ENTRY_BYTES, signal });
@@ -327,7 +411,11 @@ function eventInstant(value: string): string | Date {
   if (isDay(value)) return value;
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) && isDay(value.slice(0, 10))) {
     const date = new Date(value);
-    if (!Number.isNaN(+date)) return date;
+    if (
+      date.getHours() === Number(value.slice(11, 13)) &&
+      date.getMinutes() === Number(value.slice(14))
+    )
+      return date;
   }
   throw new SaveError('invalid', 'Choose when the event starts.');
 }
@@ -367,47 +455,31 @@ export function calendarEvent(item: Extract<SaveItem, { kind: 'event' }>): Calen
   };
 }
 
-async function saveBookmark(
-  pod: SavePod,
-  item: Extract<SaveItem, { kind: 'bookmark' }>,
-  settings: CollectionSettings,
-): Promise<SavedResource> {
+function bookmarkData(item: Extract<SaveItem, { kind: 'bookmark' }>) {
   const url = address(item.url);
-  const data = {
+  return {
     url,
     title: line(item.title, 300) || new URL(url).host,
     description: paragraphs(item.description, 2_000),
     notes: paragraphs(item.note, 10_000),
     tags: splitTags(item.tags),
   };
+}
+
+async function saveBookmark(
+  pod: SavePod,
+  item: Extract<SaveItem, { kind: 'bookmark' }>,
+  settings: CollectionSettings,
+): Promise<SavedResource> {
+  const data = bookmarkData(item);
   const storage = await client(pod);
-  const solid = storage.protocol === 'solid';
-  if (solid) pod.ahead?.(folderOf(pod.storageUrl, 'bookmark'), true);
-  const repository = createBookmarkRepository({
-    storage,
-    fetch: pod.fetch,
-    profile: pod.webId,
-    collectionStorage: settings,
-    // `registerSaved` does this after the save. An LWS registration sends nothing.
-    ...(solid ? { index: { register: async () => undefined } } : {}),
-  });
-  const saved = await repository.create(data);
-  let etag = strong(saved.etag);
-  if (!etag) {
-    // Servers that return no version from a write give one on read. Trust it for undo only
-    // when the resource still holds exactly what was just saved.
-    try {
-      const read = await storage.readRdf(saved.url, {
-        maxBytes: MAX_ENTRY_BYTES,
-        revalidate: true,
-        signal: pod.signal,
-      });
-      if (JSON.stringify(parseBookmark(saved.url, read.dataset)) === JSON.stringify(saved.data))
-        etag = strong(read.etag);
-    } catch {
-      // Saved, but it cannot be taken back from here.
-    }
-  }
+  if (storage.protocol === 'solid') pod.ahead?.(folderOf(pod.storageUrl, 'bookmark'), true);
+  const saved = await bookmarks(pod, storage, settings).create(data);
+  const etag =
+    strong(saved.etag) ??
+    (await versionForUndo(storage, saved.url, pod.signal, () =>
+      buildBookmark(saved.url, saved.data),
+    ));
   return { kind: 'bookmark', url: saved.url, etag, openUrl: openUrl('bookmark', saved.url) };
 }
 
@@ -421,20 +493,18 @@ function checkedRecipe(item: Extract<SaveItem, { kind: 'recipe' }>) {
 
 /** What can be said about a save without asking the pod. */
 export function checkItem(item: SaveItem): void {
+  checkFields(item);
   address(item.url);
   if (item.kind === 'recipe') checkedRecipe(item);
   else if (item.kind === 'event') calendarEvent(item);
   else if (item.kind !== 'bookmark') throw new SaveError('invalid');
 }
 
-async function saveRecipe(
-  pod: SavePod,
-  item: Extract<SaveItem, { kind: 'recipe' }>,
-): Promise<SavedResource> {
+function recipeData(item: Extract<SaveItem, { kind: 'recipe' }>): RecipeData {
   const url = address(item.url);
   const recipe = checkedRecipe(item);
   const now = new Date();
-  const data: RecipeData = {
+  return {
     ...recipe,
     ingredients: [...recipe.ingredients],
     instructions: [...recipe.instructions],
@@ -446,6 +516,13 @@ async function saveRecipe(
     created: now,
     modified: now,
   };
+}
+
+async function saveRecipe(
+  pod: SavePod,
+  item: Extract<SaveItem, { kind: 'recipe' }>,
+): Promise<SavedResource> {
+  const data = recipeData(item);
   const solid = (await client(pod)).protocol === 'solid';
   const folders = ['recipes/', 'meal-plans/'].map((name) => new URL(name, pod.storageUrl).href);
   // The store doesn't take back an empty file it made in a folder others can read, so unlike for
@@ -480,7 +557,7 @@ async function saveRecipe(
  * read their root listing. So the empty folder is made first; the Suite then checks that
  * folder's own access, and nothing is stored in it unless only the person can see it.
  */
-async function createFirstCalendar(pod: SavePod): Promise<void> {
+async function createFirstCalendar(pod: SavePod): Promise<string> {
   const storage = await client(pod);
   const folder = new URL('calendar/', storage.root).href;
   let created = false;
@@ -495,12 +572,13 @@ async function createFirstCalendar(pod: SavePod): Promise<void> {
     }
   }
   try {
-    await createCalendar(account(pod), FIRST_CALENDAR, PALETTE[0]);
+    pod.ahead?.(new URL(`${calendarSlug(FIRST_CALENDAR)}.ttl`, folder).href);
+    return await createCalendar(account(pod), FIRST_CALENDAR, PALETTE[0]);
   } catch (error) {
     if (created) {
       // Take back only our own folder, and only while it is still empty.
       const listing = await storage.list(folder).catch(() => undefined);
-      if (listing?.etag && listing.items.length === 0)
+      if (listing?.etag && strong(listing.etag) && listing.items.length === 0)
         await storage.delete(folder, { ifMatch: listing.etag }).catch(() => {});
     }
     throw error;
@@ -515,47 +593,46 @@ async function saveEvent(
   item: Extract<SaveItem, { kind: 'event' }>,
 ): Promise<SavedResource> {
   const data = calendarEvent(item);
-  if (typeof item.calendarUrl === 'string' && item.calendarUrl.endsWith('.ttl')) {
-    // Who can see it is read again now, while the calendars are being found.
-    pod.ahead?.(item.calendarUrl);
-    pod.ahead?.(eventContainer(item.calendarUrl));
-  }
+  // Only the list that identifies an existing choice may come from the form.
+  // Before making a first calendar, check again that the pod still has none.
+  if (!item.calendarUrl) pod.ahead?.(new URL('calendar/', pod.storageUrl).href);
   const { calendars, incomplete } = await listCalendars(pod);
-  let calendar: CalendarInfo | undefined;
+  let calendar: Pick<CalendarInfo, 'url' | 'container'> | undefined;
   if (item.calendarUrl) {
-    calendar = calendars.find(({ url }) => url === item.calendarUrl);
-    if (!calendar && incomplete) throw new SaveError('calendars');
-    if (calendar) {
-      const audience = await calendarAudience(pod, calendar);
+    const chosen = calendars.find(({ url }) => url === item.calendarUrl);
+    if (!chosen && incomplete) throw new SaveError('calendars');
+    if (chosen) {
+      const audience = await calendarAudience(pod, chosen);
+      if (audience === 'unknown')
+        throw new SaveError('calendars', 'We couldn’t check who can see this calendar. Try again.');
       // More people than the person was told about, or than they could be told about.
-      if (widest([item.audience ?? 'private', audience]) !== (item.audience ?? 'private'))
-        throw new SaveError('invalid', AUDIENCE_CHANGED);
+      const shown = item.audience === 'unknown' ? 'private' : (item.audience ?? 'private');
+      if (widest([shown, audience]) !== shown) throw new SaveError('invalid', AUDIENCE_CHANGED);
+      calendar = chosen;
     }
   } else if (calendars.length === 0) {
     if (incomplete) throw new SaveError('calendars');
     // Made private, and checked, by the Suite's own code.
-    await createFirstCalendar(pod);
-    calendar = (await listCalendars(pod)).calendars.at(0);
+    const url = await createFirstCalendar(pod);
+    calendar = { url, container: eventContainer(url) };
   }
   // Never pick one of several for the person.
   if (!calendar) throw new SaveError('invalid', 'Choose a calendar.');
   const io = calendarIO(pod.fetch, pod.storageUrl);
   const url = new URL(`${crypto.randomUUID()}.ttl`, calendar.container).href;
-  let etag = strong(
-    await io.saveEvent(url, { ...data, inCalendar: `${calendar.url}#it` }, { create: true }),
-  );
-  if (!etag) {
-    const read = await io.loadEvent(url).catch(() => undefined);
-    if (read?.data.uid === data.uid && read?.data.name === data.name) etag = strong(read?.etag);
-  }
+  const event = { ...data, inCalendar: `${calendar.url}#it` };
+  const etag =
+    strong(await io.saveEvent(url, event, { create: true })) ??
+    (await versionForUndo(await client(pod), url, pod.signal, () => buildEvent(url, event)));
   return { kind: 'event', url, etag, openUrl: openUrl('event', url, item.start) };
 }
 
-export function saveItem(
+export async function saveItem(
   pod: SavePod,
   item: SaveItem,
   settings: CollectionSettings,
 ): Promise<SavedResource> {
+  checkFields(item);
   switch (item.kind) {
     case 'bookmark':
       return saveBookmark(pod, item, settings);
@@ -566,6 +643,55 @@ export function saveItem(
     default:
       throw new SaveError('invalid');
   }
+}
+
+/** After losing a write's reply, a page address alone cannot settle what happened to the edits. */
+export async function matchesSave(
+  pod: SavePod,
+  item: SaveItem,
+  file: string,
+  bookmark?: SavedBookmark,
+  calendars?: readonly CalendarInfo[],
+): Promise<boolean> {
+  const tags = (values: readonly string[] = []) => JSON.stringify([...values].sort());
+  if (item.kind === 'bookmark') {
+    const sent = bookmarkData(item);
+    // readBookmark already checked the page address against this version.
+    return (
+      !!bookmark &&
+      bookmark.title === sent.title &&
+      bookmark.description === sent.description &&
+      bookmark.note === sent.notes &&
+      tags(bookmark.tags) === tags(sent.tags)
+    );
+  }
+  if (item.kind === 'recipe') {
+    const sent = recipeData(item);
+    const current = await readRecipe(await client(pod), file, pod.signal);
+    return (
+      !!current &&
+      current.url === sent.url &&
+      current.name === sent.name &&
+      current.description === sent.description &&
+      tags(current.keywords) === tags(sent.keywords) &&
+      JSON.stringify(current.ingredients) === JSON.stringify(sent.ingredients) &&
+      JSON.stringify(current.instructions) === JSON.stringify(sent.instructions)
+    );
+  }
+  const sent = calendarEvent(item);
+  const current = (await calendarIO(pod.fetch, pod.storageUrl).loadEvent(file))?.data;
+  const calendar = calendars?.find(({ url }) => current?.inCalendar === `${url}#it`);
+  return (
+    !!current &&
+    !!calendar &&
+    (item.calendarUrl ? calendar.url === item.calendarUrl : calendar.title === FIRST_CALENDAR) &&
+    current.name === sent.name &&
+    current.uid === sent.uid &&
+    eventStart(current.start) === eventStart(sent.start) &&
+    (current.end && eventStart(current.end)) === (sent.end && eventStart(sent.end)) &&
+    current.location === sent.location &&
+    current.description === sent.description
+  );
 }
 
 /**
@@ -583,16 +709,11 @@ export async function registerSaved(
   if (storage.protocol !== 'solid') return;
   const { fetch, webId, storageUrl } = pod;
   if (kind === 'recipe') await openRecipeStore({ fetch, storageUrl, webId });
-  else
-    await createBookmarkRepository({
-      storage,
-      fetch,
-      profile: webId,
-      collectionStorage: settings,
-    }).initialize();
+  else await bookmarks(pod, storage, settings, true).initialize();
 }
 
 /** Take a save back, only while the pod still holds the version this save made. */
 export async function undoSave(pod: SavePod, url: string, etag: string): Promise<void> {
-  await (await client(pod)).delete(url, { ifMatch: etag });
+  if (!strong(etag)) throw new SaveError('changed');
+  await (await client(pod)).delete(url, { ifMatch: etag, signal: pod.signal });
 }

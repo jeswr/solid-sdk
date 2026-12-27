@@ -1,6 +1,8 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** What a save uses again from the moment before, for how long, and what it always asks anew. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { updateBookmark } from '../src/background/save/edit';
 import {
   calendarAudience,
   listCalendars,
@@ -69,6 +71,67 @@ describe('using an answer again', () => {
   const view = (send: typeof fetch = pod.fetch) => reads.view(POD, send).fetch;
   const card = `${POD}profile/card`;
 
+  it('keys a Request by its method and the address without the fragment', async () => {
+    const read = view();
+    await read(new Request(`${card}#me`, { method: 'HEAD' }));
+    await read(card, { method: 'head' });
+    await read(new Request(card));
+    expect(sent()).toEqual([`HEAD ${card}`, `GET ${card}`]);
+  });
+
+  it('drops the oldest answers as their count and combined size grow', async () => {
+    const read = view();
+    await read(card);
+    for (let i = 0; i < 96; ++i) await read(`${POD}missing-${i}`);
+    pod.requests.length = 0;
+    await read(`${POD}missing-0`);
+    await read(card);
+    expect(sent()).toEqual([`GET ${card}`]);
+
+    const send = vi.fn(async () => new Response(new Uint8Array(900_000)));
+    const large = view(send);
+    for (let i = 0; i < 5; ++i) await large(`${POD}large-${i}`);
+    send.mockClear();
+    await large(`${POD}large-1`);
+    await large(`${POD}large-0`);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]).toContain(`${POD}large-0`);
+  });
+
+  it('retries after an unsuccessful read ahead', async () => {
+    const form = reads.view(POD, async () => {
+      throw new TypeError('offline');
+    });
+    form.ahead(POD);
+    await settle();
+    expect((await view()(POD, { method: 'HEAD' })).ok).toBe(true);
+    expect(sent()).toEqual([`HEAD ${POD}`]);
+  });
+
+  it('separates a fresh view from earlier reads in the same millisecond', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await view()(card);
+    const fresh = reads.view(POD, pod.fetch, true);
+    await fresh.fetch(card);
+    await fresh.fetch(card);
+    expect(pod.requests).toHaveLength(2);
+  });
+
+  it('keeps reads inside the pod and refuses redirects even when reading ahead', async () => {
+    const send = vi.fn(pod.fetch);
+    const form = reads.view(POD, send);
+    for (const url of [
+      `${POD}../elsewhere/`,
+      `${POD}x%2fy/`,
+      `${POD}x?y`,
+      'https://other.example/',
+    ])
+      form.ahead(url);
+    expect(send).not.toHaveBeenCalled();
+    await form.fetch(card, { redirect: 'error' });
+    expect(send.mock.calls[0][1]?.redirect).toBe('error');
+  });
+
   it('does so for a minute and no longer', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const first = await view()(card);
@@ -104,6 +167,7 @@ describe('using an answer again', () => {
     await read(`${POD}other`);
     await read(card, { method: 'PUT', body: '<#a> <#b> "c".', headers: { 'if-match': '"1"' } });
     await settle();
+    expect(sent().at(-1)).toBe(`PUT ${card}`);
     pod.requests.length = 0;
     expect(await (await read(card)).text()).toContain('"c"');
     await read(`${POD}other`);
@@ -152,6 +216,36 @@ describe('using an answer again', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it('can still read the document if the stream fails to close at the size limit', async () => {
+    const cancel = vi.fn(async () => {
+      throw new Error('Disconnected');
+    });
+    const send = vi
+      .fn(async () => new Response('fetched again'))
+      .mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start: (stream) => stream.enqueue(new Uint8Array(1_000_001)),
+            cancel,
+          }),
+        ),
+      );
+    expect(await (await view(send)(card)).text()).toBe('fetched again');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('honours cancellation as the request starts and lets another reader use the answer', async () => {
+    const controller = new AbortController();
+    const send = vi.fn(async () => {
+      controller.abort(new Error('Closed'));
+      return new Response('ok');
+    });
+    const read = view(send);
+    await expect(read(card, { signal: controller.signal })).rejects.toThrow('Closed');
+    expect(await (await read(card)).text()).toBe('ok');
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it('gives two readers one answer, and one giving up does not end the other', async () => {
     const send = vi.fn(async () => {
       await settle();
@@ -196,6 +290,7 @@ describe.each(['bookmark', 'recipe'] as const)('a %s', (kind) => {
 
   // The folder was private when the form opened. Only what is read after Save counts.
   it('is not sent to a folder that was opened to others while the form was open', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     await saveItem(open(), { ...ITEMS[kind], title: 'Before' } as SaveItem, settings);
     await prepareSave(open(), kind);
     await settle();
@@ -204,6 +299,24 @@ describe.each(['bookmark', 'recipe'] as const)('a %s', (kind) => {
     await expect(saveItem(open(), ITEMS[kind], settings)).rejects.toThrow();
     expect(text()).not.toContain('Mine');
     expect(pod.documents()).toHaveLength(before);
+  });
+
+  it('checks a changed rule even if its document has an unusual address', async () => {
+    await saveItem(open(), { ...ITEMS[kind], title: 'Before' } as SaveItem, settings);
+    const rules = `${POD}rules/folder`;
+    pod.share(folder);
+    const transport: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url === rules) return pod.fetch(`${folder}.acl`);
+      const response = await pod.fetch(request);
+      if (request.url === folder) response.headers.set('link', `<${rules}>; rel="acl"`);
+      return response;
+    };
+    const current = () => reads.view(POD, transport);
+    await current().fetch(rules);
+    pod.share(folder, EVERYONE);
+    await expect(saveItem({ ...open(), ...current() }, ITEMS[kind], settings)).rejects.toThrow();
+    expect(text()).not.toContain('Mine');
   });
 
   it('is not sent when the rules can no longer be read', async () => {
@@ -218,6 +331,7 @@ describe.each(['bookmark', 'recipe'] as const)('a %s', (kind) => {
 });
 
 it('reads who can see a calendar again at the save, even just after the form did', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
   await saveItem(open(), ITEMS.event, settings);
   const form = open();
   const [calendar] = (await listCalendars(form)).calendars;
@@ -229,4 +343,97 @@ it('reads who can see a calendar again at the save, even just after the form did
     saveItem(open(), { ...chosen, audience: 'private' } as SaveItem, settings),
   ).rejects.toThrow('More people');
   expect(text()).not.toContain('Second');
+});
+
+/**
+ * Release every request that was ready together in one round. Counting batches of replies
+ * instead of elapsed milliseconds keeps the budget independent of CPU speed and network load.
+ */
+function rounds() {
+  let count = 0;
+  let pending: Promise<void> | undefined;
+  const send: typeof fetch = async (input, init) => {
+    pending ??= new Promise<void>((resolve) => {
+      setImmediate(() => {
+        count++;
+        pending = undefined;
+        resolve();
+      });
+    });
+    await pending;
+    return pod.fetch(input, init);
+  };
+  const account = (fresh = false) =>
+    quickly(
+      {
+        webId: WEBID,
+        storageUrl: POD,
+        fetch: send,
+        signal: new AbortController().signal,
+        reads,
+      },
+      fresh,
+    );
+  const reset = async () => {
+    // Finish the reads that opening the form started.
+    do {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    } while (pending);
+    count = 0;
+  };
+  const within = (label: string, limit: number) => {
+    if (process.env.EXTENSION_SAVE_ROUNDS === '1') console.log(label, count, 'rounds');
+    expect(count, label).toBeGreaterThan(0);
+    expect(count, label).toBeLessThanOrEqual(limit);
+  };
+  return { account, within, reset };
+}
+
+it.each([
+  ['bookmark', 5, 3],
+  ['recipe', 6, 4],
+  ['event', 17, 2],
+] as const)('keeps %s saves within %i rounds the first time and %i thereafter', async (kind, first, next) => {
+  const network = rounds();
+  for (const limit of [first, next]) {
+    reads = new RecentReads();
+    const form = network.account();
+    let item = ITEMS[kind];
+    if (item.kind === 'event') {
+      const [calendar] = (await listCalendars(form)).calendars;
+      if (calendar)
+        item = {
+          ...item,
+          calendarUrl: calendar.url,
+          audience: await calendarAudience(form, calendar),
+        };
+      network.within('Opening the event form', calendar ? 5 : 2);
+    } else await prepareSave(form, kind);
+    await network.reset();
+    const saved = await saveItem(network.account(), item, settings);
+    network.within(`${limit === first ? 'First' : 'Next'} ${kind}`, limit);
+    expect(pod.files.get(saved.url)?.body).toContain('Mine');
+    await network.reset();
+  }
+});
+
+it.each([
+  'bookmark',
+  'recipe',
+] as const)('keeps a first %s within six rounds when Save beats the form reads', async (kind) => {
+  const network = rounds();
+  const saved = await saveItem(network.account(), ITEMS[kind], settings);
+  network.within(`Immediate ${kind}`, 6);
+  expect(pod.files.get(saved.url)?.body).toContain('Mine');
+  await network.reset();
+});
+
+it('checks the current version and access while editing in at most three rounds', async () => {
+  const network = rounds();
+  const saved = await saveItem(network.account(), ITEMS.bookmark, settings);
+  await network.reset();
+  const target = { url: saved.url, etag: saved.etag! };
+  await updateBookmark(network.account(true), target, { title: 'Edited' }, settings);
+  network.within('Edit bookmark', 3);
+  expect(pod.files.get(saved.url)?.body).toContain('Edited');
 });

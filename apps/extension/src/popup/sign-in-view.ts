@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What the popup and the side panel say about a sign-in that is under way, has just finished,
@@ -5,6 +6,7 @@
  */
 import { plainText } from '../shared/plain-text';
 import type { SignInState, SignInStepRequest } from '../shared/sign-in';
+import { sendSignIn } from './sign-in-form';
 
 type Step = SignInStepRequest['step'];
 
@@ -18,7 +20,7 @@ export interface SignInView {
 
 export function mountSignInView(
   doc: Document,
-  step: (step: Step) => Promise<{ error?: string } | undefined>,
+  step: (step: Step, id?: string) => Promise<{ error?: string } | undefined>,
 ): SignInView {
   const root = doc.createElement('div');
   root.id = 'sign-in-progress';
@@ -45,18 +47,29 @@ export function mountSignInView(
   const title = get('sign-in-waiting-title');
   const held = get('sign-in-held');
   const said = get('sign-in-said');
+  let owner: string | undefined;
+  let draftId: string | undefined;
   const button = (name: Step) => root.querySelector(`[data-step="${name}"]`) as HTMLButtonElement;
   for (const control of root.querySelectorAll<HTMLButtonElement>('[data-step]'))
     control.addEventListener('click', async () => {
       control.disabled = true;
-      const reply = await step(control.dataset.step as Step);
+      const action = control.dataset.step as Step;
+      const reply =
+        action === 'open' && owner && draftId
+          ? await sendSignIn(owner, true, { save: 'held', id: draftId })
+          : await step(action, action === 'open' || action === 'discard' ? draftId : undefined);
       control.disabled = false;
-      if (reply?.error) said.textContent = reply.error;
+      if (!reply || reply.error) {
+        said.textContent = reply?.error ?? 'The extension didn’t answer. Try again.';
+        if (doc.activeElement === doc.body) control.focus();
+      }
     });
 
   return {
     root,
-    show({ underway, held: page, signedInAs }, active) {
+    show({ underway, held: page, heldId, heldFor, signedInAs }, active) {
+      owner = heldFor;
+      draftId = heldId;
       const was = !waiting.hidden;
       waiting.hidden = !underway;
       if (underway) {
@@ -70,11 +83,15 @@ export function mountSignInView(
         if (!was && (doc.activeElement === doc.body || !doc.activeElement)) title.focus();
       }
       held.hidden = !page || !!underway;
+      get('sign-in-held-text').textContent = '';
       if (page) {
         const name = `“${plainText(page, 80)}”`;
-        get('sign-in-held-text').textContent = active
-          ? `You were saving ${name}. What you typed is still here.`
-          : `Sign in to go on saving ${name}. What you typed is still here.`;
+        get('sign-in-held-text').textContent = heldFor
+          ? `Sign in to ${plainText(heldFor, 160)} to continue your unfinished save.`
+          : active
+            ? `You were saving ${name}. Your draft is still here.`
+            : `Sign in to go on saving ${name}. Your draft is still here.`;
+        button('open').textContent = heldFor ? 'Sign in to continue' : 'Continue saving';
         button('open').hidden = !active;
       }
       if (signedInAs) said.textContent = `Signed in as ${plainText(signedInAs, 60)}`;

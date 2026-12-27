@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** The worker side of a save: who may ask, what it keeps, and what it opens. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -116,6 +117,22 @@ const ask = <T>(message: SaveRequest) =>
 const commit = (extra = {}) =>
   ask<SaveCommitResponse>({ type: 'SOLID_SAVE_COMMIT', profileId: '1', item: item(extra) });
 
+it('confirms a live save only if the bookmark still has the submitted fields', async () => {
+  const note = 'By the river';
+  expect(await commit({ note })).toMatchObject({ ok: true });
+  const check = (verify: ReturnType<typeof item>) =>
+    ask<SaveCheckResponse>({
+      type: 'SOLID_SAVE_CHECK',
+      profileId: '1',
+      kind: 'bookmark',
+      url: PAGE,
+      verify,
+    });
+  expect((await check(item({ note }))).matches).toBe(true);
+  expect((await check(item({ note: 'Another tab' }))).matches).toBeUndefined();
+  expect((await check(item({ note, url: 'https://other.example/' }))).matches).toBeUndefined();
+});
+
 describe('who may ask', () => {
   it.each([
     'popup/popup.html',
@@ -201,6 +218,15 @@ describe('drafts', () => {
       'id.example/bob',
     ]);
   });
+  it('tells apart two people named in the same profile document', async () => {
+    accounts = ['home', 'work'].map((name, index) => ({
+      ...profile(String(index + 1)),
+      webId: `https://id.example/profile/card#${name}`,
+    }));
+    expect((await draft()).accounts?.map(({ host }) => host)).toEqual(
+      accounts.map(({ webId }) => webId),
+    );
+  });
   it('bounds the name an account gives itself, so its host stays readable', async () => {
     accounts = [{ ...profile('1'), label: `Alex\u202e${'x'.repeat(300)}` }];
     const label = (await draft()).accounts?.[0].label ?? '';
@@ -267,6 +293,13 @@ describe('saving and undoing', () => {
       'error',
     );
     expect(JSON.stringify([...session])).not.toContain('pod.example');
+  });
+  it('confirms a saved page without offering Undo when the receipt could not be kept', async () => {
+    vi.spyOn(chrome.storage.session, 'set').mockRejectedValueOnce(new Error('Storage full'));
+    const saved = await commit();
+    expect(saved).toMatchObject({ ok: true });
+    expect(saved.undoId).toBeUndefined();
+    expect(pod.documents().filter((entry) => entry.includes('/bookmarks/'))).toHaveLength(1);
   });
   it('checks every field again, whatever the form sent', async () => {
     for (const extra of [{ url: 'javascript:alert(1)' }, { kind: 'x' }, { url: null }])
@@ -418,6 +451,62 @@ describe('right-click and shortcut', () => {
     return ask({ type: 'SOLID_SAVE_DRAFT', draftId: url.searchParams.get('draft') as string });
   };
   beforeEach(() => worker.register());
+
+  const resumed = {
+    owner: WEBID,
+    draft: { url: PAGE, title: 'A story', description: '', note: '' },
+    typed: { kind: 'bookmark', values: { bookmark: { note: 'My draft' } } },
+  } as const;
+  const other = { ...profile('2'), webId: 'https://pod.example/other#me' };
+
+  it('restores a typed draft only to its own pod after the default changes', async () => {
+    await worker.openDraft(resumed);
+    defaultProfileId = other.id;
+    accounts = [other, profile('1')];
+    await worker.forgetTyped(other.webId);
+    expect(await opened()).toMatchObject({
+      profileId: '1',
+      accounts: [{ id: '1' }],
+      typed: resumed.typed,
+    });
+    accounts = [other];
+    expect(await opened()).toEqual({ error: expect.stringContaining('Sign in') });
+    accounts = [other, { ...profile('1'), addedByPage: true }];
+    expect(await opened()).not.toHaveProperty('typed');
+    await worker.forgetTyped(WEBID);
+    expect(JSON.stringify([...session])).not.toContain('My draft');
+    expect(await opened()).toEqual({ error: expect.stringContaining('no longer') });
+  });
+
+  it('leaves no extra draft behind if its window failed to open', async () => {
+    windows.mockRejectedValueOnce(new Error('Closed'));
+    await expect(worker.openDraft(resumed)).rejects.toThrow('Closed');
+    expect(JSON.stringify([...session])).not.toContain('My draft');
+    accounts = [other];
+    await expect(worker.openDraft(resumed)).rejects.toThrow(/signed out/);
+    expect(windows).toHaveBeenCalledOnce();
+  });
+
+  it('reports a missing save window even if Chrome did not give a reason', async () => {
+    windows.mockResolvedValueOnce(undefined);
+    await expect(worker.openDraft(resumed)).rejects.toThrow('couldn’t open');
+    expect(JSON.stringify([...session])).not.toContain('My draft');
+  });
+
+  it('keeps a selection captured on sign-in with just that account until sign-out', async () => {
+    const captured = { owner: WEBID, draft: { ...resumed.draft, note: 'Selected text' } };
+    accounts = [other, profile('1')];
+    defaultProfileId = other.id;
+    await worker.openDraft(captured);
+    expect(await opened()).toMatchObject({
+      profileId: '1',
+      accounts: [{ id: '1' }],
+      draft: captured.draft,
+    });
+    await worker.forgetTyped(WEBID);
+    expect(JSON.stringify([...session])).not.toContain('Selected text');
+    expect(await opened()).toEqual({ error: expect.stringContaining('no longer') });
+  });
 
   it('saves the selection as a quoted note', async () => {
     menuClick({ menuItemId: 'solid-save-selection', selectionText: 'words' }, { id: 1 });

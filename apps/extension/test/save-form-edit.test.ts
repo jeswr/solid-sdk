@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** The save form on a page that is already in the pod. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +16,7 @@ const account = (id: string) => ({
   host: 'pod.example',
 });
 let root: HTMLElement;
+let mounted: ReturnType<typeof mountSaveForm> | undefined;
 let sent: SaveRequest[];
 let draft: Record<string, unknown>;
 let accounts: ReturnType<typeof account>[];
@@ -48,7 +50,11 @@ beforeEach(() => {
     note: 'My note',
     tags: ['art', 'later'],
   };
-  answers = { SOLID_SAVE_CHECK: found(), SOLID_SAVE_CALENDARS: { ok: true, calendars: [] } };
+  answers = {
+    SOLID_SAVE_CHECK: found(),
+    SOLID_SAVE_CALENDARS: { ok: true, calendars: [] },
+    SOLID_SIGN_IN: { ok: true, webId: account('1').webId },
+  };
   vi.stubGlobal('chrome', {
     runtime: {
       sendMessage: (message: SaveRequest, reply: (value: unknown) => void) => {
@@ -60,6 +66,7 @@ beforeEach(() => {
             accounts,
             profileId: '1',
             defaults: { suggest: true, tags: 'inbox' },
+            typed: answers.typed,
           });
         else {
           const answer = answers[message.type];
@@ -69,7 +76,11 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  mounted?.dispose();
+  mounted = undefined;
+  vi.unstubAllGlobals();
+});
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const field = (name: string) => root.querySelector(`#save-${name}`) as HTMLInputElement;
@@ -89,7 +100,8 @@ const alertText = () => root.querySelector('[role=alert]')?.textContent;
 const last = (kind: string) => sent.filter((message) => message.type === kind).at(-1);
 const count = (kind: string) => sent.filter((message) => message.type === kind).length;
 async function show(wait = true) {
-  await mountSaveForm(root, { onSignedOut: () => {} }).load({ tabId: 1 });
+  mounted = mountSaveForm(root, { onSignedOut: () => {} });
+  await mounted.load({ tabId: 1 });
   if (wait) await settle();
 }
 const values = () => ['title', 'description', 'note', 'tags'].map((name) => field(name).value);
@@ -154,6 +166,30 @@ describe('a page that is already a bookmark', () => {
     expect(last('SOLID_SAVE_UPDATE')).toMatchObject({ changes: { note: 'My note\n\n“Quote”' } });
   });
 
+  it('uses the selection as the first note on a bookmark', async () => {
+    draft.note = '“Quote”';
+    answers.SOLID_SAVE_CHECK = found({ note: '' });
+    await show();
+    expect(field('note').value).toBe('“Quote”');
+    await press('Save changes');
+    expect(last('SOLID_SAVE_UPDATE')).toMatchObject({ changes: { note: '“Quote”' } });
+  });
+
+  it.each([
+    [{ description: 'Newer' }, 'The newest version is loaded, with your changes kept.'],
+    [{ note: 'New note', title: 'New title' }, 'your own title and note would replace'],
+  ] as const)('explains which edits overlap a newer bookmark version: %s', async (newer, words) => {
+    await show();
+    type('title', 'My title');
+    type('note', 'My changes');
+    answers.SOLID_SAVE_UPDATE = { changed: true };
+    answers.SOLID_SAVE_CHECK = found({ etag: '"2"', ...newer });
+    await press('Save changes');
+    expect(alertText()).toContain(words);
+    expect(field('title').value).toBe('My title');
+    expect(field('note').value).toBe('My changes');
+  });
+
   it('loads the newest version when it changed elsewhere, and keeps what was typed', async () => {
     await show();
     type('title', 'Better');
@@ -213,6 +249,112 @@ describe('a page that is already a bookmark', () => {
     await press('Sign in and save');
     expect(heading()).toBe('Changes saved');
     expect(count('SOLID_SAVE_UPDATE')).toBe(2);
+    expect(last('SOLID_SIGN_IN')).toMatchObject({
+      next: { typed: { bookmark, values: { bookmark: { title: 'Better' } } } },
+    });
+  });
+
+  it.each([
+    undefined,
+    account('2').webId,
+  ])('waits for the original account before sending any edits after sign-in as %s', async (webId) => {
+    await show();
+    type('note', 'My changes');
+    answers.SOLID_SAVE_UPDATE = { error: 'That account is signed out.', signedOut: true };
+    await press('Save changes');
+    answers.SOLID_SIGN_IN = { ok: true, webId };
+    await press('Sign in and save');
+    expect(count('SOLID_SAVE_UPDATE')).toBe(1);
+    expect(count('SOLID_SAVE_COMMIT')).toBe(0);
+    expect(alertText()).toContain('account you started saving with');
+    expect(field('note').value).toBe('My changes');
+    expect(document.activeElement).toBe(button('Sign in and save'));
+  });
+
+  it('resumes an interrupted edit against its original version while checking the pod', async () => {
+    answers.typed = {
+      kind: 'bookmark',
+      bookmark,
+      values: { bookmark: { title: 'Better', description: 'Stored', note: 'My note' } },
+    };
+    answers.SOLID_SAVE_CHECK = { error: 'Can’t check right now.' };
+    await show();
+    expect(heading()).toBe('Edit bookmark');
+    await press('Save changes');
+    expect(last('SOLID_SAVE_UPDATE')).toEqual({
+      type: 'SOLID_SAVE_UPDATE',
+      profileId: '1',
+      bookmark: { url: bookmark.url, etag: '"1"' },
+      changes: { title: 'Better' },
+    });
+    expect(count('SOLID_SAVE_COMMIT')).toBe(0);
+  });
+
+  it('brings in newer fields after sign-in and asks before replacing a conflicting one', async () => {
+    answers.typed = {
+      kind: 'bookmark',
+      bookmark,
+      values: { bookmark: { title: 'Better', description: 'Stored', note: 'My note' } },
+    };
+    answers.SOLID_SAVE_CHECK = found({ etag: '"2"', title: 'Other', note: 'New note' });
+    await show();
+    expect(values()).toEqual(['Better', 'Stored', 'New note', 'art, later']);
+    expect(alertText()).toContain('your own title');
+    expect(count('SOLID_SAVE_UPDATE')).toBe(0);
+    await press('Save changes');
+    expect(last('SOLID_SAVE_UPDATE')).toMatchObject({
+      bookmark: { etag: '"2"' },
+      changes: { title: 'Better' },
+    });
+  });
+
+  it('keeps the version and all edits for recovery, with an honest warning if it cannot', async () => {
+    Object.assign(chrome.runtime, { getContexts: vi.fn() });
+    await show();
+    expect(count('SOLID_SAVE_LOCAL_DRAFT')).toBe(0);
+    answers.SOLID_SAVE_LOCAL_DRAFT = { error: 'Storage full' };
+    type('note', 'Unfinished note');
+    await settle();
+    expect(field('note').value).toBe('Unfinished note');
+    expect(root.textContent).toContain('Keep this form open');
+    expect(last('SOLID_SAVE_LOCAL_DRAFT')).toMatchObject({
+      form: {
+        profileId: '1',
+        webId: account('1').webId,
+        draft,
+        typed: { kind: 'bookmark', bookmark, values: { bookmark: { note: 'Unfinished note' } } },
+      },
+    });
+    answers.SOLID_SAVE_LOCAL_DRAFT = { ok: true };
+    type('title', 'Final title');
+    await settle();
+    expect(root.textContent).not.toContain('Keep this form open');
+    expect(last('SOLID_SAVE_LOCAL_DRAFT')).toMatchObject({
+      form: { typed: { values: { bookmark: { note: 'Unfinished note', title: 'Final title' } } } },
+    });
+    expect(count('SOLID_SAVE_UPDATE')).toBe(0);
+    expect(count('SOLID_SAVE_COMMIT')).toBe(0);
+  });
+
+  it('ends an open form only when its own account explicitly leaves', async () => {
+    const addListener = vi.fn();
+    const removeListener = vi.fn();
+    Object.assign(chrome.runtime, { onMessage: { addListener, removeListener } });
+    accounts = [account('1'), account('2')];
+    const form = mountSaveForm(root, { onSignedOut: vi.fn() });
+    await form.load({ tabId: 1 });
+    await settle();
+    type('note', 'Private draft');
+    const notify = addListener.mock.calls[0][0];
+    notify({ type: 'SOLID_STATE_CHANGED', webId: null });
+    notify({ type: 'SOLID_SAVE_CLEARED', profileId: '2' });
+    expect(field('note').value).toBe('Private draft');
+    expect(root.querySelector('#save-account option[value="2"]')).toBeNull();
+    notify({ type: 'SOLID_SAVE_CLEARED', profileId: '1' });
+    expect(heading()).toBe('Signed out');
+    expect(field('note')).toBeNull();
+    form.dispose();
+    expect(removeListener).toHaveBeenCalledWith(notify);
   });
 
   it('removes it, and puts it back', async () => {
@@ -243,6 +385,29 @@ describe('a page that is already a bookmark', () => {
     expect(field('title').value).toBe('Theirs');
   });
 
+  it('keeps Undo and unsaved edits when neither removal nor its check got an answer', async () => {
+    await show();
+    type('note', 'This is still mine');
+    answers.SOLID_SAVE_REMOVE = { error: 'No reply', unconfirmed: true, undoId: 'copy' };
+    answers.SOLID_SAVE_CHECK = { ok: true, unreachable: true };
+    await press('Remove bookmark');
+    expect(alertText()).toContain('couldn’t confirm the removal');
+    expect(document.activeElement).toBe(button('Undo'));
+    expect(field('note').value).toBe('This is still mine');
+    answers.SOLID_SAVE_UNDO = { error: 'The pod didn’t answer.' };
+    await press('Undo');
+    expect(alertText()).toBe('The pod didn’t answer.');
+    expect(document.activeElement).toBe(button('Undo'));
+    answers.SOLID_SAVE_UNDO = { ok: true };
+    await press('Undo');
+    expect(last('SOLID_SAVE_UNDO')).toEqual({ type: 'SOLID_SAVE_UNDO', undoId: 'copy' });
+    expect(heading()).toBe('Bookmark is back');
+    answers.SOLID_SAVE_CHECK = found({ etag: '"2"' });
+    await press('Back to the form');
+    expect(field('note').value).toBe('This is still mine');
+    expect(button('Undo')).toBeUndefined();
+  });
+
   it('takes nothing of one account’s bookmark to another account', async () => {
     accounts = [account('1'), account('2')];
     answers.SOLID_SAVE_CHECK = (message: { profileId: string }) =>
@@ -254,6 +419,88 @@ describe('a page that is already a bookmark', () => {
     expect(values()).toEqual(['Typed', 'By the page', '', 'inbox']);
     await settle();
     expect(root.querySelector('.save-tags')?.textContent).toBe('');
+  });
+
+  it('keeps text entered from scratch on a new bookmark when the account changes', async () => {
+    accounts = [account('1'), account('2')];
+    answers.SOLID_SAVE_CHECK = { checked: true };
+    await show();
+    type('note', 'New thoughts');
+    type('account', '2');
+    expect(field('account').value).toBe('2');
+    expect(field('note').value).toBe('New thoughts');
+    expect(root.querySelector('dialog')).toBeNull();
+  });
+
+  it('can move an edit when its only prefilled text came from the page', async () => {
+    accounts = [account('1'), account('2')];
+    answers.SOLID_SAVE_CHECK = found({ description: 'By the page', note: '' });
+    await show();
+    type('note', 'New thoughts');
+    type('description', 'By the page and me');
+    type('account', '2');
+    expect(field('account').value).toBe('2');
+    expect(field('note').value).toBe('New thoughts');
+    expect(field('description').value).toBe('By the page and me');
+    expect(root.querySelector('dialog')).toBeNull();
+  });
+
+  describe('changing the destination of a bookmark edit', () => {
+    beforeEach(() => {
+      // jsdom has no native modal. Chromium also checks Escape and focus return.
+      HTMLDialogElement.prototype.showModal = function () {
+        this.open = true;
+      };
+      HTMLDialogElement.prototype.close = function (value = '') {
+        this.returnValue = value;
+        this.open = false;
+        this.dispatchEvent(new Event('close'));
+      };
+      accounts = [account('1'), account('2')];
+      answers.SOLID_SAVE_CHECK = (message: { profileId: string }) =>
+        message.profileId === '1' ? found() : { ok: true, checked: true };
+    });
+
+    it.each([
+      ['note', 'My note with an extra line'],
+      ['tags', 'art, later, new'],
+      ['description', 'Stored details'],
+      ['title', `${HTML} with more`],
+    ])('asks before taking the edited %s to another pod', async (name, value) => {
+      await show();
+      type(name, value);
+      const original = values();
+      type('account', '2');
+      expect(root.querySelector('dialog')?.open).toBe(true);
+      expect(document.activeElement).toBe(button('Keep editing here'));
+      expect(field('account').value).toBe('1');
+      expect(count('SOLID_SAVE_CHECK')).toBe(1);
+      await press('Keep editing here');
+      expect(document.activeElement).toBe(field('account'));
+      expect(heading()).toBe('Edit bookmark');
+      expect(values()).toEqual(original);
+      type('account', '2');
+      await press('Take my edits');
+      expect(field('account').value).toBe('2');
+      expect(document.activeElement).toBe(field('account'));
+      expect(heading()).toBe('Save this page');
+      expect(field(name).value).toBe(value);
+      expect(count('SOLID_SAVE_COMMIT')).toBe(0);
+      expect(count('SOLID_SAVE_UPDATE')).toBe(0);
+    });
+
+    it('keeps the original edit when the proposed destination signs out', async () => {
+      const addListener = vi.fn();
+      Object.assign(chrome.runtime, { onMessage: { addListener, removeListener: vi.fn() } });
+      await show();
+      type('note', 'My note with an extra line');
+      type('account', '2');
+      addListener.mock.calls[0][0]({ type: 'SOLID_SAVE_CLEARED', profileId: '2' });
+      expect(root.querySelector('dialog')).toBeNull();
+      expect(field('account').value).toBe('1');
+      expect(field('note').value).toBe('My note with an extra line');
+      expect(count('SOLID_SAVE_CHECK')).toBe(1);
+    });
   });
 
   it('takes the note it added selected text to back out for another account too', async () => {

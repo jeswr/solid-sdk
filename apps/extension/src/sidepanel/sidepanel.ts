@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Claude Opus 5.6
 /**
@@ -28,6 +29,7 @@ const closeSave = (): void => {
 };
 const save = mountSaveForm(saveRoot, {
   onSignedOut: closeSave,
+  onCleared: closeSave,
   onInterrupted: () => {
     saveRoot.hidden = false;
     launch.hidden = true;
@@ -43,14 +45,9 @@ launch.addEventListener('click', async () => {
   await save.load({ tabId: tab.id });
   (saveRoot.querySelector('#save-heading') as HTMLElement | null)?.focus();
 });
-<<<<<<< HEAD
 const cleanupWaiting = mountWaitingList(document.getElementById('waiting') as HTMLElement);
-const { cleanup } = mountAccountSurface(resolveAccountSurfaceElements(), {
-=======
 const surface = mountAccountSurface(resolveAccountSurfaceElements(), {
-  saving: () => save.interrupted(),
-  onSignOut: () => save.clear(),
->>>>>>> ext/signin
+  saving: () => save.inProgress(),
   onAccount: (webId) => {
     if (!webId) closeSave();
   },
@@ -71,12 +68,8 @@ globalThis.addEventListener?.(
     cleanupGrants();
     grants.dispose();
     save.dispose();
-<<<<<<< HEAD
     cleanupWaiting();
-    cleanup();
-=======
     surface.cleanup();
->>>>>>> ext/signin
   },
   { once: true },
 );

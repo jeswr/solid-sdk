@@ -1,6 +1,7 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** Changing a bookmark that is already in the pod: what is written, and what stays as it was. */
-import { parseBookmarkTtl } from '@jeswr/solid-bookmark';
+import { parseBookmarkTtl, serializeBookmark } from '@jeswr/solid-bookmark';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { appItemPage } from '../../suite/src/lib/app-item';
 import { editedTags, knownTags } from '../src/background/save/edit';
@@ -16,6 +17,7 @@ import type {
   SaveRequest,
 } from '../src/shared/save';
 import { MemoryPod, POD, WEBID } from './memory-pod';
+import { saveAccess } from './save-access';
 
 const ID = 'abcdefghijklmnopabcdefghijklmnop';
 const PAGE = 'https://news.example/story';
@@ -121,6 +123,48 @@ describe('changing a stored bookmark', () => {
     expect(body()).toContain('"kept"');
   });
 
+  it('leaves an unchanged form alone after verifying its version', async () => {
+    expect(await update(await stored(), {})).toEqual({ ok: true });
+    expect(writes()).toEqual([]);
+    expect(body()).toBe(STORED);
+  });
+
+  it('can fill an untitled bookmark, then clear its optional fields', async () => {
+    pod.put(FILE, await serializeBookmark(FILE, { url: PAGE }));
+    const empty = await stored();
+    expect(empty).toMatchObject({ title: '', description: '', note: '', tags: [] });
+    expect(
+      await update(empty, {
+        title: ' ',
+        description: 'A summary',
+        note: 'My note',
+        tags: 'sea, tides',
+      }),
+    ).toEqual({ ok: true });
+    const filled = await stored();
+    expect(filled).toMatchObject({
+      title: new URL(PAGE).host,
+      description: 'A summary',
+      note: 'My note',
+      tags: ['sea', 'tides'],
+    });
+    expect(await update(filled, { description: '', note: '', tags: '' })).toEqual({ ok: true });
+    expect(await stored()).toMatchObject({ description: '', note: '', tags: [] });
+    expect(writes().map(({ headers }) => headers.get('if-match'))).toEqual([
+      empty.etag,
+      filled.etag,
+    ]);
+  });
+
+  it('keeps the original when the current copy cannot be read for editing', async () => {
+    const before = await stored();
+    pod.intercept = ({ url, method }) =>
+      url === FILE && method === 'GET' ? new Response(null, { status: 403 }) : undefined;
+    expect((await update(before, { note: 'Mine' })).error).toMatch(/refused/);
+    expect(body()).toBe(STORED);
+    expect(writes()).toEqual([]);
+  });
+
   it('leaves a bookmark that changed since the form read it', async () => {
     const before = await stored();
     pod.put(FILE, STORED.replace('Mine', 'Theirs'));
@@ -137,6 +181,11 @@ describe('changing a stored bookmark', () => {
       changed: true,
       error: 'This is no longer in your pod.',
     });
+    expect(await remove(before)).toEqual({
+      changed: true,
+      error: 'This is no longer in your pod.',
+    });
+    expect(writes()).toEqual([]);
     expect((await check()).saved).toBeUndefined();
   });
 
@@ -153,6 +202,9 @@ describe('changing a stored bookmark', () => {
     `${POD}bookmarks/../profile/card`,
     `${POD}bookmarks/%2e%2e/profile/card`,
     `${FILE}.acl`,
+    `${FILE}.acr`,
+    `${FILE}%2Facl`,
+    `${FILE}%252fother`,
     `${FILE}?x`,
     'https://evil.example/bookmarks/one.ttl',
     undefined,
@@ -168,11 +220,98 @@ describe('changing a stored bookmark', () => {
   it('does not touch a file in that folder that is no bookmark', async () => {
     pod.put(FILE, '<#it> <https://other.example/says> "x".');
     expect(await remove({ url: FILE, etag: '"2"' })).toMatchObject({ changed: true });
+    expect(await update({ url: FILE, etag: '"2"' }, { note: 'Mine' })).toMatchObject({
+      changed: true,
+    });
+    expect(writes()).toEqual([]);
     expect(pod.files.has(FILE)).toBe(true);
   });
 });
 
 describe('removing one', () => {
+  it.each([
+    '*',
+    'W/"1"',
+    '"1", "2"',
+    'other',
+  ])('requires a single strong version before editing or deleting (%s)', async (etag) => {
+    pod.intercept = ({ method, url }) =>
+      method === 'GET' && url === FILE
+        ? new Response(STORED, { headers: { etag, 'content-type': 'text/turtle' } })
+        : undefined;
+    expect(await stored()).toBeUndefined();
+    const target = { url: FILE, etag };
+    expect(await update(target, { title: 'New' })).toMatchObject({ changed: true });
+    expect(await remove(target)).toMatchObject({ changed: true });
+    expect(writes()).toEqual([]);
+  });
+
+  it('checks the bookmark still belongs to this page before showing private fields', async () => {
+    expect(await stored()).toMatchObject({ title: 'Mine' });
+    pod.intercept = ({ method, url }) =>
+      method === 'GET' && url === FILE
+        ? new Response(STORED.replace(PAGE, 'https://other.example/'), {
+            headers: { etag: '"2"', 'content-type': 'text/turtle' },
+          })
+        : undefined;
+    expect((await check()).saved).toBeUndefined();
+  });
+
+  it.each([
+    'read',
+    'incomplete',
+    'missing format',
+    'too large',
+    'keep',
+    'late change',
+    'delete',
+  ])('leaves the original on a failure at %s', async (stage) => {
+    const bookmark = await stored();
+    pod.intercept = ({ method, url }) => {
+      if (url !== FILE) return;
+      if (method === 'GET') {
+        if (stage === 'read') return new Response(null, { status: 403 });
+        if (stage === 'missing format')
+          return new Response(new TextEncoder().encode(STORED), {
+            headers: { etag: bookmark.etag },
+          });
+        if (stage === 'incomplete' || stage === 'too large')
+          return new Response(stage === 'incomplete' ? STORED : `${STORED}${' '.repeat(200_000)}`, {
+            status: stage === 'incomplete' ? 206 : 200,
+            headers: { etag: bookmark.etag, 'content-type': 'text/turtle' },
+          });
+      }
+      if (method === 'DELETE') {
+        if (stage === 'late change') pod.put(FILE, STORED.replace('Mine', 'Theirs'));
+        if (stage === 'delete') return new Response(null, { status: 403 });
+      }
+    };
+    if (stage === 'keep')
+      vi.spyOn(chrome.storage.session, 'set').mockRejectedValueOnce(new Error('Full'));
+    const reply = await remove(bookmark);
+    expect(reply.error).toBeTruthy();
+    expect(reply.undoId).toBeUndefined();
+    if (stage === 'keep') expect(reply.error).toContain('wasn’t removed');
+    if (!['late change', 'delete'].includes(stage)) expect(writes()).toEqual([]);
+    expect(body()).toEqual(stage === 'late change' ? STORED.replace('Mine', 'Theirs') : STORED);
+    expect(Object.keys(session.get('solid:save-receipts') ?? {})).toEqual([]);
+  });
+
+  it.each(['access', 'write'])('keeps Undo available when restoring fails at %s', async (stage) => {
+    const { undoId } = await remove(await stored());
+    pod.intercept = ({ method, url }) =>
+      stage === 'access'
+        ? new Response(null, { status: 403 })
+        : url === FILE && method === 'PUT'
+          ? new Response(null, { status: 507 })
+          : undefined;
+    expect(await undo(undoId)).toHaveProperty('error');
+    expect(pod.files.has(FILE)).toBe(false);
+    pod.intercept = undefined;
+    expect(await undo(undoId)).toEqual({ ok: true });
+    expect(body()).toBe(STORED);
+  });
+
   it('puts back exactly what was there, once', async () => {
     const { undoId, ok } = await remove(await stored());
     expect(ok).toBe(true);
@@ -180,6 +319,14 @@ describe('removing one', () => {
     expect(writes().map(({ headers }) => headers.get('if-match'))).toEqual(['"1"']);
     expect(await undo(undoId)).toEqual({ ok: true });
     expect(body()).toBe(STORED);
+    expect(
+      writes()
+        .slice(1)
+        .map(({ headers }) => [headers.get('if-none-match'), headers.get('if-match')]),
+    ).toEqual([
+      ['*', null],
+      [null, '"1"'],
+    ]);
     expect(await undo(undoId)).toHaveProperty('error');
   });
 
@@ -192,9 +339,109 @@ describe('removing one', () => {
 
   it('puts nothing back in a folder others can now read', async () => {
     const { undoId } = await remove(await stored());
-    pod.share(`${POD}bookmarks/`, 'acl:agentClass foaf:Agent');
+    const folder = `${POD}bookmarks/`;
+    pod.put(`${folder}.acl`, await saveAccess(folder, WEBID, 'public'));
     expect((await undo(undoId)).error).toContain('only you can see this');
     expect(pod.files.has(FILE)).toBe(false);
+  });
+
+  it('checks rules that apply to the restored file itself before sending any of its contents', async () => {
+    const { undoId } = await remove(await stored());
+    pod.put(`${FILE}.acl`, await saveAccess(FILE, WEBID, 'public'));
+    expect((await undo(undoId)).error).toContain('only you can see this');
+    expect(writes().map(({ method }) => method)).toEqual(['DELETE', 'PUT', 'DELETE']);
+    expect(writes()[2].headers.get('if-match')).toBe('"1"');
+    expect(pod.files.has(FILE)).toBe(false);
+    pod.put(`${FILE}.acl`, await saveAccess(FILE, WEBID, 'owner'));
+    expect(await undo(undoId)).toEqual({ ok: true });
+    expect(body()).toBe(STORED);
+  });
+
+  it.each([
+    'read',
+    'validator',
+    'access',
+    'contents',
+  ])('takes back only the empty file after a failure at %s', async (stage) => {
+    const { undoId } = await remove(await stored());
+    let failed = false;
+    pod.intercept = ({ method, url, headers }) => {
+      if (url !== FILE || failed) return;
+      if (stage === 'validator' && method === 'GET') {
+        failed = true;
+        return new Response('', { headers: { etag: 'W/"1"', 'content-type': 'text/turtle' } });
+      }
+      if (
+        (stage === 'read' && method === 'GET') ||
+        (stage === 'access' && method === 'HEAD') ||
+        (stage === 'contents' && method === 'PUT' && headers.has('if-match'))
+      ) {
+        failed = true;
+        return new Response(null, { status: 403 });
+      }
+    };
+    expect(await undo(undoId)).toHaveProperty('error');
+    expect(failed).toBe(true);
+    expect(pod.files.has(FILE)).toBe(false);
+    expect(writes().at(-1)?.headers.get('if-match')).toBe('"1"');
+    pod.intercept = undefined;
+    expect(await undo(undoId)).toEqual({ ok: true });
+    expect(body()).toBe(STORED);
+  });
+
+  it.each([
+    'read',
+    'write',
+    'cleanup',
+  ])('keeps another writer’s version during restore at %s', async (stage) => {
+    const { undoId } = await remove(await stored());
+    const other = STORED.replace('Mine', 'Theirs');
+    let changed = false;
+    pod.intercept = ({ method, url, headers }) => {
+      if (url !== FILE || changed) return;
+      const write = method === 'PUT' && headers.has('if-match');
+      if (write && stage === 'cleanup') return new Response(null, { status: 507 });
+      if (
+        (stage === 'read' && method === 'GET') ||
+        (stage === 'write' && write) ||
+        (stage === 'cleanup' && method === 'DELETE')
+      ) {
+        changed = true;
+        pod.put(FILE, other);
+      }
+    };
+    expect(await undo(undoId)).toHaveProperty('error');
+    expect(changed).toBe(true);
+    expect(body()).toBe(other);
+  });
+
+  it('leaves the restored contents alone if the last reply was lost', async () => {
+    const { undoId } = await remove(await stored());
+    const send = pod.fetch;
+    (pod as { fetch: typeof fetch }).fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const response = await send(request);
+      if (request.method === 'PUT' && request.headers.has('if-match')) throw new TypeError();
+      return response;
+    };
+    expect((await undo(undoId)).error).toContain('couldn’t confirm the undo');
+    expect(body()).toBe(STORED);
+    expect(writes().map(({ method }) => method)).toEqual(['DELETE', 'PUT', 'PUT']);
+  });
+
+  it('preserves an unversioned placeholder if its contents cannot be verified', async () => {
+    const { undoId } = await remove(await stored());
+    const send = pod.fetch;
+    (pod as { fetch: typeof fetch }).fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const response = await send(request);
+      if (request.url === FILE) response.headers.delete('etag');
+      return response;
+    };
+    expect(await undo(undoId)).toHaveProperty('error');
+    expect(pod.files.get(FILE)?.body).toBe('');
+    expect(writes().map(({ method }) => method)).toEqual(['DELETE', 'PUT']);
+    expect(JSON.stringify([...session])).toContain('Mine');
   });
 
   it('can still be undone when the answer was lost', async () => {
@@ -284,6 +531,7 @@ describe('tags to offer', () => {
   it('keeps a stored tag with a comma whole until it is taken out', () => {
     expect(editedTags('a, b, c, ', ['b, c'])).toEqual(['a', 'b, c']);
     expect(editedTags('a, b', ['b, c'])).toEqual(['a', 'b']);
+    expect(editedTags(`a,${' '.repeat(300)}reading`, ['a'])).toEqual(['a', 'reading']);
   });
   it('completes the tag being typed, and adds to finished ones', () => {
     const known = ['later', 'reading', 'art', 'read'];

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Signing in, for the popup, the side panel and the save window: pick a provider, pick an
@@ -57,12 +58,12 @@ export function providerButtons(doc: Document, choose: (issuer: string) => void)
   return list;
 }
 
-export function sendSignIn(
+export async function sendSignIn(
   address: string,
   account = false,
   next?: AfterSignIn,
 ): Promise<ActionResult> {
-  return new Promise((resolve) => {
+  const reply = await new Promise<ActionResult | undefined>((resolve) => {
     chrome.runtime.sendMessage(
       {
         type: 'SOLID_SIGN_IN',
@@ -70,14 +71,10 @@ export function sendSignIn(
         account,
         ...(next ? { next } : {}),
       } satisfies SignInRequest,
-      (reply?: ActionResult) =>
-        resolve(
-          chrome.runtime.lastError || !reply
-            ? { error: 'The extension didn’t answer. Try again.' }
-            : reply,
-        ),
+      (answer?: ActionResult) => resolve(chrome.runtime.lastError ? undefined : answer),
     );
-  });
+  }).catch(() => undefined);
+  return reply ?? { error: 'The extension didn’t answer. Try again.' };
 }
 
 /** Fill `root` with the form. `done` runs after a successful sign-in. */

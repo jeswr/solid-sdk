@@ -18,7 +18,7 @@ import { seedOriginGrantFixtures } from './profile-fixtures';
 //   - LEGACY origin-only (granted-origins) grants keep WHOLE-POD access (backwards compatibility);
 //   - the requestAccess → consent-window → grant flow mints a pinned grant; listGrants reflects it.
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClassGrant } from '../src/background/core/class-grant';
 import { generateDpopKeyPair } from '../src/background/core/dpop';
 import type { StoredDpopKeyRecord } from '../src/background/core/dpop-key-db';
@@ -3741,6 +3741,7 @@ describe('separate form-fill consent wired into the worker', () => {
 });
 
 describe('worker-owned class discovery', () => {
+  afterEach(() => vi.unstubAllGlobals());
   const pod = 'https://alice.pod.example';
   const solid = 'http://www.w3.org/ns/solid/terms#';
   const prefs = `${pod}/settings/prefs`;
@@ -3954,6 +3955,7 @@ describe('worker-owned class discovery', () => {
 
   it('keeps an account signed in when its token runs out without a connection', async () => {
     await seedSession();
+    storage.set('solid:granted-origins', [APPX.origin]);
     await loadWorker();
     const session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
     profileDb.state.records[0].session = session;
@@ -3962,6 +3964,12 @@ describe('worker-owned class discovery', () => {
     };
     vi.stubGlobal('navigator', { onLine: false });
     expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: true });
+    expect(await send({ type: 'SOLID_GET_STATE', stampedOrigin: APPX.origin }, APPX)).toMatchObject(
+      { isActive: false, webId: null },
+    );
+    expect(
+      await sendFetch({ url: 'https://alice.pod.example/page', stampedOrigin: APPX.origin }, APPX),
+    ).toMatchObject({ error: 'Not authenticated' });
     expect(fetchCalls).toEqual([]);
     expect(profileDb.state.records[0]).toMatchObject({
       profile: { sessionState: 'active' },
@@ -3971,6 +3979,325 @@ describe('worker-owned class discovery', () => {
     vi.stubGlobal('navigator', { onLine: true });
     expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
     expect(profileDb.state.records[0]).toMatchObject({ profile: { sessionState: 'signed-out' } });
+  });
+
+  it('resolves an offline session on reconnect with no saves waiting', async () => {
+    const online: (() => void)[] = [];
+    vi.stubGlobal('addEventListener', (type: string, listen: () => void) => {
+      if (type === 'online') online.push(listen);
+    });
+    await seedSession();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    vi.stubGlobal('navigator', { onLine: false });
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: true });
+    expect(fetchCalls).toHaveLength(0);
+    fetchImpl = async () => new Response(null, { status: 401 });
+    vi.stubGlobal('navigator', { onLine: true });
+    for (const listen of online) listen();
+    await vi.waitFor(() => expect(profileDb.state.records[0].session).toBeNull());
+    expect(fetchCalls).toHaveLength(1);
+  });
+
+  it('retries a refresh interrupted by going offline, without handing out the expired token', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    await seedSession();
+    await loadWorker();
+    const session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    profileDb.state.records[0].session = session;
+    fetchImpl = async () => {
+      vi.stubGlobal('navigator', { onLine: false });
+      throw new TypeError('Failed to fetch');
+    };
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({
+      isActive: true,
+      webId: WEBID,
+    });
+    expect(profileDb.state.records[0].session).toEqual(session);
+    vi.stubGlobal('navigator', { onLine: true });
+    fetchImpl = async () => Response.json({ access_token: 'fresh', expires_in: 300 });
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: true });
+    expect(profileDb.state.records[0].session?.accessToken).toBe('fresh');
+    expect(fetchCalls.map(({ url }) => url)).toEqual([
+      session.tokenEndpoint,
+      session.tokenEndpoint,
+    ]);
+  });
+
+  it.each([
+    ['rejection', () => new Response(null, { status: 401 })],
+    ['error response', () => Response.json({ error: 'invalid_grant' })],
+    ['missing access token', () => Response.json({ expires_in: 300 })],
+    ['expired response', () => Response.json({ access_token: 'expired', expires_in: 0 })],
+    ['empty rotated token', () => Response.json({ access_token: 'fresh', refresh_token: ' ' })],
+    ['invalid lifetime', () => Response.json({ access_token: 'fresh', expires_in: '300' })],
+    ['null lifetime', () => Response.json({ access_token: 'fresh', expires_in: null })],
+  ] as const)('ends a session on a provider %s even when the connection drops', async (_, reply) => {
+    vi.stubGlobal('navigator', { onLine: true });
+    await seedSession();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    fetchImpl = async () => {
+      vi.stubGlobal('navigator', { onLine: false });
+      return reply();
+    };
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    expect(profileDb.state.records[0]).toMatchObject({
+      profile: { sessionState: 'signed-out' },
+      session: null,
+      keyPair: null,
+    });
+  });
+
+  it('does not treat a lost second reply after a nonce challenge as no reply', async () => {
+    await seedSession();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    let attempts = 0;
+    fetchImpl = async () => {
+      if (++attempts === 1)
+        return new Response(null, { status: 401, headers: { 'DPoP-Nonce': 'next' } });
+      vi.stubGlobal('navigator', { onLine: false });
+      throw new TypeError('Connection ended');
+    };
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    expect(attempts).toBe(2);
+    expect(profileDb.state.records[0].session).toBeNull();
+  });
+
+  it.each([
+    'form-fill revocation',
+    'session write',
+    'persistent write failure',
+  ])('keeps a refused session out of use through a failure at %s', async (stage) => {
+    await seedSession();
+    storage.set('solid:granted-origins', [APPX.origin]);
+    await loadWorker();
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    let refused = false;
+    const local = vi.spyOn(chrome.storage.local, 'set').mockImplementation(async (items) => {
+      if (stage === 'form-fill revocation' && !refused && 'solid:formfill-grants' in items) {
+        refused = true;
+        throw new Error('Cannot write');
+      }
+      return set(items);
+    });
+    const write = vi.spyOn(profileDb, 'write');
+    if (stage === 'session write') write.mockRejectedValueOnce(new Error('Cannot write'));
+    if (stage === 'persistent write failure') write.mockRejectedValue(new Error('Cannot write'));
+    fetchImpl = async () => {
+      vi.stubGlobal('navigator', { onLine: false });
+      return new Response(null, { status: 401 });
+    };
+    try {
+      const reply = await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER);
+      if (stage === 'session write') expect(reply).toMatchObject({ isActive: false });
+      else expect(reply.error).toBe('Profile storage unavailable.');
+      if (stage === 'form-fill revocation') expect(refused).toBe(true);
+      else expect(write).toHaveBeenCalledTimes(2);
+      if (stage !== 'persistent write failure')
+        expect(profileDb.state.records[0].session).toBeNull();
+      expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({
+        isActive: false,
+      });
+      expect(await send({ type: 'SOLID_PROFILES_LIST' }, EXT_SENDER)).toMatchObject({
+        profiles: [{ sessionState: 'signed-out' }],
+      });
+      expect(storage.get('solid:origin-grants')).toEqual([]);
+      vi.stubGlobal('navigator', { onLine: true });
+      expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({
+        isActive: false,
+      });
+      expect(fetchCalls).toHaveLength(1);
+    } finally {
+      write.mockRestore();
+      local.mockRestore();
+    }
+  });
+
+  it.each([
+    ['a refusal', () => new Response(null, { status: 401 })],
+    ['an invalid grant', () => Response.json({ error: 'invalid_grant' })],
+    ['an empty token document', () => Response.json(null)],
+    ['an unreadable token document', () => new Response('{')],
+    [
+      'an invalid grant with a nonce',
+      () =>
+        Response.json(
+          { error: 'invalid_grant' },
+          { status: 400, headers: { 'DPoP-Nonce': 'fresh' } },
+        ),
+    ],
+  ] as const)('honours %s received as the last tab closes', async (_, reply) => {
+    await seedSession();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    fetchImpl = async () => {
+      const answer = reply();
+      vi.stubGlobal('navigator', { onLine: false });
+      removedTab(75);
+      return answer;
+    };
+    const result = await request([dataClass], { ...APPX, tab: { id: 75, url: APPX.url } });
+    expect(result).toMatchObject({ error: expect.any(String) });
+    await vi.waitFor(() => expect(profileDb.state.records[0].session).toBeNull());
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    expect(fetchCalls).toHaveLength(1);
+  });
+
+  it.each([
+    'once',
+    'until wake',
+  ])('honours a refusal if the profile cannot be read %s', async (howLong) => {
+    await seedSession();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    const read = vi.spyOn(profileDb, 'read');
+    fetchImpl = async () => {
+      const failed = new Error('Cannot read');
+      if (howLong === 'once') read.mockRejectedValueOnce(failed);
+      else read.mockRejectedValue(failed);
+      vi.stubGlobal('navigator', { onLine: false });
+      return new Response(null, { status: 401 });
+    };
+    try {
+      const reply = await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER);
+      if (howLong === 'once') {
+        expect(reply.isActive).toBe(false);
+        expect(profileDb.state.records[0].session).toBeNull();
+      } else {
+        expect(reply.error).toBe('Profile storage unavailable.');
+        expect(storage.get('solid:pending-sign-outs')).toEqual(['1']);
+      }
+    } finally {
+      read.mockRestore();
+    }
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    await loadWorker();
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    expect(profileDb.state.records[0]).toMatchObject({ session: null, keyPair: null });
+    expect(storage.has('solid:pending-sign-outs')).toBe(false);
+    expect(fetchCalls).toHaveLength(1);
+  });
+
+  it('finishes signing out on the next wake if the profile database could not store the refusal', async () => {
+    await seedSession();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    const write = vi.spyOn(profileDb, 'write').mockRejectedValue(new Error('Cannot write'));
+    fetchImpl = async () => {
+      vi.stubGlobal('navigator', { onLine: false });
+      return new Response(null, { status: 401 });
+    };
+    try {
+      expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({
+        error: 'Profile storage unavailable.',
+      });
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(profileDb.state.records[0].profile.sessionState).toBe('active');
+      expect(storage.get('solid:pending-sign-outs')).toEqual(['1']);
+    } finally {
+      write.mockRestore();
+    }
+    await loadWorker();
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    expect(profileDb.state.records[0]).toMatchObject({
+      profile: { sessionState: 'signed-out' },
+      session: null,
+      keyPair: null,
+    });
+    expect(fetchCalls).toHaveLength(1);
+    expect(storage.has('solid:pending-sign-outs')).toBe(false);
+  });
+
+  it.each([
+    'set',
+    'remove',
+  ] as const)('finishes a refused refresh if local storage cannot %s the recovery record', async (stage) => {
+    await seedSession();
+    await loadWorker();
+    const key = 'solid:pending-sign-outs';
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    fetchImpl = async () => new Response(null, { status: 401 });
+    const area = chrome.storage.local;
+    const set = area.set.bind(area);
+    const remove = area.remove.bind(area);
+    const failure = new Error('Storage unavailable');
+    let failed = false;
+    const saving = vi.spyOn(area, 'set').mockImplementation(async (items) => {
+      if (stage === 'set' && key in items) {
+        failed = true;
+        throw failure;
+      }
+      return set(items);
+    });
+    const clearing = vi
+      .spyOn(area, 'remove')
+      .mockImplementation(async (item: string | string[]) => {
+        if (stage === 'remove' && (typeof item === 'string' ? item === key : item.includes(key))) {
+          failed = true;
+          throw failure;
+        }
+        return remove(item);
+      });
+    try {
+      const reply = await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER);
+      if (stage === 'set') expect(reply).toMatchObject({ isActive: false });
+      else expect(reply.error).toBe('Profile storage unavailable.');
+      expect(failed).toBe(true);
+      expect(profileDb.state.records[0]).toMatchObject({
+        profile: { sessionState: 'signed-out' },
+        session: null,
+        keyPair: null,
+      });
+    } finally {
+      saving.mockRestore();
+      clearing.mockRestore();
+    }
+    await loadWorker();
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    expect(storage.has(key)).toBe(false);
+    expect(fetchCalls).toHaveLength(1);
+  });
+
+  it('finishes a refusal when the last tab closes during the check for replacement credentials', async () => {
+    await seedSession();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    const { ProfileStore: Store } = await import('../src/background/core/profile-store');
+    const session = Store.prototype.session;
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fetchImpl = async () => {
+      vi.spyOn(Store.prototype, 'session').mockImplementationOnce(async function (
+        this: ProfileStore,
+        id,
+      ) {
+        enter();
+        await held;
+        return session.call(this, id);
+      });
+      vi.stubGlobal('navigator', { onLine: false });
+      return new Response(null, { status: 401 });
+    };
+    const pending = request([dataClass], { ...APPX, tab: { id: 75, url: APPX.url } });
+    try {
+      await entered;
+      removedTab(75);
+      expect(await pending).toMatchObject({ error: expect.any(String) });
+    } finally {
+      release();
+    }
+    await vi.waitFor(() => expect(profileDb.state.records[0].session).toBeNull());
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    expect(fetchCalls).toHaveLength(1);
   });
 
   it.each([

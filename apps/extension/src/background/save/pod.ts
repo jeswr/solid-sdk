@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * One account's pod, opened for a save the person asked for. Everything goes through
@@ -11,12 +12,8 @@ import { DataFactory } from 'n3';
 import { authenticatedFetch, type FetchSession } from '../core/authenticated-fetch';
 import { safePathUrl } from '../core/class-path';
 import { isLoopbackHost, isTokenEndpoint, isValidClientIdUrl } from '../core/origin-policy';
-<<<<<<< HEAD
-import { NoAnswerError, SaveError } from './errors';
-=======
-import { SaveError } from './errors';
+import { NoAnswerError, SaveError, saveErrorCode } from './errors';
 import type { PodView, RecentReads } from './recent';
->>>>>>> ext/speed
 
 const MAX_PROFILE_BYTES = 1_000_000;
 const MAX_BODY_BYTES = 1_500_000;
@@ -193,8 +190,12 @@ export async function openSavePod(options: SavePodOptions): Promise<SavePod> {
     signal.throwIfAborted();
     throw new SaveError('unreachable');
   });
-  if (!response.ok || (response.url && !isValidClientIdUrl(response.url)))
-    throw new SaveError('unreachable');
+  if (!response.ok || (response.url && !isValidClientIdUrl(response.url))) {
+    void response.body?.cancel().catch(() => {});
+    // A profile which answered with a refusal is not a lost connection.
+    const code = saveErrorCode(response);
+    throw new SaveError(code === 'failed' ? 'no-storage' : code);
+  }
   const profileText = await boundedText(response, MAX_PROFILE_BYTES);
   let listed: string[] = [];
   try {

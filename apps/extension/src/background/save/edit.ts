@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Changes to a bookmark that is already in the pod: every write names the version the form
@@ -5,23 +6,34 @@
  * stays as it is.
  */
 import { checkOwnerOnlyAuto } from '@jeswr/pod-access';
-import { parseBookmark } from '@jeswr/solid-bookmark';
+import { parseBookmark, parseBookmarkTtl } from '@jeswr/solid-bookmark';
 import {
   type BookmarkPatch,
   BookmarkPrivacyError,
-  createBookmarkRepository,
   type StoredBookmark,
 } from '@jeswr/solid-bookmark/pod';
-import { type StorageClient, StorageError } from '@jeswr/storage-client';
+import { isAuxiliaryResource, type StorageClient, StorageError } from '@jeswr/storage-client';
 import type { BookmarkChanges, SavedBookmark } from '../../shared/save';
+import { safeTargetUrl } from '../core/class-path';
+import { savableAddress } from './address';
 import { line, paragraphs } from './details';
 import { SaveError } from './errors';
-import { type CollectionSettings, client, MAX_ENTRY_BYTES, type Seen } from './library';
+import {
+  bookmarks,
+  type CollectionSettings,
+  checkLength,
+  checkTags,
+  client,
+  MAX_ENTRY_BYTES,
+  type Seen,
+  splitTags,
+  strong,
+} from './library';
 import type { SavePod } from './pod';
 
 /** Edited text is refused above this, never cut: the rest of it is the person's own. */
 const MAX_TEXT = 100_000;
-/** What a removal keeps for Undo. A larger document can be removed, not brought back from here. */
+/** The largest document kept for Undo. Nothing is removed without a copy. */
 const MAX_KEPT_CHARACTERS = 200_000;
 const MAX_KNOWN_TAGS = 200;
 
@@ -46,12 +58,16 @@ function bookmarkFile(storage: StorageClient, value: unknown): string {
     typeof value === 'string' &&
     value.startsWith(folder) &&
     /^[^/?#]+$/.test(value.slice(folder.length)) &&
-    URL.canParse(value) &&
-    new URL(value).href === value &&
-    !/\.(?:acl|acr|meta)$/.test(value)
+    safeTargetUrl(value)?.href === value &&
+    !isAuxiliaryResource(value)
   )
     return value;
   throw new SaveError('invalid');
+}
+
+function readFailed(error: unknown): never {
+  if (error instanceof StorageError && error.code === 'not-found') throw new SaveError('gone');
+  throw error;
 }
 
 async function readStored(
@@ -61,21 +77,22 @@ async function readStored(
 ): Promise<StoredBookmark> {
   const { dataset, etag } = await storage
     .readRdf(url, { maxBytes: MAX_ENTRY_BYTES, revalidate: true, signal })
-    .catch((error) => {
-      throw error instanceof StorageError && error.code === 'not-found'
-        ? new SaveError('gone')
-        : error;
-    });
+    .catch(readFailed);
   const data = parseBookmark(url, dataset);
   if (!data) throw new SaveError('gone');
   return { url, etag, data };
 }
 
 /** What the form shows of a stored bookmark; undefined when the pod gives no version to edit. */
-export async function readBookmark(pod: SavePod, url: string): Promise<SavedBookmark | undefined> {
+export async function readBookmark(
+  pod: SavePod,
+  url: string,
+  page?: string,
+): Promise<SavedBookmark | undefined> {
   const storage = await client(pod);
   const { etag, data } = await readStored(storage, bookmarkFile(storage, url), pod.signal);
-  if (!etag) return undefined;
+  if (page && savableAddress(data.url) !== page) throw new SaveError('changed');
+  if (!etag || !strong(etag)) return undefined;
   return {
     url,
     etag,
@@ -95,11 +112,8 @@ export function editedTags(value: string, stored: readonly string[]): string[] {
       kept.push(tag);
       rest = rest.replace(tag, () => ',');
     }
-  const typed = rest
-    .split(/[,\n]/)
-    .map((tag) => line(tag, 60))
-    .filter(Boolean);
-  return [...new Set([...kept, ...typed])].sort().slice(0, Math.max(30, stored.length + 30));
+  checkTags(rest);
+  return [...new Set([...kept, ...splitTags(rest)])].sort();
 }
 
 function patchOf(changes: BookmarkChanges, stored: StoredBookmark['data']): BookmarkPatch {
@@ -109,8 +123,10 @@ function patchOf(changes: BookmarkChanges, stored: StoredBookmark['data']): Book
     return paragraphs(value, MAX_TEXT) || undefined;
   };
   const patch: BookmarkPatch = {};
-  if (changes.title !== undefined)
+  if (changes.title !== undefined) {
+    checkLength(changes.title, 300, 'The title');
     patch.title = line(changes.title, 300) || new URL(stored.url).host;
+  }
   if (changes.description !== undefined) patch.description = text(changes.description);
   if (changes.note !== undefined) patch.notes = text(changes.note);
   if (changes.tags !== undefined)
@@ -126,7 +142,7 @@ async function sameVersion(
   signal: AbortSignal,
 ): Promise<StoredBookmark> {
   const stored = await readStored(storage, url, signal);
-  if (!etag || stored.etag !== etag) throw new SaveError('changed');
+  if (!strong(etag) || stored.etag !== etag) throw new SaveError('changed');
   return stored;
 }
 
@@ -138,15 +154,11 @@ export async function updateBookmark(
 ): Promise<void> {
   const storage = await client(pod);
   const url = bookmarkFile(storage, target.url);
+  pod.ahead?.(url);
   const stored = await sameVersion(storage, url, target.etag, pod.signal);
   const patch = patchOf(changes, stored.data);
   if (Object.keys(patch).length === 0) return;
-  await createBookmarkRepository({
-    storage,
-    fetch: pod.fetch,
-    profile: pod.webId,
-    collectionStorage: settings,
-  }).update(stored, patch);
+  await bookmarks(pod, storage, settings).update(stored, patch);
 }
 
 /**
@@ -160,18 +172,27 @@ export async function removeBookmark(
 ): Promise<void> {
   const storage = await client(pod);
   const url = bookmarkFile(storage, target.url);
-  await sameVersion(storage, url, target.etag, pod.signal);
-  const read = await storage.read(url, {
-    accept: 'text/turtle',
-    maxBytes: MAX_ENTRY_BYTES,
-    revalidate: true,
-    signal: pod.signal,
-  });
+  const read = await storage
+    .read(url, {
+      accept: 'text/turtle',
+      maxBytes: MAX_ENTRY_BYTES,
+      revalidate: true,
+      signal: pod.signal,
+    })
+    .catch(readFailed);
   const document = await read.text();
-  // Were it a newer version, the removal below would be refused.
-  if (document.length <= MAX_KEPT_CHARACTERS && /^text\/turtle\b/.test(read.contentType ?? ''))
-    await keep(document);
-  await storage.delete(url, { ifMatch: target.etag });
+  if (!strong(target.etag) || read.etag !== target.etag) throw new SaveError('changed');
+  if (
+    read.status !== 200 ||
+    isAuxiliaryResource(url, read) ||
+    document.length > MAX_KEPT_CHARACTERS ||
+    !/^text\/turtle\b/i.test(read.contentType ?? '')
+  )
+    throw new SaveError('invalid', 'This bookmark can’t be kept for Undo, so it wasn’t removed.');
+  if (!(await parseBookmarkTtl(url, document))) throw new SaveError('gone');
+  await keep(document);
+  pod.signal.throwIfAborted();
+  await storage.delete(url, { ifMatch: target.etag, signal: pod.signal });
 }
 
 /** Put a removed bookmark back at its own address, only where nothing has taken its place. */
@@ -179,22 +200,57 @@ export async function restoreBookmark(pod: SavePod, url: string, document: strin
   const storage = await client(pod);
   const target = bookmarkFile(storage, url);
   const folder = bookmarkFolder(storage.root);
-  // The file's own access rules went with it, so its folder's now decide who can see it.
-  const access = await checkOwnerOnlyAuto({
-    storage,
-    url: folder,
-    ownerWebId: pod.webId,
-    signal: pod.signal,
-  });
-  if (!access.private) throw new BookmarkPrivacyError();
+  const signal = pod.signal;
+  const check = async (url: string) => {
+    const access = await checkOwnerOnlyAuto({ storage, url, ownerWebId: pod.webId, signal });
+    if (!access.private) throw new BookmarkPrivacyError();
+  };
+  await check(folder);
+  const contentType = 'text/turtle';
+  let version: string | null;
   try {
-    await storage.create(folder, document, { exactUrl: target, contentType: 'text/turtle' });
+    // The pod may keep separate rules at this address even after a deletion.
+    const made = await storage.create(folder, null, { exactUrl: target, contentType, signal });
+    version = strong(made.etag);
   } catch (error) {
     if (
       error instanceof StorageError &&
       (error.code === 'conflict' || error.code === 'precondition-failed')
     )
-      throw new SaveError('invalid', 'This bookmark is already back in your pod.');
+      throw new SaveError(
+        'invalid',
+        'A file is already back at this address. Nothing was replaced.',
+      );
+    throw error;
+  }
+  const empty = async () => {
+    const file = await storage.read(target, {
+      accept: contentType,
+      maxBytes: MAX_ENTRY_BYTES,
+      revalidate: true,
+      signal,
+    });
+    const etag = strong(file.etag);
+    if (
+      !etag ||
+      (version && etag !== version) ||
+      file.status !== 200 ||
+      isAuxiliaryResource(target, file) ||
+      (await file.bytes()).length !== 0
+    )
+      throw new SaveError('changed', 'The file changed before we could put your bookmark back.');
+    return etag;
+  };
+  try {
+    version = await empty();
+    await check(target);
+    await storage.write(target, document, { contentType, ifMatch: version, signal });
+  } catch (error) {
+    // The last write may have reached the pod. Only remove our unchanged, empty file.
+    if (version)
+      await empty()
+        .then((ifMatch) => storage.delete(target, { ifMatch, signal }))
+        .catch(() => {});
     throw error;
   }
 }

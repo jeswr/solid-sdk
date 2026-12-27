@@ -203,6 +203,39 @@ export async function openPopup(context: BrowserContext, page: Page): Promise<Pa
     await chrome.tabs.create({ url: chrome.runtime.getURL('popup/popup.html'), active: false });
   });
   const popup = await opened;
-  await popup.setViewportSize({ width: 380, height: 600 });
+  await popup.setViewportSize({
+    width: Math.min(380, page.viewportSize()?.width ?? 380),
+    height: 600,
+  });
   return popup;
+}
+
+/** The session ends by itself: the provider no longer renews it. */
+export async function endSession(context: BrowserContext): Promise<void> {
+  await context.serviceWorkers()[0].evaluate(async () => {
+    const name = (await indexedDB.databases()).map((db) => db.name!);
+    for (const each of name) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open(each);
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      for (const store of db.objectStoreNames) {
+        const objects = db.transaction(store, 'readwrite').objectStore(store);
+        await new Promise<void>((resolve) => {
+          objects.openCursor().onsuccess = (event) => {
+            const cursor = (event.target as IDBRequest<IDBCursorWithValue | null>).result;
+            if (!cursor) return resolve();
+            if (cursor.value?.session?.expiresAt)
+              cursor.update({
+                ...cursor.value,
+                session: { ...cursor.value.session, expiresAt: 0, refreshToken: 'ended' },
+              });
+            cursor.continue();
+          };
+        });
+      }
+      db.close();
+    }
+  });
 }

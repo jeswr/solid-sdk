@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Claude Opus 5.6
 /**
@@ -11,30 +12,26 @@
 import '@jeswr/solid-elements';
 import { savableAddress } from '../background/save/address';
 import { mountSaveForm } from '../save/save-form';
-<<<<<<< HEAD
 import { mountWaitingList } from '../save/waiting-list';
-=======
 import { plainText } from '../shared/plain-text';
->>>>>>> ext/signin
 import type { GrantsResponse } from '../sidepanel/grants-controller';
 import { mountAccountSurface, resolveAccountSurfaceElements } from './account-surface';
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
-<<<<<<< HEAD
-const save = mountSaveForm(el('save'), { onSignedOut: (root) => root.replaceChildren() });
 mountWaitingList(el('waiting'));
-=======
 const save = mountSaveForm(el('save'), {
   onSignedOut: (root) => root.replaceChildren(),
   onInterrupted: () => void surface.refresh(),
+  onCleared: () => {
+    shownFor = null;
+    void surface.refresh();
+  },
 });
->>>>>>> ext/signin
 let shownFor: string | null = null;
 const surface = mountAccountSurface(resolveAccountSurfaceElements(), {
   popup: true,
-  saving: () => save.interrupted(),
-  onSignOut: () => save.clear(),
+  saving: () => save.inProgress(),
   page: async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (tab?.id === undefined || !savableAddress(tab.url)) return null;
@@ -47,8 +44,8 @@ const surface = mountAccountSurface(resolveAccountSurfaceElements(), {
     // A repaint for the same account must not throw away what the person has typed.
     if (webId === shownFor) return;
     shownFor = webId;
-    // Signed in again to finish a save: the form goes on by itself.
-    if (save.interrupted()) return;
+    // Another view changed the default. Keep this form and its chosen destination.
+    if (save.inProgress()) return;
     if (webId) void saveActiveTab();
   },
 });

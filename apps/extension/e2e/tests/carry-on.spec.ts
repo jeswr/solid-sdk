@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What happens after a sign-in. The toolbar popup closes as soon as the provider's window takes
@@ -5,7 +6,15 @@
  */
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { completeOidcLogin, openPopup, performLogin, signInAddress, TEST_WEBID } from './helpers';
+import {
+  completeOidcLogin,
+  endSession,
+  openPopup,
+  performLogin,
+  signInAddress,
+  TEST_WEBID,
+  WORK_WEBID,
+} from './helpers';
 
 const SLOW = { timeout: 20_000 };
 const NOTHING_SAVED = 'Sign-in was closed before it finished.';
@@ -48,36 +57,6 @@ const savedDrafts = (context: BrowserContext) =>
   context
     .serviceWorkers()[0]
     .evaluate(async () => JSON.stringify(await chrome.storage.session.get(null)));
-
-/** The session ends by itself: the provider no longer renews it. */
-async function endSession(context: BrowserContext): Promise<void> {
-  await context.serviceWorkers()[0].evaluate(async () => {
-    const name = (await indexedDB.databases()).map((db) => db.name!);
-    for (const each of name) {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const open = indexedDB.open(each);
-        open.onsuccess = () => resolve(open.result);
-        open.onerror = () => reject(open.error);
-      });
-      for (const store of db.objectStoreNames) {
-        const objects = db.transaction(store, 'readwrite').objectStore(store);
-        await new Promise<void>((resolve) => {
-          objects.openCursor().onsuccess = (event) => {
-            const cursor = (event.target as IDBRequest<IDBCursorWithValue | null>).result;
-            if (!cursor) return resolve();
-            if (cursor.value?.session?.expiresAt)
-              cursor.update({
-                ...cursor.value,
-                session: { ...cursor.value.session, expiresAt: 0, refreshToken: 'ended' },
-              });
-            cursor.continue();
-          };
-        });
-      }
-      db.close();
-    }
-  });
-}
 
 test('signing in from the popup goes on to save the page the person was on', async ({
   context,
@@ -161,6 +140,49 @@ test('while signing in, the popup leads to the window or stops it; the address i
   await expect(signInAddress(popup)).toBeInViewport({ ratio: 1 });
 });
 
+test('a closed popup keeps its edits for this account until they are saved', async ({
+  context,
+  extensionId,
+}) => {
+  test.setTimeout(120_000);
+  await performLogin(context, extensionId);
+  const site = await sitePage(context);
+  let popup = await openPopup(context, site);
+  const drafts = () =>
+    context.serviceWorkers()[0].evaluate(async () => {
+      const key = 'solid:sign-in';
+      return (await chrome.storage.session.get(key))[key]?.drafts ?? [];
+    });
+  await popup.getByLabel('Title', { exact: true }).fill('Private tide chart');
+  await popup.getByText('Description and note', { exact: true }).click();
+  await popup.getByLabel('Note', { exact: true }).fill('Check after lunch');
+  await popup.close();
+  await expect.poll(drafts, SLOW).toMatchObject([
+    {
+      owner: TEST_WEBID,
+      draft: { url: site.url() },
+      typed: { values: { bookmark: { title: 'Private tide chart', note: 'Check after lunch' } } },
+    },
+  ]);
+  popup = await openPopup(context, await sitePage(context, 'Other news'));
+  await expect(popup.getByLabel('Title', { exact: true })).toHaveValue('Other news');
+  const held = popup.getByRole('region', { name: 'Unfinished save' });
+  await expect(held).toContainText('Tide times');
+  const opened = context.waitForEvent('page');
+  await held.getByRole('button', { name: 'Continue saving' }).press('Enter');
+  const saving = await opened;
+  await expect(saving.getByLabel('Title', { exact: true })).toHaveValue('Private tide chart');
+  await expect(saving.getByLabel('Note', { exact: true })).toHaveValue('Check after lunch');
+  await expect(saving.getByText(/Saves to the pod of Alex Wilder/)).toBeVisible();
+  await expect.poll(drafts, SLOW).toHaveLength(1);
+  await popup.reload();
+  await expect(popup.locator('#signed-in')).toBeVisible();
+  await expect(held).toBeHidden();
+  await saving.getByRole('button', { name: 'Save bookmark' }).press('Enter');
+  await expect(saving.getByRole('heading', { name: 'Saved to your bookmarks' })).toBeFocused(SLOW);
+  await expect.poll(drafts, SLOW).toEqual([]);
+});
+
 test('a save whose session ended goes on with what was typed, after a failed try too', async ({
   context,
   extensionId,
@@ -200,6 +222,8 @@ test('a save whose session ended goes on with what was typed, after a failed try
   await popup.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(popup.locator('#signed-out')).toBeVisible();
   expect(await savedDrafts(context)).not.toContain('Tides for Saturday');
+  await expect(save.getByRole('heading', { name: 'Signed out' })).toBeFocused();
+  await expect(save.getByLabel('Title', { exact: true })).toHaveCount(0);
 });
 
 test('the side panel keeps a save open while its account signs in again', async ({
@@ -232,4 +256,55 @@ test('the side panel keeps a save open while its account signs in again', async 
   await expect(panel.getByText('Tides for Sunday')).toBeVisible();
   await panel.getByRole('button', { name: 'Undo' }).click();
   await expect(panel.getByRole('heading', { name: 'Removed from your pod' })).toBeVisible(SLOW);
+});
+
+test('an interrupted save follows its own account through a different sign-in', async ({
+  context,
+  extensionId,
+}) => {
+  test.setTimeout(120_000);
+  await holdPopup(context);
+  await performLogin(context, extensionId);
+  const site = await sitePage(context);
+  let popup = await openPopup(context, site);
+  await popup.getByLabel('Title', { exact: true }).fill('Private plans');
+  await endSession(context);
+  // Another request discovers the expiry while the person is typing.
+  await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'SOLID_GET_STATE' }));
+  await expect(popup.getByText('You’re signed out. Your changes are still here.')).toBeVisible(
+    SLOW,
+  );
+  await expect(popup.getByRole('button', { name: 'Account menu' })).toBeHidden();
+  await expect(popup.getByLabel('Title', { exact: true })).toHaveValue('Private plans');
+  await context.clearCookies();
+  await popup.getByRole('button', { name: 'Save bookmark' }).press('Enter');
+  let opened = context.waitForEvent('page');
+  await popup.getByRole('button', { name: 'Sign in and save' }).press('Enter', SLOW);
+  const first = await opened;
+  await popup.close();
+  await first.locator('#email').waitFor();
+  await first.close();
+  await expect.poll(() => savedDrafts(context)).toContain(NOTHING_SAVED);
+
+  const other = await signInFrom(context, await openPopup(context, site), WORK_WEBID);
+  await completeOidcLogin(other, 'work@example.com');
+  await expect.poll(() => savedDrafts(context)).toContain('signedIn');
+  popup = await openPopup(context, site);
+  const held = popup.getByRole('region', { name: 'Unfinished save' });
+  await expect(held).toContainText(TEST_WEBID);
+  await expect(held).not.toContainText('Tide times');
+  await expect(popup.getByLabel('Title', { exact: true })).toHaveValue('Tide times');
+  expect(context.pages().filter((page) => page.url().includes('/save/save.html'))).toEqual([]);
+
+  await context.clearCookies();
+  opened = context.waitForEvent('page');
+  await held.getByRole('button', { name: 'Sign in to continue' }).press('Enter');
+  const provider = await opened;
+  await popup.close();
+  opened = context.waitForEvent('page');
+  await completeOidcLogin(provider);
+  const save = await opened;
+  await expect(save.getByLabel('Title', { exact: true })).toHaveValue('Private plans', SLOW);
+  await expect(save.locator('#save-account-hint')).toContainText('Alex Wilder');
+  await expect(save.getByRole('combobox', { name: 'Save to' })).toHaveCount(0);
 });

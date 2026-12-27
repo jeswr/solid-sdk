@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.1-Sol (Codex)
 import * as jose from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -258,6 +259,73 @@ describe('profile-owned auth credentials', () => {
       'No refresh token',
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a refused grant', 'invalid_grant', ''],
+    ['a refused token', '', 'DPoP error="invalid_token"'],
+    ['a refused client', 'invalid_client', 'DPoP error="use_dpop_nonce"'],
+  ])('stops on %s even when the provider offered a new nonce', async (_, error, challenge) => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock.mockResolvedValueOnce(
+      new Response(error ? JSON.stringify({ error }) : null, {
+        status: 401,
+        headers: { 'DPoP-Nonce': 'fresh', 'WWW-Authenticate': challenge },
+      }),
+    );
+    await expect(refreshSession(session, keyPair)).rejects.toThrow('Token refresh failed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['headers', 'body'])('bounds a refresh stalled on response %s', async (stage) => {
+    const { session, keyPair } = await profileCredentials();
+    const clock = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(clock.signal);
+    fetchMock.mockImplementationOnce(async (_input, init) => {
+      const { signal } = init!;
+      if (stage === 'headers')
+        return new Promise<Response>((_, reject) =>
+          signal!.addEventListener('abort', () => reject(signal!.reason)),
+        );
+      return new Response(
+        new ReadableStream({
+          start: (controller) =>
+            signal!.addEventListener('abort', () => controller.error(signal!.reason)),
+        }),
+      );
+    });
+    try {
+      const caller = new AbortController();
+      const pending = refreshSession(
+        session,
+        keyPair,
+        stage === 'headers' ? caller.signal : undefined,
+      );
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+      expect(timeout).toHaveBeenCalledWith(15_000);
+      clock.abort(new DOMException('Deadline', 'TimeoutError'));
+      await expect(pending).rejects.toThrow(stage === 'headers' ? 'Deadline' : 'usable token');
+      expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      expect(caller.signal.aborted).toBe(false);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('answers an explicit nonce challenge once', async () => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: 'use_dpop_nonce' },
+          { status: 400, headers: { 'DPoP-Nonce': 'fresh' } },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json({ access_token: 'renewed' }));
+    await expect(refreshSession(session, keyPair)).resolves.toMatchObject({
+      accessToken: 'renewed',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('reuses only the owning key for a nonce retry and returns rotated tokens without global persistence', async () => {

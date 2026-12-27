@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Saving a page to a pod, from draft to undo. Only this extension's own popup, side panel and
@@ -20,10 +21,11 @@ import type {
   SaveUndoResponse,
   SaveWaitingResponse,
 } from '../../shared/save';
+import { UNCONFIRMED_UNDO } from '../../shared/save';
 import type { TypedSave } from '../../shared/sign-in';
 import { refusalMessage, savableAddress } from './address';
 import { line, pageDraft } from './details';
-<<<<<<< HEAD
+import { knownTags, readBookmark, removeBookmark, restoreBookmark, updateBookmark } from './edit';
 import {
   NoAnswerError,
   SaveError,
@@ -31,33 +33,23 @@ import {
   saveErrorCode,
   saveErrorMessage,
 } from './errors';
-=======
-import { knownTags, readBookmark, removeBookmark, restoreBookmark, updateBookmark } from './edit';
-import { SaveError, type SaveErrorCode, saveErrorCode, saveErrorMessage } from './errors';
->>>>>>> ext/edit
 import { type PageReading, readTab } from './extract';
 import {
   type CollectionSettings,
   calendarAudience,
   findSaved,
   listCalendars,
-<<<<<<< HEAD
-=======
+  matchesSave,
   prepareSave,
   registerSaved,
-  type SavedResource,
->>>>>>> ext/speed
   type Seen,
   type SeenStore,
   saveItem,
   undoSave,
 } from './library';
-<<<<<<< HEAD
-import type { SavePod } from './pod';
-import { isOffline, SaveQueue } from './queue';
-=======
 import { quickly, type SavePod } from './pod';
->>>>>>> ext/speed
+import { isOffline, SaveQueue } from './queue';
+import { methodOf } from './recent';
 
 const DRAFTS = 'solid:save-drafts';
 const RECEIPTS = 'solid:save-receipts';
@@ -77,8 +69,6 @@ const DEFINITE: ReadonlySet<SaveErrorCode> = new Set<SaveErrorCode>([
   'invalid',
   'calendars',
 ]);
-/** Refusals that only the pod itself can give. */
-const ANSWERED: ReadonlySet<SaveErrorCode> = new Set<SaveErrorCode>(['forbidden', 'busy', 'full']);
 const KINDS: ReadonlySet<unknown> = new Set<SaveKind>(['bookmark', 'recipe', 'event']);
 
 export const SAVE_COMMAND = 'save-page';
@@ -94,6 +84,7 @@ type StoredDraft = HeldSave | { readonly error: string };
 export interface HeldSave {
   readonly draft: PageDraft;
   readonly typed?: TypedSave;
+  readonly owner?: string;
 }
 interface Receipt {
   readonly profileId: string;
@@ -134,14 +125,18 @@ export class SaveWorker {
     this.queue = new SaveQueue({
       profiles: () => deps.profiles(),
       save: (profileId, webId, item) => this.save(profileId, item, webId),
-      check: (profileId, item) =>
-        this.check({
-          type: 'SOLID_SAVE_CHECK',
-          kind: item.kind,
-          profileId,
-          url: item.url,
-          ...(item.kind === 'event' ? { start: item.start } : {}),
-        }),
+      check: (profileId, item, webId, verify) =>
+        this.check(
+          {
+            type: 'SOLID_SAVE_CHECK',
+            kind: item.kind,
+            profileId,
+            url: item.url,
+            ...(item.kind === 'event' ? { start: item.start } : {}),
+            verify: verify ? item : undefined,
+          },
+          { webId, item },
+        ),
     });
   }
 
@@ -162,14 +157,17 @@ export class SaveWorker {
   /** Drop what this account's saves left behind when it signs out or is removed. */
   async forget(profileId: string): Promise<void> {
     if (!chrome.storage.session) return;
-    await this.update<Receipt>(RECEIPTS, (receipts) =>
-      Object.fromEntries(
-        Object.entries(receipts).filter(([, receipt]) => receipt.profileId !== profileId),
-      ),
-    );
-    // In turn after any check still writing down what it read.
-    await this.update(SEEN + profileId, () => ({}));
-    await chrome.storage.session.remove(SEEN + profileId);
+    try {
+      await this.update<Receipt>(RECEIPTS, (receipts) =>
+        Object.fromEntries(
+          Object.entries(receipts).filter(([, receipt]) => receipt.profileId !== profileId),
+        ),
+      );
+    } finally {
+      // Wait for any check still writing down what it read, even if clearing Undo failed.
+      await this.tail;
+      await chrome.storage.session.remove(SEEN + profileId);
+    }
   }
 
   async handle(
@@ -198,8 +196,9 @@ export class SaveWorker {
         case 'SOLID_SAVE_UPDATE': {
           const settings = await collectionSettings();
           await this.write(message.profileId, (pod) =>
-            updateBookmark(pod, message.bookmark, message.changes, settings),
+            updateBookmark(quickly(pod, true), message.bookmark, message.changes, settings),
           );
+          void this.afterSave(message.profileId, 'bookmark', settings);
           return { ok: true };
         }
         case 'SOLID_SAVE_REMOVE':
@@ -242,28 +241,38 @@ export class SaveWorker {
     if (!stored) return { error: 'This page is no longer waiting to be saved. Try again.' };
     if ('error' in stored) return { error: stored.error };
     const { profiles, defaultProfileId } = await this.deps.profiles();
-    const active = profiles.filter((profile) => profile.sessionState === 'active');
+    const bound = !!(stored.typed || stored.owner);
+    const active = profiles.filter(
+      (profile) =>
+        profile.sessionState === 'active' &&
+        (!bound || (profile.webId === stored.owner && !profile.addedByPage)),
+    );
+    if (bound && !active.length)
+      return { error: 'Sign in to the account you started saving with, then reopen this page.' };
     // An account a website added may be someone else's: the person has to pick it themselves.
     const theirs = active.filter(({ addedByPage }) => !addedByPage);
     // Some providers keep many accounts on one site, so the site alone may not tell two apart.
-    const site = ({ webId }: { webId: string }) => new URL(webId).host;
-    const shown = (profile: (typeof active)[number]) => {
-      const { host, pathname } = new URL(profile.webId);
-      return active.filter((other) => site(other) === host).length > 1 && pathname !== '/'
+    const addresses = active.map(({ webId }) => new URL(webId));
+    const short = addresses.map(({ host, pathname }) =>
+      addresses.some((other) => other.host === host && other.pathname !== pathname)
         ? line(host + pathname, 120)
-        : host;
-    };
+        : host,
+    );
     return {
       ok: true,
       draft: stored.draft,
       ...(stored.typed ? { typed: stored.typed } : {}),
       defaults,
-      accounts: active.map((profile) => ({
+      accounts: active.map((profile, index) => ({
         id: profile.id,
         // The name comes from the account's own profile, so it can claim anything.
         label: line(profile.label, 60),
         webId: profile.webId,
-        host: shown(profile),
+        // Even a profile document can describe several people. Show the distinguishing fragment.
+        host:
+          short.indexOf(short[index]) === short.lastIndexOf(short[index])
+            ? short[index]
+            : addresses[index].href,
         ...(profile.addedByPage ? { addedByPage: true } : {}),
       })),
       profileId: (theirs.find(({ id }) => id === defaultProfileId) ?? theirs.at(0))?.id ?? null,
@@ -298,14 +307,22 @@ export class SaveWorker {
 
   private async check(
     message: Extract<SaveRequest, { type: 'SOLID_SAVE_CHECK' }>,
+    queued?: { webId: string; item: SaveItem },
   ): Promise<SaveCheckResponse> {
-    const { kind } = message;
+    const { kind, verify } = message;
     const url = savableAddress(message.url);
     if (!url || !KINDS.has(kind)) return { ok: true };
     const result = await this.deps.withPod(message.profileId, async (pod) => {
+      if (queued && queued.webId !== pod.webId) throw new SaveError('signed-out');
       // The form asks this when it opens: get ready for the save alongside.
       void prepareSave(quickly(pod), kind).catch(() => {});
       const calendars = kind === 'event' ? await listCalendars(quickly(pod)) : undefined;
+      // Once the destination was chosen, a copy in another calendar cannot settle this save.
+      const item = verify ?? queued?.item;
+      const destinations =
+        item?.kind === 'event' && item.calendarUrl
+          ? calendars?.calendars.filter(({ url }) => url === item.calendarUrl)
+          : calendars?.calendars;
       const timeout = AbortSignal.timeout(CHECK_TIMEOUT_MS);
       const progress = { made: false };
       try {
@@ -314,16 +331,27 @@ export class SaveWorker {
           bounded,
           { kind, url, ...(message.start ? { start: String(message.start) } : {}) },
           this.seen(message.profileId, pod.signal, progress),
-          calendars?.calendars,
+          destinations,
         );
         if (saved) {
           const { url: file, ...found } = saved;
           // Read now, whatever was remembered: this is the version an edit will name.
           const bookmark =
             kind === 'bookmark'
-              ? await readBookmark(bounded, file).catch(() => undefined)
+              ? await readBookmark(bounded, file, url).catch((error) => {
+                  if (error instanceof SaveError) throw error;
+                  return undefined;
+                })
               : undefined;
-          return { ok: true, saved: { ...found, ...(bookmark ? { bookmark } : {}) } };
+          const matches =
+            verify?.kind === kind &&
+            savableAddress(verify.url) === url &&
+            (await matchesSave(bounded, verify, file, bookmark, destinations).catch(() => false));
+          return {
+            ok: true,
+            saved: { ...found, ...(bookmark ? { bookmark } : {}) },
+            ...(matches ? { matches } : {}),
+          };
         }
         return { ok: true, ...(saved === null && !calendars?.incomplete ? { checked: true } : {}) };
       } catch (error) {
@@ -400,12 +428,18 @@ export class SaveWorker {
 
   private async commit(profileId: string, item: SaveItem): Promise<SaveCommitResponse> {
     if (!item || typeof item !== 'object') throw new SaveError('invalid');
+    const offline = isOffline();
     try {
-      if (!isOffline()) return await this.save(profileId, item);
+      if (!offline) return await this.save(profileId, item);
     } catch (error) {
       if (saveErrorCode(error) !== 'offline') throw error;
     }
     await this.queue.add(profileId, item);
+    // The online event may have fired before this item reached storage.
+    if (offline && !isOffline()) {
+      void this.queue.run().catch(() => {});
+      return { ok: true, waiting: 'reconnecting' };
+    }
     return { ok: true, waiting: isOffline() ? 'offline' : 'unreachable' };
   }
 
@@ -416,52 +450,23 @@ export class SaveWorker {
     webId?: string,
   ): Promise<SaveCommitResponse> {
     const settings = await collectionSettings();
-<<<<<<< HEAD
-    // Whether any write left, and whether one left without an answer that settles it.
-    const writes = { sent: false, unanswered: false, silent: false };
-    let saved: SavedResource | null;
-    try {
-<<<<<<< HEAD
-      saved = await this.deps.withPod(profileId, (pod) => {
-        if (webId !== undefined && pod.webId !== webId) throw new SaveError('signed-out');
-        return saveItem({ ...pod, fetch: watchWrites(pod.fetch, writes) }, item, settings);
-      });
-=======
-      saved = await this.deps.withPod(profileId, (pod) =>
-        saveItem(quickly({ ...pod, fetch: watchWrites(pod.fetch, writes) }), item, settings),
-      );
->>>>>>> ext/speed
-    } catch (error) {
-      const code = saveErrorCode(error);
-      if (code === 'failed' ? writes.sent : writes.unanswered && !DEFINITE.has(code))
-        throw new SaveError('unconfirmed');
-      if (!writes.sent && (code === 'unreachable' || (writes.silent && !ANSWERED.has(code))))
-        throw new SaveError('offline');
-      throw error;
-    }
-    if (!saved) {
-      if (writes.sent) throw new SaveError('unconfirmed');
-      throw await this.ended(profileId, new SaveError('stopped'));
-    }
-<<<<<<< HEAD
-=======
-    const saved = await this.write(profileId, (pod) => saveItem(pod, item, settings));
->>>>>>> ext/edit
-=======
-    void this.afterSave(profileId, saved.kind, settings);
->>>>>>> ext/speed
-    const { etag } = saved;
-    if (!etag) return { ok: true, openUrl: saved.openUrl };
-    const undoId = crypto.randomUUID();
-    try {
-      await this.keep(undoId, { profileId, url: saved.url, etag });
-    } catch {
-      return { ok: true, openUrl: saved.openUrl };
-    }
-    return { ok: true, openUrl: saved.openUrl, undoId };
+    const { saved, undoId } = await this.write(profileId, async (pod) => {
+      if (webId !== undefined && pod.webId !== webId) throw new SaveError('signed-out');
+      const saved = await saveItem(quickly(pod), item, settings);
+      // Keep the receipt inside the account operation so logout always clears it last.
+      if (!saved.etag || pod.signal.aborted) return { saved };
+      const undoId = crypto.randomUUID();
+      try {
+        await this.keep(undoId, { profileId, url: saved.url, etag: saved.etag });
+        return { saved, undoId };
+      } catch {
+        return { saved };
+      }
+    });
+    if (saved.kind !== 'event') void this.afterSave(profileId, saved.kind, settings);
+    return { ok: true, openUrl: saved.openUrl, ...(undoId ? { undoId } : {}) };
   }
 
-<<<<<<< HEAD
   private keep(undoId: string, receipt: Receipt): Promise<void> {
     return this.update<Receipt>(RECEIPTS, (receipts) => ({
       ...latest(receipts, MAX_RECEIPTS - 1),
@@ -478,19 +483,20 @@ export class SaveWorker {
         removeBookmark(pod, bookmark, async (removed) => {
           // Signing out meanwhile drops what the account left, and this must not come after it.
           pod.signal.throwIfAborted();
-          await this.keep(undoId, { profileId, url: bookmark.url, etag: '', removed }).then(
-            () => {
-              kept = true;
-            },
-            () => {},
-          );
+          await this.keep(undoId, { profileId, url: bookmark.url, etag: '', removed }).catch(() => {
+            throw new SaveError(
+              'failed',
+              'We couldn’t keep a copy for Undo, so the bookmark wasn’t removed.',
+            );
+          });
+          kept = true;
         }),
       );
       return { ok: true, ...undo() };
     } catch (error) {
       if (saveErrorCode(error) === 'unconfirmed')
         return { error: saveErrorMessage(error), unconfirmed: true, ...undo() };
-      await this.update<Receipt>(RECEIPTS, ({ [undoId]: _unused, ...rest }) => rest);
+      if (kept) await this.update<Receipt>(RECEIPTS, ({ [undoId]: _unused, ...rest }) => rest);
       throw error;
     }
   }
@@ -498,7 +504,7 @@ export class SaveWorker {
   /** Run a task that writes. Its error says whether something may have been stored. */
   private async write<T>(profileId: string, task: (pod: SavePod) => Promise<T>): Promise<T> {
     // Whether any write left, and whether one left without an answer that settles it.
-    const writes = { sent: false, unanswered: false };
+    const writes = { sent: false, unanswered: false, silent: false, refused: false };
     let done: { readonly value: T } | null;
     try {
       done = await this.deps.withPod(profileId, async (pod) => ({
@@ -508,6 +514,13 @@ export class SaveWorker {
       const code = saveErrorCode(error);
       if (code === 'failed' ? writes.sent : writes.unanswered && !DEFINITE.has(code))
         throw new SaveError('unconfirmed');
+      if (
+        !writes.sent &&
+        !writes.refused &&
+        ((error instanceof SaveError && code === 'unreachable') ||
+          (writes.silent && ['unreachable', 'failed', 'private', 'calendars'].includes(code)))
+      )
+        throw new SaveError('offline');
       throw error;
     }
     if (!done) {
@@ -515,7 +528,8 @@ export class SaveWorker {
       throw await this.ended(profileId, new SaveError('stopped'));
     }
     return done.value;
-=======
+  }
+
   /** What the save itself doesn't depend on. The person has already been told it is saved. */
   private async afterSave(
     profileId: string,
@@ -530,30 +544,24 @@ export class SaveWorker {
           return pod.fetch(input, { ...init, signal: own ? AbortSignal.any([own, limit]) : limit });
         };
         // Its failure says nothing about where the pod is, so it doesn't end the operation.
-        await registerSaved(quickly({ ...pod, fetch: send }), kind, settings).catch(() => {});
+        await registerSaved(quickly({ ...pod, fetch: send }, true), kind, settings).catch(() => {});
       })
       .catch(() => {});
->>>>>>> ext/speed
   }
 
   private async undo(undoId: string): Promise<SaveUndoResponse> {
     const receipt = own(await this.session<Receipt>(RECEIPTS), undoId);
     if (!receipt) return { error: 'This save can no longer be undone here.' };
-    const done = await this.deps.withPod(receipt.profileId, async (pod) => {
-<<<<<<< HEAD
-      if (receipt.removed === undefined) await undoSave(pod, receipt.url, receipt.etag);
-      else await restoreBookmark(pod, receipt.url, receipt.removed);
-=======
-      await undoSave(quickly(pod), receipt.url, receipt.etag);
->>>>>>> ext/speed
-      return true;
-    });
-    if (!done)
-      throw await this.ended(
-        receipt.profileId,
-        new SaveError('failed', 'We can’t confirm the undo. Check your pod.'),
-      );
-    await this.update<Receipt>(RECEIPTS, ({ [undoId]: _done, ...rest }) => rest);
+    try {
+      await this.write(receipt.profileId, async (pod) => {
+        if (receipt.removed === undefined) await undoSave(quickly(pod), receipt.url, receipt.etag);
+        else await restoreBookmark(pod, receipt.url, receipt.removed);
+      });
+    } catch (error) {
+      if (saveErrorCode(error) === 'unconfirmed') return { error: UNCONFIRMED_UNDO };
+      throw error;
+    }
+    await this.update<Receipt>(RECEIPTS, ({ [undoId]: _done, ...rest }) => rest).catch(() => {});
     return { ok: true };
   }
 
@@ -590,28 +598,47 @@ export class SaveWorker {
     return 'draft' in stored ? stored : undefined;
   }
 
-  /** Sign-out: a draft that carries what the person typed goes with it. */
-  async forgetTyped(): Promise<void> {
+  /** Sign-out removes all drafts handed over by that account's sign-in. */
+  async forgetTyped(webId?: string): Promise<void> {
     if (!chrome.storage.session) return;
     await this.update<StoredDraft>(DRAFTS, (drafts) =>
       Object.fromEntries(
-        Object.entries(drafts).filter(([, stored]) => !('typed' in stored && stored.typed)),
+        Object.entries(drafts).filter(
+          ([, stored]) =>
+            !('typed' in stored || 'owner' in stored) ||
+            (webId && stored.owner && stored.owner !== webId),
+        ),
       ),
     );
   }
 
   async openDraft(stored: StoredDraft): Promise<void> {
+    if ('draft' in stored && (stored.typed || stored.owner)) {
+      const { profiles } = await this.deps.profiles();
+      if (
+        !profiles.some(
+          (p) => p.webId === stored.owner && p.sessionState === 'active' && !p.addedByPage,
+        )
+      )
+        throw new SaveError('signed-out');
+    }
     const id = crypto.randomUUID();
     await this.update<StoredDraft>(DRAFTS, (drafts) => ({
       ...latest(drafts, MAX_DRAFTS - 1),
       [id]: stored,
     }));
-    await chrome.windows.create({
-      url: chrome.runtime.getURL(`save/save.html?draft=${id}`),
-      type: 'popup',
-      width: 460,
-      height: 720,
-    });
+    try {
+      const opened = await chrome.windows.create({
+        url: chrome.runtime.getURL(`save/save.html?draft=${id}`),
+        type: 'popup',
+        width: 460,
+        height: 720,
+      });
+      if (!opened) throw new Error('The save window couldn’t open.');
+    } catch (error) {
+      await this.update<StoredDraft>(DRAFTS, ({ [id]: _failed, ...rest }) => rest);
+      throw error;
+    }
   }
 
   /** The right-click items, the keyboard shortcut, and sending what is waiting. */
@@ -683,15 +710,17 @@ function chosenDraft(chosen: {
  */
 function watchWrites(
   send: typeof fetch,
-  writes: { sent: boolean; unanswered: boolean; silent: boolean },
+  writes: { sent: boolean; unanswered: boolean; silent: boolean; refused: boolean },
 ): typeof fetch {
   return async (input, init) => {
-    const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-    if (/^(?:GET|HEAD|OPTIONS)$/i.test(method))
-      return send(input, init).catch((error) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(methodOf(input, init))) {
+      const response = await send(input, init).catch((error) => {
         if (error instanceof NoAnswerError) writes.silent = true;
         throw error;
       });
+      if (!response.ok && response.status !== 404 && response.status !== 410) writes.refused = true;
+      return response;
+    }
     writes.sent = true;
     try {
       const response = await send(input, init);
@@ -733,7 +762,6 @@ async function collectionSettings(): Promise<CollectionSettings> {
   };
 }
 
-const MAX_TYPED = 50_000;
 /** A half-filled form handed back by a save surface. The save checks every field again. */
 export function typedSave({
   draft,
@@ -743,19 +771,20 @@ export function typedSave({
   typed: unknown;
 }): HeldSave | undefined {
   const page = draft as PageDraft | undefined;
-  const { kind, values } = (typed ?? {}) as TypedSave;
+  const { kind, values, bookmark } = (typed ?? {}) as TypedSave;
   if (!page || savableAddress(page.url) !== page.url || !KINDS.has(kind) || !values)
     return undefined;
   const text = (fields: unknown) =>
     Object.fromEntries(
-      Object.entries((fields ?? {}) as Record<string, unknown>)
-        .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-        .map(([name, value]) => [name, value.slice(0, MAX_TYPED)]),
+      Object.entries((fields ?? {}) as Record<string, unknown>).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
     );
   return {
     draft: page,
     typed: {
       kind,
+      ...(bookmark ? { bookmark } : {}),
       values: {
         bookmark: text(values.bookmark),
         recipe: text(values.recipe),

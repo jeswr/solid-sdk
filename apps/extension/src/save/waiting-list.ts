@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The saves kept on this computer until they can be sent, for the popup, the side panel and the
@@ -16,7 +17,8 @@ export function mountWaitingList(root: HTMLElement): () => void {
   const doc = root.ownerDocument;
   let mounted = true;
   let latest = 0;
-  let shown = '';
+  let failedRead = false;
+  let shown: readonly SaveWaiting[] | undefined;
   let expanded: boolean | undefined;
 
   const make = <K extends keyof HTMLElementTagNameMap>(
@@ -32,6 +34,7 @@ export function mountWaitingList(root: HTMLElement): () => void {
   const summary = make('summary', '');
   const groups = make('div', '');
   const details = make('details', '', summary, groups);
+  details.hidden = true;
   const error = make('p', 'form-error');
   error.setAttribute('role', 'alert');
   const status = make('p', '');
@@ -49,10 +52,15 @@ export function mountWaitingList(root: HTMLElement): () => void {
       action,
       ...(id ? { id } : {}),
     });
-    if (!mounted) return;
-    if (action === 'send' || action === 'remove') error.textContent = reply.error ?? '';
-    // A later request already has a newer list.
-    if (mine === latest && reply.waiting) draw(reply.waiting);
+    if (!mounted || mine !== latest) return;
+    if (action === 'send' || action === 'remove' || reply.error || failedRead)
+      error.textContent = reply.error ?? '';
+    failedRead = !reply.waiting;
+    if (!reply.waiting) {
+      root.hidden = false;
+      for (const control of root.querySelectorAll('[aria-disabled]'))
+        control.removeAttribute('aria-disabled');
+    } else draw(reply.waiting);
   }
 
   function button(label: string, title: string, key: string, run: () => void): HTMLButtonElement {
@@ -91,8 +99,7 @@ export function mountWaitingList(root: HTMLElement): () => void {
       error.textContent = '';
       const reply = await sendSignIn(webId, true);
       if (!mounted) return;
-      if (!reply.ok) error.textContent = reply.error ?? '';
-      shown = '';
+      if (!reply.ok) error.textContent = reply.error ?? 'We couldn’t sign you in. Try again.';
       void ask('open');
     });
     return make(
@@ -104,10 +111,14 @@ export function mountWaitingList(root: HTMLElement): () => void {
   }
 
   function draw(waiting: readonly SaveWaiting[]): void {
-    const next = JSON.stringify(waiting);
     // Redrawing the same list would only disturb the focus, unless a button is waiting for it.
-    if (next === shown && !groups.querySelector('[aria-disabled]')) return;
-    shown = next;
+    if (
+      JSON.stringify(waiting) === JSON.stringify(shown) &&
+      !groups.querySelector('[aria-disabled]')
+    )
+      return;
+    shown = [...waiting];
+    if (!waiting.length) error.textContent = '';
     const buttons = () => [...groups.querySelectorAll<HTMLElement>('button')];
     const focused = buttons().includes(doc.activeElement as HTMLElement);
     const key = (doc.activeElement as HTMLElement | null)?.dataset?.key;
@@ -123,16 +134,24 @@ export function mountWaitingList(root: HTMLElement): () => void {
     const accounts = new Map<string, SaveWaiting[]>();
     for (const item of waiting)
       accounts.set(item.webId, [...(accounts.get(item.webId) ?? []), item]);
+    const hosts = [...accounts.keys()].map((webId) => new URL(webId).host);
     groups.replaceChildren(
-      ...[...accounts].map(([webId, items]) =>
-        make(
+      ...[...accounts].map(([webId, items]) => {
+        const { account, signedOut } = items[0];
+        const host = new URL(webId).host;
+        const sameSite = hosts.indexOf(host) !== hosts.lastIndexOf(host);
+        const label = `${account} (${sameSite ? webId : host})`;
+        const group = make(
           'div',
           'save-waiting-account',
-          make('p', 'form-hint', `For ${items[0].account} (${new URL(webId).host})`),
-          ...(items[0].signedOut ? [signIn(webId, items[0].account)] : []),
+          make('p', 'form-hint', `For ${label}`),
+          ...(signedOut ? [signIn(webId, sameSite ? label : account)] : []),
           make('ul', '', ...items.map(row)),
-        ),
-      ),
+        );
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', label);
+        return group;
+      }),
     );
     // Something needs the person, so it is in view until they fold it away.
     details.open = expanded ?? waiting.some(({ signedOut, reason }) => signedOut || reason);
@@ -147,11 +166,25 @@ export function mountWaitingList(root: HTMLElement): () => void {
     if (area === 'local' && STORED in changes) void ask('list');
   };
   const online = () => void ask('open');
+  // The session can end while the queued pages themselves stay unchanged.
+  const account = (message: { type?: string; profileId?: string }) => {
+    if (message?.type === 'SOLID_SAVE_CLEARED') {
+      // A delayed list can still include a departed account, and the next read may fail.
+      latest++;
+      draw(
+        shown?.filter(({ profileId }) => message.profileId && profileId !== message.profileId) ??
+          [],
+      );
+    }
+    if (message?.type === 'SOLID_STATE_CHANGED') void ask('list');
+  };
+  chrome.runtime.onMessage?.addListener(account);
   chrome.storage?.onChanged?.addListener(changed);
   globalThis.addEventListener?.('online', online);
   void ask('open');
   return () => {
     mounted = false;
+    chrome.runtime.onMessage?.removeListener(account);
     chrome.storage?.onChanged?.removeListener(changed);
     globalThis.removeEventListener?.('online', online);
   };

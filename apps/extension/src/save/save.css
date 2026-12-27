@@ -1,6 +1,8 @@
+/* AUTHORED-BY Codex GPT-6 */
 /* AUTHORED-BY Claude Opus 5.6 */
 /* The save form and the sign-in form, in the popup, the side panel and the save window. */
 [hidden] { display: none !important; }
+#signed-in[data-signed-out] :is(.account-card, .shortcuts, #site-access) { display: none; }
 .save-window .container { max-width: var(--dialog-md); margin-inline: auto; padding: var(--space-4); }
 .save-app {
   margin: 0 0 var(--space-4);
@@ -67,6 +69,20 @@
 .check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--primary); }
 .check span { min-width: 0; }
 .save-message { margin: var(--space-2) 0 0; }
+#save-transfer {
+  width: var(--dialog-sm);
+  max-width: calc(100% - var(--space-6));
+  max-height: calc(100% - var(--space-6));
+  overflow-wrap: anywhere;
+  padding: var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--elevation-3-fill);
+  color: var(--foreground);
+  box-shadow: var(--shadow-3);
+}
+#save-transfer h3 { margin: 0; font-size: var(--text-lg); }
+#save-transfer::backdrop { background: var(--overlay); }
 .form-error {
   margin: var(--space-2) 0 0;
   color: var(--destructive);
@@ -178,6 +194,7 @@
   line-height: var(--lh-sm);
 }
 .save-warning { color: var(--foreground); font-weight: var(--weight-lg); }
+#save-calendar-confirm { margin-top: var(--space-2); white-space: normal; }
 .save-facts { margin: var(--space-2) 0 0; font-size: var(--text-sm); line-height: var(--lh-sm); }
 .save-facts div { display: flex; gap: var(--space-3); padding: var(--space-1) 0; }
 .save-facts dt { flex: 0 0 7.5rem; color: var(--foreground-muted); }
@@ -255,9 +272,5 @@
 /* Read out only: the summary shows the same words. */
 .save-waiting-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (pointer: coarse) {
-<<<<<<< HEAD
-  :is(.field, .field-row) :is(input, textarea, select), .save-kinds span, .save-more summary, .save-waiting summary, .primary, .secondary { min-height: 44px; }
-=======
-  :is(.field, .field-row) :is(input, textarea, select), .save-kinds span, .save-more summary, .save-tags button, .primary, .secondary { min-height: 44px; }
->>>>>>> ext/edit
+  :is(.field, .field-row) :is(input, textarea, select), .save-kinds span, .save-more summary, .save-waiting summary, .save-tags button, .primary, .secondary { min-height: 44px; }
 }
