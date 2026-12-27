@@ -783,7 +783,7 @@ interface TrashSource extends DriveItem {
   /** A board's drawing stays in place. Remember exactly which file went with the board. */
   readonly drawing?: { url: string; etag: string | null; parts: readonly string[] };
   /** A board can receive new folder versions from its own access changes. */
-  readonly beforeDelete?: () => Promise<undefined | ReadonlyMap<string, string>>;
+  readonly beforeDelete?: () => Promise<void> | Promise<undefined | ReadonlyMap<string, string>>;
 }
 
 export async function trashItems(

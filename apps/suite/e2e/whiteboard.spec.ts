@@ -1221,6 +1221,54 @@ async function trashedBoard(page: Page, name: string) {
   };
 }
 
+test("Trash names a later file and keeps the board available to restore", async ({
+  page,
+}, info) => {
+  const { pod, descriptor, drawing } = await trashedBoard(page, "Sketchbook");
+  const note = descriptor.replace(/\.ttl$/, ".versions/notes.txt");
+  const words = "Keep these notes";
+  expect((await pod.fetch(note, { method: "PUT", body: words })).ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/drive/trash");
+  await page.getByRole("button", { name: "Delete for ever: Sketchbook" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete for ever" }).click();
+  await expect(
+    page.getByText("Couldn't confirm “notes.txt”. The board stays in Trash."),
+  ).toBeVisible();
+  const restore = page.getByRole("button", { name: "Restore: Sketchbook" });
+  await expect(restore).toBeVisible();
+  await page.screenshot({ path: info.outputPath("kept.png") });
+  expect(await savedText(page, drawing)).not.toBeNull();
+  await restore.click();
+  await expect(page.getByText("Restored Sketchbook", { exact: true })).toBeVisible();
+  await expect.poll(() => savedText(page, descriptor)).not.toBeNull();
+  expect(await savedText(page, note)).toBe(words);
+});
+
+test("Trash keeps a replacement drawing separate when restoring a board", async ({
+  page,
+}, info) => {
+  const { pod, descriptor, drawing } = await trashedBoard(page, "Floor plan");
+  const body = JSON.stringify(emptyScene());
+  const put = await pod.fetch(drawing, {
+    method: "PUT",
+    body,
+    headers: { "content-type": "application/json" },
+  });
+  expect(put.ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/drive/trash");
+  const restore = page.getByRole("button", { name: "Restore: Floor plan" });
+  await restore.click();
+  await expect(
+    page.getByText(/Couldn't confirm “.+\.excalidraw”. The board stays in Trash\./),
+  ).toBeVisible();
+  await expect(restore).toBeVisible();
+  await page.screenshot({ path: info.outputPath("drawing.png") });
+  expect(await savedText(page, drawing)).toBe(body);
+  expect(await savedText(page, descriptor)).toBeNull();
+});
+
 test("an interrupted permanent deletion can be finished from Trash", async ({ page }, info) => {
   const { pod, descriptor, drawing } = await trashedBoard(page, "Checklist");
   // Resume at the point where the drawing is gone and the row still owns the deletion.
