@@ -175,6 +175,33 @@ it("optimistically revokes a line, retains it through refresh, and invokes its e
   expect(binding.busy).toBe(false);
 });
 
+it("stops a removal before its next write if the active account changed", async () => {
+  const view = await mount(h(Probe));
+  const read = deferred<void>();
+  const save = vi.fn<typeof fetch>(async () => new Response());
+  const url = `${ROOT}drive/Work/.acl`;
+  vi.mocked(mocks.session.fetch).mockImplementation(save);
+  mocks.apply.mockImplementationOnce(async (_plan, { fetch }) => {
+    await read.promise;
+    await fetch(url, { method: "PUT" });
+    return { undo: { changes: [], restore: [] } };
+  });
+  let writing!: Promise<void>;
+  await act(() => {
+    writing = binding.revoke(bob);
+  });
+  mocks.session = { ...mocks.session, webId: `${ROOT}other#me` };
+  await view.render(h(Probe));
+  await act(async () => {
+    read.resolve();
+    await writing;
+  });
+  expect(save).not.toHaveBeenCalledWith(url, expect.objectContaining({ method: "PUT" }));
+  expect(mocks.success).not.toHaveBeenCalled();
+  expect(mocks.error).toHaveBeenCalledWith("Your account changed. Check access again.");
+  expect(binding.busy).toBe(false);
+});
+
 it("clears completed removal markers after an external regrant so Revoke all includes it", async () => {
   await mount(h(Probe));
   mocks.load.mockResolvedValue({ ...snapshot, rows: [] });

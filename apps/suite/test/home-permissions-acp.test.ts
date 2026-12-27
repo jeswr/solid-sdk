@@ -22,7 +22,8 @@ import {
   removalUnsupported,
   UnsupportedAccessError,
 } from "../src/apps/home/lib/permissions";
-
+import { leftOverPlaces } from "../src/apps/home/lib/permissions/left-over";
+import { RestoreConflictError } from "../src/apps/home/lib/permissions/revoke";
 import { ACL, ACP, AccessNode } from "../src/apps/home/lib/permissions/vocab";
 
 const ROOT = "https://pod.test/alice/";
@@ -213,6 +214,24 @@ describe("Permissions on an ACP pod", () => {
     });
     const before = await it.load();
     expect(before.failures).toEqual([]);
+    expect(leftOverPlaces(before.rows.flatMap((row) => row.lines)).size).toBe(0);
+    // Neither a direct nor an inherited ACP grant is a WAC copy. Even a stale
+    // request to undo such a clean-up must leave these permissions alone.
+    const source = `${PAGE}.acr`;
+    await expect(
+      it.apply({
+        changes: [],
+        restore: [
+          {
+            source,
+            add: [],
+            remove: [],
+            copy: { resource: PAGE, etag: '"1"', body: it.docs.get(source) as string },
+          },
+        ],
+      }),
+    ).rejects.toBeInstanceOf(RestoreConflictError);
+    expect(it.versions.size).toBe(0);
     expect(before.openToAll).toBeUndefined();
     expect(
       row(before, "public")

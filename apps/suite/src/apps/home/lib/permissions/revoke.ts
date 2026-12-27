@@ -8,6 +8,7 @@
 // so materializeOwnAcl is intentionally unnecessary here.
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import type { Grant, PodImplementation, Subject } from "@jeswr/pod-access";
+import type { RemoveCopiedGrantsOptions } from "@jeswr/pod-access/roles";
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { AclResource } from "@solid/object";
@@ -47,7 +48,7 @@ import {
   SELECTORS,
   UnsupportedAccessError,
 } from "./vocab";
-import { accessSystem, readWacPolicy } from "./walk";
+import { accessSystem, aclLink, acpHeaders, readWacPolicy } from "./walk";
 import { rulesWereSaved } from "./written";
 
 export class LockoutError extends Error {
@@ -101,6 +102,8 @@ export interface RestoreDelta {
   source: string;
   remove: string[];
   add: string[];
+  /** A cleaned-up copy can be restored only on the same item and exact saved version. */
+  copy?: { resource: string; etag: string; body: string };
   /** The place an ACP document is about. There the rules are whole documents (`acp-rules.ts`). */
   resource?: string;
 }
@@ -866,6 +869,52 @@ async function changedWac(
   assertNoLockout(before, dataset, options.webId);
   return { body: await serializeTurtle(dataset), delta: ruleDelta(before, dataset, url) };
 }
+function scopedAccess(fetch: typeof globalThis.fetch, storage: string): typeof globalThis.fetch {
+  return (input, init) =>
+    fetch(assertWithinPodScope(storage, String(input)), { ...init, redirect: "error" });
+}
+
+/** Checking the document alone would miss a switch to another access system or address. */
+async function checkCopyTarget(http: typeof globalThis.fetch, resource: string, source: string) {
+  const response = await http(resource, { method: "HEAD", cache: "no-store" });
+  if (
+    !response.ok ||
+    response.redirected ||
+    acpHeaders(response.headers) ||
+    aclLink(response.headers, resource) !== source
+  )
+    throw new RestoreConflictError();
+}
+
+/** Capture the rule-level inverse of the actual conditional write, after a fresh read. */
+export async function copyUndo(
+  {
+    resource,
+    source,
+    before,
+    body,
+  }: Parameters<NonNullable<RemoveCopiedGrantsOptions["checkSaved"]>>[0],
+  session: { storageUrl: string; fetch: typeof globalThis.fetch },
+): Promise<RestoreDelta> {
+  const http = scopedAccess(session.fetch, session.storageUrl);
+  await checkCopyTarget(http, resource, source);
+  const saved = await readResource(
+    (input, init) => http(input, { ...init, cache: "no-store" }),
+    source,
+  );
+  const intended = await parseResource(body, "text/turtle", source);
+  if (
+    !strongETag(saved.etag) ||
+    accessSystem(saved.dataset, source, saved.headers) !== "wac" ||
+    !isomorphic([...intended], [...saved.dataset])
+  )
+    throw new AclConflictError();
+  return {
+    ...ruleDelta(before, intended, source),
+    copy: { resource, etag: saved.etag, body },
+  };
+}
+
 export async function applyRevoke(
   plan: RevokePlan,
   options: {
@@ -876,11 +925,7 @@ export async function applyRevoke(
     protectSignIn?: boolean;
   },
 ): Promise<{ undo: RevokePlan }> {
-  const http: typeof globalThis.fetch = (input, init) =>
-    options.fetch(assertWithinPodScope(options.storage, String(input)), {
-      ...init,
-      redirect: "error",
-    });
+  const http = scopedAccess(options.fetch, options.storage);
   const documents = new Map<string, RevokeChange[]>();
   for (const change of plan.changes) {
     if (removalUnsupported(change)) throw new UnsupportedAccessError();
@@ -935,6 +980,16 @@ export async function applyRevoke(
         if (system !== (isAcr(url) ? "acp" : "wac")) throw new UnsupportedAccessError();
         if (!strongETag(current.etag)) throw new AclConflictError();
         const inverse = plan.restore?.find((r) => r.source === url);
+        if (inverse?.copy) {
+          const { resource, etag, body } = inverse.copy;
+          if (
+            system !== "wac" ||
+            current.etag !== etag ||
+            !isomorphic([...current.dataset], [...(await parseResource(body, "text/turtle", url))])
+          )
+            throw new RestoreConflictError();
+          await checkCopyTarget(http, resource, url);
+        }
         // Everyone could do more with the profile than read it: that goes, and reading stays.
         const keepReadable =
           !!keepsProfile &&
