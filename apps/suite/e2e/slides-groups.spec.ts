@@ -167,6 +167,27 @@ test("a copied group and a duplicate each select independently", async ({ page }
   await page.keyboard.press("Escape");
   await expect(chosen(page)).toHaveCount(2);
 });
+async function throughPowerPoint(page: Page, warning?: string) {
+  await expect(page.locator('.sld-save[data-state="saved"]')).toBeVisible();
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Download" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "PowerPoint (.pptx)" }).click();
+  const buffer = await readFile(await (await download).path());
+  if (warning) {
+    await expect(page.getByText(warning, { exact: true })).toBeVisible();
+    await capture(page, "powerpoint-notice");
+  }
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Import a presentation" });
+  await dialog.getByLabel("Choose a file", { exact: true }).setInputFiles({
+    name: "Garden.pptx",
+    mimeType: "",
+    buffer,
+  });
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+}
 test("PowerPoint keeps a group with its entrance alongside the slide’s text steps", async ({
   page,
 }) => {
@@ -178,21 +199,7 @@ test("PowerPoint keeps a group with its entrance alongside the slide’s text st
   await animate.getByRole("radio", { name: "Grow" }).click();
   await expect(animate.getByLabel("When")).toHaveValue("3");
   await page.keyboard.press("Escape");
-  await expect(page.locator('.sld-save[data-state="saved"]')).toBeVisible();
-  await page.getByRole("button", { name: "File", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Download" }).click();
-  const download = page.waitForEvent("download");
-  await page.getByRole("menuitem", { name: "PowerPoint (.pptx)" }).click();
-  const buffer = await readFile(await (await download).path());
-  await page.goto("/slides");
-  await page.getByRole("button", { name: "Import", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Import a presentation" });
-  await dialog.getByLabel("Choose a file", { exact: true }).setInputFiles({
-    name: "Garden.pptx",
-    mimeType: "",
-    buffer,
-  });
-  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await throughPowerPoint(page);
   await stage(page)
     .getByRole("button", { name: /Water, Group 1/ })
     .click();
@@ -218,6 +225,55 @@ test("PowerPoint keeps a group with its entrance alongside the slide’s text st
   await page.keyboard.press("ArrowRight");
   await expect(slide.getByText("Plant", { exact: true })).toBeVisible();
   await expect(slide.getByText("Water", { exact: true })).toBeVisible();
+});
+test("a grouped table keeps its columns and separate entrance through PowerPoint", async ({
+  page,
+}) => {
+  await both(page);
+  await page.keyboard.press("Delete");
+  await stage(page).focus();
+  await stage(page).evaluate((slide) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Name\tMonday\tFriday\r\nAlice\t\t90\r\nBob\t90\t");
+    slide.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  const table = stage(page).getByRole("button", { name: /Table: Name Monday Friday/ });
+  await expect(table).toBeFocused();
+  for (let step = 0; step < 12; step++) await page.keyboard.press("ArrowLeft");
+  for (let step = 0; step < 6; step++) await page.keyboard.press("ArrowDown");
+  await tool(page, "Animate").click();
+  const animate = page.getByRole("dialog", { name: "Animate" });
+  await animate.getByRole("radio", { name: "Grow" }).click();
+  await expect(animate.getByLabel("When")).toHaveValue("2");
+  await page.keyboard.press("Escape");
+  await table.click();
+  await button(page, "pick").click({ modifiers: ["Shift"] });
+  await tool(page, "Group").click();
+  await expect(table).toHaveAccessibleName(/Group 1/);
+  await throughPowerPoint(
+    page,
+    "PowerPoint shows some tables as text in columns. PowerPoint separates grouped objects with different entrances.",
+  );
+  await expect(table).toHaveAccessibleName(/Group 1/);
+  await table.click();
+  await expect(chosen(page)).toHaveCount(2);
+  await expect(frame(page)).toHaveCount(1);
+  const cells = stage(page).getByRole("table");
+  await expect(cells.getByRole("columnheader")).toHaveText(["Name", "Monday", "Friday"]);
+  await expect(cells.getByRole("cell")).toHaveText(["Alice", "", "90", "Bob", "90", ""]);
+  await capture(page, "powerpoint-table");
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  const slide = page
+    .getByRole("dialog", { name: "Presentation", exact: true })
+    .locator(".sld-present-slide");
+  await expect(slide.getByText("Harvest", { exact: true })).toBeHidden();
+  await page.keyboard.press("ArrowRight");
+  await expect(slide.getByText("Harvest", { exact: true })).toBeVisible();
+  await expect(slide.getByRole("table")).toBeHidden();
+  await page.keyboard.press("ArrowRight");
+  await expect(slide.getByRole("table")).toBeVisible();
 });
 test("each press reaches an occupied click in both windows of a sparse presentation", async ({
   page,
