@@ -33,7 +33,10 @@ test("the sidebar says how much My Drive uses once measured (scenario 14, quota=
       .click();
   const meter = page.locator(".drv-usage");
   // "Calculating…" first; the walk never blocks the listing.
-  await expect(meter.locator("p")).toHaveText(/^[\d.,]+ \w+ in My Drive$/, { timeout: 30_000 });
+  await expect(meter.locator("p")).toHaveText(
+    [/^[\d.,]+ \w+ in My Drive$/, "Sample files don't use storage."],
+    { timeout: 30_000 },
+  );
   await expect(meter.getByRole("link", { name: "See all your storage" })).toBeVisible();
   // No storage reports a quota yet, so there is no meter element with a maximum.
   await expect(meter.getByRole("meter")).toHaveCount(0);
