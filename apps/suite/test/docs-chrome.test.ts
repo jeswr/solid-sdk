@@ -745,6 +745,11 @@ it("takes every colour the page uses from the theme on a dark screen", () => {
   const css = readFileSync(resolve(process.cwd(), "src/apps/docs/components/docs.css"), "utf8");
   const rule = css.slice(css.indexOf('html.dark .docs-page:not([data-paper="light"]) {'));
   const dark = rule.slice(0, rule.indexOf("}"));
+  // The text and the sheets use the same paper colour, even over a dark surround.
+  const separate = css.slice(css.indexOf(".docs-page-scale[data-pages] > .docs-page {"));
+  expect(separate.slice(0, separate.indexOf("}"))).toContain("background: var(--surface)");
+  const sheets = separate.slice(separate.indexOf(".docs-page-scale[data-pages] .docs-sheets {"));
+  expect(sheets.slice(0, sheets.indexOf("}"))).toContain("background: var(--docs-page-surround)");
   // Colours of the apps, projects and people are the same marks on any ground.
   const own = /^--(app|presence|project|rail|glyph)\b/;
   for (const { name, category } of tokens)

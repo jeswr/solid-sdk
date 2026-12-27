@@ -738,12 +738,13 @@
   min-height: max(36px, var(--control-h));
 }
 .docs-page-wrap {
+  --docs-page-surround: var(--surface-2);
   container: docs-canvas / inline-size;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
   padding: 20px 24px 120px;
-  background: var(--surface-2);
+  background: var(--docs-page-surround);
 }
 .docs-page-scale {
   position: relative;
@@ -2140,7 +2141,7 @@
     padding: var(--docs-sheet-top) var(--docs-sheet-right) var(--docs-sheet-bottom)
       var(--docs-sheet-left);
     border: 0;
-    background: none;
+    background: var(--surface);
     box-shadow: none;
   }
   .docs-page-scale[data-paper] .tiptap {
@@ -2174,6 +2175,8 @@
     row-gap: calc(var(--docs-sheet-bottom) + var(--docs-sheet-gap) + var(--docs-sheet-top));
   }
   .docs-page-scale[data-pages] .docs-sheets {
+    /* Leave the gaps the colour of the surround when the paper is light on a dark screen. */
+    background: var(--docs-page-surround);
     display: block;
     position: absolute;
     inset: 0;
