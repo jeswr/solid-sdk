@@ -11,7 +11,7 @@ import { act, click, h, mount } from "./drive-ui-dom";
 const openForms = vi.hoisted(() => vi.fn());
 vi.mock("../src/apps/forms/lib/data/open-store", () => ({ openForms }));
 const root = "https://pod.example/";
-const session = { webId: `${root}me`, storageUrl: root } as PodSession;
+const session = { mode: "demo", webId: `${root}me`, storageUrl: root } as PodSession;
 const formsFolder = `${root}forms/`;
 const file = "orders.ttl";
 const url = formsFolder + file;

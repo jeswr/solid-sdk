@@ -302,6 +302,9 @@ it.each([
       ?.setColumnFilterCriteria(0, { colId: 0, filters: { filters: ["Amy", "Bob"] } });
     const shared = engine.snapshot();
     engine.filterView?.(id, new Set([2]));
+    const underlying = engine.filterCells?.(id);
+    expect(underlying?.visible?.(1)).toBe(false);
+    expect(underlying?.visible?.(2)).toBe(true);
     expect(sheet().getSheet().getRowVisible(1)).toBe(false);
     expect(sheet().getSheet().getRowVisible(2)).toBe(false);
     expect(sheet().getSheet().getRowVisible(3)).toBe(true);

@@ -1304,6 +1304,30 @@ it("stops writing a refused log and keeps the edits for a copy", async () => {
   expect(writes).toBe(1);
 });
 
+it("reports the running count of skipped changes once per new file while open", async () => {
+  const t = transport();
+  const { runtime } = await t.open();
+  const notice = vi.fn();
+  const stop = runtime.onSkipped(notice);
+  try {
+    t.updates.set(`${container}first`, new Uint8Array([255]));
+    await runtime.sync();
+    await runtime.sync();
+    t.updates.set(`${container}second`, new Uint8Array());
+    await runtime.sync();
+    expect(notice.mock.calls).toEqual([[1], [2]]);
+    stop();
+    t.updates.set(`${container}third`, new Uint8Array([255]));
+    await runtime.sync();
+    expect(runtime.skippedUpdates).toBe(3);
+    expect(notice).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(sheetStates(runtime.doc).toJSON())).toContain("Seed");
+  } finally {
+    stop();
+    await runtime.destroy();
+  }
+});
+
 it("reads the snapshot alone after the log refuses a viewer", async () => {
   const t = transport();
   let reads = 0;

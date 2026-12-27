@@ -2,9 +2,16 @@
 import type { ICellData, IWorkbookData, IWorksheetData } from "@univerjs/core";
 import { appFolderFetch } from "@/lib/app-folder";
 import { formatDay } from "@/lib/dates";
+import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { Answer } from "../../forms/lib/answers";
-import type { FormsStore, ReceivedAnswers } from "../../forms/lib/data/store";
+import { formCandidates, readCandidate } from "../../forms/lib/data/browse";
+import { formReader, openForms } from "../../forms/lib/data/open-store";
+import {
+  createFormsStore,
+  type FormsStore,
+  type ReceivedAnswers,
+} from "../../forms/lib/data/store";
 import {
   asked,
   cellsOf,
@@ -144,6 +151,54 @@ export async function createAnswersWorkbook(
   return workbookHref(book.container);
 }
 
+/** Only forms with their own answers folder can supply rows. Browsing a person's
+ * pod must not set up folders or read quiz keys and answers before they choose. */
+export async function listAnswerForms(session: PodSession, signal: AbortSignal) {
+  if (session.mode === "demo") {
+    const { store } = await openForms(session);
+    const { forms, skipped } = await store.list();
+    return { formsFolder: store.formsFolder, forms, skipped };
+  }
+  const { storage, urls } = await formCandidates(session);
+  const skipped: string[] = [];
+  const listed = await mapConcurrent(
+    urls,
+    async (url) => {
+      signal.throwIfAborted();
+      try {
+        return { url, model: await readCandidate(storage, url) };
+      } catch {
+        skipped.push(url);
+        return undefined;
+      }
+    },
+    3,
+  );
+  return {
+    formsFolder: new URL("forms/", session.storageUrl).href,
+    forms: listed.filter((item) => item !== undefined),
+    skipped,
+  };
+}
+
+/** Keep the same reader as Forms for marks, files and multi-page answers.
+ * Only the demo prepares sample data. A refresh uses a fresh read cache. */
+export async function answerReader(
+  session: PodSession,
+): Promise<Pick<FormsStore, "read" | "answers" | "formsFolder">> {
+  if (session.mode === "demo") return (await openForms(session)).store;
+  const { storage } = await formReader(session);
+  const readOnly = async () => {
+    throw new Error("Sheets can only read form answers.");
+  };
+  return createFormsStore({
+    storage,
+    formsFolder: new URL("forms/", session.storageUrl).href,
+    copiesFolder: readOnly,
+    keysFolder: readOnly,
+  });
+}
+
 export interface AnswerPreview {
   file: string;
   label: string;
@@ -155,7 +210,7 @@ export interface AnswerPreview {
 
 /** Read all pages when explicitly asked. Refuse a moving list instead of silently missing rows. */
 export async function readFormAnswers(
-  store: FormsStore,
+  store: Pick<FormsStore, "read" | "answers" | "formsFolder">,
   file: string,
   signal?: AbortSignal,
   progress?: (page: number, pages: number) => void,

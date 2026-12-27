@@ -1316,11 +1316,14 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     filterCells(sheetId) {
       if (disposed) return undefined;
-      const raw = workbook.getSheetBySheetId(sheetId)?.getSheet();
-      if (!raw) return undefined;
+      const sheet = workbook.getSheetBySheetId(sheetId);
+      if (!sheet) return undefined;
+      const raw = sheet.getSheet();
+      const filtered = new Set(sheet.getFilter()?.getFilteredOutRows());
       return {
         rows: raw.getMaxRows(),
         columns: raw.getMaxColumns(),
+        visible: (row) => raw.getRowRawVisible(row) && !filtered.has(row),
         cell(row, column) {
           const cell = raw.getCellValueOnly(row, column);
           if (cell?.t === 3) return cell.v ? "TRUE" : "FALSE";

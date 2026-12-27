@@ -127,7 +127,9 @@ conditions must all hold. The first row can be headings. Only this grid asks Uni
 hide rows, alongside any ordinary filter. Applying or closing a view leaves every cell,
 shared filter, saved file, CSV and undo history alone. Calculations such as `SUBTOTAL`
 still use the workbook filter and manually hidden rows. Values are checked again as edits
-arrive. A structural change closes the view so the range can be checked again. Temporary
+arrive. The count and selection respect manually hidden rows and both filters.
+Sheets keeps the conditions open for editing if every row would be hidden.
+A structural change closes the view so the range can be checked again. Temporary
 views work offline and without device storage. A named view is saved only on request in a
 separate local storage entry for this account, workbook instance and sheet. It lasts until sign-out.
 A second tab can use the saved view without changing what the first tab shows.
@@ -646,7 +648,9 @@ address. The same check runs before making a copy from the editor, the list or v
 It leaves access rules alone. If the check fails, the original and pending changes stay in place.
 
 In any of your own editable spreadsheets, Data → Form answers lets you choose one of
-your own forms. Data → Refresh form answers opens its preview again. The local
+your own forms that have an answers folder. The picker reads form titles without
+setting up folders, reading answers or loading quiz keys on your pod.
+Data → Refresh form answers opens its preview again. The local
 file name under your Forms folder is the only link stored on the sheet. A sheet cannot
 supply a host or a path. Opening a spreadsheet alone never requests answers.
 

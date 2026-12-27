@@ -6,6 +6,8 @@ import { indexToColumn, parseA1 } from "../refs/notation";
 export interface ViewGrid {
   rows: number;
   columns: number;
+  /** Visibility without the personal view, including manually hidden rows. */
+  visible?(row: number): boolean;
   cell(row: number, column: number): string | number;
 }
 export const CONDITIONS = {
@@ -128,10 +130,25 @@ export function matchRows(grid: ViewGrid, view: FilterView) {
     checks.push(check);
   }
   const hidden = new Set<number>();
+  const visible = (row: number) => grid.visible?.(row) ?? true;
+  let shown = 0;
+  let target = view.header && visible(area.first - 1) ? area.first - 1 : undefined;
   for (let row = area.first; row <= area.last; row++) {
     if (!checks.every((check) => check(row))) hidden.add(row);
+    else if (visible(row)) {
+      target ??= row;
+      shown++;
+    }
   }
-  return { hidden, total: area.last - area.first + 1 };
+  // A selection can never be left on a hidden row. Prefer the heading, then
+  // a visible match, then a visible row just outside the range.
+  for (let row = area.last + 1; target === undefined && row < grid.rows; row++)
+    if (visible(row)) target = row;
+  for (let row = area.first - 1; target === undefined && row >= 0; row--)
+    if (visible(row)) target = row;
+  if (target === undefined)
+    return { error: "This view would hide every row. Change the range or conditions." };
+  return { hidden, shown, target, total: area.last - area.first + 1 };
 }
 
 export interface ViewScope {

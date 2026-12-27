@@ -26,7 +26,7 @@ async function fill(id: string, value: string) {
 
 const scope = { account: "one", book: "book", sheet: "s" };
 beforeEach(() => localStorage.clear());
-async function open(selected?: string) {
+async function open(selected?: string, alreadyHidden = new Set<number>()) {
   const data = [
     ["Name", "Value"],
     ["A", 2],
@@ -47,6 +47,7 @@ async function open(selected?: string) {
     filterCells: () => ({
       rows: 10,
       columns: 5,
+      visible: (r: number) => !alreadyHidden.has(r),
       cell: (r: number, c: number) => data[r]?.[c] ?? "",
     }),
     filterView,
@@ -118,6 +119,29 @@ it("moves the selection to a visible cell for a range pasted with spaces", async
   await click(button("Apply"));
   expect(f.selectCell).toHaveBeenCalledWith({ sheetId: "s", cell: "B1", deleted: false });
   expect(f.filterView).toHaveBeenCalledWith("s", new Set([2]));
+});
+
+it("keeps the selection on a row shown by both filters", async () => {
+  const f = await open("B3", new Set([0, 1, 4, 5]));
+  await fill("value-0", "A");
+  expect(document.body.textContent).toContain("1 of 3 rows");
+  await click(button("Apply"));
+  expect(f.selectCell).toHaveBeenCalledWith({ sheetId: "s", cell: "B4", deleted: false });
+  expect(f.filterView).toHaveBeenCalledWith("s", new Set([2]));
+});
+
+it("keeps the draft and selection when the view would hide every row", async () => {
+  const f = await open("B3", new Set([0, 4, 5, 6, 7, 8, 9]));
+  await fill("value-0", "None");
+  await click(button("Apply"));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("hide every row");
+  expect(f.selectCell).not.toHaveBeenCalled();
+  expect(f.filterView).not.toHaveBeenCalled();
+  expect(field("value-0").value).toBe("None");
+  expect(document.activeElement).toBe(field("range"));
+  await fill("value-0", "B");
+  await click(button("Apply"));
+  expect(f.filterView).toHaveBeenCalledWith("s", new Set([1, 3]));
 });
 
 it("keeps a draft available when storage is full", async () => {

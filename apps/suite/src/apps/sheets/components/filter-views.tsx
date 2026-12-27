@@ -39,11 +39,8 @@ interface ViewState {
   view: FilterView;
 }
 const firstRule = (column: number): ViewRule => ({ column, test: "is", value: "" });
-const count = (total: number, hidden: ReadonlySet<number>) =>
-  (total - hidden.size).toLocaleString() +
-  " of " +
-  total.toLocaleString() +
-  (total === 1 ? " row" : " rows");
+const count = (total: number, shown: number) =>
+  `${shown.toLocaleString()} of ${total.toLocaleString()}${total === 1 ? " row" : " rows"}`;
 
 function initial(engine: SheetEngine): FilterView {
   const choice = engine.sortChoices?.()[0];
@@ -96,11 +93,11 @@ export function FilterViews({
     if (!active || engine !== active.engine) return;
     const { sheet } = active.scope;
     let ended = false;
-    const changed = () => {
+    const changed = (reason?: string) => {
       if (ended) return;
       ended = true;
       apply(undefined);
-      toast("The sheet changed. Check the range before using this filter view again.");
+      toast(reason ?? "The sheet changed. Check the range before using this filter view again.");
     };
     const update = () => {
       // Do not move the selection out from under text still being typed.
@@ -108,26 +105,20 @@ export function FilterViews({
       const grid = engine.filterCells?.(sheet);
       if (!grid) return changed();
       const result = matchRows(grid, active.view);
-      if (!result.hidden) return changed();
-      const { hidden, total } = result;
+      if (!result.hidden) return changed(result.error);
+      const { hidden, shown, target, total } = result;
       const selected = engine.selectedCell?.();
+      engine.filterView?.(sheet, hidden);
       if (selected?.sheetId === sheet) {
         const row = parseA1(selected.cell).rows?.start.index;
-        if (row && hidden.has(row - 1)) {
-          const area = parseA1(active.view.range.trim());
-          if (!area.rows) return changed();
-          const first = area.rows.start.index;
-          let next = first;
-          while (next <= area.rows.end.index && hidden.has(next - 1)) ++next;
-          const visible = next <= grid.rows ? next : Math.max(1, first - 1);
+        if (row && (hidden.has(row - 1) || grid.visible?.(row - 1) === false)) {
           engine.selectCell?.({
             ...selected,
-            cell: selected.cell.replace(/\d+$/, String(visible)),
+            cell: selected.cell.replace(/\d+$/, String(target + 1)),
           });
         }
       }
-      engine.filterView?.(sheet, hidden);
-      setSummary(count(total, hidden));
+      setSummary(count(total, shown));
     };
     update();
     const off = [
@@ -255,8 +246,10 @@ function ViewForm({ state, onApply }: { state: ViewState; onApply: (view: Filter
     : message || area?.error;
   const invalid = area?.error
     ? "range"
-    : preview?.at !== undefined && problem === preview.error
-      ? `${preview.field}-${preview.at}`
+    : preview?.error && problem === preview.error
+      ? preview.at === undefined
+        ? "range"
+        : `${preview.field}-${preview.at}`
       : undefined;
   const validation = (id: string) =>
     id === invalid ? { "aria-invalid": true, "aria-describedby": "sht-view-warning" } : {};
@@ -325,7 +318,7 @@ function ViewForm({ state, onApply }: { state: ViewState; onApply: (view: Filter
           }
           if (preview?.error) {
             say(preview.error);
-            fieldFocus(`${preview.field}-${preview.at}`);
+            fieldFocus(preview.at === undefined ? "range" : `${preview.field}-${preview.at}`);
             return;
           }
           if (saving) saveHere();
@@ -557,7 +550,7 @@ function ViewForm({ state, onApply }: { state: ViewState; onApply: (view: Filter
             </p>
           ) : (
             <p role="status">
-              {preview?.hidden ? `${count(preview.total, preview.hidden)} match` : preview?.error}
+              {preview?.hidden ? `${count(preview.total, preview.shown)} match` : preview?.error}
             </p>
           )}
           <Button type="submit" disabled={blocked || !!area?.error || removing}>

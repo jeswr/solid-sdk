@@ -86,6 +86,14 @@ it("asks for the range and values again if the sheet changes or a condition is n
   expect(matchRows(grid, { ...view, range: "A1:ZZ9999999" })).toHaveProperty("error");
 });
 
+it("finds a visible neighbour outside an empty result while keeping the range intact", () => {
+  const limited = { ...view, range: "A3:C6", header: false, rules: [{ ...rule, value: "mango" }] };
+  expect(matchRows(grid, limited)).toMatchObject({ target: 6, shown: 0, total: 4 });
+  const end = { ...grid, rows: 6, visible: (row: number) => row !== 1 };
+  expect(matchRows(end, limited)).toMatchObject({ target: 0, shown: 0, total: 4 });
+  expect(matchRows({ ...end, visible: () => false }, limited).error).toContain("hide every row");
+});
+
 it("keeps named views separate across accounts, books, sheets and simultaneous tabs", () => {
   const other = { ...view, name: "Other" };
   saveView(scope, view);

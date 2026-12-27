@@ -4,7 +4,7 @@ import dns from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
 import type { IWorkbookData } from "@univerjs/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { formReader, openForms } from "../src/apps/forms/lib/data/open-store";
 import { MAX_ANSWER_BYTES, writeAnswer } from "../src/apps/forms/lib/data/store";
 import { answersFolder } from "../src/apps/forms/lib/form-url";
 import { asked } from "../src/apps/forms/lib/questions";
@@ -64,6 +64,55 @@ it("preserves every answer as literal text with a local form name for refresh", 
     formAnswers: { version: 1, file: form.url.slice(store.formsFolder.length) },
   });
   expect(JSON.stringify(book)).not.toContain(store.formsFolder);
+}, 20000);
+
+it("reads the choices and previews answers without setting up folders on a pod", async () => {
+  const { session, form, requests, store } = await received();
+  const { render, fireEvent } = await import("@testing-library/react");
+  const { createElement } = await import("react");
+  const { FormAnswersDialog } = await import("../src/apps/sheets/components/form-answers-dialog");
+  requests.length = 0;
+  const fresh = { ...session, fetch: session.fetch.bind(undefined) };
+  // Account discovery asks OPTIONS on the root once. The picker and preview
+  // should then need only GET and HEAD, without creating any folders.
+  await formReader(fresh);
+  expect(
+    requests
+      .filter(({ method }) => method !== "GET" && method !== "HEAD")
+      .map(({ url, method }) => [url, method]),
+  ).toEqual([[session.storageUrl, "OPTIONS"]]);
+  requests.length = 0;
+  const view = render(
+    createElement(FormAnswersDialog, {
+      session: fresh,
+      blocked: false,
+      initialFile: undefined,
+      engine: { snapshot: () => ({ sheets: {} }) } as never,
+      close: vi.fn(),
+    }),
+  );
+  try {
+    const picker = await view.findByRole("combobox", { name: "Choose a form" }, { timeout: 5000 });
+    expect(
+      requests
+        .filter(({ method }) => method !== "GET" && method !== "HEAD")
+        .map(({ url, method }) => [url, method]),
+    ).toEqual([]);
+    expect(requests.some(({ url }) => url.includes("-answers/") || url.includes("/marks/"))).toBe(
+      false,
+    );
+    requests.length = 0;
+    fireEvent.change(picker, { target: { value: form.url.slice(store.formsFolder.length) } });
+    await view.findByText("1 answer", {}, { timeout: 5000 });
+    expect(requests.some(({ url }) => url.includes("-answers/"))).toBe(true);
+    expect(
+      requests
+        .filter(({ method }) => method !== "GET" && method !== "HEAD")
+        .map(({ url, method }) => [url, method]),
+    ).toEqual([]);
+  } finally {
+    view.unmount();
+  }
 }, 20000);
 
 it("reads an updated table without writing to the workbook or following a supplied link", async () => {

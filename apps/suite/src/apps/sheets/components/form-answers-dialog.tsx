@@ -13,13 +13,14 @@ import {
 import { ExternalLink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { openForms } from "../../forms/lib/data/open-store";
 import { formHref } from "../../forms/lib/form-url";
 import { formFile } from "../lib/answer-source";
 import type { SheetEngine } from "../lib/contract";
 import {
   type AnswerPreview,
+  answerReader,
   FormAnswersError,
+  listAnswerForms,
   matchingAnswers,
   readFormAnswers,
 } from "../lib/form-answers";
@@ -74,14 +75,12 @@ export function FormAnswersDialog({ session, engine, blocked, initialFile, close
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
-      const { store } = await openForms(session);
-      signal.throwIfAborted();
       if (!file) {
-        const { forms, skipped } = await store.list();
+        const { formsFolder, forms, skipped } = await listAnswerForms(session, signal);
         signal.throwIfAborted();
         const choices = forms.flatMap(({ url, model }) => {
-          const name = url.slice(store.formsFolder.length);
-          if (model.deleted || !formFile(name) || store.formsFolder + name !== url) return [];
+          const name = url.slice(formsFolder.length);
+          if (model.deleted || !formFile(name) || formsFolder + name !== url) return [];
           return [{ file: name, label: model.label?.trim() || "Untitled form" }];
         });
         const labels = new Set<string>();
@@ -97,6 +96,7 @@ export function FormAnswersDialog({ session, engine, blocked, initialFile, close
         setReading({ status: "choosing", choices, skipped: skipped.length });
         return;
       }
+      const store = await answerReader(session);
       const preview = await readFormAnswers(store, file, signal, (page, pages) => {
         setReading({ status: "reading", progress: `Reading page ${page} of ${pages}…` });
       });
