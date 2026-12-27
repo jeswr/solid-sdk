@@ -109,7 +109,7 @@ it("doesn't call the Inbox empty while the pod's own tasks have never been read"
     h(
       Offline,
       null,
-      h(CrossProjectView, { title: "Today", rows: [], count: 0, emptyTitle: "All done" }),
+      h(CrossProjectView, { title: "Today", rows: [], emptyIcon: null, emptyTitle: "All done" }),
     ),
   );
   expect(today.host.textContent).toContain("Can't reach your tasks");
