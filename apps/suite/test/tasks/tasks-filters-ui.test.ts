@@ -40,12 +40,14 @@ import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
 import { FilterView } from "../../src/apps/tasks/components/views/filter-view";
 import { parseQuery } from "../../src/apps/tasks/lib/views/query";
 import { SessionContext } from "../../src/lib/session/shell-pod-session";
+import { WebKeyboard } from "../../src/shell/phone/keyboard";
 
 beforeEach(async () => {
   vi.clearAllMocks();
   localStorage.clear();
   vi.stubGlobal("FormData", window.FormData);
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
+  vi.stubGlobal("HTMLTextAreaElement", window.HTMLTextAreaElement);
   vi.stubGlobal("DocumentFragment", window.DocumentFragment);
   vi.stubGlobal("matchMedia", window.matchMedia);
   path = "/tasks/inbox";
@@ -549,8 +551,11 @@ it("tracks an on-screen web keyboard for the life of the filter dialog", async (
   });
   Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
   try {
+    const listen = vi.spyOn(viewport, "addEventListener");
+    const shell = await mount(h(WebKeyboard));
     const { host } = await mount(h(TasksSidebar));
     await click(button("New filter", host));
+    expect(listen.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1);
     await click(button("Write it as text, with and, or and not"));
     expect(document.activeElement).toBe(field("query"));
     viewport.height = window.innerHeight - 310;
@@ -558,10 +563,16 @@ it("tracks an on-screen web keyboard for the life of the filter dialog", async (
     expect(root.hasAttribute("data-phone-keyboard")).toBe(true);
     expect(root.style.getPropertyValue("--keyboard-inset")).toBe("310px");
     expect(button("Save").closest("[data-form-actions]")).toBeTruthy();
+    const press = () => new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    expect(button("Save").dispatchEvent(press())).toBe(false);
+    expect(document.activeElement).toBe(field("query"));
     viewport.height = window.innerHeight;
     viewport.dispatchEvent(new window.Event("resize"));
     expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
+    expect(button("Save").dispatchEvent(press())).toBe(true);
     await click(button("Cancel"));
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe("0px");
+    await shell.unmount();
     expect(root.style.getPropertyValue("--keyboard-inset")).toBe("");
   } finally {
     Object.defineProperty(window, "matchMedia", { configurable: true, value: query });

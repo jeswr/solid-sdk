@@ -166,9 +166,13 @@ entry under the invitation's identity before publishing that draft. An existing 
 copied before the original is removed. Retrying in the same form reuses the draft and any confirmed
 entry. If a save is abandoned, a draft may remain in Events.
 
-`new-event.ts` accepts editable `title`, `people` and `text` suggestions from Mail, including the
-existing `name` and `description` spellings. People can be repeated, separated by commas or supplied
-as a JSON list of account IDs and email addresses. Opening the form sends nobody an invitation.
+Mail hands the editor a title, a short excerpt, a link back and, when suitable, the sender as a
+suggested guest. Only a random reference goes in the address. The editor reads the details from
+this tab for the same account, then invalidates the reference. Opening the form sends no invitations.
+
+`new-event.ts` also accepts editable `title`, `people` and `text` suggestions from plain links,
+including the existing `name` and `description` spellings. People can be repeated, separated by
+commas or supplied as a JSON list of account IDs and email addresses.
 
 ## Settings
 

@@ -2,7 +2,8 @@
 // AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { aboveKeyboard, createRoom, keyboardOverlay, resetChatDemo } from "./helpers";
+import { keyboardOverlay } from "../touch";
+import { aboveKeyboard, createRoom, resetChatDemo } from "./helpers";
 
 test.use({ locale: "en", storageState: { cookies: [], origins: [] } });
 test.beforeEach(async ({ page }) => {

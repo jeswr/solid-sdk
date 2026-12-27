@@ -8,6 +8,9 @@ import { forgetSavedDocuments } from "./saved-documents";
 export const CACHE_PREFIX = "suite.tasks.cache.v1.";
 export const cacheKey = (webId: string, storageUrl: string) =>
   `${CACHE_PREFIX}${webId}\u0000${storageUrl}`;
+/** Like the archive journal, removed with this account's cache at sign-out. */
+export const closingDeleteKey = (webId: string, storageUrl: string) =>
+  `${cacheKey(webId, storageUrl)}\u0000closing-delete`;
 
 /**
  * What a purge keeps of one account's cache record: only the replay state (the pod ETags its

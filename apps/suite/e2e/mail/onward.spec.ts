@@ -102,26 +102,51 @@ test("keeps Send and Save draft in view at 400px and above an overlaid keyboard"
 test("fills in a new task or event from a message, with the way back to it", async ({ page }) => {
   const thread = await openGarden(page);
   const back = new URL(`/mail/t/${encodeRef(thread)}`, page.url()).href;
+  const addresses: URL[] = [];
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) addresses.push(new URL(frame.url()));
+  });
+  page.on("request", (request) => addresses.push(new URL(request.url())));
   for (const [item, path] of [
     ["Add to Tasks", "/tasks/inbox"],
     ["Create event", "/calendar/e/new"],
   ] as const) {
     await page.goto(back);
+    addresses.length = 0;
     await menu(page);
     await page.getByRole("menuitem", { name: item, exact: true }).click();
     await expect(page).toHaveURL((url) => url.pathname === path);
     const title = page.getByRole("textbox", { name: /^(?:Task title|Title)/ }).first();
     await expect(title).toHaveValue(/aturday at the garden/);
     const description = page.getByRole("textbox", { name: /^Description/ });
+    const opened = addresses.filter((url) => url.pathname === path);
+    expect(opened.some((url) => url.searchParams.has("fromMail"))).toBe(true);
+    for (const url of opened) {
+      expect([...url.searchParams.values()].join(" ")).not.toMatch(
+        /noel@example.org|east gate|trowels|Saturday at the garden|mail\/t\//i,
+      );
+      for (const field of ["people", "text", "name", "title", "description"])
+        expect(url.searchParams.has(field)).toBe(false);
+    }
     if (item === "Add to Tasks") {
       await expect(description).toHaveValue(`From this email: ${back}`);
+      await expect(page).toHaveURL(
+        (url) => !url.searchParams.has("fromMail") && !url.searchParams.has("create"),
+      );
+      const drafts = await page.evaluate(() =>
+        Object.entries(sessionStorage)
+          .filter(([key]) => key.startsWith("suite.tasks.draft."))
+          .map(([, value]) => value)
+          .join(" "),
+      );
+      expect(drafts).not.toMatch(/Saturday at the garden|mail\/t\//i);
       continue;
     }
     const excerpt =
       "The east gate will be open from half past nine. Bring gloves if you have them; I have spare trowels and a flask of coffee.";
     const text = `${excerpt}\n\nOpen the email: ${back}`;
     const params = new URL(page.url()).searchParams;
-    expect(params.get("description")).toBe(`Open the email: ${back}`);
+    expect([...params.keys()]).toEqual(["fromMail"]);
     expect(params.has("people")).toBe(false);
     expect(params.has("text")).toBe(false);
     expect([...params.values()].join(" ")).not.toMatch(/noel@example.org|east gate|trowels/);
@@ -136,6 +161,28 @@ test("fills in a new task or event from a message, with the way back to it", asy
     await expect(invitations).toHaveCount(0);
     await expect(description).toHaveValue("Meet at the east gate.");
   }
+});
+
+test("reopening a Mail link reveals no email and plain name links still work", async ({ page }) => {
+  await openGarden(page);
+  await menu(page);
+  await page.getByRole("menuitem", { name: "Create event", exact: true }).click();
+  const title = page.getByRole("textbox", { name: "Title", exact: true });
+  await expect(title).toHaveValue("Saturday at the garden");
+  const invitations = page.getByRole("list", { name: "Email invitations" });
+  await expect(invitations.getByRole("listitem")).toHaveText(["noel@example.org"]);
+  await page.reload();
+  await expect(title).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: /^Description/ })).toHaveValue("");
+  await expect(invitations).toHaveCount(0);
+  await page.goto("/calendar/e/new?name=Choir+practice");
+  await expect(title).toHaveValue("Choir practice");
+  await expect(invitations).toHaveCount(0);
+  await page.goto("/tasks/inbox?create=task&title=Bring+music");
+  await expect(page.getByRole("textbox", { name: "Task title", exact: true }).first()).toHaveValue(
+    "Bring music",
+  );
+  await expect(page.getByRole("textbox", { name: /^Description/ })).toHaveValue("");
 });
 
 test("opens a sender who is in Contacts, and offers to add one who isn't", async ({ page }) => {

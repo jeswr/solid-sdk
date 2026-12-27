@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import { parseVCards } from "../../src/apps/contacts/lib/vcard";
+import { keyboardOverlay } from "../touch";
 import { accessible, cardAction, openSidebar, searchContacts, test } from "./helpers";
 
 const fixture = fileURLToPath(new URL("./fixtures/three.vcf", import.meta.url));
@@ -73,26 +74,13 @@ test("create two emails and a phone, edit, and export a parseable address book",
 
 test.describe("On a touch screen", () => {
   test.use({ hasTouch: true });
-  async function showKeyboard(page: Page) {
-    // A browser keyboard covers the lower part of the layout viewport. Let the shell
-    // measure the smaller visual viewport exactly as it does on a phone.
-    const visible = await page.evaluate(() => {
-      const viewport = window.visualViewport;
-      if (!viewport) throw new Error("Missing visual viewport");
-      Object.defineProperty(viewport, "height", { configurable: true, value: innerHeight - 320 });
-      viewport.dispatchEvent(new Event("resize"));
-      return viewport.height;
-    });
-    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
-    return visible;
-  }
   test("Save keeps the label being typed above the phone keyboard", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/contacts/new");
     await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Nina Bell");
     const label = page.getByRole("textbox", { name: "New label", exact: true });
     await label.fill("Book club");
-    const visible = await showKeyboard(page);
+    const { visible } = await keyboardOverlay(page, { covered: 320 });
     const save = page.getByRole("button", { name: "Save contact", exact: true });
     await expect
       .poll(() => save.evaluate((el) => el.getBoundingClientRect().bottom))
@@ -113,7 +101,7 @@ test.describe("On a touch screen", () => {
     const note = page.getByRole("textbox", { name: "Note", exact: true });
     const save = page.getByRole("button", { name: "Save contact", exact: true });
     await name.fill("Robin Dale");
-    const visible = await showKeyboard(page);
+    const { visible } = await keyboardOverlay(page, { covered: 320 });
     const reachable = async () => {
       await expect(save).toBeInViewport({ ratio: 1 });
       await expect

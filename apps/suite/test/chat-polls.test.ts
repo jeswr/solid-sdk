@@ -153,6 +153,39 @@ async function writePoll() {
   await type("Answer 2", "Soup");
 }
 
+it("brings each whole answer into view when focus moves inside a shortened phone dialog", async () => {
+  await mount(app());
+  await settle();
+  await click(button("Create poll"));
+  const answer = input("Answer 2");
+  answer.scrollIntoView = vi.fn();
+  document.documentElement.setAttribute("data-phone-keyboard", "");
+  try {
+    await act(() => answer.focus());
+    expect(answer.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    await type("Answer 2", "Table 2");
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    button(/Add answer$/).dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    const scroll = vi.fn();
+    const inputs = window.HTMLInputElement.prototype;
+    const before = Object.getOwnPropertyDescriptor(inputs, "scrollIntoView");
+    Object.defineProperty(inputs, "scrollIntoView", { configurable: true, value: scroll });
+    try {
+      await click(button(/Add answer$/));
+      await settle();
+      expect(document.activeElement).toBe(input("Answer 3"));
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+      expect(input("Answer 2").value).toBe("Table 2");
+    } finally {
+      if (before) Object.defineProperty(inputs, "scrollIntoView", before);
+      else Reflect.deleteProperty(inputs, "scrollIntoView");
+    }
+  } finally {
+    document.documentElement.removeAttribute("data-phone-keyboard");
+  }
+});
+
 it("keeps a second tab's newer question when the first tab finishes sending", async () => {
   await mount(app());
   await settle();

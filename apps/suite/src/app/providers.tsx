@@ -20,7 +20,7 @@ import { LegacyProvider } from "@/shell/legacy/provider";
 import { openSharedLayer } from "@/shell/lib/back-layer";
 import type { SuiteEnv } from "@/shell/lib/env";
 import { NotificationsProvider } from "@/shell/notifications/provider";
-import { trackKeyboard } from "@/shell/phone/keyboard";
+import { WebKeyboard } from "@/shell/phone/keyboard";
 import { PhoneChrome } from "@/shell/phone/phone-chrome";
 import { NativePushProvider } from "@/shell/push/provider";
 import { ShellSearchProvider } from "@/shell/search/search-context";
@@ -52,16 +52,9 @@ export function Providers({
 }) {
   useEffect(() => installPrompt.start(window), []);
   useEffect(keepFocus, []);
-  useEffect(() => {
-    // PhoneChrome already tracks the keyboard in the native app.
-    if (
-      process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
-      window.matchMedia("(pointer: coarse)").matches
-    )
-      return trackKeyboard();
-  }, []);
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme>
+      <WebKeyboard />
       <ThemeAttribute />
       <ServiceWorkerRegistration />
       <BackLayerProvider value={openSharedLayer}>

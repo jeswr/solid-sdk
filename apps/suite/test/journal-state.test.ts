@@ -784,7 +784,7 @@ describe("with Recently deleted", () => {
     expect(controller.getSnapshot().failed).toMatchObject([{ data: null, conflict: true }]);
     expect(controller.getSnapshot().entries).toHaveLength(1);
   });
-  it("protects the original photo while a refused move is waiting to be retried", async () => {
+  it("keeps the original entry and its photo while a refused move waits for retry", async () => {
     const photo = "https://pod.example/journal/192fd562-7455-40ad-b455-c25ce7a8b788.png";
     const { controller, store } = await removing(
       async () => {
@@ -794,7 +794,7 @@ describe("with Recently deleted", () => {
     );
     expect(store.remove).not.toHaveBeenCalled();
     expect(controller.getSnapshot().failed[0]?.privacyMessage).toBe("You don't have access.");
-    expect(controller.photosWaiting()).toEqual(new Set([photo]));
+    expect(controller.getSnapshot().failed[0]?.existing?.images).toEqual([photo]);
   });
   it("deletes for good, and says so, when the pod can't have a bin", async () => {
     const unavailable = async () => {
@@ -810,40 +810,6 @@ describe("with Recently deleted", () => {
     expect(plain.remove).toHaveBeenCalledOnce();
   });
 });
-it("knows the photos of words that the pod does not have", async () => {
-  const { store, controller } = fixture();
-  expect(controller.photosWaiting()).toEqual(new Set());
-  vi.mocked(store.save).mockRejectedValue(new Error("offline"));
-  controller.save({ ...data, images: ["new"] }, { ...original, images: ["old"] });
-  // Its photos may still be on their way.
-  expect(controller.photosWaiting()).toBeUndefined();
-  await controller.settled();
-  expect(controller.photosWaiting()).toEqual(new Set(["new", "old"]));
-  controller.save(data);
-  await controller.settled();
-  expect(controller.photosWaiting()).toEqual(new Set(["new", "old"]));
-  const importing = controller.importEntries([{ data, photos: () => [] }]);
-  expect(controller.photosWaiting()).toBeUndefined();
-  await importing;
-});
-it("counts a photo linked only in unsaved words, and stops on an incomplete refresh", async () => {
-  const { store, controller } = fixture();
-  const id = "192fd562-7455-40ad-b455-c25ce7a8b788";
-  vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
-  controller.save({ ...data, text: `A link to [my sketch](${id}.jpg)` });
-  await controller.settled();
-  expect(controller.photosWaiting()).toEqual(new Set([id]));
-  vi.mocked(store.list).mockImplementationOnce(async (options) => {
-    options?.onPrivacySkip?.(original.url);
-    return [];
-  });
-  await controller.load();
-  expect(controller.photosWaiting()).toBeUndefined();
-  vi.mocked(store.list).mockRejectedValueOnce(new Error("offline"));
-  await controller.load();
-  expect(controller.photosWaiting()).toBeUndefined();
-});
-
 it("won't adopt a different version after a save without a validator", async () => {
   const { store, server, failed } = fixture();
   const put = vi.fn();

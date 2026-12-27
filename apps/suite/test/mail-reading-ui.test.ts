@@ -5,7 +5,8 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { suggestedText } from "../src/apps/calendar/state/new-event";
 import type { MessageView, ThreadRow } from "../src/apps/mail/lib/client";
-import { eventFromMail, mailEventFields } from "../src/apps/mail/state/calendar";
+import { givenTask } from "../src/apps/tasks/lib/compose/given";
+import { mailDraftLink, readMailDraft } from "../src/lib/mail-draft";
 import { decodeRef, encodeRef } from "../src/lib/refs";
 import {
   type RegisteredShortcut,
@@ -503,6 +504,9 @@ const reader = {
   webId: "https://mail.example/me",
   storageUrl: "https://mail.example/",
 } as const;
+function mailEventFields(params: URLSearchParams, session: Parameters<typeof readMailDraft>[0]) {
+  return readMailDraft(session, "event", params)?.fields ?? params;
+}
 async function startFromMail(action = "Create event") {
   const view = await mount(inShell(h(ThreadPage, { reference: encodeRef(thread("A")) })));
   const go = mocks.router.push;
@@ -521,10 +525,13 @@ async function startFromMail(action = "Create event") {
 it("leaves the sender and the opening words out of browser history and keeps the return link", async () => {
   messages = [message({ text: "Private plans", from: "Noel Hart <noel@example.org>" })];
   const { searchParams } = await startFromMail();
-  expect(searchParams.get("description")).toBe(
-    `Open the email: ${window.location.origin}/mail/t/${encodeRef(thread("A"))}`,
+  expect([...searchParams.keys()]).toEqual(["fromMail"]);
+  expect(mailEventFields(searchParams, reader).get("description")).toBe(
+    `Private plans\n\nOpen the email: ${window.location.origin}/mail/t/${encodeRef(thread("A"))}`,
   );
-  expect([...searchParams.values()].join(" ")).not.toMatch(/Private plans|noel@example.org/);
+  expect([...searchParams.values()].join(" ")).not.toMatch(
+    /Private plans|noel@example.org|Subject|mail\/t/,
+  );
   expect(searchParams.has("people")).toBe(false);
   expect(searchParams.has("text")).toBe(false);
 });
@@ -534,7 +541,11 @@ it("forgets an event suggestion after another handover or five minutes", () => {
   try {
     const fromMail = (words: string) =>
       new URL(
-        eventFromMail(reader, "Plans", "Open the email", words, "noel@example.org"),
+        mailDraftLink(reader, {
+          name: "Plans",
+          description: `${words}\n\nOpen the email`,
+          people: "noel@example.org",
+        }),
         window.location.origin,
       ).searchParams;
     const first = fromMail("Thursday");
@@ -545,7 +556,7 @@ it("forgets an event suggestion after another handover or five minutes", () => {
     );
     vi.advanceTimersByTime(5 * 60_000);
     expect(mailEventFields(second, reader)).toBe(second);
-    expect(second.get("description")).toBe("Open the email");
+    expect(second.has("description")).toBe(false);
     expect(second.has("people")).toBe(false);
   } finally {
     vi.useRealTimers();
@@ -568,11 +579,8 @@ it("offers Calendar only the sender, the subject, the opening words and a link b
   const back = new URL(`/mail/t/${encodeRef(thread("A"))}`, window.location.origin).href;
   expect(url.pathname).toBe("/calendar/e/new");
   const { searchParams } = url;
-  expect([...searchParams.keys()]).toEqual(["name", "description", "fromMail"]);
-  expect(suggestedText(searchParams)).toEqual({
-    name: "Fish & chips? #1",
-    description: `Open the email: ${back}`,
-  });
+  expect([...searchParams.keys()]).toEqual(["fromMail"]);
+  expect(suggestedText(searchParams)).toEqual({ name: "" });
   const details = mailEventFields(searchParams, reader);
   expect(suggestedText(details)).toEqual({
     name: "Fish & chips? #1",
@@ -580,7 +588,7 @@ it("offers Calendar only the sender, the subject, the opening words and a link b
   });
   expect(details.getAll("people")).toEqual(["noel+garden@example.org"]);
   expect([...url.searchParams.values()].join(" ")).not.toMatch(
-    /noel|example.org|Hi Mira|tickets|signature/i,
+    /noel|example.org|Hi Mira|tickets|signature|Fish|chips|mail\/t/i,
   );
   for (const owner of [
     { ...reader, webId: "https://another.example/me" },
@@ -594,11 +602,19 @@ it("offers Calendar only the sender, the subject, the opening words and a link b
   expect(mocks.binaryFetch).not.toHaveBeenCalled();
   const task = await startFromMail("Add to Tasks");
   expect(task.pathname).toBe("/tasks/inbox");
-  expect([...task.searchParams]).toEqual([
-    ["create", "task"],
-    ["title", subject],
-    ["description", `From this email: ${back}`],
-  ]);
+  expect([...task.searchParams.keys()]).toEqual(["create", "fromMail"]);
+  expect(task.searchParams.get("create")).toBe("task");
+  expect([...task.searchParams.values()].join(" ")).not.toMatch(
+    /noel|example.org|Hi Mira|tickets|signature|Fish|chips|mail\/t/i,
+  );
+  const draft = readMailDraft(reader, "task", task.searchParams);
+  if (!draft) throw new Error("Missing task suggestion");
+  expect(draft.fields.get("title")).toBe(subject);
+  expect(givenTask(draft.fields)).toEqual({
+    title: "Re: RE: Fish & chips? #1",
+    description: `From this email: ${back}`,
+  });
+  expect(mailEventFields(searchParams, reader)).toBe(searchParams);
 });
 it("keeps Calendar suggestions short without splitting characters or suggesting extra guests", async () => {
   const people = "https://noel.example/profile/card#me";
@@ -609,7 +625,8 @@ it("keeps Calendar suggestions short without splitting characters or suggesting 
   const details = mailEventFields(url.searchParams, reader);
   expect(details.getAll("people")).toEqual([people]);
   expect(url.searchParams.has("people")).toBe(false);
-  expect(url.searchParams.get("name")).toBe("🍎".repeat(500));
+  expect(url.searchParams.has("name")).toBe(false);
+  expect(details.get("name")).toBe("🍎".repeat(500));
   expect(suggestedText(details).description?.split("\n")[0]).toBe(`${"🥕".repeat(159)}…`);
   for (const [from, fromMe] of [
     ["me <mira@example.org>", true],
@@ -621,8 +638,9 @@ it("keeps Calendar suggestions short without splitting characters or suggesting 
     messages = [message({ from, fromMe, subject: "(No subject)", text: "> All history" })];
     const { searchParams } = await startFromMail();
     expect(searchParams.has("people")).toBe(false);
-    expect(searchParams.get("name")).toBe("");
     const safe = mailEventFields(searchParams, reader);
+    expect(searchParams.has("name")).toBe(false);
+    expect(safe.get("name")).toBe("");
     expect(safe.has("people")).toBe(false);
     expect(suggestedText(safe).description).toBe(
       `Open the email: ${window.location.origin}/mail/t/${encodeRef(thread("A"))}`,

@@ -4,9 +4,11 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
 import "./helpers/british-dates";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { mailDraftLink, readMailDraft } from "../src/lib/mail-draft";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 import { handOver } from "./helpers/hand-over";
@@ -43,7 +45,10 @@ vi.mock(
 );
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.path,
-  useSearchParams: () => new URLSearchParams({ d: mocks.date, q: mocks.query, ...mocks.extra }),
+  useSearchParams: () =>
+    new URLSearchParams(
+      mocks.extra.fromMail ? mocks.extra : { d: mocks.date, q: mocks.query, ...mocks.extra },
+    ),
   useRouter: () => mocks.router,
 }));
 vi.mock("next/link", () => ({
@@ -3709,6 +3714,49 @@ it("keeps an email guest visible, asks before sharing by link and lets the host 
   const { entries, repo } = await guestRecords();
   expect(entries).toHaveLength(1);
   expect(await repo.list()).toEqual([]);
+});
+
+it("reads Mail's private suggestions once, together, into the actual event editor", async () => {
+  const session = mocks.session as PodSession;
+  const link = mailDraftLink(
+    { ...session },
+    {
+      name: "Harbour lunch tomorrow at 4",
+      description: "Bring a coat.\n\nOpen the email: https://suite.example/mail/t/abc",
+      people: "noel@example.org",
+    },
+  );
+  const url = new URL(link, window.location.origin);
+  mocks.path = url.pathname;
+  mocks.extra = Object.fromEntries(url.searchParams);
+  const screen = () =>
+    h(CalendarApp, { children: h(StrictMode, null, h(CalendarEditorRoute, { eventRef: "new" })) });
+  const view = await mount(screen());
+  const editor = () => document.querySelector<HTMLElement>(".cal-editor-page");
+  const title = () => editor()?.querySelector<HTMLInputElement>('[aria-label="Title"]');
+  await vi.waitFor(async () => {
+    await settle();
+    expect(title()?.value).toBe("Harbour lunch tomorrow at 4");
+  });
+  expect(editor()?.querySelector("textarea")?.value).toBe(
+    "Bring a coat.\n\nOpen the email: https://suite.example/mail/t/abc",
+  );
+  expect(editor()?.textContent).toContain("noel@example.org");
+  expect(guestDialog()).toBeNull();
+  expect(readMailDraft(session, "event", url.searchParams)).toBeUndefined();
+  await changeField(title() as HTMLInputElement, "My own title");
+  await view.render(screen());
+  expect(title()?.value).toBe("My own title");
+  expect(editor()?.textContent).toContain("noel@example.org");
+  await view.unmount();
+  await mount(screen());
+  await vi.waitFor(async () => {
+    await settle();
+    expect(title()?.value).toBe("");
+  });
+  expect(editor()?.querySelector("textarea")?.value).toBe("");
+  expect(editor()?.textContent).not.toContain("noel@example.org");
+  expect(await (await guestRecords()).repo.list()).toHaveLength(0);
 });
 
 it("takes Mail's title, people and text as an editable suggestion without sending anything", async () => {

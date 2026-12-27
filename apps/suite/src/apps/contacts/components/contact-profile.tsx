@@ -8,6 +8,7 @@ import { Button, TypedView, type TypedViewData } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronUp, ExternalLink, UserRoundSearch } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { draftHandoff } from "@/lib/draft-handoff";
 import { cleanName, type Profile, readProfile, shortWebId } from "@/lib/profile/display-name";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import type { PodSession } from "@/lib/session/types";
@@ -27,7 +28,6 @@ import {
   encodeContactRef,
   homeCountry,
 } from "../state/data";
-import { draftHandoff } from "../state/draft-handoff";
 import { profilePhoto } from "../state/profile-photo";
 import "./contact-profile.css";
 

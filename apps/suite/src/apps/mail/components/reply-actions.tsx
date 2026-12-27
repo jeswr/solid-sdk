@@ -14,10 +14,9 @@ import { Ellipsis, Forward, Reply, ReplyAll } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
+import { mailDraftLink } from "@/lib/mail-draft";
 import { encodeRef } from "@/lib/refs";
-import { CREATE_PARAM } from "@/shell/lib/registry";
 import type { ReplyMode } from "../lib/client";
-import { eventFromMail } from "../state/calendar";
 import { downloadMessage } from "../state/files";
 import { useContactPage } from "../state/people";
 import { useFileAction } from "./file-action";
@@ -97,26 +96,25 @@ export function ReplyActions({
   const contact = useContactPage(known, open);
   const title = subject === "(No subject)" ? "" : subject;
   const startTask = () => {
-    const params = new URLSearchParams({
-      [CREATE_PARAM]: "task",
-      title,
-      description: `From this email: ${conversation(thread)}`,
-    });
-    router.push(`/tasks/inbox?${params}`);
+    router.push(
+      mailDraftLink(session, { title, description: `From this email: ${conversation(thread)}` }),
+    );
   };
   const startEvent = () => {
     const name = title
       .replace(/\s+/g, " ")
       .trim()
       .replace(/^(?:re\s*:\s*)+/i, "");
+    const people = eventGuest(email);
+    const words = excerpt(text);
     router.push(
-      eventFromMail(
-        session,
-        Array.from(name).slice(0, 500).join(""),
-        `Open the email: ${conversation(thread)}`,
-        excerpt(text),
-        eventGuest(email),
-      ),
+      mailDraftLink(session, {
+        name: Array.from(name).slice(0, 500).join(""),
+        description: [words, `Open the email: ${conversation(thread)}`]
+          .filter(Boolean)
+          .join("\n\n"),
+        ...(people && { people }),
+      }),
     );
   };
   return (

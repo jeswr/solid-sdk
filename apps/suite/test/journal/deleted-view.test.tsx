@@ -34,7 +34,7 @@ const bin = {
   restore: vi.fn(async (entry: DeletedEntry) => drop([entry])),
   purge: vi.fn(async (items: readonly DeletedEntry[]): Promise<Purged> => {
     drop(items);
-    return { deleted: items.length, failed: 0, photosKept: 0, photosFailed: 0 };
+    return { deleted: items.length, failed: 0 };
   }),
 };
 vi.mock("../../src/apps/journal/state/journal-context", () => ({
@@ -96,13 +96,12 @@ it("asks before deleting for good and before emptying", async () => {
   await focused("Restore “two”");
   bin.purge.mockImplementationOnce(async (items) => {
     drop(items);
-    return { deleted: 2, failed: 0, photosKept: 1, photosFailed: 1 };
+    return { deleted: 2, failed: 0, hasPhotos: true };
   });
   await click("Empty bin");
   expect(dialog().textContent).toContain("2 entries will be deleted for good");
   await click("Empty bin", dialog());
-  expect(status()).toContain("2 entries deleted for good. 1 photo was kept");
-  expect(status()).toContain("1 photo couldn't be deleted");
+  expect(status()).toBe("2 entries deleted for good. Photos stay in your journal folder in Drive.");
   await focused("Recently deleted");
   expect(host.textContent).toContain("Nothing here.");
 });
@@ -128,8 +127,6 @@ it("separates access refusals, missing entries and incomplete listings", async (
     deleted: 0,
     failed: 1,
     denied: true,
-    photosKept: 0,
-    photosFailed: 0,
   });
   await click("Delete for good “one”");
   await click("Delete for good", dialog());
@@ -140,8 +137,6 @@ it("separates access refusals, missing entries and incomplete listings", async (
     deleted: 0,
     failed: 0,
     missing: 1,
-    photosKept: 0,
-    photosFailed: 0,
   });
   await click("Delete for good “one”");
   await click("Delete for good", dialog());
@@ -157,14 +152,16 @@ it("separates access refusals, missing entries and incomplete listings", async (
   expect(host.textContent).not.toContain("30 days");
 });
 it("explains a refused 30-day deletion and any photos left behind", async () => {
-  const expiry = { deleted: 0, failed: 1, denied: true, photosKept: 0, photosFailed: 0 };
+  const expiry = { deleted: 0, failed: 1, denied: true };
   await act(async () => set({ items: [], expiry }));
   expect(host.querySelector("[role=alert]")?.textContent).toContain("You don't have access.");
   expect(host.textContent).not.toContain("Nothing here");
   await click("Try again");
   expect(bin.load).toHaveBeenCalledTimes(2);
-  await act(async () => set({ expiry: { deleted: 1, failed: 0, photosKept: 1, photosFailed: 0 } }));
-  expect(host.textContent).toContain("1 photo was kept");
+  await act(async () => set({ expiry: { deleted: 1, failed: 0, hasPhotos: true } }));
+  expect(host.querySelector("[role=alert]")?.textContent?.trim()).toBe(
+    "Photos stay in your journal folder in Drive.",
+  );
   expect(host.textContent).not.toContain("You don't have access");
   expect(host.textContent).not.toContain("Try again");
 });

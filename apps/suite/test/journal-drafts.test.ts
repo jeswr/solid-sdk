@@ -187,10 +187,8 @@ it("keeps the drafts of a storage the account left, and never mixes them with th
   expect(beside.getStranded()).toEqual([]);
 });
 
-it("protects each memory-only draft until it is stored, discarded or the editor closes", () => {
+it("allows a failed draft write to be retried when space is available", () => {
   const written = storage();
-  const release = vi.fn();
-  const hold = vi.fn(() => release);
   let full = true;
   const drafts = createJournalDrafts(
     () => ({
@@ -201,25 +199,15 @@ it("protects each memory-only draft until it is stored, discarded or the editor 
       },
     }),
     alice,
-    undefined,
-    undefined,
-    undefined,
-    hold,
   );
   expect(drafts.put(draft("one"))).toBe(false);
   expect(drafts.put(draft("one", 2))).toBe(false);
   expect(drafts.put(draft("two"))).toBe(false);
   expect(drafts.put(draft("three"))).toBe(false);
-  expect(drafts.hasUnstored()).toBe(true);
-  expect(hold).toHaveBeenCalledTimes(3);
-  expect(release).not.toHaveBeenCalled();
+  expect(drafts.stored("one")).toBeUndefined();
   full = false;
   expect(drafts.put(draft("one", 3))).toBe(true);
-  expect(release).toHaveBeenCalledOnce();
+  expect(drafts.stored("one")).toEqual(draft("one", 3));
   drafts.remove("two");
-  expect(drafts.hasUnstored()).toBe(true);
-  expect(release).toHaveBeenCalledTimes(2);
-  drafts.dispose();
-  expect(drafts.hasUnstored()).toBe(false);
-  expect(release).toHaveBeenCalledTimes(3);
+  expect(drafts.stored("one")).toEqual(draft("one", 3));
 });

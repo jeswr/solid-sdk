@@ -25,7 +25,6 @@ import {
 import { type BinOptions, BinUnavailableError, createBin } from "../src/lib/bin";
 import { RELOAD_GAP_MS } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { photo as attached, photoCleanup, photoLocks, photoPod } from "./journal-photo-fixture";
 
 vi.mock("../src/apps/journal/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 vi.mock("../src/apps/journal/lib/data/store", () => ({ openJournalData: vi.fn() }));
@@ -524,20 +523,15 @@ it("says a draft is not kept when the browser blocks storage", async () => {
 });
 
 it("keeps deleted entries in the bin, whose changes do not read the journal again", async () => {
-  photoLocks();
   const container = "https://pod.example/journal/";
   const url = `${container}one.ttl`;
-  const photo = attached;
+  const photo = `${container}00000000-0000-4000-8000-000000000000.png`;
   const entry: JournalEntry = { url, etag: '"1"', text: "Words", created: new Date() };
   const item = {
     ...{ url: `${container}.trash/one.ttl`, etag: "b", original: url, deletedAt: new Date() },
-    storedAt: new Date(),
     data: { ...entry, images: [photo] },
   };
   vi.mocked(store.list).mockResolvedValue([entry]);
-  Object.assign(store, { photoCleanup: photoCleanup(pod.storage) });
-  Object.assign(pod.storage, photoPod({ items: [], entries: [entry], files: [photo] }));
-  vi.mocked(store.photo).mockResolvedValue(new Blob(["image"], { type: "image/png" }));
   pod.bin.list.mockResolvedValue({ items: [item], unreadable: 0 });
   let value!: ReturnType<typeof useJournal>;
   function BinProbe() {
@@ -568,19 +562,7 @@ it("keeps deleted entries in the bin, whose changes do not read the journal agai
     "You don't have access. Your entry is back. We couldn't remove the copy from Recently deleted.",
   );
   expect(store.list).toHaveBeenCalledTimes(reads + 1);
-  // A draft in this browser uses the photo, and then nothing does.
-  const draft = { ...{ id: "1", created: new Date().toISOString(), title: "", text: "" } };
-  localStorage.setItem(
-    'journal:draft:1:["https://pod.example/profile#me","https://pod.example/","1"]',
-    JSON.stringify({
-      ...draft,
-      ...{ tags: [], location: "", weather: "", images: [photo], updated: 1 },
-    }),
-  );
-  pod.bin.list.mockResolvedValue({ items: [], unreadable: 0 });
-  await act(async () => void (await value.bin.purge([item])));
-  expect(pod.storage.delete).not.toHaveBeenCalled();
-  localStorage.clear();
+  const draft = { id: "1", created: new Date().toISOString(), title: "", text: "" };
   const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new DOMException("Full", "QuotaExceededError");
   });
@@ -604,15 +586,20 @@ it("keeps deleted entries in the bin, whose changes do not read the journal agai
   }
   await act(async () => value.drafts.remove(draft.id));
   await act(async () => void (await value.bin.purge([item])));
-  expect(pod.storage.delete).toHaveBeenCalledExactlyOnceWith(photo, { ifMatch: '"p"' });
-  expect(store.photo).toHaveBeenCalledExactlyOnceWith(photo);
+  expect(pod.bin.remove).toHaveBeenCalledTimes(2);
+  expect(pod.bin.remove).toHaveBeenLastCalledWith(item);
+  expect(pod.storage.delete).not.toHaveBeenCalled();
+  expect(store.photo).not.toHaveBeenCalled();
+  expect(store.list).toHaveBeenCalledTimes(reads + 1);
   pod.bin.put.mockRejectedValueOnce(new BinUnavailableError());
   await act(async () => {
     value.controller.remove(entry);
     await value.controller.settled();
   });
   expect(store.remove).toHaveBeenCalledOnce();
-  expect(toast.warning).toHaveBeenCalledOnce();
+  expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+    "Your pod has no bin. The entry was deleted for good. Photos stay in your journal folder in Drive.",
+  );
   await act(async () => root.render(null));
   const errors = vi.mocked(toast.error).mock.calls.length;
   onCleanupDenied?.();

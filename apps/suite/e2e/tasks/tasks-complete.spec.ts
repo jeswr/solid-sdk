@@ -452,6 +452,37 @@ test("a hovered delete toast keeps Undo usable beyond eight seconds", async ({ p
   expect((await readTask(page, url)).state).toBe("open");
 });
 
+test("cancelling a tab close keeps Undo available for a pending delete", async ({ page }) => {
+  let url = "";
+  await seed(page, async (store, inbox) => {
+    url = (await store.createTask(inbox, { title: "Keep the ticket", state: "open" })).url;
+  });
+  await page.goto("/tasks/inbox");
+  const row = rowFor(page, "Keep the ticket");
+  await row.focus();
+  await row.press("Delete");
+  const undo = undoToast(page, "Deleted 'Keep the ticket'").getByRole("button", {
+    name: "Undo",
+    exact: true,
+  });
+  await expect(undo).toBeVisible();
+  const asked = page.waitForEvent("dialog");
+  const closing = page.close({ runBeforeUnload: true });
+  const question = await asked;
+  expect(question.type()).toBe("beforeunload");
+  await question.dismiss();
+  await closing;
+  await undo.click();
+  await expect(row).toBeVisible();
+  await page.clock.fastForward(9_000);
+  expect((await readTask(page, url)).title).toBe("Keep the ticket");
+  expect(
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    ),
+  ).toBe(true);
+});
+
 test("navigating to Drive and closing the tab flushes a pending delete", async ({
   page,
   context,
@@ -470,12 +501,32 @@ test("navigating to Drive and closing the tab flushes a pending delete", async (
   await row.focus();
   await row.press("Delete");
   await expect(undoToast(page, "Deleted 'Delete on navigation'")).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    ),
+  ).toBe(false);
   expect((await (await savedPod(observer)).fetch(url)).status).toBe(200);
   await page.getByRole("link", { name: "Drive", exact: true }).first().click();
   await expect(page).toHaveURL(/\/drive(?:\/my)?$/);
   await expect(page.getByRole("heading", { name: "My Drive", exact: true })).toBeVisible();
   await page.close();
   await expect.poll(async () => (await (await savedPod(observer)).fetch(url)).status).toBe(404);
+  // Closing midway through the final status write would leave an unrestorable copy.
+  await observer.goto("/tasks/trash");
+  const restore = observer.getByRole("button", {
+    name: "Restore Delete on navigation",
+    exact: true,
+  });
+  await expect(restore).toBeEnabled();
+  await restore.click();
+  await expect(restore).toHaveCount(0);
+  await expect(
+    observer
+      .locator("[data-sonner-toast]")
+      .filter({ hasText: "Restored 'Delete on navigation' to Inbox" }),
+  ).toBeVisible();
+  expect((await readTask(observer, url)).title).toBe("Delete on navigation");
   await observer.close();
 });
 

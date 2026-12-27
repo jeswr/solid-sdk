@@ -20,6 +20,7 @@ import { askWhileSaving } from "@/lib/ask-while-saving";
 import { readAudience } from "@/lib/folder-access";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { onBeforeSwitch } from "../../../shell/session/accounts-provider";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { classifyError, ModelError } from "../lib/model/errors";
@@ -37,6 +38,7 @@ import { archiveJournal, archiveJournalKey, localStorageOrUndefined } from "./ar
 import { completionVisuals } from "./completion-visuals";
 import { UNDO_WINDOW } from "./delayed-delete";
 import { failureMessage, OfflineTaskStore } from "./offline";
+import { closingDeleteKey } from "./offline-cache-key";
 import { TasksConflicts, useTasksOffline } from "./offline-session";
 import {
   setPreferencesIdentity,
@@ -150,16 +152,56 @@ function useTasksValue(session: PodSession) {
     return () => ask(false);
   }, [ask, busy]);
   useEffect(() => {
-    const flush = () => {
+    const deletes = pendingDeletes(cache);
+    const storage = localStorageOrUndefined();
+    const key = closingDeleteKey(session.webId, session.storageUrl);
+    try {
+      if (session.active?.() !== false && storage?.getItem(key)) {
+        storage.removeItem(key);
+        toast.warning("A tab closed during a deletion. Check your tasks and Trash.", {
+          duration: Number.POSITIVE_INFINITY,
+          closeButton: true,
+        });
+      }
+    } catch {
+      // Storage is optional. The leave warning and copy checks still apply.
+    }
+    // Keepalive covers only a single request. Wait in Tasks for the private copy,
+    // the conditional DELETE and its confirmation before opening another app.
+    const settle = () => {
       completionVisuals(cache).flush();
-      pendingDeletes(cache).flush();
+      return deletes.settle();
     };
-    window.addEventListener("pagehide", flush);
+    const release = warnBeforeLeaving(deletes.hasWork, { within: "/tasks", save: settle });
+    const closing = () => {
+      if (!deletes.hasWork()) {
+        completionVisuals(cache).flush();
+        return;
+      }
+      // A forced close cannot wait. Remember only that work was outstanding,
+      // never its contents or instructions to delete something on a later visit.
+      const id = crypto.randomUUID();
+      try {
+        if (session.active?.() !== false) storage?.setItem(key, id);
+      } catch {
+        // Still try the move if the browser cannot keep a reminder.
+      }
+      void settle().then((done) => {
+        try {
+          if (done && storage?.getItem(key) === id) storage.removeItem(key);
+        } catch {
+          // Leave the reminder in place if it cannot be cleared.
+        }
+      });
+    };
+    window.addEventListener("pagehide", closing);
     return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
+      window.removeEventListener("pagehide", closing);
+      release();
+      completionVisuals(cache).flush();
+      deletes.flush();
     };
-  }, [cache]);
+  }, [cache, session]);
   // A delete confirmed inside its Undo window commits under this account before a switch:
   // afterwards this account's session rejects the write. One that cannot be confirmed in time
   // is reported under the next account rather than lost silently.

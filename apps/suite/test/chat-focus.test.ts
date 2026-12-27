@@ -104,6 +104,42 @@ it("Edit goes to the message box, and saving stays there and says so", async () 
   expect(said(host)).not.toContain("Message edited");
 });
 
+it("keeps the phone keyboard through a tap and really saves an edit and sends the next message", async () => {
+  vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
+  const { host, first, client, room } = await open();
+  const field = query<HTMLTextAreaElement>(host, ".chat-room textarea");
+  await choose(row(host, first.id), "Edit");
+  const tap = async (label: string) => {
+    const action = query(host, `[aria-label="${label}"]`);
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    await act(() => {
+      if (action.dispatchEvent(press)) action.focus();
+    });
+    expect(document.activeElement).toBe(field);
+    expect(press.defaultPrevented).toBe(true);
+    await click(action);
+    await settle();
+    expect(document.activeElement).toBe(field);
+  };
+  document.documentElement.setAttribute("data-phone-keyboard", "");
+  try {
+    const long = Array.from({ length: 12 }, (_, i) => `Line ${i + 1}`).join("\n");
+    await type(field, long);
+    await tap("Save edit");
+    expect((await client.messages(room.url)).messages[0]?.content).toBe(long);
+    expect(said(host)).toContain("Message edited");
+    await type(field, "Made it 😄 ");
+    await tap("Send message");
+    await vi.waitFor(async () => {
+      const { messages } = await client.messages(room.url);
+      expect(messages.filter(({ content }) => content === "Made it 😄")).toHaveLength(1);
+    });
+    expect(field.value).toBe("");
+  } finally {
+    document.documentElement.removeAttribute("data-phone-keyboard");
+  }
+});
+
 it("deleting a message stays on it and says so; changing one's mind goes back to its button", async () => {
   const { host, first } = await open();
   await choose(row(host, first.id), "Delete");

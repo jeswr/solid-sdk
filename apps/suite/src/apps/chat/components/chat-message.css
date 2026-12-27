@@ -257,7 +257,12 @@
   .suite-shell:has(.chat-room-header) {
     /* On the web the keyboard can cover the layout viewport. In a resized webview
        the inset is zero. The short-screen shell normally scrolls its own header. */
-    --chat-available-height: calc(100dvh - var(--keyboard-inset, 0px));
+    --chat-available-height: calc(
+      100dvh -
+      var(--keyboard-inset, 0px) -
+      var(--keyboard-offset, 0px)
+    );
+    top: var(--keyboard-offset, 0px);
     height: var(--chat-available-height);
     overflow: clip;
     grid-template-areas: "main";

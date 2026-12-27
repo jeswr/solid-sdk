@@ -11,7 +11,6 @@ import {
 import { createUndoWindow } from "@/apps/bookmarks/state/undo-window";
 import { isomorphicGraph } from "@/apps/drive/lib/client/rdf";
 import { accessDenied, type Bin, BinUnavailableError, NO_ACCESS } from "@/lib/bin";
-import { photoLinks, withJournalChange } from "../lib/photo-references";
 
 type Edit = {
   id: number;
@@ -184,12 +183,6 @@ export class JournalController {
   reload(): Promise<void> {
     return this.load((options) => this.store.list({ ...options, onlyChanged: true }));
   }
-  private saveEntry(data: EntryData, existing?: JournalEntry) {
-    const save = () => this.store.save(data, existing);
-    return photoLinks(data).length
-      ? withJournalChange(this.store.container, "shared", save)
-      : save();
-  }
   /** Adds entries from another app's file, a few at a time. Leaving Journal stops it. */
   async importEntries(items: readonly ImportedEntry[]): Promise<void> {
     if (this.snapshot.importing?.running) return;
@@ -211,7 +204,7 @@ export class JournalController {
         try {
           const images = [];
           for (const photo of photos()) images.push(await this.store.attach(photo));
-          const result = await this.saveEntry({ ...data, images });
+          const result = await this.store.save({ ...data, images });
           this.generation++;
           this.baseline.set(result.url, result);
           done++;
@@ -274,22 +267,6 @@ export class JournalController {
     this.disposed = true;
     this.undoWindow.flush();
   }
-  /** Photos of words the pod does not have yet; undefined while more may be on their way. */
-  photosWaiting(): Set<string> | undefined {
-    if (
-      this.snapshot.error ||
-      this.snapshot.skipped ||
-      this.edits.some((edit) => edit.data) ||
-      this.snapshot.importing?.running
-    )
-      return undefined;
-    return new Set(
-      this.snapshot.failed.flatMap(({ data, existing }) => [
-        ...(data ? photoLinks(data) : []),
-        ...(existing ? photoLinks(existing) : []),
-      ]),
-    );
-  }
   private async discardEntry(entry: JournalEntry): Promise<void> {
     if (!this.bin) return this.store.remove(entry);
     if (!entry.etag) throw new Error("Reload this entry before deleting it.");
@@ -350,7 +327,7 @@ export class JournalController {
             edit.data = { ...edit.data, images: [...(edit.data.images ?? []), image] };
             edit.photos = edit.photos.slice(1);
           }
-          const result = await this.saveEntry(edit.data, current);
+          const result = await this.store.save(edit.data, current);
           if (current?.etag) {
             const chain = this.confirmed.get(edit.key) ?? new Map<string, JournalEntry>();
             chain.set(current.etag, result);

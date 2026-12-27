@@ -54,7 +54,6 @@ import { saveBlob } from "@/lib/native/save-file";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
-import { trackWebKeyboard } from "@/shell/phone/keyboard";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { draftSavedAs, type JournalDraft, type StrandedDraft } from "../lib/drafts";
 import {
@@ -133,7 +132,6 @@ export function JournalPage() {
     store,
     drafts,
   } = useJournal();
-  useEffect(trackWebKeyboard, []);
   const stored = useDrafts();
   const connection = useConnectionState();
   const [now, setNow] = useState(() => new Date());

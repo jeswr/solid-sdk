@@ -12,11 +12,6 @@ import {
   type StoredBookmark,
 } from "@jeswr/solid-bookmark/pod";
 import { StorageError } from "@jeswr/storage-client";
-import {
-  mentionsPhotoId,
-  reservePhotos,
-  withJournalChange,
-} from "@/apps/journal/lib/photo-references";
 import { accessDenied, type Bin, BinUnavailableError } from "@/lib/bin";
 import { PrivateContainerError } from "@/lib/private-container-error";
 import { type BookmarkItem, cleanTags } from "../lib/library";
@@ -93,15 +88,7 @@ export function createLibraryStore(
   bin?: Pick<Bin<BookmarkData>, "put">,
   /** Told how many were deleted for good because the pod can't keep a bin. */
   onUnkept?: (count: number) => void,
-  /** A link to a photo can be saved while Journal is deciding whether it is safe to delete. */
-  journalFolder?: string,
 ) {
-  const linksPhoto = (fields: BookmarkData | BookmarkPatch) =>
-    mentionsPhotoId(Object.values(fields).join("\n"));
-  const saveWithLinks = <T>(fields: BookmarkData | BookmarkPatch, write: () => Promise<T>) =>
-    journalFolder && linksPhoto(fields)
-      ? withJournalChange(journalFolder, "shared", write)
-      : write();
   const confirmed = new Map<string, StoredBookmark>();
   const pending: Change[] = [];
   const undoWindow = createUndoWindow();
@@ -274,8 +261,7 @@ export function createLibraryStore(
         try {
           if (change.kind === "add") {
             const item = change.items[position] as BookmarkItem;
-            if (!record)
-              confirmed.set(id, await saveWithLinks(item.data, () => repository.create(item.data)));
+            if (!record) confirmed.set(id, await repository.create(item.data));
             remainingImports.delete(id);
           } else {
             if (
@@ -290,8 +276,7 @@ export function createLibraryStore(
                 confirmed.delete(id);
               } else {
                 const patch = patchFor(change, record.data);
-                const update = async () => repository.update(await versioned(record), patch);
-                confirmed.set(id, await saveWithLinks(patch, update));
+                confirmed.set(id, await repository.update(await versioned(record), patch));
               }
             }
           }
@@ -326,15 +311,7 @@ export function createLibraryStore(
         });
       return !failure;
     };
-    const protect =
-      journalFolder &&
-      (change.kind === "add"
-        ? change.items.some(({ data }) => linksPhoto(data))
-        : change.kind === "edit"
-          ? linksPhoto(change.patch)
-          : change.kind === "tag" && mentionsPhotoId(change.tags.join("\n")));
-    const release = protect ? reservePhotos(journalFolder) : undefined;
-    const task = queue.then(run).finally(release);
+    const task = queue.then(run);
     const done = () => {};
     queue = task.then(done, done);
     return task;

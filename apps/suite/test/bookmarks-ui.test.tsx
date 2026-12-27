@@ -13,6 +13,7 @@ import type { LibrarySnapshot } from "../src/apps/bookmarks/state/library-store"
 import { BinMovePendingError } from "../src/lib/bin";
 import { useHandFile } from "../src/lib/handed-file";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
+import { WebKeyboard } from "../src/shell/phone/keyboard";
 
 let snapshot: LibrarySnapshot;
 const retryImport = vi.hoisted(() => vi.fn());
@@ -1109,11 +1110,20 @@ it.each([
 
 it("tracks a touch browser's keyboard while saving a bookmark", async () => {
   const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+  const listen = vi.spyOn(viewport, "addEventListener");
   vi.stubGlobal("visualViewport", viewport);
   vi.stubGlobal("innerHeight", 800);
   vi.stubGlobal("innerWidth", 375);
   vi.stubGlobal("matchMedia", () => ({ matches: true, addListener() {}, removeListener() {} }));
-  await render();
+  await act(async () =>
+    root.render(
+      <>
+        <WebKeyboard />
+        <BookmarksApp />
+      </>,
+    ),
+  );
+  expect(listen.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1);
   const html = document.documentElement;
   field("Link to save").focus();
   Object.assign(viewport, { height: 380, offsetTop: 110 });

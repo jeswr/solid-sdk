@@ -2,7 +2,8 @@
 // AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { aboveKeyboard, createRoom, keyboardOverlay, resetChatDemo, send } from "./helpers";
+import { keyboardOverlay } from "../touch";
+import { aboveKeyboard, createRoom, resetChatDemo, send } from "./helpers";
 
 // Choosing emoji, reacting with any of them, and seeing who did.
 test.use({ locale: "en" });
@@ -163,6 +164,9 @@ test.describe("Phone keyboard", () => {
     await aboveKeyboard(send);
     await send.tap();
     await expect(page.getByRole("article")).toContainText("Made it 😄");
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+    await aboveKeyboard(field);
   });
 });
 

@@ -296,7 +296,9 @@ export function Composer({
       : {}),
     ...(literal.size && text.trim() ? { literal: [...literal].join(" ") } : {}),
   };
-  useKeepDraft(storageKey, kept);
+  // Replaying the mount effect must not turn a one-use Mail suggestion into a
+  // draft that reappears in Quick add. Keep every edit, including button choices.
+  useKeepDraft(storageKey, given && revision.current === 0 ? {} : kept);
   let parsed: ComposeResult = {
     title: text,
     priority: 4,

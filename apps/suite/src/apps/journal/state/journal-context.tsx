@@ -28,10 +28,9 @@ import { useDateRefresh } from "@/lib/use-date-format";
 import { ACCOUNTS_KEY, parseAccounts } from "@/shell/lib/accounts-store";
 import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
-import { createJournalDrafts, draftPhotos, type JournalDrafts } from "../lib/drafts";
+import { createJournalDrafts, type JournalDrafts } from "../lib/drafts";
 import { createPhotoCache } from "../lib/photo-cache";
-import { reservePhotos } from "../lib/photo-references";
-import { BinStore } from "./bin-store";
+import { BinStore, PHOTOS_KEPT } from "./bin-store";
 import { JournalController } from "./journal-controller";
 
 interface JournalContextValue {
@@ -91,41 +90,30 @@ export function JournalProvider({
     let stop: (() => void) | undefined;
     let opening: JournalStore | undefined;
     let removals: JournalController | undefined;
-    let releaseDrafts: (() => void) | undefined;
     void (async () => {
       const journal = await openJournalData(session);
       opening = journal;
       await journal.initialize({ opening: true });
       if (!live) return;
       const bin = new BinStore({
-        store: journal,
         open: async () => {
           const { storage } = await openPodClient(session);
-          return {
+          return createBin({
             storage,
-            bin: createBin({
-              storage,
-              folder: journal.container,
-              now: () => podTime(session.fetch, journal.container),
-              onCleanupDenied: () => {
-                if (live)
-                  toast.error(
-                    `${NO_ACCESS} Your entry is back. We couldn't remove the copy from Recently deleted.`,
-                  );
-              },
-              secure: ownerOnlyContainers(session, "journal").require,
-              parse: (url, dataset) => {
-                const data = entryEntity.parse(url, dataset);
-                return data && { ...fromStored(data), url, etag: null };
-              },
-            }),
-          };
-        },
-        inUse: () => {
-          if (drafts.hasUnstored()) return undefined;
-          const waiting = controller.photosWaiting();
-          const drafted = draftPhotos(() => localStorage);
-          return waiting && drafted && new Set([...waiting, ...drafted]);
+            folder: journal.container,
+            now: () => podTime(session.fetch, journal.container),
+            onCleanupDenied: () => {
+              if (live)
+                toast.error(
+                  `${NO_ACCESS} Your entry is back. We couldn't remove the copy from Recently deleted.`,
+                );
+            },
+            secure: ownerOnlyContainers(session, "journal").require,
+            parse: (url, dataset) => {
+              const data = entryEntity.parse(url, dataset);
+              return data && { ...fromStored(data), url, etag: null };
+            },
+          });
         },
         restored: () => controller.reload(),
       });
@@ -138,10 +126,7 @@ export function JournalProvider({
               : "Couldn't save your journal. Your words are kept here for retry.",
           ),
         bin,
-        () =>
-          toast.warning(
-            "Your pod has no bin. The entry was deleted for good. Any photos were kept.",
-          ),
+        () => toast.warning(`Your pod has no bin. The entry was deleted for good. ${PHOTOS_KEPT}`),
       );
       removals = controller;
       const drafts = createJournalDrafts(
@@ -150,9 +135,7 @@ export function JournalProvider({
         () => session.active?.() !== false,
         () => listed(session),
         (storageUrl) => inUse(session.webId, storageUrl),
-        () => reservePhotos(journal.container),
       );
-      releaseDrafts = drafts.dispose;
       const photo = createPhotoCache((url) => journal.photo(url));
       setValue({ controller, store: journal, drafts, bin, photo });
       // Registering only helps other apps find the journal, so it never holds up the entries.
@@ -197,7 +180,6 @@ export function JournalProvider({
       live = false;
       stop?.();
       removals?.dispose();
-      releaseDrafts?.();
     };
   }, [session, attempt]);
   return value ? (

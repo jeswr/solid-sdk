@@ -33,6 +33,13 @@ be confirmed, the original stays on the pod. Retry once the problem is fixed.
 After offline edits, Tasks copies the saved revision, including changes merged
 from other devices, and checks it again before deleting.
 
+Opening another app from the shell ends the Undo window and waits for Tasks to
+finish the move or queue it offline. Closing the tab while a deletion is pending
+asks before leaving where the browser allows it. A forced close can interrupt
+the move. On page hide, Tasks keeps a reminder in this account's browser cache
+until the move finishes. If it is still there next time, Tasks asks you to check
+your list and Trash. The reminder contains no task details and cannot delete anything.
+
 Project deletion needs a connection. Tasks takes one copy before marking the
 project for deletion. The mark identifies that copy so an interrupted deletion
 can resume. If new tasks would be removed on Retry, Tasks asks again. Restore
@@ -109,6 +116,13 @@ a first or full name. **All the words you can use** adds examples to your draft.
 If someone changes or removes a filter while you edit it, **Save as new**
 keeps your draft as a separate filter. Retrying a save after losing the
 reply reuses the same address.
+
+# Adding a task from Mail
+
+**Add to Tasks** fills in the subject and a link back to the email. The page address
+contains only a request to open the form and a random reference. Only the same
+account in this tab can use it, once. Editing the suggestion keeps a draft separately
+from anything you were typing in Quick add. A plain link with a title still works.
 
 # Quick add names
 

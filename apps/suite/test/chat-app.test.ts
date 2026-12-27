@@ -7,6 +7,7 @@ import { ChatClient } from "../src/apps/chat/lib/client";
 import { pollText } from "../src/apps/chat/lib/model";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { WebKeyboard } from "../src/shell/phone/keyboard";
 import { ShortcutsProvider } from "../src/shell/shortcuts/provider";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
@@ -98,10 +99,13 @@ it.each([
   Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
   const root = document.documentElement;
   try {
+    const listen = vi.spyOn(viewport, "addEventListener");
+    const shell = await mount(h(WebKeyboard));
     const client = setup();
     const room = await client.createRoom({ name: "Phone", members: [] });
     const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
     const field = view.host.querySelector("textarea") as HTMLTextAreaElement;
+    expect(listen.mock.calls.filter(([type]) => type === "resize")).toHaveLength(tracks ? 1 : 0);
     await act(() => field.focus());
     expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
     viewport.height = 380;
@@ -111,6 +115,9 @@ it.each([
       tracks ? `${window.innerHeight - 380}px` : "",
     );
     await view.unmount();
+    // Leaving Chat does not remove the shell's tracker while the keyboard still covers the page.
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(tracks);
+    await shell.unmount();
     expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
     expect(root.style.getPropertyValue("--keyboard-inset")).toBe("");
   } finally {

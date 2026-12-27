@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { keyboardOverlay } from "../touch";
 import { accessible, eventEditor, prepareCalendar, saved } from "./fixtures";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -190,15 +191,7 @@ test.describe(() => {
     await page.goto(newEvent({ title: "Swimming" }));
     await guests(page).fill(guest);
     await expect(guests(page)).toBeFocused();
-    const layout = await page.evaluate(() => {
-      const height = window.innerHeight;
-      const view = window.visualViewport as VisualViewport;
-      Object.defineProperty(view, "height", { configurable: true, get: () => 380 });
-      view.dispatchEvent(new Event("resize"));
-      return height;
-    });
-    // The shell tracks keyboards only on touch devices. Its marker is a boolean attribute.
-    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+    const { layout } = await keyboardOverlay(page);
     await expect(guests(page)).toBeFocused();
     await expect(save(page)).toBeVisible();
     await expect(async () => {

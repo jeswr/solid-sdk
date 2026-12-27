@@ -83,23 +83,14 @@ export async function backToList(page: Page) {
   await expect(page.getByRole("link", { name: "New conversation", exact: true })).toBeVisible();
 }
 
-/** A browser keyboard can cover the lower part of a full-height layout viewport. */
-export async function keyboardOverlay(page: Page, height = 380) {
-  await page.evaluate((height) => {
-    const view = window.visualViewport as VisualViewport;
-    Object.defineProperty(view, "height", { configurable: true, get: () => height });
-    view.dispatchEvent(new Event("resize"));
-  }, height);
-  await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
-}
 /** IntersectionObserver alone sees the whole layout viewport, including the part under a keyboard. */
-export async function aboveKeyboard(control: Locator, height = 380) {
+export async function aboveKeyboard(control: Locator, height = 380, top = 0) {
   await expect(control).toBeInViewport({ ratio: 1 });
   await expect(async () => {
     const box = await control.boundingBox();
     if (!box) throw new Error("The control is missing");
-    expect(box.y).toBeGreaterThanOrEqual(0);
-    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    expect(box.y).toBeGreaterThanOrEqual(top);
+    expect(box.y + box.height).toBeLessThanOrEqual(top + height);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(390);
   }).toPass({ timeout: 5_000 });

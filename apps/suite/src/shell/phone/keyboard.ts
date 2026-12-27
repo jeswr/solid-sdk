@@ -1,5 +1,8 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+"use client";
+import { type MouseEvent, useEffect } from "react";
+
 const KEYBOARD_PX = 150;
 const NOT_TYPED = new Set([
   "button",
@@ -21,13 +24,48 @@ function takesTyping(element: Element | null): boolean {
   );
 }
 
-/** PhoneChrome already tracks the keyboard in the native app. */
-export function trackWebKeyboard() {
-  if (
-    process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
-    (navigator.maxTouchPoints > 0 || window.matchMedia?.("(pointer: coarse)").matches)
-  )
-    return trackKeyboard();
+/** Don't blur a field and move a phone's Save button between press and click. */
+export function keepKeyboard(event: MouseEvent<HTMLButtonElement>) {
+  if (event.button === 0 && document.documentElement.hasAttribute("data-phone-keyboard"))
+    event.preventDefault();
+}
+
+/** A callback ref for a dialog form. The keyboard can shrink it after focus, and
+ * a browser may scroll just the caret into view when moving to the next field. */
+export function watchKeyboardFields(form: HTMLFormElement | null) {
+  const dialog = form?.closest('[data-slot="dialog-content"]');
+  if (!form || !dialog) return;
+  const showField = () => {
+    const field = document.activeElement;
+    if (
+      document.documentElement.hasAttribute("data-phone-keyboard") &&
+      (window.visualViewport?.scale ?? 1) <= 1.01 &&
+      field &&
+      form.contains(field) &&
+      takesTyping(field)
+    )
+      field.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+  const observer =
+    typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(showField);
+  observer?.observe(dialog);
+  form.addEventListener("focusin", showField);
+  return () => {
+    form.removeEventListener("focusin", showField);
+    observer?.disconnect();
+  };
+}
+
+/** One tracker for the whole tab. PhoneChrome owns it in the native app. */
+export function WebKeyboard() {
+  useEffect(() => {
+    if (
+      process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
+      (navigator.maxTouchPoints > 0 || window.matchMedia?.("(pointer: coarse)").matches)
+    )
+      return trackKeyboard();
+  }, []);
+  return null;
 }
 
 /**

@@ -19,6 +19,7 @@ import {
   useState,
 } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { keepKeyboard } from "@/shell/phone/keyboard";
 import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
 import { classifyChatError, type Message, type Room } from "../lib/client";
 import { ChatModelError } from "../lib/model";
@@ -407,6 +408,7 @@ export function Composer({
         <Button
           type="submit"
           className="chat-send"
+          onMouseDown={keepKeyboard}
           aria-label={editing ? "Save edit" : "Send message"}
           disabled={!content.trim() || !!disabledReason || saving || !!uploading}
         >

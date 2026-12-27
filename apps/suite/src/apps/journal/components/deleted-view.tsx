@@ -20,7 +20,7 @@ import { accessDenied, BIN_DAYS, BinMovePendingError, NO_ACCESS } from "@/lib/bi
 import { formatDay } from "@/lib/dates";
 import { movedOn } from "@/shell/focus-keeper";
 import { entryHeading } from "../lib/entries";
-import { type DeletedEntry, deletedWhen, photosLeft } from "../state/bin-store";
+import { type DeletedEntry, deletedWhen, PHOTOS_KEPT } from "../state/bin-store";
 import { useDeleted, useJournal } from "../state/journal-context";
 
 const counted = (count: number) => (count === 1 ? "1 entry" : `${count.toLocaleString()} entries`);
@@ -34,7 +34,7 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
     [
       expiry.denied && NO_ACCESS,
       expiry.failed && "Some older entries couldn't be deleted for good.",
-      photosLeft(expiry),
+      expiry.hasPhotos && PHOTOS_KEPT,
     ]
       .filter(Boolean)
       .join(" ");
@@ -113,7 +113,7 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
         ? `${counted(result.failed)} couldn't be deleted.${result.denied ? "" : " Check your connection and try again."}`
         : "";
       const moved = result.missing ? "Some items had already left Recently deleted." : "";
-      return [done, result.denied && NO_ACCESS, failed, moved, photosLeft(result)]
+      return [done, result.denied && NO_ACCESS, failed, moved, result.hasPhotos && PHOTOS_KEPT]
         .filter(Boolean)
         .join(" ");
     });
@@ -144,7 +144,7 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
       {status === "ready" && (
         <p className="jn-muted">
           You can restore entries for {BIN_DAYS} days. After that, we delete them for good when you
-          open this page. Photos stay in your journal folder in Drive.
+          open this page. {PHOTOS_KEPT}
         </p>
       )}
       {!online && <p className="jn-notice">Reconnect to restore or delete entries.</p>}
@@ -165,7 +165,7 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
         <div className="jn-notice" role="alert">
           <p>
             {counted(unreadable)} here couldn't be read. {unreadable === 1 ? "It is" : "They are"}{" "}
-            kept, and so are the photos of entries you delete for good.
+            kept.
           </p>
           <Button variant="outline" onClick={() => void bin.load()}>
             Try again
@@ -174,14 +174,14 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
       )}
       {status === "ready" && incomplete && (
         <p className="jn-notice" role="alert">
-          Some entries may be missing. Their photos are safe.{" "}
+          Some entries may be missing.{" "}
           <Button variant="outline" onClick={() => void bin.load()}>
             Try again
           </Button>
         </p>
       )}
       {status === "unavailable" ? (
-        <p>Your pod has no bin. A deletion is permanent once Undo closes.</p>
+        <p>Your pod has no bin. A deletion is permanent once Undo closes. {PHOTOS_KEPT}</p>
       ) : status === "forbidden" ? (
         <p className="jn-notice" role="alert">
           {NO_ACCESS}{" "}
@@ -274,7 +274,7 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
             {asked?.all
               ? `${counted(asked.items.length)} will be deleted for good.`
               : `“${asked?.items[0] ? entryHeading(asked.items[0].data) : ""}” will be deleted for good.`}{" "}
-            Photos stay in your journal folder in Drive. This can't be undone.
+            {PHOTOS_KEPT} This can't be undone.
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

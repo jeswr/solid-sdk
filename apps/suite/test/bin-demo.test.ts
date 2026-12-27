@@ -19,7 +19,6 @@ import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { ownerOnlyContainers } from "../src/lib/private-container";
 import { openPodClient } from "../src/lib/session/pod-client";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { photoCleanup, photoLocks } from "./journal-photo-fixture";
 
 async function pod({ fresh = false, writeVersions = true } = {}) {
   const files = await buildDemoSeed(Date.now(), { calendar: false });
@@ -31,18 +30,11 @@ async function pod({ fresh = false, writeVersions = true } = {}) {
         )
       : files,
   });
-  const uploads = new Map<string, string | null>();
   const session: PodSession = {
     fetch: async (input, init) => {
       const response = await instance.fetch(input, init);
       if (!writeVersions && response.ok && (init?.method === "PUT" || init?.method === "POST"))
         response.headers.delete("etag");
-      if (response.ok && (init?.method === "PUT" || init?.method === "POST")) {
-        const target = input instanceof Request ? input.url : String(input);
-        const address = new URL(response.headers.get("location") ?? target, target).href;
-        if (address.endsWith(".png") && !uploads.has(address))
-          uploads.set(address, response.headers.get("etag"));
-      }
       return response;
     },
     mode: "demo",
@@ -59,7 +51,7 @@ async function pod({ fresh = false, writeVersions = true } = {}) {
     secure: ownerOnlyContainers(session, name).require,
     now: () => podTime(session.fetch, `${DEMO_ROOT + name}/`),
   });
-  return { storage, session, options, uploads };
+  return { storage, session, options };
 }
 
 function bookmarks({ storage, session }: Awaited<ReturnType<typeof pod>>) {
@@ -127,10 +119,9 @@ it("the demo pod gives a bookmark back with its notes and tags", async () => {
 });
 
 async function moveEntry(
-  { storage, options, uploads }: Awaited<ReturnType<typeof pod>>,
+  { options }: Awaited<ReturnType<typeof pod>>,
   journal: JournalStore,
   images: string[],
-  transactional = false,
 ) {
   const entry = await journal.save({ created: new Date(), text: "The garden", images });
   const bin = createBin<JournalEntry>({
@@ -141,14 +132,7 @@ async function moveEntry(
     },
   });
   const view = new BinStore({
-    open: async () => ({ bin, storage }),
-    store: transactional
-      ? {
-          ...journal,
-          photoCleanup: photoCleanup(storage, (url) => uploads.get(url) ?? null),
-        }
-      : journal,
-    inUse: () => new Set(),
+    open: async () => bin,
     restored: async () => {},
   });
   await view.put({ url: entry.url, etag: entry.etag as string });
@@ -159,8 +143,7 @@ async function moveEntry(
   return { entry, view, items, copy };
 }
 
-it("on a pod with atomic cleanup, deleting a journal entry removes only the photo without a bookmark", async () => {
-  photoLocks();
+it("deleting a journal entry keeps both a bookmarked photo and one without a bookmark", async () => {
   const demo = await pod({ fresh: true });
   const { storage, session } = demo;
   const journal = await openJournalData(session);
@@ -168,25 +151,24 @@ it("on a pod with atomic cleanup, deleting a journal entry removes only the phot
   const attach = () =>
     journal.attach(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }));
   const kept = await attach();
-  const gone = await attach();
+  const other = await attach();
   await bookmarks(demo).create({ title: "First flowers", url: kept });
-  const { entry, view, items, copy } = await moveEntry(demo, journal, [kept, gone], true);
+  const { entry, view, items, copy } = await moveEntry(demo, journal, [kept, other]);
   expect(await view.purge(items)).toEqual({
     deleted: 1,
     failed: 0,
-    photosKept: 0,
-    photosFailed: 0,
+    hasPhotos: true,
   });
-  for (const url of [entry.url, copy.url, gone])
+  for (const url of [entry.url, copy.url])
     await expect(storage.head(url)).rejects.toMatchObject({ code: "not-found" });
   expect((await journal.photo(kept)).size).toBe(4);
+  expect((await journal.photo(other)).size).toBe(4);
 });
 
 it.each([
   "link",
   "note",
-])("keeps a photo when Bookmarks saves a %s after the last listing", async (kind) => {
-  photoLocks();
+])("keeps a photo when Bookmarks saves a %s during a deletion", async (kind) => {
   const demo = await pod({ fresh: true });
   const { storage, session } = demo;
   const journal = await openJournalData(session);
@@ -195,34 +177,21 @@ it.each([
   const repository = bookmarks(demo);
   await repository.initialize();
   const failed = vi.fn();
-  const library = createLibraryStore(
-    repository,
-    failed,
-    vi.fn(),
-    undefined,
-    undefined,
-    journal.container,
-  );
+  const library = createLibraryStore(repository, failed, vi.fn());
   const add = (url: string) =>
     library.add([{ id: "flowers", data: { title: "First flowers", url } }]);
   if (kind === "note") await add("https://example.org/");
-  const { view, items } = await moveEntry(demo, journal, [photo], true);
-  const head = storage.head;
-  let checks = 0;
-  let saving: Promise<boolean> | undefined;
+  const { view, items } = await moveEntry(demo, journal, [photo]);
   const note = `My [picture](${photo})`;
-  vi.spyOn(storage, "head").mockImplementation(async (url, options) => {
-    const result = await head(url, options);
-    if (url === photo && ++checks === 2)
-      saving = kind === "link" ? add(photo) : library.edit(["flowers"], { notes: note });
-    return result;
-  });
+  const head = vi.spyOn(storage, "head");
+  const saving = kind === "link" ? add(photo) : library.edit(["flowers"], { notes: note });
   const result = await view.purge(items);
+  expect(head.mock.calls.map(([url]) => url)).not.toContain(photo);
   expect(await saving).toBe(true);
   expect(failed).not.toHaveBeenCalled();
   const [saved] = (await repository.list()).items;
   expect(saved?.data).toMatchObject(kind === "link" ? { url: photo } : { notes: note });
-  expect(result).toMatchObject({ deleted: 1, photosKept: 1 });
+  expect(result).toMatchObject({ deleted: 1, hasPhotos: true });
   expect((await journal.photo(photo)).size).toBe(6);
 });
 
@@ -274,7 +243,6 @@ it("both apps can move and restore a new item on a pod that only sends versions 
 });
 
 it("on a normal demo pod deleting the entry keeps its photo in Drive", async () => {
-  photoLocks();
   const demo = await pod({ fresh: true });
   const journal = await openJournalData(demo.session);
   await journal.initialize();
@@ -283,8 +251,7 @@ it("on a normal demo pod deleting the entry keeps its photo in Drive", async () 
   expect(await view.purge(items)).toEqual({
     deleted: 1,
     failed: 0,
-    photosKept: 1,
-    photosFailed: 0,
+    hasPhotos: true,
   });
   for (const url of [entry.url, copy.url])
     await expect(demo.storage.head(url)).rejects.toMatchObject({ code: "not-found" });
@@ -295,8 +262,7 @@ it.each([
   "add",
   "edit",
   "tag",
-])("reserves the photo as soon as a bookmark %s queues behind a slow save", async (kind) => {
-  photoLocks();
+])("keeps the photo when a bookmark %s queues behind a slow save", async (kind) => {
   const demo = await pod({ fresh: true });
   const journal = await openJournalData(demo.session);
   await journal.initialize();
@@ -304,17 +270,10 @@ it.each([
   const repository = bookmarks(demo);
   await repository.initialize();
   const failed = vi.fn();
-  const library = createLibraryStore(
-    repository,
-    failed,
-    vi.fn(),
-    undefined,
-    undefined,
-    journal.container,
-  );
+  const library = createLibraryStore(repository, failed, vi.fn());
   const flowers = "https://example.org/flowers";
   if (kind !== "add") await library.add([{ id: "two", data: { url: flowers } }]);
-  const { view, items } = await moveEntry(demo, journal, [photo], true);
+  const { view, items } = await moveEntry(demo, journal, [photo]);
   const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const create = repository.create;
@@ -343,6 +302,6 @@ it.each([
     ({ data }) => data.url === (kind === "add" ? photo : flowers),
   );
   expect(saved?.data).toMatchObject(expected);
-  expect(result).toMatchObject({ deleted: 1, photosKept: 1 });
+  expect(result).toMatchObject({ deleted: 1, hasPhotos: true });
   expect((await journal.photo(photo)).size).toBe(6);
 });

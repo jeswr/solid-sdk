@@ -2,6 +2,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { finger } from "../touch";
 import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
 
 // Filing one conversation from its row: buttons under a mouse, a swipe under a finger.
@@ -131,15 +132,12 @@ test.describe("with a finger", () => {
     await row.scrollIntoViewIfNeeded();
     const box = await row.boundingBox();
     if (!box) throw new Error("The row is missing");
-    const cdp = await page.context().newCDPSession(page);
+    const touch = await finger(page);
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await touch.down([x, y]);
     for (let step = 1; step <= 8; step++)
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        touchPoints: [{ x: x + (box.width * share * step) / 8, y: y + (down * step) / 8 }],
-      });
-    return () => cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await touch.move([x + (box.width * share * step) / 8, y + (down * step) / 8]);
+    return touch.up;
   }
 
   test("deletes to the left and archives to the right, each with Undo", async ({ page }) => {

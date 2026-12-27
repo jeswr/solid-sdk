@@ -4,6 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { hideKeyboard, keyboardOverlay } from "../touch";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(async ({ page }) => {
@@ -274,11 +275,7 @@ test.describe("Written filters", () => {
     const viewport = page.viewportSize();
     if (viewport && viewport.width < 768) {
       await query.focus();
-      await page.evaluate(() => {
-        const view = window.visualViewport as VisualViewport;
-        Object.defineProperty(view, "height", { configurable: true, get: () => 410 });
-        view.dispatchEvent(new Event("resize"));
-      });
+      await keyboardOverlay(page, 410);
       await expect(page.locator("html[data-phone-keyboard]")).toHaveCount(1);
       await expect(async () => {
         const at = await save.boundingBox();
@@ -290,11 +287,7 @@ test.describe("Written filters", () => {
         expect(at.height).toBeGreaterThanOrEqual(44);
       }).toPass({ timeout: 5_000 });
       await page.screenshot({ path: info.outputPath("filter-keyboard.png") });
-      await page.evaluate(() => {
-        const view = window.visualViewport as VisualViewport;
-        Reflect.deleteProperty(view, "height");
-        view.dispatchEvent(new Event("resize"));
-      });
+      await hideKeyboard(page);
     }
     expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true,

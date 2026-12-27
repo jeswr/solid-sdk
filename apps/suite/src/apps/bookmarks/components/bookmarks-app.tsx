@@ -7,7 +7,6 @@ import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { type ReactNode, Suspense, useEffect } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
-import { trackWebKeyboard } from "@/shell/phone/keyboard";
 import { holdLink } from "../lib/held-link";
 import { BookmarksProvider } from "../state/bookmarks-context";
 import { Library } from "./library";
@@ -69,7 +68,6 @@ function SessionGate() {
   );
 }
 export function BookmarksApp() {
-  useEffect(trackWebKeyboard, []);
   // Outside the session guard, which sends a signed-out person to the sign-in page.
   useEffect(() => holdLink(location.hash), []);
   return (

@@ -387,7 +387,7 @@ test("Journal keeps its bin private, restores the words and photo, then deletes 
     await expect(confirm).toContainText("Photos stay in your journal folder in Drive.");
     await confirm.getByRole("button", { name: "Delete for good", exact: true }).click();
     await expect(deleted.getByRole("status")).toHaveText(
-      `“${title}” deleted for good. 1 photo was kept because we couldn't check whether it was still in use.`,
+      `“${title}” deleted for good. Photos stay in your journal folder in Drive.`,
       { timeout: 60_000 },
     );
     await settled(page);
@@ -432,7 +432,7 @@ test("Journal keeps both the bookmarked photo and the unlinked photo in Drive", 
       .getByRole("button", { name: "Delete for good", exact: true })
       .click();
     await expect(deleted.getByRole("status")).toHaveText(
-      `“${title}” deleted for good. 2 photos were kept because we couldn't check whether they were still in use.`,
+      `“${title}” deleted for good. Photos stay in your journal folder in Drive.`,
       { timeout: 60_000 },
     );
     await settled(page);
@@ -474,9 +474,10 @@ test("Journal reports a refused bin and keeps the photo when the listing fails",
       .getByRole("alertdialog")
       .getByRole("button", { name: "Delete for good", exact: true })
       .click();
-    await expect(deleted.getByRole("status")).toContainText("1 photo was kept", {
-      timeout: 60_000,
-    });
+    await expect(deleted.getByRole("status")).toHaveText(
+      `“${title}” deleted for good. Photos stay in your journal folder in Drive.`,
+      { timeout: 60_000 },
+    );
     await podTrouble(page);
     await settled(page);
     await contents([photo], [copy]);

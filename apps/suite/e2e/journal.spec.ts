@@ -8,6 +8,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { HILLS_PNG } from "../src/lib/demo-pod/binaries";
 import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
+import { savedSnapshot } from "./demo-storage";
 import { searchFor } from "./header-search";
 import { historySettled } from "./history";
 import { saveInReach } from "./journal-bookmarks-keyboard";
@@ -181,6 +182,29 @@ test("restores an entry from Recently deleted, then deletes it for good", async 
   await expect(section.getByRole("heading", { name: "Recently deleted" })).toBeFocused();
   await show(page, "Entries");
   await expect(entry).toBeVisible();
+  // Attach a real photo before deleting for good. Check what is saved on the pod
+  // after a reload, independently of the pictures Journal keeps in memory.
+  const pictures = async () =>
+    (await savedSnapshot(page)).resources.filter(
+      ([url, file]) =>
+        new URL(url).pathname.includes("/journal/") && file.contentType.startsWith("image/"),
+    );
+  const before = new Set((await pictures()).map(([url]) => url));
+  await entry.click();
+  await page.locator(".jn-reader").getByRole("button", { name: "Edit entry", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit entry", exact: true });
+  await edit.getByLabel("Attach photos").setInputFiles({
+    name: "the-hills.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(HILLS_PNG),
+  });
+  await expect(edit.getByRole("button", { name: "Remove the-hills.png" })).toBeVisible();
+  await edit.getByRole("button", { name: "Save entry", exact: true }).click();
+  await expect(edit).toBeHidden();
+  await saved(page);
+  const attached = async () => (await pictures()).filter(([url]) => !before.has(url));
+  await expect.poll(attached).toHaveLength(1);
+  const photos = await attached();
   await remove();
   await openDeleted();
   await section.getByRole("button", { name: `Delete for good “${name}”` }).click();
@@ -195,8 +219,13 @@ test("restores an entry from Recently deleted, then deletes it for good", async 
   await accessible(page);
   await dialog.getByRole("button", { name: "Delete for good", exact: true }).click();
   await expect(section.getByRole("status")).toContainText(`“${name}” deleted for good.`);
+  await expect(section.getByRole("status")).toContainText(
+    "Photos stay in your journal folder in Drive.",
+  );
+  await historySettled(page);
   await page.reload();
   await expect(section.getByText("Nothing here.")).toBeVisible();
+  expect(await attached()).toEqual(photos);
   await show(page, "Entries");
   await expect(page.locator(".jn-entry").first()).toBeVisible();
   await expect(entry).toHaveCount(0);

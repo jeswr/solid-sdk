@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { JournalPage } from "../../src/apps/journal/components/journal-page";
 import { createJournalDrafts } from "../../src/apps/journal/lib/drafts";
 import type { useJournal } from "../../src/apps/journal/state/journal-context";
+import { WebKeyboard } from "../../src/shell/phone/keyboard";
 
 vi.mock("../../src/apps/journal/state/journal-context", () => ({
   useJournal: () => state,
@@ -1016,11 +1017,20 @@ it("cancels a print job still waiting for a photo when Recently deleted opens", 
 
 it("tracks the visible top of a phone browser while writing and tapping Save", async () => {
   const viewport = Object.assign(new EventTarget(), { height: 900, offsetTop: 0 });
+  const listen = vi.spyOn(viewport, "addEventListener");
   vi.stubGlobal("visualViewport", viewport);
   vi.stubGlobal("innerHeight", 900);
   vi.stubGlobal("innerWidth", 375);
   vi.stubGlobal("matchMedia", () => ({ matches: true, addListener() {}, removeListener() {} }));
-  await render();
+  await act(async () =>
+    root.render(
+      <>
+        <WebKeyboard />
+        <JournalPage />
+      </>,
+    ),
+  );
+  expect(listen.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1);
   await click("New entry");
   const html = document.documentElement;
   expect(document.activeElement).toBe(words());

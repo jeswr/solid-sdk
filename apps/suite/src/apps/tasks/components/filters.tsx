@@ -19,9 +19,9 @@ import {
 import { Ellipsis, Filter } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
-import { trackKeyboard } from "@/shell/phone/keyboard";
+import { keepKeyboard, watchKeyboardFields } from "@/shell/phone/keyboard";
 import { ModelError } from "../lib/model/errors";
 import {
   type AnyFilter,
@@ -236,34 +236,12 @@ function FilterDialog({
   const query: FilterQuery = ticked?.query ?? (filter?.query.v === 1 ? filter.query : { v: 1 });
   const [written, setWritten] = useState(filter?.query.v === 2 ? filter.query.text : undefined);
   const form = useRef<HTMLFormElement>(null);
-  // PhoneChrome already runs this in the native app. Web dialogs need the
-  // same visual viewport inset while the keyboard covers the Save row.
-  useEffect(() => {
-    if (
-      process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
-      window.matchMedia("(pointer: coarse)").matches
-    )
-      return trackKeyboard();
-  }, []);
   // The dialog's portal can mount after its parent. Observe it when the form arrives.
   const attachForm = useCallback((element: HTMLFormElement | null) => {
     form.current = element;
-    const dialog = element?.closest('[data-slot="dialog-content"]');
-    if (!dialog || typeof ResizeObserver === "undefined") return;
-    // The keyboard can shrink the dialog after the browser has focused the field.
-    const observer = new ResizeObserver(() => {
-      const field = document.activeElement;
-      if (
-        document.documentElement.hasAttribute("data-phone-keyboard") &&
-        (window.visualViewport?.scale ?? 1) <= 1.01 &&
-        field &&
-        form.current?.contains(field)
-      )
-        field.scrollIntoView({ block: "nearest", inline: "nearest" });
-    });
-    observer.observe(dialog);
+    const stop = watchKeyboardFields(element);
     return () => {
-      observer.disconnect();
+      stop?.();
       form.current = null;
     };
   }, []);
@@ -493,11 +471,17 @@ function FilterDialog({
             <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" onMouseDown={keepKeyboard} disabled={busy}>
               {busy ? "Saving…" : "Save"}
             </Button>
             {copy && (
-              <Button type="submit" name="copy" variant="outline" disabled={busy}>
+              <Button
+                type="submit"
+                name="copy"
+                variant="outline"
+                onMouseDown={keepKeyboard}
+                disabled={busy}
+              >
                 Save as new
               </Button>
             )}

@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import type { ReactNode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { draftKey, readDraft } from "../../src/apps/tasks/state/session-draft";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
+import { mailDraftLink, readMailDraft } from "../../src/lib/mail-draft";
 import { act, h, key, mount } from "../drive-ui-dom";
-import { webId } from "./pod";
+import { storage, webId } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 
 let pathname = "/tasks/inbox";
@@ -100,6 +102,41 @@ it("opens the composer for the launcher's New task and drops the request (sst-23
   } finally {
     removeEventListener("tasks:quick-add", opened);
   }
+});
+
+it("opens Mail's task in a fresh app session and removes the one-use request", async () => {
+  sessionStorage.clear();
+  const owner = { mode: "demo", webId, storageUrl: storage } as const;
+  const description = "From this email: https://suite.example/mail/t/abc";
+  const link = mailDraftLink(owner, { title: "Boiler tomorrow p1", description });
+  const url = new URL(link, window.location.origin);
+  pathname = url.pathname;
+  search = url.search.slice(1);
+  session = { status: "ready", session: { ...owner } };
+  await mount(h(StrictMode, null, h(TasksApp, null, "View content")));
+  expect(replace).toHaveBeenCalledExactlyOnceWith("/tasks/inbox");
+  const dialog = document.querySelector('[role="dialog"]');
+  const [title, body] = dialog?.querySelectorAll("textarea") ?? [];
+  expect(title?.value).toBe("Boiler tomorrow p1");
+  expect(body?.value).toBe(description);
+  expect(dialog?.textContent).not.toContain("Remove Tomorrow");
+  expect(dialog?.textContent).toContain("P4");
+  expect(readMailDraft(owner, "task", url.searchParams)).toBeUndefined();
+  expect(Object.values(sessionStorage).join(" ")).not.toMatch(/Boiler tomorrow|mail\/t\/abc/);
+  if (!body) throw new Error("Missing task description");
+  const amended = `${description}\nCall Anna first.`;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      body,
+      amended,
+    );
+    body.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(readDraft(`${draftKey(webId, "quick-add")} given`)).toMatchObject({
+    title: "Boiler tomorrow p1",
+    description: amended,
+  });
+  sessionStorage.clear();
 });
 
 it("fills the form with the words another app sends, saves nothing and clears the address", async () => {

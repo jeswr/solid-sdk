@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { expect, type Locator, type Page } from "@playwright/test";
+import { hideKeyboard, keyboardOverlay, panKeyboard } from "./touch";
 
 /** Check both a resized page and an overlay, including a browser which pans up to the
  * focused field. Tap the measured centre before dismissal, without locator auto-scroll. */
@@ -35,35 +36,18 @@ export async function saveInReach(page: Page, fields: Locator[], save: Locator) 
     await check(0);
     if (phone) {
       await page.setViewportSize(size);
-      await page.evaluate((height) => {
-        const view = window.visualViewport as VisualViewport;
-        Object.defineProperty(view, "height", { configurable: true, value: height });
-        view.dispatchEvent(new Event("resize"));
-      }, height);
-      const html = page.locator("html");
-      await expect(html).toHaveAttribute("data-phone-keyboard", "");
+      await keyboardOverlay(page, height);
       await check(0);
       const top = 120;
-      await page.evaluate((top) => {
-        const view = window.visualViewport as VisualViewport;
-        Object.defineProperty(view, "offsetTop", { configurable: true, value: top });
-        view.dispatchEvent(new Event("scroll"));
-      }, top);
+      await panKeyboard(page, top);
       await check(top);
-      await expect(html).toHaveAttribute("data-phone-keyboard", "");
+      await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
     }
     const box = await save.boundingBox();
     if (!box) throw new Error("Save is hidden");
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   } finally {
-    if (phone) {
-      await page.evaluate(() => {
-        const view = window.visualViewport as VisualViewport;
-        Reflect.deleteProperty(view, "height");
-        Reflect.deleteProperty(view, "offsetTop");
-        view.dispatchEvent(new Event("resize"));
-      });
-    }
+    if (phone) await hideKeyboard(page);
     await page.setViewportSize(size);
   }
 }

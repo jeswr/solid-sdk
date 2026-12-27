@@ -42,6 +42,7 @@ import {
   useState,
 } from "react";
 import { dateLocale } from "@/lib/dates";
+import { MAIL_PARAM, readMailDraft } from "@/lib/mail-draft";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   asDate,
@@ -562,7 +563,11 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
   const editing = useCalendarEditing();
   const { view: backgroundView } = useCalendarNavigation();
   const params = useSearchParams();
-  const [loaded, setLoaded] = useState<StoredItem<CalendarEvent>>();
+  const [loaded, setLoaded] = useState<{
+    item: StoredItem<CalendarEvent>;
+    request?: string | null;
+    mail?: ReturnType<typeof readMailDraft>;
+  }>();
   const [error, setError] = useState("");
   const occurrence = params.get("occurrence");
   const start = params.get("start");
@@ -570,6 +575,7 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
   const cal = params.get("cal");
   const suggested = params.get("name") ?? params.get("title") ?? "";
   const about = params.get("description") ?? params.get("text") ?? "";
+  const fromMail = params.get(MAIL_PARAM);
   const date =
     params.get("d") ??
     params.get("return")?.match(/[?&]d=(\d{4}-\d{2}-\d{2})/)?.[1] ??
@@ -587,8 +593,9 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
         const convert = (s: string): CalendarDate => (s.length === 10 ? s : new Date(s));
         const usual = newEventTimes(date);
         const begin = start ? convert(start) : usual.start;
+        const mail = editing?.draft ? undefined : readMailDraft(session, "event", params);
         const data = editing?.draft ?? {
-          ...suggestedText(params),
+          ...suggestedText(mail?.fields ?? params),
           start: begin,
           end: end
             ? convert(end)
@@ -602,7 +609,11 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
         if (data.end !== undefined) asDate(data.end);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey(data.start)))
           throw new Error("Invalid event dates");
-        setLoaded({ url: "", etag: null, data: withDefaultReminder(data, defaultReminder) });
+        setLoaded({
+          item: { url: "", etag: null, data: withDefaultReminder(data, defaultReminder) },
+          request: fromMail,
+          mail,
+        });
         editing?.consumeDraft();
       } else {
         if (elsewhere && (!elsewhere.calendar || isReadOnly(elsewhere.calendar))) {
@@ -614,7 +625,9 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
           return;
         }
         const url = decodeEventRef(eventRef, session.storageUrl, known);
-        const prepare = (item: StoredItem<CalendarEvent>) => withSourceCalendar(item, known);
+        const prepare = (item: StoredItem<CalendarEvent>) => ({
+          item: withSourceCalendar(item, known),
+        });
         const local = localEventItem(url, writes);
         if (local) setLoaded(prepare(local));
         else
@@ -639,7 +652,19 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     return () => {
       live = false;
     };
-  }, [eventRef, session, calendars.status, opening, start, end, cal, suggested, about, date]);
+  }, [
+    eventRef,
+    session,
+    calendars.status,
+    opening,
+    start,
+    end,
+    cal,
+    suggested,
+    about,
+    date,
+    fromMail,
+  ]);
   return (
     <>
       <div className="cal-editor-background">
@@ -648,7 +673,12 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
       {calendars.status === "error" ? null : error ? (
         <div role="alert">{error}</div>
       ) : loaded ? (
-        <EventEditor key={`${eventRef}:${loaded.etag}`} item={loaded} occurrence={occurrence} />
+        <EventEditor
+          key={`${eventRef}:${loaded.item.etag}:${loaded.request ?? ""}`}
+          item={loaded.item}
+          mail={loaded.mail}
+          occurrence={occurrence}
+        />
       ) : (
         <LoadingSkeleton label="Loading event" />
       )}
@@ -657,9 +687,11 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
 }
 function EventEditor({
   item,
+  mail,
   occurrence,
 }: {
   item: StoredItem<CalendarEvent>;
+  mail: ReturnType<typeof readMailDraft>;
   occurrence: string | null;
 }) {
   const { calendars, known, writable, returnPlace, setSavedEvent, session, createFirst } =
@@ -706,7 +738,7 @@ function EventEditor({
   // the form and is saved, until the person sets the date by hand or keeps the title as typed.
   const [readsTitle, setReadsTitle] = useState(false);
   const datedByHand = useRef(false);
-  const keptTitle = useRef(params.has("title") || params.has("name"));
+  const keptTitle = useRef(!!mail || params.has("title") || params.has("name"));
   const read =
     readsTitle && !item.url
       ? readTitle(
@@ -746,8 +778,11 @@ function EventEditor({
   const [scope, setScope] = useState<"save" | "delete">();
   const [busy, setBusy] = useState(false);
   const [suggested] = useState(() =>
-    item.url ? { people: [], emails: [], omitted: false } : suggestedGuests(params, session.webId),
+    item.url
+      ? { people: [], emails: [], omitted: false }
+      : suggestedGuests(mail?.fields ?? params, session.webId),
   );
+  useEffect(() => mail?.clear(), [mail]);
   const [guests, setGuests] = useState<GuestList>(suggested);
   const [query, setQuery] = useState("");
   const [review, setReview] = useState<CalendarEvent>();

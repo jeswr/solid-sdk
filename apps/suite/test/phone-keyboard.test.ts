@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { trackKeyboard } from "../src/shell/phone/keyboard";
+import { trackKeyboard, watchKeyboardFields } from "../src/shell/phone/keyboard";
 
 const root = document.documentElement;
 const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
@@ -44,4 +44,47 @@ it("covers nothing where the keyboard makes the page shorter", () => {
   expect(inset()).toBe("0px");
   stop();
   expect(inset()).toBe("");
+});
+
+it("keeps a panned overlay in place between losing focus and the button click", () => {
+  const action = document.body.appendChild(document.createElement("button"));
+  document.getElementById("name")?.focus();
+  keyboard(420, 120);
+  action.focus();
+  expect(root.hasAttribute("data-phone-keyboard")).toBe(true);
+  expect(inset()).toBe("300px");
+  expect(root.style.getPropertyValue("--keyboard-offset")).toBe("120px");
+  keyboard(0);
+  expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
+  expect(inset()).toBe("0px");
+  expect(root.style.getPropertyValue("--keyboard-offset")).toBe("0px");
+});
+
+it("follows typed fields without ResizeObserver, except during zoom and after closing", () => {
+  vi.stubGlobal("ResizeObserver", undefined);
+  const form = document.createElement("form");
+  expect(watchKeyboardFields(null)).toBeUndefined();
+  expect(watchKeyboardFields(form)).toBeUndefined();
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.dataset.slot = "dialog-content";
+  dialog.append(form);
+  const input = form.appendChild(document.createElement("textarea"));
+  const button = form.appendChild(document.createElement("button"));
+  input.scrollIntoView = vi.fn();
+  button.scrollIntoView = vi.fn();
+  const disconnect = watchKeyboardFields(form);
+  document.getElementById("name")?.focus();
+  keyboard(400);
+  input.focus();
+  expect(input.scrollIntoView).toHaveBeenCalledOnce();
+  button.focus();
+  expect(button.scrollIntoView).not.toHaveBeenCalled();
+  Object.assign(viewport, { scale: 2 });
+  input.focus();
+  expect(input.scrollIntoView).toHaveBeenCalledOnce();
+  Object.assign(viewport, { scale: 1 });
+  disconnect?.();
+  button.focus();
+  input.focus();
+  expect(input.scrollIntoView).toHaveBeenCalledOnce();
 });

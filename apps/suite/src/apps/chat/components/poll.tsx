@@ -19,6 +19,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Check, ListChecks, Plus, X } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { keepKeyboard, watchKeyboardFields } from "@/shell/phone/keyboard";
 import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
 import { classifyChatError, type Message } from "../lib/client";
 import {
@@ -442,7 +443,7 @@ export function PollButton({
             Everyone in the conversation can vote, and sees who chose what.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={(event) => void submit(event)} noValidate>
+        <form ref={watchKeyboardFields} onSubmit={(event) => void submit(event)} noValidate>
           <div className="chat-poll-fields">
             <div>
               <Label htmlFor={`${id}-question`}>Question</Label>
@@ -491,7 +492,13 @@ export function PollButton({
                 ))}
               </ul>
               {rows.length < MAX_POLL_ANSWERS && (
-                <Button type="button" size="sm" variant="ghost" onClick={add}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onMouseDown={keepKeyboard}
+                  onClick={add}
+                >
                   <Plus size={16} aria-hidden="true" /> Add answer
                 </Button>
               )}
@@ -518,7 +525,7 @@ export function PollButton({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={sending || disabled}>
+            <Button type="submit" onMouseDown={keepKeyboard} disabled={sending || disabled}>
               {sending ? "Creating…" : "Create"}
             </Button>
           </DialogFooter>

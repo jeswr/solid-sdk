@@ -195,7 +195,6 @@ export function BookmarksProvider({
               `Your pod can't keep deleted bookmarks, so ${count === 1 ? "this one was" : `${count.toLocaleString("en-GB")} were`} deleted for good.`,
             );
           },
-          new URL("journal/", session.storageUrl).href,
         );
         setBin(deleted);
         setStore(opened);

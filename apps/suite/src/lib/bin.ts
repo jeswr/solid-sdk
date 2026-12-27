@@ -42,8 +42,6 @@ export interface BinItem<T> extends DeletionTime {
   etag: string;
   /** Where the item lived, and is restored to. */
   original: string;
-  /** Last modification the pod reported for the copy, independent of the writer's clock. */
-  storedAt?: Date;
   data: T;
 }
 export interface BinOptions<T> {
@@ -68,7 +66,7 @@ export interface Bin<T> {
   list(): Promise<{ items: BinItem<T>[]; unreadable: number; incomplete?: boolean }>;
   /** Puts the item back and returns its address: the original one when it is free. */
   restore(item: BinItem<T>): Promise<string>;
-  /** Only a confirmed delete returns the document. A stale action never authorises photo deletion. */
+  /** Only a confirmed delete returns the document. */
   remove(item: BinItem<T>): Promise<BinItem<T> | "gone">;
 }
 
@@ -466,7 +464,6 @@ export function createBin<T>({
               data,
               ageMs: typeof clock === "number" ? ageMs : null,
               ...(typeof clock === "object" && ageMs !== null && { minimumAgeMs: ageMs }),
-              ...(modified && { storedAt: modified }),
             });
           } catch (error) {
             if (isGone(error)) incomplete = true;
@@ -515,25 +512,11 @@ export function createBin<T>({
         try {
           const { original, deletedAt, etag, data } = await current(item);
           if (!etag) changed(item.url);
-          // The date from a listing (or an old tab) must never authorise deletion of a
-          // newer attachment. Confirm it against the exact copy while that still exists.
-          let storedAt: Date | undefined;
-          if (item.storedAt) {
-            const head = await storage.head(item.url, { revalidate: true });
-            if (head.etag !== etag) changed(item.url);
-            if (head.lastModified)
-              storedAt = new Date(Math.min(head.lastModified.getTime(), item.storedAt.getTime()));
-          }
+          // Never delete a copy that changed since the document was verified.
+          if ((await storage.head(item.url, { revalidate: true })).etag !== etag) changed(item.url);
           await requireMoved(original, item.url, "remove");
           await storage.delete(item.url, { ifMatch: etag });
-          return {
-            url: item.url,
-            etag,
-            original,
-            deletedAt,
-            data,
-            ...(storedAt && { storedAt }),
-          };
+          return { url: item.url, etag, original, deletedAt, data };
         } catch (error) {
           if (isGone(error) || (uncertain(error) && (await version(item.url)) === "gone"))
             return "gone" as const;

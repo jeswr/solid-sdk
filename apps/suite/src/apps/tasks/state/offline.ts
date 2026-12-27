@@ -31,7 +31,13 @@ import {
 } from "../lib/model/trash-store";
 import type { PrivateIndexAccess } from "../lib/model/type-index";
 import { archiveJournalKey } from "./archive-journal";
-import { CACHE_PREFIX, cacheKey, purgeCacheKey, replayStateOnly } from "./offline-cache-key";
+import {
+  CACHE_PREFIX,
+  cacheKey,
+  closingDeleteKey,
+  purgeCacheKey,
+  replayStateOnly,
+} from "./offline-cache-key";
 import { forgetSavedDocuments, type SavedDocuments } from "./saved-documents";
 
 export const TASKS_REPLAY = "tasks.intent.v1";
@@ -54,6 +60,7 @@ export function clearTasksCache(
   try {
     storage?.removeItem(cacheKey(webId, storageUrl));
     storage?.removeItem(archiveJournalKey(webId, storageUrl));
+    storage?.removeItem(closingDeleteKey(webId, storageUrl));
   } catch {
     /* Unavailable storage. */
   }

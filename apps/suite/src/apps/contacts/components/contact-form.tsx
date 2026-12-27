@@ -28,10 +28,11 @@ import {
 import { Link2, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type FieldErrors, type FieldPath, useFieldArray, useForm } from "react-hook-form";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { keepKeyboard } from "@/shell/phone/keyboard";
 import {
   type ContactFormValues,
   contactFormData,
@@ -68,12 +69,6 @@ import { ContactPhotoField } from "./contact-photo-field";
 import { ownRegion, useProfileFill } from "./contact-profile";
 import { NewLabelField } from "./new-label-field";
 import { PointKindSelect } from "./point-kind";
-
-// Moving focus off the field can put the bar below the finger before the click arrives.
-function keepKeyboard(event: MouseEvent<HTMLButtonElement>) {
-  if (event.button === 0 && document.documentElement.hasAttribute("data-phone-keyboard"))
-    event.preventDefault();
-}
 
 export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const state = useContact(contactRef ?? "");

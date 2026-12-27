@@ -1,14 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import {
-  aboveKeyboard,
-  createRoom,
-  keyboardOverlay,
-  onPhone,
-  resetChatDemo,
-  send,
-} from "./helpers";
+import { finger, keyboardOverlay, type Point, panKeyboard } from "../touch";
+import { aboveKeyboard, createRoom, onPhone, resetChatDemo, send } from "./helpers";
 
 // The conversation itself: where the focus goes, what a finger does, and how it fits the screen.
 test.use({ locale: "en" });
@@ -111,20 +105,6 @@ test("a conversation fits the screen: nothing sticks out, and few messages sit b
 
 test.describe("with a finger", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
-  type Point = [number, number];
-  async function finger(page: Page) {
-    const session = await page.context().newCDPSession(page);
-    const point = (type: string, at?: Point) =>
-      session.send("Input.dispatchTouchEvent", {
-        type: type as "touchStart",
-        touchPoints: at ? [{ x: at[0], y: at[1] }] : [],
-      });
-    return {
-      down: (at: Point) => point("touchStart", at),
-      move: (at: Point) => point("touchMove", at),
-      up: () => point("touchEnd"),
-    };
-  }
   async function inside(message: Locator): Promise<Point> {
     const box = await message.locator(".chat-message-text").boundingBox();
     if (!box) throw new Error("The message is not on screen");
@@ -231,5 +211,10 @@ test.describe("Phone keyboard", () => {
     await expect(page.getByRole("article").filter({ hasText: "Line 12" })).toContainText("edited");
     await expect(field).toBeFocused();
     await aboveKeyboard(form);
+    // The browser may pan to the caret after a tap. Both ends of the room must stay in view.
+    await panKeyboard(page, 120);
+    await aboveKeyboard(back, 380, 120);
+    await aboveKeyboard(form, 380, 120);
+    await aboveKeyboard(field, 380, 120);
   });
 });
