@@ -24,6 +24,7 @@ import { createBucketer } from "../stats/buckets";
 import { convertUnit } from "../units";
 
 export type HealthStore = ReturnType<typeof createHealthStore>;
+export type WriteChecks = Pick<WriteOptions, "onAttempt" | "onAccepted">;
 export type MetricId =
   | "steps"
   | "heartRate"
@@ -317,9 +318,10 @@ export async function changeShard(
   {
     folder,
     ...options
-  }: Pick<WriteOptions, "onAttempt" | "onUnconfirmed"> & {
-    folder?: "doses/";
-  } = {},
+  }: WriteChecks &
+    Pick<WriteOptions, "onUnconfirmed"> & {
+      folder?: "doses/";
+    } = {},
 ): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     options.onAttempt?.();

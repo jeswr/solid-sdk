@@ -26,6 +26,7 @@ import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { containerExists } from "@/lib/existing-container";
 import { mapConcurrent } from "@/lib/parallel";
+import { completedPut, PutCompletedAfterSignOut } from "@/lib/session/account-fetch";
 import { gpxToWorkout } from "./gpx.js";
 import {
   addMeasurement,
@@ -53,6 +54,8 @@ export interface WriteOptions {
   readonly confirm?: boolean;
   /** Last synchronous check after serialization and privacy checks, just before the PUT. */
   readonly onAttempt?: (() => void) | undefined;
+  /** The pod acknowledged this PUT, even if the original session now rejects its reply. */
+  readonly onAccepted?: () => void;
   /** Only a PUT that might have landed despite the error needs an Undo receipt. */
   readonly onUnconfirmed?: (() => void) | undefined;
 }
@@ -229,9 +232,11 @@ export function createHealthStore(
         }),
         "write",
       );
+      if (completedPut(written)) options.onAccepted?.();
       if (options.confirm !== false) await confirm(url, written);
       return written;
     } catch (error) {
+      if (error instanceof PutCompletedAfterSignOut) options.onAccepted?.();
       if (
         !(error instanceof HealthIoError && error.status < 500) &&
         !(error instanceof HealthPrivacyError && error.removed)

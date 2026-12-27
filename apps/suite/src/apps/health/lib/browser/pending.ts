@@ -4,7 +4,13 @@ import { deviceWritesEnded } from "@/lib/session/device-storage";
 import type { PodSession } from "@/lib/session/pod-session";
 import { type DoseRecord, doseIri, removeDose, sameAnswer } from "../data/doses";
 import { MOST_IN_A_MONTH } from "../data/import";
-import { changeShard, type HealthStore, MANUAL, readShard } from "../data/metrics";
+import {
+  changeShard,
+  type HealthStore,
+  MANUAL,
+  readShard,
+  type WriteChecks,
+} from "../data/metrics";
 import {
   addMeasurement,
   doses,
@@ -17,6 +23,7 @@ import {
   sameReading,
   storedReading,
 } from "../model";
+import { HealthPrivacyError } from "../model/privacy";
 import { withQueueLock } from "./entry-lock";
 import { HEALTH_PENDING_PREFIX } from "./pending-key";
 
@@ -116,22 +123,33 @@ function processEntry(account: Account, candidate: PendingEntry, action: Action)
     if (!active(account) || !present()) throw stale;
   };
   return withQueueLock(async () => {
+    let accepted = false;
+    const checks = {
+      onAttempt: check,
+      onAccepted: () => {
+        accepted = true;
+      },
+    };
     let confirmed = false;
     let settled = false;
     try {
       check();
       if (action.kind === "send") {
-        await writeEntry(action.store, account.webId, entry, check);
+        await writeEntry(action.store, account.webId, entry, checks);
         confirmed = true;
       }
       if (
         entry.type === "dose" &&
         (action.kind === "undo" || (action.kind === "send" && action.undoRequested?.()))
       ) {
-        await removeDose(action.store, pendingDose(action.store, entry), check);
+        await removeDose(action.store, pendingDose(action.store, entry), checks);
       }
       confirmed = true;
     } catch (error) {
+      // A sign-out can reject the PUT's reply or the following privacy check.
+      // Preserve a copy if that check actually removed the newly created file.
+      if (accepted && !active(account) && !(error instanceof HealthPrivacyError && error.removed))
+        confirmed = true;
       if (error !== stale) throw error;
     } finally {
       if (confirmed && present()) {
@@ -190,7 +208,7 @@ export async function writeManual(
   store: HealthStore,
   owner: string,
   readings: readonly Measurement[],
-  stillQueued?: () => void,
+  checks?: WriteChecks,
 ) {
   const path = `observations/${monthKey((readings[0] as Measurement).at)}.ttl`;
   await changeShard(
@@ -222,7 +240,7 @@ export async function writeManual(
       }
       return true;
     },
-    { onAttempt: stillQueued },
+    checks,
   );
 }
 
@@ -232,10 +250,10 @@ async function writeEntry(
   store: HealthStore,
   owner: string,
   entry: PendingEntry,
-  stillQueued: () => void,
+  checks: WriteChecks,
 ) {
   if (entry.type === "reading")
-    return writeManual(store, owner, manualReadings(store, entry), stillQueued);
+    return writeManual(store, owner, manualReadings(store, entry), checks);
   const dose = pendingDose(store, entry);
   const url = dose.iri.split("#")[0] as string;
   await changeShard(
@@ -274,6 +292,6 @@ async function writeEntry(
       putDose(document, { ...dose, medication: statement.medication, patient: owner });
       return true;
     },
-    { folder: "doses/", onAttempt: stillQueued },
+    { folder: "doses/", ...checks },
   );
 }

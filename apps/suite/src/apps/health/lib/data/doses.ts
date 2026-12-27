@@ -19,7 +19,7 @@ import {
   putDose,
   type Range,
 } from "../model";
-import { changeShard, type HealthStore, readShard } from "./metrics";
+import { changeShard, type HealthStore, readShard, type WriteChecks } from "./metrics";
 import {
   type ClinicalRecord,
   canDelete,
@@ -107,7 +107,7 @@ export const sameAnswer = (a: DoseRecord, b: DoseRecord) =>
 export async function removeDose(
   store: HealthStore,
   dose: DoseRecord,
-  stillQueued?: () => void,
+  queued?: WriteChecks,
 ): Promise<void> {
   await changeShard(
     store,
@@ -116,13 +116,13 @@ export async function removeDose(
       // Only an online tap can be saved under an existing address. The offline
       // sender always creates its own ID. Check the answer on every attempt.
       const match = doses(document).find(
-        (other) => other.iri === dose.iri || (!stillQueued && sameDose(other, dose)),
+        (other) => other.iri === dose.iri || (!queued && sameDose(other, dose)),
       );
       if (!match) return false;
       if (!sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
       return dropDose(document, match.iri);
     },
-    { folder: "doses/", onAttempt: stillQueued },
+    { folder: "doses/", ...queued },
   );
 }
 /**

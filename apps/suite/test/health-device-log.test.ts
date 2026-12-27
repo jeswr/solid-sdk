@@ -20,6 +20,7 @@ import type { HealthStore } from "../src/apps/health/lib/data/metrics";
 import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { HealthIoError } from "../src/apps/health/lib/model";
+import { HealthPrivacyError } from "../src/apps/health/lib/model/privacy";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import {
   allowDeviceWrites,
@@ -28,10 +29,14 @@ import {
 } from "../src/lib/session/device-storage";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { countKeptChanges, keptChangesPhrase } from "../src/shell/lib/settings-offline";
+import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { eventually } from "./health-ui-harness";
 
 const { useDeviceLog } = await import("../src/apps/health/state/device-log");
+const { ShellPodSessionProvider, usePodSessionState } = await import(
+  "../src/lib/session/shell-pod-session"
+);
 
 const root = "https://device.test/";
 const owner = `${root}profile#me`;
@@ -77,6 +82,112 @@ async function tab(store: HealthStore, active = () => true) {
   const view = await mount(h(Sender));
   return { ...view, finished };
 }
+
+it("retains the reading when the privacy check removed it before sign-out", async () => {
+  const store = createHealthDataStore(createDemoPod({ root }).fetch, root, owner);
+  let active = true;
+  keepEntry(account, reading);
+  vi.spyOn(store, "write").mockImplementationOnce(async (_path, _document, _condition, checks) => {
+    checks?.onAccepted?.();
+    active = false;
+    throw new HealthPrivacyError(true);
+  });
+  await expect(sendEntry(store, { ...account, active: () => active }, reading)).rejects.toThrow(
+    HealthPrivacyError,
+  );
+  expect(waiting(account).entries).toEqual([reading]);
+});
+
+it.each([
+  "accepted",
+  "checking",
+  "replacement",
+  "refused",
+  "pending",
+  "folder",
+  "read",
+  "lost",
+] as const)("settles only the original reading when the shell ends the session during a PUT (%s)", async (result) => {
+  const pod = createDemoPod({ root });
+  const user = {
+    id: "demo",
+    kind: "demo",
+    name: "Example",
+    webId: owner,
+    storageUrl: root,
+  } as const;
+  const path = "observations/2026-11.ttl";
+  let active = true;
+  let accepted = false;
+  let session!: PodSession;
+  function Capture() {
+    const state = usePodSessionState();
+    if (state.status === "ready") session = state.session;
+    return null;
+  }
+  const changed = { ...reading, note: "Replacement" };
+  const accounts: AccountsContextValue = {
+    active: user,
+    accounts: [user],
+    status: "ready",
+    isActiveAccount: () => active,
+    fetchFor: () => accounts.fetch,
+    fetch: async (input, init) => {
+      if (accepted) active = false; // Sign out as the post-write privacy check starts.
+      if (result === "read" && !init?.method) active = false;
+      const put = init?.method === "PUT";
+      if (put && String(input).endsWith(path)) {
+        if (result === "refused" || result === "pending") {
+          active = false;
+          return new Response(null, { status: result === "refused" ? 403 : 202 });
+        }
+        const reply = await pod.fetch(input, init);
+        expect(reply.ok).toBe(true);
+        if (result === "lost") {
+          active = false;
+          throw new TypeError("Failed to fetch");
+        }
+        accepted = true;
+        if (result === "replacement") {
+          localStorage.removeItem(localStorage.key(0) as string);
+          keepEntry(account, changed);
+        }
+        if (result !== "checking") active = false;
+        return reply;
+      }
+      const reply = await pod.fetch(input, init);
+      if (put && result === "folder" && reply.ok) active = false;
+      return reply;
+    },
+    signIn: vi.fn(),
+    signInDemo: vi.fn(),
+    signInWith: vi.fn(),
+    add: vi.fn(),
+    switchTo: vi.fn(),
+    signOut: vi.fn(),
+    signOutAll: vi.fn(),
+    reauth: vi.fn(),
+  };
+  await mount(h(ShellPodSessionProvider, { accounts, children: h(Capture) }));
+  const store = createHealthDataStore(session.fetch, root, owner);
+  keepEntry(session, reading);
+  const other = { ...account, webId: `${root}other#me` };
+  keepEntry(other, reading);
+  await expect(sendEntry(store, session, reading)).rejects.toThrow();
+  expect(active).toBe(false);
+  await expect(session.fetch(store.base + path)).rejects.toThrow("Sign in to continue");
+  expect(waiting(other).entries).toEqual([reading]);
+  expect(waiting(account).entries).toEqual(
+    result === "replacement" ? [changed] : accepted ? [] : [reading],
+  );
+  if (result === "accepted") {
+    const next = createHealthDataStore(pod.fetch, root, owner);
+    const saved = await next.read(path);
+    await next.remove(path, saved.etag as string);
+    expect(await sendEntry(next, account, reading)).toBe(false);
+    await expect(next.read(path)).rejects.toMatchObject({ status: 404 });
+  }
+});
 
 it.each([
   "same",
