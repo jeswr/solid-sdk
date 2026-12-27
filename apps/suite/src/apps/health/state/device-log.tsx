@@ -22,9 +22,9 @@ import {
   LogConflict,
   type PendingDose,
   type PendingEntry,
+  prepareDoseUndo,
   sendEntry,
   stillWaiting,
-  undoEntry,
   waiting,
 } from "../lib/browser/pending";
 import { HEALTH_PENDING_PREFIX } from "../lib/browser/pending-key";
@@ -66,11 +66,6 @@ export function useDeviceLog(
   const [sentDoses, setSentDoses] = useState<PendingDose[]>([]);
   const [failures, setFailures] = useState(new Map<string, Error>());
   const busy = useRef(false);
-  const transfer = useRef<{
-    entry: PendingEntry;
-    undo: boolean;
-    done: Promise<boolean>;
-  } | null>(null);
   const tried = useRef(new Set<string>());
   const live = useRef(false);
   const refresh = useCallback(() => {
@@ -146,22 +141,12 @@ export function useDeviceLog(
     },
     [refresh, session],
   );
-  // Register a tap immediately, before the ordinary mutation queue waits for
-  // the send. Its owner can then undo under the same lock, before settlement.
   const prepareUndo = useCallback(
     (entry: PendingDose, local: boolean) => {
-      const current = transfer.current;
-      if (current && JSON.stringify(current.entry) === JSON.stringify(entry)) {
-        current.undo = true;
-        return () => current.done;
-      }
-      if (local) {
-        void discard(entry);
-        return;
-      }
-      return () => undoEntry(store, session, entry).finally(refresh);
+      const undo = prepareDoseUndo(store, session, entry, local);
+      return () => undo().finally(refresh);
     },
-    [store, session, discard, refresh],
+    [store, session, refresh],
   );
   const send = useCallback(
     async (retry: boolean) => {
@@ -181,15 +166,8 @@ export function useDeviceLog(
               tried.current.add(entry.id);
               try {
                 if (!stillWaiting(session, entry)) continue;
-                const done = sendEntry(
-                  store,
-                  session,
-                  entry,
-                  () => transfer.current?.undo === true,
-                );
-                const current = { entry, done, undo: false };
-                transfer.current = current;
-                if ((await done) && !current.undo && entry.type === "dose") sent.push(entry);
+                if ((await sendEntry(store, session, entry)) && entry.type === "dose")
+                  sent.push(entry);
               } catch (error) {
                 errors.set(
                   entry.id,
@@ -199,8 +177,6 @@ export function useDeviceLog(
                         "Couldn't confirm this entry on your pod. Check your connection and try again.",
                       ),
                 );
-              } finally {
-                transfer.current = null;
               }
             }
             if (sent.length && live.current) setSentDoses(sent);

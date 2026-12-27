@@ -225,6 +225,38 @@ test("log a medicine as needed and see the same time on its card", async ({ page
   await accessible(page);
 });
 
+test("Undo in the second tab reaches a dose being sent in the first tab", async ({
+  page,
+  context,
+}) => {
+  const release = await holdDosePut(page);
+  const other = await context.newPage();
+  await other.clock.setFixedTime(new Date("2026-11-01T12:00:00Z"));
+  const unsent = other.getByRole("region", { name: "Unsent Health entries" });
+  try {
+    const taken = page.getByRole("button", { name: "Taken Vitamin D", exact: true });
+    await expect(taken).toBeVisible();
+    await context.setOffline(true);
+    await taken.press("Enter");
+    await page.getByRole("button", { name: "Keep on this device" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Undo Vitamin D", exact: true })).toBeVisible();
+    await context.setOffline(false);
+    await expect(page.locator("html")).toHaveAttribute("data-sending-dose", "yes");
+    await ready(other, "/health", "Summary");
+    await expect(unsent).toContainText("Sending to your pod");
+    await other.getByRole("button", { name: "Undo Vitamin D", exact: true }).press("Enter");
+    await expect(other.getByRole("button", { name: "Taken Vitamin D", exact: true })).toBeVisible();
+  } finally {
+    await release();
+    await context.setOffline(false);
+  }
+  await expect(unsent).toBeHidden();
+  await expect(other.getByText("Saving to your pod…")).toHaveCount(0);
+  await ready(other, "/health", "Summary");
+  await expect(other.getByRole("button", { name: "Taken Vitamin D", exact: true })).toBeVisible();
+  await expect(unsent).toBeHidden();
+});
+
 test("two tabs reconnect with one dose, then Undo stays undone after reload", async ({
   page,
   context,

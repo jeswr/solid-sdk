@@ -9,9 +9,9 @@ import {
   type PendingEntry,
   type PendingReading,
   pendingDose,
+  prepareDoseUndo,
   sendEntry,
   stillWaiting,
-  undoEntry,
   waiting,
   writeManual,
 } from "../src/apps/health/lib/browser/pending";
@@ -81,12 +81,19 @@ async function tab(store: HealthStore, active = () => true) {
       finished();
     }
   }
+  let device!: ReturnType<typeof useDeviceLog>;
   function Sender() {
-    const device = useDeviceLog(session, store, true, write);
+    device = useDeviceLog(session, store, true, write);
     return h("p", null, device.sentDoses.length);
   }
   const view = await mount(h(Sender));
-  return { ...view, finished };
+  return {
+    ...view,
+    finished,
+    get device() {
+      return device;
+    },
+  };
 }
 
 it("retains the reading when the privacy check removed it before sign-out", async () => {
@@ -278,6 +285,94 @@ it("serializes different entries when two tabs read the queue in different order
   expect(waiting(account).entries).toEqual([]);
   const { document } = await read("observations/2026-11.ttl");
   expect([...document.observations]).toHaveLength(4);
+});
+
+it.each([
+  "saved",
+  "corrected",
+  "replaced",
+] as const)("honours Undo in a second tab while the first sends a dose (%s)", async (result) => {
+  const { store, entry, logged } = await medicine();
+  keepEntry(account, entry);
+  const write = store.write;
+  const hold = deferred<void>();
+  const writes = vi.spyOn(store, "write").mockImplementationOnce(async (...args) => {
+    await hold.promise;
+    const reply = await write(...args);
+    if (result === "corrected")
+      await logDoses({ ...store, write }, owner, [
+        { ...pendingDose(store, entry), id: entry.id, outcome: "skipped" },
+      ]);
+    if (result === "replaced") {
+      localStorage.clear();
+      keepEntry(account, { ...entry, outcome: "skipped" });
+    }
+    return reply;
+  });
+  try {
+    const a = await tab(store);
+    await eventually(() => expect(writes).toHaveBeenCalledOnce());
+    const b = await tab(store);
+    await eventually(() => expect(b.device.sending).toBe(true));
+    const [copy] = b.device.entries;
+    if (copy?.type !== "dose") throw new Error("Missing dose in the second tab");
+    const undo = b.device.prepareUndo(copy, true);
+    expect(undo).toBeTypeOf("function");
+    await act(async () => hold.resolve());
+    await eventually(() => expect(a.finished).toHaveBeenCalledOnce());
+    await eventually(() => expect(b.finished).toHaveBeenCalledOnce());
+    if (result === "saved") {
+      await act(async () => {
+        await undo?.();
+      });
+      expect(await logged()).toEqual([]);
+      expect(writes).toHaveBeenCalledTimes(2);
+    } else {
+      await act(async () => {
+        await expect(undo?.()).rejects.toMatchObject({ status: 412 });
+      });
+      expect(await logged()).toMatchObject([
+        { outcome: result === "corrected" ? "skipped" : "taken" },
+      ]);
+      expect(writes).toHaveBeenCalledOnce();
+    }
+    expect(waiting(account).entries).toEqual(
+      result === "replaced" ? [{ ...entry, outcome: "skipped" }] : [],
+    );
+  } finally {
+    hold.resolve();
+  }
+});
+
+it("only reconciles an Undo tapped while queued, and only against the exact saved ID", async () => {
+  const { store, entry, logged } = await medicine();
+  const stale = prepareDoseUndo(store, account, entry, true);
+  keepEntry(account, entry);
+  const undo = prepareDoseUndo(store, account, entry, true);
+  await sendEntry(store, account, entry);
+  await expect(stale()).rejects.toMatchObject({ status: 412 });
+  const [saved] = await logged();
+  if (!saved) throw new Error("Missing dose");
+  await removeDose(store, saved);
+  await logDoses(store, owner, [{ ...saved, id: "other" }]);
+  await expect(undo()).rejects.toMatchObject({ status: 412 });
+  expect(await logged()).toMatchObject([{ iri: expect.stringMatching(/#other$/) }]);
+});
+
+it("rechecks the device copy on a retry of an Undo after a send in another tab", async () => {
+  const { store, entry, logged } = await medicine();
+  keepEntry(account, entry);
+  const undo = prepareDoseUndo(store, account, entry, true);
+  await sendEntry(store, account, entry);
+  const replacement = { ...entry, outcome: "skipped" as const };
+  const writes = vi.spyOn(store, "write").mockImplementationOnce(async () => {
+    keepEntry(account, replacement);
+    throw new HealthIoError(412, "write");
+  });
+  await expect(undo()).rejects.toMatchObject({ status: 412 });
+  expect(writes).toHaveBeenCalledOnce();
+  expect(waiting(account).entries).toEqual([replacement]);
+  expect(await logged()).toMatchObject([{ outcome: "taken" }]);
 });
 
 it.each([true, false])("lets only one tab send an as-needed dose (Web Locks %s)", async (locks) => {
@@ -654,7 +749,8 @@ it("does not undo a different dose recorded at the same instant while a copy is 
   keepEntry(account, entry);
   const answer = pendingDose(store, entry);
   await logDoses(store, owner, [{ ...answer, id: "different" }]);
-  await undoEntry(store, account, entry);
+  const undo = prepareDoseUndo(store, account, entry, false);
+  await undo();
   expect(await logged()).toMatchObject([{ iri: expect.stringMatching(/#different$/) }]);
   expect(waiting(account).entries).toEqual([]);
 });

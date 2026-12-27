@@ -139,7 +139,7 @@ export const sameAnswer = (a: DoseRecord, b: DoseRecord) =>
 export async function removeDose(
   store: HealthStore,
   dose: DoseRecord,
-  queued?: WriteChecks,
+  queued?: WriteChecks & { requireMatch?: boolean },
 ): Promise<void> {
   await changeShard(
     store,
@@ -150,8 +150,8 @@ export async function removeDose(
       const match = doses(document).find(
         (other) => other.iri === dose.iri || (!queued && sameDose(other, dose)),
       );
-      if (!match) return false;
-      if (!sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
+      if (!match && !queued?.requireMatch) return false;
+      if (!match || !sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
       return dropDose(document, match.iri);
     },
     { folder: "doses/", ...queued },

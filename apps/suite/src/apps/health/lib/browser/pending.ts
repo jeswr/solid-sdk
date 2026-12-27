@@ -22,6 +22,7 @@ import { clinicalRecord } from "../data/records";
 import {
   addMeasurement,
   doses,
+  HealthIoError,
   METRICS,
   type Measurement,
   type MetricKind,
@@ -115,8 +116,8 @@ export function stillWaiting(account: Account, entry: PendingEntry) {
 
 type Action =
   | { kind: "discard" }
-  | { kind: "undo"; store: HealthStore }
-  | { kind: "send"; store: HealthStore; undoRequested?: (() => boolean) | undefined };
+  | { kind: "undo"; store: HealthStore; local: boolean }
+  | { kind: "send"; store: HealthStore };
 
 /** The snapshot from a tab's list is only a candidate. Take ownership before checking
  * it, and check again before every conditional write. Only settlement of a confirmed
@@ -131,6 +132,18 @@ function processEntry(account: Account, candidate: PendingEntry, action: Action)
     if (!active(account) || !present()) throw stale;
   };
   return withQueueLock(async () => {
+    // Another tab may have finished between the tap and our turn. This is now
+    // an Undo of a saved answer. Never use the slot to guess which dose it was.
+    if (action.kind === "undo" && entry.type === "dose" && !present()) {
+      await removeDose(action.store, pendingDose(action.store, entry), {
+        requireMatch: true,
+        onAttempt: () => {
+          if (!active(account) || localStorage.getItem(path) !== null)
+            throw new HealthIoError(412, "undo dose");
+        },
+      });
+      return true;
+    }
     let accepted = false;
     const checks = {
       onAttempt: check,
@@ -142,16 +155,9 @@ function processEntry(account: Account, candidate: PendingEntry, action: Action)
     let settled = false;
     try {
       check();
-      if (action.kind === "send") {
-        await writeEntry(action.store, account.webId, entry, checks);
-        confirmed = true;
-      }
-      if (
-        entry.type === "dose" &&
-        (action.kind === "undo" || (action.kind === "send" && action.undoRequested?.()))
-      ) {
+      if (action.kind === "send") await writeEntry(action.store, account.webId, entry, checks);
+      if (action.kind === "undo" && entry.type === "dose" && !action.local)
         await removeDose(action.store, pendingDose(action.store, entry), checks);
-      }
       confirmed = true;
     } catch (error) {
       // A sign-out can reject the PUT's reply or the following privacy check.
@@ -171,14 +177,21 @@ function processEntry(account: Account, candidate: PendingEntry, action: Action)
 
 export const forgetEntry = (account: Account, entry: PendingEntry) =>
   processEntry(account, entry, { kind: "discard" });
-export const undoEntry = (store: HealthStore, account: Account, entry: PendingDose) =>
-  processEntry(account, entry, { kind: "undo", store });
-export const sendEntry = (
+/** Capture the exact queued value at the tap, before waiting for any send. */
+export function prepareDoseUndo(
   store: HealthStore,
   account: Account,
-  entry: PendingEntry,
-  undoRequested?: () => boolean,
-) => processEntry(account, entry, { kind: "send", store, undoRequested });
+  entry: PendingDose,
+  local: boolean,
+) {
+  const queued = stillWaiting(account, entry);
+  return async () => {
+    if (!queued || !(await processEntry(account, entry, { kind: "undo", store, local })))
+      throw new HealthIoError(412, "undo dose");
+  };
+}
+export const sendEntry = (store: HealthStore, account: Account, entry: PendingEntry) =>
+  processEntry(account, entry, { kind: "send", store });
 
 export function manualReadings(
   store: Pick<HealthStore, "base">,

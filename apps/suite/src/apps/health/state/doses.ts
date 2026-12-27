@@ -180,8 +180,7 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
       const pending = copies.get(dose.iri);
       if (pending && sameAnswer(pending.dose, dose)) {
         const write = prepareUndo(pending.entry, local.has(dose.iri));
-        if (write) await apply(keyOf(dose), null, write);
-        return;
+        return apply(keyOf(dose), null, write);
       }
       return apply(keyOf(dose), null, () => removeDose(store, dose));
     },
