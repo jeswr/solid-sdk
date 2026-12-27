@@ -159,6 +159,7 @@ const ProjectRow = memo(function ProjectRow({
   const hasChildren = descendants.length > 0;
   const canNest = project.etag && tree.find((node) => node.project.url === project.url)?.readable;
   const afterRemoval = (result: boolean | undefined) => {
+    if (tasks.groupSession?.active?.() === false) return;
     const removed = [
       project,
       ...(childChoice === "cascade" ? descendants.map((node) => node.project) : []),

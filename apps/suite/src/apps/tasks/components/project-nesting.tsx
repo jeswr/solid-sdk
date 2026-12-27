@@ -76,6 +76,7 @@ export function ProjectFamilyConfirmationDialog() {
               void operation.then((removed) => {
                 if (
                   removed &&
+                  tasks.groupSession?.active?.() !== false &&
                   (children === "cascade" ? affected : [project]).some((item) => {
                     const href = `/tasks/p/${encodeRef(item.url)}`;
                     return path === href || path === `${href}/board`;

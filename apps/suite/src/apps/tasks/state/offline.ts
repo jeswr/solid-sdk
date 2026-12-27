@@ -1025,11 +1025,11 @@ export class TasksOffline {
         current &&
         sameDocument(saved.main, current)
       )
-        resource = await changeTrashState(this.io, resource, { phase: "deleting" });
+        resource = await changeTrashState(this.io, resource, { phase: "deleting", target: current });
       else if (saved.item.phase !== "deleting") throw conflictError(intent.url);
       if (current) {
+        const base = (this.options.baseEtag ?? this.baseEtag)(intent.url, intent.etag);
         try {
-          const base = (this.options.baseEtag ?? this.baseEtag)(intent.url, intent.etag);
           if (
             (delivery.purpose === "replay" && (!base || current.etag !== base)) ||
             !sameDocument(saved.main, current)
@@ -1040,7 +1040,12 @@ export class TasksOffline {
           if (error instanceof ModelError && error.status === 412) {
             // The original survived a conflict. If the person keeps it, do
             // not leave the backup permanently locked as a deletion in progress.
-            await changeTrashState(this.io, resource, { phase: "interrupted" }).catch(() => {});
+            // A newer revision copied on replay was never a target of this
+            // queued DELETE. Choosing our deletion later arms it separately.
+            await changeTrashState(this.io, resource, {
+              phase: "interrupted",
+              settled: delivery.purpose === "replay" && saved.main.etag !== base,
+            }).catch(() => {});
             this.options.onSettled?.(resource.url);
           }
           throw error;

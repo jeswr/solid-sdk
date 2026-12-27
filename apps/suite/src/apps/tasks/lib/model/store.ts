@@ -33,9 +33,12 @@ import {
 } from "./rdf";
 import { createTask, type TaskDetails, TaskItem, taskDetails, validateTask } from "./task";
 import { createTracker, TaskTracker } from "./tracker";
-import { type DeletedItem, documentIn, restoredTask } from "./trash";
+import { cleanupEtag, type DeletedItem, documentIn, restoredTask } from "./trash";
 import {
   createOnce,
+  matchesRestore,
+  refusal,
+  restoreRevision,
   sameDocument,
   type TrashAttempts,
   type TrashContents,
@@ -46,7 +49,6 @@ import { type PrivateIndexAccess, type Registration, TypeIndex } from "./type-in
 const initializationState = `${NS.SCHEDULING}initializationState`;
 const initializationOwner = `${NS.SCHEDULING}initializationOwner`;
 const cleanupResources = `${NS.SCHEDULING}cleanupResources`;
-const cleanupEtag = `${NS.SCHEDULING}cleanupEtag`;
 const deletionState = `${NS.SCHEDULING}deletionState`;
 /** A reply may have arrived after the thread was copied. Keep it with its
  * original comment even when the original itself is unchanged. */
@@ -950,6 +952,7 @@ export class TaskStore {
           await this.trash.unused(item, copy, error, remaining).catch(() => {});
           throw error;
         }
+        copy.fresh = false;
       }
       if (queued || ordered.queued?.()) {
         this.trash.finish(item.url);
@@ -958,7 +961,9 @@ export class TaskStore {
       // A second client can see the copy immediately, but cannot take it until
       // the last conditional comment removal has settled.
       for (const comment of comments)
-        await this.removeIfPresent(comment.url, comment.etag).catch(() => {});
+        await this.removeIfPresent(comment.url, comment.etag).catch((error: unknown) => {
+          if (!refusal(error)) copy.fresh = false;
+        });
       await this.trash.complete(copy, item.url);
       this.sweepTrash();
       return;
@@ -1208,6 +1213,9 @@ export class TaskStore {
   private async clearComments({ item, main, rest }: TrashContents) {
     const back = await this.io.optional(main.url);
     if (back) {
+      // The only safe copy of a task can still be the one in Trash.
+      if (item.kind === "task" && main.etag && (!back.etag || back.etag === main.etag))
+        throw new ModelError(409, main.url);
       if (
         item.kind === "project" &&
         node(`${main.url}#this`, back.dataset).text(deletionState) === "pending"
@@ -1302,7 +1310,7 @@ export class TaskStore {
       for (const child of await this.io.list(folder)) {
         if (!documentIn(child, folder)) continue;
         const expected = documents.get(child);
-        if (!expected || !sameDocument(await this.io.read(child), expected))
+        if (!expected || !matchesRestore(await this.io.read(child), expected, restoreRevision(expected, item.deletedAt)))
           throw new ModelError(409, url);
       }
     }
@@ -1320,12 +1328,16 @@ export class TaskStore {
     let keptNewerComments = false;
     for (const doc of rest) {
       await this.protectTasks(doc.url);
-      if (cancel && documentIn(doc.url, folder) && (await this.io.optional(doc.url))) continue;
+      const revision = restoreRevision(doc, item.deletedAt);
+      if (cancel && documentIn(doc.url, folder)) {
+        const existing = await this.io.optional(doc.url);
+        if (existing && existing.etag !== revision?.etag) continue;
+      }
       if (documentIn(doc.url, `${folder}comments/`)) {
         const latest = await this.io.optional(doc.url);
         if (
           latest &&
-          !sameDocument(doc, latest) &&
+          !matchesRestore(latest, doc, revision) &&
           isProjectComment(latest, folder) &&
           sameComment(doc, latest)
         ) {
@@ -1333,7 +1345,7 @@ export class TaskStore {
           continue;
         }
       }
-      await createOnce(this.io, doc);
+      await createOnce(this.io, doc, revision);
     }
     // Publish the tracker last. Never overwrite another project's claim.
     const resource =
@@ -1378,11 +1390,13 @@ export class TaskStore {
       );
     }
     const current = await this.io.optional(task.url);
-    if (current && !sameDocument(current, task)) throw new ModelError(409, task.url);
+    const revision = restoreRevision(task, item.deletedAt);
+    if (current && !matchesRestore(current, task, revision)) throw new ModelError(409, task.url);
     await begin();
-    await createOnce(this.io, task);
+    await createOnce(this.io, task, revision);
     if (comments.length) await this.io.folder(`${folder}comments/`);
-    for (const comment of comments) await createOnce(this.io, comment);
+    for (const comment of comments)
+      await createOnce(this.io, comment, restoreRevision(comment, item.deletedAt));
     return { project, remaining };
   }
 

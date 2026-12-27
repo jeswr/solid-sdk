@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
@@ -10,6 +11,7 @@ import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
 import { savedPod } from "../demo-storage";
 import { historySettled } from "../history";
+import { importSampleMailbox, openThread } from "../mail/helpers";
 
 const root = "https://alice.demo.pod/";
 const inbox = `${root}tasks/projects/inbox.ttl`;
@@ -71,6 +73,51 @@ async function openInbox(page: Page) {
     await expect(page.locator('[data-slot="sheet-content"]')).toBeVisible();
   return input;
 }
+
+test("a second Mail suggestion keeps my first task edits when tab storage is full", async ({page}) => {
+  await importSampleMailbox(page);
+  const garden = await page.locator("tr[data-thread]").filter({hasText:"Saturday at the garden"}).getAttribute("data-thread");
+  if (!garden) throw new Error("Missing second message");
+  const title = page.getByPlaceholder(placeholder, {exact:true});
+  const description = page.getByRole("textbox", {name:"Description", exact:true});
+  const suggest = async () => {
+    await page.getByRole("button", {name:"More about this message", exact:true}).last().click();
+    await page.getByRole("menuitem", {name:"Add to Tasks", exact:true}).click();
+    await expect(page).toHaveURL(/\/tasks\/inbox$/);
+    await expect(description).toHaveValue(/^From this email:/);
+  };
+  await openThread(page, "Dinner on Friday?");
+  await suggest();
+  await title.fill("Confirm dinner plans");
+  await description.fill("Ask Jo about the train");
+  await expect.poll(() => page.evaluate(() => Object.values(sessionStorage).join(" "))).toContain("Ask Jo about the train");
+
+  // Quota failures still allow reads and removals. Mail can hand over its
+  // one-use reference, but Tasks cannot move an earlier draft to another key.
+  await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (this === sessionStorage && key.startsWith("suite.tasks.draft."))
+        throw new DOMException("Storage full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  });
+  await page.goto(`/mail/t/${encodeRef(garden)}`);
+  await suggest();
+  await expect(title).toHaveValue(/Saturday at the garden/);
+  await title.press("Escape");
+  await page.getByRole("alertdialog").getByRole("button", {name:"Discard",exact:true}).click();
+  await expect(title).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("heading", {name:"Your Inbox is empty", exact:true})).toBeVisible();
+  await page.keyboard.press("q");
+  await expect(title).toHaveValue("Confirm dinner plans");
+  await expect(description).toHaveValue("Ask Jo about the train");
+  await title.press("Enter");
+  await expect(title).toHaveValue("");
+  await expect.poll(async () => (await readTasks(page)).map(task => [task.title, task.description]))
+    .toEqual([["Confirm dinner plans","Ask Jo about the train"]]);
+});
 
 test("scenario 1: parses quick add, creates Home and its label before saving, then restores the Inbox context", async ({
   page,

@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { expect, it, vi } from "vitest";
 import { deleteTask, pendingDeletes } from "../../src/apps/tasks/state/actions";
-import { closingDeleteKey } from "../../src/apps/tasks/state/offline-cache-key";
+import { cacheKey, closingDeleteKey } from "../../src/apps/tasks/state/offline-cache-key";
 import {
   type TasksContextValue,
   TasksProvider,
@@ -40,8 +40,9 @@ vi.mock("../../src/apps/tasks/state/access", async (original) => ({
 
 const closeWarns = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
 
-async function openTasks(pod: Pod) {
+async function openTasks(pod: Pod, active = () => true) {
   const session: PodSession = {
+    active,
     mode: "demo",
     webId,
     displayName: "Alice",
@@ -69,6 +70,29 @@ async function openTasks(pod: Pod) {
   if (!row) throw new Error("Missing task");
   return { ...view, row, tasks };
 }
+
+it.each([false, true])("offers no project notice or action after an account switch (refused: %s)", async (refused) => {
+  const pod = new Pod();
+  let active = true;
+  const {tasks, unmount} = await openTasks(pod, () => active);
+  const {toast} = await import("@jeswr/suite-ui");
+  await act(() => tasks.cache.createProject("Private garden"));
+  const project = tasks.cache.getSnapshot().projects.find((item) => item.tracker.title === "Private garden");
+  if (!project) throw new Error("Missing project");
+  vi.mocked(toast.success).mockClear();
+  vi.mocked(toast.error).mockClear();
+  pod.intercept = ({method,url}) => {
+    if (method === "PUT" && url.includes("/.trash/") && url.endsWith(".ttl")) {
+      active = false;
+      if (refused) return new Response(null,{status:403});
+    }
+  };
+  await act(async () => {await tasks.cache.deleteProject(project);});
+  expect(active).toBe(false);
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+  await unmount();
+});
 
 it.each([
   "undo",
@@ -181,6 +205,50 @@ it("clears a pagehide reminder only when this tab finished its own move", async 
   });
   expect(pod.files.has(row.url)).toBe(false);
   expect(localStorage.getItem(key)).toBeNull();
+});
+
+it.each(["task", "project"])("a new tab can restore a %s after closing during the final Trash update", async (kind) => {
+  const pod = new Pod();
+  const { row, tasks, unmount } = await openTasks(pod);
+  const store = tasks.cache.store;
+  const project = await store.createProject("Private garden");
+  const task = kind === "project"
+    ? await store.createTask(project, { title: "Order seeds", state: "open" })
+    : await store.readTask(row.url);
+  const written = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<Response>();
+  const prefix = `${cacheKey(webId, storage)}\u0000trash:`;
+  const receipts = () => Object.keys(localStorage).filter((key) => key.startsWith(prefix));
+  pod.intercept = ({ method, url, headers }) => {
+    if (method === "PUT" && url.includes("/.trash/") && headers.has("If-Match")) {
+      written.resolve();
+      return answer.promise;
+    }
+  };
+  const removing = kind === "project"
+    ? store.deleteProject(project, { trash: true })
+    : store.deleteTask(task, { trash: true });
+  await written.promise;
+  expect(pod.files.has(task.url)).toBe(false);
+  const recorded = receipts().map((key) => key + localStorage.getItem(key));
+  answer.resolve(new Response(null, { status: 503 }));
+  await expect(removing).rejects.toMatchObject({ status: 503 });
+  await unmount();
+  sessionStorage.clear();
+  expect(recorded).toHaveLength(1);
+  expect(recorded.join("")).not.toMatch(/garden|Order seeds|Delete on navigation|projects\//i);
+  const before = pod.mutations().filter(({ method }) => method === "DELETE");
+  pod.intercept = undefined;
+  const opened = await openTasks(pod);
+  const fresh = opened.tasks.cache.store;
+  const [copy] = (await fresh.loadTrash()).items;
+  if (!copy) throw new Error("Missing copy");
+  expect(copy.phase).toBeUndefined();
+  expect(receipts()).toHaveLength(0);
+  expect(pod.mutations().filter(({ method }) => method === "DELETE")).toEqual(before);
+  await fresh.restoreFromTrash(copy);
+  expect((await fresh.readTask(task.url)).task.title).toBe(task.task.title);
+  await opened.unmount();
 });
 
 it("a late confirmation cannot clear a newer tab's reminder", async () => {

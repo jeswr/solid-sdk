@@ -19,6 +19,8 @@ const MAX_PART = 1000 * 1000;
 export interface DeletedDocument {
   url: string;
   dataset: DatasetCore;
+  /** A conditional DELETE for this version may still reach the pod. */
+  etag?: string | null | undefined;
 }
 /** What is in Trash. */
 export interface DeletedItem {
@@ -45,6 +47,7 @@ export interface DeletedItem {
 export type TrashPhase = "deleting" | "interrupted" | "restoring" | "purging";
 export const phaseKey = `${NS.SCHEDULING}deletionState`;
 export const destinationKey = `${NS.SCHEDULING}initializationOwner`;
+export const cleanupEtag = `${NS.SCHEDULING}cleanupEtag`;
 
 export class TooLargeForTrash extends Error {
   constructor() {
@@ -111,6 +114,8 @@ export async function trashCopy(
     const part = record.child();
     part.setIri(`${NS.DCT}source`, document.url);
     part.setText(`${NS.RDF}value`, text);
+    // Record this before the first DELETE. The tab may close before any response.
+    part.setText(cleanupEtag, document.etag ?? undefined);
     partOf(record).add(part);
   }
   // Escaping the embedded Turtle can grow it again. Leave room for the reader's byte limit.
@@ -146,26 +151,26 @@ export async function readTrashCopy(
   const destination = record.text(destinationKey);
   if (phase === "restoring" && (!destination || !documentIn(destination, projects)))
     return undefined;
-  const parts = new Map<string, string>();
+  const parts = new Map<string, { text: string; etag: string | undefined }>();
   for (const part of partOf(record)) {
     const source = part.iri(`${NS.DCT}source`);
     const text = part.text(`${NS.RDF}value`);
     if (!source || text === undefined || parts.has(source)) return undefined;
-    parts.set(source, text);
+    parts.set(source, { text, etag: part.text(cleanupEtag) });
   }
-  const text = parts.get(original);
-  if (text === undefined) return undefined;
-  const main = { url: original, dataset: await parse(original, text) };
+  const first = parts.get(original);
+  if (!first) return undefined;
+  const main = { url: original, dataset: await parse(original, first.text), etag: first.etag };
   const project = projectUrl === original;
   const folder = `${projectUrl.slice(0, -4)}/`;
   const rest: DeletedDocument[] = [];
   let comments = 0;
   // RDF sets are unordered. A stable order also gives replies stable names on a retry.
-  for (const [source, body] of [...parts].sort(([a], [b]) => (a < b ? -1 : 1))) {
+  for (const [source, {text, etag}] of [...parts].sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (source === original) continue;
     const comment = documentIn(source, `${folder}comments/`);
     if (!comment && (!project || !documentIn(source, folder))) return undefined;
-    const doc = { url: source, dataset: await parse(source, body) };
+    const doc = { url: source, dataset: await parse(source, text), etag };
     if (comment) {
       if (!isProjectComment(doc, folder, project ? undefined : original)) return undefined;
       comments++;

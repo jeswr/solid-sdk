@@ -170,7 +170,8 @@ function ChooseProject({
 /** `/tasks/trash`: the tasks and projects the person has deleted. */
 export function TrashView() {
   const tasks = useTasks();
-  const { cache } = tasks;
+  const { cache, groupSession } = tasks;
+  const active = useCallback(() => groupSession?.active?.() !== false, [groupSession]);
   const { disabled: offline } = useNeedsConnection();
   const router = useRouter();
   const [state, setState] = useState<State>({ status: "loading" });
@@ -202,14 +203,14 @@ export function TrashView() {
       } catch (error) {
         found = { status: "error", error };
       }
-      if (turn === latest.current) {
+      if (turn === latest.current && active()) {
         lastRead.current = found;
         setState(found);
       }
     };
     reading.current = read();
     return reading.current;
-  }, [cache]);
+  }, [cache, active]);
   useEffect(
     () => () => {
       latest.current += 1;
@@ -220,13 +221,13 @@ export function TrashView() {
   // Ordinary edits do not change Trash. Deletions and outbox deliveries
   // explicitly notify the open view when its contents can have changed.
   useEffect(() => {
-    if (offline) return;
+    if (offline || !active()) return;
     void load();
     return cache.subscribeTrash(() => {
       // A change started here already refreshes the list once it settles.
-      if (!changing.current) void load();
+      if (!changing.current && active()) void load();
     });
-  }, [cache, load, offline]);
+  }, [cache, load, offline, active]);
   const items = state.status === "ready" ? state.items : NONE;
   const some = items.length > 0;
   const removable = items.filter(canPurge);
@@ -238,13 +239,13 @@ export function TrashView() {
     if (!items.length || offline) return;
     let current = true;
     void cache.trashAudience().then(
-      (found) => current && setSeenBy(found),
-      () => current && setSeenBy("unknown"),
+      (found) => current && active() && setSeenBy(found),
+      () => current && active() && setSeenBy("unknown"),
     );
     return () => {
       current = false;
     };
-  }, [items, cache, offline]);
+  }, [items, cache, offline, active]);
   const usable = tasks.projects.filter(({ tracker }) => !tracker.archivedAt);
   const own = usable.filter(
     (project) => cache.isOwnProject(project.url) && !isIssuesProject(project),
@@ -279,6 +280,7 @@ export function TrashView() {
 
   /** Runs one change with everything else held back, then shows what is left. */
   async function change(index: number, run: () => Promise<void>) {
+    if (!active()) return;
     changing.current = true;
     setBusy(true);
     try {
@@ -286,14 +288,18 @@ export function TrashView() {
     } finally {
       changing.current = false;
       // Another reading may have started since, and only the last one is shown.
+      if (active()) {
       let last = load();
       await last;
       while (reading.current && reading.current !== last) {
         last = reading.current;
         await last;
       }
-      next.current = index;
-      setBusy(false);
+      if (active()) {
+        next.current = index;
+        setBusy(false);
+      }
+      }
     }
   }
   const putBack = (item: DeletedItem, target?: StoredProject) => {
@@ -302,16 +308,19 @@ export function TrashView() {
       items.findIndex((row) => row.url === item.url),
       async () => {
         const project = await cache.restoreFromTrash(item, target);
+        if (!active()) return;
         setHomeless(undefined);
         const view = {
           action: {
             label: "View",
-            onClick: () =>
+            onClick: () => {
+              if (!active()) return;
               router.push(
                 project.url === cache.inboxUrl
                   ? "/tasks/inbox"
                   : `/tasks/p/${encodeRef(project.url)}`,
-              ),
+              );
+            },
           },
         };
         if (item.kind === "task")
@@ -325,6 +334,7 @@ export function TrashView() {
           });
       },
     ).catch((error: unknown) => {
+      if (!active()) return;
       // A reply can be lost after the task was created. Keep the chosen project so that
       // pressing Restore again retries those same task and comment addresses.
       const fresh = lastRead.current;
@@ -386,12 +396,13 @@ export function TrashView() {
       items.findIndex((row) => row.url === chosen[0]?.url),
       async () => {
         const remaining = await cache.deleteForever(chosen);
-        if (remaining)
+        if (remaining && active())
           toast.error(
             `${count(remaining, "item")} couldn't be deleted. Check your connection and try again.`,
           );
       },
     ).catch((error: unknown) => {
+      if (!active()) return;
       toast.error(
         statusOf(error) === 403
           ? "You don't have access"

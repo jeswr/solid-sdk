@@ -11,6 +11,7 @@ import { frameCache } from "./tasks-frame-fixtures";
 let cache: TasksCache;
 let pod: Pod;
 let path = "/tasks/inbox";
+let active = true;
 const push = vi.fn();
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (load) => ({
@@ -28,6 +29,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
   ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
+    groupSession: { active: () => active },
     inboxUrl: cache.inboxUrl,
     renameProject: cache.renameProject,
     archiveProject: cache.archiveProject,
@@ -43,6 +45,7 @@ import { SessionContext } from "../../src/lib/session/shell-pod-session";
 import { WebKeyboard } from "../../src/shell/phone/keyboard";
 
 beforeEach(async () => {
+  active = true;
   vi.clearAllMocks();
   localStorage.clear();
   vi.stubGlobal("FormData", window.FormData);
@@ -279,6 +282,20 @@ it("keeps drafts after a failed write, rolls back the sidebar and supports resub
   pod.intercept = undefined;
   await save();
   expect(push).toHaveBeenLastCalledWith("/tasks/filters/retry");
+});
+
+it("does not open a private filter if the account changed while it was saving", async () => {
+  const {host} = await mount(h(TasksSidebar));
+  await click(button("New filter", host));
+  await type("name","Private plans");
+  await type("text","Letter");
+  pod.intercept = ({method,url}) => {
+    if (method === "PUT" && url === cache.inboxUrl) active = false;
+  };
+  await click(button("Save"));
+  await settle(() => expect(cache.getSnapshot().saving).toEqual([]));
+  expect(active).toBe(false);
+  expect(push).not.toHaveBeenCalled();
 });
 
 it("keeps both fields on a refused save and explains the access problem beside Save", async () => {

@@ -10,8 +10,9 @@ import { setupOffline } from "./tasks-offline-fixtures";
 
 const folder = trashFolder(`${storage}tasks/projects/`);
 const denied = (status: number) => new Response(null, { status });
-async function setup() {
+async function setup(contentEtags = false) {
   const f = await setupOffline(false);
+  f.pod.contentEtags = contentEtags;
   const notice = vi.fn();
   const verify = vi.fn(f.pod.ensurePrivateIndexAccess);
   f.outbox.registerDelegate(TASKS_REPLAY, (delivery, ctx) =>
@@ -50,6 +51,30 @@ async function setup() {
   };
   return { ...f, task, comment, remove, verify, notice };
 }
+
+it("restores a task safely if the first offline delivery's DELETE arrives after Retry", async () => {
+  const f = await setup(true);
+  await f.remove();
+  f.connect(true);
+  let delayed: Headers | undefined;
+  f.pod.intercept = ({url,method,headers}) => {
+    if (url === f.task.url && method === "DELETE") {
+      delayed = headers;
+      return denied(504);
+    }
+  };
+  await f.adapter.reconnected();
+  expect(delayed?.get("If-Match")).toBe(f.task.etag);
+  expect(f.outbox.pending()).toHaveLength(1);
+  f.pod.intercept = undefined;
+  await f.adapter.retryAll();
+  expect(f.outbox.pending()).toEqual([]);
+  const [copy] = (await f.remote.loadTrash()).items;
+  if (!copy) throw new Error("Missing copy");
+  await f.remote.restoreFromTrash(copy);
+  expect((await f.pod.fetch(f.task.url, {method: "DELETE", headers: delayed as Headers})).status).toBe(412);
+  expect((await f.remote.readTask(f.task.url)).task.title).toBe("Review the rent");
+});
 
 it("delivers the exact offline revision to a private folder before the deletion, once", async () => {
   const f = await setup();

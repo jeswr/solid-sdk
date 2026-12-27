@@ -324,6 +324,7 @@ function FilterDialog({
                 attempt,
               )
               .then((saved) => {
+                if (tasks.groupSession?.active?.() === false) return;
                 if (!saved) {
                   const status = attempt.error instanceof ModelError ? attempt.error.status : 0;
                   if (filter && !saveCopy && status === 412) {
@@ -340,7 +341,9 @@ function FilterDialog({
                 onClose();
                 if (!renameOnly || saveCopy) router.push(filterHref(saved.iri));
               })
-              .finally(() => setBusy(false));
+              .finally(() => {
+                if (tasks.groupSession?.active?.() !== false) setBusy(false);
+              });
           }}
         >
           <fieldset disabled={busy}>

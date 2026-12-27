@@ -30,6 +30,185 @@ async function home() {
 
 describe("two devices using Trash", () => {
   it.each([
+    ["task", false, false],
+    ["task", false, true],
+    ["task", true, false],
+    ["task", true, true],
+    ["project", false, false],
+    ["project", false, true],
+    ["project", true, false],
+    ["project", true, true],
+  ] as const)("keeps the restored %s when a timed-out DELETE arrives late (content versions %s, retried %s)", async (kind, byContent, retry) => {
+    const { pod, store, task, other, project, root, only } = await home();
+    pod.contentEtags = byContent;
+    const source = await store.readTask(task.url);
+    const original = pod.files.get(task.url)?.body;
+    const tracker = await store.readProject(project.url);
+    const remove = () => kind === "task"
+      ? store.deleteTask(source, { trash: true })
+      : store.deleteProject(tracker, { trash: true });
+    let delayed: Headers | undefined;
+    pod.intercept = ({ method, url, headers }) => {
+      if (method === "DELETE" && url === task.url) {
+        delayed = headers;
+        return refused(504);
+      }
+    };
+    await expect(remove()).rejects.toMatchObject({ status: 504 });
+    expect(delayed?.get("If-Match")).toBe(source.etag);
+    pod.intercept = undefined;
+    if (retry) await remove();
+    const copy = await only();
+    pod.requests.length = 0;
+    pod.omitPutEtags = retry;
+    await other.restoreFromTrash(copy);
+    if (retry)
+      expect(pod.mutations().filter(({url}) => url === task.url).map(({body}) => body)).not.toContain(original);
+    const late = await pod.fetch(task.url, { method: "DELETE", headers: delayed as Headers });
+    expect(late.status).toBe(412);
+    expect((await store.readTask(task.url)).task.title).toBe("Order seeds");
+    expect(pod.files.has(root.url)).toBe(true);
+    expect(pod.files.has(copy.url)).toBe(false);
+  });
+
+  it.each(["task","project"])("respects a different tab's pending DELETE when restoring a separate %s copy", async (kind) => {
+    const {pod, store, task, project, other, only} = await home();
+    pod.contentEtags = true;
+    const source = await store.readTask(task.url);
+    let delayed: Headers | undefined;
+    pod.intercept = ({method,url,headers}) => {
+      if (method === "DELETE" && url === task.url) {
+        delayed = headers;
+        return refused(504);
+      }
+    };
+    await expect(store.deleteTask(source, {trash:true})).rejects.toMatchObject({status:504});
+    const first = await only();
+    pod.intercept = undefined;
+    if (kind === "task") await other.deleteTask(source,{trash:true});
+    else await other.deleteProject(await other.readProject(project.url),{trash:true});
+    const fresh = frameStore(pod);
+    const second = (await fresh.loadTrash()).items.find(item => item.url !== first.url);
+    if (!second) throw new Error("Missing other device's copy");
+    await fresh.restoreFromTrash(second);
+    expect((await pod.fetch(task.url, {method:"DELETE",headers:delayed as Headers})).status).toBe(412);
+    expect((await fresh.readTask(task.url)).task.title).toBe("Order seeds");
+  });
+
+  it.each(["read", "interruption"])("protects a delayed DELETE after a failed %s and retry", async (failure) => {
+    const {pod, store, task, other, only} = await home();
+    pod.contentEtags = true;
+    const source = await store.readTask(task.url);
+    let delayed: Headers | undefined;
+    pod.intercept = ({method, url, headers}) => {
+      if (method === "DELETE" && url === task.url) {
+        delayed = headers;
+        return refused(504);
+      }
+      if (delayed && failure === "read" && method === "GET" && url === task.url)
+        return refused(503);
+      if (failure === "interruption" && method === "PUT" && url.startsWith(bin) && headers.has("If-Match"))
+        return refused(503);
+    };
+    await expect(store.deleteTask(source, {trash:true})).rejects.toMatchObject({status: failure === "read" ? 503 : 504});
+    pod.intercept = undefined;
+    await store.deleteTask(source, {trash:true});
+    await other.restoreFromTrash(await only());
+    expect((await pod.fetch(task.url, {method: "DELETE", headers: delayed as Headers})).status).toBe(412);
+    expect((await store.readTask(task.url)).task.title).toBe("Order seeds");
+  });
+
+  it.each(["lost", "unchanged", "weak"])("retains the copy when the restored revision's reply is %s", async (answer) => {
+    const {pod,store,other,task,only} = await home();
+    const data = await pod.dataset(task.url);
+    node(task.url, data).setDate(`${NS.DCT}modified`, now);
+    pod.seed(task.url, await serialize(data));
+    pod.contentEtags = true;
+    const source = await store.readTask(task.url);
+    let delayed: Headers | undefined;
+    pod.intercept = ({method,url,headers}) => {
+      if (method === "DELETE" && url === task.url) {
+        delayed = headers;
+        return refused(504);
+      }
+    };
+    await expect(store.deleteTask(source,{trash:true})).rejects.toMatchObject({status:504});
+    const copy = await only();
+    pod.intercept = ({method,url,headers,body}) => {
+      if (method !== "PUT" || url !== task.url || !headers.has("If-Match")) return;
+      expect(headers.get("If-Match")).toBe(source.etag);
+      if (answer==="lost") {
+        pod.seed(url,body);
+        throw new TypeError("Lost the answer to the refresh");
+      }
+      return new Response(null, {status:200,headers:{ETag: answer==="weak" ? 'W/"weak"' : source.etag as string}});
+    };
+    await expect(other.restoreFromTrash(copy)).rejects.toThrow();
+    expect(pod.files.has(copy.url)).toBe(true);
+    pod.intercept = undefined;
+    const retry = await only();
+    expect(retry.phase).toBe("restoring");
+    await frameStore(pod).restoreFromTrash(retry);
+    expect((await pod.fetch(task.url, {method:"DELETE",headers:delayed as Headers})).status).toBe(412);
+    const restored = await store.readTask(task.url);
+    expect(restored.task.title).toBe(source.task.title);
+    expect(node(task.url, restored.dataset).date(`${NS.DCT}modified`)).toEqual(new Date(+now+1));
+  });
+
+  it("keeps the only safe copy through a refused retry and Delete forever", async () => {
+    const {pod, store, task, other, only} = await home();
+    let status = 504;
+    pod.intercept = ({method, url}) =>
+      method === "DELETE" && url === task.url ? refused(status) : undefined;
+    await expect(store.deleteTask(task,{trash:true})).rejects.toMatchObject({status:504});
+    status = 403;
+    await expect(store.deleteTask(task,{trash:true})).rejects.toMatchObject({status:403});
+    pod.intercept = undefined;
+    const copy = await only();
+    expect(await other.deleteForever([copy])).toBe(1);
+    expect(pod.files.has(copy.url)).toBe(true);
+    await other.restoreFromTrash(copy);
+    expect((await store.readTask(task.url)).etag).not.toBe(task.etag);
+  });
+
+  it.each(["task", "project"])("finishes a %s deletion on a new device without tab storage", async (kind) => {
+    const {pod, project, task, store, root, only, other} = await home();
+    pod.intercept = ({url, method, headers}) => 
+      url.startsWith(bin) && method === "PUT" && headers.has("If-Match") ? refused(503) : undefined;
+    await expect(kind === "task" ? store.deleteTask(task,{trash:true}) : store.deleteProject(project,{trash:true})).rejects.toMatchObject({status:503});
+    expect(pod.files.has(task.url)).toBe(false);
+    expect(pod.files.has(root.url)).toBe(false);
+    pod.intercept = undefined;
+    pod.requests.length = 0;
+    const copy = await only();
+    expect(copy.phase).toBeUndefined();
+    expect(pod.mutations().map(({method}) => method)).toEqual(["PUT"]);
+    await other.restoreFromTrash(copy);
+    expect((await store.readTask(task.url)).task.title).toBe("Order seeds");
+    expect(pod.files.has(root.url)).toBe(true);
+  });
+
+  it("keeps a comment safe if both its deletion and the final update lose their replies", async () => {
+    const {pod, store, task, root, threads, only, other} = await home();
+    pod.contentEtags = true;
+    let delayed: Headers | undefined;
+    pod.intercept = ({url,method,headers}) => {
+      if (method === "DELETE" && url === root.url) {
+        delayed = headers;
+        return refused(504);
+      }
+      if (url.startsWith(bin) && method === "PUT" && headers.has("If-Match")) return refused(503);
+    };
+    await expect(store.deleteTask(await store.readTask(task.url), {trash:true})).rejects.toMatchObject({status:503});
+    pod.intercept = undefined;
+    expect((await only()).phase).toBe("deleting");
+    await store.confirmTaskDeletion(task.url);
+    await other.restoreFromTrash(await only());
+    expect((await pod.fetch(root.url, {method: "DELETE", headers: delayed as Headers})).status).toBe(412);
+    expect((await threads.list())[0]?.root.text).toBe("Keep this note");
+  });
+
+  it.each([
     "task",
     "comments",
   ])("prevents restore and purge while the %s DELETE is in flight", async (step) => {

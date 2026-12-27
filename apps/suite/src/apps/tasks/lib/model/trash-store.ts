@@ -4,6 +4,7 @@ import { ModelError } from "./errors";
 import { type RdfIO, type Resource, readEach, requireEtag } from "./io";
 import { NS, node, projectFolder, Store } from "./rdf";
 import {
+  cleanupEtag,
   type DeletedDocument,
   type DeletedItem,
   destinationKey,
@@ -21,7 +22,7 @@ import {
 
 export const passing = (status: number) => [408, 425, 429, 500, 502, 503, 504].includes(status);
 const gone = (error: unknown) => error instanceof ModelError && [404, 410].includes(error.status);
-const refusal = (error: unknown) =>
+export const refusal = (error: unknown) =>
   error instanceof ModelError &&
   error.status >= 400 &&
   error.status < 500 &&
@@ -36,6 +37,7 @@ export function noCopy(error: unknown) {
 }
 
 export type TrashContents = NonNullable<Awaited<ReturnType<typeof readTrashCopy>>>;
+type SavedCopy = Resource & { fresh?: boolean };
 
 /** Restoring or purging a copy needs a conditional DELETE. If even the GET had no
  * usable validator, wait for the pod before giving up the original. */
@@ -54,15 +56,24 @@ export async function changeTrashState(
   io: RdfIO,
   copy: Resource,
   step:
-    | { phase: "deleting" | "interrupted" | "purging" }
+    | { phase: "deleting"; target?: Resource }
+    | { phase: "interrupted"; settled?: boolean }
+    | { phase: "purging" }
     | { phase: "restoring"; destination: string }
-    | { phase: undefined; deletedAt?: Date },
+    | { phase: undefined; deletedAt?: Date; settled?: boolean },
 ) {
   const dataset = new Store([...copy.dataset]);
   const record = node(copy.url, dataset);
   record.setText(phaseKey, step.phase);
   record.setText(destinationKey, step.phase === "restoring" ? step.destination : undefined);
   if (!step.phase && step.deletedAt) record.setDate(`${NS.PROV}invalidatedAtTime`, step.deletedAt);
+  // A first attempt that observed every DELETE settle, or a conflict before sending any.
+  if ("settled" in step && step.settled)
+    for (const part of record.nodes(`${NS.DCT}hasPart`)) part.clear(cleanupEtag);
+  if (step.phase === "deleting" && step.target)
+    for (const part of record.nodes(`${NS.DCT}hasPart`))
+      if (part.iri(`${NS.DCT}source`) === step.target.url)
+        part.setText(cleanupEtag, requireEtag(step.target.etag));
   try {
     return confirmedCopy(await io.write(copy.url, dataset, { etag: copy.etag }));
   } catch (error) {
@@ -77,16 +88,41 @@ export async function changeTrashState(
 export const sameDocument = (a: DeletedDocument, b: DeletedDocument) =>
   a.url === b.url && isomorphic([...a.dataset], [...b.dataset]);
 
+/** Give a document threatened by a late DELETE a distinct representation. Only the
+ * file's modification time changes. Its task, comments and other data stay intact.
+ * The same copy must produce the same revision on a retry after a lost reply. */
+export function restoreRevision(document: DeletedDocument, at: Date) {
+  const { etag } = document;
+  if (!etag) return;
+  const dataset = new Store([...document.dataset]);
+  const file = node(document.url, dataset);
+  const modified = `${NS.DCT}modified`;
+  const previous = file.date(modified);
+  file.setDate(modified, previous && previous >= at ? new Date(+previous + 1) : at);
+  return { url: document.url, dataset, etag };
+}
+
+export const matchesRestore = (current: Resource, document: DeletedDocument, revision?: Resource) =>
+  sameDocument(current, document) || (!!revision && sameDocument(current, revision));
+
 /** A reply can be lost after creation. Only the exact intended document counts as success. */
-export async function createOnce(io: RdfIO, document: DeletedDocument): Promise<Resource> {
+export async function createOnce(io: RdfIO, document: DeletedDocument, revision?: Resource): Promise<Resource> {
+  let saved: Resource;
   try {
-    return await io.write(document.url, document.dataset, { create: true });
+    // Never recreate the old bytes even briefly on a content-addressed pod.
+    saved = await io.write(document.url, (revision ?? document).dataset, { create: true });
   } catch (error) {
     if (!(error instanceof ModelError && [409, 412].includes(error.status))) throw error;
     const found = await io.optional(document.url);
-    if (!found || !sameDocument(found, document)) throw new ModelError(409, document.url);
-    return found;
+    if (!found || !matchesRestore(found, document, revision)) throw new ModelError(409, document.url);
+    saved = found;
   }
+  // A surviving original or a pod which resets its version counter on creation.
+  if (revision && requireEtag(saved.etag) === revision.etag) {
+    saved = await io.write(document.url, revision.dataset, { etag: saved.etag });
+    if (requireEtag(saved.etag) === revision.etag) throw new ModelError(409, document.url);
+  }
+  return saved;
 }
 
 export async function privateTrash(
@@ -113,7 +149,12 @@ interface Attempt {
 export interface TrashAttempts {
   read(original: string): Attempt | undefined;
   write(original: string, attempt: Attempt | undefined): void;
+  /** Only a completed removal may cross tabs. This never authorises a DELETE. */
+  completed?(id: string): Attempt | undefined;
+  forgetCompleted?(id: string): void;
 }
+
+const copyId = (url: string) => url.slice(0, -4).split(/[./]/).pop() as string;
 
 /** One copy per deletion, even when the pod never answers a successful PUT or DELETE. */
 export class TrashStore {
@@ -179,7 +220,7 @@ export class TrashStore {
     projectTitle?: string,
     io = this.io,
     queued = false,
-  ): Promise<Resource> {
+  ): Promise<SavedCopy> {
     const etag = requireEtag(main.etag);
     const project = originalProject(main.url, this.projects);
     if (!project) throw new ModelError(400, main.url);
@@ -219,7 +260,8 @@ export class TrashStore {
     }
     const phase = { committed: false };
     try {
-      return confirmedCopy(await io.write(url, dataset, { create: true }, phase));
+      const created = confirmedCopy(await io.write(url, dataset, { create: true }, phase));
+      return { ...created, fresh: !retry };
     } catch (error) {
       // A failed read-back is no refusal. Nor is a collision proof of a successful save.
       if (phase.committed) throw error;
@@ -250,37 +292,41 @@ export class TrashStore {
     return changeTrashState(this.io, copy.resource, { phase: "deleting" });
   }
 
-  async complete(copy: Resource, original: string, deletedAt = this.now()) {
-    // Only the client that finished the original and its clean-up can vouch for
-    // this step. A different tab must never infer it from an absent task alone.
-    try {
-      const saved = await changeTrashState(this.io, copy, { phase: undefined, deletedAt });
-      this.finish(original);
-      return saved;
-    } catch (error) {
-      const id = copy.url.slice(this.folder.length, -4).split(".").pop() as string;
-      const attempt = { id, etag: requireEtag(copy.etag), deletedAt, removed: true };
-      this.attempts.set(original, attempt);
-      this.recovery?.write(original, attempt);
-      throw error;
-    }
+  async complete(copy: SavedCopy, original: string, deletedAt = this.now()) {
+    // Record proof *before* awaiting the last PUT. A closed tab may never see
+    // its response. Absence alone says nothing about outstanding comment deletes.
+    const id = copyId(copy.url);
+    const attempt = { id, etag: requireEtag(copy.etag), deletedAt, removed: true };
+    this.attempts.set(original, attempt);
+    this.recovery?.write(original, attempt);
+    const saved = await changeTrashState(this.io, copy, { phase: undefined, deletedAt, settled: !!copy.fresh });
+    this.recovery?.forgetCompleted?.(id);
+    this.finish(original);
+    return saved;
   }
 
   private async listedItem(url: string) {
-    const { item, resource } = await this.read(url);
-    if (item.phase !== "deleting") return item;
-    const attempt = this.attempts.get(item.original) ?? this.recovery?.read(item.original);
-    if (
-      !attempt?.removed ||
-      attempt.etag !== resource.etag ||
-      this.folder + trashName(item.original, this.projects, attempt.id) !== url ||
-      (await this.io.optional(item.original))
-    )
+    const { item, resource, main, rest } = await this.read(url);
+    const id = copyId(url);
+    if (item.phase !== "deleting") {
+      if (!item.phase) this.recovery?.forgetCompleted?.(id);
       return item;
+    }
+    const attempt = this.recovery?.completed?.(id) ?? this.attempts.get(item.original) ?? this.recovery?.read(item.original);
+    if (attempt?.removed && (attempt.etag !== resource.etag ||
+      this.folder + trashName(item.original, this.projects, attempt.id) !== url)) return item;
+    if (await this.io.optional(item.original)) return item;
+    // Without this tab's receipt, wait for all the copied documents to be gone.
+    // In particular, an absent task alone cannot vouch for its comment clean-up.
+    if (!attempt?.removed) {
+      if (!main.etag) return item;
+      const remaining = await readEach(rest, (part) => this.io.optional(part.url));
+      if (remaining.some((read) => read.status === "rejected" || read.value)) return item;
+    }
     // Retry only the final status update. If storage is still unavailable,
     // keep showing the protected copy, without ever repeating the deletion.
     try {
-      await this.complete(resource, item.original, attempt.deletedAt);
+      await this.complete(resource, item.original, attempt?.removed ? attempt.deletedAt : undefined);
       return (await this.read(url)).item;
     } catch {
       return item;
@@ -308,13 +354,14 @@ export class TrashStore {
   }
 
   /** A refused delete may be tidied up only after seeing the original still in place. */
-  async unused(original: Resource, copy: Resource, error: unknown, observed?: Resource) {
+  async unused(original: Resource, copy: SavedCopy, error: unknown, observed?: Resource) {
     if (
       refusal(error) &&
+      copy.fresh &&
       (observed ?? (await this.io.optional(original.url)))?.etag === original.etag
     ) {
-      await this.drop(copy);
       this.finish(original.url);
+      await this.drop(copy);
     } else await this.interrupt(copy);
   }
 

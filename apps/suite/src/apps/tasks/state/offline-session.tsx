@@ -90,7 +90,10 @@ export function useTasksOffline(session: PodSession) {
             fetch: send,
             ensurePrivateTasksAccess: (...target) =>
               ensurePrivateTasksAccess({ ...session, fetch: send }, ...target),
-            onTrashSkipped: (title, status) => toast.warning(heldForTrash(title, status)),
+            onTrashSkipped: (title, status) => {
+              if (!ctx.signal.aborted && session.active?.() !== false)
+                toast.warning(heldForTrash(title, status));
+            },
             online: () => true,
             outbox: () => shell.outbox,
             onConfirm: offline.confirm,

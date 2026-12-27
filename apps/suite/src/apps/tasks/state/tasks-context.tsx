@@ -62,13 +62,14 @@ const TasksNowContext = createContext<(() => TasksContextValue) | null>(null);
 function useTasksValue(session: PodSession) {
   const offline = useTasksOffline(session);
   const [cache] = useState(() => {
+    const active = () => session.active?.() !== false;
     prepareAccess(session);
     const store = new OfflineTaskStore(
       {
         storage: session.storageUrl,
         webId: session.webId,
         fetch: offline.fetch,
-        trashAttempts: trashAttempts(session.webId, session.active),
+        trashAttempts: trashAttempts(session.webId, session.active, session.storageUrl),
         ensurePrivateTasksAccess: (...target) => ensurePrivateTasksAccess(session, ...target),
         readTrashAudience: async (folder) => {
           if (session.mode === "demo")
@@ -87,21 +88,23 @@ function useTasksValue(session: PodSession) {
     return new TasksCache(
       store,
       (error, retry) => {
+        if (!active()) return;
         toast.error(
           error instanceof ModelError && error.status === 403
             ? "You don't have access"
             : classifyError(error) === "conflict"
               ? "Changed elsewhere — refreshed"
               : failureMessage(error),
-          { action: { label: "Retry", onClick: retry } },
+          { action: { label: "Retry", onClick: () => { if (active()) retry(); } } },
         );
       },
       session.webId,
       (message, undo) => {
+        if (!active()) return;
         if (undo)
           toast.success(message, {
             duration: UNDO_WINDOW,
-            action: { label: "Undo", onClick: () => void undo() },
+            action: { label: "Undo", onClick: () => { if (active()) void undo(); } },
           });
         else toast.info(message);
       },
@@ -188,7 +191,7 @@ function useTasksValue(session: PodSession) {
       }
       void settle().then((done) => {
         try {
-          if (done && storage?.getItem(key) === id) storage.removeItem(key);
+          if (done && session.active?.() !== false && storage?.getItem(key) === id) storage.removeItem(key);
         } catch {
           // Leave the reminder in place if it cannot be cleared.
         }

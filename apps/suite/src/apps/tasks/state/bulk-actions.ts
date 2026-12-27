@@ -20,7 +20,7 @@ import { changeDue, type Undo } from "./view-actions";
 /** The context surface bulk writes need; `TasksContextValue` satisfies it. */
 export type BulkTasks = Pick<
   TasksContextValue,
-  "cache" | "updateTask" | "moveTaskToProject" | "ensureLabels"
+  "cache" | "updateTask" | "moveTaskToProject" | "ensureLabels" | "groupSession"
 >;
 
 function stored(view: TaskView, tasks: BulkTasks): StoredTask {
@@ -75,6 +75,7 @@ export async function bulkWrite(
     },
     { concurrency: 4 },
   );
+  if (tasks.groupSession?.active?.() === false) return result;
   const message = bulkSummary(action, result.done.length, result.failed.length);
   if (result.failed.length)
     toast.error(message, {
@@ -82,6 +83,7 @@ export async function bulkWrite(
       action: {
         label: "Retry",
         onClick: () => {
+          if (tasks.groupSession?.active?.() === false) return;
           void bulkWrite(
             action,
             result.failed.map(({ item }) => item),
@@ -97,7 +99,9 @@ export async function bulkWrite(
     toast.success(
       message,
       undo && result.done.length
-        ? { duration: UNDO_WINDOW, action: { label: "Undo", onClick: undo } }
+        ? { duration: UNDO_WINDOW, action: { label: "Undo", onClick: () => {
+          if (tasks.groupSession?.active?.() !== false) undo();
+        } } }
         : undefined,
     );
   return result;
@@ -301,6 +305,7 @@ export function deleteTasks(
       },
       { concurrency: 4 },
     );
+    if (tasks.groupSession?.active?.() === false) return !result.failed.length;
     const repair = refreshed ? [] : tasks.cache.projectsToRepair();
     const summary = [
       options.description?.(),
@@ -331,7 +336,10 @@ export function deleteTasks(
         description,
         action: {
           label: "Retry",
-          onClick: () => void commit(result.failed.map(({ item }) => item)),
+          onClick: () => {
+            if (tasks.groupSession?.active?.() !== false)
+              void commit(result.failed.map(({ item }) => item));
+          },
         },
       });
     else toast.success(message, { description });
@@ -379,6 +387,7 @@ export function deleteTasks(
       action: {
         label: "Undo",
         onClick: () => {
+          if (tasks.groupSession?.active?.() === false) return;
           for (const view of scheduled) deletes.undo(view.url);
         },
       },

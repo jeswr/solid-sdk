@@ -31,8 +31,10 @@ vi.mock("../../src/apps/tasks/components/dnd/use-task-drag", () => ({
   useDropTarget: () => ({ ref: () => {}, over: false }),
 }));
 let cache: TasksCache;
+let active = true;
+const groupSession = { active: () => active };
 vi.mock("../../src/apps/tasks/state/tasks-context", async () =>
-  (await import("./tasks-context-mock")).tasksContext(() => ({ cache })),
+  (await import("./tasks-context-mock")).tasksContext(() => ({ cache, groupSession })),
 );
 
 import { ProjectFamilyConfirmationDialog } from "../../src/apps/tasks/components/project-nesting";
@@ -61,6 +63,7 @@ const deleted = (title: string, fields: Partial<DeletedItem> = {}): DeletedItem 
   ...fields,
 });
 beforeEach(async () => {
+  active = true;
   localStorage.clear();
   vi.clearAllMocks();
   frame = await frameCache();
@@ -96,6 +99,55 @@ const press = async (name: string) => {
   await click(find(name) as HTMLButtonElement);
 };
 const failure = (status: number) => Object.assign(new Error("Refused"), { status });
+
+it("ignores a private Trash listing that arrives after switching accounts", async () => {
+  const read = Promise.withResolvers<Awaited<ReturnType<TasksCache["loadTrash"]>>>();
+  trash.loadTrash.mockReturnValue(read.promise);
+  await mount(h(TrashView));
+  expect(trash.loadTrash).toHaveBeenCalledOnce();
+  active = false;
+  await act(async () => read.resolve({items: [deleted("Private letter")], incomplete:false}));
+  expect(text()).not.toContain("Private letter");
+  expect(trash.trashAudience).not.toHaveBeenCalled();
+});
+
+it.each(["restore", "refusal", "purge"])("keeps a late %s out of the next account", async (step) => {
+  bin = [deleted("Private letter")];
+  const finish = Promise.withResolvers<void>();
+  trash.restoreFromTrash.mockImplementation(async () => {
+    await finish.promise;
+    if (step === "refusal") throw failure(403);
+    return frame.inbox;
+  });
+  trash.deleteForever.mockImplementation(async () => {
+    await finish.promise;
+    return 1;
+  });
+  await mount(h(TrashView));
+  if (step === "purge") {
+    await press("Delete forever Private letter");
+    await press("Delete forever");
+    expect(trash.deleteForever).toHaveBeenCalledOnce();
+  } else {
+    await press("Restore Private letter");
+    expect(trash.restoreFromTrash).toHaveBeenCalledOnce();
+  }
+  active = false;
+  await act(async () => finish.resolve());
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+  expect(trash.loadTrash).toHaveBeenCalledOnce();
+});
+
+it("does not open the old account's restored project from a lingering View action", async () => {
+  bin = [deleted("Private letter")];
+  await mount(h(TrashView));
+  await press("Restore Private letter");
+  await until(() => expect(mocks.toast.success).toHaveBeenCalledOnce());
+  active = false;
+  mocks.toast.success.mock.calls[0]?.[1].action.onClick();
+  expect(mocks.push).not.toHaveBeenCalled();
+});
 
 it("retries a lost reply in the chosen project through the real cache without making a second task", async () => {
   const real = await frameCache();

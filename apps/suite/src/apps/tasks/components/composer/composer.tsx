@@ -75,6 +75,7 @@ import {
   dropSentDraft,
   readDraft,
   readReturned,
+  suggestionKey,
   useKeepDraft,
   useSentDraft,
   writeDraft,
@@ -158,6 +159,7 @@ export function Composer({
 }) {
   const tasks = useTasks();
   const { cache, projects, webId } = tasks;
+  const active = () => tasks.groupSession?.active?.() !== false;
   const mobile = usePhone();
   const [now, setNow] = useState(() => new Date());
   const [first] = useState<NonNullable<ComposeContext["defaults"]>>(() => ({
@@ -185,35 +187,35 @@ export function Composer({
           : `${projectUrl} ${sectionId ?? ""} ${day}`.trim(),
     );
   const place = placeKey(project.url);
-  // Words that were given leave what was being typed in quick add alone.
-  const storageKey = given ? `${place} given` : place;
   // Words from saves that failed after their form had moved on wait here for the next form.
   const unsavedKey = `${place} unsaved`;
-  // A save outlives this drawing of the form: it writes to the place the form has by then.
-  const latestKey = useRef({ place, storageKey, unsavedKey });
-  latestKey.current = { place, storageKey, unsavedKey };
-  const [restored] = useState(() => {
-    // What a filled-in form was left with waits for the next form here, and that is this one.
-    const left = readDraft(`${place} given`);
-    if (hasWords(left)) {
-      addReturned(unsavedKey, left);
-      writeDraft(`${place} given`, {});
-    }
-    if (given) return { ...given };
+  const [opened] = useState<{ fields: Record<string, string>; key?: string | undefined }>(() => {
+    if (given) return { fields: { ...given }, key: suggestionKey(place, true) };
     // Typed while this project was new, before it had an address of its own.
     const early = placeKey(cache.firstAddressOf(project.url));
     if (early !== place) {
       const words = readDraft(early);
-      if (hasWords(words) && !hasWords(readDraft(place))) writeDraft(place, words);
-      writeDraft(early, {});
+      if (hasWords(words) && !hasWords(readDraft(place))) {
+        if (!writeDraft(place, words)) return { fields: words, key: early };
+        writeDraft(early, {});
+      }
       for (const draft of readReturned(`${early} unsaved`)) {
-        addReturned(unsavedKey, draft);
+        if (!addReturned(unsavedKey, draft)) break;
         dropReturned(`${early} unsaved`, draft);
       }
     }
-    const own = readDraft(storageKey);
-    return hasWords(own) ? own : (readReturned(unsavedKey)[0] ?? {});
+    const own = readDraft(place);
+    if (hasWords(own)) return { fields: own };
+    const [returned] = readReturned(unsavedKey);
+    if (returned) return { fields: returned };
+    const key = modal && suggestionKey(place, false);
+    return key ? { key, fields: readDraft(key) } : { fields: {} };
   });
+  const restored = opened.fields;
+  const storageKey = opened.key ?? place;
+  // A save outlives this drawing of the form: it writes to the place the form has by then.
+  const latestKey = useRef({ storageKey, unsavedKey });
+  latestKey.current = { storageKey, unsavedKey };
   const [text, setText] = useState(restored.title ?? "");
   const [description, setDescription] = useState(restored.description ?? "");
   const [added, setAdded] = useState("");
@@ -298,7 +300,7 @@ export function Composer({
   };
   // Replaying the mount effect must not turn a one-use Mail suggestion into a
   // draft that reappears in Quick add. Keep every edit, including button choices.
-  useKeepDraft(storageKey, given && revision.current === 0 ? {} : kept);
+  const draftKept = useKeepDraft(storageKey, given && revision.current === 0 ? {} : kept);
   let parsed: ComposeResult = {
     title: text,
     priority: 4,
@@ -383,8 +385,7 @@ export function Composer({
     // They are shown by the next form that opens empty, not by one that came filled in.
     if (given) return;
     const [returned] = readReturned(unsavedKey);
-    if (returned && !hasWords(readDraft(storageKey))) {
-      writeDraft(storageKey, returned);
+    if (returned && !hasWords(readDraft(storageKey)) && writeDraft(storageKey, returned)) {
       dropReturned(unsavedKey, returned);
     }
   }, [given, storageKey, unsavedKey]);
@@ -471,14 +472,15 @@ export function Composer({
             (targetUrl === project.url ? project : undefined);
           target &&= await cache.savedProject(target);
         }
-        if (!target) return undefined;
+        if (!target || !active()) return undefined;
         target = await cache.ensureLabels(
           target,
           draft.labels.map((label) => label.name),
           onRetry,
         );
-        if (!target) return undefined;
+        if (!target || !active()) return undefined;
         await cache.settleTasks(target, cache.getSnapshot().tasks[target.url]?.status === "error");
+        if (!active()) return undefined;
         if (cache.getSnapshot().tasks[target.url]?.status !== "ready")
           throw new Error("Couldn't load the project's tasks. Try again.");
         create = cache.prepareTaskCreate(
@@ -489,12 +491,12 @@ export function Composer({
         destination = target;
       }
       const task = await create();
-      if (!task || !destination) return undefined;
+      if (!task || !destination || !active()) return undefined;
       const { assignee } = task.task;
       if (!announced && assignee && assignee !== webId) {
         const { title } = destination.tracker;
         void tellAssignee(tasks, destination, task).then((told) => {
-          if (!told)
+          if (!told && active())
             toast.success(
               `${nameOfRef.current(assignee)} will see this when they open ${title ?? "the project"}`,
             );
@@ -574,14 +576,14 @@ export function Composer({
    */
   function returnWords(prepared: DraftSave) {
     // After signing out nothing more is written for the account.
-    if (tasks.groupSession?.active?.() === false) return;
+    if (!active()) return;
     if (!prepared.closed && revision.current === prepared.revision) return;
-    if (!prepared.returned) addReturned(latestKey.current.unsavedKey, prepared.kept);
-    prepared.returned = true;
+    if (!prepared.returned && addReturned(latestKey.current.unsavedKey, prepared.kept))
+      prepared.returned = true;
     if (prepared.closed) prepared.closed = "returned";
   }
   async function saveDraft(prepared: DraftSave) {
-    if (busyRef.current) return;
+    if (busyRef.current || !active()) return;
     dictation.cancel();
     busyRef.current = true;
     sending.current = prepared;
@@ -593,6 +595,7 @@ export function Composer({
         () => void saveDraft(prepared),
       );
       const saved = await prepared.save?.();
+      if (!active()) return;
       if (saved && prepared.draft.reminders.length) offerNotificationPermission();
       // At once, or an Escape before the next draw still finds the saved words and asks to discard.
       if (saved && revision.current === prepared.revision)
@@ -604,24 +607,23 @@ export function Composer({
       else if (prepared.closed !== "sent") {
         // Tried again from its message, after the words were given back.
         dropReturned(latestKey.current.unsavedKey, prepared.typed);
-        if (!mounted.current) {
-          const { place, storageKey } = latestKey.current;
-          // Quick add may have taken over the words of a filled-in form.
-          for (const key of new Set([storageKey, place])) dropSentDraft(key, prepared.typed);
-        }
+        if (!mounted.current) dropSentDraft(latestKey.current.storageKey, prepared.typed);
       }
     } catch (error) {
+      if (!active()) return;
       returnWords(prepared);
       toast.error(failureMessage(error));
     } finally {
       sending.current = undefined;
       busyRef.current = false;
-      setBusy(false);
-      returnFocus();
+      if (active()) {
+        setBusy(false);
+        returnFocus();
+      }
     }
   }
   async function addPaste(pending: PasteBatch) {
-    if (busyRef.current || pending.index === pending.entries.length) return;
+    if (busyRef.current || !active() || pending.index === pending.entries.length) return;
     busyRef.current = true;
     setBusy(true);
     setConfirmPaste(false);
@@ -635,6 +637,7 @@ export function Composer({
             : pending.created.get(entry.parentIndex);
         pending.save ??= prepareSave(entry.result, under, () => void addPaste(pending));
         const saved = await pending.save?.();
+        if (!active()) return;
         if (!saved) {
           setPasteFailed(true);
           return;
@@ -648,12 +651,15 @@ export function Composer({
       if (pending.entries.some((entry) => entry.result.reminders.length))
         offerNotificationPermission();
     } catch (error) {
+      if (!active()) return;
       toast.error(failureMessage(error));
       setPasteFailed(true);
     } finally {
       busyRef.current = false;
-      setBusy(false);
-      returnFocus();
+      if (active()) {
+        setBusy(false);
+        returnFocus();
+      }
     }
   }
   function plan(pasted: string) {
@@ -1017,6 +1023,11 @@ export function Composer({
         {parseError && (
           <p id={`${id}-error`} role="alert" className="tsk-composer-note">
             {parseFailure}
+          </p>
+        )}
+        {!draftKept && (
+          <p role="alert" className="tsk-composer-note">
+            This tab can’t keep your draft. Add the task before leaving.
           </p>
         )}
         {(dictation.available || dictation.message) && (

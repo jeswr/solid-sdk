@@ -4,6 +4,7 @@ import { toast } from "@jeswr/suite-ui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredProject, StoredTask } from "../../src/apps/tasks/lib/model/store";
 import type { TaskView } from "../../src/apps/tasks/lib/views/types";
+import { pendingDeletes } from "../../src/apps/tasks/state/actions";
 import {
   bulkWrite,
   completeTasks,
@@ -15,6 +16,7 @@ import {
 } from "../../src/apps/tasks/state/bulk-actions";
 import { UNDO_WINDOW } from "../../src/apps/tasks/state/delayed-delete";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
+import type { PodSession } from "../../src/lib/session/types";
 import { frameCache } from "./tasks-frame-fixtures";
 
 vi.mock("@jeswr/suite-ui", () => ({
@@ -48,6 +50,29 @@ async function seeded(titles: string[]) {
 }
 
 describe("bulk writes", () => {
+  it.each(["waiting", "retry"])("keeps failed deletions and Retry with their own account while %s", async (when) => {
+    const {cache, pod,views} = await seeded(["Private letter", "Bank"]);
+    let active = true;
+    const tasks = {...context(cache), groupSession:{ active: () => active } as PodSession};
+    pod.intercept = ({url,method}) => {
+      if (url.includes("/.trash/") && method === "PUT") {
+        if (when === "waiting") active = false;
+        return new Response(null,{status:403});
+      }
+    };
+    expect(deleteTasks(views(), tasks)).toBe(2);
+    expect(await pendingDeletes(cache).settle()).toBe(false);
+    if (when === "waiting") {
+      expect(active).toBe(false);
+      expect(error).not.toHaveBeenCalled();
+    } else {
+      expect(error).toHaveBeenCalledOnce();
+      const deleting = vi.spyOn(cache, "deleteTask");
+      active = false;
+      lastOptions(error).action?.onClick();
+      expect(deleting).not.toHaveBeenCalled();
+    }
+  });
   it("keeps at most four writes in flight and preserves input order", async () => {
     const { cache, views } = await seeded(["a", "b", "c", "d", "e", "f"]);
     let inFlight = 0;

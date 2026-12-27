@@ -1,11 +1,13 @@
 // AUTHORED-BY GPT-6.3 Astra
 import type { TrashAttempts } from "../lib/model/trash-store";
+import { cacheKey } from "./offline-cache-key";
 import { draftKey, readDraft, writeDraft } from "./session-draft";
 
-/** Bridge a reload between the copy PUT and the conditional write to the original.
- * No task or comment contents go into the tab's draft. Never take a URL from it. */
-export function trashAttempts(webId: string, active?: () => boolean): TrashAttempts {
+/** Unfinished deletions stay in this tab. A receipt for just the final status
+ * write lasts across tabs and goes with the account's cache on sign-out. */
+export function trashAttempts(webId: string, active?: () => boolean, storageUrl = ""): TrashAttempts {
   const key = (original: string) => draftKey(webId, `trash:${original}`);
+  const receipt = (id: string) => `${cacheKey(webId, storageUrl)}\u0000trash:${id}`;
   return {
     read(original) {
       const { id, etag, at, removed } = readDraft(key(original));
@@ -16,6 +18,14 @@ export function trashAttempts(webId: string, active?: () => boolean): TrashAttem
     },
     write(original, attempt) {
       if (active?.() === false) return;
+      if (attempt?.removed) {
+        try {
+          const { id, etag, deletedAt } = attempt;
+          localStorage.setItem(receipt(id), JSON.stringify({ webId, storageUrl, id, etag, deletedAt }));
+        } catch {
+          // Keep the tab's own recovery even when the device is full.
+        }
+      }
       writeDraft(
         key(original),
         attempt
@@ -27,6 +37,24 @@ export function trashAttempts(webId: string, active?: () => boolean): TrashAttem
             }
           : {},
       );
+    },
+    completed(id) {
+      try {
+        const value = JSON.parse(localStorage.getItem(receipt(id)) ?? "null");
+        if (value?.webId !== webId || value.storageUrl !== storageUrl || value.id !== id ||
+          typeof value.etag !== "string" || typeof value.deletedAt !== "string") return;
+        const deletedAt = new Date(value.deletedAt);
+        if (Number.isFinite(+deletedAt)) return { id, etag: value.etag, deletedAt, removed: true };
+      } catch {
+        // An unreadable receipt cannot vouch for a deletion.
+      }
+    },
+    forgetCompleted(id) {
+      try {
+        if (active?.() !== false) localStorage.removeItem(receipt(id));
+      } catch {
+        // A stale receipt cannot match the confirmed copy's revision.
+      }
     },
   };
 }
