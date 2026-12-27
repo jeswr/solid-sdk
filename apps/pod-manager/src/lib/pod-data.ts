@@ -8,8 +8,9 @@
  * (listing a container) so the grouping logic is unit-testable without a pod.
  */
 import { LiteralAs, OptionalFrom } from "@rdfjs/wrapper";
-import { ContainerDataset } from "@solid/object";
-import { DataFactory, Writer } from "n3";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { listedResources } from "@jeswr/pod-access";
+import { Writer } from "n3";
 import { freshRdf } from "./rdf-read.js";
 import { ResourceDeleteError, ResourceWriteError } from "./errors.js";
 import {
@@ -96,7 +97,7 @@ export interface PodItem {
  * List the items a category's registrations point at.
  *
  * - `solid:instance` registrations contribute the single resource directly.
- * - `solid:instanceContainer` registrations are listed via `ContainerDataset`.
+ * - `solid:instanceContainer` registrations are listed at the registered address.
  *
  * @param fetchImpl - test-only override; **omit in production** so auth runs.
  */
@@ -134,10 +135,8 @@ export async function listContainer(
 ): Promise<PodItem[]> {
   const url = containerUrl.endsWith("/") ? containerUrl : `${containerUrl}/`;
   const { dataset } = await freshRdf(url, fetchImpl);
-  const container = new ContainerDataset(dataset, DataFactory).container;
   const out: PodItem[] = [];
-  for (const r of container?.contains ?? []) {
-    if (r.id === url) continue; // skip the container's self-description
+  for (const r of listedResources(dataset, url)) {
     out.push({
       url: r.id,
       name: r.name,
