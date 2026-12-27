@@ -326,3 +326,45 @@ it("keeps a move and Delete waiting together when the destination is gone", asyn
     expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
   }
 });
+
+it("does not remove the source booking if the destination itself was deleted after a move", async () => {
+  const t = await twoTabs();
+  t.offline.move(t.room.id, t.a, t.b);
+  await t.offline.finished();
+  await t.offline.removeTrip(t.b).saved;
+  t.calls.length = 0;
+  t.wire.refuse = (method, url) =>
+    method === "PUT" && url === documentOf(t.b) ? new Response(null, { status: 403 }) : undefined;
+  await (await t.reopen()).send();
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.b)}`);
+  expect((await t.store.load()).trips.find(({ id }) => id === t.a)?.reservations).toEqual([
+    t.room.id,
+  ]);
+  t.wire.refuse = undefined;
+  await (await t.reopen()).send();
+  expect((await t.store.load()).trips).toMatchObject([{ id: t.a, reservations: [] }]);
+  expect(t.queue().read()).toBeUndefined();
+});
+
+it("keeps the booking for review if the owner declines the move before deleting the source", async () => {
+  const t = await twoTabs();
+  const disconnected = t.disconnected(await t.store.load());
+  disconnected.move(t.room.id, t.a, t.b);
+  await disconnected.finished();
+  await disconnected.removeTrip(t.a).saved;
+  const tab = await t.reopen();
+  const result = await replay(tab.edits, tab.state, tab.stop.signal, {
+    readers: (id) => (id === t.b ? { people: [], editors: [], link: true } : undefined),
+    retainMissing: true,
+  });
+  const [move] = result.wider ?? [];
+  assert(move?.kind === "put");
+  expect(tab.edits.settle(move, "declined")).toBe(true);
+  t.calls.length = 0;
+  const next = await t.reopen();
+  const retry = await next.send();
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
+  expect((await t.store.load()).reservations).toMatchObject([{ id: t.room.id }]);
+  expect(retry.both).toMatchObject([{ kind: "delete trip", id: t.a }]);
+});

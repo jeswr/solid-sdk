@@ -360,7 +360,7 @@ export function TripsProvider({
           ? {
               edits: missing,
               discard: () => {
-                for (const op of missing) changes.settle(op);
+                for (const op of missing) changes.settle(op, "declined");
                 setMissing([]);
                 report();
               },

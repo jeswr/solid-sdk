@@ -333,12 +333,25 @@ function original(
 function restoreOf({ sending: _request, ...removal }: Removal): Removal {
   return { ...removal, restore: true };
 }
+const moves = (link: Operation, unlink: Operation) =>
+  link.kind === "put" && unlink.kind === "take off" && link.item.id === unlink.item.id;
+
 function append(waiting: Operation[], next: Operation, sent: Operation[]): Operation[] {
   const same = waiting.filter((op) => op.id === next.id);
   const rest = waiting.filter((op) => op.id !== next.id);
   const fresh = same.find((op) => op.kind === "new trip");
   if (next.kind === "delete trip") {
     if (same.some((op) => op.kind === "delete trip" && !op.restore)) return waiting;
+    // Keep both halves of a move until its destination is confirmed. If it is
+    // declined, the source still has a link that wasn't shown at Delete.
+    if (
+      same.some(
+        (op) =>
+          (op.kind === "put" && !op.create) ||
+          [...sent, ...waiting].some((other) => moves(other, op)),
+      )
+    )
+      return [...waiting, next];
     if (fresh || sent.some((op) => op.id === next.id && op.kind === "delete trip" && !op.restore))
       return rest;
     return [...rest, original(next, same)];
@@ -488,14 +501,7 @@ export function keptChanges(device: Device, key: string) {
       if (!kept || !first || first.sending !== op.sending) return false;
       const waiting = kept.waiting.flatMap((other) => {
         // A declined move must never send just the removal.
-        if (
-          decision === "declined" &&
-          op.kind === "put" &&
-          other.kind === "take off" &&
-          !other.sending &&
-          other.item.id === op.item.id
-        )
-          return [];
+        if (decision === "declined" && !other.sending && moves(op, other)) return [];
         if (other !== first) return [other];
         return first.sending ? [] : afterSave(op, first);
       });
@@ -850,20 +856,14 @@ export async function replay(
         pass(result.failed, op);
       continue;
     }
-    // Half of a move: without the other trip having it, taking it off this one would delete it.
-    const moved = (list: Operation[]) =>
-      op.kind === "take off" &&
-      list.some((other) => other.kind === "put" && other.item.id === op.item.id);
-    if (moved(result.failed)) {
-      pass(result.failed, op);
+    const stands = standing(op, latest, state.owns);
+    // An unresolved destination holds the source link. If the source was
+    // already unlinked elsewhere, that read confirms the unlink itself.
+    if (stands !== "done" && earlier.some((other) => moves(other, op))) {
+      if (result.failed.some((other) => moves(other, op))) pass(result.failed, op);
+      else passed.add(keyOf(op));
       continue;
     }
-    if (moved(result.wider ?? [])) {
-      // One choice for the whole move. It isn't a failed request.
-      passed.add(keyOf(op));
-      continue;
-    }
-    const stands = moved(result.gone) ? "done" : standing(op, latest, state.owns);
     const wider = (id: string) => {
       const audience = options?.readers(id);
       if (!audience) return false;
@@ -883,7 +883,7 @@ export async function replay(
         !missingFile(op, latest, state.owns) &&
         !ops.some((other) => other.kind === "delete trip" && overlaps(op, other))
       )
-        kept.settle(op);
+        kept.settle(op, "declined");
     } else if (stands === "done") {
       if (!kept.settle(op)) pass(result.failed, op);
     } else {
