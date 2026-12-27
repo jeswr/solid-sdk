@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 /** Groups of objects, and how objects come in, to PowerPoint and back, and from other apps. */
 import { type Deck, newDeck, newSlide, type SlideObject } from "@jeswr/solid-slides";
@@ -7,7 +8,7 @@ import { expect, it, vi } from "vitest";
 import { skippedLines } from "../../src/apps/slides/lib/import/files";
 import { importPptx } from "../../src/apps/slides/lib/import/import-pptx";
 import { readPptx } from "../../src/apps/slides/lib/import/pptx-read";
-import { deckToPptx, type PptxImage } from "../../src/apps/slides/lib/pptx";
+import { deckToPptx, type PptxImage, pptxExportWarning } from "../../src/apps/slides/lib/pptx";
 import { PNG, para, pic, presentation, run, shape, slideXml, xfrm, zip } from "./pptx-fixtures";
 
 const A = "https://pod.example/slides/a.png";
@@ -170,6 +171,89 @@ it("keeps a rotated or grouped table with the shape it belongs to", () => {
   expect(written(objects).all("tbl")).toHaveLength(0);
   expect(groupsOf(back(objects))).toBe("AA-");
 });
+const scores = {
+  text: "| Name | Monday | Friday |\n| --- | --- | --- |\n| Alice |  | 90 |\n| Bob | 90 |  |",
+  width: 480,
+  height: 190,
+  textSize: 24,
+};
+it("keeps the column of each value and empty cell when grouping a table", () => {
+  const objects = [
+    { ...scores, group: "g" },
+    { text: "Scores", group: "g" },
+  ];
+  const read = back(objects);
+  expect(groupsOf(read)).toBe("AA");
+  expect(read).toMatchObject([scores, { text: "Scores" }]);
+  expect(written(objects).all("tabLst")).toHaveLength(3);
+  expect(pptxExportWarning(deckOf(objects), 0)).toBe(
+    "PowerPoint shows some tables as text in columns.",
+  );
+  expect(pptxExportWarning(deckOf([scores]), 0)).toBeUndefined();
+});
+it("keeps table cells in rotated, decorated and small boxes alongside other paragraphs", () => {
+  const prices = "| Item | Cost |\n| :-: | --: |\n| **A** | 3 |\n| B |  |";
+  const objects = [
+    { ...scores, rotation: 30 },
+    { ...scores, fill: "soft", text: prices },
+    { ...scores, height: 30 },
+    { ...scores, text: `Before\n\n${prices}\n\nAfter\n\n${scores.text}` },
+  ];
+  expect(back(objects)).toMatchObject(objects);
+});
+function edited(objects: Partial<SlideObject>[], change: (xml: string) => string) {
+  const parts = unzipSync(file(deckOf(objects)));
+  const part = "ppt/slides/slide1.xml";
+  return readPptx(
+    zip({ ...parts, [part]: change(strFromU8(parts[part] as Uint8Array)) }),
+    "Edited.pptx",
+  );
+}
+const changedRow = (text: string) => (xml: string) =>
+  xml.replace(/<a:p>.*?<\/a:p>/g, (line) =>
+    line.includes("Alice") ? line.replace(/<a:r>.*<\/a:r>/, `<a:r><a:t>${text}</a:t></a:r>`) : line,
+  );
+it("reads the edited values when a row becomes a single run of text", () => {
+  const { deck, skipped } = edited([{ ...scores, rotation: 15 }], (xml) =>
+    changedRow("\tNew entry\t91\t")(xml).replace(' algn="l"', ""),
+  );
+  expect(skipped.size).toBe(0);
+  expect(deck.slides[0]?.objects?.[0]?.text).toBe(
+    scores.text.replace("Alice |  | 90", "New entry | 91 | "),
+  );
+});
+it.each([
+  "Row\t91",
+  "\tRow\t91",
+  "\tRow\t91\t\t92",
+])("keeps the words and reports the table when an edit changes the columns (%s)", (text) => {
+  const { deck, skipped } = edited([{ ...scores, rotation: 15 }], changedRow(text));
+  expect(skipped.get("table")).toEqual([1]);
+  const words = deck.slides[0]?.objects?.[0]?.text;
+  expect(words).toContain("Row");
+  expect(words).toContain("91");
+  expect(words).toContain("Bob");
+});
+it("keeps the text and reports rows without their heading or tab stops", () => {
+  for (const change of [
+    (xml: string) => xml.replace("solid-slides:table-head", "other"),
+    (xml: string) => xml.replace(/<a:tabLst>.*?<\/a:tabLst>/, ""),
+  ]) {
+    const { deck, skipped } = edited([{ ...scores, rotation: 15 }], change);
+    expect(skipped.get("table")).toEqual([1]);
+    expect(deck.slides[0]?.objects?.[0]?.text).toContain("Alice");
+  }
+});
+it("keeps line breaks in the visible words when the table no longer fits its columns", () => {
+  const { deck, skipped } = edited([{ ...scores, rotation: 15 }], (xml) =>
+    changedRow("\tFirst")(xml).replace(
+      "<a:t>\tFirst</a:t></a:r>",
+      "<a:t>\tFirst</a:t></a:r><a:br/><a:r><a:t>Second</a:t></a:r>",
+    ),
+  );
+  expect(skipped.get("table")).toEqual([1]);
+  expect(deck.slides[0]?.objects?.[0]?.text).toContain("First  \nSecond");
+});
 /** The groups as letters, in the order they are met. */
 const groupsOf = (objects: readonly SlideObject[]) => {
   const met: string[] = [];
@@ -323,6 +407,74 @@ it("leaves a group apart when its members come in differently", () => {
     ...(at ? { entrance: "fade" } : {}),
   }));
   expect(written(ways).all("grpSp")).toHaveLength(0);
+});
+
+const staggered = [
+  { text: "First", group: "original-group", entrance: "fade", entranceClick: 1 },
+  { text: "Second", group: "original-group", entrance: "grow", entranceClick: 2 },
+];
+it("restores one group with its individual entrances and click targets", () => {
+  const read = back(staggered);
+  expect(groupsOf(read)).toBe("AA");
+  expect(read).toMatchObject([
+    { text: "First", entrance: "fade", entranceClick: 1 },
+    { text: "Second", entrance: "grow", entranceClick: 2 },
+  ]);
+  expect(written(staggered).xml).not.toContain("original-group");
+  expect(read[0]?.group).not.toBe("original-group");
+  expect(pptxExportWarning(deckOf(staggered), 0)).toBe(
+    "PowerPoint separates grouped objects with different entrances.",
+  );
+  const together = staggered.map((object) => ({ ...object, entrance: "fade", entranceClick: 1 }));
+  expect(pptxExportWarning(deckOf(together), 0)).toBeUndefined();
+});
+it("keeps groups distinct across pictures, tables, lines and either side of the text", () => {
+  const objects = [
+    { group: "", image: A, behindText: true },
+    { group: "", shape: "line", behindText: true, entranceClick: 1 },
+    ...staggered.map((object) => ({ ...object, entranceClick: 1 })),
+    { ...scores, group: "marks", entranceClick: 1 },
+    { group: "marks", entranceClick: 2, shape: "arrow" },
+    { group: "marks", entranceClick: 2, text: "Last" },
+    { group: "both" },
+    { group: "both" },
+  ];
+  const read = back(objects);
+  expect(groupsOf(read)).toBe("AABBCCCDD");
+  expect(read[4]).toMatchObject(scores);
+  expect(read.map((item) => item.entranceClick)).toEqual([
+    undefined,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    undefined,
+    undefined,
+  ]);
+});
+it("starts a new group for a copy even when the first shape number is repeated", () => {
+  const copies = staggered.map((object) => ({ ...object, group: "copy" }));
+  const { deck, skipped } = edited([...staggered, ...copies], (xml) =>
+    xml.replaceAll("solid-slides:group-102-", "solid-slides:group-100-"),
+  );
+  expect(skipped.size).toBe(0);
+  expect(groupsOf(deck.slides[0]?.objects ?? [])).toBe("AABB");
+});
+it("keeps the objects and reports an incomplete group without joining unrelated shapes", () => {
+  for (const change of [
+    (xml: string) => xml.replace("group-100-0", "group-100-5"),
+    (xml: string) => xml.replace("group-100-1", "group-100-3"),
+    (xml: string) => xml.replace("group-100-1", "group-101-1"),
+    (xml: string) => xml.replace("group-100-1", "group-invalid"),
+  ]) {
+    const { deck, skipped } = edited(staggered, change);
+    const objects = deck.slides[0]?.objects ?? [];
+    expect(groupsOf(objects)).toBe("--");
+    expect(objects.map(({ text }) => text)).toEqual(["First", "Second"]);
+    expect(skippedLines(skipped)).toEqual(["Object groups, on slide 1"]);
+  }
 });
 
 const numbered = (xml: string, id: number) => xml.replace(/id="\d+"/, `id="${id}"`);

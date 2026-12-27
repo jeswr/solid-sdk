@@ -16,6 +16,18 @@ import {
 import { type Deck, renumber } from "./deck.js";
 import { isUploadedTo, uploadName } from "./image.js";
 import { PRESENTATION_CLASS, parseDeck, prepareDeck, serializeDeck } from "./model.js";
+import { type DeckProperties, properties } from "./properties.js";
+
+// Edits can replace item.deck entirely. Keep the properties of the exact version being
+// edited on its receipt too. JSON cannot supply this key or forge properties after a reload.
+const source = Symbol("read presentation");
+type Snapshot = { url: string; etag: string; properties?: DeckProperties };
+function receipt(item: StoredDeck): StoredDeck {
+  const { url, etag, deck } = item;
+  const extra = properties(deck);
+  if (extra) extra.version = etag;
+  return Object.assign(item, { [source]: { url, etag, properties: extra } });
+}
 
 export interface StoredDeck {
   url: string;
@@ -204,20 +216,21 @@ export function createDeckRepository(
     const deck = parseDeck(url, dataset);
     if (!deck) throw new InvalidDeckError(response.etag);
     const canWrite = isOwn(url) ? undefined : options.mayWrite?.(url);
-    return {
+    return receipt({
       url,
       etag: response.etag ?? "",
       deck,
       ...(canWrite === undefined ? {} : { canWrite }),
-    };
+    });
   };
   const writeDeck = async (
     url: string,
     etag: string | null,
     input: Deck,
     keepalive = false,
+    retained?: DeckProperties,
   ): Promise<StoredDeck> => {
-    const { store, deck } = prepareDeck(url, input);
+    const { store, deck } = prepareDeck(url, input, retained);
     const body = await serialize([...store]);
     const bytes = new TextEncoder().encode(body).byteLength;
     if (bytes > DECK_BYTE_LIMIT) throw new RangeError("Presentation exceeds the 4 MiB limit");
@@ -228,7 +241,7 @@ export function createDeckRepository(
         keepalive: keepalive && bytes <= 65536,
       });
       if (saved.etagSource === "response" && saved.etag && isStrongEtag(saved.etag))
-        return { url, etag: saved.etag, deck, ...(isOwn(url) ? {} : { canWrite: true }) };
+        return receipt({ url, etag: saved.etag, deck, ...(isOwn(url) ? {} : { canWrite: true }) });
     } catch (error) {
       if (!(error instanceof StorageError) || error.code !== "precondition-failed") throw error;
     }
@@ -364,11 +377,29 @@ export function createDeckRepository(
       return writeDeck(url, etag, deck);
     },
     async save(current: StoredDeck, deck: Deck, keepalive = false): Promise<StoredDeck> {
+      const snapshot = (current as StoredDeck & { [source]?: Snapshot })[source];
+      let retained: DeckProperties | undefined;
+      if (snapshot?.url === current.url && snapshot.etag === current.etag) {
+        retained = snapshot.properties;
+      } else {
+        // A draft from disk has only editable fields. Re-read without advancing its
+        // validator: the normal If-Match still detects a concurrent change.
+        const observed = await read(current.url);
+        retained = properties(observed.deck);
+      }
+      // An explicitly opened archive can bring its original properties back. A stale
+      // editor snapshot must yield to the version just read during a merge.
+      const archive = properties(deck);
+      if (archive?.resource === current.url) {
+        archive.version ??= current.etag;
+        if (archive.version === current.etag) retained = archive;
+      }
       return writeDeck(
         current.url,
         current.etag,
         { ...deck, slides: renumber(deck.slides) },
         keepalive,
+        retained,
       );
     },
     async remove(current: StoredDeck) {

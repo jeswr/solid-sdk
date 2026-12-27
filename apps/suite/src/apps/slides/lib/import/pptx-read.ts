@@ -34,6 +34,7 @@ import {
   type BlockNote,
   blockNote,
   OWN_PICTURE_NOTE,
+  readGroupNote,
   readPlacedNote,
   TABLE_SCALE,
 } from "../pptx-text";
@@ -180,12 +181,19 @@ function markerFrom(sources: readonly (Element | undefined)[]): ImportedParagrap
   return undefined;
 }
 
+type MarkedParagraph = ImportedParagraph & { row?: { header: boolean; stops: Element[] } };
 /** What Slides' own export noted about a paragraph that PowerPoint has no word for. */
-function blockOf(look: Element | undefined): Pick<ImportedParagraph, "heading" | "quote" | "rule"> {
+function blockOf(
+  look: Element | undefined,
+): Pick<MarkedParagraph, "heading" | "quote" | "rule" | "row"> {
   const noted = kids(kid(look, "extLst"), "ext").map((note) => note.getAttribute("uri") ?? "");
   const has = (name: BlockNote) => noted.includes(blockNote(name));
   const heading = ([1, 2, 3] as const).find((level) => has(`heading-${level}`));
+  const header = has("table-head");
   return {
+    ...(header || has("table-row")
+      ? { row: { header, stops: kids(kid(look, "tabLst"), "tab") } }
+      : {}),
     ...(heading ? { heading } : {}),
     ...(has("quote") ? { quote: true } : {}),
     ...(has("rule") ? { rule: true } : {}),
@@ -268,7 +276,7 @@ const OBJECT_NAMES = new Set<string>([
   "Picture",
   "Table",
 ]);
-const hasText = ({ paragraphs }: TextShape) =>
+const hasText = ({ paragraphs }: Pick<TextShape, "paragraphs">) =>
   paragraphs.some(({ nodes, table }) => table || plainText(nodes).trim());
 const plainShape = ({ paragraphs }: TextShape) =>
   paragraphs.map(({ nodes }) => plainText(nodes)).join("\n");
@@ -293,7 +301,11 @@ const saysSomething = ({ paragraphs }: ReadCell) =>
  * A table as the slide keeps it: every row as long, each cell its lines of text. Rows merged into
  * one cell at the top or bottom are a caption, and become text above or below.
  */
-function tableOf(read: readonly ReadCell[][], width: number): ImportedParagraph[] {
+function tableOf(
+  read: readonly ReadCell[][],
+  width: number,
+  stops?: Element[],
+): ImportedParagraph[] {
   const caption = (row: readonly ReadCell[] | undefined) =>
     width > 1 && row !== undefined && (row[0]?.span ?? 1) >= width;
   let first = 0;
@@ -307,15 +319,17 @@ function tableOf(read: readonly ReadCell[][], width: number): ImportedParagraph[
   const columns = Array.from({ length: width }, (_, x) => x).filter((x) =>
     rows.some((cells) => cells[x] && !cells[x].covered),
   );
-  const aligned = columns.map((x) => {
-    const filled = rows.slice(1).flatMap((cells) => {
-      const cell = cells[x];
-      return cell && saysSomething(cell) ? [cell.align] : [];
+  const aligned =
+    stops?.map((stop) => ALIGNED[stop.getAttribute("algn") ?? ""]) ??
+    columns.map((x) => {
+      const filled = rows.slice(1).flatMap((cells) => {
+        const cell = cells[x];
+        return cell && saysSomething(cell) ? [cell.align] : [];
+      });
+      return (["center", "right"] as const).find(
+        (side) => filled.filter((align) => align === side).length * 2 > filled.length,
+      );
     });
-    return (["center", "right"] as const).find(
-      (side) => filled.filter((align) => align === side).length * 2 > filled.length,
-    );
-  });
   const table: TextNode = {
     type: "table",
     content: rows.map((cells, y) => ({
@@ -361,6 +375,67 @@ function tableOf(read: readonly ReadCell[][], width: number): ImportedParagraph[
   ];
 }
 const ALIGNED: Record<string, "center" | "right"> = { ctr: "center", r: "right" };
+
+/** Read the actual runs, even when a PowerPoint edit has joined several into one. */
+function tabCells({ nodes }: ImportedParagraph, width: number): ReadCell[] {
+  const cells: TextNode[][] = [];
+  let cell: TextNode[] = [];
+  for (const node of nodes) {
+    if (!node.text?.includes("\t")) cell.push(node);
+    else {
+      for (const [index, text] of node.text.split("\t", width + 2).entries()) {
+        if (index) {
+          if ((!cells.length && cell.length) || cells.length >= width) return [];
+          cell = [];
+          cells.push(cell);
+        }
+        if (text) cell.push({ ...node, text });
+      }
+    }
+  }
+  return cells.map((nodes) => ({
+    paragraphs: [{ nodes, level: 0 }],
+    align: undefined,
+    span: 1,
+    covered: false,
+  }));
+}
+
+/** Only put cells back together when the marked rows and the visible columns agree. */
+function readRows(
+  lines: MarkedParagraph[],
+  note: (kind: SkippedKind) => void,
+): ImportedParagraph[] {
+  const result: ImportedParagraph[] = [];
+  for (let at = 0; at < lines.length; ) {
+    const first = lines[at] as MarkedParagraph;
+    if (!first.row) {
+      result.push(first);
+      at++;
+      continue;
+    }
+    let end = at + 1;
+    while (lines[end]?.row?.header === false) end++;
+    const rows = lines.slice(at, end);
+    const { stops, header } = first.row;
+    const width = stops.length;
+    const cells =
+      header && width && rows.length * width <= MAX_CELLS
+        ? rows.map((row) => tabCells(row, width))
+        : [];
+    if (cells.length && cells.every((row) => row.length === width))
+      result.push(...tableOf(cells, width, stops));
+    else {
+      note("table");
+      for (const row of rows) {
+        for (const node of row.nodes) if (node.text) node.text = node.text.replaceAll("\t", " ");
+        result.push(row);
+      }
+    }
+    at = end;
+  }
+  return result;
+}
 
 class PresentationReader {
   readonly skipped: Skipped = new Map();
@@ -429,12 +504,13 @@ class PresentationReader {
     paragraph: Element,
     relations: Map<string, Relation>,
     note: (kind: SkippedKind) => void,
+    tabs = false,
   ): TextNode[] {
     return [...paragraph.children].flatMap((run): TextNode[] => {
       if (run.localName === "br") return [{ type: "hardBreak" }];
       if (run.localName !== "r" && run.localName !== "fld") return [];
       const text = (kid(run, "t")?.textContent ?? "").replace(/\s/g, (space) =>
-        space === "\u00a0" ? space : " ",
+        space === "\u00a0" || (tabs && space === "\t") ? space : " ",
       );
       if (!text) return [];
       this.count(text);
@@ -678,21 +754,24 @@ class PresentationReader {
     const paragraphsOf = (
       body: Element | undefined,
       styles: readonly (Element | undefined)[],
-    ): ImportedParagraph[] =>
-      kids(body, "p").map((paragraph) => {
+    ): ImportedParagraph[] => {
+      const lines = kids(body, "p").map((paragraph) => {
         const look = kid(paragraph, "pPr");
+        const block = blockOf(look);
         const level = Math.min(8, Math.max(0, number(look, "lvl")));
         const marker = markerFrom([
           look,
           ...styles.map((style) => kid(style, `lvl${level + 1}pPr`)),
         ]);
         return {
-          nodes: this.nodes(paragraph, relations, note),
+          nodes: this.nodes(paragraph, relations, note, !!block.row),
           level,
           ...(marker ? { marker } : {}),
-          ...blockOf(look),
+          ...block,
         };
       });
+      return readRows(lines, note);
+    };
     const addTable = (frame: Element, space: Space) => {
       const rows = kids(kid(frame, "graphic", "graphicData", "tbl"), "tr").map((row) =>
         kids(row, "tc"),
@@ -821,7 +900,7 @@ class PresentationReader {
       const noted = notesOf(shape)
         .map(readPlacedNote)
         .find((size) => size !== undefined);
-      const words = paragraphs.some(({ nodes }) => plainText(nodes).trim());
+      const words = hasText({ paragraphs });
       const text: TextShape = {
         order: order++,
         // Words keep their place even in a shape that can't be drawn.
@@ -859,7 +938,7 @@ class PresentationReader {
     /** What each shape of the file became: the orders given out while it was read. */
     type Span = { from: number; to: number };
     const spans = new Map<string, Span>();
-    const groups: (Span & { group: string })[] = [];
+    const groups: (Span & { group: string; first?: number })[] = [];
     const within = ({ from, to }: Span, at: number) => at >= from && at < to;
     const walk = (parent: Element | undefined, space: Space, inGroup = false) => {
       for (const child of parent?.children ?? []) {
@@ -926,9 +1005,28 @@ class PresentationReader {
         }
         const id = identity(child)?.getAttribute("id");
         if (id) spans.set(id, { from, to: order });
+        // Keep native groups authoritative. For separate animation targets, join only
+        // adjacent, individually marked members in order. A copy starts its own group.
+        if (!inGroup && order === from + 1 && child.localName !== "grpSp") {
+          const mark = notesOf(child).map(readGroupNote).find(Boolean);
+          if (mark) {
+            const last = groups.at(-1);
+            if (!mark.index)
+              groups.push({ from, to: order, group: crypto.randomUUID(), first: mark.first });
+            else if (
+              last?.first === mark.first &&
+              last.to === from &&
+              from - last.from === mark.index
+            )
+              last.to = order;
+            else note("group");
+          }
+        }
       }
     };
     walk(kid(root, "cSld", "spTree"), SLIDE);
+    if (groups.some((group) => group.first !== undefined && group.to === group.from + 1))
+      note("group");
     if (all(kid(root, "cSld", "bg"), "blip").length) note("background");
     if (all(root, "transition").some((effect) => effect.children.length)) note("transition");
     if ([...relations.values()].some(({ type }) => type === "comments")) note("comment");

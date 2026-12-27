@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * Which files Slides takes, and how it tells what stayed behind. Kept free of the PowerPoint
  * reader, so the import dialog (or Drive) can decide what to offer without loading it.
@@ -46,6 +47,7 @@ const THINGS = {
 /** Things a slide has or hasn't, so only the slides are counted. */
 const TRAITS = {
   animation: "Animations",
+  group: "Object groups",
   transition: "Slide transitions",
   background: "Background pictures",
   crop: "Picture cropping (the parts that were hidden now show)",

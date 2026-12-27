@@ -25,6 +25,15 @@ The editor keeps members next to one another on the same side of the slide text.
 
 ### Storage and interchange
 
+When editing a file, the reader keeps unfamiliar RDF properties on the presentation, its slides
+and their objects, including repeated values and blank node descriptions. They stay with the
+same identifiers even if the slide order changes. Removing an object removes its properties.
+The repository uses the properties of the version being edited, reading the file again for a
+draft restored from JSON. A conflict still requires the original version check. These properties
+stay out of Markdown, clipboard data and copies made at another address. Earlier releases cannot
+preserve fields they never read. Where version history is available, restoring a saved version
+can recover those fields.
+
 No federation presentation sector exists in this checkout. The profile has ten themes, optional typefaces, accent colour and transition, ratios 16:9/4:3 and six slide layouts. The generator can project exactly one child per composite link, so a repeated `hasPart` set uses generated flat entities and a document facade. Slides are hash IRIs. A whole deck saves with one If-Match. Positions determine order. Slide operations renumber without mutating their inputs.
 
 `deckPalette(deck)` and `deckFonts(deck)` give the colours and typefaces to draw a presentation with. `accentColour` is free text in the model, because the generator admits no colour pattern: `deckPalette` ignores anything but `#rrggbb`, and moves an accent that could not be read on the theme's paper towards the text colour.

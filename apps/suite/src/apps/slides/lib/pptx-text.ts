@@ -28,9 +28,18 @@ export interface PptxParagraph {
   rule?: boolean;
   /** A block of code, already set at its own scale. */
   code?: boolean;
+  /** A table inside a shape uses one tab stop per cell, including empty cells. */
+  row?: { header: boolean; stops: { pos: number; align: string }[] };
 }
 
-export type BlockNote = "heading-1" | "heading-2" | "heading-3" | "quote" | "rule";
+export type BlockNote =
+  | "heading-1"
+  | "heading-2"
+  | "heading-3"
+  | "quote"
+  | "rule"
+  | "table-head"
+  | "table-row";
 /**
  * PowerPoint has no headings, quotes or rules inside a text box. Export notes them beside the
  * paragraph, in the place the format keeps for an app's own notes, so that import finds them again.
@@ -38,6 +47,12 @@ export type BlockNote = "heading-1" | "heading-2" | "heading-3" | "quote" | "rul
 export const blockNote = (name: BlockNote) => `solid-slides:${name}`;
 /** The same for something placed on a slide: PowerPoint keeps the size its text was fitted to. */
 export const placedNote = (textSize: number) => `solid-slides:placed-${textSize}`;
+/** Neighbours that need separate PowerPoint animation targets. Local to this slide. */
+export const groupNote = (first: number, index: number) => `solid-slides:group-${first}-${index}`;
+export function readGroupNote(uri: string) {
+  const match = /^solid-slides:group-(\d{1,10})-(\d{1,10})$/.exec(uri);
+  if (match) return { first: Number(match[1]), index: Number(match[2]) };
+}
 /** Beside it, on the slide's own picture once that was moved from where its layout puts it. */
 export const OWN_PICTURE_NOTE = "solid-slides:own-picture";
 export const readPlacedNote = (uri: string): number | undefined => {
