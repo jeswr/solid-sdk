@@ -674,7 +674,9 @@ file name under your Forms folder is the only link stored on the sheet. A sheet 
 supply a host or a path. Opening a spreadsheet alone never requests answers.
 
 The preview reads all pages, checks for a changing list and reports unreadable answers
-and unavailable marks. Review answers in Forms opens the source in a new browser tab
+and unavailable marks. A retry counts once across pages when its submission identifier,
+sender and answers match. The newest copy supplies the time. The comparison keys stay
+out of the spreadsheet. Review answers in Forms opens the source in a new browser tab
 before you decide whether to add them. Anyone with access to the
 spreadsheet can read the resulting cells. Text, including leading zeroes and formula-like
 answers, stays text. Times are UTC, senders are unverified and files are names only.

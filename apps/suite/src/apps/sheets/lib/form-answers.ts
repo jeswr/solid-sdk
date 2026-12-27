@@ -224,6 +224,7 @@ export async function readFormAnswers(
   const answers: Answer[] = [];
   const skipped = new Set<string>();
   const seen = new Set<string>();
+  const submissions = new Set<string>();
   const changed = () =>
     new FormAnswersError("The answers changed while Sheets was reading them. Try again.");
   const read = async (index: number) => {
@@ -244,10 +245,17 @@ export async function readFormAnswers(
     if (result.page !== i || !agrees(result)) throw changed();
     progress?.(i + 1, first.pages);
     for (const url of result.unreadable) skipped.add(url);
-    for (const answer of result.answers) {
+    for (const [index, answer] of result.answers.entries()) {
       for (const url of answer.urls) {
         if (seen.has(url)) throw changed();
         seen.add(url);
+      }
+      // Count every file for the consistency check, but keep only the newest
+      // copy of a submission. Forms compares the subject, sender and all values.
+      const key = result.retryKeys?.[index];
+      if (key !== undefined) {
+        if (submissions.has(key)) continue;
+        submissions.add(key);
       }
       size += JSON.stringify(answer.values).length;
       if (size > 2 * LIMITS.text)
@@ -263,7 +271,12 @@ export async function readFormAnswers(
     const last = await read(0);
     const files = (result: ReceivedAnswers) =>
       JSON.stringify(result.answers.map((answer) => answer.urls));
-    if (!agrees(last) || files(last) !== files(first)) throw changed();
+    if (
+      !agrees(last) ||
+      files(last) !== files(first) ||
+      first.retryKeys?.some((key, index) => key !== last.retryKeys?.[index])
+    )
+      throw changed();
   }
   const label = model.label?.trim() || "Untitled form";
   return {
