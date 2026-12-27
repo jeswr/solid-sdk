@@ -251,7 +251,13 @@ it("leaves an interrupted folder alone when a new child arrives after review but
   };
   const plan = await planMigration(options);
   expect(plan.report.some((item) => item.kind === "finish")).toBe(true);
-  const result = await executeMigration(finalizePlan(plan, resolve(plan)), options);
+  const declined = await executeMigration(finalizePlan(plan, resolve(plan)), options);
+  expect(declined.skipped).toContainEqual({ url: from, reason: reasons.notChosen });
+  expect(target.data.has(`${to}mine`)).toBe(false);
+  const result = await executeMigration(
+    finalizePlan(plan, resolve(plan, { finish: "per-resource" })),
+    options,
+  );
   expect(target.data.has(`${to}mine`)).toBe(true);
   expect(result.verified).toBe(false);
   expect(target.access.has(target.acl(to))).toBe(false);

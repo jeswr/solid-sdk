@@ -1338,6 +1338,7 @@ function* review(
   const state = plans.get(plan);
   if (!state || JSON.stringify(plan) !== state.snapshot)
     throw new PlanBlock("stale", "", "Plan is not an unmodified engine plan");
+  const decisions = new Map<string, OptionId>();
   for (const item of report) {
     const resolution = resolutions[item.id];
     if (
@@ -1345,12 +1346,10 @@ function* review(
       (resolution && !item.options.some((option) => option.id === resolution))
     )
       throw new PlanBlock("choice", item.resourceUrl, `Resolve report item: ${item.id}`);
+    if (item.severity === "needs-decision")
+      decisions.set(`${item.kind}:${item.resourceUrl}`, resolution as OptionId);
   }
   const unknown = plan.sourceSystem === "unknown";
-  const decisions = new Map<string, OptionId>();
-  for (const item of report)
-    if (item.severity === "needs-decision")
-      decisions.set(`${item.kind}:${item.resourceUrl}`, resolutions[item.id] as OptionId);
   const out = notCopied(plan, resolutions, leaveOut, state.target.root);
   // The caller may change the report or answers at any yield. From this
   // point on, use only the private snapshot and the copied decisions.

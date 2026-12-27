@@ -434,6 +434,33 @@ it("checks a weak source tag by downloading that file again", async () => {
   expect(target.requests.some((r) => r.method === "GET" && r.url === to)).toBe(false);
 });
 
+it.each([
+  false,
+  true,
+])("checks the representation when HEAD changes type but keeps the reviewed tag (GET changed %s)", async (changed) => {
+  const { source, target, from, to, plan, run, sides } = await scenario();
+  const sourceHttp = sides.source.http;
+  sides.source.http = {
+    ...sourceHttp,
+    head: async (url, init) => {
+      const head = await sourceHttp.head(url, init);
+      if (url === from) head.headers.set("content-type", "image/png");
+      return head;
+    },
+  };
+  if (changed) required(source.data.get(from)).type = "image/png";
+  source.requests.length = 0;
+  const before = target.data.get(to);
+  const result = await run(await plan());
+  expect(source.requests.some((request) => request.url === from && request.method === "GET")).toBe(
+    true,
+  );
+  expect(result.verified).toBe(!changed);
+  expect(target.data.get(to)).toBe(before);
+  if (changed)
+    expect(result.skipped).toContainEqual({ url: from, reason: expect.stringMatching(/changed/) });
+});
+
 it("shows both modification dates for different versions and rejects unrelated saved paths", async () => {
   const { target, from, to, store, sides, rows, plan, question } = await scenario();
   const other = `${target.root}family.jpg`;

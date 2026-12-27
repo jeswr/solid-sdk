@@ -181,12 +181,18 @@ export async function executeMigration(
       );
       if (sourceVersion && versionOf(head) !== sourceVersion) throw new SourceChanged();
       // A tag can identify the same bytes after a metadata-only edit.
-      // If HEAD omits the type we still have the one from the original GET.
-      const copy = strongTag(sourceVersion) ? undefined : await readCopy(entry);
-      const type = copy?.contentType ?? head.headers.get("content-type") ?? expected.contentType;
+      // Some servers advertise different types on HEAD and GET. If HEAD
+      // disagrees, check the representation that actually supplies the file.
+      const type = head.headers.get("content-type");
       if (
-        extractMediaType(type) !== extractMediaType(expected.contentType) ||
-        (copy && (await contentHash(copy.bytes)) !== expected.hash)
+        strongTag(sourceVersion) &&
+        (!type || extractMediaType(type) === extractMediaType(expected.contentType))
+      )
+        return;
+      const copy = await readCopy(entry);
+      if (
+        extractMediaType(copy.contentType) !== extractMediaType(expected.contentType) ||
+        (await contentHash(copy.bytes)) !== expected.hash
       )
         throw new SourceChanged();
     } catch (error) {
@@ -285,10 +291,13 @@ export async function executeMigration(
     created = undefined;
     if (!saved) return;
     const { sourceUrl, targetUrl: item } = saved.entry.state.resource;
-    const unconfirmed = () => {
+    const unconfirmed = (refused = false) => {
       result.cleanup ??= [];
       result.cleanup.push(item);
-      log("warn", `Check for an empty item at ${item}`);
+      log(
+        "warn",
+        refused ? `An empty item stays at ${item}` : `Check for an empty item at ${item}`,
+      );
     };
     if (!strongTag(saved.etag)) return unconfirmed();
     const createdTag = saved.etag;
@@ -324,7 +333,7 @@ export async function executeMigration(
         if (response.status !== 404) requireOk(response);
       }
     } catch (error) {
-      unconfirmed();
+      unconfirmed(error instanceof PodResponseError && error.status === 403);
       if (pauseFor(error)) throw error;
       return;
     }

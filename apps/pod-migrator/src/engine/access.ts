@@ -213,11 +213,7 @@ export async function writeAccess(
   if (resource.endsWith("/"))
     assertNotWider(scopePolicy(policy, "members"), ownerPolicy(side.ownerWebId));
   if (system === "unknown") throw new TypeError("Cannot lock an unknown access system");
-  const prefix = marker
-    ? lockPrefix(url, marker)
-    : mergeDocument
-      ? lockPrefix(url, crypto.randomUUID())
-      : url;
+  const prefix = lockPrefix(url, marker ?? crypto.randomUUID());
   let turtle =
     system === "wac"
       ? await writeWac(policy, resource, url, prefix)

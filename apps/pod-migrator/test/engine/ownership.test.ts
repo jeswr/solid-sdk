@@ -240,6 +240,10 @@ it("does not open a filled file without a content version", async () => {
   target.afterWrite = (url) => {
     if (url !== to || !target.data.get(to)?.bytes.length) return;
     target.responses.set(
+      `GET ${to}`,
+      () => new Response("shared", { headers: { "content-type": "text/plain" } }),
+    );
+    target.responses.set(
       `HEAD ${to}`,
       () =>
         new Response(null, {
