@@ -937,12 +937,13 @@ describe("when something fails", () => {
     const write = pod.storage.write.bind(pod.storage);
     pod.storage.write = async (at, body, options) => {
       const saved = await write(at, body, options);
-      if (at === list) await pod.storage.delete(url);
+      if (at === list)
+        await pod.storage.delete(url, { ifMatch: (await pod.storage.head(url)).etag as string });
       return { ...saved, created: false };
     };
     await expect(
       pod.repository.updateGuestList(shown, () => [{ name: "Cleo", response: yes }]),
-    ).rejects.toThrow();
+    ).rejects.toThrow("HTTP 404");
   });
   it.each([
     true,
