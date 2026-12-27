@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 
@@ -97,9 +98,7 @@ function ConnectionContent({
       {state.webId && (
         <>
           <div className="account-line">
-            <span className="muted">
-              WebID <abbr title="Your public Solid account identifier">ⓘ</abbr>
-            </span>
+            <span className="muted">Account address (WebID)</span>
             <div className="account-menu-wrap" inert={disabled}>
               <AccountMenu
                 webId={state.webId}
@@ -142,6 +141,7 @@ function ConnectionContent({
           <p>{state.root}</p>
           <details>
             <summary>Details</summary>
+            <p>This software checks who can open files in your pod.</p>
             <p className="muted">
               Software of the server:{" "}
               {state.implementation === "ess"

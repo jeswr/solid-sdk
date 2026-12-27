@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Where things end up once the questions are answered, and what stays behind. The engine and the
 // screens both use this, so what a person is told is what happens.
@@ -8,12 +9,28 @@ export const reasons = {
   already: "It is already in the new pod",
   leftOut: "You left it out",
   notChosen: "You chose not to copy it",
+  links: "The links in this copy still point to the earlier addresses",
   name: "The new pod can't hold this name",
+  invalid: "The file is damaged or could not be read in full",
+  missing: "The file is no longer in the old pod",
+  refused: "The old pod would not let us read this file",
+  rejected: "The new pod would not accept this file",
+  changed: "The file changed in the old pod during the move",
+  ruleChanged: "The sharing rules in the old pod changed during the move",
+  unreviewed: "We couldn’t check the old file when you chose to replace this copy",
+  targetChanged: "The file in the new pod changed after you made the plan",
+  unchecked: "We couldn’t check this copy in the new pod",
   tooBig: "It is too big for the room that is left, or for the new service",
   full: "The new pod is full",
   cancelled: "You stopped the move before this file arrived",
   unfinished: "The move stopped before this file arrived",
 } as const;
+export function refusedFile(status: number): string | undefined {
+  if (status === 404 || status === 410) return reasons.missing;
+  if (status === 403) return reasons.refused;
+  if (status === 500) return reasons.invalid;
+  return undefined;
+}
 /** Reasons that mean the run ended first. */
 export const RAN_OUT: readonly string[] = [reasons.full, reasons.cancelled, reasons.unfinished];
 
@@ -23,6 +40,7 @@ const SKIPS_CONTENT = new Set<string>([
   "too-complex",
   "protected-target",
   "target-exists",
+  "finish",
   "name-conflict",
 ]);
 
@@ -47,10 +65,17 @@ export const nameBefore = (url: string): string | undefined => {
 };
 
 /** Whether something is one of these, or in a folder that is. */
-export const isUnder = (url: string, places: readonly string[]): boolean =>
-  places.some((place) => url === place || (place.endsWith("/") && url.startsWith(place)));
+export function isUnder(url: string, places: ReadonlySet<string>): boolean {
+  if (places.size === 0) return false;
+  if (places.has(url)) return true;
+  // Only a prefix ending at a slash could be a chosen folder. Work is
+  // proportional to this path's depth even for thousands of exclusions.
+  for (let slash = url.indexOf("/"); slash >= 0; slash = url.indexOf("/", slash + 1))
+    if (places.has(url.slice(0, slash + 1))) return true;
+  return false;
+}
 /** Whether the person left out everything that an item of the report is about. */
-export const isLeftOut = (item: ReportItem, leaveOut: readonly string[]): boolean =>
+export const isLeftOut = (item: ReportItem, leaveOut: ReadonlySet<string>): boolean =>
   (item.affected ?? [item.resourceUrl]).every((url) => isUnder(url, leaveOut));
 
 /** The question about copies that only their new owner can open. */
@@ -79,11 +104,18 @@ export function withPlaces(plan: MigrationPlan, resolutions: Resolutions): Migra
       .filter((item) => keepsBoth(item) && resolutions[item.id] === "per-resource")
       .map((item) => item.resourceUrl),
   );
+  const resources = plan.resources.map((resource) =>
+    resource.besideUrl && both.has(resource.sourceUrl)
+      ? { ...resource, targetUrl: resource.besideUrl }
+      : resource,
+  );
+  if (!resources.some((resource) => resource.links)) return { ...plan, resources };
+  const selected = new Map(resources.map((r) => [r.sourceUrl, r.targetUrl]));
   return {
     ...plan,
-    resources: plan.resources.map((resource) =>
-      resource.besideUrl && both.has(resource.sourceUrl)
-        ? { ...resource, targetUrl: resource.besideUrl }
+    resources: resources.map((resource) =>
+      resource.links?.some(([url, comparedAt]) => selected.get(url) !== comparedAt)
+        ? { ...resource, already: undefined }
         : resource,
     ),
   };
@@ -99,15 +131,21 @@ export function notCopied(
   const skipped = plan.report
     .filter((item) => SKIPS_CONTENT.has(item.kind) && resolutions[item.id] === "skip")
     .map((item) => item.resourceUrl);
+  const declined = new Set(
+    plan.report
+      .filter((item) => item.kind === "update-links" && resolutions[item.id] === "skip")
+      .map((item) => item.resourceUrl),
+  );
+  if (declined.size)
+    for (const item of withPlaces(plan, resolutions).resources)
+      if (declined.has(item.sourceUrl) && !item.already) skipped.push(item.sourceUrl);
   // Leaving the new pod's own top folder as it is says nothing about what goes into it.
   const top = plan.resources.find((resource) => resource.targetUrl === targetRoot)?.sourceUrl;
   const out = new Set([...leaveOut, ...skipped]);
-  const folders = [...leaveOut, ...skipped.filter((url) => url !== top)].filter((url) =>
-    url.endsWith("/"),
-  );
+  const folders = new Set([...leaveOut, ...skipped.filter((url) => url !== top)]);
   return new Set(
     plan.resources
       .map((resource) => resource.sourceUrl)
-      .filter((url) => out.has(url) || folders.some((folder) => url.startsWith(folder))),
+      .filter((url) => out.has(url) || isUnder(url, folders)),
   );
 }

@@ -13,17 +13,17 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/mail> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/mail/1.0.0> ;
-    owl:versionInfo "1.0.0" ;
-    owl:priorVersion <https://jeswr.org/ns/profiles/mail/0.1.0> ;
-    owl:incompatibleWith <https://jeswr.org/ns/profiles/mail/0.1.0> ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/mail/1.1.0> ;
+    owl:versionInfo "1.1.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/mail/1.0.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/mail/1.0.0> ;
     dcterms:title "Mailbox"@en ;
-    dcterms:description "Email kept in a person’s Solid pod: messages, the conversations and folders they belong to, and their attachments. The terms come from schema.org, SIOC and Dublin Core. This says which of them a file that follows this profile has, and in what form."@en ;
+    dcterms:description "Email in a Solid pod, including messages, conversations, folders, attachments and settings for each account. This profile uses terms from schema.org, SIOC and Dublin Core and defines how to record a snooze time, reply addresses and an email signature."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Mailbox. Version 1.0.0. https://jeswr.org/ns/profiles/mail" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Mailbox. Version 1.1.0. https://jeswr.org/ns/profiles/mail" ;
+    dcterms:issued "2026-12-25"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-25"^^xsd:date ;
     dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "mail" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/mail#"^^xsd:anyURI .
@@ -182,6 +182,13 @@ mail:EmailMessage-rules a owl:Class ;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
     sh:targetClass sdo:EmailMessage .
 
+mail:MailSettings a owl:Class ;
+    rdfs:label "Mail settings"@en ;
+    skos:definition "Preferences for composing mail from one account, kept in a separate document for that account."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .
+
 mail:MediaObject-rules a owl:Class ;
     rdfs:label "MediaObject in this profile"@en ;
     rdfs:comment "Any MediaObject as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
@@ -241,6 +248,15 @@ sdo:sender a owl:ObjectProperty ;
 sdo:toRecipient a owl:ObjectProperty ;
     rdfs:label "to recipient"@en .
 
+mail:replyTo a owl:ObjectProperty ;
+    rdfs:label "reply to"@en ;
+    skos:definition "An address or contact to which the sender asks that replies to this message be sent."@en ;
+    rdfs:domain sdo:EmailMessage ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .
+
 #################################################################
 ### Datatype properties
 #################################################################
@@ -284,6 +300,24 @@ sdo:name a owl:DatatypeProperty ;
 sdo:text a owl:DatatypeProperty ;
     rdfs:label "text"@en .
 
+mail:signature a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "signature"@en ;
+    skos:definition "The text the account holder adds at the end of an outgoing message."@en ;
+    rdfs:domain mail:MailSettings ;
+    rdfs:range mail:SignatureText ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .
+
+mail:snoozedUntil a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "snoozed until"@en ;
+    skos:definition "The time when a snoozed message should return to the inbox."@en ;
+    rdfs:domain sdo:EmailMessage ;
+    rdfs:range xsd:dateTime ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .
+
 #################################################################
 ### Annotation properties
 #################################################################
@@ -298,6 +332,8 @@ dcterms:issued a owl:AnnotationProperty .
 
 dcterms:license a owl:AnnotationProperty .
 
+dcterms:provenance a owl:AnnotationProperty .
+
 dcterms:type a owl:AnnotationProperty .
 
 vann:preferredNamespacePrefix a owl:AnnotationProperty .
@@ -307,3 +343,17 @@ vann:preferredNamespaceUri a owl:AnnotationProperty .
 skos:definition a owl:AnnotationProperty .
 
 sh:targetClass a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+mail:SignatureText a rdfs:Datatype ;
+    rdfs:label "signature text"@en ;
+    skos:definition "Plain text of up to 2,000 characters for the end of an email."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:maxLength "2000"^^xsd:nonNegativeInteger ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .
