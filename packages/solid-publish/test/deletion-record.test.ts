@@ -38,6 +38,25 @@ async function setup(model: "wac" | "acp" = "wac") {
 }
 
 describe.each(["wac", "acp"] as const)("the files recorded for a deletion on %s", (model) => {
+  it("starts a same-named site in a fresh folder and keeps earlier private writing separate", async () => {
+    const { repo, site, page, storage, open, warning } = await setup(model);
+    const gone = await repo.trashSite(site);
+    const retained = await editSourceDirectly(storage, page, {
+      ...page.data,
+      body: "Later private words",
+    });
+    await repo.deleteSite(gone.site);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining(page.url));
+    const fresh = await open().createSite("garden", siteData);
+    const reloaded = open();
+    const { items } = await reloaded.listSites();
+    expect(items).toEqual([fresh]);
+    expect((await reloaded.listPages(items[0] as StoredSite)).items).toEqual([]);
+    expect(fresh.url).not.toBe(site.url);
+    expect((await storage.head(page.url)).etag).toBe(retained.etag);
+    await expect(storage.head(site.url)).rejects.toMatchObject({ code: "not-found" });
+  });
+
   it("keeps a picture replaced at the same address after a page went to Trash", async () => {
     const { repo, site, page, picture, replace, storage, open, warning } = await setup(model);
     await repo.trashPage(site, page);
@@ -87,6 +106,54 @@ describe.each(["wac", "acp"] as const)("the files recorded for a deletion on %s"
     expect(await (await storage.read(picture)).text()).toBe("new picture");
     await expect(storage.head(other.url)).rejects.toMatchObject({ code: "not-found" });
   });
+});
+
+it("chooses a free name when a public folder remains or another tab reserves a source folder", async () => {
+  const { open, storage, wrap } = await setup();
+  const publicRoot = await storage.create(storage.root, null, {
+    name: "public",
+    kind: "container",
+  });
+  const sites = await storage.create(publicRoot.url, null, { name: "sites", kind: "container" });
+  const old = await storage.create(sites.url, null, { name: "orchard", kind: "container" });
+  const note = await storage.create(old.url, "Private note", {
+    name: "note.txt",
+    contentType: "text/plain",
+  });
+  const fresh = await open().createSite("orchard", siteData);
+  expect(fresh.url).not.toContain("/orchard/");
+  expect((await storage.head(note.url)).etag).toBe(note.etag);
+  let taken: string | undefined;
+  const racing = open(
+    wrap({
+      async create(parent, body, options) {
+        if (options?.name === "field" && !taken)
+          taken = (await storage.create(parent, body, options)).url;
+        return storage.create(parent, body, options);
+      },
+    }),
+  );
+  const other = await racing.createSite("field", siteData);
+  expect(other.url).not.toContain("/field/");
+  expect(taken).toBeDefined();
+  await expect(storage.head(`${taken}site.ttl`)).rejects.toMatchObject({ code: "not-found" });
+});
+
+it("also reserves a new name when the listing omits a private folder", async () => {
+  const { site, open, storage, wrap } = await setup();
+  const root = new URL("./", site.url).href;
+  const folder = new URL("../", site.url).href;
+  const incomplete = open(
+    wrap({
+      async *listAll(url, options) {
+        for await (const item of storage.listAll(url, options))
+          if (url !== folder || item.url !== root) yield item;
+      },
+    }),
+  );
+  const made = await incomplete.createSite("garden", siteData);
+  expect(made.url).not.toBe(site.url);
+  expect((await storage.head(site.url)).etag).toBe(site.etag);
 });
 
 it("keeps replacements through a second attempt to finish deleting", async () => {

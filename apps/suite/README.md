@@ -26,7 +26,8 @@ Drive’s Trash is a private folder. Permanently deleting a Trash entry removes 
 - Deleted pages and sites stay in Trash for 30 days. Restore brings back pages as drafts and
   sites closed to readers. If permanent deletion is interrupted, use Finish deleting.
   Publish keeps files it cannot match to the versions recorded on deletion and reports their
-  addresses. Edits saved during deletion remain available in Version history after a restore.
+  addresses. A new site with the same name takes a fresh address if files remain.
+  Edits saved during deletion remain available in Version history after a restore.
   See [the publishing package](../../packages/solid-publish/README.md) for storage, version
   and access rules.
 

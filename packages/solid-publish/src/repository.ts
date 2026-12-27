@@ -85,6 +85,7 @@ export interface PublishRepository {
   listPages(site: StoredSite): Promise<ListingWithTrash<StoredPage>>;
   /** The earlier contents of one page, kept privately as WebPage documents. */
   listVersions(site: StoredSite, page: StoredPage, before?: string): Promise<VersionListing>;
+  /** The requested key is a preference. Open the returned URL after the folder is reserved. */
   createSite(key: string, data: SiteData): Promise<StoredSite>;
   saveSite(site: StoredSite, data: SiteData): Promise<StoredSite>;
   saveLook(site: StoredSite, data: LookData): Promise<StoredSite>;
@@ -374,6 +375,17 @@ export function publishRepository(
           .join("; ")}. Check this resource's access rules before publishing.`,
       );
   }
+  async function newContainer(
+    parent: string,
+    name: string,
+    privateSource: boolean,
+  ): Promise<string> {
+    const url = new URL(`${name}/`, parent).href;
+    const made = await storage.create(parent, null, { name, kind: "container" });
+    if (made.url !== url) throw new PublicationError("The pod returned a different file path.");
+    if (privateSource) await permissions(url, false);
+    return url;
+  }
   async function container(parent: string, name: string, privateSource = false): Promise<string> {
     const url = new URL(`${name}/`, parent).href;
     try {
@@ -383,9 +395,7 @@ export function publishRepository(
       if (!missing(error)) throw error;
     }
     try {
-      const made = await storage.create(parent, null, { name, kind: "container" });
-      if (made.url !== url) throw new PublicationError("The pod returned a different file path.");
-      if (privateSource) await permissions(url, false);
+      return await newContainer(parent, name, privateSource);
     } catch (error) {
       if (!(error instanceof StorageError && error.code === "conflict")) throw error;
       await storage.head(url);
@@ -820,12 +830,35 @@ export function publishRepository(
       invalid,
     });
   }
+  // The site document can be gone while a newer draft, a picture or public
+  // files remain. Reserve a new folder even if the listing missed a race.
+  async function newSiteFolder(key: string, retry = true): Promise<string> {
+    const publicRoot = new URL("public/sites/", storage.root).href;
+    const taken = [
+      ...(await sourceMembers()).map(({ url }) => childKey(sourceRoot, url)),
+      ...(await members(publicRoot, async () => [])).map(({ url }) => childKey(publicRoot, url)),
+    ].filter((name) => name !== undefined);
+    const preferred = uniqueSlug(key, taken);
+    const url = new URL(`${preferred}/`, sourceRoot).href;
+    if (await exists(url)) {
+      // The listing and the folder disagree. Surface any access problem
+      // without changing the existing folder's permissions or contents.
+      await assertOwnerOnly(url);
+      taken.push(preferred);
+    }
+    try {
+      return await newContainer(sourceRoot, uniqueSlug(key, taken), true);
+    } catch (error) {
+      if (retry && error instanceof StorageError && error.code === "conflict")
+        return newSiteFolder(key, false);
+      throw error;
+    }
+  }
   async function createSite(key: string, data: SiteData): Promise<StoredSite> {
     assertSlug(key);
     assertKept({ data });
     validateSite(data);
-    await initialise();
-    const root = await container(sourceRoot, key, true);
+    const root = await newSiteFolder(key);
     const url = new URL("site.ttl", root).href;
     const made = await privateCreate(
       root,

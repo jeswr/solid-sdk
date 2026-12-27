@@ -461,14 +461,19 @@ export function createPublishWorkspace(
       listeners.clear();
     },
     createSite(key: string, data: SiteData) {
-      const url = new URL(`publish/${key}/site.ttl`, root).href;
+      let url = new URL(`publish/${key}/site.ttl`, root).href;
       const optimistic: StoredSite = { url, etag: "", data };
       return {
-        url,
+        // Storage can allocate a different folder for a reused site name.
+        get url() {
+          return url;
+        },
         saved: mutate(
           (value) => replaceSite(value, optimistic),
           async () => {
-            baseline = replaceSite(baseline, await repository.createSite(key, data));
+            const created = await repository.createSite(key, data);
+            url = created.url;
+            baseline = replaceSite(baseline, created);
           },
         ),
       };

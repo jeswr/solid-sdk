@@ -1054,3 +1054,50 @@ test("keeps another tab's offline words through a restore and offers both saved 
   await expect(button(dialog, /The longer walk/)).toBeVisible();
   await expect(button(dialog, /A slower Sunday/).first()).toBeVisible();
 });
+
+test("opens a same-named site at its own address with no earlier drafts", async ({ page }) => {
+  await createSite(page, "Rose garden");
+  await button(page, "Start writing").click();
+  await title(page).fill("Private draft");
+  await title(page).press("Enter");
+  await page.keyboard.type("Original words");
+  await saved(page);
+  await open(page, "/publish?site=rose-garden");
+  await button(page, "More for this site").click();
+  await page.getByRole("menuitem", { name: "Delete site", exact: true }).click();
+  await expect(page.getByText("Deleted “Rose garden”")).toBeVisible();
+  const etag = '"newer-writing"';
+  const draft = (await savedSnapshot(page)).resources.find(
+    ([url]) => url.includes("/publish/rose-garden/pages/") && url.endsWith(".ttl"),
+  );
+  if (!draft) throw new Error("Expected a saved page");
+  const [address, file] = draft;
+  const text = new TextDecoder().decode(file.body);
+  expect(text).toContain("Original words");
+  const body = new TextEncoder().encode(text.replace("Original words", "Later private words"));
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, resource]) => [
+      url,
+      url === address ? { ...resource, etag, body, modified: Date.now() } : resource,
+    ]),
+  }));
+  await open(page, "/publish?view=trash");
+  await button(page, "Delete forever: Rose garden").click();
+  await button(page.getByRole("alertdialog"), "Delete forever").click();
+  await expect(
+    page.getByRole("main").getByRole("alert").filter({ hasText: address }),
+  ).toBeVisible();
+  await expect(page.getByText("Trash is empty")).toBeVisible();
+  await createSite(page, "Rose garden");
+  await expect(page).toHaveURL(/site=rose-garden-2/);
+  await open(page);
+  await expect(site(page, "Rose garden")).toBeVisible();
+  await expect(button(page, "Start writing")).toBeVisible();
+  await expect(page.getByText("Private draft")).toHaveCount(0);
+  expect((await savedSnapshot(page)).resources.find(([url]) => url === address)?.[1]?.body).toEqual(
+    body,
+  );
+  await audit(page);
+  await capture(page, "publish-fresh-site");
+});
