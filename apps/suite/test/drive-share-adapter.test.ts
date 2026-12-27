@@ -379,10 +379,14 @@ it("aborts a repair's requests through the dialog's signal (L5)", async () => {
   expect(requests[0]?.aborted).toBe(true);
 });
 
-it("enables commenting only for the one item whose coordinator confirmed the comments folder", async () => {
-  const ready = snapshot({}, { supportsCommenter: true });
-  const adapter = new DriveSharingAdapter(session, { load: async () => ready, apply });
-  expect(adapter.supportsCommenter).toBe(false);
+it("offers commenting only where the document's own sharing says that it can", async () => {
+  const ready = snapshot();
+  const load = async () => ready;
+  expect(new DriveSharingAdapter(session, { load, apply }).supportsCommenter).toBe(false);
+  expect(new DriveSharingAdapter(session, { supportsCommenter: true }).supportsCommenter).toBe(
+    false,
+  );
+  const adapter = new DriveSharingAdapter(session, { load, apply, supportsCommenter: true });
   await adapter.load(FILE, signal());
   expect(adapter.supportsCommenter).toBe(true);
   await expect(
@@ -399,5 +403,4 @@ it("enables commenting only for the one item whose coordinator confirmed the com
       people: expect.arrayContaining([{ webId: BOB, role: "commenter" }]),
     }),
   );
-  expect(adapter.supportsCommenter).toBe(false);
 });

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
@@ -41,6 +42,7 @@ export interface DriveShareDialogProps {
   /** The app link to copy, relative to this page. */
   link: string;
   kind?: ShareKind;
+  supportsCommenter?: boolean;
   collabNote?: string;
   onClose: () => void;
   onSaved: () => void;
@@ -80,6 +82,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
   const adapter = useMemo(() => {
     let last: SharingSnapshot | undefined;
     const created: DriveSharingAdapter = new DriveSharingAdapter(session, {
+      supportsCommenter: props.supportsCommenter === true,
       ...(load ? { load } : {}),
       ...(apply ? { apply } : {}),
       ...(scopes ? { partialScopeMessage: SCOPES_DIFFER } : {}),
@@ -116,7 +119,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       blocked: () => latest.current.disabledReason,
     });
     return created;
-  }, [session, load, apply, item.url, scopes, revision]);
+  }, [session, load, apply, item.url, scopes, revision, props.supportsCommenter]);
   active.current = adapter;
   const snapshot = view.adapter === adapter ? view.snapshot : undefined;
   // Once the scope-aware editor hands back, its controls are gone: focus lands on Done.

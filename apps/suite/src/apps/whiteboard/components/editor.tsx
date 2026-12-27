@@ -2700,7 +2700,7 @@ export function BoardEditor({
                 disabled={!state.past.length}
                 onClick={() => step(undo)}
               >
-                <Undo2 size={17} aria-hidden="true" />
+                <Undo2 className="suite-rtl-mirror" size={17} aria-hidden="true" />
               </IconButton>
               <IconButton
                 label="Redo"
@@ -2708,7 +2708,7 @@ export function BoardEditor({
                 disabled={!state.future.length}
                 onClick={() => step(redo)}
               >
-                <Redo2 size={17} aria-hidden="true" />
+                <Redo2 className="suite-rtl-mirror" size={17} aria-hidden="true" />
               </IconButton>
               <span className="wb-divider" />
             </>

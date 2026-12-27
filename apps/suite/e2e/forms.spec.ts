@@ -113,6 +113,28 @@ test("words typed just before leaving are kept", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("Enter chooses the one match for Only people I name, without opening the form yet", async ({
+  page,
+}) => {
+  await start(page, /^Sign-up sheet/);
+  await page.getByLabel("Form title", { exact: true }).fill("Garden jobs");
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: /Only people I name/ }).click();
+  const open = dialog.getByRole("button", { name: "Open for answers", exact: true });
+  await expect(open).toBeDisabled();
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill("bob");
+  await expect(dialog.getByRole("option")).toHaveCount(1);
+  await picker.press("Enter");
+  await expect(dialog.getByRole("list", { name: "Selected people" })).toContainText("Bob Meadow");
+  await expect(picker).toBeFocused();
+  await expect(picker).toHaveValue("");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(open).toBeEnabled();
+  await expect(dialog.getByLabel("Link to send people")).toBeHidden();
+});
+
 test("open a form, answer it, read the answers, and close it again", async ({ page }) => {
   await start(page, /^Sign-up sheet/);
   await page.getByLabel("Form title", { exact: true }).fill("Cake rota");

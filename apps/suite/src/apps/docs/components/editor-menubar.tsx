@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -20,6 +21,7 @@ import {
 import { type Editor, useEditorState } from "@tiptap/react";
 import Link from "next/link";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import type { EditorAction } from "../editor/actions";
 import { clipboardAction } from "../editor/clipboard";
 import type { DownloadFormat } from "../editor/export-document";
@@ -127,6 +129,7 @@ export function openMenuAfter(current: string | null, label: string, expanded: b
 
 /** Radix owns menu/submenu navigation and typeahead; this adds menubar traversal. */
 export function EditorMenubar(props: EditorMenubarProps) {
+  const horizontal = useHorizontalStep();
   const { note, actions, mac, readOnly, resolveSuggestions: resolveAll } = props;
   const editor = note ?? props.editor;
   const canReview = useEditorState({
@@ -489,7 +492,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
                       ? 0
                       : event.key === "End"
                         ? MENUS.length - 1
-                        : index + (event.key === "ArrowRight" ? 1 : -1),
+                        : index + horizontal(event.key),
                     false,
                   );
                 }
@@ -538,15 +541,16 @@ export function EditorMenubar(props: EditorMenubarProps) {
             }}
             onKeyDown={(event) => {
               // Radix already handled keys that open or close a submenu (including
-              // ArrowRight on a sub-trigger), and submenu keys belong to the submenu.
+              // the forward arrow on a sub-trigger), and submenu keys belong to the submenu.
               if (
                 event.defaultPrevented ||
                 (event.target as HTMLElement).closest('[role="menu"]') !== event.currentTarget
               )
                 return;
-              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              const step = horizontal(event.key);
+              if (step) {
                 event.preventDefault();
-                move(index + (event.key === "ArrowRight" ? 1 : -1), true);
+                move(index + step, true);
               }
             }}
           >

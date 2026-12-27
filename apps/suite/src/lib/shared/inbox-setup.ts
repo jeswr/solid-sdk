@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The inbox where other people's apps leave a notice, such as "a document was shared with you".
@@ -5,29 +6,33 @@
  * closes it again. Anyone can add a notice; only the owner can list, read or remove them.
  */
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { refuseRedirects } from "@jeswr/guarded-fetch";
+import { isWithinPodRoot, refuseRedirects } from "@jeswr/guarded-fetch";
 import { createAccessClient } from "@jeswr/pod-access";
 import { type PrincipalModes, readAccessModes, setGrants } from "@jeswr/pod-access/roles";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
-import type { DatasetCore } from "@rdfjs/types";
+import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { type FieldSpec, normaliseField } from "@/apps/home/lib/forms/field-types";
 import { saveFormEdits } from "@/apps/home/lib/forms/write";
+import { readResource, subjectOf } from "@/apps/home/lib/model/rdf";
 import { containerExists } from "@/lib/existing-container";
+import { serverConfirmsStorage } from "@/lib/session/server-storage";
 import type { PodSession } from "@/lib/session/types";
+import { strongETag } from "@/lib/strong-etag";
 import { refusalMessage, wacView } from "@/lib/wac-view";
 import { canHaveInbox, inboxChanged } from "./inbox-change";
+import { storageField as STORAGE } from "./profile-storage";
 
-const LDP_INBOX = "http://www.w3.org/ns/ldp#inbox";
 const LDP_CONTAINS = "http://www.w3.org/ns/ldp#contains";
 const CONTAINER = '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"';
 const FIELD: FieldSpec = normaliseField({
   label: "Inbox",
-  predicate: LDP_INBOX,
+  predicate: `${NS.LDP}inbox`,
   kind: "url",
   mode: "iri",
 });
+type Purpose = "notices" | "requests";
 
 export type InboxSetupProblem = "profile" | "other" | "shared" | "not-private" | "failed";
 const PROBLEMS: Record<InboxSetupProblem, string> = {
@@ -47,31 +52,44 @@ export class InboxSetupError extends Error {
   }
 }
 
-async function profileOf(session: PodSession) {
+async function profileOf(session: PodSession, purpose: Purpose = "notices") {
+  if (!canHaveInbox(session)) throw new InboxSetupError("profile");
   const url = session.webId.split("#")[0] as string;
   const fetch = refuseRedirects(session.fetch);
-  const response = await fetch(url, { headers: { accept: "text/turtle" }, cache: "no-store" });
-  if (!response.ok) throw new Error(`Profile answered ${response.status}`);
-  const dataset: DatasetCore = await parseRdf(
-    await response.text(),
-    response.headers.get("content-type"),
-    { baseIRI: url },
-  );
-  const named = [
-    ...dataset.match(DataFactory.namedNode(session.webId), DataFactory.namedNode(LDP_INBOX)),
-  ].map(({ object }) => object.value);
+  const fresh = () =>
+    readResource((input, init) => fetch(input, { ...init, cache: "no-store" }), url);
+  const { dataset, etag } = await fresh();
+  const person = subjectOf(dataset, session.webId);
+  const named = person.iris(FIELD.predicate);
+  if (named.length !== person.objects(FIELD.predicate).length) throw new InboxSetupError("other");
+  // When the server names no owner, the sender needs the server to identify the storage
+  // and the conventional profile to name that same root. CSS 8 no longer adds the second.
+  const needsStorage =
+    purpose === "requests" &&
+    session.webId === `${session.storageUrl}profile/card#me` &&
+    !person.iris(STORAGE.predicate).includes(session.storageUrl);
+  if (needsStorage && person.objects(STORAGE.predicate).length)
+    throw new InboxSetupError("profile");
   return {
     named,
-    async name(inbox: string) {
+    needsStorage,
+    async name(value: string, field = FIELD) {
+      if (!strongETag(etag)) throw new InboxSetupError("profile");
       const saved = await saveFormEdits(
         url,
         dataset,
         session.webId,
-        [FIELD],
-        { [FIELD.id]: inbox },
-        { etag: response.headers.get("etag"), fetchImpl: fetch },
+        [field],
+        { [field.id]: value },
+        { etag, fetchImpl: fetch },
       );
       if (!saved.ok) throw new InboxSetupError(saved.reason === "forbidden" ? "profile" : "failed");
+      const after = subjectOf((await fresh()).dataset, session.webId);
+      if (
+        after.objects(field.predicate).length !== (value ? 1 : 0) ||
+        (value && after.iris(field.predicate)[0] !== value)
+      )
+        throw new InboxSetupError("failed");
     },
   };
 }
@@ -147,8 +165,10 @@ async function folderAccess(session: PodSession, url: string) {
 async function keepsNoticesPrivate(session: PodSession, url: string): Promise<boolean> {
   if (session.mode === "demo") return false;
   const visit = refuseRedirects(session.publicFetch);
-  const sees = async (target: string) =>
-    (await visit(target, { credentials: "omit", cache: "no-store" })).ok;
+  const refused = async (target: string) => {
+    const { status } = await visit(target, { credentials: "omit", cache: "no-store" });
+    return status === 401 || status === 403;
+  };
   const slug = `check-${crypto.randomUUID()}.ttl`;
   const sent = await visit(url, {
     method: "POST",
@@ -156,12 +176,13 @@ async function keepsNoticesPrivate(session: PodSession, url: string): Promise<bo
     headers: { "content-type": "text/turtle", slug },
     body: "",
   });
-  if (!sent.ok) return false;
-  const named = new URL(sent.headers.get("location") ?? slug, url).href;
-  // Never delete, or ask with the account for, anything but a new document in this folder.
-  if (!named.startsWith(url) || named === url) return false;
+  const location = sent.headers.get("location");
+  if (sent.status !== 201 || !location) return false;
+  const named = new URL(location, url).href;
+  // Never let the server pick a different notice for the owner's DELETE.
+  if (named !== url + slug) return false;
   try {
-    return !(await sees(url)) && !(await sees(named));
+    return (await refused(url)) && (await refused(named));
   } finally {
     await refuseRedirects(session.fetch)(named, { method: "DELETE" }).catch(() => {});
   }
@@ -173,7 +194,14 @@ const asSetupError = (cause: unknown) =>
 /** The inbox to use: the one the profile names, if it is a folder here, or else a new one. */
 function inboxOf({ storageUrl }: PodSession, named: readonly string[]): string {
   const [url = `${storageUrl}inbox/`, second] = named;
-  if (second || !url.startsWith(storageUrl) || url === storageUrl || !url.endsWith("/"))
+  if (
+    second ||
+    !isWithinPodRoot(storageUrl, url) ||
+    url === storageUrl ||
+    !url.endsWith("/") ||
+    /[?#]/.test(url) ||
+    new URL(url).href !== url
+  )
     throw new InboxSetupError("other");
   return url;
 }
@@ -190,13 +218,17 @@ async function folderIsThere({ fetch }: PodSession, url: string): Promise<boolea
  * `on`: anyone can leave a notice that only the owner reads. `off`: nobody can. `other`: an app
  * set it up in a way of its own, which is that app's to change. Rejects when it can't be told.
  */
-export async function inboxState(session: PodSession): Promise<"on" | "off" | "other"> {
+export async function inboxState(
+  session: PodSession,
+  purpose: Purpose = "notices",
+): Promise<"on" | "off" | "other"> {
   try {
-    const { named } = await profileOf(session);
+    const { named, needsStorage } = await profileOf(session, purpose);
     const url = inboxOf(session, named);
     if (!named.length || !(await folderIsThere(session, url))) return "off";
     const access = await (await folderAccess(session, url)).read();
-    return access === "open" ? "on" : access === "closed" ? "off" : "other";
+    if (access === "shared") return "other";
+    return access === "open" && !needsStorage ? "on" : "off";
   } catch (cause) {
     const error = asSetupError(cause);
     if (error.problem === "other") return "other";
@@ -205,11 +237,12 @@ export async function inboxState(session: PodSession): Promise<"on" | "off" | "o
 }
 
 /** Make the inbox and name it in the profile. Call only when its owner asked for it. */
-export async function setUpInbox(session: PodSession): Promise<void> {
-  if (!canHaveInbox(session)) throw new InboxSetupError("profile");
+export async function setUpInbox(session: PodSession, purpose: Purpose = "notices"): Promise<void> {
   try {
-    const profile = await profileOf(session);
+    const profile = await profileOf(session, purpose);
     const url = inboxOf(session, profile.named);
+    if (profile.needsStorage && !(await serverConfirmsStorage(session.storageUrl, session.fetch)))
+      throw new InboxSetupError("profile");
     const made = await refuseRedirects(session.fetch)(url, {
       method: "PUT",
       headers: { "content-type": "text/turtle", "if-none-match": "*", link: CONTAINER },
@@ -229,9 +262,19 @@ export async function setUpInbox(session: PodSession): Promise<void> {
       if (before !== "open") await access.open();
       if ((await access.read()) !== "open" || !(await keepsNoticesPrivate(session, url)))
         throw new InboxSetupError("not-private");
+      if (profile.needsStorage) {
+        // Only publish the storage address after checking the inbox, with a fresh version.
+        const current = await profileOf(session, purpose);
+        if (current.named.length !== 1 || current.named[0] !== url)
+          throw new InboxSetupError("other");
+        if (current.needsStorage) await current.name(session.storageUrl, STORAGE);
+      }
     } catch (cause) {
       if (before !== "open") await access.close();
-      if (!profile.named.length) await (await profileOf(session)).name("");
+      if (!profile.named.length) {
+        const current = await profileOf(session);
+        if (current.named.length === 1 && current.named[0] === url) await current.name("");
+      }
       throw cause;
     }
   } catch (cause) {

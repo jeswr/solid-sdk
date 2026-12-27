@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 import { SolidPersistence } from "@jeswr/y-solid";
 import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { clearDocument, IndexeddbPersistence, storeState } from "y-indexeddb";
 import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
-import { type ImportProgress, importDocx } from "../lib/convert/docx-import";
+import type { ImportProgress } from "../lib/convert/docx-import";
 import { validateImportFile } from "../lib/convert/import-file";
 import { importTransaction } from "../lib/convert/import-transaction";
 import { importMarkdown } from "../lib/convert/markdown";
@@ -73,6 +74,7 @@ export async function convertImport(
   validateImportFile(file);
   const extensions = baseExtensions(session.fetch);
   if (/\.docx$/i.test(file.name)) {
+    const { importDocx } = await import("../lib/convert/docx-import");
     const result = await importDocx(await file.arrayBuffer(), { uploadImage, progress });
     const mapped = result.json
       ? { json: result.json, skipped: result.skipped }

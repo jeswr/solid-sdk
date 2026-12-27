@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** Documents in Drive's folders, and what is left of them in Trash, against the demo pod. */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
@@ -60,7 +61,7 @@ import { buildDemoStory } from "@/lib/demo-pod/story";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 
-const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast,
@@ -367,6 +368,21 @@ describe("what Drive's menu does to a document", () => {
     return withTitles(client, found)[0]?.name;
   };
 
+  it("reads the current title after a rename when a fresh listing gives no versions", async () => {
+    const { client, session } = await story();
+    const { items } = await listDocuments(client);
+    const deck = items.find((item) => item.app === "slides") as DriveItem;
+    const { etag: _etag, modified: _modified, size: _size, ...listed } = deck;
+    await loadTitles(client, [listed]);
+    const first = withTitles(client, [listed])[0]?.name;
+    expect(first).toBeTruthy();
+    await renameDocument(session, "slides", listed.url, "Seed swap");
+    const restored = { ...listed };
+    await loadTitles(client, [restored]);
+    expect(withTitles(client, [restored])[0]?.name).toBe("Seed swap");
+    expect(withTitles(client, [listed])[0]?.name).toBe(first);
+  });
+
   it("renames and copies one of each app, and leaves the original alone", async () => {
     const { client, session } = await story();
     const { items } = await listDocuments(client);
@@ -398,28 +414,40 @@ describe("what Drive's menu does to a document", () => {
     expect(appOfDocument(await createDocument(session, "slides"), DEMO_ROOT)).toBe("slides");
   });
 
-  it("explains that a shared folder entry leaves document access unchanged", async () => {
+  it("says that the two people with folder access still need the document shared separately", async () => {
     const { session } = await story();
-    const send = vi.fn(session.fetch);
-    const account = { ...session, fetch: send };
-    const ref = encodeRef(at("drive/Lisbon/"));
-    toast.success.mockClear();
-    expect(await placeNewDocument(account, ref, BRIEF)).toBe("added");
+    toast.mockClear();
+    const folder = at("drive/Harbour%20Map/");
+    await placeNewDocument(session, encodeRef(folder), BRIEF);
     await vi.waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(
-        "Added to a shared folder",
+      expect(toast).toHaveBeenCalledWith(
+        "2 other people can open Harbour Map",
         expect.objectContaining({
-          description:
-            "People can see the link in the folder. Use Share to give them access to the document.",
+          description: expect.stringMatching(/doesn't share the document.*Share/),
         }),
       ),
     );
-    expect(await placeNewDocument(account, ref, BRIEF)).toBe("added");
-    expect(toast.success).toHaveBeenCalledTimes(1);
-    const writes = send.mock.calls.filter(
-      ([, init]) => !["HEAD", "GET", "OPTIONS"].includes(init?.method ?? "GET"),
+    // Reopening or retrying the same link does not prompt twice.
+    toast.mockClear();
+    await placeNewDocument(session, encodeRef(folder), BRIEF);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("offers to open Share on the new document without changing its access", async () => {
+    const { session } = await story();
+    const review = vi.fn();
+    toast.mockClear();
+    await placeNewDocument(session, encodeRef(at("drive/Harbour%20Map/")), BRIEF, review);
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        "2 other people can open Harbour Map",
+        expect.objectContaining({
+          description: expect.stringContaining("doesn't share the document"),
+          action: { label: "Share…", onClick: review },
+        }),
+      ),
     );
-    expect(writes.map(([url]) => String(url))).toEqual([at("drive/Lisbon/Document.shortcut.ttl")]);
+    expect(review).not.toHaveBeenCalled();
   });
 
   it("puts a new document into the folder it was started in, and into no other place", async () => {

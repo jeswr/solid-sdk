@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
@@ -47,7 +48,7 @@ export class DocumentCommentStore {
   }
   async list(
     position: (comment: DocumentComment) => number | undefined = () => undefined,
-    posting?: (canPost: boolean) => void,
+    reportAccess?: (canPost: boolean | undefined) => void,
   ): Promise<CommentThread[]> {
     let listing: Awaited<ReturnType<typeof readRdf>>;
     try {
@@ -56,10 +57,14 @@ export class DocumentCommentStore {
       if (error instanceof RdfFetchError && error.status === 404) return [];
       throw error;
     }
-    // The folder advertises who may add a comment. The document can be read-only.
-    // Check again on posting, as access may change while somebody writes.
-    const allow = wacAllowOf(listing.headers);
-    if (allow) posting?.(allow.write || allow.append);
+    if (reportAccess) {
+      // CSS with ACP sends no WAC-Allow. A successful read without a header
+      // lets someone try to post. It never proves a grant. Don't probe a
+      // folder with a write: that could leave a stray comment behind.
+      const { headers } = listing.response;
+      const allow = wacAllowOf(headers);
+      reportAccess(headers.has("wac-allow") ? !!(allow?.append || allow?.write) : undefined);
+    }
     const entries: DocumentComment[] = [];
     for (const child of new Container(this.container, listing.dataset, DataFactory).contains) {
       const url = child.id;

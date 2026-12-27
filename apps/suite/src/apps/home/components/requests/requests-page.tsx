@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
@@ -178,7 +179,7 @@ export function RequestsOff() {
     if (!canHaveInbox(session)) return;
     let live = true;
     const check = () =>
-      void inboxState(session).then(
+      void inboxState(session, "requests").then(
         (state) => live && setOff(state === "off"),
         () => undefined,
       );
@@ -193,6 +194,7 @@ export function RequestsOff() {
   return (
     <div className="hm-request-note">
       <p>{REQUESTS_OFF}</p>
+      <p>Your profile will show your storage and inbox addresses.</p>
       {problem && <p role="alert">{problem}</p>}
       <Button
         variant="outline"
@@ -202,7 +204,7 @@ export function RequestsOff() {
           setSaving(true);
           setProblem("");
           try {
-            await setUpInbox(session);
+            await setUpInbox(session, "requests");
             toast.success("People can now ask you for access");
             setOff(false);
           } catch (error) {

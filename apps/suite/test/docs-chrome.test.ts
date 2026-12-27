@@ -2,11 +2,12 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { TooltipProvider, tokens } from "@jeswr/suite-ui";
+import { DirectionProvider, TooltipProvider, tokens } from "@jeswr/suite-ui";
 import { Editor } from "@tiptap/react";
 import { createRef, createElement as h, type ReactElement, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -227,6 +228,68 @@ it("stages typing, commits on Enter/blur and restores the focused title with Esc
   view.rerender(h(Harness, { remote: "" }));
   expect(input.title).toBe("Untitled document");
   expect(input.getAttribute("maxlength")).toBe("200");
+});
+
+it("moves between closed and open menus in right-to-left order", async () => {
+  render(h(DirectionProvider, { dir: "rtl" }, h(EditorMenubar, props(create()))));
+  await act(() => menuitem("File").focus());
+  key(menuitem("File"), "ArrowLeft");
+  expect(document.activeElement).toBe(menuitem("Edit"));
+  key(menuitem("Edit"), "ArrowRight");
+  expect(document.activeElement).toBe(menuitem("File"));
+  await openMenu("File");
+  key(screen.getByRole("menu"), "ArrowLeft");
+  await vi.waitFor(() => expect(screen.queryByRole("menuitem", { name: /^Undo/ })).not.toBeNull());
+  key(screen.getByRole("menu"), "ArrowRight");
+  await vi.waitFor(() => expect(screen.queryByRole("menuitem", { name: "Rename" })).not.toBeNull());
+});
+
+it("moves between colours in right-to-left order without reversing up and down", async () => {
+  render(
+    h(
+      DirectionProvider,
+      { dir: "rtl" },
+      h(ColourGrid, { value: null, label: "Text colour", choose: vi.fn() }),
+    ),
+  );
+  const red = screen.getByRole("gridcell", { name: "Red" });
+  await act(() => red.focus());
+  key(red, "ArrowLeft");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Orange");
+  key(document.activeElement as Element, "ArrowDown");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Blue");
+});
+
+it("follows a right-to-left formatting toolbar", async () => {
+  const editor = create();
+  render(
+    h(
+      DirectionProvider,
+      { dir: "rtl" },
+      h(
+        TooltipProvider,
+        null,
+        h(EditorToolbar, {
+          editor,
+          actions: props(editor).actions,
+          mac: false,
+          online: true,
+          zoom: 100,
+          setZoom: vi.fn(),
+          print: vi.fn(),
+        }),
+      ),
+    ),
+  );
+  await act(() => {
+    sizes[0]?.([{ contentRect: { width: 1800 } }] as ResizeObserverEntry[], {} as ResizeObserver);
+  });
+  const bold = button("Bold");
+  await act(() => bold.focus());
+  key(bold, "ArrowLeft");
+  expect(document.activeElement).toBe(button("Italic"));
+  key(button("Italic"), "ArrowRight");
+  expect(document.activeElement).toBe(bold);
 });
 
 it("gives the menubar one Tab stop, arrow/Home/End traversal and typeahead", async () => {

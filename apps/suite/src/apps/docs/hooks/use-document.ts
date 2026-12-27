@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Fable 5.2
 "use client";
@@ -107,6 +108,7 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     next.onCreated = (url) => {
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
     };
+    const repair = recovering && request.repair;
     void next.open(resource, recovering && request.repair).then(
       () => {
         if (folder && draft) takeStartFolder(session, draft);

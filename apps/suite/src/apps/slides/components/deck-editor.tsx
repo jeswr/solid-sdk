@@ -1177,7 +1177,7 @@ export function DeckEditor({
               if (mayLeave()) onBack();
             }}
           >
-            <ArrowLeft aria-hidden="true" size={20} />
+            <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" size={20} />
           </IconButton>
           <span className="sld-title-icon">
             <AppIcon app="slides" size={32} decorative />

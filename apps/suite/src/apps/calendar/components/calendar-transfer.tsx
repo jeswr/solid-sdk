@@ -127,7 +127,7 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
             <ul className="cal-import-list" aria-label="Events to import" tabIndex={0}>
               {parsed.events.map((event, i) => (
                 <li key={String(i)}>
-                  <span>{event.name}</span>
+                  <span dir="auto">{event.name}</span>
                   <span className="cal-muted">
                     {startDay().format(localDate(dateKey(event.start)))}
                   </span>

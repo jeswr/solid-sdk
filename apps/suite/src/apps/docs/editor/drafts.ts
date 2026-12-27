@@ -211,6 +211,7 @@ export async function placeDraft(
   store: DocsStore,
   mirror: IndexeddbPersistence,
   url: string,
+  openShare?: () => void,
 ) {
   try {
     const folder: unknown = await mirror.get("startFolder");
@@ -230,7 +231,7 @@ export async function placeDraft(
     if (!latest || !sameIncarnation(original, latest) || session.active?.() === false) return;
     const { placeNewDocument } = await import("../../drive/state/place-new");
     if (session.active?.() === false) return;
-    const result = await placeNewDocument(session, folder, url);
+    const result = await placeNewDocument(session, folder, url, openShare);
     if (result !== "retry") await mirror.set("startFolder", "");
   } catch {
     // When the document itself cannot be checked, keep the request with the draft.

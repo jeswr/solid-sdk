@@ -166,6 +166,7 @@ export function PictureDescription({
             </label>
           </div>
           <Input
+            dir="auto"
             ref={input}
             id={`${id}-${index}-alt`}
             disabled={decorative}

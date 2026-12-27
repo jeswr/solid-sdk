@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { createRequire } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -122,6 +123,7 @@ it("renders untrusted markdown as React text and only safe external links", () =
   expect(html).toContain("<strong>bold</strong>");
   expect(html).toContain('target="_blank" rel="noopener noreferrer nofollow"');
   expect(html).toContain("<blockquote>");
+  expect(html).toContain('<p dir="auto">quote</p>');
   expect(html).toContain("<pre>");
 });
 it("announces incoming messages without announcing history and provides keyboard message menus", async () => {

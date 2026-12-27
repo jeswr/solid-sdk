@@ -363,6 +363,45 @@ it("checks a posted reply against the document and ignores warnings after sign-o
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("offers commenting on a read-only page only while the folder confirms posting access", async () => {
+  const folder = "https://pod.example/docs/plan/comments/";
+  const pod = createDemoPod({ root: "https://pod.example/", seed: [] });
+  await pod.fetch(folder, { method: "PUT", body: "" });
+  let rule = 'user="read append"';
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    if (rule === "refused") return new Response(null, { status: 403 });
+    const answer = await pod.fetch(input, init);
+    const headers = new Headers(answer.headers);
+    if (rule) headers.set("wac-allow", rule);
+    else headers.delete("wac-allow");
+    return new Response(answer.body, { status: answer.status, headers });
+  });
+  Object.assign(runtime, { session: { ...runtime.session, fetch } });
+  const hook = renderHook(() => useDocumentComments(runtime, editor));
+  await waitFor(() => expect(hook.result.current.canPost).toBe(true));
+  expect(hook.result.current.offerPost).toBe(true);
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([folder]);
+  for (const [current, allowed] of [
+    ['user="read"', false],
+    ['user="read write"', true],
+    ["", false],
+    ['user="read append"', true],
+    ["malformed", false],
+    ['user="read append"', true],
+    ["refused", false],
+  ] as const) {
+    rule = current;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(hook.result.current.canPost).toBe(allowed));
+    // A readable folder on ACP may not advertise any modes. Only an
+    // explicit user action can ask the server to accept their comment.
+    expect(hook.result.current.offerPost).toBe(allowed || current === "");
+  }
+  expect(fetch.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+});
+
 it("prevents new comments and quote updates on a legacy read-only document", async () => {
   runtime.stored = {
     url: `${runtime.store.legacyContainer}plan.ttl`,
@@ -1105,7 +1144,9 @@ it("distinguishes readers and commenters from the current folder response", asyn
   await waitFor(() => expect(hook.result.current.canPost).toBe(true));
   rights.value = "";
   fireEvent.focus(window);
-  await waitFor(() => expect(hook.result.current.canPost).toBeUndefined());
+  // A server that says nothing: offer it, and let the server decide.
+  await waitFor(() => expect(hook.result.current.canPost).toBe(false));
+  expect(hook.result.current.offerPost).toBe(true);
   expect(hook.result.current.reason).toBeUndefined();
 });
 

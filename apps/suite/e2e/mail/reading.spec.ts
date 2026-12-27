@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
@@ -38,11 +39,18 @@ const PNG =
 test("keys act on the conversation on screen, and Ctrl+Z brings it back", async ({ page }) => {
   await importSampleMailbox(page);
   await expect(rows(page)).toHaveCount(11);
+  const opened = await page.evaluate(() => performance.timeOrigin);
+  let queries = 0;
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/mail/inbox" && url.searchParams.has("t")) queries++;
+  });
   await page.keyboard.press("j");
   await expect(rows(page).first()).toBeFocused();
   await page.keyboard.press("Enter");
   const heading = page.locator(".mail-thread :is(h1, h2)");
   await expect(heading).toBeVisible();
+  if (wide(page)) expect(await page.evaluate(() => performance.timeOrigin)).toBe(opened);
   const first = await heading.textContent();
   await page.keyboard.press("j");
   await expect(heading).not.toHaveText(first ?? "");
@@ -58,6 +66,8 @@ test("keys act on the conversation on screen, and Ctrl+Z brings it back", async 
     await page.keyboard.press("Escape");
   }
   await expect(page).toHaveURL(/\/mail\/inbox$/);
+  if (wide(page)) expect(await page.evaluate(() => performance.timeOrigin)).toBe(opened);
+  expect(queries).toBe(0);
   await expect(rows(page)).toHaveCount(10);
   await expect(rows(page).and(page.locator(":focus"))).toHaveCount(1);
   await page.keyboard.press("ControlOrMeta+z");

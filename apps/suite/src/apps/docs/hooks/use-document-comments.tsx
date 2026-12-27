@@ -81,6 +81,11 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     [resource, runtime.session, canManage],
   );
   const drafts = useCommentDrafts(store, pendingDocument(runtime.session, runtime.stored));
+  /** What the last listing said, for the document it was of. Without an answer, trying is allowed. */
+  const [posting, setPosting] = useState<{
+    store: DocumentCommentStore;
+    allowed: boolean | undefined;
+  }>();
   const [open, setOpen] = useState(false);
   const [owner, setOwner] = useState(false);
   useEffect(() => {
@@ -95,7 +100,6 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     };
   }, [canManage, open, runtime.session, runtime.online]);
   const [threads, setThreads] = useState<CommentThread[]>([]);
-  const [canPost, setCanPost] = useState<boolean>();
   const authorName = useCommentAuthors(runtime.session, threads);
   const [active, setActive] = useState<string>();
   // A new object per highlight click, so re-clicking the active thread refocuses it.
@@ -116,12 +120,13 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   const request = useRef(0);
   /** The newest request that has been shown, or given up. An older answer never replaces it. */
   const settled = useRef(0);
+  const access = store && posting?.store === store ? posting : undefined;
   const reason =
     runtime.trashed ||
     (runtime.readOnly && runtime.store && resource?.startsWith(runtime.store.legacyContainer))
       ? "This document is read-only."
       : (commentDisabledReason(!!resource, runtime.online) ??
-        (runtime.readOnly && canPost === false
+        (runtime.readOnly && access?.allowed === false
           ? "Ask the owner for permission to comment."
           : undefined));
   const search = useCallback<MentionSearch>(
@@ -158,33 +163,35 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     const sequence = ++request.current;
     if (!store || !editor) return;
     try {
-      let posting: boolean | undefined;
+      // Use the permissions returned with this listing. An older answer must
+      // never restore the button after a refusal or a change of document.
+      let permission: typeof posting;
       const rows = await store.list(
         (comment) =>
           comment.anchor
             ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
             : undefined,
         (allowed) => {
-          posting = allowed;
+          permission = { store, allowed };
         },
       );
       if (sequence > settled.current) {
         settled.current = sequence;
-        setCanPost(posting);
+        setPosting(permission);
         setThreads(rows);
         setLoadError(undefined);
       }
     } catch (cause) {
       if (sequence > settled.current) {
         settled.current = sequence;
-        setCanPost(undefined);
+        setPosting(undefined);
         setLoadError(commentsLoadError(cause));
       }
     }
   }, [store, editor]);
   useEffect(() => {
     setThreads([]);
-    setCanPost(undefined);
+    setPosting(undefined);
     setComposer(undefined);
     setActive(undefined);
     void refresh();
@@ -469,8 +476,9 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     add,
     toggle,
     step,
-    canPost,
     reason: selectionReason,
+    offerPost: !!access && access.allowed !== false && !reason,
+    canPost: !!access?.allowed && !reason,
     controls: (
       <CommentsToggle
         count={threads.filter(({ root }) => !root.resolved).length}

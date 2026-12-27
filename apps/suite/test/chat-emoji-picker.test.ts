@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { createRequire } from "node:module";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,7 +14,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 // After the page above: Radix looks for one when it is imported.
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@jeswr/suite-ui";
+import {
+  DirectionProvider,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@jeswr/suite-ui";
 import {
   EmojiButton,
   EmojiPicker,
@@ -109,6 +115,41 @@ it("finds emoji by word as they are typed, and Enter chooses the closest", async
   );
   await key(search(), "Enter");
   expect(onPick).toHaveBeenCalledTimes(1);
+});
+
+it("moves through emoji and categories in right-to-left order", async () => {
+  await mount(inChat(h(DirectionProvider, { dir: "rtl" }, h(EmojiPicker, { onPick: vi.fn() }))));
+  await vi.waitFor(() => expect(sections()).toContain("Flags"));
+  const names = cells().map((cell) => cell.getAttribute("aria-label"));
+  await key(search(), "ArrowDown");
+  await key(search(), "ArrowLeft");
+  expect(marked()).toBe(names[1]);
+  await key(search(), "ArrowRight");
+  expect(marked()).toBe(names[0]);
+  const [first, second] = document.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button');
+  if (!first || !second) throw new Error("Missing categories");
+  await act(() => first.focus());
+  await key(first, "ArrowLeft");
+  expect(document.activeElement).toBe(second);
+  await key(second, "ArrowRight");
+  expect(document.activeElement).toBe(first);
+});
+
+it("moves between quick reactions in right-to-left order", async () => {
+  const menu = h(DropdownMenu, {
+    open: true,
+    children: h(DropdownMenuContent, {
+      children: h(ReactionBar, { onPick: vi.fn(), onMore: vi.fn() }),
+    }),
+  });
+  await mount(inChat(h(DirectionProvider, { dir: "rtl" }, menu)));
+  const [first, second] = document.querySelectorAll<HTMLElement>('[role="menuitem"]');
+  if (!first || !second) throw new Error("Missing reactions");
+  await act(() => first.focus());
+  await key(first, "ArrowLeft");
+  expect(document.activeElement).toBe(second);
+  await key(second, "ArrowRight");
+  expect(document.activeElement).toBe(first);
 });
 
 it("moves through the grid by row and column, across categories and short last rows", async () => {

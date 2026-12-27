@@ -7,6 +7,8 @@
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { describe, expect, it } from "vitest";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { roomsListing } from "../test-helpers.js";
 import { listRoomsOrAccessError, RoomsAccessError } from "./rooms.js";
 
 const ROOMS = "https://pod.example/pod-chat/rooms/";
@@ -52,6 +54,12 @@ function fetchFor(response: Response): typeof globalThis.fetch {
 }
 
 describe("listRoomsOrAccessError", () => {
+  it("lists only rooms belonging to the requested folder", async () => {
+    const fetch = fetchFor(ttl(roomsListing(ROOMS, ROOM_A, ROOM_B)));
+    const rooms = await listRoomsOrAccessError(ROOMS, { fetch });
+    expect(rooms.map((room) => room.url)).toEqual([ROOM_A]);
+  });
+
   it("lists direct resources sorted by name, skipping the self-description + sub-containers", async () => {
     const fetch = fetchFor(
       ttl(containerTtl(ROOMS, [ROOM_B, ROOM_A], { withSub: true, withSelf: true })),

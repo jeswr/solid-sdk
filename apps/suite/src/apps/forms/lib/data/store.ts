@@ -1015,7 +1015,10 @@ export function createFormsStore(options: {
       if (model.deleted) await storage.delete(url, { ifMatch: etag as string });
       else await discard(storage, url);
     },
-    count: async (form) => (await answerTimes(storage, form)).length,
+    count: async (form) =>
+      (await listedArrivals(storage, form.shape, false))
+        .distinct(form)
+        .then((times) => times.length),
     arrivals: (form) => answerTimes(storage, form),
     async answers(form, asked = 0) {
       const { answers: listed, files } = await listAnswers(storage, form);
@@ -1037,7 +1040,7 @@ export function createFormsStore(options: {
       const vanished = new Set<string>();
       const inspect = async ({ url, stamp }: (typeof possible)[number], display: boolean) => {
         const known = read.get(url);
-        if (known?.stamp === stamp && known.form === form && (!display || known.answer))
+        if (stamp && known?.stamp === stamp && known.form === form && (!display || known.answer))
           return known;
         let etag: string | null = null;
         try {
@@ -1051,7 +1054,7 @@ export function createFormsStore(options: {
             key: await comparisonKey(answer.id),
             ...(display && { answer: { ...answer, dataset: file.dataset } }),
           };
-          read.set(url, item);
+          if (stamp) read.set(url, item);
           return item;
         } catch (error) {
           const server = error instanceof StorageError && error.code === "server";
@@ -1200,7 +1203,7 @@ export function createFormsStore(options: {
   };
 }
 
-async function listAnswers(storage: StorageClient, form: Pick<FormModel, "shape">) {
+async function listAnswers(storage: StorageClient, form: Pick<FormModel, "shape">, dates = true) {
   const folder = answersFolder(form.shape);
   const entries: {
     url: string;
@@ -1226,7 +1229,7 @@ async function listAnswers(storage: StorageClient, form: Pick<FormModel, "shape"
       entries.push({
         url: entry.url,
         sent: entry.modified ?? undefined,
-        stamp: `${entry.modified?.getTime()}:${entry.size}`,
+        stamp: entry.modified ? `${entry.modified.getTime()}:${entry.size}` : "",
         size: entry.size ?? 0,
         possibleAnswer: !entry.contentType || /^text\/turtle(?:\s*;|$)/i.test(entry.contentType),
       });
@@ -1239,9 +1242,25 @@ async function listAnswers(storage: StorageClient, form: Pick<FormModel, "shape"
     // The folder is made when the form is first opened.
     if (!missing(error)) throw error;
   }
-  entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
   const files = entries.filter(({ url }) => fileOwner(url));
-  return { answers: entries.filter(({ url }) => !fileOwner(url)), files };
+  const answers = entries.filter(({ url }) => !fileOwner(url));
+  if (dates) {
+    // Some servers list names alone. Ask the server, never the sender, for the time.
+    // An open form can collect any number of files. Bound the extra work to one page.
+    const undated = answers.filter((entry) => !entry.sent).slice(0, ANSWERS_PER_PAGE);
+    await mapConcurrent(undated, async (entry) => {
+      try {
+        const head = await storage.head(entry.url, { revalidate: true });
+        entry.sent = head.lastModified ?? undefined;
+        entry.stamp = head.etag ?? "";
+      } catch (error) {
+        // A server without HEAD still has readable answers.
+        if (interrupted(error)) throw error;
+      }
+    });
+  }
+  answers.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
+  return { answers, files };
 }
 
 async function answerTimes(storage: StorageClient, form: FormModel) {
@@ -1250,8 +1269,8 @@ async function answerTimes(storage: StorageClient, form: FormModel) {
 
 /** Check the listing first. Only a collision needs a private comparison, and
  * only dates leave Forms. Neither the name nor the size proves two answers agree. */
-export async function listedArrivals(storage: StorageClient, shape: string) {
-  const { answers } = await listAnswers(storage, { shape });
+export async function listedArrivals(storage: StorageClient, shape: string, dates = true) {
+  const { answers } = await listAnswers(storage, { shape }, dates);
   const times = answers.map(({ sent }) => sent);
   return {
     times,

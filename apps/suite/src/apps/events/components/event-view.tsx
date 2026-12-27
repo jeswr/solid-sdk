@@ -72,7 +72,7 @@ export function EventHeader({
           <Badge variant={status === "Cancelled" ? "destructive" : "secondary"}>{status}</Badge>
         )}
         <AppHeading ref={title} tabIndex={-1} className="ev-title">
-          {event.name}
+          <span dir="auto">{event.name}</span>
         </AppHeading>
         <ul className="ev-facts">
           <li>
@@ -83,7 +83,11 @@ export function EventHeader({
             <li>
               <MapPin size={18} aria-hidden="true" />
               <span>
-                {event.location && <span className="ev-place">{event.location}</span>}
+                {event.location && (
+                  <span dir="auto" className="ev-place">
+                    {event.location}
+                  </span>
+                )}
                 {event.address && (
                   <a href={mapHref(event.address)} target="_blank" rel="noreferrer">
                     {event.address}

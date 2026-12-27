@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
@@ -234,6 +235,7 @@ it("opens the suite's share dialog from the header and File menu for the main re
   const dialog = await screen.findByRole("dialog", { name: "Share Plan" });
   expect(dialog.querySelector('[role="note"]')).toBeNull();
   await loaded();
+  expect(screen.getByRole("radio", { name: "Commenter" })).toBeTruthy();
   makePublic();
   await waitFor(() => expect(applySharing).toHaveBeenCalledOnce());
   expect(applySharing).toHaveBeenCalledWith(

@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Items inside a shared folder that have their own access document keep a copy of the folder's
 // rules. Once the folder's access is removed or reduced, those copies are too: this walks the
 // folder and reports what is left.
 import {
   type AgentRef,
   type RemoveCopiedGrantsCursor,
+  type RemoveCopiedGrantsOptions,
   removeCopiedGrants,
 } from "@jeswr/pod-access/roles";
 import { holdsProfile } from "../../apps/home/lib/permissions/profile-place";
@@ -33,6 +35,7 @@ export interface InsideOptions {
   /** Change these items only, opening just the folders on the way to them. */
   places?: readonly string[];
   from?: InsideAccess["next"];
+  checkSaved?: RemoveCopiedGrantsOptions["checkSaved"];
 }
 /** Items looked at before the walk stops and offers to go on (each costs a few requests). */
 export const INSIDE_LIMIT = 400;
@@ -42,7 +45,7 @@ export async function clearInside(
   folders: readonly string[],
   agent: AgentRef,
   session: InsideSession,
-  { signal, limit = INSIDE_LIMIT, places, from }: InsideOptions = {},
+  { signal, limit = INSIDE_LIMIT, places, from, checkSaved }: InsideOptions = {},
 ): Promise<InsideAccess> {
   const changed = new Set<string>();
   const remaining = new Set<string>();
@@ -63,6 +66,7 @@ export async function clearInside(
       maxResources: limit,
       ...(signal ? { signal } : {}),
       ...(places ? { places } : {}),
+      ...(checkSaved ? { checkSaved } : {}),
       ...(from?.folder === folder ? { resumeFrom: from.cursor } : {}),
     });
     for (const url of result.removed) changed.add(url);

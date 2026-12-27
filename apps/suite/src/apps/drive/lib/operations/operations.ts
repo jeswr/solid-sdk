@@ -2364,7 +2364,7 @@ export interface TreeSurvey {
 export async function surveyTree(
   client: DriveClient,
   root: string,
-  options: { maxContainers?: number; recent?: number } = {},
+  options: { maxContainers?: number; recent?: number; samples?: ReadonlySet<string> } = {},
 ): Promise<TreeSurvey> {
   const maxContainers = options.maxContainers ?? 400;
   let bytes = 0;
@@ -2396,7 +2396,8 @@ export async function surveyTree(
         if (!hidden) item.kind === "folder" ? folders++ : files++;
         if (item.kind === "folder") frontier.push({ url: item.url, hidden });
         else {
-          bytes += item.size ?? 0;
+          // Samples can be opened and downloaded at their full size but take no storage.
+          if (!options.samples?.has(item.url)) bytes += item.size ?? 0;
           if (!hidden && item.modified && !isShortcut(item.url))
             recent.push({ ...item, folder: url, modified: item.modified });
         }

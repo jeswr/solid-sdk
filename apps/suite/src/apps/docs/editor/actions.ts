@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 
 import { toast } from "@jeswr/suite-ui";
@@ -39,7 +40,7 @@ import {
   Undo2,
   WholeWord,
 } from "lucide-react";
-import { pickItem } from "@/components/chips";
+import { pickItem } from "@/components/chip-editor";
 import type { SlashItem } from "../lib/editor/logic";
 import { insertPagePart } from "../lib/editor/page-parts";
 import { insertFootnote } from "./footnotes";

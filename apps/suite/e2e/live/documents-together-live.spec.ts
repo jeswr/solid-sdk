@@ -129,7 +129,7 @@ test("commenting access keeps the text read-only", async () => {
   const reader = await people.openAsBob(link);
   await expect(body(reader)).toHaveText("Please check this line");
   await expect(body(reader)).toHaveAttribute("contenteditable", "false");
-  await expect(reader.getByText(/^You can comment on this document/)).toBeVisible();
+  await expect(reader.getByText(/^You can comment. Select some text to add a comment/)).toBeVisible();
   await body(reader).selectText();
   await reader.getByRole("menuitem", { name: "Insert", exact: true }).click();
   await reader.getByRole("menuitem", { name: /^Comment/ }).click();

@@ -95,7 +95,7 @@ export function DiaryPatterns() {
         className="hlt-back"
         href={mode.enabled ? "/health/diary?mode=coeliac" : "/health/diary"}
       >
-        ← Diary
+        <span className="suite-rtl-mirror">←</span> Diary
       </Link>
       <header>
         <h1>Patterns</h1>

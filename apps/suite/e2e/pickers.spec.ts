@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
@@ -95,6 +96,45 @@ test("still opens this device's own window, and Escape changes nothing", async (
   await expect(page.getByRole("region", { name: "Attachments" }).getByRole("listitem")).toHaveText(
     /^seeds\.txt/,
   );
+});
+
+test.describe("pictures on a phone", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("Notes opens the phone's pictures in one tap and still offers Photos and Drive", async ({
+    page,
+  }) => {
+    await page.goto("/notes");
+    await capture(page, "On the beach", "Kites");
+    const note = await openNote(page, "On the beach");
+    const choose = page.waitForEvent("filechooser", { timeout: 10000 });
+    await note.getByRole("button", { name: "Add image", exact: true }).tap();
+    await (await choose).setFiles([]);
+    await expect(page.getByRole("dialog", { name: "Add a picture", exact: true })).toHaveCount(0);
+    await note.getByRole("button", { name: "More formatting" }).tap();
+    await page.getByRole("menuitem", { name: "Photos or Drive" }).tap();
+    const photos = page.getByRole("dialog", { name: "Add a picture", exact: true });
+    await photos
+      .getByRole("list", { name: "Photos", exact: true })
+      .getByRole("button", { name: /^Two gulls/ })
+      .tap(FIRST);
+    await describe(page, "Two gulls on the beach");
+    await expect(note.getByRole("img", { name: "Two gulls on the beach" })).toBeVisible();
+    await note.getByRole("button", { name: "Close", exact: true }).tap();
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).tap();
+    const pick = page.waitForEvent("filechooser", { timeout: 10000 });
+    await page.getByRole("button", { name: "Add image", exact: true }).tap();
+    await (await pick).setFiles({
+      name: "beach.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+    await expect(page.getByRole("textbox", { name: "Description of image 1" })).toBeVisible();
+    await page.getByRole("button", { name: "Photos or Drive" }).tap();
+    await expect(page.getByRole("dialog", { name: "Add pictures", exact: true })).toBeVisible();
+  });
 });
 
 test("puts a photo in a note over the open note", async ({ page }) => {

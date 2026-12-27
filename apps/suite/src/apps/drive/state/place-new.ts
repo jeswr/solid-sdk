@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** For the apps: puts a document that was started from a Drive folder into that folder. */
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
@@ -7,13 +8,13 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../lib/client/client";
 import { mayAddTo } from "../lib/documents/rules";
 import { isAnswer, placeDocument } from "../lib/documents/shortcuts";
-import { loadSharing } from "../lib/sharing/adapter";
-import { isPrivate } from "../lib/view/sharing-summary";
+import { noteFolderSharing } from "./folder-sharing";
 
 export async function placeNewDocument(
   session: PodSession,
   folderRef: string,
   url: string,
+  openShare?: () => void,
 ): Promise<"added" | "retry" | "unavailable"> {
   if (session.active?.() === false) return "retry";
   let valid = false;
@@ -39,28 +40,7 @@ export async function placeNewDocument(
     // A link and its target have separate access rules. Reading them is optional
     // and must never delay or repeat a successful placement.
     if (!already && session.active?.() !== false)
-      void loadSharing(session, folder)
-        .then(({ state, contentsDiffer }) => {
-          if (session.active?.() === false) return;
-          if (contentsDiffer)
-            toast.success("Added to the folder", {
-              description:
-                "The folder and its contents are shared differently. Check Share to see who can open this document.",
-              duration: 8000,
-            });
-          else if (!isPrivate(state, webId))
-            toast.success("Added to a shared folder", {
-              description:
-                "People can see the link in the folder. Use Share to give them access to the document.",
-              duration: 8000,
-            });
-        })
-        .catch(() => {
-          if (session.active?.() !== false)
-            toast.success("Added to the folder", {
-              description: "Adding a link leaves the document’s sharing settings unchanged.",
-            });
-        });
+      void noteFolderSharing(session, folder, 1, openShare);
     return "added";
   } catch (error) {
     if (session.active?.() === false) return "retry";

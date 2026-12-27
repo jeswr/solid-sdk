@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
@@ -45,7 +46,7 @@ import {
   recentHref,
   recordRecentItem,
 } from "../lib/recent-items";
-import { clearRecentItems, recentItemsKey } from "../lib/recent-items-storage";
+import { clearRecentItems, recentItemsKey, recentItemsRevision } from "../lib/recent-items-storage";
 import { appForPath } from "../lib/registry";
 import { useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
@@ -351,17 +352,18 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     }
     if (inherited === pathname || !isRecordablePath(pathname)) return;
     // Next may apply a route's title after its pathname changes, including streamed metadata.
+    const revision = recentItemsRevision();
+    const key = recentItemsKey(accountId);
     let recorded: { title: string; href: string } | undefined;
     const record = () => {
       // Account changes invalidate writes synchronously, before React cleans up this effect.
-      if (!isActiveAccount(accountId)) return;
+      if (revision !== recentItemsRevision() || !isActiveAccount(accountId)) return;
       const title = pageDocumentTitle() ?? pageTitle ?? document.title;
       // Slides and some other apps show one item or another on one path.
       const href = recentHref(pathname, window.location.search);
       if (title === recorded?.title && href === recorded.href) return;
       recorded = { title, href };
       try {
-        const key = recentItemsKey(accountId);
         const next = recordRecentItem(
           parseRecentItems(localStorage.getItem(key)),
           { title, href },
@@ -377,10 +379,17 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     // A page can also name itself once its content loads.
     observer.observe(document.head, { childList: true, subtree: true, characterData: true });
     rememberPage(pathname);
-    return () => {
+    const stop = () => {
       window.clearTimeout(timer);
       observer.disconnect();
+      window.removeEventListener("storage", cleared);
     };
+    // A deletion in another tab ends this visit just as a clear here does.
+    function cleared(event: StorageEvent) {
+      if (event.newValue === null && (event.key === null || event.key === key)) stop();
+    }
+    window.addEventListener("storage", cleared);
+    return stop;
   }, [
     status,
     webId,

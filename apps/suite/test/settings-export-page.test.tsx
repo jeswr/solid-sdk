@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -210,6 +211,16 @@ it("offers Pod Migrator for moving to another provider", () => {
   const link = screen.getByRole("link", { name: /Open Pod Migrator/ });
   expect(link.getAttribute("href")).toBe("https://jeswr.github.io/solid-sdk/pod-migrator/");
   expect(link.getAttribute("rel")).toContain("noopener");
+});
+
+it("explains what a ZIP can restore before a person starts an export", () => {
+  render(<ExportSettings />);
+  const sections = screen.getAllByRole("region");
+  expect(sections[0]?.getAttribute("aria-labelledby")).toBe("move-heading");
+  const zip = screen.getByRole("region", { name: "Download your data" });
+  expect(zip.textContent).toContain("You can't restore this ZIP in Solid Suite");
+  expect(zip.textContent).toContain("Files you can't read are left out");
+  expect(zip.textContent).not.toContain("complete copy");
 });
 
 it("lists each app once, with the folders behind Show folders", async () => {

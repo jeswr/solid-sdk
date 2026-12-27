@@ -76,7 +76,7 @@ export function PrintView({
                 .filter(Boolean)
                 .join(" · ")}
             </p>
-            {entry.title && <h2>{entry.title}</h2>}
+            {entry.title && <h2 dir="auto">{entry.title}</h2>}
             <SafeMarkdown className="jn-prose">{entry.text}</SafeMarkdown>
             {entry.images?.map((url) => {
               const src = pictures.get(url);

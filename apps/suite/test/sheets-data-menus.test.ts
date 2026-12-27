@@ -379,8 +379,48 @@ it("routes Ctrl+K from the grid to cell links and blocks it while locked", async
   grid.remove();
 });
 
-/** Radix gives focus back in a timer, which is when a chosen command runs. */
+/** Radix gives focus back in a timer, which must not steal the next keystroke. */
 const closed = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+it.each([
+  false,
+  true,
+])("accepts Space in the grid immediately after inserting checkboxes (compact %s)", async (compact) => {
+  const f = fixture();
+  const grid = document.createElement("button");
+  document.body.append(grid);
+  const run = vi.fn(() => {
+    expect(document.activeElement).toBe(grid);
+  });
+  const tick = vi.fn();
+  grid.addEventListener("keydown", (event) => {
+    if (event.key === " " && run.mock.calls.length === 1) tick();
+  });
+  f.engine.focus = () => grid.focus();
+  const ui = await mount(
+    h(DataMenus, {
+      engine: f.engine,
+      locked: false,
+      compact,
+      insert: [{ label: "Checkbox", inGrid: true, run }],
+    }),
+  );
+  try {
+    await key(button(compact ? "Menu" : "Insert"), "ArrowDown");
+    if (compact) await click(item("Insert"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await key(item("Checkbox"), "Enter");
+    await key(document.activeElement as Element, " ");
+    expect(tick).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(100).then(() => undefined));
+    expect(document.activeElement).toBe(grid);
+    expect(run).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    await ui.unmount();
+    grid.remove();
+  }
+});
 
 it("gives the keyboard back to the cells before a command runs on them", async () => {
   const f = fixture();

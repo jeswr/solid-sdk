@@ -1,77 +1,47 @@
+/* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
-/* Keep the title, Undo and the actions in view. Only the settings scroll. */
 .dialog {
-  --share-edge: 24px;
-  display: flex;
-  flex-direction: column;
-  width: min(560px, calc(100vw - 32px));
-  max-width: 560px;
-  max-height: calc(100dvh - 32px - var(--keyboard-inset, 0px));
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  padding: 0;
-  gap: 0;
-}
-.body {
-  min-height: 0;
-  min-width: 0;
+  width: min(600px, calc(100vw - 32px));
+  max-width: 600px;
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
-  overscroll-behavior: contain;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: max-content;
-  gap: 10px;
-  padding: 8px var(--share-edge) 12px;
-  scroll-padding-block: 12px;
+  overflow-wrap: anywhere;
+  padding: 24px;
+  gap: 12px;
+  scroll-padding-block: 72px 88px;
+}
+.dialog :is(p, h2) {
+  margin-block: 0;
+}
+.dialog [data-share-row="general"] {
+  scroll-margin-block: 8px;
 }
 .header {
-  flex: none;
-  padding: 16px var(--share-edge) 8px;
   display: flex;
   gap: 12px;
   align-items: center;
-  padding-inline-end: 56px;
+  padding-inline-end: 32px;
 }
 .header > div {
   min-width: 0;
   display: grid;
-  gap: 4px;
-}
-.header [data-share-title] {
-  margin: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  gap: 8px;
 }
 .section {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 .section h2 {
-  margin: 0;
   font-size: var(--text-md);
   font-weight: 600;
 }
-.section[data-share-row="general"] {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.section[data-share-row="general"] > label {
-  margin-inline-end: auto;
-}
-.section[data-share-row="general"] > :not(label, button) {
-  flex: 1 0 100%;
-  min-width: 0;
-}
 .people {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   padding: 0;
   margin: 0;
   list-style: none;
@@ -105,17 +75,17 @@
   accent-color: var(--primary);
 }
 .toasts {
+  /* At the top of the dialog, away from the role that just changed. */
+  position: sticky;
+  top: 8px;
+  z-index: 2;
   flex: none;
-  z-index: 1;
-  margin-inline: var(--share-edge);
-}
-.toasts:has([data-sonner-toast]) {
-  margin-block-end: 10px;
+  height: 0;
+  margin-block-end: -12px;
 }
 .toasts [data-sonner-toaster][data-y-position="top"] {
-  position: relative;
-  inset: auto;
-  height: var(--front-toast-height, 0px);
+  position: absolute;
+  inset: 0 0 auto;
   width: 100%;
   transform: none;
 }
@@ -123,26 +93,35 @@
   inset-inline: 0;
   width: 100%;
 }
+/* Stays in view while the rest scrolls: the main button must never be out of sight. */
 .footer {
-  flex: none;
-  padding: 12px var(--share-edge);
-  border-top: 1px solid var(--border);
-}
-.reminder {
-  font-size: var(--text-sm);
-  margin-block-end: 8px;
-  max-height: min(18dvh, 6em);
-  overflow: auto;
-}
-.actions {
+  position: sticky;
+  bottom: -24px;
+  /* Below everything else, though Tab reaches it before the list of people. */
+  order: 1;
+  z-index: 1;
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  margin: 0 -24px -24px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border);
+  background: inherit;
 }
-.copyStatus {
-  margin-inline-end: auto;
+.reminder {
+  flex-basis: 100%;
   font-size: var(--text-sm);
+  max-height: min(7rem, 25dvh);
+  overflow-y: auto;
+}
+.copied:empty {
+  display: none;
+}
+.footer > :last-child {
+  margin-inline-start: auto;
 }
 .roles {
   display: flex;
@@ -199,36 +178,21 @@
 }
 @media (max-width: 767px) {
   .dialog {
-    --share-edge: 16px;
     width: 100%;
     max-width: none;
-    max-height: calc(100dvh - 16px - var(--keyboard-inset, 0px));
+    max-height: calc(100dvh - 16px);
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  }
-  .role {
-    padding-inline: 6px;
-  }
-  .copyStatus:not(:empty) {
-    order: 1;
-    flex: 1 0 100%;
-  }
-  .actions > :last-child {
-    margin-inline-start: auto;
-  }
-}
-@media (max-height: 460px) {
-  .dialog {
-    overflow-y: auto;
-  }
-  .body {
-    flex: none;
-    overflow-y: visible;
+    padding: 16px;
   }
   .footer {
-    position: sticky;
-    inset-block-end: 0;
-    z-index: 1;
-    background: var(--surface);
+    bottom: -16px;
+    margin: 0 -16px -16px;
+    padding: 12px 16px;
+  }
+  .copied {
+    order: -1;
+    flex-basis: 100%;
+    font-size: var(--text-sm);
   }
 }
 

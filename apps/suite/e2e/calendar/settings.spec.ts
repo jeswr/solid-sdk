@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Fable 5.2
 import { expect, type Page, test } from "@playwright/test";
 import { accessible, eventEditor, openOptions, prepareCalendar } from "./fixtures";
@@ -54,6 +55,46 @@ async function newEventEditor(page: Page, title: string) {
   await openOptions(editor);
   return editor;
 }
+
+test("one week start for Calendar, Settings, Journal and Places", async ({ page }) => {
+  const section = await settings(page);
+  await section.getByLabel("Week starts on", { exact: true }).selectOption("Sunday");
+  await page.goto("/settings/appearance");
+  const week = page.getByRole("combobox", { name: "Week starts on", exact: true });
+  await expect(week.locator("option:checked")).toHaveText("Sunday");
+  await page.goto("/journal");
+  const link = page
+    .getByRole("navigation", { name: "Journal views" })
+    .getByRole("link", { name: "Calendar", exact: true });
+  const button = page
+    .getByRole("group", { name: "Journal view", exact: true })
+    .getByRole("button", { name: "Calendar", exact: true });
+  await link.or(button).filter({ visible: true }).click();
+  const calendar = page.getByRole("region", { name: "Writing calendar" });
+  await expect(calendar.locator(".jn-weekday").first()).toHaveText("Sun");
+  // November 2026 starts on Sunday, so no blank cell precedes the first date.
+  await expect(calendar.locator(".jn-calendar > button:nth-child(8) > span").first()).toHaveText(
+    "1",
+  );
+  await page.goto("/places");
+  await page.getByRole("button", { name: /^Day: / }).click();
+  const grid = page.getByRole("dialog", { name: "Day" }).getByRole("grid");
+  // DayPicker labels the dates themselves and hides its repeated headings from readers.
+  const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const headings = grid.locator("thead th");
+  await expect(headings).toHaveCount(7);
+  for (const [index, day] of weekdays.entries()) {
+    await expect(headings.nth(index)).toBeVisible();
+    await expect(headings.nth(index)).toHaveAttribute("aria-label", day);
+    await expect(grid.getByRole("gridcell").nth(index)).toHaveAccessibleName(
+      new RegExp(`^${day}, `),
+    );
+  }
+  await page.goto("/settings/appearance");
+  await week.selectOption("Saturday");
+  await open(page, "/calendar/week?d=2026-11-03");
+  await expect(firstSlot(page)).toHaveAttribute("data-slot", /^2026-10-31:/);
+});
 
 test("the week starts on the day chosen in settings, also after a reload", async ({ page }) => {
   await open(page, "/calendar/week?d=2026-11-03");

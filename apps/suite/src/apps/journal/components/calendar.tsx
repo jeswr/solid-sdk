@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -6,13 +7,14 @@ import { Button, IconButton } from "@jeswr/suite-ui";
 import { BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import { dateLocale } from "@/lib/dates";
+import { useWeekStart } from "@/shell/settings/preferences";
 import { entryHeading, periodName, yearOf } from "../lib/entries";
 import { moodName } from "./mood";
 
 const monthKey = (year: number, month: number) => `${year}-${String(month + 1).padStart(2, "0")}`;
 const daysIn = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
-/** Empty cells before the first of a month, in weeks that start on Monday. */
-const offsetOf = (year: number, month: number) => (new Date(year, month, 1).getDay() + 6) % 7;
+const offsetOf = (year: number, month: number, first: number) =>
+  (new Date(year, month, 1).getDay() + 7 - first) % 7;
 const counted = (count: number) => `${count} ${count === 1 ? "entry" : "entries"}`;
 
 interface CalendarProps {
@@ -46,9 +48,10 @@ function MonthGrid({
     [entries, timeZone],
   );
   const [year, index] = [month.getFullYear(), month.getMonth()];
-  // 1 January 2024 was a Monday.
+  const first = useWeekStart() ?? 1;
+  // 7 January 2024 was a Sunday.
   const weekdays = Array.from({ length: 7 }, (_, day) =>
-    new Date(2024, 0, day + 1).toLocaleDateString(dateLocale(), { weekday: "short" }),
+    new Date(2024, 0, 7 + first + day).toLocaleDateString(dateLocale(), { weekday: "short" }),
   );
   const prefix = monthKey(year, index);
   const total = mini
@@ -66,7 +69,7 @@ function MonthGrid({
             </Button>
           )}
           <IconButton label="Previous month" variant="ghost" onClick={() => step(-1)}>
-            <ChevronLeft aria-hidden="true" size={18} />
+            <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </IconButton>
           <IconButton
             label="Next month"
@@ -74,7 +77,7 @@ function MonthGrid({
             disabled={prefix >= today.slice(0, 7)}
             onClick={() => step(1)}
           >
-            <ChevronRight aria-hidden="true" size={18} />
+            <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </IconButton>
         </div>
       </div>
@@ -84,7 +87,7 @@ function MonthGrid({
             {mini ? day.charAt(0) : day}
           </span>
         ))}
-        {weekdays.slice(0, offsetOf(year, index)).map((name) => (
+        {weekdays.slice(0, offsetOf(year, index, first)).map((name) => (
           <span key={name} />
         ))}
         {Array.from({ length: daysIn(year, index) }, (_, day) => {
@@ -146,6 +149,7 @@ function YearGrid({
   setYear: (year: number) => void;
   openMonth: (month: number) => void;
 }) {
+  const first = useWeekStart() ?? 1;
   const { count, months, days } = useMemo(
     () => yearOf(entries, year, timeZone),
     [entries, year, timeZone],
@@ -163,7 +167,7 @@ function YearGrid({
         </div>
         <div className="jn-step">
           <IconButton label="Previous year" variant="ghost" onClick={() => setYear(year - 1)}>
-            <ChevronLeft aria-hidden="true" size={18} />
+            <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </IconButton>
           <IconButton
             label="Next year"
@@ -171,7 +175,7 @@ function YearGrid({
             disabled={year >= Number(today.slice(0, 4))}
             onClick={() => setYear(year + 1)}
           >
-            <ChevronRight aria-hidden="true" size={18} />
+            <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </IconButton>
         </div>
       </div>
@@ -189,7 +193,7 @@ function YearGrid({
                 {new Date(year, month, 1).toLocaleDateString(dateLocale(), { month: "short" })}
               </span>
               <span className="jn-year-days" aria-hidden="true">
-                {Array.from({ length: offsetOf(year, month) }, (_, blank) => (
+                {Array.from({ length: offsetOf(year, month, first) }, (_, blank) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: empty cells never move
                   <i key={`blank-${blank}`} data-blank="" />
                 ))}

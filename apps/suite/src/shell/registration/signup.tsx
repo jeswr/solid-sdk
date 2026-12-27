@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 /**
@@ -5,6 +6,8 @@
  * progress panel, then /onboarding. Rendered only when registration is
  * available; otherwise the page says where else to get an account.
  */
+
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   Button,
   Checkbox,
@@ -24,6 +27,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
+import { usePageText } from "@/lib/page-text";
+import { useHeadingTitle } from "../heading-title";
 import { providerProgress, signInPrompt } from "../lib/registration-provider";
 import {
   displayNameProblem,
@@ -50,6 +55,7 @@ import {
 import { SignUpHelp } from "../public/sign-up-help";
 import { useSyncSnapshot } from "../sync/online";
 import { ChooseProvider } from "./choose-provider";
+import { messages } from "./messages";
 import { type PanelRecovery, ProgressPanel } from "./progress-panel";
 import { activeProviderRun, type ProviderRegistration } from "./provider-run";
 import styles from "./registration.module.css";
@@ -67,6 +73,8 @@ const CHECK_DEBOUNCE_MS = 400;
 const ONBOARDING_PATH = "/onboarding";
 
 export function SignupFlow() {
+  useHeadingTitle("Solid Suite", "/signup");
+  const t = usePageText(messages);
   const registration = useRegistration();
   const router = useRouter();
   const [finished] = useState(registrationJustFinished);
@@ -82,20 +90,20 @@ export function SignupFlow() {
   if (resumed)
     return (
       <>
-        <h1 className={styles.title}>Create your account</h1>
+        <h1 className={styles.title}>{t("title")}</h1>
         <ProviderProgress run={resumed} onChangeDetails={() => setResumed(undefined)} />
       </>
     );
   if (finished)
     return (
       <>
-        <h1 className={styles.title}>Create your account</h1>
+        <h1 className={styles.title}>{t("title")}</h1>
         <ProgressPanel progress={completedProgress} onRetry={() => {}} onChangeDetails={() => {}} />
       </>
     );
   if (registration.ready && !registration.available) return <SignUpHelp />;
   if (!registration.ready)
-    return <LoadingSkeleton preset="detail" count={3} label="Loading account creation" />;
+    return <LoadingSkeleton preset="detail" count={3} label={t("loading")} />;
   if (registration.mode === "hand-off" || registration.mode === "choose")
     return (
       <ChooseProvider
@@ -122,6 +130,8 @@ function ProviderProgress({
   onRestart?: (() => void) | undefined;
 }) {
   const router = useRouter();
+  const t = usePageText(messages);
+  const suite = useT();
   const state = useSyncExternalStore(run.subscribe, run.getSnapshot, run.getSnapshot);
   useEffect(() => {
     if (state.phase !== "done") return;
@@ -129,20 +139,20 @@ function ProviderProgress({
     router.replace(ONBOARDING_PATH);
   }, [state.phase, run, router]);
   const phase = state.phase === "idle" ? "done" : state.phase;
-  const progress = providerProgress(phase, state.step, state.failure?.message ?? null);
+  const progress = providerProgress(phase, state.step, state.failure?.messageFor(t) ?? null);
   const failure = state.failure;
   const recovery: PanelRecovery | undefined = failure
     ? {
         retry: failure.recovery.includes("sign-in")
-          ? { label: "Sign in" }
+          ? { label: suite("signin.signIn") }
           : failure.recovery.includes("retry") && onRestart
-            ? { label: "Retry" }
+            ? { label: t("retry") }
             : undefined,
         changeDetails:
           failure.recovery.includes("change-details") ||
           (failure.recovery.includes("retry") && !onRestart),
         provider: failure.recovery.includes("provider")
-          ? { href: run.provider, label: `Go to ${run.host}` }
+          ? { href: run.provider, label: t("goToHost", { host: run.host }) }
           : undefined,
       }
     : undefined;
@@ -153,7 +163,7 @@ function ProviderProgress({
       signIn={
         state.phase === "awaiting-sign-in"
           ? {
-              message: signInPrompt({ host: run.host, loginId: state.loginId }),
+              message: signInPrompt({ host: run.host, loginId: state.loginId }, t),
               onSignIn: () => run.continueSignIn(),
             }
           : undefined
@@ -171,7 +181,8 @@ function ProviderProgress({
 }
 
 type Field = "displayName" | "username" | "email" | "password" | "consent";
-type Errors = Partial<Record<Field, string>>;
+// Keep the field and reason, so changing the page language also translates visible errors.
+type Errors = Partial<Record<Field, "invalid" | "taken">>;
 const FIELD_ORDER: readonly Field[] = ["displayName", "username", "email", "password", "consent"];
 const FIELD_ID: Record<Field, string> = {
   username: "signup-username",
@@ -186,6 +197,8 @@ const describedBy = (...ids: (string | false | null | undefined)[]) =>
 
 function Signup({ registration }: { registration: Registration }) {
   const router = useRouter();
+  const t = usePageText(messages);
+  const suite = useT();
   const { online } = useSyncSnapshot();
   const [displayName, setDisplayName] = useState("");
   // Until the person types a username, one is made from their name; a taken one gets a number.
@@ -278,15 +291,12 @@ function Signup({ registration }: { registration: Registration }) {
     // Never submit a revealed password from a text field (form history and autofill).
     setShowPassword(false);
     const found: Errors = {};
-    const nameProblem = displayNameProblem(displayName);
-    if (nameProblem) found.displayName = nameProblem;
+    if (displayNameProblem(displayName)) found.displayName = "invalid";
     const problem = usernameProblem(username);
-    if (problem) found.username = problem;
-    const addressProblem = needsEmail ? emailProblem(email) : null;
-    if (addressProblem) found.email = addressProblem;
-    const secretProblem = method === "password" ? passwordProblem(password) : null;
-    if (secretProblem) found.password = secretProblem;
-    if (!consent) found.consent = "Confirm you've read how your data is stored.";
+    if (problem) found.username = "invalid";
+    if (needsEmail && emailProblem(email)) found.email = "invalid";
+    if (method === "password" && passwordProblem(password)) found.password = "invalid";
+    if (!consent) found.consent = "invalid";
     let availability = check;
     if (!problem && (check === "idle" || check === "checking")) {
       setSubmitting(true);
@@ -298,8 +308,7 @@ function Signup({ registration }: { registration: Registration }) {
       setSubmitting(false);
       setCheck(availability);
     }
-    if (!problem && availability === "taken")
-      found.username = `${username} is taken. Try another username.`;
+    if (!problem && availability === "taken") found.username = "taken";
     // Render the errors (aria-invalid, aria-describedby, the error text) before focusing,
     // so a screen reader reads the field with its error.
     flushSync(() => setErrors(found));
@@ -325,29 +334,32 @@ function Signup({ registration }: { registration: Registration }) {
     dispatch({ type: "start" });
   };
 
-  const status = usernameStatus(username, check);
+  const status = usernameStatus(username, check, t);
   const preview = isValidUsername(username) ? registration.previewUrls(username) : null;
   const strength = passwordStrength(password, [username, displayName, email]);
   const showForm = progress.phase === "idle" && !providerStarted;
   const notice =
-    registration.notice ??
-    (registration.providerHost
-      ? `Your account and pod are created at ${registration.providerHost}.`
-      : undefined);
+    registration.notice === messages.english.demo
+      ? t("demo")
+      : (registration.notice ??
+        (registration.providerHost
+          ? t("providerNotice", { host: registration.providerHost })
+          : undefined));
 
   return (
     <>
-      <h1 className={styles.title}>Create your account</h1>
+      <h1 className={styles.title}>{t("title")}</h1>
       {notice && <p className="shell-public-note">{notice}</p>}
       <form noValidate className={styles.form} onSubmit={submit} hidden={!showForm}>
         {/* Locked while the submit-time availability check runs, so the request is built
             from exactly what the person sees. */}
         <fieldset className={styles.lock} disabled={submitting}>
           <div className={styles.field}>
-            <Label htmlFor={FIELD_ID.displayName}>Your name</Label>
+            <Label htmlFor={FIELD_ID.displayName}>{t("name")}</Label>
             <Input
               id={FIELD_ID.displayName}
               name="displayName"
+              dir="auto"
               autoComplete="name"
               value={displayName}
               aria-invalid={errors.displayName ? true : undefined}
@@ -363,20 +375,21 @@ function Signup({ registration }: { registration: Registration }) {
               }}
             />
             <p id="signup-display-name-hint" className={styles.hint}>
-              How people see you when you share things. You can change it later.
+              {t("nameHint")}
             </p>
             {errors.displayName && (
               <p id="signup-display-name-error" className={styles.error}>
-                {errors.displayName}
+                {displayNameProblem(displayName, t)}
               </p>
             )}
           </div>
 
           <div className={styles.field}>
-            <Label htmlFor={FIELD_ID.username}>Username</Label>
+            <Label htmlFor={FIELD_ID.username}>{t("username")}</Label>
             <Input
               id={FIELD_ID.username}
               name="username"
+              dir="ltr"
               // With an email field, that is the one a password manager should keep.
               autoComplete={needsEmail ? "off" : "username"}
               autoCapitalize="none"
@@ -394,12 +407,13 @@ function Signup({ registration }: { registration: Registration }) {
               }}
             />
             <p id="signup-username-hint" className={styles.hint}>
-              Part of your pod's web address, so it can't change later. Use {USERNAME_MIN} to{" "}
-              {USERNAME_MAX} lowercase letters, numbers or hyphens.
+              {t("usernameHint", { min: USERNAME_MIN, max: USERNAME_MAX })}
             </p>
             {errors.username ? (
               <p id="signup-username-error" className={styles.error}>
-                {errors.username}
+                {errors.username === "taken"
+                  ? t("taken", { username })
+                  : usernameProblem(username, t)}
               </p>
             ) : (
               <p
@@ -413,17 +427,21 @@ function Signup({ registration }: { registration: Registration }) {
             )}
             {preview && (
               <p id="signup-username-preview" className={styles.preview}>
-                Your pod will be at <span className={styles.url}>{preview.pod}</span>
+                {t("preview")}{" "}
+                <span dir="ltr" className={styles.url}>
+                  {preview.pod}
+                </span>
               </p>
             )}
           </div>
 
           {needsEmail && (
             <div className={styles.field}>
-              <Label htmlFor={FIELD_ID.email}>Email</Label>
+              <Label htmlFor={FIELD_ID.email}>{t("email")}</Label>
               <Input
                 id={FIELD_ID.email}
                 name="email"
+                dir="ltr"
                 type="email"
                 inputMode="email"
                 autoComplete="email"
@@ -441,44 +459,40 @@ function Signup({ registration }: { registration: Registration }) {
                 }}
               />
               <p id="signup-email-hint" className={styles.hint}>
-                You sign in with it at {registration.providerHost}. It's sent only there, and isn't
-                put in your pod.
+                {t("emailHint", { host: registration.providerHost ?? "" })}
               </p>
               {errors.email && (
                 <p id="signup-email-error" className={styles.error}>
-                  {errors.email}
+                  {emailProblem(email, t)}
                 </p>
               )}
             </div>
           )}
 
           <fieldset className={styles.fieldset}>
-            <legend>Security</legend>
+            <legend>{t("security")}</legend>
             {passkey && (
               <RadioGroup
-                aria-label="How you'll sign in"
+                aria-label={t("method")}
                 value={method}
                 onValueChange={(value) => setMethod(value as RegistrationMethod)}
                 className={styles.methods}
               >
                 <div className={styles.method}>
                   <RadioGroupItem id="signup-method-passkey" value="passkey" />
-                  <Label htmlFor="signup-method-passkey">Passkey (recommended)</Label>
+                  <Label htmlFor="signup-method-passkey">{t("passkey")}</Label>
                 </div>
                 <div className={styles.method}>
                   <RadioGroupItem id="signup-method-password" value="password" />
-                  <Label htmlFor="signup-method-password">Password</Label>
+                  <Label htmlFor="signup-method-password">{t("password")}</Label>
                 </div>
               </RadioGroup>
             )}
             {method === "passkey" ? (
-              <p className={styles.hint}>
-                Your provider will ask your device to create a passkey. You'll use your fingerprint,
-                face or screen lock to sign in.
-              </p>
+              <p className={styles.hint}>{t("passkeyHint")}</p>
             ) : (
               <div className={styles.field}>
-                <Label htmlFor={FIELD_ID.password}>Password</Label>
+                <Label htmlFor={FIELD_ID.password}>{t("password")}</Label>
                 <div className={styles.passwordRow}>
                   <Input
                     id={FIELD_ID.password}
@@ -502,11 +516,11 @@ function Signup({ registration }: { registration: Registration }) {
                     aria-pressed={showPassword}
                     onClick={() => setShowPassword((value) => !value)}
                   >
-                    Show password
+                    {t("show")}
                   </Button>
                 </div>
                 <p id="signup-password-hint" className={styles.hint}>
-                  At least {PASSWORD_MIN} characters. A few unrelated words make a strong password.
+                  {t("passwordHint", { min: PASSWORD_MIN })}
                 </p>
                 {password && (
                   <div className={styles.strength}>
@@ -516,12 +530,14 @@ function Signup({ registration }: { registration: Registration }) {
                       <span />
                       <span />
                     </span>
-                    <span id="signup-password-strength">Password strength: {strength.label}</span>
+                    <span id="signup-password-strength">
+                      {t("strength", { label: t(strength.label) })}
+                    </span>
                   </div>
                 )}
                 {errors.password && (
                   <p id="signup-password-error" className={styles.error}>
-                    {errors.password}
+                    {passwordProblem(password, t)}
                   </p>
                 )}
               </div>
@@ -542,39 +558,39 @@ function Signup({ registration }: { registration: Registration }) {
               />
               <Label htmlFor={FIELD_ID.consent} className={styles.consentLabel}>
                 <span>
-                  I've read{" "}
+                  {t("consent")}{" "}
                   <a
                     href={PRIVACY_PATH}
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-describedby="signup-new-tab"
                   >
-                    how my data is stored
+                    {t("privacy")}
                   </a>
                 </span>
               </Label>
               <span id="signup-new-tab" hidden>
-                Opens in a new tab
+                {t("newTab")}
               </span>
             </div>
             {errors.consent && (
               <p id="signup-consent-error" className={styles.error}>
-                {errors.consent}
+                {t("confirm")}
               </p>
             )}
           </div>
 
           {!online && (
             <p role="status" className={styles.status}>
-              You're offline. Reconnect to create your account.
+              {t("offline")}
             </p>
           )}
           <Button type="submit" disabled={!online || submitting}>
-            Create my account
+            {t("submit")}
           </Button>
         </fieldset>
         <p className="shell-public-footer">
-          Already have an account? <a href="/signin">Sign in</a>
+          {t("haveAccount")} <a href="/signin">{suite("signin.signIn")}</a>
         </p>
       </form>
       {providerStarted && registration.run && (

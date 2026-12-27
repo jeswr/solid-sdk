@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 
 import { Fragment } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -805,6 +806,20 @@ it("navigates up from an empty listing once its last focused item is gone", asyn
     );
   });
   expect(mocks.router.push).toHaveBeenCalledWith("/drive/my");
+  await view.unmount();
+});
+
+it("moves left to the next card in a right-to-left grid and right to return", async () => {
+  const { DirectionProvider } = await import("@jeswr/suite-ui");
+  drive.prefs.view = "grid";
+  const view = await mount(h(DirectionProvider, { dir: "rtl" }, tree(items)));
+  const first = row(view.host);
+  const second = row(view.host, items[1]);
+  await act(() => first.focus());
+  await key(first, "ArrowLeft");
+  expect(document.activeElement).toBe(second);
+  await key(second, "ArrowRight");
+  expect(document.activeElement).toBe(first);
   await view.unmount();
 });
 

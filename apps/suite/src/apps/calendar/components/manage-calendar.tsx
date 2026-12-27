@@ -58,6 +58,7 @@ export function CalendarDialog({
         >
           <label htmlFor={id}>Name</label>
           <Input
+            dir="auto"
             id={id}
             required
             maxLength={120}

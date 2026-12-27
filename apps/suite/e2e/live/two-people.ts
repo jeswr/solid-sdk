@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Two real accounts on the live server, and what one of them does to share something with the other.
 import { type Locator, type Page, test } from "@playwright/test";

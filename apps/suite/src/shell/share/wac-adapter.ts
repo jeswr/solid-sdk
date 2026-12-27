@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isContainerUrl, refuseRedirects } from "@jeswr/guarded-fetch";
 import { escapeIri, safeHttpIri } from "@jeswr/rdf-serialize";
@@ -104,9 +105,10 @@ export class WacSharingAdapter implements SharingAdapter {
     if (!response.ok) throw new ShareError("network");
     return response;
   }
-  private async document(resource: string, signal: AbortSignal): Promise<LoadedDocument> {
-    this.url(resource);
-    const head = await this.check(await this.fetch(resource, { method: "HEAD", signal }));
+  protected async readAccess(resource: string, signal: AbortSignal, discovered?: Response) {
+    const head = await this.check(
+      discovered ?? (await this.fetch(resource, { method: "HEAD", signal })),
+    );
     const links = [...(head.headers.get("link") ?? "").matchAll(/<([^>]+)>\s*([^,]*)/g)];
     const targets = links.filter((match) => {
       const rel = (match[2] ?? "").match(/;\s*rel\s*=\s*(?:"([^"]*)"|([^;\s,]+))/i);
@@ -118,9 +120,23 @@ export class WacSharingAdapter implements SharingAdapter {
     const source = this.url(new URL(target, resource).href);
     assertWithinPodScope(new URL("/", resource).href, source);
     if (source === resource || new URL(source).hash) throw new ShareError("unsupported");
-    const response = await this.check(
-      await this.fetch(source, { headers: { accept: "text/turtle" }, signal }),
-    );
+    const response = await this.fetch(source, { headers: { accept: "text/turtle" }, signal });
+    return { source, response };
+  }
+  /** Only the primary resource can have its own access created by a verified adapter. */
+  protected async openAccess(resource: string, signal: AbortSignal) {
+    return this.readAccess(resource, signal);
+  }
+  private async document(
+    resource: string,
+    signal: AbortSignal,
+    primary: boolean,
+  ): Promise<LoadedDocument> {
+    this.url(resource);
+    const { source, response } = await (primary
+      ? this.openAccess(resource, signal)
+      : this.readAccess(resource, signal));
+    await this.check(response);
     const dataset = await parseRdf(response.body ?? "", response.headers.get("content-type"), {
       baseIRI: source,
     });
@@ -170,9 +186,9 @@ export class WacSharingAdapter implements SharingAdapter {
       this.boundUrl = url;
     }
     try {
-      const documents = [await this.document(url, signal)];
+      const documents = [await this.document(url, signal, true)];
       if (this.options.commentsUrl)
-        documents.push(await this.document(this.options.commentsUrl, signal));
+        documents.push(await this.document(this.options.commentsUrl, signal, false));
       if (new Set(documents.map((doc) => doc.source)).size !== documents.length)
         throw new ShareError("unsupported");
       signal.throwIfAborted();

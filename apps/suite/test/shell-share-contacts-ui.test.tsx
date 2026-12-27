@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { useState } from "react";
@@ -83,8 +84,34 @@ it("says when a contact has no account ID", async () => {
   type("bram");
   expect(await screen.findByText(/no account ID in Contacts for Bram Hill/)).toBeTruthy();
 });
-function shareWithBo(caps = wacShareCapabilities) {
+
+it.each([
+  [true, false],
+  [false, true],
+  [false, false],
+])("Enter checks for missing namesakes (%s) or an incomplete book (%s)", async (namesake, broken) => {
+  book(
+    { displayName: "Bo Lind", webId: BO },
+    ...(namesake ? [{ displayName: "Bo Hill" }] : []),
+    ...(broken ? ["unavailable"] : []),
+  );
+  render(<Picker />);
+  type("bo");
+  await screen.findByRole("option", { name: /Bo Lind/ });
+  if (broken) await screen.findByText(/Some contacts couldn't be loaded/);
+  const input = screen.getByRole("combobox", { name: "Add people" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  if (namesake || broken) {
+    expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+    expect(input).toHaveProperty("value", "bo");
+  } else {
+    expect(input).toHaveProperty("value", "");
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+});
+function shareWithBo(caps = wacShareCapabilities, incomplete = false) {
   vi.mocked(loadSharingContacts).mockResolvedValue({
+    incomplete,
     people: [
       { displayName: "Bo Lind", webId: BO },
       { displayName: "Kit Lane", webId: KIT },
@@ -127,6 +154,26 @@ function shareWithBo(caps = wacShareCapabilities) {
       ),
   };
 }
+it("asks for a choice when a second book might contain a namesake", async () => {
+  shareWithBo(wacShareCapabilities, true);
+  const input = await screen.findByRole("combobox", { name: "Add people" });
+  type("bo");
+  await screen.findByRole("option", { name: /Bo Lind/ });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input).toHaveProperty("value", "bo");
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+  fireEvent.click(screen.getByRole("option", { name: /Bo Lind/ }));
+  expect(input).toHaveProperty("value", "");
+});
+it("keeps the full name for the sharer to check when only one book loaded", async () => {
+  const { add } = shareWithBo(wacShareCapabilities, true);
+  const input = await screen.findByRole("combobox", { name: "Add people" });
+  type("Bo Lind");
+  await screen.findByRole("option", { name: /Bo Lind/ });
+  add();
+  expect(input).toHaveProperty("value", "Bo Lind");
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+});
 it("shares with a contact found by name, with no contacts passed by the app", async () => {
   const dialog = shareWithBo();
   await dialog.pick();

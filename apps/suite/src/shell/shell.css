@@ -329,7 +329,7 @@
   .suite-shell :is(.suite-in-sidebar:not([class*="-fab"]), .sld-new)[data-slot="button"] {
     display: none;
   }
-  /* One place: bottom right, above the tab bar (which only phones have) and the music bar, below
+  /* One place: the bottom corner where a line ends, above the tab bar (which only phones have) and the music bar, below
      sheets and dialogs. Music's sits above its own player. */
   .suite-shell.suite-shell
   :is(
@@ -341,13 +341,13 @@
     .pho-upload-mobile
   ) {
     position: fixed;
-    inset: auto var(--space-4)
+    inset-block: auto
       calc(
         var(--create-tabs, 0px) +
         var(--space-4) +
         var(--phone-bottom, env(safe-area-inset-bottom, 0px))
-      )
-      auto;
+      );
+    inset-inline: auto var(--space-4);
     z-index: 30;
     margin-block-end: var(--music-bar-h, 0px);
   }

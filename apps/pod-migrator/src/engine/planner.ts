@@ -24,7 +24,7 @@ import {
   isUnder,
   nameBefore,
   nameBeside,
-  notCopied,
+  omissions,
   refusedFile,
   shareAgainId,
   withoutReservedEnding,
@@ -123,6 +123,10 @@ export interface ExecutionState {
     decision?: OptionId;
     skipped: boolean;
     leftOut: boolean;
+    /** The person left a Finish question open for another review. */
+    deferred?: boolean;
+    /** Original item the person left out or chose to keep beside the copy. */
+    keptTarget?: string | undefined;
     /** A folder that is there already: it stays as it is, and its contents go into it. */
     kept: boolean;
     /** The new pod has this very file, still private, so only its old sharing is missing. */
@@ -1350,7 +1354,7 @@ function* review(
       decisions.set(`${item.kind}:${item.resourceUrl}`, resolution as OptionId);
   }
   const unknown = plan.sourceSystem === "unknown";
-  const out = notCopied(plan, resolutions, leaveOut, state.target.root);
+  const { now, deferred } = omissions(plan, resolutions, leaveOut, state.target.root);
   // The caller may change the report or answers at any yield. From this
   // point on, use only the private snapshot and the copied decisions.
   yield { phase: "review", done: 0, total: state.resources.length };
@@ -1430,7 +1434,10 @@ function* review(
           asMembers,
           ownerPolicy(state.target.ownerWebId, resource.kind === "container"),
         );
-    const isOut = out.has(resource.sourceUrl);
+    const isOut = now.has(resource.sourceUrl);
+    // An omitted item cannot count as a checked child, even if it
+    // matched during planning or still has the previous move's lock.
+    if (isOut) resourceState.match = undefined;
     /** Whether anybody besides the new owner, and people in `apart`, may open the copy. */
     const opens = (apart: string[] = []) =>
       (["resource", "members"] as const).some((scope) => {
@@ -1462,6 +1469,7 @@ function* review(
           resolutions[shareAgainId(state.source.root)] === "per-resource"));
     const replaces = existingDecision === "overwrite";
     const kept =
+      !isOut &&
       (existingDecision === "per-resource" || resourceState.sharing === "again") &&
       resource.kind === "container" &&
       !resourceState.needsLock &&
@@ -1487,6 +1495,11 @@ function* review(
       policy,
       skipped: skip,
       leftOut,
+      deferred: deferred.has(resource.sourceUrl),
+      keptTarget:
+        planned.exists && (isOut || resource.targetUrl !== planned.resource.targetUrl)
+          ? planned.resource.targetUrl
+          : undefined,
       kept,
       shareOnly,
       finishes,

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // The page and what surrounds it: the phone's keyboard, an upright tablet, a dark screen, the
 // "@" list, the formatting bar's keys and what the save status says out loud.
@@ -153,6 +154,39 @@ test("the save status is spoken only when saving stops and when it is well again
   await context.setOffline(false);
   await expect(status).toContainText("Saved to your pod", { timeout: 30_000 });
   await expect.poll(said).toEqual(["You're offline", "Back online. Saved to your pod"]);
+});
+
+test("the whole font size fits, including a heading and half points", async ({ page }) => {
+  await start(page);
+  await page.keyboard.press("Control+Alt+1");
+  const size = page.getByRole("spinbutton", { name: "Font size in points" });
+  if (!(await size.isVisible())) {
+    await page.getByRole("button", { name: "More formatting" }).click();
+    await page.getByRole("menuitem", { name: "Font size", exact: true }).click();
+  }
+  await expect(size).toBeVisible();
+  for (const value of ["24", "95.5"]) {
+    await size.fill(value);
+    await expect(size).toHaveValue(value);
+    const { available, used } = await size.evaluate((input: HTMLInputElement) => {
+      const style = getComputedStyle(input);
+      const sample = document.createElement("span");
+      sample.style.font = style.font;
+      sample.style.position = "absolute";
+      sample.textContent = input.value;
+      document.body.append(sample);
+      const used = sample.getBoundingClientRect().width;
+      sample.remove();
+      return {
+        available:
+          input.clientWidth -
+          Number.parseFloat(style.paddingLeft) -
+          Number.parseFloat(style.paddingRight),
+        used,
+      };
+    });
+    expect(available).toBeGreaterThanOrEqual(used);
+  }
 });
 
 test("the arrow keys go through the whole formatting bar, the font size included", async ({

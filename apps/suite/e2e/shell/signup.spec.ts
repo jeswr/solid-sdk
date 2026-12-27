@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { mkdir } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -43,6 +44,43 @@ const alert = (page: Page) =>
     .getByRole("alert")
     .filter({ hasText: /\S/ })
     .and(page.locator(":not(#__next-route-announcer__)"));
+
+test("a language chosen on Welcome follows a new account through setup", async ({ page }) => {
+  await offerRegistration(page, ["account-id"]);
+  await page.goto("/welcome");
+  const picker = page.locator(".shell-language select");
+  await picker.selectOption("es");
+  await expect(page.locator("h1")).toHaveText("Tus datos son tuyos en todas las aplicaciones");
+  await page.getByRole("link", { name: "Crear cuenta", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Crea tu cuenta");
+  await expect(page).toHaveTitle("Crea tu cuenta · Solid Suite");
+  await page.getByRole("button", { name: "Crear mi cuenta", exact: true }).click();
+  const name = page.locator("#signup-display-name");
+  await expect(name).toBeFocused();
+  await expect(page.locator("#signup-display-name-error")).toHaveText("Escribe tu nombre.");
+  await picker.selectOption("ar");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(page.locator("#signup-display-name-error")).toHaveText("أدخل اسمك.");
+  await name.fill("سلمى");
+  await expect(name).toHaveAttribute("dir", "auto");
+  await page.locator("#signup-username").fill("salma");
+  await expect(page.locator("#signup-username")).toHaveAttribute("dir", "ltr");
+  await page.locator("#signup-password").fill("correct horse battery staple");
+  await page.getByRole("checkbox").check();
+  await accessible(page);
+  await page.getByRole("button", { name: "إنشاء حسابي", exact: true }).click();
+  await expect(alert(page)).toHaveText("تعذّر إنشاء معرّف حسابك. حاول مرة أخرى.");
+  await page.getByRole("button", { name: "إعادة المحاولة", exact: true }).click();
+  await expect(page).toHaveURL(/\/onboarding$/);
+  await expect(page.locator("h1")).toHaveText("هذه مساحتك الخاصة");
+  await page.getByRole("button", { name: "التالي", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("اختر ما يناسبك");
+  await expect(page).toHaveTitle("اختر ما يناسبك · Solid Suite");
+  await expect(page.locator("h1")).toBeFocused();
+  await page.getByRole("button", { name: "التالي", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("أضف بياناتك");
+  await accessible(page);
+});
 
 test("without a provider of its own, sign-up leads to one and back to first run", async ({
   page,

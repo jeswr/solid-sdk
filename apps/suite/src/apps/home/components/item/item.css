@@ -136,7 +136,7 @@
   color: var(--foreground);
 }
 .hm-add-sheet [data-slot="sheet-title"] {
-  padding-right: var(--space-8);
+  padding-inline-end: var(--space-8);
 }
 .hm-item-dialog {
   background: var(--surface);
@@ -166,7 +166,7 @@
   }
   .hm-item-details {
     display: block;
-    border-left: 1px solid var(--border);
+    border-inline-start: 1px solid var(--border);
     padding-inline-start: var(--space-5);
   }
 }

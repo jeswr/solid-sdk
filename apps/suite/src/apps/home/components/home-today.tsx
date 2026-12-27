@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { AppIcon, Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import { CalendarDays, CheckSquare, Circle, CircleCheck } from "lucide-react";
@@ -166,7 +167,9 @@ function Tasks({
                 />
               ) : null}
               <span className={task.overdue ? "hm-today-when hm-warning" : "hm-today-when"}>
-                {task.overdue ? dayName(task.day, now) : task.due ? clock(task.due) : "Today"}
+                {task.due && task.day === localDayKey(now)
+                  ? clock(task.due)
+                  : dayName(task.day, now)}
               </span>
               <span className="hm-today-what">
                 <Link href={task.href}>{task.title}</Link>

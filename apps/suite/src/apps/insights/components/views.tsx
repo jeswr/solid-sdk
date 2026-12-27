@@ -146,7 +146,7 @@ export function Overview() {
                     aria-disabled={back >= furthest}
                     onClick={() => goTo(Math.min(furthest, back + 1))}
                   >
-                    <ChevronLeft size={16} aria-hidden="true" />
+                    <ChevronLeft className="suite-rtl-mirror" size={16} aria-hidden="true" />
                     Earlier
                   </Button>
                   <Button
@@ -156,7 +156,7 @@ export function Overview() {
                     onClick={() => goTo(Math.max(0, back - 1))}
                   >
                     Later
-                    <ChevronRight size={16} aria-hidden="true" />
+                    <ChevronRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
                   </Button>
                   {back > 1 && (
                     <Button
@@ -263,7 +263,8 @@ export function Overview() {
                           href={`/insights/explore?${new URLSearchParams({ x: finding.xId, y: finding.yId, lag: String(finding.lagDays) })}`}
                           aria-label={`See every day: ${title}`}
                         >
-                          See every day <ArrowRight size={14} aria-hidden="true" />
+                          See every day{" "}
+                          <ArrowRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
                         </Link>
                       </p>
                     </article>
@@ -739,7 +740,7 @@ export function Trends() {
                 <p className="ins-day-links">
                   <Link href={`/insights/explore?${new URLSearchParams({ x: s.id })}`}>
                     What goes with {inSentence(s.label)}
-                    <ArrowRight size={14} aria-hidden="true" />
+                    <ArrowRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
                   </Link>
                 </p>
               )}

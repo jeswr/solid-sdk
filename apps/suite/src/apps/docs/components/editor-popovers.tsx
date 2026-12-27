@@ -218,6 +218,7 @@ export function LinkPopover({
             <>
               <label htmlFor={`${id}-text`}>Text to display</label>
               <Input
+                dir="auto"
                 id={`${id}-text`}
                 value={text}
                 onChange={(event) => setText(event.target.value)}

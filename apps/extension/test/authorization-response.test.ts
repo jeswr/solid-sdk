@@ -11,7 +11,39 @@ const expected = { issuer: ISSUER, state: 's', sendsIssuer: false };
 const answer = (fields: Record<string, string>) =>
   `https://fixture.chromiumapp.org/?${new URLSearchParams(fields)}`;
 
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 describe('the provider’s answer to a sign-in', () => {
+  it('allows the known older server to omit its name only when it has not promised one', () => {
+    const provider = 'https://datapod.igrant.io';
+    const unnamed = answer({ code: 'c', state: 's' });
+    const known = { ...expected, issuer: provider };
+    for (const issuer of [provider, `${provider}/`]) {
+      expect(authorizationCode(unnamed, { ...known, issuer })).toBe('c');
+    }
+    for (const issuer of [
+      'http://datapod.igrant.io',
+      'https://igrant.io',
+      'https://solidweb.org',
+      'https://other.datapod.igrant.io',
+      `${provider}.example`,
+      `${provider}:443`,
+      `${provider}/another`,
+    ]) {
+      expect(() => authorizationCode(unnamed, { ...expected, issuer })).toThrow(
+        ProviderNotIdentifiedError,
+      );
+    }
+    expect(() => authorizationCode(unnamed, { ...known, sendsIssuer: true })).toThrow(
+      ProviderNotIdentifiedError,
+    );
+    expect(() => authorizationCode(unnamed, { ...known, state: 'new' })).toThrow(
+      'does not belong to this sign-in',
+    );
+    for (const suffix of ['&iss=', `&iss=${ISSUER}`, `&iss=${provider}&iss=${provider}`]) {
+      expect(() => authorizationCode(unnamed + suffix, known)).toThrow('Another provider');
+    }
+  });
+
   it('gives the code when the answer names the provider, with or without a last slash', () => {
     for (const iss of [ISSUER, 'https://issuer.example'])
       expect(authorizationCode(answer({ code: 'c', state: 's', iss }), expected)).toBe('c');

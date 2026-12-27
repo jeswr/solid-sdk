@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -2362,6 +2363,46 @@ describe("a recorded sign-out", () => {
       expect(solid.signOut).toHaveBeenCalledExactlyOnceWith(one);
       expect(marked()).toEqual([]);
     } finally {
+      locks.stop();
+    }
+  });
+
+  it("closes only the old tab's documents before waiting on the sign-out lock, even if the account comes back", async () => {
+    const locks = sharedLocks();
+    const { solid } = recorded(one, three);
+    const release = Promise.withResolvers<void>();
+    const closeOld = vi.fn(async () => {});
+    const closeOther = vi.fn(async () => {});
+    const closeNew = vi.fn(async () => {});
+    const unregister: (() => void)[] = [];
+    try {
+      await start(solid);
+      void locks.request(`suite-sign-out:${one.id}`, () => release.promise);
+      unregister.push(
+        registerOpenCopy(one.webId, closeOld),
+        registerOpenCopy(three.webId, closeOther),
+      );
+      await act(async () => elsewhere(one));
+      expect(closeOld).toHaveBeenCalledOnce();
+      expect(closeOther).not.toHaveBeenCalled();
+      // A sign-in completed while this page was waiting. These are not the copies
+      // that were open when we heard about the sign-out.
+      unregister.push(registerOpenCopy(one.webId, closeNew));
+      localStorage.setItem(
+        "suite.accounts.v1",
+        JSON.stringify({ accounts: [one, three], activeId: one.id }),
+      );
+      localStorage.setItem("suite.recent.v1.one", "[]");
+      await act(async () => {
+        release.resolve();
+        await locks.request(`suite-sign-out:${one.id}`, () => {});
+      });
+      expect(closeNew).not.toHaveBeenCalled();
+      expect(closeOld).toHaveBeenCalledOnce();
+      expect(localStorage.getItem("suite.recent.v1.one")).toBe("[]");
+    } finally {
+      release.resolve();
+      for (const stop of unregister) stop();
       locks.stop();
     }
   });

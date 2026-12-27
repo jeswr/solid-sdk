@@ -1,17 +1,20 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // The account's own profile has to stay readable by everyone. Apps read it without signing in to
 // find out where a person signs in, and a server reads it to check each request that says it comes
 // from them: closed, it can lock its owner out of every app and of the pod itself.
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { type EffectivePolicy, readAcp, type Subject, writeAcp } from "@jeswr/pod-access";
+import { type EffectivePolicy, type Subject, writeAcp } from "@jeswr/pod-access";
 import { addGrant, MATERIALIZED_FROM } from "@jeswr/pod-access/roles";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { AclResource } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { strongETag } from "@/lib/strong-etag";
 import { viewedTransport } from "../../../../lib/wac-view";
 import { readResource, serializeTurtle } from "../model/rdf";
+import { editableAcp } from "./acp-rules";
 import { holdsProfile, profileOf } from "./profile-place";
 import type { AgentRow, PermissionLine, PermissionResource } from "./types";
 import {
@@ -24,6 +27,7 @@ import {
   SELECTORS,
 } from "./vocab";
 import { accessSystem, aclLink } from "./walk";
+import { rulesWereSaved } from "./written";
 
 export { holdsProfile, profileOf };
 
@@ -192,7 +196,11 @@ export async function keepProfileReadable(
         },
         body: write.body,
       });
-      if (response.ok) return;
+      if (response.ok) {
+        if (!(await rulesWereSaved(http, write.url, write.body)))
+          throw new Error("The profile's access rules weren't saved");
+        return;
+      }
       if (response.status !== 412 || attempt === 2)
         throw new Error(`Access update failed (${response.status})`);
     }
@@ -208,7 +216,7 @@ async function documentOf(http: typeof globalThis.fetch, place: string) {
   if (!head.ok || !url) throw new Error("The access rules couldn't be found");
   try {
     const { dataset, etag, headers } = await readResource(http, url);
-    if (!etag || etag.startsWith("W/")) throw new Error("The access rules have no version");
+    if (!strongETag(etag)) throw new Error("The access rules have no version");
     return { url, dataset, etag, system: accessSystem(dataset, url, headers) };
   } catch (error) {
     if (error instanceof RdfFetchError && error.status === 404) return { url };
@@ -225,10 +233,8 @@ async function plan(
 ): Promise<{ url: string; body: string; etag?: string } | undefined> {
   const { url, dataset, etag, system } = await documentOf(http, profile);
   // Community Solid Server's ACP: rules add up, so one more never takes anything away.
-  if (url.endsWith(".acr")) {
-    const policy = dataset
-      ? readAcp(dataset, profile, url, "css", true)
-      : { grants: [], denials: [] };
+  if (url === `${profile}.acr`) {
+    const policy = dataset ? editableAcp(dataset, profile, url) : { grants: [], denials: [] };
     const own = policy.grants.some(
       ({ who, except, modes, appliesTo }) =>
         appliesTo !== "members" &&
@@ -257,6 +263,8 @@ async function plan(
       ? { url, etag, body: await serializeTurtle(next) }
       : undefined;
   }
+  // Never create a new public policy for another place named in a Link header.
+  if (url !== `${profile}.acl`) throw new Error("Unexpected profile access address");
   for (let at = parentOf(profile); ; at = parentOf(at)) {
     const above = await documentOf(http, at);
     if (!above.dataset) {
@@ -284,12 +292,17 @@ export async function profileReadable(
   const profile = profileOf(webId);
   if (!profile.startsWith(storageUrl)) return undefined;
   try {
-    const { ok, status } = await publicFetch(profile, {
-      credentials: "omit",
-      cache: "no-store",
-      referrerPolicy: "no-referrer",
-      headers: { accept: "text/turtle" },
-    });
+    const { ok, status, redirected } = await publicFetch(
+      assertWithinPodScope(storageUrl, profile),
+      {
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        headers: { accept: "text/turtle" },
+      },
+    );
+    if (redirected) return undefined;
     return ok ? true : status === 401 || status === 403 ? false : undefined;
   } catch {
     return undefined;

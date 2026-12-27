@@ -131,7 +131,7 @@ export function RecipeBox({
                 <RouteLink route={route} to={{ recipe: url }} go={go}>
                   <RecipeImage recipe={data} />
                   <span>
-                    {data.name}
+                    <bdi>{data.name}</bdi>
                     {(today.length > 1 || meal !== "dinner") && <small>{MEAL_NAMES[meal]}</small>}
                   </span>
                 </RouteLink>
@@ -271,10 +271,14 @@ function RecipeCard({
             to={{ recipe: url, factor: HOME.factor }}
             go={go}
           >
-            {data.name}
+            <span dir="auto">{data.name}</span>
           </RouteLink>
         </h2>
-        {data.description && <p className="recipes-muted">{data.description}</p>}
+        {data.description && (
+          <p dir="auto" className="recipes-muted">
+            {data.description}
+          </p>
+        )}
         <p className="recipes-card-meta">
           {time && (
             <span>

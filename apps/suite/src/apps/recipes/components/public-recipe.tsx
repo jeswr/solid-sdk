@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, EmptyState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -68,7 +69,13 @@ function PublicRecipe() {
 export function PublicRecipePage() {
   return (
     <PodSessionProvider>
-      <Suspense fallback={<LoadingSkeleton preset="grid" label="Opening the recipe" />}>
+      <Suspense
+        fallback={
+          <main id="main-content" tabIndex={-1}>
+            <LoadingSkeleton preset="grid" label="Opening the recipe" />
+          </main>
+        }
+      >
         <PublicRecipe />
       </Suspense>
     </PodSessionProvider>

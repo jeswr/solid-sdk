@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 
@@ -24,7 +25,8 @@ import { importHtml, normaliseDestinations } from "../src/apps/docs/lib/convert/
 import { parseDocumentHtml } from "../src/apps/docs/lib/editor/parse-html";
 import { documentStatistics } from "../src/apps/docs/lib/outline";
 import { notesExtensions } from "../src/apps/notes/editor/extensions";
-import { ChipText, ChipTextarea, chipHref, suiteChipExtension } from "../src/components/chips";
+import { suiteChipExtension } from "../src/components/chip-editor";
+import { ChipText, ChipTextarea, chipHref } from "../src/components/chips";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 
 afterEach(() => {
