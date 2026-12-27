@@ -7,7 +7,7 @@ import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
-import { restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
+import { eraseForm, restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
 import { preserveProperties } from "../src/apps/forms/lib/data/retained";
 import { newPictureName } from "../src/apps/forms/lib/files";
 import { pictureUrl } from "../src/apps/forms/lib/form-url";
@@ -238,4 +238,29 @@ it("preserves properties when a save starts with only the model and version", as
     "Kept with the form",
   );
   await expect(store.save(before, { ...before.model, label: "Stale" })).rejects.toThrow(/changed/);
+});
+
+it.each([
+  true,
+  false,
+])("removes only the recorded private quiz key, replaced %s", async (replace) => {
+  const library = await setup();
+  const { store, model, read, write, pod } = library;
+  const saved = await store.create({
+    ...model,
+    quiz: { shown: false },
+    fields: model.fields.map((field, i) => (i ? field : withRight(field, ["Red"]))),
+  });
+  const key = saved.url.replace("/forms/", "/forms/marks/");
+  const { stored } = await trashForm(library, saved);
+  expect(await (await pod.fetch(stored.url)).text()).not.toContain("marks/");
+  if (replace) {
+    const graph = await read(key);
+    values(graph, key, comment).add(text("Private note"));
+    await write(key, graph);
+  }
+  const left: string[] = [];
+  await eraseForm(library, stored, (urls) => left.push(...urls));
+  expect(pod.has(key)).toBe(replace);
+  expect(left.includes(key)).toBe(replace);
 });

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
+import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
@@ -69,6 +70,27 @@ async function readAccess({ access, store }: FormsLibrary, { url, model }: Store
   } catch {
     return "unknown" as const;
   }
+}
+
+/** Keep the storage locations available after the form itself has gone. */
+export function reportKept(urls: string[]) {
+  const paths = urls.filter(
+    (url) => !url.endsWith("/") || !urls.some((other) => other !== url && other.startsWith(url)),
+  );
+  toast.warning("Forms kept items it could not verify", {
+    description: (
+      <span style={{ overflowWrap: "anywhere" }}>
+        {paths.slice(0, 2).map((url) => (
+          <span key={url} style={{ display: "block" }}>
+            {new URL(url).pathname}
+          </span>
+        ))}
+        {paths.length > 2 && `And ${paths.length - 2} more in the same form’s folders.`}
+      </span>
+    ),
+    closeButton: true,
+    duration: Number.POSITIVE_INFINITY,
+  });
 }
 
 export function FormsProvider({ session, children }: { session: PodSession; children: ReactNode }) {
@@ -151,7 +173,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
             entries: current.entries.filter(({ url }) => url !== form.url),
           }));
         };
-        const kept = await eraseExpired(opened, form, hide).catch(() =>
+        const kept = await eraseExpired(opened, form, hide, reportKept).catch(() =>
           // A partial deletion can only be finished. Recheck before offering Restore.
           hidden ? opened.store.read(form.url).catch(() => undefined) : form,
         );

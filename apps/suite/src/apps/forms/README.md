@@ -91,7 +91,11 @@ location, before they are sent (`components/prepare-picture.ts`, with Publish's 
   Undo to put it back. The save deletes only the version it checked. A changed file stays in
   storage and the editor says so. Anyone with access and the address may still see a kept file.
 - A copy of a form gets copies of its pictures. Closing and Trash take the audience off the folder.
-  "Delete forever" removes the form's pictures and leaves unrelated files alone.
+  On moving a form to Trash, Forms records versions of the pictures, answers, folders and
+  private key in a Turtle comment. It contains no file names or answers. Delete forever,
+  automatic expiry and interrupted deletions use that same record and conditional requests.
+  If the record is missing, a file has changed or a folder cannot be verified, Forms keeps
+  those items and shows their locations. A failed copy can remove only its own uploads.
 - Opening a form checks every file in the folder against the saved picture names and types.
   Retrying a picture upload at an existing address checks both the type and the bytes.
   An access check removes only its own temporary document, using its original version.

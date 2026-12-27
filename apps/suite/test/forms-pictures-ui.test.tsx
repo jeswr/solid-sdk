@@ -99,6 +99,7 @@ it("puts a picture beside a question, says what it shows, and takes it out again
   );
   const url = pictureUrl(form.model.shape, (await stored()).fields[0]?.picture?.name as string);
   expect(pod.has(url)).toBe(true);
+  expect(await (await pod.fetch(url)).text()).toBe("robin");
   fireEvent.click(await button("Remove picture: question 1"));
   await waitFor(() => expect(pod.has(url)).toBe(false), { timeout: 5_000 });
   fireEvent.click(await screen.findByRole("button", { name: /^Undo/ }));

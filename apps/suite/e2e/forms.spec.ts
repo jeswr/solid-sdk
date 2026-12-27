@@ -4,7 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fadedIn } from "./axe-results";
-import { savedSnapshot } from "./demo-storage";
+import { editSavedPod, savedSnapshot } from "./demo-storage";
 import { capture, demo, localOnly } from "./forms-publish";
 import { historySettled } from "./history";
 
@@ -900,4 +900,40 @@ test("keeps the picture available for Undo while the picture cannot be read", as
   await expect(page.getByAltText("A teal banner")).toBeVisible();
   await page.reload();
   await expect(page.getByAltText("A teal banner")).toBeVisible();
+});
+
+test("shows where a newer picture stayed after permanent deletion", async ({ page }) => {
+  await start(page, /^Blank form/);
+  await page.getByLabel("Form title", { exact: true }).fill("Bird count");
+  await page.getByTestId("picture-top of the form").setInputFiles(await phonePhoto(page));
+  await page.getByLabel("What the picture shows", { exact: true }).fill("Teal");
+  await saved(page);
+  await list(page);
+  await button(page, "More for Bird count").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText(/^(Moved|Deleted) “Bird count”/)).toBeVisible();
+  const found = (await savedSnapshot(page)).resources.find(
+    ([url]) => url.includes("-pictures/") && !url.endsWith(".acl"),
+  );
+  if (!found) throw new Error("Expected a stored picture");
+  const address = found[0];
+  const etag = '"new-picture"';
+  const body = new Uint8Array((await phonePhoto(page, "red")).buffer);
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, file]) => [
+      url,
+      url === address ? { ...file, body, etag, modified: Date.now() } : file,
+    ]),
+  }));
+  await page.goto("/forms?view=trash");
+  await button(page, "Delete forever: Bird count").click();
+  await button(page, "Delete forever").click();
+  await expect(page.getByText("Forms kept items it could not verify")).toBeVisible();
+  await expect(page.getByText(new URL(address).pathname, { exact: true })).toBeInViewport();
+  expect((await savedSnapshot(page)).resources.find(([url]) => url === address)?.[1].etag).toBe(
+    etag,
+  );
+  await fits(page);
+  await capture(page, "forms-kept-picture");
 });

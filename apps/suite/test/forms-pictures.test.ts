@@ -1202,3 +1202,234 @@ it("treats a confirmed absence as completion and keeps files when the version is
   await store.tidyPictures(listed);
   expect(pod.has(url)).toBe(true);
 });
+
+describe("the files recorded with a form in Trash", () => {
+  it("keeps later pictures and answers at both new and reused addresses after reopening", async () => {
+    const library = await setup();
+    const { add, pod, access, shape, tab } = library;
+    const { saved, url } = await add();
+    await access.open(shape, anyone);
+    const answer = `${answersFolder(shape)}one.ttl`;
+    const next = `${answersFolder(shape)}two.ttl`;
+    const write = (url: string, body: string) =>
+      pod.fetch(url, { method: "PUT", headers: TTL, body });
+    await write(answer, "# first");
+    const { stored } = await trashForm(library, saved);
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "image/png" }, body: "wren" });
+    await write(answer, "# second");
+    await write(next, "# new");
+    const other = await tab();
+    const kept: string[] = [];
+    await eraseForm(other, await other.store.read(stored.url), (files) => kept.push(...files));
+    expect(pod.has(stored.url)).toBe(false);
+    expect(await (await pod.fetch(url)).text()).toBe("wren");
+    expect(await (await pod.fetch(answer)).text()).toBe("# second");
+    expect(await (await pod.fetch(next)).text()).toBe("# new");
+    expect(kept).toEqual(expect.arrayContaining([url, answer, next]));
+  });
+  it("keeps a replacement when deletion resumes after an interruption", async () => {
+    const library = await setup();
+    const { saved, url } = await library.add();
+    const { stored } = await trashForm(library, saved);
+    library.faults((at, method) =>
+      at === url && method === "DELETE" ? new Response(null, { status: 503 }) : undefined,
+    );
+    await expect(eraseForm(library, stored)).rejects.toThrow();
+    library.faults(() => undefined);
+    await library.pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "image/png" },
+      body: "later",
+    });
+    const other = await library.tab();
+    const retry = await other.store.read(stored.url);
+    expect(retry.erasing).toBe(true);
+    const kept: string[] = [];
+    await eraseForm(other, retry, (files) => kept.push(...files));
+    expect(await (await library.pod.fetch(url)).text()).toBe("later");
+    expect(kept).toContain(url);
+  });
+});
+
+it("cleans up only its own upload after a copy stops", async () => {
+  const { alice, add, store, pod } = await setup();
+  const { saved, name } = await add();
+  const url = `${store.formsFolder}copy.ttl`;
+  const at = pictureUrl(`${url}#form`, name);
+  const other = await openForms({
+    ...alice,
+    fetch: async (input, init) => {
+      if (String(input) === url && init?.method === "PUT") {
+        await pod.fetch(at, {
+          method: "PUT",
+          headers: { "content-type": "image/png" },
+          body: "another file",
+        });
+        return new Response(null, { status: 507 });
+      }
+      return alice.fetch(input, init);
+    },
+  });
+  const kept = vi.fn();
+  await expect(
+    other.store.create(saved.model, "copy", await store.pictures(saved.model), kept),
+  ).rejects.toThrow();
+  expect(await (await pod.fetch(at)).text()).toBe("another file");
+  expect(kept).toHaveBeenCalledWith(expect.arrayContaining([at]));
+});
+it("leaves pictures from older deletions in storage and reports them", async () => {
+  const library = await setup();
+  const { saved, url } = await library.add();
+  const { stored } = await trashForm(library, saved);
+  const graph = await parseRdf(await (await library.pod.fetch(saved.url)).text(), "text/turtle", {
+    baseIRI: saved.url,
+  });
+  await library.pod.fetch(saved.url, { method: "PUT", headers: TTL, body: await serialize(graph) });
+  const left = vi.fn();
+  await eraseForm(library, await library.store.read(stored.url), left);
+  expect(left).toHaveBeenCalledWith(expect.arrayContaining([url]));
+  expect(library.pod.has(url)).toBe(true);
+});
+
+it("uses the original record through later saves in Trash and checks its version before a claim", async () => {
+  const library = await setup();
+  const { saved, url } = await library.add();
+  const { stored } = await trashForm(library, saved);
+  await library.pod.fetch(url, {
+    method: "PUT",
+    headers: { "content-type": "image/png" },
+    body: "later",
+  });
+  const changed = await library.store.save(stored, { ...stored.model, label: "Moved" });
+  await expect(library.store.remove(stored)).rejects.toBeInstanceOf(FormChangedError);
+  const left: string[] = [];
+  await eraseForm(library, changed, (urls) => left.push(...urls));
+  expect(left).toContain(url);
+  expect(await (await library.pod.fetch(url)).text()).toBe("later");
+});
+
+it("keeps items it could not identify in a complete listing", async () => {
+  const library = await setup();
+  const { saved, url } = await library.add();
+  library.faults((at, method) =>
+    at === url && method === "HEAD" ? new Response(null, { status: 404 }) : undefined,
+  );
+  const { stored } = await trashForm(library, saved);
+  library.faults(() => undefined);
+  const kept: string[] = [];
+  await eraseForm(library, stored, (files) => kept.push(...files));
+  expect(kept).toContain(url);
+  expect(library.pod.has(url)).toBe(true);
+});
+it("leaves the form in place while a pictured file cannot be checked", async () => {
+  const library = await setup();
+  const { saved, url } = await library.add();
+  const { stored } = await trashForm(library, saved);
+  library.faults((at, method) =>
+    at === url && method === "HEAD" ? new Response(null, { status: 503 }) : undefined,
+  );
+  await expect(eraseForm(library, stored)).rejects.toThrow();
+  expect(library.pod.has(url)).toBe(true);
+  expect(library.pod.has(stored.url)).toBe(true);
+});
+it("keeps files beside an answer and its attachments when they cannot be matched", async () => {
+  const library = await setup();
+  const { access, shape, pod, form } = library;
+  await access.open(shape, anyone);
+  const folder = answersFolder(shape);
+  const note = `${folder}notes.txt`;
+  const answer = `${folder}first.ttl`;
+  const upload = `${folder}first-file-00000000-0000-4000-8000-000000000000`;
+  await pod.fetch(note, {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body: "Personal notes",
+  });
+  await pod.fetch(answer, { method: "PUT", headers: TTL, body: "# An answer" });
+  await pod.fetch(upload, {
+    method: "PUT",
+    headers: { "content-type": "image/png" },
+    body: "bird",
+  });
+  const { stored } = await trashForm(library, form);
+  const kept: string[] = [];
+  await eraseForm(library, stored, (files) => kept.push(...files));
+  expect(kept).toContain(note);
+  expect(pod.has(note)).toBe(true);
+  expect(pod.has(answer)).toBe(false);
+  expect(pod.has(upload)).toBe(false);
+});
+
+it("keeps the copy opened by the editor and reports a later change during deletion", async () => {
+  const library = await setup();
+  const { saved, url, name } = await library.add();
+  const tab = await library.tab();
+  expect(await (await tab.store.picture(saved.model, name)).text()).toBe("robin");
+  const { stored } = await trashForm(tab, saved);
+  library.faults((at, method) =>
+    at === url && method === "DELETE" ? new Response(null, { status: 412 }) : undefined,
+  );
+  const kept: string[] = [];
+  await eraseForm(tab, stored, (files) => kept.push(...files));
+  expect(kept).toContain(url);
+  expect(library.pod.has(url)).toBe(true);
+});
+
+it("keeps a form closed while the result of a restore cannot be checked", async () => {
+  const library = await setup();
+  const { stored } = await trashForm(library, library.form);
+  library.faults((at) => (at === stored.url ? new Response(null, { status: 503 }) : undefined));
+  await expect(
+    restoreForm(library, stored, { status: "open", audience: anyone }),
+  ).rejects.toThrow();
+  library.faults(() => undefined);
+  expect((await library.store.read(stored.url)).model.deleted).toBe(stored.model.deleted);
+  expect(await library.status(undefined, stored.url)).toBe(401);
+});
+
+it("keeps a newly arrived private file that a quiz in Trash could not identify", async () => {
+  const library = await setup();
+  const quiz = await library.store.save(library.form, {
+    ...library.form.model,
+    quiz: { shown: false },
+  });
+  const { stored } = await trashForm(library, quiz);
+  const url = quiz.url.replace("/forms/", "/forms/marks/");
+  await library.pod.fetch(url, {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body: "Other private notes",
+  });
+  const kept: string[] = [];
+  await eraseForm(library, stored, (files) => kept.push(...files));
+  expect(kept).toContain(url);
+  expect(await (await library.pod.fetch(url)).text()).toBe("Other private notes");
+});
+
+it("excludes access documents from the file record", async () => {
+  const { alice, access, form, shape, store } = await setup();
+  await access.pictures(shape);
+  const { storage } = await formReader(alice);
+  const head = vi.spyOn(storage, "head");
+  const other = createFormsStore({
+    storage: {
+      ...storage,
+      async *listAll(parent, options) {
+        yield* storage.listAll(parent, options);
+        yield {
+          kind: "resource",
+          url: `${parent}file.ttl.acl`,
+          contentType: null,
+          size: null,
+          modified: null,
+          types: [],
+        };
+      },
+    },
+    formsFolder: store.formsFolder,
+    keysFolder: async () => "",
+    copiesFolder: async () => "",
+  });
+  await trashForm({ store: other, access }, form);
+  expect(head.mock.calls.some(([url]) => url.endsWith("file.ttl.acl"))).toBe(false);
+});

@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { erasedAfter, eraseForm, TRASH_DAYS } from "../lib/data/remove";
-import { type FormEntry, useForms } from "./forms-context";
+import { type FormEntry, reportKept, useForms } from "./forms-context";
 import { useDeleteForm } from "./use-delete-form";
 
 const nameOf = (form: FormEntry) => form.model.label ?? "Untitled form";
@@ -44,7 +44,10 @@ export function TrashView() {
     if (!library) return;
     drop(form.url);
     try {
-      const kept = await eraseForm(library, form);
+      let retained: string[] | undefined;
+      const kept = await eraseForm(library, form, (urls) => {
+        retained = urls;
+      });
       if (kept) {
         const access = await library.access.read(kept.model.shape).catch(() => "unknown" as const);
         restore({ ...form, ...kept, access });
@@ -53,7 +56,8 @@ export function TrashView() {
             ? "This form changed in another tab. Check Trash before deleting it."
             : `“${nameOf(form)}” was restored somewhere else, so it was kept.`,
         );
-      } else toast(`Deleted “${nameOf(form)}” for good`);
+      } else if (retained) reportKept(retained);
+      else toast(`Deleted “${nameOf(form)}” for good`);
     } catch {
       // A reply can be lost after the storage reserved the form for deletion.
       const current = await library.store.read(form.url).catch(() => form);
@@ -131,7 +135,8 @@ export function TrashView() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete “{asking && nameOf(asking)}” forever?</AlertDialogTitle>
             <AlertDialogDescription>
-              The form and {asking && answersOf(asking)} are deleted. This can't be undone.
+              The form and {asking && answersOf(asking)} are deleted. This can't be undone. Files
+              added or changed since you moved the form to Trash stay in storage.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

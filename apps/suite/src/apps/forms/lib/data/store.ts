@@ -141,6 +141,11 @@ export function isPictureFile(name: string, contentType: string | null) {
 }
 
 const strongVersion = (etag: string | null): etag is string => !!etag && /^"[^"\r\n]*"$/.test(etag);
+async function fileStamp(form: string, url: string, etag: string) {
+  const bytes = new TextEncoder().encode(JSON.stringify([form, url, etag]));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 async function deleteVersion(storage: StorageClient, url: string, etag: string) {
   try {
     await storage.delete(url, { ifMatch: etag });
@@ -156,32 +161,6 @@ async function sameBytes(a: Blob, b: Blob) {
   return chosen.length === existing.length && chosen.every((byte, i) => byte === existing[i]);
 }
 
-async function discardPicture(storage: StorageClient, url: string) {
-  try {
-    const { contentType, etag } = await storage.head(url, { revalidate: true });
-    if (!isPictureFile(url.slice(url.lastIndexOf("/") + 1), contentType)) return false;
-    if (!etag) throw new Error("This picture has no version to delete.");
-    await storage.delete(url, { ifMatch: etag });
-  } catch (error) {
-    if (!missing(error)) throw error;
-  }
-  return true;
-}
-
-/** Never recursively remove a folder that another app may also have written to. */
-async function discardPictures(storage: StorageClient, shape: string, names: ReadonlySet<string>) {
-  const folder = picturesFolder(shape);
-  if (!(await exists(storage, folder))) return;
-  let empty = true;
-  const pictures: string[] = [];
-  for await (const { kind, url } of storage.listAll(folder, { revalidate: true })) {
-    const name = url.slice(folder.length);
-    if (kind === "resource" && url.startsWith(folder) && names.has(name)) pictures.push(url);
-    else empty = false;
-  }
-  for (const url of pictures) if (!(await discardPicture(storage, url))) empty = false;
-  if (empty) await discard(storage, folder);
-}
 export async function exists(storage: StorageClient, url: string): Promise<boolean> {
   try {
     await storage.head(url, { revalidate: true });
@@ -299,6 +278,7 @@ export interface FormsStore {
     draft: FormModel,
     name?: string,
     pictures?: ReadonlyMap<string, Blob>,
+    onKept?: (urls: string[]) => void,
   ): Promise<StoredForm>;
   /**
    * Save over what was read. A picture that is no longer shown is deleted with it, and one that is
@@ -319,7 +299,7 @@ export interface FormsStore {
   /** Delete pictures that were left behind when a page closed before the form named them. */
   tidyPictures(stored: StoredForm): Promise<void>;
   /** Deletes the form and every answer to it. Close it first. */
-  remove(stored: StoredForm): Promise<void>;
+  remove(stored: StoredForm, onKept?: (urls: string[]) => void): Promise<void>;
   /** How many answers are in the folder, counting a retried answer once. */
   count(form: FormModel): Promise<number>;
   /** When each answer first arrived, newest first. */
@@ -335,6 +315,8 @@ export interface FormsStore {
 
 export function createFormsStore(options: {
   storage: StorageClient;
+  /** Atomic folder versions supplied by the transport for pending child deletions. */
+  parentVersions?: Map<string, string | undefined>;
   formsFolder: string;
   /** Resolves with the person's own folder for copies once it is known to be theirs alone. */
   copiesFolder: () => Promise<string>;
@@ -352,10 +334,13 @@ export function createFormsStore(options: {
   const removed = new Set<string>();
   const readPicture = async (url: string, name: string) => {
     const file = await storage.read(url, { maxBytes: MAX_FILE_BYTES, revalidate: true });
-    const blob = await file.blob();
-    if (file.status !== 200 || !blob.size || !isPictureFile(name, file.contentType))
+    const bytes = await file.bytes();
+    if (file.status !== 200 || !bytes.length || !isPictureFile(name, file.contentType))
       throw new Error("This file could not be read as a picture.");
-    return { blob: new Blob([blob], { type: pictureType(name) as string }), etag: file.etag };
+    return {
+      blob: new Blob([new Uint8Array(bytes)], { type: pictureType(name) as string }),
+      etag: file.etag,
+    };
   };
   const picture = async ({ shape }: Pick<FormModel, "shape">, name: string) => {
     const url = pictureUrl(shape, name);
@@ -369,7 +354,8 @@ export function createFormsStore(options: {
       throw new Error("Choose a picture under 10 MB.");
     let etag: string | null;
     try {
-      const added = await storage.create(picturesFolder(shape), blob, {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const added = await storage.create(picturesFolder(shape), bytes, {
         name,
         contentType: blob.type,
       });
@@ -384,9 +370,18 @@ export function createFormsStore(options: {
     }
     held.set(url, { blob, etag });
   };
+  // A tag returned by a follow-up HEAD may already be another writer's.
+  async function verifiedUpload(url: string) {
+    const upload = uploads.get(url);
+    if (!upload) return null;
+    const copy = await readPicture(url, url.slice(url.lastIndexOf("/") + 1));
+    return copy.etag === upload.etag && (await sameBytes(copy.blob, upload.blob))
+      ? upload.etag
+      : null;
+  }
   // Bind retries to the file present when this draft first tried to remove it.
   const versions = new WeakMap<StoredForm, Map<string, string | false>>();
-  const forUndo = async (stored: StoredForm, name: string) => {
+  const forUndo = async (stored: StoredForm, name: string): Promise<string | false | undefined> => {
     const url = pictureUrl(stored.model.shape, name);
     const expected = versions.get(stored) ?? new Map<string, string | false>();
     versions.set(stored, expected);
@@ -416,11 +411,6 @@ export function createFormsStore(options: {
       if (error instanceof PictureKeptError) throw error;
       throw new PictureKeptError("The picture could not be kept for Undo.");
     }
-  };
-  /** The pictures that one version of a form shows and another doesn't. */
-  const onlyIn = (form: FormModel, other: FormModel) => {
-    const shown = picturesOf(other);
-    return [...picturesOf(form)].filter((name) => !shown.has(name));
   };
   const same = (graph: Store, dataset: DatasetCore) => isomorphic([...graph], [...dataset]);
 
@@ -478,6 +468,93 @@ export function createFormsStore(options: {
     };
     return { stored, dataset: result.dataset };
   };
+  // A receipt only authorises versions found independently in the form's own
+  // folders. A missing or stripped comment can only leave more files behind.
+  const parts = async (form: StoredForm) => {
+    const { model } = form;
+    const files = new Map<string, string | null>();
+    if (model.quiz) {
+      const key = keyUrl(form.url);
+      if (await exists(storage, key)) files.set(key, form.key?.etag ?? null);
+    }
+    let answers: string;
+    try {
+      answers = answersFolder(model.shape);
+    } catch {
+      return files;
+    }
+    const pictures = picturesFolder(model.shape);
+    const shown = picturesOf(model);
+    for (const folder of [answers, pictures]) {
+      try {
+        const before = await storage.head(folder, { revalidate: true });
+        const children: string[] = [];
+        for await (const child of storage.listAll(folder, {
+          revalidate: true,
+          maxBytes: MAX_LISTING_BYTES,
+        })) {
+          const { url } = child;
+          if (!url.startsWith(folder) || isAuxiliaryResource(url)) continue;
+          const name = url.slice(folder.length);
+          if (
+            child.kind !== "resource" ||
+            !/^[^/?#]+$/.test(name) ||
+            (folder === pictures && !shown.has(name))
+          ) {
+            files.set(url, null);
+          } else children.push(url);
+        }
+        await mapConcurrent(children, async (url) => {
+          try {
+            const { contentType, etag } = await storage.head(url, { revalidate: true });
+            const ours =
+              folder === pictures
+                ? isPictureFile(url.slice(folder.length), contentType)
+                : fileOwner(url) || contentType?.split(";")[0] === "text/turtle";
+            files.set(url, ours ? etag : null);
+          } catch (error) {
+            if (!missing(error)) throw error;
+          }
+        });
+        files.set(folder, before.etag);
+      } catch (error) {
+        if (!missing(error)) throw error;
+      }
+    }
+    return files;
+  };
+  async function receiptOf(form: StoredForm) {
+    const file = await storage.read(form.url, { revalidate: true, maxBytes: MAX_FORM_BYTES });
+    if (file.etag !== form.etag) throw new FormChangedError((await readForm(form.url)).stored);
+    return /^# forms-files-v1 [\da-f ]*\n/.exec(await file.text())?.[0] ?? "";
+  }
+  async function recordParts(form: StoredForm) {
+    const files = await parts(form);
+    const tags = await mapConcurrent([...files], async ([url, etag]) =>
+      strongVersion(etag) ? fileStamp(form.url, url, etag) : "",
+    );
+    return `# forms-files-v1 ${tags.join(" ")}\n`;
+  }
+  async function deleteParts(files: Map<string, string | null>, kept: string[]) {
+    for (const [url, etag] of files) {
+      const folder = new URL(".", url).href;
+      if (!strongVersion(etag) || (url === folder && kept.some((at) => at.startsWith(folder)))) {
+        kept.push(url);
+        continue;
+      }
+      // Only a version delivered with the child deletion itself can advance
+      // a recorded folder version. A fresh HEAD might name a replacement.
+      const tracked = files.get(folder);
+      if (tracked) options.parentVersions?.set(url, undefined);
+      try {
+        if (!(await deleteVersion(storage, url, etag))) kept.push(url);
+        const next = options.parentVersions?.get(url);
+        if (tracked && next) files.set(folder, next);
+      } finally {
+        options.parentVersions?.delete(url);
+      }
+    }
+  }
   const put = async (url: string, etag: string | null, body: string, keepalive: boolean) => {
     if (!etag) throw new Error("This form has no version to save over");
     await storage.write(url, body, {
@@ -496,8 +573,13 @@ export function createFormsStore(options: {
     graph: Store,
     keepalive: boolean,
     retry = true,
+    receipt = "",
   ) => {
-    const body = await serialize(graph);
+    const turtle = await serialize(graph);
+    const body =
+      receipt && new TextEncoder().encode(receipt + turtle).byteLength <= MAX_FORM_BYTES
+        ? receipt + turtle
+        : turtle;
     // Only the tab that actually restored this version may undo its previous access change.
     const previous = attempts.get(url);
     if (retry) attempts.set(url, graph);
@@ -612,14 +694,28 @@ export function createFormsStore(options: {
       return { forms: forms.filter((form) => form !== undefined), skipped, pictured };
     },
     read: async (url) => (await readForm(url)).stored,
-    async create(draft, name = crypto.randomUUID(), pictures = new Map()) {
+    async create(draft, name = crypto.randomUUID(), pictures = new Map(), onKept) {
       let url = new URL(`${name}.ttl`, formsFolder).href;
       const shape = `${url}#form`;
       if (draft.quiz && storage.protocol === "solid" && (await exists(storage, keyUrl(url))))
         throw new Error("Another quiz already uses these answers.");
-      let ours = false;
+      let folderTag: string | null = null;
+      const cleanCopy = async () => {
+        const files = new Map<string, string | null>();
+        for (const name of pictures.keys()) {
+          const address = pictureUrl(shape, name);
+          if (uploads.has(address)) files.set(address, await verifiedUpload(address));
+        }
+        files.set(picturesFolder(shape), folderTag);
+        const kept: string[] = [];
+        await deleteParts(files, kept);
+        return kept;
+      };
       const giveUp = async (error: unknown): Promise<never> => {
-        if (ours) await discardPictures(storage, shape, new Set(pictures.keys())).catch(() => {});
+        if (folderTag) {
+          const kept = await cleanCopy().catch(() => [picturesFolder(shape)]);
+          if (kept.length) onKept?.(kept);
+        }
         throw error;
       };
       if (pictures.size)
@@ -635,7 +731,7 @@ export function createFormsStore(options: {
             kind: "container",
           });
           if (made.url !== folder) throw new Error("The picture folder has a different address.");
-          ours = true;
+          folderTag = made.etag;
           for (const [name, blob] of pictures) await addPicture({ shape }, name, blob);
         } catch (error) {
           await giveUp(error);
@@ -693,7 +789,7 @@ export function createFormsStore(options: {
       preserveProperties(source.dataset, documentOf(source.model), graph);
       compileForm(graph, model.shape);
       const used = referencedPictures(model, graph);
-      const takingOut = onlyIn(stored.model, model).filter((name) => !used.has(name));
+      const takingOut = [...picturesOf(stored.model)].filter((name) => !used.has(name));
       // Start with the version at removal, even on page hide. The form may be
       // saved in parallel, but no file goes until we have its bytes for Undo.
       const copies = mapConcurrent(takingOut, async (name) => ({
@@ -724,6 +820,11 @@ export function createFormsStore(options: {
         graph,
         keepalive,
         stored.model.deleted === model.deleted,
+        model.deleted
+          ? stored.model.deleted
+            ? await receiptOf(stored)
+            : await recordParts(stored)
+          : "",
       );
       // On the way out there is no time to wait for one save before the other.
       // Deleting a key always waits for the change to the form to arrive first.
@@ -794,41 +895,43 @@ export function createFormsStore(options: {
       // The form as it is now decides: it may have changed since it was listed.
       for (const address of loose((await readForm(url)).stored)) {
         // A file name and age alone do not establish who uploaded a picture.
-        const upload = uploads.get(address);
-        if (!upload) continue;
-        // A tag returned by a follow-up HEAD may already be another writer's.
-        const copy = await readPicture(address, address.slice(folder.length));
-        if (copy.etag === upload.etag && (await sameBytes(copy.blob, upload.blob)))
-          await deleteVersion(storage, address, upload.etag);
+        const version = await verifiedUpload(address);
+        if (version) await deleteVersion(storage, address, version);
       }
     },
-    async remove({ url, model, etag, erasing }) {
-      // Claim the exact deletion before the first answer or picture goes. A stale
-      // Restore fails its version check. A reader can resume this operation by name.
+    async remove(form, onKept) {
+      const { url, model, erasing } = form;
+      let { etag } = form;
+      const partsNow = await parts(form);
       if (model.deleted) {
+        const receipt = await receiptOf(form);
+        const known = new Set(receipt.trimEnd().split(" "));
+        await mapConcurrent([...partsNow], async ([address, version]) => {
+          if (!strongVersion(version) || !known.has(await fileStamp(url, address, version)))
+            partsNow.set(address, null);
+        });
+        // Claim the exact deletion before touching its files. A retry uses
+        // the same receipt even after the original tab closes.
         if (!erasing)
           await put(
             url,
             etag,
-            await serialize(documentOf({ ...model, shape: `${url}#deleting` })),
+            receipt + (await serialize(documentOf({ ...model, shape: `${url}#deleting` }))),
             false,
           );
         const { stored } = await readForm(url);
-        if (!stored.erasing || stored.model.deleted !== model.deleted || !stored.etag)
+        if (
+          !stored.erasing ||
+          stored.model.deleted !== model.deleted ||
+          !strongVersion(stored.etag) ||
+          (erasing && stored.etag !== etag)
+        )
           throw new FormChangedError(stored);
         etag = stored.etag;
       }
-      let folder: string | undefined;
-      try {
-        folder = answersFolder(model.shape);
-      } catch {
-        // A form that could never be opened has no answers.
-      }
-      if (folder) {
-        await discard(storage, folder, true);
-        await discardPictures(storage, model.shape, picturesOf(model));
-      }
-      if (model.quiz) await discard(storage, keyUrl(url));
+      const kept: string[] = [];
+      await deleteParts(partsNow, kept);
+      if (kept.length) onKept?.(kept);
       if (model.deleted) await storage.delete(url, { ifMatch: etag as string });
       else await discard(storage, url);
     },

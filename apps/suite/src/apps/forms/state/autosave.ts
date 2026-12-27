@@ -175,7 +175,7 @@ export class FormDraft {
         } else this.set({ status: "failed", keptPicture: error instanceof PictureKeptError });
         return;
       }
-      if (!this.dirty) this.set({ status: "saved", keptPicture: this.stored.keptPicture });
+      if (!this.dirty) this.set({ status: "saved", keptPicture: !!this.stored.keptPicture });
     }
   }
   /** Settle a clash with what was saved elsewhere, keeping one of the two. */
