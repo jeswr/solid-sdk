@@ -7,7 +7,8 @@ import { Doc } from "yjs";
 import { convertImport } from "../src/apps/docs/editor/import-document";
 import { toDocx } from "../src/apps/docs/lib/convert/docx-export";
 import { exportMarkdown, importMarkdown } from "../src/apps/docs/lib/convert/markdown";
-import { importHtml } from "../src/apps/docs/lib/convert/schema";
+import { importHtml, normaliseDestinations } from "../src/apps/docs/lib/convert/schema";
+import { thumbnailLines } from "../src/apps/docs/lib/convert/thumbnail";
 import {
   EMPTY_NOTE,
   embedFootnotes,
@@ -17,6 +18,7 @@ import {
   footnoteNumbers,
   footnoteSigns,
   footnotesAsList,
+  footnotesFromHtml,
   footnotesOf,
   jsonFootnotes,
   jsonWords,
@@ -86,6 +88,18 @@ describe("signs and notes", () => {
     ]);
     expect(jsonWords(withoutSigns(json))).toBe(`ab${SIGN}c${SIGN}`);
     expect(withoutSigns(p())).toEqual(p());
+  });
+  it("detaches ordinary words left in a reference after the sign is removed", () => {
+    const schema = getSchema(noteExtensions);
+    const paragraph = p(t("Line", link(footnoteHref("a"))));
+    expect(footnoteSigns(schema.nodeFromJSON(doc([paragraph])))).toEqual({
+      signs: [],
+      stray: [{ from: 1, to: 5 }],
+    });
+    expect(footnotesAsList(sign("a")).content?.map(({ type }) => type)).toEqual([
+      "horizontalRule",
+      "orderedList",
+    ]);
   });
   it("gives two signs to one note the same number", () => {
     expect([...footnoteNumbers(["b", "a", "b"])]).toEqual([
@@ -203,6 +217,25 @@ describe("HTML", () => {
     expect(jsonWords(json)).not.toContain("The note");
     expect(jsonWords(json)).not.toContain("[1]");
   });
+  it("shows just the text around footnotes in document previews", () => {
+    const written = embedFootnotes(html, { a: [p(t("Extra"))], b: [p(t("Also extra"))] });
+    expect(thumbnailLines(written)).toEqual(["One twox"]);
+  });
+  it("keeps a note with a picture and uses the first named target for a text note", () => {
+    const body = new DOMParser().parseFromString(
+      '<p><sup><a id="r" href="#n%">1</a></sup><sup><a id="s" href="#photo">2</a></sup></p>' +
+        '<section id="n%">First<a href="#r">↩</a></section><span id="n%">Later</span>' +
+        '<aside id="photo"><img alt="Winter"/><a href="#s">↩</a></aside>',
+      "text/html",
+    ).body;
+    expect([...takeFootnotes(body).values()]).toEqual(["First"]);
+    expect(body.textContent).toContain("Later");
+    expect(body.querySelector("aside img")?.getAttribute("alt")).toBe("Winter");
+    expect(footnotesFromHtml(new Map([["x", ""]]), () => ({ type: "doc" }))).toEqual({
+      x: EMPTY_NOTE,
+    });
+    expect(normaliseDestinations({ type: "chip" }, [])).toEqual({ type: "text", text: "" });
+  });
   it("keeps numbered navigation with a written return link on the page", () => {
     const root = document.createElement("div");
     root.innerHTML =
@@ -287,6 +320,17 @@ const session = { fetch: globalThis.fetch } as PodSession;
 const upload = async () => "https://pod.test/a.png";
 
 describe("Word", () => {
+  it("keeps the number of a reference whose text has not yet arrived", async () => {
+    const waiting = doc([p(t("DOCSFOOTNOTE"), sign("pending"))]);
+    expect(exportMarkdown(waiting)).toBe("DOCSFOOTNOTE[^1]\n\n[^1]:");
+    const blob = await Packer.toBlob(await toDocx(waiting, upload as never));
+    const bytes = await blob.arrayBuffer();
+    const file = Object.assign(new File([bytes], "waiting.docx"), {
+      arrayBuffer: async () => bytes,
+    });
+    const back = await convertImport(file, session, upload, () => {});
+    expect(read(back.json)).toEqual(["DOCSFOOTNOTE{}"]);
+  });
   it("writes Word's own footnotes and reads them back", async () => {
     const blob = await Packer.toBlob(await toDocx(text, upload as never));
     const bytes = await blob.arrayBuffer();
@@ -308,6 +352,12 @@ describe("Word", () => {
 });
 
 describe("Markdown", () => {
+  it("leaves line breaks in HTML beside a Markdown sign in place", () => {
+    const source = "<p>First<br>Last[^a]</p>\n\n[^a]: More";
+    const { json } = importMarkdown(source, "notes.md", "editable");
+    expect(read(json)).toEqual(["FirstLast{More}"]);
+    expect(json.content?.[0]?.content?.[1]?.type).toBe("hardBreak");
+  });
   it("keeps both definitions in the text when a note label is ambiguous", () => {
     const source = "Plan[^a] and notes[^b]\n\n[^a]: Earlier\n\n[^a]: Later\n\n[^b]: Confirmed";
     const { json } = importMarkdown(source, "notes.md", "editable");

@@ -16,7 +16,9 @@ export const ruleKind = (value: unknown): RuleKind | null =>
 const PAGE_BREAK_STYLE = /page-break-before:\s*always|break-(?:before|after):\s*page/;
 export const NO_HEADINGS = "Headings you add to the document are listed here.";
 
-function contentsView(editor: Editor) {
+// During initial layout the node view already has a DOM root, but TipTap
+// has not assigned editor.view yet. Observe the supplied root from the start.
+function contentsView(editor: Editor, text: HTMLElement) {
   const dom = document.createElement("nav");
   dom.className = "docs-contents";
   dom.contentEditable = "false";
@@ -41,8 +43,8 @@ function contentsView(editor: Editor) {
   let entries: DocumentHeading[] = [];
   /** The numbers are drawn for the pages on this screen; they are no part of the document. */
   const number = () => {
-    const elements = editor.view.dom.querySelectorAll("h1,h2,h3");
-    const pages = entries.map(({ index }) => pageAt(editor.view.dom, elements[index]));
+    const elements = text.querySelectorAll("h1,h2,h3");
+    const pages = entries.map(({ index }) => pageAt(text, elements[index]));
     pages.forEach((page, at) => {
       const { dataset } = list.children[at] as HTMLElement;
       if (page) dataset.page = String(page);
@@ -73,7 +75,7 @@ function contentsView(editor: Editor) {
   const sized =
     typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => number());
   sized?.observe(dom);
-  sized?.observe(editor.view.dom);
+  sized?.observe(text);
   editor.on("transaction", changed);
   return {
     dom,
@@ -115,9 +117,9 @@ export function withPageParts(rule: Node) {
       };
     },
     addNodeView() {
-      return ({ node, editor }) => {
+      return ({ node, editor, view }) => {
         const kind = ruleKind(node.attrs.kind);
-        if (kind === "contents") return contentsView(editor);
+        if (kind === "contents") return contentsView(editor, view.dom);
         if (kind === "page-break") return pageBreakView();
         return { dom: document.createElement("hr") };
       };

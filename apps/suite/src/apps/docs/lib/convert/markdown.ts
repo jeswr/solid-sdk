@@ -1710,7 +1710,7 @@ function parseWithFootnotes(source: string, mode: "text" | "editable") {
     if (whole.length === labels.size) {
       const notes = whole.map(([label, id]) => [
         id,
-        normaliseNote(parse(noteSources.get(label) as string).content ?? []),
+        normaliseNote(parse(noteSources.get(label) as string).content),
       ]);
       return {
         json,

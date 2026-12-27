@@ -73,7 +73,7 @@ export const noteSchema = getSchema(noteExtensions);
 export const noteDocument = (content: JSONContent[]): JSONContent => ({ type: "doc", content });
 
 /** What a note keeps of anything written elsewhere: its paragraphs, in the order they are read. */
-export function normaliseNote(content: readonly JSONContent[]): JSONContent[] {
+export function normaliseNote(content: readonly JSONContent[] = []): JSONContent[] {
   const inline = (node: JSONContent): JSONContent[] => {
     if (node.type === "hardBreak") return [{ type: "hardBreak" }];
     if (node.type === "chip")
@@ -111,7 +111,7 @@ export const footnoteMap = (doc: Doc) => doc.getMap("footnotes");
 export function readNote(doc: Doc, id: string): JSONContent[] | undefined {
   const note = footnoteMap(doc).get(id);
   return note instanceof XmlFragment
-    ? normaliseNote((yXmlFragmentToProsemirrorJSON(note) as JSONContent).content ?? [])
+    ? normaliseNote((yXmlFragmentToProsemirrorJSON(note) as JSONContent).content)
     : undefined;
 }
 /** The note as it is shared, made when it isn't there. */
@@ -302,7 +302,7 @@ export function footnotesFromHtml(
   parse: (html: string) => JSONContent,
 ): Footnotes {
   return Object.fromEntries(
-    [...taken].map(([id, html]) => [id, normaliseNote(parse(html).content ?? [])]),
+    [...taken].map(([id, html]) => [id, normaliseNote(parse(html).content)]),
   );
 }
 
