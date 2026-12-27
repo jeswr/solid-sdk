@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 /**
  * Listener-lifecycle for the shared account surface (account-surface.ts) — the roborev finding
@@ -95,6 +96,75 @@ afterEach(() => {
 });
 
 describe('mountAccountSurface — listener lifecycle (long-lived side panel)', () => {
+  it.each([
+    'storage',
+    'channel',
+    'synchronous',
+  ])('keeps edits and retries a failed account lookup (%s)', async (stage) => {
+    const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+    const onAccount = vi.fn();
+    let failed = true;
+    Object.assign(chrome.runtime, {
+      sendMessage: (message: { type?: string }, reply: (response: unknown) => void) => {
+        if (message.type !== 'SOLID_GET_STATE' || !failed) return send(message, reply);
+        if (stage === 'synchronous') throw new Error('Internal error');
+        if (stage === 'channel') chrome.runtime.lastError = { message: 'Internal error' };
+        reply({ error: 'Internal error' });
+        chrome.runtime.lastError = undefined;
+      },
+    });
+    const surface = mountAccountSurface(resolveAccountSurfaceElements(), {
+      onAccount,
+      saving: () => failed,
+    });
+    liveMounts.push(surface);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain('We couldn’t check which account is signed in.'),
+    );
+    expect(document.body.textContent).not.toContain('Internal error');
+    expect(document.getElementById('signed-in')!.hidden).toBe(false);
+    expect(document.getElementById('signed-in')!.hasAttribute('data-signed-out')).toBe(true);
+    expect(document.getElementById('signed-out')!.hidden).toBe(true);
+    expect(onAccount).not.toHaveBeenCalled();
+    const retry = [...document.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Check account again',
+    )!;
+    failed = false;
+    retry.click();
+    await vi.waitFor(() => expect(onAccount).toHaveBeenCalledWith(null));
+    expect(retry.parentElement?.hidden).toBe(true);
+    expect(document.getElementById('signed-out')!.hidden).toBe(false);
+  });
+
+  it('offers a retry instead of a second sign-in while the account is unknown', async () => {
+    Object.assign(chrome.runtime, {
+      sendMessage: (_: unknown, reply: (state?: object) => void) => reply(),
+    });
+    mount();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain('We couldn’t check which account is signed in.'),
+    );
+    expect(document.getElementById('signed-out')!.hidden).toBe(true);
+    expect(document.getElementById('signed-in')!.hidden).toBe(true);
+    expect(document.getElementById('busy')!.hidden).toBe(true);
+  });
+
+  it('warns when sign-out cannot finish and leaves out storage internals', async () => {
+    const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+    Object.assign(chrome.runtime, {
+      sendMessage: (message: { type?: string }, reply: (response: unknown) => void) => {
+        if (message.type === 'SOLID_LOGOUT') reply({ error: 'Unexpected storage detail' });
+        else send(message, reply);
+      },
+    });
+    mount();
+    document.getElementById('account-menu')!.dispatchEvent(new CustomEvent('sign-out'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Sign-out couldn’t finish'));
+    expect(document.body.textContent).not.toContain('Unexpected storage detail');
+    expect(document.querySelector('#sign-in-progress [role=alert]')?.hasAttribute('hidden')).toBe(
+      false,
+    );
+  });
   it('does not start a stale refresh when logout completes after remount', async () => {
     let completeLogout!: () => void;
     const read = vi.fn(() => ({ isActive: true, webId: 'https://new.example/me' }));
@@ -214,5 +284,59 @@ describe('mountAccountSurface — listener lifecycle (long-lived side panel)', (
     expect(onMessageListeners).toHaveLength(0);
     mount();
     expect(onMessageListeners).toHaveLength(1);
+  });
+});
+
+describe('how a sign-in went', () => {
+  const states = (state: object) => {
+    const steps: unknown[] = [];
+    Object.assign(chrome.runtime, {
+      sendMessage: (message: { type: string; step?: string }, reply: (value: unknown) => void) => {
+        if (message.type === 'SOLID_SIGN_IN_STEP') steps.push(message.step);
+        reply(message.type === 'SOLID_GET_STATE' ? { recentAccounts: [], ...state } : {});
+      },
+    });
+    return steps;
+  };
+  const show = async (options: Parameters<typeof mountAccountSurface>[1]) => {
+    liveMounts.push(mountAccountSurface(resolveAccountSurfaceElements(), options));
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+  const visible = (id: string) => !document.getElementById(id)!.closest('[hidden]');
+
+  it('shows the way to the other window instead of an empty form', async () => {
+    const steps = states({ signIn: { underway: { with: 'pods.example', window: true } } });
+    await show({ popup: true });
+    expect(visible('signed-out')).toBe(false);
+    expect(document.getElementById('sign-in-waiting-title')!.textContent).toBe(
+      'Finish signing in in the other window',
+    );
+    for (const step of ['show', 'cancel'])
+      document.querySelector<HTMLButtonElement>(`[data-step="${step}"]`)!.click();
+    expect(steps).toEqual(['show', 'cancel']);
+  });
+
+  it.each([
+    [true, ['seen']],
+    [false, []],
+  ])('says why it failed and keeps the address (popup %s)', async (popup, expected) => {
+    const steps = states({ signInError: 'Closed.', signIn: { address: 'pods.example' } });
+    await show({ popup });
+    expect(document.getElementById('sign-in-error')!.textContent).toBe('Closed.');
+    expect((document.getElementById('sign-in-address') as HTMLInputElement).value).toBe(
+      'pods.example',
+    );
+    expect(steps).toEqual(expected);
+  });
+
+  it('names the page of a kept form as text, and keeps a waiting save on show', async () => {
+    states({ signIn: { held: '<img src=x>' } });
+    let saving = true;
+    await show({ saving: () => saving });
+    expect(visible('signed-in')).toBe(true);
+    saving = false;
+    await liveMounts[0].refresh();
+    expect(visible('signed-out')).toBe(true);
+    expect(document.getElementById('sign-in-held-text')!.textContent).toContain('“<img src=x>”');
   });
 });

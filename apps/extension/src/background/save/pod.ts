@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * One account's pod, opened for a save the person asked for. Everything goes through
@@ -11,7 +12,8 @@ import { DataFactory } from 'n3';
 import { authenticatedFetch, type FetchSession } from '../core/authenticated-fetch';
 import { safePathUrl } from '../core/class-path';
 import { isLoopbackHost, isTokenEndpoint, isValidClientIdUrl } from '../core/origin-policy';
-import { SaveError } from './errors';
+import { NoAnswerError, SaveError, saveErrorCode } from './errors';
+import type { PodView, RecentReads } from './recent';
 
 const MAX_PROFILE_BYTES = 1_000_000;
 const MAX_BODY_BYTES = 1_500_000;
@@ -25,6 +27,14 @@ export interface SavePod {
   readonly storageUrl: string;
   readonly fetch: typeof fetch;
   readonly signal: AbortSignal;
+  /** What this account's saves read a moment ago. `fetch` itself always asks the pod. */
+  readonly reads?: RecentReads;
+  readonly ahead?: PodView['ahead'];
+}
+
+/** The same pod, with `fetch` answering from what was just read, or read from now on. */
+export function quickly(pod: SavePod, fresh = false): SavePod {
+  return pod.reads ? { ...pod, ...pod.reads.view(pod.storageUrl, pod.fetch, fresh) } : pod;
 }
 
 export interface SavePodOptions {
@@ -138,7 +148,10 @@ export function podFetch(
         },
         // Access checks and conditional writes need what the pod holds now, not a cached copy.
         fetchImpl: (hop, hopInit) =>
-          transport(hop, { ...hopInit, cache: 'no-store', credentials: 'omit' }),
+          transport(hop, { ...hopInit, cache: 'no-store', credentials: 'omit' }).catch((cause) => {
+            signal.throwIfAborted();
+            throw new NoAnswerError('No answer', { cause });
+          }),
       },
     );
     if (result.nonce) nonces.set(new URL(result.url).origin, result.nonce);
@@ -177,8 +190,12 @@ export async function openSavePod(options: SavePodOptions): Promise<SavePod> {
     signal.throwIfAborted();
     throw new SaveError('unreachable');
   });
-  if (!response.ok || (response.url && !isValidClientIdUrl(response.url)))
-    throw new SaveError('unreachable');
+  if (!response.ok || (response.url && !isValidClientIdUrl(response.url))) {
+    void response.body?.cancel().catch(() => {});
+    // A profile which answered with a refusal is not a lost connection.
+    const code = saveErrorCode(response);
+    throw new SaveError(code === 'failed' ? 'no-storage' : code);
+  }
   const profileText = await boundedText(response, MAX_PROFILE_BYTES);
   let listed: string[] = [];
   try {

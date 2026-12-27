@@ -3,8 +3,9 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { MAX_IMPORT_CHARS, type MediaRecord, serializeMediaCsv } from "@jeswr/solid-media-log";
+import { StorageError } from "@jeswr/storage-client";
 import { strToU8, zipSync } from "fflate";
-import type { ReactNode } from "react";
+import { type ReactNode, Suspense, startTransition, useLayoutEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -29,12 +30,14 @@ import { ItemView } from "../../src/apps/media/components/item-view";
 import { MediaImportDialog } from "../../src/apps/media/components/media-import";
 import { StarInput } from "../../src/apps/media/components/stars";
 import { YearView } from "../../src/apps/media/components/year-view";
+import { GoalChanged, UnreadableGoals } from "../../src/apps/media/lib/pod-files";
 import { readFilters } from "../../src/apps/media/lib/view";
 import { useMediaApp } from "../../src/apps/media/state/media-context";
 import { mediaContext, record, savedRecord, within } from "./kit";
 
 afterEach(() => {
   cleanup();
+  mocks.replace.mockReset();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -49,6 +52,52 @@ it("only works inside an open library", () => {
 });
 
 describe("the front page", () => {
+  it("keeps the previous choice when changing the shelf again before navigation catches up", async () => {
+    const context = mediaContext({
+      records: [
+        record({ title: "This year", status: "finished", finished: "2024-03-04" }),
+        record({ title: "Last year", status: "finished", finished: "2023-04-05" }, "2"),
+      ],
+    });
+    const opened = readFilters(new URLSearchParams("status=finished&finished=2024"));
+    const waiting = Promise.withResolvers<void>();
+    let ready = false;
+    function Navigating() {
+      const [current, setCurrent] = useState(opened);
+      useLayoutEffect(() => {
+        mocks.replace.mockImplementation((href: string) =>
+          startTransition(() =>
+            setCurrent(readFilters(new URL(href, "https://suite.test/").searchParams)),
+          ),
+        );
+      }, []);
+      if (!ready && current !== opened) throw waiting.promise;
+      return <Front filters={current} onAdd={noop} />;
+    }
+    render(
+      within(
+        context,
+        <Suspense>
+          <Navigating />
+        </Suspense>,
+      ),
+    );
+    expect(screen.queryByRole("link", { name: "Last year" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    const item = screen.getByRole("link", { name: "Last year" }).getAttribute("href");
+    expect(item).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show as a list" }));
+    expect(mocks.replace).toHaveBeenLastCalledWith("/media?status=finished&view=list", {
+      scroll: false,
+    });
+    expect(screen.getByText("Last year").closest("a")?.getAttribute("href")).toBe(item);
+    await act(async () => {
+      ready = true;
+      waiting.resolve();
+    });
+    expect(screen.getByRole("button", { name: "Show as covers" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  });
   it("moves a book or series on with one tap and asks before finishing", () => {
     const book = record({
       title: "Letters",
@@ -413,6 +462,138 @@ describe("the year", () => {
     expect(await screen.findByRole("button", { name: "Set a goal" })).toBeTruthy();
     expect(saveGoal).toHaveBeenLastCalledWith("2022", undefined);
   });
+  it("offers a retry on a failed read and compares book goals even for an empty year", async () => {
+    const goals = vi
+      .fn(async () => ({ "2024-book": 10, "2023-book": 8 }))
+      .mockRejectedValueOnce(new Error("offline"));
+    const files = async () => ({ canStore: true, goals });
+    render(
+      within(
+        mediaContext({ records: items, files: files as never }),
+        <YearView asked="2024" kind="book" />,
+      ),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn’t read your goals");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("progressbar", { name: "Goal for 2024, Books" })).toBeTruthy();
+    const comparison = screen.getByRole("region", { name: "Compare years" });
+    expect(comparison.textContent).toContain("No finishes logged in either period");
+    expect(screen.getByRole("region", { name: "2023" }).textContent).toContain("Year goal8");
+    expect(screen.getByRole("region", { name: "2024" }).textContent).toContain("Year goal10");
+    expect(comparison.textContent).not.toContain("Films");
+  });
+  it("keeps a typed goal and explains a blocked read, a refused write and a full pod", async () => {
+    const url = "https://pod.example/media/settings/goals.json";
+    const goals = vi
+      .fn(async () => ({}))
+      .mockRejectedValueOnce(new StorageError("forbidden", { url, method: "GET", status: 403 }));
+    const saveGoal = vi
+      .fn(async () => ({ "2024": 9 }))
+      .mockRejectedValueOnce(
+        new StorageError("unauthenticated", { url, method: "PUT", status: 401 }),
+      )
+      .mockRejectedValueOnce(new StorageError("forbidden", { url, method: "PUT", status: 403 }))
+      .mockRejectedValueOnce(
+        new StorageError("insufficient-storage", { url, method: "PUT", status: 507 }),
+      );
+    const files = async () => ({ canStore: true, goals, saveGoal });
+    render(
+      within(mediaContext({ records: items, files: files as never }), <YearView asked="2024" />),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("You don’t have access");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Set a goal" }));
+    fireEvent.change(screen.getByLabelText("Things to finish"), { target: { value: "9" } });
+    for (const reason of ["Sign in again", "You don’t have access", "Your pod is full"]) {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toContain(reason));
+      expect(screen.getByLabelText<HTMLInputElement>("Things to finish").value).toBe("9");
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("progressbar")).getAttribute("aria-valuemax")).toBe("9");
+  });
+  it("retains the typed goal through a conflict with another device and an unreadable update", async () => {
+    const saveGoal = vi
+      .fn(async () => ({ "2024": 9 }))
+      .mockRejectedValueOnce(new GoalChanged({ "2024": 6 }))
+      .mockRejectedValueOnce(new UnreadableGoals());
+    const files = async () => ({ canStore: true, goals: async () => ({ "2023": 4 }), saveGoal });
+    render(
+      within(mediaContext({ records: items, files: files as never }), <YearView asked="2024" />),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Set a goal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use the 2023 goal of 4" }));
+    const field = screen.getByLabelText("Things to finish") as HTMLInputElement;
+    expect(field.value).toBe("4");
+    fireEvent.change(field, { target: { value: "9" } });
+    const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    save();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Another device set this goal to 6",
+    );
+    expect(field.value).toBe("9");
+    save();
+    expect((await screen.findByRole("alert")).textContent).toContain("can’t safely update");
+    expect(field.value).toBe("9");
+    save();
+    expect((await screen.findByRole("progressbar")).getAttribute("aria-valuetext")).toBe(
+      "1 of 9. 8 short of the goal.",
+    );
+    expect(saveGoal).toHaveBeenLastCalledWith("2024", 9);
+  });
+  it("can switch from matching dates to the full previous year without counting other kinds", async () => {
+    const frozen = new Date("2026-06-20T13:00:00Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(frozen);
+    const books = [
+      record({ kind: "book", status: "finished", finished: "2026-06-03" }, "3"),
+      record({ kind: "book", status: "finished", finished: "2025-12-15" }, "4"),
+      record({ kind: "film", status: "finished", finished: "2025-01-01" }, "5"),
+    ];
+    const files = async () => ({ canStore: true, goals: async () => ({ "2026-book": 15 }) });
+    render(
+      within(
+        mediaContext({ records: books, files: files as never }),
+        <YearView asked="2026" kind="book" />,
+      ),
+    );
+    await screen.findByRole("progressbar");
+    expect(screen.getByText("1 more finished in 2026 than in 2025")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Full years" }));
+    expect(screen.getByText("The same number finished in both years")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "2025" }).textContent).toContain("1 finished");
+  });
+  it("keeps a typed goal when another device adds or removes the year's only finish", async () => {
+    const files = async () => ({ canStore: true, goals: async () => ({ "2024-book": 3 }) });
+    const context = mediaContext({ records: [], files: files as never });
+    const view = (records: typeof items) =>
+      within({ ...context, records }, <YearView asked="2024" />);
+    const { rerender } = render(view([]));
+    fireEvent.click(await screen.findByRole("button", { name: "Add another goal" }));
+    const input = screen.getByLabelText("Things to finish") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "37" } });
+    for (const records of [items, []]) {
+      rerender(view(records));
+      expect(screen.getByLabelText("Things to finish")).toBe(input);
+      expect(input.value).toBe("37");
+    }
+  });
+  it("keeps the first goal draft and saves it against the right year after its last finish moves", async () => {
+    const saveGoal = vi.fn(async () => ({ 2024: 25 }));
+    const files = async () => ({ canStore: true, goals: async () => ({}), saveGoal });
+    const view = (records: typeof items) =>
+      within(mediaContext({ records, files: files as never }), <YearView asked="2024" />);
+    const { rerender } = render(view(items));
+    fireEvent.click(await screen.findByRole("button", { name: "Set a goal" }));
+    const input = screen.getByLabelText("Things to finish") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "25" } });
+    rerender(view([]));
+    expect(screen.getByLabelText("Things to finish")).toBe(input);
+    expect(input.value).toBe("25");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("progressbar", { name: "Goal for 2024" })).toBeTruthy();
+    expect(saveGoal).toHaveBeenCalledWith("2024", 25);
+  });
   it("opens on this year with its goal, even before anything is finished in it", async () => {
     const files = vi.fn(async () => ({ canStore: true, goals: async () => ({}) }));
     const future = record({ title: "Typo", status: "finished", finished: "2062-02-03" }, "3");
@@ -443,7 +624,13 @@ describe("importing and exporting", () => {
   const show = (records: MediaRecord[] = []) => {
     const onImport = vi.fn();
     render(
-      <MediaImportDialog records={records} offline={false} onClose={noop} onImport={onImport} />,
+      <MediaImportDialog
+        records={records}
+        lists={[]}
+        offline={false}
+        onClose={noop}
+        onImport={onImport}
+      />,
     );
     return onImport;
   };
@@ -461,6 +648,7 @@ describe("importing and exporting", () => {
       [expect.objectContaining({ title: "Café" })],
       0,
       new Set(),
+      [],
     );
   });
   it("previews diary rows as duplicates of existing watched rows despite different URLs", async () => {
@@ -494,6 +682,7 @@ describe("importing and exporting", () => {
       ],
       0,
       new Set(),
+      [],
     );
   });
   // One unknown file used to refuse the whole selection, although Letterboxd's export holds two.
@@ -567,6 +756,25 @@ describe("importing and exporting", () => {
     });
     expect(text).toContain("The Copper Shore");
     expect(text).toContain("4.5");
+  });
+  it("shows an export failure and keeps the file selection for another try", async () => {
+    show([record({})]);
+    await chooseCsv(["watched.csv", "Name,Year\nRoad North,2012"]);
+    mocks.saveBlob.mockRejectedValueOnce(new Error("No space"));
+    const save = screen.getByRole("button", { name: "Export 1 item" });
+    fireEvent.click(save);
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn’t save the export");
+    fireEvent.click(save);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Import 1 item" })).toBeTruthy();
+  });
+  it("tells how to read a list that is too large for a ZIP import", async () => {
+    show();
+    const archive = zipSync({ "lists/long.csv": strToU8("x".repeat(600 * 1024)) });
+    fireEvent.change(screen.getByLabelText("Export files"), {
+      target: { files: [new File([archive.slice()], "export.zip")] },
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain("Unzip this list");
   });
 });
 

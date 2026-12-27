@@ -357,7 +357,15 @@ it("says how many rows of an old export match changed items, and skips them unle
   const other = record({ title: "Letters", kind: "book" }, "2");
   const shelf = [{ ...old, data: { ...old.data, rating: 5 } }];
   const onImport = vi.fn();
-  render(<MediaImportDialog records={shelf} offline={false} onClose={noop} onImport={onImport} />);
+  render(
+    <MediaImportDialog
+      lists={[]}
+      records={shelf}
+      offline={false}
+      onClose={noop}
+      onImport={onImport}
+    />,
+  );
   const file = new File([], "media.csv");
   const bytes = new TextEncoder().encode(serializeMediaCsv([old.data, other.data]));
   Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
@@ -565,6 +573,7 @@ it("leaves a series that is under way alone when Netflix only suggests its end",
   const run = vi.fn();
   render(
     <MediaImportDialog
+      lists={[]}
       records={[
         record({ title: "Harbour Days", kind: "tv", year: undefined, status: "in-progress" }),
       ]}
@@ -588,7 +597,7 @@ it("asks whether a series from Netflix that was left a while ago is finished", a
   render(
     within(
       context(),
-      <MediaImportDialog records={[]} offline={false} onClose={noop} onImport={run} />,
+      <MediaImportDialog records={[]} lists={[]} offline={false} onClose={noop} onImport={run} />,
     ),
   );
   const text = "Title,Date\nTide,12/20/26\nHarbour Days: Season 1: One,3/9/26";

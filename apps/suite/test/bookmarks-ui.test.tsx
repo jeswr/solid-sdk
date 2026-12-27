@@ -133,13 +133,15 @@ const menuAction = async (menu: string, action: string) => {
   );
   await click(item ?? null);
 };
-const type = (input: HTMLInputElement, value: string) =>
+const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) =>
   act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 const field = (label: string) => {
-  const found = document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+  const found = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    `[aria-label="${label}"]`,
+  );
   if (!found) throw new Error(`Field missing: ${label}`);
   return found;
 };
@@ -172,6 +174,137 @@ it("warns before a typed link is lost by leaving", async () => {
   expect(leavingNeedsWarning()).toBe(true);
   await type(field("Link to save"), "");
   expect(leavingNeedsWarning()).toBe(false);
+});
+
+const reopen = async () => {
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render();
+};
+
+it("keeps exactly what was typed through Back and never submits a draft", async () => {
+  await render();
+  const original = "example.com/half #earl";
+  await type(field("Link to save"), original);
+  await reopen();
+  expect(field("Link to save").value).toBe(original);
+  expect(store.add).not.toHaveBeenCalled();
+  await type(field("Link to save"), `${original}y`);
+  await click(button("Save"));
+  await reopen();
+  expect(field("Link to save").value).toBe("");
+  expect(store.add).toHaveBeenCalledOnce();
+  await type(field("Link to save"), "unfinished");
+  await type(field("Link to save"), "");
+  await reopen();
+  expect(field("Link to save").value).toBe("");
+});
+
+it("keeps a draft underneath an incoming shared address and its details", async () => {
+  await render();
+  await type(field("Link to save"), "example.com/half");
+  history.replaceState(null, "", "/bookmarks#add=example.net%2Fnew&title=Shared&note=Words");
+  await reopen();
+  await type(field("Title"), "My title");
+  await reopen();
+  expect(field("Link to save").value).toBe("example.net/new");
+  expect(field("Title").value).toBe("My title");
+  expect(field("Notes").value).toBe("Words");
+  expect(store.add).not.toHaveBeenCalled();
+  await click(button("Save"));
+  expect(field("Link to save").value).toBe("example.com/half");
+  expect(document.querySelector('[aria-label="Title"]')).toBeNull();
+  await reopen();
+  expect(field("Link to save").value).toBe("example.com/half");
+  expect(store.add).toHaveBeenCalledOnce();
+});
+
+it("keeps details through a half-typed tag and only the person's typing when changing address", async () => {
+  history.replaceState(null, "", "/bookmarks#add=example.net%2Fnew&title=Shared&note=Words");
+  await render();
+  await type(field("Link to save"), "example.net/new #");
+  await reopen();
+  expect(field("Title").value).toBe("Shared");
+  expect(field("Notes").value).toBe("Words");
+  await type(field("Notes"), "Unfinished words");
+  await type(field("Link to save"), "");
+  await reopen();
+  expect(field("Title").value).toBe("");
+  expect(field("Notes").value).toBe("Unfinished words");
+  await type(field("Title"), "My title");
+  await type(field("Link to save"), "example.net/updated #link");
+  await reopen();
+  await click(button("Save"));
+  expect(store.add).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({
+      data: expect.objectContaining({
+        title: "My title",
+        notes: "Unfinished words",
+        tags: ["link"],
+      }),
+    }),
+  ]);
+});
+
+it("brings the older draft back when the last edited detail of a shared link is cleared", async () => {
+  await render();
+  await type(field("Link to save"), "example.com/unfinished");
+  history.replaceState(null, "", "/bookmarks#add=example.net&note=Words");
+  await reopen();
+  await type(field("Notes"), "Typed here");
+  await type(field("Link to save"), "");
+  expect(field("Notes").value).toBe("Typed here");
+  await type(field("Notes"), "");
+  expect(field("Link to save").value).toBe("example.com/unfinished");
+  await reopen();
+  expect(field("Link to save").value).toBe("example.com/unfinished");
+  expect(store.add).not.toHaveBeenCalled();
+});
+
+it("never submits the previous title from a duplicate notice after more typing", async () => {
+  history.replaceState(null, "", "/bookmarks#add=https%3A%2F%2Fexample.org%2F%23top&title=Shared");
+  await render();
+  await click(button("Save"));
+  expect(button("Save again")).toBeDefined();
+  await type(field("Title"), "My own title");
+  expect(host.querySelector(".bkm-duplicate")).toBeNull();
+  await reopen();
+  expect(field("Title").value).toBe("My own title");
+  await click(button("Save"));
+  await click(button("Save again"));
+  expect(store.add).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({ data: expect.objectContaining({ title: "My own title" }) }),
+  ]);
+});
+
+it("keeps edits to a returned link as a draft instead of sending the old address", async () => {
+  await render();
+  await type(field("Link to save"), "example.com/first");
+  store.add.mockResolvedValueOnce(false);
+  await click(button("Save"));
+  expect(field("Link to save").value).toBe("example.com/first");
+  await type(field("Link to save"), "example.com/corrected");
+  await reopen();
+  expect(field("Link to save").value).toBe("example.com/corrected");
+  expect(store.add).toHaveBeenCalledOnce();
+});
+
+it("says when leaving could lose a draft and accepts a later edit", async () => {
+  await render();
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Storage full");
+  });
+  try {
+    await type(field("Link to save"), "example.com/half");
+    expect(host.querySelector(".bkm-quick [role=alert]")?.textContent).toContain("draft");
+    expect(leavingNeedsWarning()).toBe(true);
+  } finally {
+    blocked.mockRestore();
+  }
+  await type(field("Link to save"), "example.com/halfway");
+  expect(host.querySelector(".bkm-quick [role=alert]")).toBeNull();
+  await reopen();
+  expect(field("Link to save").value).toBe("example.com/halfway");
 });
 
 it("saves a pasted link once, with a title from its address, and warns about a repeat", async () => {
@@ -663,6 +796,9 @@ it("reads a file handed over by Connect, and adds nothing until told to", async 
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("1 bookmark to import.");
   });
   expect(document.querySelector("[role=dialog]")?.textContent).toContain("bookmarks.html");
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain(
+    "read on this device without visiting the saved sites",
+  );
   expect(store.importBookmarks).not.toHaveBeenCalled();
 });
 

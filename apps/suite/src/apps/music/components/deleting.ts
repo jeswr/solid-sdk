@@ -1,14 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
 import { useOptionalUndo } from "@/shell/undo/provider";
 import type { MusicPlaylist } from "../lib/data/playlists";
 import type { LibraryAlbum } from "../lib/library";
+import { UnfinishedEndingError } from "../lib/shared/sharing";
 import type { SavedSmartPlaylist } from "../lib/smart/saved";
 import { songs } from "../lib/words";
 import { type Undo, useMusic } from "../state/music-context";
 import { type ShareTarget, useSharing } from "../state/sharing-context";
+import type { TrashItem } from "../state/trash/item";
 import { endingProblem } from "./sharing-status";
 
 /**
@@ -32,23 +35,28 @@ export function useOfferUndo() {
 /** Closes a list to everyone else, and says so if that is not certain. */
 function useEndSharing() {
   const { keeper, share } = useSharing();
-  async function end(target: ShareTarget): Promise<void> {
+  /** Only confirmed closures can be named in a deletion or Undo message. */
+  async function end(target: ShareTarget): Promise<ShareTarget | undefined> {
     try {
       await keeper.end(target.id, target.name);
+      return target;
     } catch (error) {
       toast.error(endingProblem(error, target.name), {
         action: { label: "Try again", onClick: () => void end(target) },
       });
+      return error instanceof UnfinishedEndingError && error.closed ? target : undefined;
     }
   }
   return {
     end,
     isShared: (id: string) => Boolean(keeper.folder(id)),
     /** Says what Undo doesn't bring back. */
-    notShared: (target: ShareTarget) =>
+    notShared: (target: ShareTarget) => {
+      if (keeper.folder(target.id)) return;
       toast(`“${target.name}” is back, but it’s no longer shared`, {
         action: { label: "Share…", onClick: () => share(target) },
-      }),
+      });
+    },
     /** It could not be deleted, but its sharing has ended before that was known. */
     onlyEnded: (target: ShareTarget) =>
       toast(`“${target.name}” was not deleted, but its sharing has ended`, {
@@ -89,26 +97,30 @@ export function useDeletePlaylist() {
                 undo &&
                 (async () => {
                   await undo();
-                  sharing.notShared(target);
+                  if (await ending) sharing.notShared(target);
                 }),
             )
           : deleting,
       );
-      if (shared && !deleted) sharing.onlyEnded(target);
-      await ending;
+      if ((await ending) && !deleted) sharing.onlyEnded(target);
     },
-    smart: (saved: SavedSmartPlaylist) =>
-      finish(
+    smart(saved: SavedSmartPlaylist) {
+      let copy: TrashItem | undefined;
+      const deleting = music.saveSmart({ id: saved.id }, (item) => {
+        copy = item;
+      });
+      return finish(
         saved.name,
-        music.saveSmart({ id: saved.id }).then((deleted) =>
-          deleted
+        deleting.then((deleted) =>
+          deleted && copy
             ? async () => {
-                if (!(await music.saveSmart(saved)))
+                if (!copy || !(await music.restore(copy)))
                   throw new Error("The playlist was not restored");
               }
             : undefined,
         ),
-      ),
+      );
+    },
   };
 }
 
@@ -137,20 +149,26 @@ export function useDeleteSongs() {
     // from the deletion: an album that stays, or gets a song on another device, stays shared.
     const asked = what ? shared.map(sharing.end) : [];
     const deleted = await music.removeTracks([...going]);
+    if (deleted && !what)
+      asked.push(...shared.filter(({ id }) => deleted.albums.includes(id)).map(sharing.end));
+    const confirmed = Promise.all(asked).then((results) =>
+      results.filter((target) => target !== undefined),
+    );
     if (deleted) {
-      const closed = what ? shared : shared.filter(({ id }) => deleted.albums.includes(id));
-      if (!what) asked.push(...closed.map(sharing.end));
       const said = what ?? (tracks.length === 1 ? `“${tracks[0]?.title}”` : songs(tracks.length));
+      // An album deletion was explicit. Only a song deletion needs to explain
+      // that its album was also closed.
+      const closed = what ? [] : await confirmed;
       const names = closed.map(({ name }) => `“${name}”`).join(", ");
       const ends = `${names} ${closed.length === 1 ? "is" : "are"} no longer shared`;
-      const label = `Deleted ${said}${closed.length && !what ? `. ${ends}` : ""}`;
+      const label = `Deleted ${said}${closed.length ? `. ${ends}` : ""}`;
       const withdraw = offer(label, async () => {
         await deleted.undo();
-        closed.forEach(sharing.notShared);
+        (await confirmed).forEach(sharing.notShared);
       });
       deleted.offered(withdraw);
-    } else if (what) shared.forEach(sharing.onlyEnded);
-    await Promise.all(asked);
+    } else (await confirmed).forEach(sharing.onlyEnded);
+    await confirmed;
     return Boolean(deleted);
   };
 }

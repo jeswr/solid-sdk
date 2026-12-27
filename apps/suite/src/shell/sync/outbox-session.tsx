@@ -49,13 +49,16 @@ export function OutboxSessionProvider({ children }: { children: ReactNode }) {
   const latest = useRef(accounts);
   latest.current = accounts;
   const account = accounts.active;
-  const ready = accounts.status === "ready";
+  const version = accounts.sessionVersion;
+  const ready = accounts.status === "ready" && !accounts.unverified;
   const [session, setSession] = useState<OutboxSession | null>(null);
   useEffect(() => {
     if (!ready || !account || account.kind === "demo") return;
     const controller = new AbortController();
     const active = () =>
-      latest.current.active === account && latest.current.isActiveAccount(account.id);
+      latest.current.active === account &&
+      latest.current.isActiveAccount(account.id, version) &&
+      latest.current.isSignedInAccount?.(account.id) !== false;
     const check = () => {
       controller.signal.throwIfAborted();
       if (!active()) throw new Error("The outbox account is no longer active");
@@ -136,7 +139,7 @@ export function OutboxSessionProvider({ children }: { children: ReactNode }) {
       adapter.dispose();
       outbox.close();
     };
-  }, [account, ready]);
+  }, [account, ready, version]);
   const current = ready && session?.account === account && !session.signal.aborted ? session : null;
   return <Context.Provider value={current}>{children}</Context.Provider>;
 }

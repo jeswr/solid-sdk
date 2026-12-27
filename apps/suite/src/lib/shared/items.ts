@@ -8,6 +8,7 @@ import {
   sharedItemName,
 } from "@jeswr/suite-sdk/shared";
 import type { DrivePreferences } from "@/apps/drive/state/prefs";
+import { isSharedList, sharedHref as sharedMediaHref } from "@/apps/media/lib/shared/address";
 import { sharedHref, sharedListPod } from "@/apps/music/lib/shared/address";
 import { encodeRef } from "@/lib/refs";
 import { isDemoAddress } from "../demo-pod/constants";
@@ -35,6 +36,7 @@ export function sharedItemHref(item: SharedItem, storageUrl?: string): string {
   // Music asks before it contacts another server, and its address says what it is.
   if (sharedListPod(item.url) && !(storageUrl && isWithinPodScope(storageUrl, item.url)))
     return sharedHref(item.url);
+  if (isSharedList(item.url)) return sharedMediaHref(item.url);
   const { href } = resolveSuiteResource(
     {
       url: item.url,

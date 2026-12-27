@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import {
   type MediaEntry,
+  type MediaListFile,
   MediaPrivacyError,
   type MediaRecord,
   type MediaRepository,
@@ -12,6 +13,7 @@ import {
   validateEntry,
 } from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
+import { listFrom, newLists, worksForLists } from "../lib/list-files";
 import { entryPatch } from "../lib/view";
 import type { ListStore } from "./list-store";
 
@@ -22,6 +24,12 @@ interface PendingEdit {
   initial?: MediaEntry | undefined;
   removed?: boolean;
 }
+interface ListImportProgress {
+  total: number;
+  added: number;
+  skipped: number;
+  failed: string[];
+}
 export interface MediaImportJob {
   running: boolean;
   checking: boolean;
@@ -31,6 +39,7 @@ export interface MediaImportJob {
   skipped: number;
   failed: number;
   cancelled: boolean;
+  lists?: ListImportProgress;
   error?: "incomplete-library" | "owner-only";
 }
 export interface MediaSnapshot {
@@ -299,6 +308,7 @@ export class MediaStore {
     entries: readonly MediaEntry[],
     skipped = 0,
     own: ReadonlySet<MediaEntry> = new Set(),
+    importing?: { files: readonly MediaListFile[]; store: ListStore },
   ): Promise<MediaImportJob> {
     if (this.importController) throw new Error("An import is already running");
     const controller = new AbortController();
@@ -323,6 +333,7 @@ export class MediaStore {
     try {
       await this.queue;
       const repository = await this.repository;
+      const readLists = importing?.store.reading();
       const listing = await repository.load({ complete: true, signal: controller.signal });
       if (controller.signal.aborted || !this.active) return job;
       scan = {
@@ -330,10 +341,17 @@ export class MediaStore {
         connectorDiscoveryUnavailable: listing.connectorDiscoveryUnavailable ?? false,
         skipped: listing.skipped ?? [],
       };
-      if (listing.incomplete) {
-        job.error = "incomplete-library";
+      if (
+        listing.incomplete ||
+        (importing && (!listing.lists || listing.listsIncomplete || listing.listsUnsupported))
+      ) {
         throw new Error("Could not check the complete library for duplicates");
       }
+      readLists?.(listing);
+      const pendingLists = importing && {
+        ...importing,
+        fresh: newLists(importing.files, importing.store.getSnapshot().lists),
+      };
       // Prefer freshly observed ETags while retaining optimistic records' stable local IDs.
       const records = new Map(
         this.snapshot.records.map((record) => [record.url ?? record.id, record]),
@@ -420,8 +438,36 @@ export class MediaStore {
         this.pending = this.pending.filter((edit) => !settled.has(edit.generation));
         publish();
       }
+      // Lists must refer to the newly saved works. On a partial failure, keep them for the
+      // retry instead of creating a permanent list of placeholders under the same name.
+      if (pendingLists && !job.failed && !controller.signal.aborted) {
+        const { files, store, fresh } = pendingLists;
+        job.lists = {
+          total: files.length,
+          added: 0,
+          skipped: files.length - fresh.length,
+          failed: [],
+        };
+        const shelf = worksForLists([...this.snapshot.records, ...listing.records]);
+        publish();
+        for (const file of fresh) {
+          if (controller.signal.aborted) break;
+          const progress: ListImportProgress = job.lists;
+          try {
+            await store.create(listFrom(file, shelf), file);
+            job.lists = { ...progress, added: progress.added + 1 };
+          } catch {
+            job.lists = { ...progress, failed: [...progress.failed, file.title] };
+          }
+          publish();
+        }
+      }
     } catch {
-      if (!controller.signal.aborted) job.failed += job.total - job.processed;
+      if (!controller.signal.aborted) {
+        // Individual writes report their own failures. A failed duplicate check stops the job.
+        job.error = "incomplete-library";
+        job.failed += job.total - job.processed;
+      }
     } finally {
       job.cancelled = controller.signal.aborted;
       job.running = false;

@@ -1,0 +1,309 @@
+// AUTHORED-BY Codex GPT-6
+/** Music's private Trash. Each deletion owns independent, create-only files. */
+import { checkOwnerOnlyAuto, checkPresetAccess } from "@jeswr/pod-access";
+import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import { PrivateContainerError, privateContainerCheck } from "@/lib/private-container";
+import { openPodClient } from "@/lib/session/pod-client";
+import type { PodSession } from "@/lib/session/pod-session";
+import { restoreTracks } from "../../lib/data/catalog";
+import { documentUrl, musicRoot } from "../../lib/data/library";
+import { createMusicBinary } from "../../lib/data/owned";
+import { restorePlaylist } from "../../lib/data/playlists";
+import { ShownError } from "../../lib/errors";
+import { MusicWriteError } from "../../lib/model";
+import { smartStore } from "../../lib/smart/saved";
+import {
+  type Copy,
+  check,
+  type Deletion,
+  describe,
+  fileName,
+  filesRoot,
+  readItem,
+  type SavedItem,
+  type TrashItem,
+  tag,
+  unpack,
+} from "./item";
+
+export const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_DESCRIPTION = 16 * 1024 * 1024;
+const MAX_FILE = 1024 * 1024 * 1024;
+const ID = /^\d{13}-[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/u;
+const when = (id: string) => Number(id.slice(0, 13));
+const absent = (error: unknown) => error instanceof StorageError && error.code === "not-found";
+
+export function trashProblem(error: unknown) {
+  if (error instanceof ShownError) return error.message;
+  if (error instanceof PrivateContainerError)
+    return "Music couldn’t check that only you have access. Check your Music folder and try again.";
+  const status = (error as { status?: number } | null)?.status;
+  if (status === 401 || status === 403)
+    return "You don’t have access. Check that you’re signed in to the right account.";
+  if (status === 507)
+    return "There isn’t enough space in your pod. Free up some space and try again.";
+  if (status === 413 || (error instanceof StorageError && error.code === "payload-too-large"))
+    return "This is too large to copy safely. Try fewer songs at a time.";
+  if (status === 412) return "Something changed on another device. Refresh and try again.";
+  return "Music couldn’t finish. Check your connection and try again.";
+}
+
+async function head(storage: StorageClient, url: string) {
+  try {
+    return await storage.head(url, { revalidate: true });
+  } catch (error) {
+    if (!absent(error)) throw error;
+    return undefined;
+  }
+}
+
+export function musicTrash(
+  session: PodSession,
+  needed: (urls: readonly string[]) => Promise<void>,
+) {
+  const { webId, storageUrl } = session;
+  const root = musicRoot(storageUrl);
+  const folder = `${root}trash/`;
+  // A demo song is stored as a recipe. Keep that representation on both sides of a copy.
+  const fetch: typeof globalThis.fetch =
+    session.mode !== "demo"
+      ? session.fetch
+      : (input, init) => {
+          const request = input instanceof Request ? input : undefined;
+          const url = request?.url ?? String(input);
+          if (
+            (init?.method ?? request?.method ?? "GET") !== "GET" ||
+            !(url.startsWith(folder) || url.startsWith(filesRoot(storageUrl)))
+          )
+            return session.fetch(input, init);
+          const headers = new Headers(init?.headers ?? request?.headers);
+          headers.set("X-Solid-Demo-Copy", "stored");
+          return session.fetch(input, { ...init, headers });
+        };
+  const file = (id: string) => `${folder + id}.json`;
+  const binary = (id: string, index: number) => `${folder + id}-${index}.bin`;
+  const active = () => {
+    if (session.active?.() === false) throw new Error("This account has closed");
+  };
+  const client = async () => {
+    active();
+    const { storage } = await openPodClient(session, { send: fetch });
+    if (storage.protocol !== "solid" || musicRoot(storage.root) !== root)
+      throw new PrivateContainerError("Music");
+    return storage;
+  };
+  const privateFolder = privateContainerCheck(session, "Music");
+  const open = async (storage: StorageClient, create: boolean) => {
+    const existing = await head(storage, folder);
+    if (!existing && !create) return false;
+    if (!existing) {
+      await privateFolder(root, false);
+      active();
+      await storage.create(root, null, { kind: "container", exactUrl: folder });
+    }
+    await privateFolder(folder, !existing);
+    return true;
+  };
+  // The parent being private is not enough. New names may have preset permissions, and
+  // an existing document may have its own policy. Never change either to get a write through.
+  const prove = async (storage: StorageClient, url: string, exists: boolean) => {
+    const options = { storage, url, ownerWebId: webId };
+    const safe =
+      exists && session.mode !== "demo"
+        ? (await checkOwnerOnlyAuto(options)).private
+        : await checkPresetAccess({ ...options, acpDialect: "detect" });
+    if (!safe) throw new PrivateContainerError("Music");
+    active();
+  };
+  const read = async (storage: StorageClient, id: string, etag?: string) => {
+    check(ID.test(id));
+    const url = file(id);
+    await prove(storage, url, true);
+    const saved = await storage.read(url, { revalidate: true, maxBytes: MAX_DESCRIPTION });
+    const body = await saved.text();
+    if (etag && saved.etag !== etag) throw new MusicWriteError(412, saved.etag);
+    const data = readItem(storageUrl, webId, id, body);
+    const { name, kind, count } = data;
+    const item: TrashItem = { id, at: when(id), name, kind, count, etag: tag(saved.etag) };
+    return { data, item };
+  };
+  const remove = async (storage: StorageClient, url: string, etag: string) => {
+    active();
+    try {
+      await storage.delete(url, { ifMatch: tag(etag) });
+    } catch (error) {
+      if (!absent(error)) throw error;
+    }
+  };
+  async function clearCopies(storage: StorageClient, id: string, copies: Copy[]) {
+    for (const [i, copy] of copies.entries()) await remove(storage, binary(id, i), copy.etag);
+  }
+  async function retire(storage: StorageClient, item: TrashItem, data: SavedItem) {
+    // Remove the recovery option only once the library is back. A missed binary is private
+    // and can be swept later by its own name even if the last reply got lost.
+    await remove(storage, file(item.id), item.etag);
+    await clearCopies(storage, item.id, data.copies);
+  }
+
+  async function save(deletion: Deletion) {
+    const id = `${Date.now()}-${crypto.randomUUID()}`;
+    const storage = await client();
+    await open(storage, true);
+    const data = await describe(storageUrl, webId, id, deletion);
+    // Check that this version of Music can actually put the copy back before deleting anything.
+    await unpack(data);
+    const versions: Record<string, string> = {};
+    let sending = false;
+    try {
+      if (deletion.kind === "songs" || deletion.kind === "album") {
+        for (const url of deletion.data.files) {
+          const name = fileName(storageUrl, url);
+          const original = await storage
+            .read(url, { revalidate: true, maxBytes: MAX_FILE })
+            .catch((error: unknown) => {
+              if (absent(error)) return undefined;
+              throw error;
+            });
+          // A broken link or a song stored in Drive has no Music file to move.
+          if (!original) continue;
+          const body = await original.blob();
+          const etag = tag(original.etag);
+          const target = binary(id, data.copies.length);
+          await prove(storage, target, false);
+          await needed([target]);
+          active();
+          const copy = await storage.create(folder, body, {
+            contentType: "application/octet-stream",
+            exactUrl: target,
+          });
+          const type = original.contentType ?? "application/octet-stream";
+          data.copies.push({ name, type, original: etag, etag: tag(copy.etag) });
+          versions[url] = etag;
+        }
+      }
+      const body = JSON.stringify(data);
+      if (new TextEncoder().encode(body).length > MAX_DESCRIPTION)
+        throw new ShownError("This is too large to put in Trash. Try fewer songs at a time.");
+      readItem(storageUrl, webId, id, body);
+      await prove(storage, file(id), false);
+      sending = true;
+      const result = await storage.create(folder, body, {
+        contentType: "application/json",
+        exactUrl: file(id),
+      });
+      const { name, kind, count } = data;
+      const item: TrashItem = { id, at: when(id), name, kind, count, etag: tag(result.etag) };
+      active();
+      return { item, versions };
+    } catch (error) {
+      // A lost reply can mean a complete, recoverable record. Never pull files out from under it.
+      if (!sending) await clearCopies(storage, id, data.copies).catch(() => {});
+      throw error;
+    }
+  }
+
+  /** Reread each destination before a write. An earlier attempt may have restored some of it. */
+  async function restore(item: TrashItem) {
+    const storage = await client();
+    if (!(await open(storage, false)))
+      throw new ShownError("This item is no longer in Trash. Refresh to see what’s there.");
+    const { data } = await read(storage, item.id, tag(item.etag));
+    if (Date.now() - when(item.id) >= KEEP_MS)
+      throw new ShownError("The 30 days for this item have passed.");
+    const deletion = await unpack(data);
+    const parents = new Set<string>();
+    async function destination(url: string) {
+      const parent = new URL(".", url).href;
+      if (!parents.has(parent)) {
+        await privateFolder(parent, false);
+        parents.add(parent);
+      }
+      const there = await head(storage, url);
+      await prove(storage, url, Boolean(there));
+      return there;
+    }
+    if (deletion.kind === "smart") {
+      await destination(`${root}smart-playlists.json`);
+      const store = smartStore(fetch, storageUrl);
+      const current = await store.load();
+      const prior = current.playlists.find((list) => list.id === deletion.data.id);
+      if (prior && JSON.stringify(prior) !== JSON.stringify(deletion.data))
+        throw new MusicWriteError(412, null);
+      if (!prior) await store.save(current, [...current.playlists, deletion.data]);
+    } else if (deletion.kind === "playlist") {
+      await destination(documentUrl(storageUrl, deletion.data.playlist.id));
+      await restorePlaylist(fetch, storageUrl, deletion.data);
+    } else {
+      const docs = new Set([
+        ...deletion.data.statements.map(({ url }) => url),
+        ...deletion.data.places.map(({ id }) => documentUrl(storageUrl, id)),
+      ]);
+      for (const url of docs) await destination(url);
+      for (const [i, copy] of data.copies.entries()) {
+        const url = filesRoot(storageUrl) + copy.name;
+        const there = await destination(url);
+        if (there?.etag === copy.original) {
+          await needed([url]);
+          // A cleanup that already held the lock may have finished in the meantime.
+          if ((await head(storage, url))?.etag === copy.original) continue;
+        }
+        const source = binary(item.id, i);
+        await prove(storage, source, true);
+        const saved = await storage.read(source, {
+          maxBytes: MAX_FILE,
+          revalidate: true,
+        });
+        const bytes = await saved.blob();
+        check(saved.etag === copy.etag);
+        active();
+        await createMusicBinary(fetch, storageUrl, url, bytes, copy.type, needed);
+      }
+      active();
+      await restoreTracks(fetch, storageUrl, deletion.data);
+    }
+    return retire(storage, item, data).then(
+      () => true,
+      () => false,
+    );
+  }
+  /** Lookup is deliberately limited to Music's timestamped records. Never follow a nested listing. */
+  async function list(expireOnly = false) {
+    const storage = await client();
+    const items: TrashItem[] = [];
+    let incomplete = false;
+    if (!(await open(storage, false))) return { items, incomplete };
+    const records = new Set<string>();
+    const oldCopies: string[] = [];
+    for await (const entry of storage.listAll(folder, { revalidate: true })) {
+      if (!entry.url.startsWith(folder)) continue;
+      const name = entry.url.slice(folder.length);
+      const id = name.slice(0, 50);
+      if (!ID.test(id)) continue;
+      if (name === `${id}.json`) records.add(id);
+      else if (/^-\d+\.bin$/u.test(name.slice(id.length)) && Date.now() - when(id) >= KEEP_MS)
+        oldCopies.push(entry.url);
+    }
+    for (const id of records) {
+      const expired = Date.now() - when(id) >= KEEP_MS;
+      if (expireOnly && !expired) continue;
+      try {
+        const { item, data } = await read(storage, id);
+        if (expired) await retire(storage, item, data);
+        else items.push(item);
+      } catch (error) {
+        if (!absent(error)) incomplete = true;
+      }
+    }
+    for (const url of oldCopies) {
+      if (records.has(url.slice(folder.length, folder.length + 50))) continue;
+      try {
+        const stale = await head(storage, url);
+        if (stale) await remove(storage, url, tag(stale.etag));
+      } catch {
+        incomplete = true;
+      }
+    }
+    return { items: items.sort((a, b) => b.at - a.at), incomplete };
+  }
+  return { save, restore, list };
+}

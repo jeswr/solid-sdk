@@ -196,7 +196,7 @@ export async function commitIrreversible<T>(
  * Callers can process the response, but cannot insert work before sending it.
  * Its If-Match also supplies the final target check, so the two cannot diverge.
  */
-export function commitHttp<T>(
+export async function commitHttp<T>(
   options: CommitChecks &
     CommitEffects & {
       readonly http: typeof fetch;
@@ -214,9 +214,41 @@ export function commitHttp<T>(
 ): Promise<T> {
   const headers = new Headers(options.init.headers);
   const etag = headers.get("if-match");
-  if (!etag && headers.get("if-none-match") !== "*")
-    return Promise.reject(options.error(428, options.url));
+  if (!etag && headers.get("if-none-match") !== "*") throw options.error(428, options.url);
   const init = { ...options.init, headers };
+  return commitIrreversible({
+    ...options,
+    ...finalPolicyChecks(options),
+    target: etag
+      ? {
+          http: options.http,
+          url: options.url,
+          etag,
+          error: options.error,
+          verifyHeaders: options.verifyHeaders,
+          ...(options.allowMissing ? { allowMissing: true } : {}),
+        }
+      : undefined,
+    afterTarget: (options.resourceGuards ?? []).map((identity) => ({
+      ...identity,
+      http: options.http,
+      error: options.error,
+    })),
+    step: async () => options.response(await options.http(options.url, init)),
+  });
+}
+
+/** Conditional HTTP writes and N3 description inserts need the same access proofs,
+ * including the links along each inherited path and any missing nearer policies. */
+export function finalPolicyChecks(
+  options: Pick<HttpIdentity, "http" | "error"> &
+    Pick<CommitChecks, "policyGuards"> & {
+      readonly finalIdentities?: readonly (HttpIdentity & ResourceAssertion)[];
+    },
+): {
+  links: (AccessLink & Pick<HttpIdentity, "http" | "error">)[];
+  finalIdentities: HttpIdentity[];
+} {
   const policies = new Map<string, PolicyIdentity>();
   const links = new Map<string, Set<AccessLink["verifyHeaders"]>>();
   for (const identity of options.policyGuards ?? []) {
@@ -228,8 +260,7 @@ export function commitHttp<T>(
     const previous = policies.get(identity.url);
     // A single policy cannot have two validators, or be both present and absent.
     // Checking both in turn could accept a replacement between the responses.
-    if (previous && previous.etag !== identity.etag)
-      return Promise.reject(options.error(412, identity.url));
+    if (previous && previous.etag !== identity.etag) throw options.error(412, identity.url);
     // Deduplicate HTTP checks, never captured assertions. A supplemental guard
     // cannot erase discovery captured earlier for the same content validator.
     policies.set(
@@ -249,8 +280,7 @@ export function commitHttp<T>(
         : identity,
     );
   }
-  return commitIrreversible({
-    ...options,
+  return {
     links: [...links].map(([url, checks]) => ({
       url,
       http: options.http,
@@ -267,23 +297,7 @@ export function commitHttp<T>(
       })),
       ...(options.finalIdentities ?? []),
     ],
-    target: etag
-      ? {
-          http: options.http,
-          url: options.url,
-          etag,
-          error: options.error,
-          verifyHeaders: options.verifyHeaders,
-          ...(options.allowMissing ? { allowMissing: true } : {}),
-        }
-      : undefined,
-    afterTarget: (options.resourceGuards ?? []).map((identity) => ({
-      ...identity,
-      http: options.http,
-      error: options.error,
-    })),
-    step: async () => options.response(await options.http(options.url, init)),
-  });
+  };
 }
 
 /**

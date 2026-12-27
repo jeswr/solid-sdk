@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import type { MediaRecord } from "@jeswr/solid-media-log";
 import {
@@ -26,11 +27,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   type ReactNode,
+  startTransition,
   useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useMemo,
+  useOptimistic,
   useRef,
   useState,
 } from "react";
@@ -309,9 +312,16 @@ const ANY = "any";
 /** A long shelf is shown in parts, with a way to jump to each. */
 const GROUPED_FROM = 40;
 
-function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void }) {
+interface ShelfProps {
+  filters: MediaFilters;
+  onAdd: () => void;
+}
+function Shelf({
+  filters,
+  onAdd,
+  onChange,
+}: ShelfProps & { onChange: (next: MediaFilters) => void }) {
   const { records, lists } = useMediaApp();
-  const router = useRouter();
   const id = useId();
   /** The items chosen, while several are being chosen. */
   const [selected, setSelected] = useState<ReadonlySet<string>>();
@@ -339,7 +349,7 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
     if (next.sort === "mine" && next.status !== "want") next.sort = "recent";
     // What stands above the shelf comes and goes with the filters, so it is brought back in view.
     followShelf.current = isNarrowed(next) !== isNarrowed(filters);
-    router.replace(shelfHref(next), { scroll: false });
+    onChange(next);
   };
   const followShelf = useRef(false);
   const narrowed = isNarrowed(filters);
@@ -567,8 +577,18 @@ const withChosen = (years: readonly number[], chosen: number | undefined) =>
  * What someone is in the middle of, what is next, what they finished, then the whole shelf. Asking
  * for part of the shelf shows that part alone.
  */
-export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void }) {
+export function Front({ filters: address, onAdd }: ShelfProps) {
   const { records, lists, listActions, offline } = useMediaApp();
+  const router = useRouter();
+  // While the address catches up, the next choice builds on the one just made.
+  // Back and links still take their filters from the address.
+  const [filters, select] = useOptimistic(address);
+  const show = (next: MediaFilters) => {
+    startTransition(() => {
+      select(next);
+      router.replace(shelfHref(next), { scroll: false });
+    });
+  };
   const { continuing, finished } = frontPage(records, filters.kind);
   const next = ofKind(upNext(records, upNextList(lists.lists)?.data), filters.kind);
   return (
@@ -659,7 +679,7 @@ export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => 
         </>
       )}
       <div id="shelf">
-        <Shelf filters={filters} onAdd={onAdd} />
+        <Shelf filters={filters} onAdd={onAdd} onChange={show} />
       </div>
     </>
   );

@@ -37,6 +37,7 @@ import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { dateLocale, formatDay } from "@/lib/dates";
+import { strongVersion } from "@/lib/session/edit-scope";
 import { chooseFiles } from "@/shell/pickers/pick";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
@@ -344,30 +345,53 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       unlock();
     }
   };
+  // Keep the version shown for comparison. Either choice concerns these exact words.
+  const [other, setOther] = useState<StoredNote | "missing" | "unavailable">();
+  const [check, setCheck] = useState(0);
+  const [changedAgain, setChangedAgain] = useState(false);
+  const missing = other === "missing";
+  const compared = typeof other === "object" ? other : undefined;
+  const checked = connection === "online" && strongVersion(compared?.etag);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: check retries the comparison
+  useEffect(() => {
+    setOther(undefined);
+    setChangedAgain(false);
+    if (status !== "conflict" || connection !== "online" || viewOnly) return;
+    let alive = true;
+    const compare = async () => {
+      const at = await noteVersion(note.url, session.fetch);
+      if (!alive) return;
+      const gone = goneFrom(at);
+      if (gone) {
+        setOther(gone === "missing" ? "missing" : "unavailable");
+        return;
+      }
+      const current = await store.read(note.url);
+      if (alive) setOther(current ?? "unavailable");
+    };
+    void compare().catch(() => {
+      if (alive) setOther("unavailable");
+    });
+    return () => {
+      alive = false;
+    };
+  }, [status, note.url, session.fetch, store, connection, check, viewOnly]);
   const review = async (keepMine: boolean) => {
-    if (!lock()) return;
+    if (!checked || !lock()) return;
     try {
-      await resolve(keepMine);
+      await resolve(keepMine, (latest) => {
+        if (latest.etag === compared?.etag) return true;
+        setOther(latest);
+        setChangedAgain(true);
+        return false;
+      });
+    } catch {
+      setCheck((value) => value + 1);
+      toast.error("Couldn't save your choice. Your words are still here.");
     } finally {
       unlock();
     }
   };
-  /** The note isn't in the pod any more, so there is nothing to keep these words in or load. */
-  const [missing, setMissing] = useState(false);
-  useEffect(() => {
-    setMissing(false);
-    if (status !== "conflict") return;
-    let alive = true;
-    void noteVersion(note.url, session.fetch).then(
-      (at) => {
-        if (alive) setMissing(goneFrom(at) === "missing");
-      },
-      () => {},
-    );
-    return () => {
-      alive = false;
-    };
-  }, [status, note.url, session.fetch]);
   const letGo = async (keep: boolean) => {
     if (!lock()) return;
     try {
@@ -444,15 +468,21 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             : formatDay(reminderInput(modified as string).slice(0, 10));
   const pinned = prefs.pinned.includes(note.url);
   const archived = note.location === "archived";
+  const waiting =
+    connection !== "online" &&
+    (status === "failed" || status === "saving") &&
+    getPendingDrafts(session.webId).kept(note.url);
   const statusText = viewOnly
     ? "View only — autosave stopped"
     : status === "saved"
       ? "Saved"
-      : status === "saving"
-        ? "Saving…"
-        : status === "conflict"
-          ? "Changes need review"
-          : "Couldn't save — ";
+      : waiting
+        ? "Waiting to sync"
+        : status === "saving"
+          ? "Saving…"
+          : status === "conflict"
+            ? "Changes need review"
+            : "Couldn't save — ";
   return (
     <Dialog
       open
@@ -515,7 +545,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           <p className="notes-dialog-status">
             <span role="status" aria-live="polite">
               {statusText}
-              {status === "failed" && !viewOnly && (
+              {status === "failed" && !viewOnly && !waiting && (
                 <Button variant="link" disabled={busy} onClick={() => void retry()}>
                   Retry
                 </Button>
@@ -606,6 +636,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             editor={editor}
             announce={announce}
             onImage={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
+            onDeviceImage={() => imageInput.current?.click()}
             onCamera={() => cameraInput.current?.click()}
             onImageAlt={() => setImage({ file: null })}
             onLink={() => setLinkOpen(true)}
@@ -658,22 +689,55 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           </div>
         )}
         {status === "conflict" && !viewOnly && !missing && (
-          <div role="alert" className="notes-conflict">
-            <p>
-              This note changed somewhere else, in the same words as yours. Keep mine keeps your
-              words there and all other changes. Load latest drops what isn't saved here.
+          <div className="notes-conflict">
+            <p role="alert">
+              {changedAgain
+                ? "This note changed again. Check the latest words before deciding."
+                : "This note changed somewhere else, in the same words as yours."}{" "}
+              {checked
+                ? "Keep mine keeps your words there and all other changes. Load latest drops your unsaved changes."
+                : connection !== "online"
+                  ? "Reconnect to compare the versions."
+                  : other === undefined
+                    ? "Checking the version in your pod…"
+                    : "Couldn't check the version in your pod. Your words are still here."}
             </p>
+            {compared && (
+              <details className="mb-2 max-h-[25dvh] overflow-auto [overflow-wrap:anywhere]">
+                <summary className="min-h-11 cursor-pointer py-2 font-medium">
+                  Version in your pod
+                </summary>
+                <strong>{compared.title || "Untitled note"}</strong>
+                <p className="whitespace-pre-wrap">{noteText(compared.body)}</p>
+                {!!compared.labels.length && <p>{compared.labels.join(", ")}</p>}
+              </details>
+            )}
+            {connection === "online" && other && !checked && (
+              <Button disabled={busy} onClick={() => setCheck((value) => value + 1)}>
+                Check again
+              </Button>
+            )}
             <Button
-              ref={reviewChoice}
+              ref={checked ? reviewChoice : undefined}
               variant="outline"
-              disabled={busy}
+              disabled={busy || !checked}
               onClick={() => void review(false)}
             >
               Load latest
             </Button>
-            <Button disabled={busy} onClick={() => void review(true)}>
+            <Button disabled={busy || !checked} onClick={() => void review(true)}>
               Keep mine
             </Button>
+            {getPendingDrafts(session.webId).kept(note.url) && (
+              <Button
+                ref={checked ? undefined : reviewChoice}
+                variant="ghost"
+                disabled={busy}
+                onClick={() => closeNote()}
+              >
+                Review later
+              </Button>
+            )}
           </div>
         )}
         {viewOnly && (
@@ -892,6 +956,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       )}
       {deleting && (
         <ConfirmDialog
+          permanent
           title="Delete forever"
           description="This note will be permanently deleted from your pod."
           close={() => setDeleting(false)}

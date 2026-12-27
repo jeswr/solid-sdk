@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * The suite's offline service worker (02-suite-shell §10), served from `/service-worker`.
  *
@@ -11,9 +12,9 @@
  * carries `Authorization` or `DPoP`, never a cross-origin or opaque response, and nothing but
  * the suite's own HTML pages and `/_next/static/` assets. The one POST it answers is a link from a
  * phone's share sheet, which it hands to Bookmarks without the network (see `shared`). A part of a
- * video is asked of the page that plays it, which reads it as the person (see `mediaPart`): the
- * worker is told neither the video's address nor any credentials, and keeps nothing. Caching signed-in storage reads
- * needs the solid-offline per-account design and is out of scope here.
+ * video or a recording is asked of the page that plays it, which reads it as the person (see
+ * `mediaPart`): the worker is told neither its address nor any credentials, and keeps nothing.
+ * Caching signed-in storage reads needs the solid-offline per-account design and is out of scope here.
  *
  * `installServiceWorker` is serialised with `Function.prototype.toString`, so it must stay
  * self-contained: it may use only its parameters and worker globals (`URL`, `URLSearchParams`,
@@ -59,7 +60,7 @@ export const PAGES_LIMIT = 30;
 export const REMEMBER_PAGE = "remember-page";
 /** Sign-out or account change: the worker discards remembered pages and in-flight writes. */
 export const FORGET_PAGES = "forget-pages";
-/** A player asks this address, with an id only its own page knows, for a part of a video. */
+/** A player asks this address, with an id only its own page knows, for a part of what it plays. */
 export const MEDIA_PART_PATH = "/media-part/";
 export const MEDIA_PART = "media-part";
 
@@ -247,16 +248,18 @@ export function installServiceWorker(
     return Response.redirect(absolute(`/bookmarks${hash ? `#${hash}` : ""}`), 303);
   }
   /**
-   * A part of a video, from the page that shows it and from no other. Only ever a video, so that
-   * nothing from a pod can be opened as a page of the suite.
+   * A part of a video or a recording, from the page that plays it and from no other. Only ever one
+   * of these, so that nothing from a pod can be opened as a page of the suite.
    */
   async function mediaPart(event: FetchEventLike, id: string): Promise<Response> {
     const none = (status: number) =>
       new Response(null, { status, headers: { "cache-control": "no-store" } });
-    const asked = /^bytes=(\d{1,15})-/.exec(event.request.headers.get("range") ?? "");
+    const asked = /^bytes=(\d{1,15})-(\d{1,15})?$/i.exec(event.request.headers.get("range") ?? "");
     const page = asked && event.clientId ? await sw.clients.get(event.clientId) : undefined;
     if (!asked || !page) return none(404);
     const start = Number(asked[1]);
+    const end = asked[2] === undefined ? undefined : Number(asked[2]);
+    if (end !== undefined && end < start) return none(404);
     const { port1, port2 } = new MessageChannel();
     const given = await new Promise<unknown>((resolve) => {
       const late = setTimeout(() => resolve(null), 30_000);
@@ -264,13 +267,23 @@ export function installServiceWorker(
         clearTimeout(late);
         resolve(data);
       };
-      page.postMessage({ type: "media-part", id, start }, [port2]);
+      page.postMessage({ type: "media-part", id, start, ...(end === undefined ? {} : { end }) }, [
+        port2,
+      ]);
     });
     port1.close();
-    const { body, size, type } = (given ?? {}) as Record<string, unknown>;
-    if (!(body instanceof ArrayBuffer) || !body.byteLength || typeof type !== "string")
+    const { body: bytes, size, type } = (given ?? {}) as Record<string, unknown>;
+    if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || typeof type !== "string")
       return none(504);
-    if (!/^video\/[\w.+-]+$/.test(type)) return none(504);
+    if (!/^(?:audio|video)\/[\w.+-]+$/.test(type)) return none(504);
+    if (typeof size !== "number" || !Number.isSafeInteger(size) || bytes.byteLength > size - start)
+      return none(504);
+    // Safari checks the first two bytes before it will play. An already open page
+    // may still send a whole part while this newer worker is in control.
+    const body =
+      end !== undefined && end - start + 1 < bytes.byteLength
+        ? bytes.slice(0, end - start + 1)
+        : bytes;
     return new Response(body, {
       status: 206,
       headers: {
@@ -391,7 +404,10 @@ export function installServiceWorker(
     const url = new URL(request.url);
     if (url.origin !== origin) return;
     if (url.pathname.startsWith("/_next/static/")) return event.respondWith(asset(event));
-    if (url.pathname.startsWith("/media-part/") && request.destination === "video")
+    if (
+      url.pathname.startsWith("/media-part/") &&
+      (request.destination === "video" || request.destination === "audio")
+    )
       return event.respondWith(mediaPart(event, url.pathname.slice("/media-part/".length)));
     // Network-first even when the browser has not detected a lost connection.
     if (request.mode === "navigate") event.respondWith(navigate(event, url.pathname));

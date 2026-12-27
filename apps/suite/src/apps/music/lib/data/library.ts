@@ -12,6 +12,7 @@ import { Container } from "@solid/object";
 import { containerExists } from "@/lib/existing-container";
 import { createConcurrentMapper } from "@/lib/parallel";
 import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
+import { isStrongEtag } from "@/lib/strong-etag";
 import {
   createNameComparator,
   type LibraryAlbum,
@@ -24,6 +25,7 @@ import {
   loadMusic,
   type MusicDocument,
   MusicWriteError,
+  putConfirmed,
   readLibrary,
   Store,
   saveMusic,
@@ -112,9 +114,10 @@ export async function createPrivateContainers(
       },
       body: "",
     });
-    if (!response.ok && !containerExists(response))
+    const created = putConfirmed(response.status);
+    if (!created && !containerExists(response))
       throw new MusicWriteError(response.status, response.headers.get("etag"));
-    await requirePrivate(new URL(path, root).href, response.ok);
+    await requirePrivate(new URL(path, root).href, created);
   }
 }
 
@@ -161,9 +164,15 @@ export async function loadLibrary(
   // Audio is only read when it plays, and Music's own settings are read by themselves. What is
   // shared with others is a copy of songs that the library already has.
   const apart = new Set(
-    ["files/", "shared/", "preferences.json", "smart-playlists.json", "sharing.json"].map(
-      (name) => new URL(name, base).href,
-    ),
+    [
+      "files/",
+      "shared/",
+      "playback/",
+      "trash/",
+      "preferences.json",
+      "smart-playlists.json",
+      "sharing.json",
+    ].map((name) => new URL(name, base).href),
   );
   const limited = createConcurrentMapper(READS_AT_ONCE);
   /** A readable document and, for a container, its members being read. */
@@ -298,10 +307,14 @@ export const sortTracks = (tracks: readonly MusicTrack[], by: TrackSort): MusicT
   [...tracks].sort(trackOrder(by));
 
 export function requireEtag(etag: string | null): string {
-  if (!etag)
-    throw new InvalidMusicError("This storage did not provide an ETag. Refresh before saving.");
+  if (!isStrongEtag(etag))
+    throw new InvalidMusicError(
+      "This storage did not provide a strong ETag. Refresh before saving.",
+    );
   return etag;
 }
+/** A queued deletion (202) or a multi-status result (207) can still fail. */
+export const deletionConfirmed = (status: number) => [200, 204, 205].includes(status);
 export function documentUrl(storage: string, iri: string): string {
   const target = new URL(
     assertWithinPodScope(normalizePodBase(storage), iri, { allowRoot: false }),

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
@@ -754,4 +755,52 @@ describe("importing entries", () => {
     await controller.importEntries(items(3));
     expect(store.save).not.toHaveBeenCalled();
   });
+});
+
+it("keeps words and photos in one waiting edit before releasing its draft", async () => {
+  const { store, controller } = fixture();
+  const photos = [new Blob(["image"], { type: "image/png" })];
+  const staged = { ...original, ...data, etag: "journal-local-revision" };
+  const stage = vi.fn(async () => staged);
+  Object.assign(store, { stage });
+  vi.mocked(store.list).mockResolvedValue([staged]);
+  const settled = vi.fn();
+  controller.save(data, original, photos, settled);
+  await controller.settled();
+  expect(stage).toHaveBeenCalledWith(data, original, photos);
+  expect(settled).toHaveBeenCalledOnce();
+  expect(store.attach).not.toHaveBeenCalled();
+  expect(store.save).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().entries).toEqual([staged]);
+  stage.mockRejectedValueOnce(new Error("Disk is full"));
+  controller.save(data, staged, photos, settled);
+  await controller.settled();
+  expect(settled).toHaveBeenCalledOnce();
+  expect(controller.getSnapshot().failed).toMatchObject([{ data, photos }]);
+});
+
+it("carries newly queued photos into words edited while the first save was pending", async () => {
+  const { store, controller } = fixture();
+  const saving = deferred<JournalEntry>();
+  const stage = vi.fn(
+    async (_data: EntryData, _entry: JournalEntry, _photos: Blob[]) => saving.promise,
+  );
+  const image = "https://pod.example/journal/first.png";
+  const existing = "https://pod.example/journal/older.png";
+  const earlier = { ...original, images: [existing] };
+  const first = { ...earlier, etag: "journal-local-first", images: [existing, image] };
+  Object.assign(store, { stage });
+  controller.save(earlier, earlier, [new Blob(["image"])]);
+  await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce());
+  const pending = controller.getSnapshot().entries[0];
+  controller.save({ ...data, text: "Another thought", images: [] }, pending);
+  saving.resolve(first);
+  await controller.settled();
+  expect(stage).toHaveBeenLastCalledWith(
+    { ...data, text: "Another thought", images: [image] },
+    first,
+    [],
+  );
+  expect(store.attach).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toEqual([]);
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** What changing and removing must never do, whatever the pod holds or the model asks. */
 import { parseDocument } from "@jeswr/solid-docs";
 import { buildTask, buildTracker } from "@jeswr/solid-task-model";
@@ -169,10 +170,15 @@ describe("what is removed with an item", () => {
     for (const path of elsewhere) await task(path);
     const before = await snapshot();
     const { refuse } = await connect(pod.port);
-    for (const id of elsewhere)
+    for (const id of elsewhere) {
       expect(await refuse("item_remove", { ...removeTask, id }), id).toMatch(
         /not a task in the person's lists/,
       );
+      for (const change of [{ done: true }, { title: "Changed", allowShared: true }])
+        expect(await refuse("tasks_update", { id, ...change }), id).toMatch(
+          /not a task in the person's lists/,
+        );
+    }
     expect(await snapshot()).toEqual(before);
   });
 
@@ -189,6 +195,7 @@ describe("what is removed with an item", () => {
     await pod.put(id, buildTask(url(id), { title: "Milk", state: "open" }));
     const { refuse } = await connect(pod.port);
     expect(await refuse("item_remove", { ...removeTask, id })).toMatch(/imported.*change it there/);
+    expect(await refuse("tasks_update", { id, done: true })).toMatch(/imported.*change it there/);
     expect(pod.paths()).toContain(id);
   });
 
@@ -203,7 +210,39 @@ describe("what is removed with an item", () => {
     expect(await refuse("item_remove", { ...removeTask, id: TASK })).toMatch(
       /could be among what could not be read.*home\.ttl/,
     );
+    expect(await refuse("tasks_update", { id: TASK, priority: "high" })).toMatch(
+      /could be among what could not be read.*home\.ttl/,
+    );
     expect(pod.paths()).toContain(TASK);
+  });
+
+  it("refuses a task whose final address is outside the list", async () => {
+    const other = "other/milk.ttl";
+    await pod.put(other, buildTask(url(other), { title: "Milk", state: "open" }));
+    const write = vi.fn(pod.port.write);
+    const { refuse } = await connect({
+      ...pod.port,
+      write,
+      read: async (target, options) =>
+        target === url(TASK)
+          ? { ...(await pod.port.read(url(other), options)), url: url(other) }
+          : pod.port.read(target, options),
+    });
+    expect(await refuse("tasks_update", { id: TASK, done: true })).toMatch(/no such task/);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("checks the list again when retrying a task change after a conflict", async () => {
+    const write = vi.fn<PodPort["write"]>(async () => {
+      const list = "tasks/projects/home.ttl";
+      await pod.put(list, buildTracker(url(list), { title: "Home", stateStore: url("moved/") }));
+      throw Object.assign(new Error("Changed"), { status: 412 });
+    });
+    const { refuse } = await connect({ ...pod.port, write });
+    expect(await refuse("tasks_update", { id: TASK, priority: "high" })).toMatch(
+      /not a task in the person's lists/,
+    );
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it.each([

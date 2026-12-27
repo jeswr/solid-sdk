@@ -14,6 +14,7 @@ import {
   MusicWriteError,
   PlaybackEvent,
   Playlist,
+  putConfirmed,
   readLibrary,
   Store,
   saveMusic,
@@ -33,10 +34,11 @@ const pending = new WeakMap<typeof globalThis.fetch, Promise<void>>();
 export function ensureSample(
   session: Pick<PodSession, "mode" | "fetch" | "storageUrl" | "webId">,
   now = new Date(),
+  needed: (urls: readonly string[]) => Promise<void> = async () => {},
 ): Promise<void> {
   let task = pending.get(session.fetch);
   if (!task) {
-    task = seed(session, now).catch((error: unknown) => {
+    task = seed(session, now, needed).catch((error: unknown) => {
       pending.delete(session.fetch);
       throw error;
     });
@@ -117,6 +119,7 @@ export const SAMPLE_SONGS: readonly DemoSong[] = TITLES.map((title, i) => ({
 async function seed(
   session: Pick<PodSession, "mode" | "fetch" | "storageUrl" | "webId">,
   now: Date,
+  needed: (urls: readonly string[]) => Promise<void>,
 ) {
   if (session.mode !== "demo") return;
   const { fetch, storageUrl } = session;
@@ -140,7 +143,10 @@ async function seed(
   const playable = `${base}sample-songs.ttl`;
   if (await exists(playable)) return;
   const songUrl = (i: number) => `${base}files/song-${i + 1}.wav`;
-  const putSongs = () => putSampleSongs(fetch, storageUrl, songUrl);
+  const putSongs = async () => {
+    await needed(SAMPLE_SONGS.map((_, i) => songUrl(i)));
+    await putSampleSongs(fetch, storageUrl, songUrl);
+  };
   if (await exists(completed)) {
     await makeOldSamplePlayable(fetch, base, songUrl, putSongs);
     await createMissing(playable, new Store());
@@ -271,7 +277,7 @@ async function putSampleSongs(
         headers: { "Content-Type": "audio/wav", "If-None-Match": "*" },
         body: songMarker(song),
       });
-      if (!response.ok && response.status !== 412)
+      if (!putConfirmed(response.status) && response.status !== 412)
         throw new MusicWriteError(response.status, response.headers.get("etag"));
     }),
   );

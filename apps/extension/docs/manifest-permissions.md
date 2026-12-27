@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 # Manifest permissions — rationale (EXT-05)
 
 The host permission enables worker egress to user-chosen Solid servers. Explicit origin
@@ -7,7 +8,7 @@ consent, independently checked by the worker, controls which pages can use that 
 
 | Permission | Purpose |
 |---|---|
-| `storage` | Settings, recent-account display metadata, client IDs, transient PKCE parameters, and separate `solid:origin-grants` / `solid:formfill-grants` tables. Local storage is restricted to trusted extension contexts (`storage.local.setAccessLevel`, which browsers have from version 140, the manifest's minimum); page scripts and content scripts do not read grants directly. The origin table contains `{origin, profileId, scope: {pods, classes?}, createdAt, expiresAt?}`; class grants nest under their parent. Tokens and non-extractable DPoP keys remain in worker-owned profile IndexedDB. Legacy implicit grants do not authorize access. |
+| `storage` | Settings, recent accounts, client IDs, transient PKCE parameters and separate `solid:origin-grants` / `solid:formfill-grants` tables. Session storage holds unfinished save forms, undo copies, duplicate checks and tag suggestions. Local storage keeps pages waiting to be saved and records interrupted sign-outs. The extension restricts local storage to trusted extension contexts with `storage.local.setAccessLevel`. The origin table contains `{origin, profileId, scope: {pods, classes?}, createdAt, expiresAt?}` with class grants under their parent. Tokens and non-extractable DPoP keys remain in worker-owned profile IndexedDB. Legacy implicit grants do not authorize access. |
 | `identity` | Solid-OIDC authorization-code + PKCE through `chrome.identity.launchWebAuthFlow`. |
 | `sidePanel` | The persistent account surface and its “Sites with access” grants manager. |
 | `contextMenus` | The toolbar's “Open Solid side panel” menu entry, “Save page / link / selection to your pod” on web pages, and, while someone is signed in, the “Fill from pod” entry on editable controls of https pages. Form-fill clicks are routed only to the clicked tab and frame. |

@@ -11,7 +11,7 @@ import {
   saveMusic,
 } from "../model";
 import { S } from "../model/vocab";
-import { documentUrl, type Library, musicRoot, requireEtag } from "./library";
+import { deletionConfirmed, documentUrl, type Library, musicRoot, requireEtag } from "./library";
 
 export interface MusicPlaylist {
   id: string;
@@ -104,6 +104,7 @@ export async function deletePlaylist(
   fetch: typeof globalThis.fetch,
   storage: string,
   current: MusicPlaylist,
+  protect?: (deleted: DeletedPlaylist) => Promise<void>,
 ): Promise<DeletedPlaylist> {
   const url = documentUrl(storage, current.id);
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
@@ -127,6 +128,8 @@ export async function deletePlaylist(
   }
   statements.removeQuads([...doc.dataset]);
   const deleted = { playlist: current, statements };
+  if (doc.etag !== current.etag) throw new MusicWriteError(412, doc.etag);
+  await protect?.(deleted);
   if (doc.dataset.size) {
     await saveMusic(fetch, storage, url, doc.dataset, { ifMatch: requireEtag(current.etag) });
     return deleted;
@@ -135,7 +138,8 @@ export async function deletePlaylist(
     method: "DELETE",
     headers: { "If-Match": requireEtag(current.etag) },
   });
-  if (!response.ok) throw new MusicWriteError(response.status, response.headers.get("etag"));
+  if (!deletionConfirmed(response.status))
+    throw new MusicWriteError(response.status, response.headers.get("etag"));
   return deleted;
 }
 /** Undo a deletion. Whatever has been saved in that document since then stays. */
@@ -151,6 +155,19 @@ export async function restorePlaylist(
       return undefined;
     throw error;
   });
+  if (doc) {
+    // A previous restore may have succeeded even though its reply was lost.
+    const existing = new Playlist(playlist.id, doc.dataset);
+    if (existing.types.size) {
+      if (
+        existing.title !== playlist.name ||
+        (existing.strings(`${S}description`)[0] ?? "") !== playlist.description ||
+        JSON.stringify(existing.tracks) !== JSON.stringify(playlist.tracks)
+      )
+        throw new MusicWriteError(412, doc.etag);
+      return { ...playlist, etag: doc.etag };
+    }
+  }
   const dataset = new Store([...(doc?.dataset ?? []), ...statements]);
   const etag = await saveMusic(
     fetch,

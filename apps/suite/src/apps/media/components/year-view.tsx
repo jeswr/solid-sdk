@@ -1,24 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import type { MediaRecord } from "@jeswr/solid-media-log";
-import {
-  Button,
-  EmptyState,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@jeswr/suite-ui";
+import { Button, EmptyState } from "@jeswr/suite-ui";
 import { ImageDown } from "lucide-react";
 import Link from "next/link";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { useMemo, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { type DiaryKind, yearHref } from "../lib/diary";
 import { itemHref } from "../lib/links";
-import { type Goals, goalKey, MAX_GOAL } from "../lib/pod-files";
 import {
   countLabel,
   localMediaDate,
@@ -27,11 +18,13 @@ import {
   SHELF_LABELS,
   shelfKind,
 } from "../lib/view";
-import { goalPace, monthName, type YearReview, yearReview, yearsToShow } from "../lib/year";
+import { monthName, type YearReview, yearReview, yearsToShow } from "../lib/year";
 import { useMediaApp } from "../state/media-context";
 import { MediaCover } from "./cover";
-import { Field, formReader, KIND_ICONS } from "./fields";
+import { KIND_ICONS } from "./fields";
 import { Stars } from "./stars";
+import { YearComparison } from "./year-comparison";
+import { GoalsPanel, useYearGoals } from "./year-goals";
 import { YearPictureDialog } from "./year-picture";
 import { KindTabs, YearChoice } from "./year-tools";
 
@@ -113,175 +106,6 @@ function Ratings({ review }: { review: YearReview }) {
     </section>
   );
 }
-type GoalKind = DiaryKind;
-const goalName = (year: number, kind: GoalKind) =>
-  kind === "all" ? `Goal for ${year}` : `Goal for ${year}, ${SHELF_LABELS[kind]}`;
-/** The goals of a year: one for everything, and one for each kind, such as books. */
-function GoalsPanel({
-  year,
-  kind,
-  counts,
-}: {
-  year: number;
-  kind: GoalKind;
-  /** How many were finished in the year. */
-  counts: (kind: GoalKind) => number;
-}) {
-  const { files, offline } = useMediaApp();
-  const id = useId();
-  const [goals, setGoals] = useState<Goals>();
-  const [canStore, setCanStore] = useState(false);
-  const [editing, setEditing] = useState<GoalKind>();
-  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      const opened = await files();
-      const read = opened.canStore ? await opened.goals() : {};
-      if (!live) return;
-      setCanStore(opened.canStore);
-      setGoals(read);
-    })().catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [files]);
-  if (!goals || !canStore) return null;
-  const kinds: GoalKind[] = kind === "all" ? ["all", ...SHELF_KINDS] : [kind];
-  const set = kinds.filter((value) => goals[goalKey(year, value)]);
-  const free = kinds.filter((value) => !set.includes(value));
-  const save = async (value: GoalKind, next: number | undefined) => {
-    setState("saving");
-    try {
-      setGoals(await (await files()).saveGoal(goalKey(year, value), next));
-      setEditing(undefined);
-      setState("idle");
-    } catch {
-      setState("failed");
-    }
-  };
-  const stop = () => {
-    setEditing(undefined);
-    setState("idle");
-  };
-  const label = (value: GoalKind) => (value === "all" ? "Everything" : SHELF_LABELS[value]);
-  return (
-    <section className="media-panel media-goals" aria-labelledby="media-goal">
-      <h2 id="media-goal">{set.length > 1 ? `Goals for ${year}` : goalName(year, kind)}</h2>
-      {set.map((value) => {
-        const goal = goals[goalKey(year, value)] as number;
-        const done = counts(value);
-        const pace = goalPace(done, goal, year, localMediaDate());
-        return (
-          <div key={value}>
-            <p className="media-figure">
-              {done}{" "}
-              <span className="media-small">
-                of {value === "all" ? goal : countLabel(value, goal)}
-              </span>
-            </p>
-            <div
-              className="media-meter"
-              role="progressbar"
-              aria-label={goalName(year, value)}
-              aria-valuemin={0}
-              aria-valuemax={goal}
-              aria-valuenow={Math.min(goal, done)}
-            >
-              <span style={{ width: `${pace.share * 100}%` }} />
-            </div>
-            <div className="media-goal-foot">
-              <p className="media-small">{pace.message}</p>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={offline}
-                aria-label={
-                  value === "all" ? "Change goal" : `Change goal for ${SHELF_LABELS[value]}`
-                }
-                onClick={() => setEditing(value)}
-              >
-                Change
-              </Button>
-            </div>
-          </div>
-        );
-      })}
-      {editing ? (
-        <form
-          key={editing}
-          className="media-form"
-          onSubmit={(event: FormEvent<HTMLFormElement>) => {
-            event.preventDefault();
-            void save(editing, formReader(event.currentTarget).number("goal"));
-          }}
-        >
-          {free.includes(editing) && free.length > 1 && (
-            <div className="media-field">
-              <Label htmlFor={`${id}-kind`}>Count</Label>
-              <Select value={editing} onValueChange={(value) => setEditing(value as GoalKind)}>
-                <SelectTrigger id={`${id}-kind`}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {free.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {label(value)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          <Field
-            label={editing === "all" ? "Things to finish" : `${label(editing)} to finish`}
-            name="goal"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={MAX_GOAL}
-            autoFocus
-            defaultValue={goals[goalKey(year, editing)]}
-            hint="Leave empty for no goal. Only you can see it."
-          />
-          <div className="media-actions">
-            <Button type="submit" size="sm" disabled={offline || state === "saving"}>
-              Save
-            </Button>
-            <Button size="sm" variant="ghost" onClick={stop}>
-              Cancel
-            </Button>
-          </div>
-          {state === "failed" && (
-            <p role="alert" className="media-form-error">
-              Couldn't save your goal. Try again.
-            </p>
-          )}
-        </form>
-      ) : (
-        free.length > 0 && (
-          <>
-            {!set.length && (
-              <p className="media-small">
-                {kind === "all"
-                  ? "Finish a number of things this year, or of books alone, at your own pace."
-                  : "Finish a number of them this year, at your own pace."}
-              </p>
-            )}
-            <Button
-              size="sm"
-              variant={set.length ? "ghost" : "outline"}
-              disabled={offline}
-              onClick={() => setEditing(free[0])}
-            >
-              {set.length ? "Add another goal" : "Set a goal"}
-            </Button>
-          </>
-        )
-      )}
-    </section>
-  );
-}
 function Favourite({ record }: { record: MediaRecord }) {
   const { data } = record;
   return (
@@ -303,22 +127,17 @@ function Favourite({ record }: { record: MediaRecord }) {
 export function YearView({ asked, kind = "all" }: { asked: string | null; kind?: DiaryKind }) {
   const { records } = useMediaApp();
   const [picture, setPicture] = useState(false);
-  const years = yearsToShow(records);
-  const year =
-    years.find((value) => String(value) === asked) ?? Number(localMediaDate().slice(0, 4));
-  const whole = yearReview(records, year);
-  const review = kind === "all" ? whole : yearReview(ofKind(records, kind), year);
-  const goalsPanel = (
-    <GoalsPanel
-      key={`${year} ${kind}`}
-      year={year}
-      kind={kind}
-      counts={(value) =>
-        value === "all"
-          ? whole.total
-          : (whole.kinds.find((item) => item.kind === value)?.count ?? 0)
-      }
-    />
+  const file = useYearGoals();
+  const today = localMediaDate();
+  const years = yearsToShow(records, today, file.goals);
+  // Keep the year the person opened, even if a refresh removes its last finish
+  // while they're entering its first goal.
+  const year = asked && /^[1-9]\d{3}$/.test(asked) ? Number(asked) : Number(today.slice(0, 4));
+  const shown = useMemo(() => (kind === "all" ? records : ofKind(records, kind)), [records, kind]);
+  const whole = useMemo(() => yearReview(records, year), [records, year]);
+  const review = useMemo(
+    () => (kind === "all" ? whole : yearReview(shown, year)),
+    [kind, whole, shown, year],
   );
   return (
     <div className="media-year">
@@ -334,25 +153,24 @@ export function YearView({ asked, kind = "all" }: { asked: string | null; kind?:
           )}
         </div>
       </header>
-      {whole.total > 0 && <KindTabs page="year" year={year} kind={kind} />}
+      {(whole.total > 0 || years.length > 1 || kind !== "all") && (
+        <KindTabs page="year" year={year} kind={kind} />
+      )}
       {review.total === 0 ? (
-        <>
-          <EmptyState
-            headingLevel={2}
-            title={
-              whole.total
-                ? `No ${kind === "tv" ? "TV" : SHELF_LABELS[kind as "film"].toLowerCase()} finished in ${year}`
-                : "Your year starts with one finished thing"
-            }
-            body="Finish a film, series, book or game and it shows up here."
-            primaryAction={
-              <Button asChild>
-                <Link href="/media">Go to your shelf</Link>
-              </Button>
-            }
-          />
-          <div className="media-panels">{goalsPanel}</div>
-        </>
+        <EmptyState
+          headingLevel={2}
+          title={
+            kind !== "all"
+              ? `No ${kind === "tv" ? "TV" : SHELF_LABELS[kind].toLowerCase()} finished in ${year}`
+              : `Nothing finished in ${year}`
+          }
+          body="Finish a film, series, book or game and it shows up here."
+          primaryAction={
+            <Button asChild>
+              <Link href="/media">Go to your shelf</Link>
+            </Button>
+          }
+        />
       ) : (
         <>
           <div className="media-year-total">
@@ -380,45 +198,55 @@ export function YearView({ asked, kind = "all" }: { asked: string | null; kind?:
             </div>
             <Months review={review} kind={kind} />
           </section>
-          <div className="media-panels">
-            {review.favourite && <Favourite record={review.favourite} />}
-            <Ratings review={review} />
-            {goalsPanel}
-          </div>
-          <details className="media-more-fields">
-            <summary>Show as a table</summary>
-            <div className="media-table-scroll">
-              <table>
-                <caption className="sr-only">Finished in {year}, by month and kind</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Month</th>
-                    {SHELF_KINDS.map((kind) => (
-                      <th scope="col" key={kind}>
-                        {SHELF_LABELS[kind]}
-                      </th>
-                    ))}
-                    <th scope="col">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {review.months.map((items, month) => (
-                    <tr key={monthName(month)}>
-                      <th scope="row">{monthName(month)}</th>
-                      {SHELF_KINDS.map((kind) => (
-                        <td key={kind}>
-                          {items.filter(({ data }) => shelfKind(data.kind) === kind).length}
-                        </td>
-                      ))}
-                      <td>{items.length}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
         </>
       )}
+      <div className="media-panels">
+        {review.favourite && <Favourite record={review.favourite} />}
+        {review.total > 0 && <Ratings review={review} />}
+        <GoalsPanel key={`${year} ${kind}`} year={year} kind={kind} whole={whole} file={file} />
+      </div>
+      {review.total > 0 && (
+        <details className="media-more-fields">
+          <summary>Show as a table</summary>
+          <div className="media-table-scroll">
+            <table>
+              <caption className="sr-only">Finished in {year}, by month and kind</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Month</th>
+                  {SHELF_KINDS.map((kind) => (
+                    <th scope="col" key={kind}>
+                      {SHELF_LABELS[kind]}
+                    </th>
+                  ))}
+                  <th scope="col">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {review.months.map((items, month) => (
+                  <tr key={monthName(month)}>
+                    <th scope="row">{monthName(month)}</th>
+                    {SHELF_KINDS.map((kind) => (
+                      <td key={kind}>
+                        {items.filter(({ data }) => shelfKind(data.kind) === kind).length}
+                      </td>
+                    ))}
+                    <td>{items.length}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+      <YearComparison
+        year={year}
+        years={years}
+        kind={kind}
+        records={shown}
+        today={today}
+        goals={file.goals}
+      />
       {picture && <YearPictureDialog review={review} onClose={() => setPicture(false)} />}
     </div>
   );

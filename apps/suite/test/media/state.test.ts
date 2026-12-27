@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type {
   MediaEntry,
+  MediaList,
   MediaListing,
   MediaRecord,
   MediaRepository,
@@ -16,6 +17,7 @@ import {
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
+import { ListStore } from "../../src/apps/media/state/list-store";
 import { MediaStore } from "../../src/apps/media/state/media-store";
 import { noLists } from "./kit";
 
@@ -853,6 +855,76 @@ it("reads the lists with the shelf", async () => {
   vi.mocked(repo.load).mockResolvedValue({ records: [], incomplete: false, lists: [] });
   await store.load();
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ lists: [] }));
+});
+
+describe("one import of the shelf and its lists", () => {
+  const root = "https://pod.example/media/lists/";
+  const files = ["Saturday", "Sunday", "Monday"].map((title) => ({ title, items: [entry] }));
+  const first: MediaList = {
+    url: `${root}1`,
+    etag: '"1"',
+    data: { title: "SATURDAY", purpose: "collection", items: [] },
+  };
+  function importing() {
+    const repo = repository();
+    const create = vi.fn<MediaRepository["createList"]>(async (make) => {
+      const url = `${root}${crypto.randomUUID()}`;
+      return { url, etag: '"1"', data: make(url) };
+    });
+    repo.createList = create;
+    const store = new MediaStore(async () => repo);
+    const lists = new ListStore(async () => repo);
+    const run = (entries: MediaEntry[] = []) =>
+      store.importEntries(entries, 0, undefined, { files, store: lists });
+    vi.mocked(repo.load).mockResolvedValue({
+      records: [original],
+      lists: [first],
+      incomplete: false,
+    });
+    return { repo, store, lists, create, run };
+  }
+  it("checks names again and links to works first found in the full scan", async () => {
+    const { lists, create, run } = importing();
+    create.mockRejectedValueOnce(new Error("busy"));
+    expect(await run()).toMatchObject({
+      lists: { total: 3, added: 1, skipped: 1, failed: ["Sunday"] },
+    });
+    expect(lists.getSnapshot().lists.map(({ data }) => data.title)).toEqual(["SATURDAY", "Monday"]);
+    expect(lists.getSnapshot().lists[1]?.data.items[0]?.item).toBe(`${original.url}#work`);
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    {},
+    { lists: [], listsIncomplete: true },
+    { lists: [], listsUnsupported: true },
+  ])("requires the complete list of names before writing anything (%j)", async (partial) => {
+    const { repo, run, create } = importing();
+    vi.mocked(repo.load).mockResolvedValue({ records: [], incomplete: false, ...partial });
+    expect(await run([entry])).toMatchObject({ error: "incomplete-library", failed: 1 });
+    expect(repo.save).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+  it("reports a failed scan for just lists, and leaves no placeholders after a failed shelf write", async () => {
+    const { repo, run, create } = importing();
+    vi.mocked(repo.load).mockRejectedValueOnce(new Error("down"));
+    expect(await run()).toMatchObject({ error: "incomplete-library", imported: 0 });
+    vi.mocked(repo.save).mockRejectedValueOnce(new Error("down"));
+    expect(await run([{ ...entry, title: "New" }])).toMatchObject({ failed: 1 });
+    expect(create).not.toHaveBeenCalled();
+  });
+  it("cancels between lists and refuses overlapping jobs while a list is being saved", async () => {
+    const { store, create, run } = importing();
+    const saved = deferred<MediaList>();
+    create.mockReturnValueOnce(saved.promise);
+    const task = run();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await expect(run()).rejects.toThrow("already running");
+    expect(store.getSnapshot().importJob?.running).toBe(true);
+    store.cancelImport();
+    saved.resolve(first);
+    expect(await task).toMatchObject({ cancelled: true, lists: { added: 1, skipped: 1 } });
+    expect(create).toHaveBeenCalledOnce();
+  });
 });
 
 // Entries from before the day of adding was kept jumped to the front after any change.

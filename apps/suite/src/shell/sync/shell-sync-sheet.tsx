@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
@@ -14,6 +15,8 @@ import {
 /** The shell's SyncSheet and ConflictDialog, wired to the active account's outbox. */
 import { ConflictDialog, type SyncConflict, SyncSheet } from "@jeswr/suite-ui/sync";
 import { useState } from "react";
+import { EditConflict } from "./edit-conflict";
+import { editConflictId, useEditSession } from "./edit-context";
 import { useDeferredDiscard, useOutbox } from "./offline-provider";
 import { useSyncSnapshot } from "./online";
 
@@ -29,6 +32,10 @@ export function ShellSyncSheet({
   const outbox = useOutbox();
   const [conflict, setConflict] = useState<SyncConflict | null>(null);
   const [deciding, setDeciding] = useState(false);
+  const edits = useEditSession();
+  const editId =
+    conflict &&
+    edits?.outbox.conflicts().find((entry) => entry.id === editConflictId(conflict.id))?.id;
   const [discarding, setDiscarding] = useState<{ id: string; conflict: boolean } | null>(null);
   const { schedule } = useDeferredDiscard();
   const failed = () => toast("Couldn't sync this change. It is still saved on this device.");
@@ -51,8 +58,9 @@ export function ShellSyncSheet({
           if (found) setDiscarding(found);
         }}
       />
+      {deciding && editId && <EditConflict id={editId} close={() => setDeciding(false)} />}
       <ConflictDialog
-        open={deciding}
+        open={deciding && !editId}
         onOpenChange={setDeciding}
         conflict={snapshot.conflicts.find((item) => item.id === conflict?.id) ?? null}
         onChoose={(strategy) => {

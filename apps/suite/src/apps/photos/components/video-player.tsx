@@ -3,10 +3,13 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, ErrorState, formatBytes } from "@jeswr/suite-ui";
+import type { ErrorCategory } from "@jeswr/suite-sdk/errors";
+import { Button, formatBytes } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
+import { isWebKitPlayer, VIDEO_START_MS } from "../lib/browser/video-stream";
 import type { LibraryPhoto } from "../lib/data/library";
 import { downloadPhoto } from "./download";
+import { LibraryFailure } from "./library-state";
 import { useMediaSource } from "./media-source";
 import { usePhotoUrl, useVideoUrl, VIDEO_PLAYBACK_LIMIT } from "./photo-image";
 
@@ -19,14 +22,14 @@ export function VideoPlayer({
   photo: LibraryPhoto;
   autoPlay?: boolean;
   onEnded?: () => void;
-  /** It can't be shown, or not without asking. */
-  onUnplayable?: () => void;
+  /** Whether it can't be shown, or not without asking. */
+  onUnplayable?: (unplayable: boolean) => void;
 }) {
   const media = useVideoUrl(photo.contentUrl);
   const source = useMediaSource();
   const poster = usePhotoUrl(photo.thumbnailUrl);
   const video = useRef<HTMLVideoElement>(null);
-  const [failed, setFailed] = useState<"decode" | "unreachable">();
+  const [failed, setFailed] = useState<"decode" | ErrorCategory>();
   const [metadataTimedOut, setMetadataTimedOut] = useState(false);
   const [loaded, setLoaded] = useState(false);
   /** Where to go on after a part of a long video couldn't be read. */
@@ -34,18 +37,24 @@ export function VideoPlayer({
   /** Where that happened the time before. */
   const stuck = useRef<number>(undefined);
   const streamed = Boolean(media.stream);
+  const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
+  const { stream, readWhole } = media;
   useEffect(() => {
     if (!media.url || failed || loaded) return;
+    const quick = stream && isWebKitPlayer();
     const timer = setTimeout(
       () => {
+        const refusal = stream?.refusal();
+        if (refusal) return setFailed(refusal);
+        if (quick) return readWhole();
         // A file that is here says at once whether it plays; one that is on its way may not.
         setMetadataTimedOut(!streamed);
         setFailed(streamed ? "unreachable" : "decode");
       },
-      streamed ? 45_000 : 15_000,
+      quick ? VIDEO_START_MS : streamed ? 45_000 : 15_000,
     );
     return () => clearTimeout(timer);
-  }, [media.url, loaded, failed, streamed]);
+  }, [media.url, loaded, failed, stream, streamed, readWhole]);
   // Only leaving it stops a video: one that was started before its length was known plays on.
   useEffect(() => {
     if (!media.url || failed) return;
@@ -60,14 +69,16 @@ export function VideoPlayer({
   const report = useRef(onUnplayable);
   report.current = onUnplayable;
   useEffect(() => {
-    if (unplayable) report.current?.();
+    report.current?.(unplayable);
   }, [unplayable]);
   return (
     <div className="pho-viewer">
       <figure className="pho-video-stage" aria-label="Video viewer">
         {failed === "decode" ? (
           <div role="alert">
-            <p>This browser can't play this video.</p>
+            <p>
+              {native ? "Photos can't play this video." : "This browser can't play this video."}
+            </p>
             {streamed ? (
               <Button variant="outline" onClick={() => void downloadPhoto(source, photo)}>
                 Download video
@@ -94,7 +105,7 @@ export function VideoPlayer({
           <div role="alert">
             <p>
               This video is over {formatBytes(VIDEO_PLAYBACK_LIMIT)}. Photos loads the whole file
-              before it plays, which may slow down or stop this tab.
+              before it plays, which may slow down or stop {native ? "the app" : "this tab"}.
               {media.size !== undefined && ` Its size is ${formatBytes(media.size)}.`}
             </p>
             <Button variant="outline" onClick={media.loadAnyway}>
@@ -102,21 +113,20 @@ export function VideoPlayer({
             </Button>
           </div>
         ) : media.error || failed ? (
-          <ErrorState
-            error="unreachable"
-            actions={{
-              retry: () => {
-                setFailed(undefined);
-                setLoaded(false);
-                if (
-                  streamed &&
-                  stuck.current !== undefined &&
-                  Math.abs(resume.current - stuck.current) <= 1
-                )
-                  media.readWhole();
-                else if (streamed || !media.url) media.retry();
-                if (streamed) stuck.current = resume.current;
-              },
+          <LibraryFailure
+            failure={media.error ?? failed ?? "unreachable"}
+            retry={() => {
+              setFailed(undefined);
+              setLoaded(false);
+              if (
+                !media.stream?.refusal() &&
+                streamed &&
+                stuck.current !== undefined &&
+                Math.abs(resume.current - stuck.current) <= 1
+              )
+                media.readWhole();
+              else if (streamed || !media.url) media.retry();
+              if (streamed && !media.stream?.refusal()) stuck.current = resume.current;
             }}
           />
         ) : media.url ? (
@@ -145,6 +155,9 @@ export function VideoPlayer({
               onError={(event) => {
                 const code = event.currentTarget.error?.code;
                 if (streamed && loaded) resume.current = event.currentTarget.currentTime;
+                const refusal = media.stream?.refusal();
+                if (refusal) return setFailed(refusal);
+                if (streamed && !loaded && isWebKitPlayer()) return media.readWhole();
                 if (media.stream?.broken())
                   return loaded ? setFailed("unreachable") : media.readWhole();
                 setFailed(code === 3 || code === 4 ? "decode" : "unreachable");

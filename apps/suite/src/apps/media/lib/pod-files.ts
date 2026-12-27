@@ -1,14 +1,23 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * What Media keeps in the pod beside its entries: covers someone chose, and their yearly goals.
  * Both are in folders of their own inside the media folder, so the shelf never reads them as
  * entries, and both folders are proven to be the owner's alone before anything is written.
  */
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import { isStrongEtag } from "@/lib/strong-etag";
 import type { ShelfKind } from "./view";
 
 export type RequirePrivate = (container: string, created: boolean) => Promise<void>;
 export type Goals = Readonly<Record<string, number>>;
+/** A goal was changed on a different device while its form was open. */
+export class GoalChanged extends Error {
+  constructor(readonly goals: Goals) {
+    super("This goal changed on another device.");
+  }
+}
+export class UnreadableGoals extends Error {}
 export const MAX_GOAL = 999;
 /** What a goal is kept under: a year, or a year and a kind for one that counts only that. */
 export const goalKey = (year: number, kind: "all" | ShelfKind) =>
@@ -26,7 +35,7 @@ function goalsIn(file: Readonly<Record<string, unknown>>): Record<string, number
     Object.entries(file).filter((entry): entry is [string, number] => {
       const [year, goal] = entry;
       return (
-        /^\d{4}(?:-(?:film|tv|book|game))?$/.test(year) &&
+        /^[1-9]\d{3}(?:-(?:film|tv|book|game))?$/.test(year) &&
         typeof goal === "number" &&
         Number.isInteger(goal) &&
         goal > 0 &&
@@ -36,37 +45,56 @@ function goalsIn(file: Readonly<Record<string, unknown>>): Record<string, number
   );
 }
 
-export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivate) {
-  const media = new URL("media/", storage.root).href;
-  const goalsUrl = `${media}settings/goals.json`;
-  const images = new Map<string, Promise<Blob>>();
-  async function folder(name: string): Promise<string> {
-    let parent = storage.root;
-    for (const step of ["media", name]) {
-      const url = `${parent}${step}/`;
-      let created = false;
-      try {
-        await storage.head(url);
-      } catch (error) {
-        if (!missing(error)) throw error;
-        await storage.create(parent, null, { kind: "container", name: step });
-        created = true;
-      }
-      await requirePrivate(url, created);
-      parent = url;
-    }
-    return parent;
-  }
-  async function readSettings() {
+/** Each of these folders inside the one before it: made, and proven to be the owner's alone. */
+export async function privateFolder(
+  storage: StorageClient,
+  requirePrivate: RequirePrivate,
+  path: readonly string[],
+): Promise<string> {
+  let parent = storage.root;
+  for (const step of path) {
+    const url = `${parent}${step}/`;
+    let created = false;
     try {
-      const file = await storage.read(goalsUrl, { maxBytes: MAX_SETTINGS_BYTES });
-      const value: unknown = JSON.parse(await file.text());
-      const known = typeof value === "object" && value !== null && !Array.isArray(value);
-      return { stored: known ? (value as Record<string, unknown>) : {}, etag: file.etag };
+      await storage.head(url);
     } catch (error) {
-      if (missing(error)) return { stored: {}, etag: null };
-      throw error;
+      if (!missing(error)) throw error;
+      await storage.create(parent, null, { kind: "container", exactUrl: url });
+      created = true;
     }
+    await requirePrivate(url, created);
+    parent = url;
+  }
+  return parent;
+}
+export function mediaFiles(
+  storage: StorageClient,
+  requirePrivate: RequirePrivate,
+  requireMember: (url: string) => Promise<void>,
+) {
+  const media = new URL("media/", storage.root).href;
+  const settings = `${media}settings/`;
+  const goalsUrl = `${settings}goals.json`;
+  const images = new Map<string, Promise<Blob>>();
+  let shown: Goals | undefined;
+  const folder = (name: string) => privateFolder(storage, requirePrivate, ["media", name]);
+  async function readSettings() {
+    const file = await storage
+      .read(goalsUrl, { maxBytes: MAX_SETTINGS_BYTES, revalidate: true })
+      .catch((error: unknown) => {
+        if (missing(error)) return undefined;
+        throw error;
+      });
+    if (!file) return { stored: {}, etag: null, editable: true };
+    const value: unknown = JSON.parse(await file.text());
+    // Check again on opening the year, even when the goal hasn't changed. A policy
+    // set separately on this file can override the private settings folder.
+    await requirePrivate(media, false);
+    await requirePrivate(settings, false);
+    await requireMember(goalsUrl);
+    const known = typeof value === "object" && value !== null && !Array.isArray(value);
+    const editable = known && isStrongEtag(file.etag);
+    return { stored: known ? (value as Record<string, unknown>) : {}, etag: file.etag, editable };
   }
   return {
     /** Folders are found again by name, which only Solid storage promises. */
@@ -106,23 +134,46 @@ export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivat
       if (etag) await storage.delete(url, { ifMatch: etag });
     },
     async goals(): Promise<Goals> {
-      return goalsIn((await readSettings()).stored);
+      shown = goalsIn((await readSettings()).stored);
+      return shown;
     },
     /**
      * Set or clear one goal, by its `goalKey`. The rest of the file stays, also what this version
      * doesn't know: another tab or device may run a newer one.
      */
     async saveGoal(key: string, goal: number | undefined): Promise<Goals> {
-      const { stored, etag } = await readSettings();
+      const { stored, etag, editable } = await readSettings();
+      if (!editable) throw new UnreadableGoals();
+      const current = goalsIn(stored);
+      // Keep changes to other goals, ask about this one, and recognise a lost reply.
+      if (shown && current[key] !== shown[key]) {
+        if (current[key] === goal) {
+          shown = current;
+          return current;
+        }
+        // Only this goal was shown in the conflict message. The person could still
+        // switch the editor to another kind they haven't seen change yet.
+        const acknowledged = { ...shown };
+        if (current[key] === undefined) delete acknowledged[key];
+        else acknowledged[key] = current[key];
+        shown = acknowledged;
+        throw new GoalChanged(current);
+      }
       const next = { ...stored };
       if (goal === undefined) delete next[key];
       else next[key] = goal;
       const body = JSON.stringify(next);
-      const settings = await folder("settings");
+      if (new TextEncoder().encode(body).length > MAX_SETTINGS_BYTES) throw new UnreadableGoals();
       const options = { contentType: "application/json" };
       if (etag) await storage.write(goalsUrl, body, { ...options, ifMatch: etag });
-      else await storage.create(settings, body, { ...options, name: "goals.json" });
-      return goalsIn(next);
+      else {
+        await folder("settings");
+        await requireMember(goalsUrl);
+        await storage.create(settings, body, { ...options, exactUrl: goalsUrl });
+      }
+      const saved = goalsIn(next);
+      if (shown) shown = saved;
+      return saved;
     },
   };
 }

@@ -53,6 +53,8 @@ it("durably records before the debounce; reload recovers the latest draft and it
   expect(await registry()).toBe(pending);
   pending.change(note, draft, vi.fn());
   const stored = JSON.parse(localStorage.getItem(noteKey) as string);
+  expect(pending.keptAt(note.url)).toBe(stored.updatedAt);
+  expect(pending.kept(note.url)).toBe(true);
   expect(stored).toEqual({
     version: 3,
     webId,

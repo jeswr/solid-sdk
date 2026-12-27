@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import type { MediaList, MediaRecord } from "@jeswr/solid-media-log";
 import {
@@ -19,6 +20,7 @@ import {
   ListOrdered,
   Pencil,
   Plus,
+  Share2,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
@@ -46,6 +48,7 @@ import { Arrange } from "./arrange";
 import { MediaCover } from "./cover";
 import { AddByTyping } from "./list-add";
 import { ListNoteDialog } from "./list-dialogs";
+import { Confirm, isOpenToOthers, SharingPanel } from "./list-sharing";
 import { ProgressText } from "./progress";
 import { Stars } from "./stars";
 
@@ -101,8 +104,17 @@ function ListsError({ some = false, onRetry }: { some?: boolean; onRetry: () => 
     </ErrorState>
   );
 }
-export function ListsView({ onNew, onRetry }: { onNew: () => void; onRetry: () => void }) {
-  const { records, lists, offline } = useMediaApp();
+export function ListsView({
+  onNew,
+  onRetry,
+  children,
+}: {
+  onNew: () => void;
+  onRetry: () => void;
+  /** Lists of other people. */
+  children?: ReactNode;
+}) {
+  const { records, lists, offline, shared } = useMediaApp();
   const shown = useMemo(
     () => collections(lists.lists).map((list) => ({ list, view: viewList(list.data, records) })),
     [lists.lists, records],
@@ -158,7 +170,9 @@ export function ListsView({ onNew, onRetry }: { onNew: () => void; onRetry: () =
             <ListCard
               href={listHref(list)}
               title={list.data.title}
-              facts={listCount(view)}
+              facts={[listCount(view), isOpenToOthers(shared[list.url]) && "Shared"]
+                .filter(Boolean)
+                .join(" · ")}
               description={list.data.description}
               items={view.items}
             />
@@ -179,12 +193,13 @@ export function ListsView({ onNew, onRetry }: { onNew: () => void; onRetry: () =
           }
         />
       )}
+      {children}
     </div>
   );
 }
 
 function ItemState({ item: { record, finished } }: { item: ListedItem }) {
-  if (!record) return <span className="media-small">No longer on your shelf</span>;
+  if (!record) return <span className="media-small">Not on your shelf</span>;
   const { data } = record;
   return (
     <span className="media-list-state">
@@ -288,8 +303,12 @@ export function ListPage({
   onEdit: (list: MediaList) => void;
   onRetry: () => void;
 }) {
-  const { records, lists, listActions, offline, finish } = useMediaApp();
+  const { records, lists, listActions, offline, finish, shared, share, checkSharing, stopSharing } =
+    useMediaApp();
   const router = useRouter();
+  const [preparing, setPreparing] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [noting, setNoting] = useState<string>();
   const view = useMemo(
     () => (list ? viewList(list.data, records) : { items: [], finished: 0 }),
@@ -310,6 +329,23 @@ export function ListPage({
         }
       />
     );
+  const remove = async () => {
+    if (await listActions.remove(list)) router.replace(LISTS_HREF);
+  };
+  const sharing = shared[list.url];
+  const busy = offline || !!lists.saving || preparing || checking || sharing?.state === "ending";
+  const askToDelete = async () => {
+    if (isOpenToOthers(sharing)) return setDeleting(true);
+    setChecking(true);
+    try {
+      if (await checkSharing(list)) setDeleting(true);
+      else await remove();
+    } catch {
+      toast.error("Couldn't check who can open this list. It hasn't been deleted. Try again.");
+    } finally {
+      setChecking(false);
+    }
+  };
   const noted = view.items.find(({ id }) => id === noting);
   const copy = () =>
     void (async () => navigator.clipboard.writeText(listText(list.data, view)))().then(
@@ -349,6 +385,19 @@ export function ListPage({
           )}
           <IconButton
             variant="ghost"
+            label="Share list"
+            aria-busy={preparing}
+            disabled={busy || lists.unavailable || sharing?.state === "stuck"}
+            onClick={() => {
+              if (preparing) return;
+              setPreparing(true);
+              void share(list).finally(() => setPreparing(false));
+            }}
+          >
+            <Share2 size={18} aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            variant="ghost"
             label="Edit name and description"
             disabled={offline}
             onClick={() => onEdit(list)}
@@ -358,18 +407,16 @@ export function ListPage({
           <IconButton
             variant="ghost"
             label="Delete list"
-            disabled={offline}
-            onClick={() => {
-              void listActions.remove(list).then((deleted) => {
-                if (deleted) router.replace(LISTS_HREF);
-              });
-            }}
+            disabled={busy || lists.unavailable}
+            aria-busy={checking}
+            onClick={() => void askToDelete()}
           >
             <Trash2 size={18} aria-hidden="true" />
           </IconButton>
         </div>
       </div>
       {list.data.description && <p className="media-list-intro">{list.data.description}</p>}
+      <SharingPanel list={list} />
       <Finished view={view} />
       <AddByTyping list={list} />
       {view.items.length ? (
@@ -411,6 +458,19 @@ export function ListPage({
               <Link href="/media#shelf">Go to your shelf</Link>
             </Button>
           }
+        />
+      )}
+      {deleting && (
+        <Confirm
+          title={`Delete '${list.data.title}'?`}
+          body="The people you shared it with can't open it any more. You can undo deleting the list, but not the end of its sharing. Its titles stay on your shelf."
+          action="Delete"
+          busy="Deleting…"
+          run={async () => {
+            // First the others: a list that is gone could no longer say that they still see it.
+            if (await stopSharing(list)) await remove();
+          }}
+          onClose={() => setDeleting(false)}
         />
       )}
       {noted && (

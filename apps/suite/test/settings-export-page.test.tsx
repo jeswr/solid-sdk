@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -210,6 +211,18 @@ it("offers Pod Migrator for moving to another provider", () => {
   const link = screen.getByRole("link", { name: /Open Pod Migrator/ });
   expect(link.getAttribute("href")).toBe("https://jeswr.github.io/solid-sdk/pod-migrator/");
   expect(link.getAttribute("rel")).toContain("noopener");
+  expect(link.textContent).toContain("opens in a new tab");
+});
+
+it("announces that Pod Migrator opens outside the installed app", () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  try {
+    render(<ExportSettings />);
+    const link = screen.getByRole("link", { name: /Open Pod Migrator/ });
+    expect(link.textContent).toContain("opens outside Solid Suite");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it("lists each app once, with the folders behind Show folders", async () => {
