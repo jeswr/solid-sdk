@@ -7,8 +7,29 @@ export async function capture(page: Page, name: string) {
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
-  await page.screenshot({
-    path: `../../artifacts/slides-check/${test.info().project.name}-${name}.png`,
-    animations: "disabled",
-  });
+  const {
+    name: project,
+    use: { colorScheme },
+  } = test.info().project;
+  const save = async (prefix: string) => {
+    await page.screenshot({
+      path: `../../artifacts/slides-check/${prefix}-${name}.png`,
+      animations: "disabled",
+    });
+  };
+  await save(project);
+  if (colorScheme === "light") {
+    try {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      await save(project.replace(/-light$/, "-dark"));
+    } finally {
+      await page.emulateMedia({ colorScheme });
+    }
+  }
 }

@@ -109,6 +109,7 @@ import { ShareDeck } from "./share-deck";
 import { shortcutKeys } from "./shortcut-keys";
 import type { LookChange } from "./slide-choices";
 import { SlideSessionContext } from "./slide-picture";
+import { useSlideRoom } from "./slide-presence";
 import { type SlideField, SlideStage, type UpdateSlide, ViewedSlide } from "./slide-stage";
 import { useCopyDeck } from "./use-copy-deck";
 import { useDeckRefresh } from "./use-deck-refresh";
@@ -881,6 +882,19 @@ export function DeckEditor({
     else setEditor(editors.current.body ?? null);
   }, []);
   const saved = store.isSaved(url);
+  const presence = useSlideRoom(
+    session,
+    saved &&
+      item.etag &&
+      !readOnly &&
+      !unreadable &&
+      !refused &&
+      !slides.conflicts.some((conflict) => conflict.url === url)
+      ? url
+      : undefined,
+    deck.created.toISOString(),
+    own,
+  );
   const present = (notes: boolean) => {
     const id = crypto.randomUUID();
     if (notes) {
@@ -1376,6 +1390,7 @@ export function DeckEditor({
               ) : (
                 <SlideStage
                   key={slide.id}
+                  presence={presenting || printing ? undefined : presence}
                   slide={slide}
                   deck={deck}
                   textBeside={besideOn === slide.id}

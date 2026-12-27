@@ -599,6 +599,22 @@ describe("delete with undo", () => {
     store.resolveConflict(false);
     expect(store.getSnapshot()).toMatchObject({ decks: [], conflict: null });
   });
+  it("offers the draft as a copy when a manual retry finds the file has gone", async () => {
+    const { store, repo } = setup();
+    const { url } = item();
+    vi.mocked(repo.save)
+      .mockRejectedValueOnce({ status: 403 })
+      .mockRejectedValueOnce(Object.assign(new Error("gone"), { code: "not-found" }));
+    store.edit(url, newDeck("Last words"));
+    await store.flush();
+    expect(store.getSnapshot().refused).toEqual([url]);
+    await store.flush(false, false, url);
+    expect(store.getSnapshot()).toMatchObject({
+      pending: 0,
+      refused: [],
+      conflict: { url, missing: true, local: { name: "Last words" } },
+    });
+  });
   it("saves the last edits before the file goes to Trash, also after a reload", async () => {
     const { store, repo, persist } = setup();
     store.edit(item().url, newDeck("Edited"));

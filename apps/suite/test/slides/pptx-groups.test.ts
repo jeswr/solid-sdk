@@ -106,6 +106,17 @@ it("keeps descriptions with shapes, lines and groups in PowerPoint", () => {
   ];
   expect(back(objects).map(({ alt }) => alt)).toEqual(objects.map(({ alt }) => alt));
 });
+it("keeps an animated shape when a placeholder has no name", () => {
+  const parts = unzipSync(file(deckOf([{ text: "First", entranceClick: 1 }])));
+  const part = "ppt/slides/slide1.xml";
+  const xml = strFromU8(parts[part] as Uint8Array).replace(' name="Title"', "");
+  const { deck, skipped } = readPptx(zip({ ...parts, [part]: xml }), "Title.pptx");
+  expect(deck.slides[0]).toMatchObject({
+    title: "Title",
+    objects: [{ text: "First", entranceClick: 1 }],
+  });
+  expect(skipped.size).toBe(0);
+});
 it("keeps named movable objects and their entrances when another editor removes extensions", () => {
   const table = {
     text: "| Year | Count |\n| --- | --- |\n| 2030 | 9 |",

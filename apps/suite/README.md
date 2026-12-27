@@ -123,7 +123,13 @@ sign out. **Trash** opens the bin in Drive, where you can restore deleted presen
   in **Comments** to recover unsent text. Each tab keeps its own drafts.
   Check what was posted before sending again. Mentions stay in the open tab.
 
-Open windows refresh after a save and on return to a presentation. Slides combines
+Open windows refresh after a save and on return to a presentation. When the
+presentation's storage offers a live relay and connects you, other editors on
+the same slide can see your pointer and the objects you select. Their names
+are self-reported. Slide text and speaker notes stay out of cursor messages.
+The demo and pods without a relay show saved changes only.
+
+Slides combines
 independent edits using the last common version. When the same part changes twice,
 you can download your version, keep it as a copy or use the saved one. If the
 file has disappeared, for example after another tab moved it to Trash, keep a

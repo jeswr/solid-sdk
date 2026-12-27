@@ -38,6 +38,9 @@ test("two tabs see each other's independent edits and undo only their own", asyn
   await expect(title(other)).toHaveValue("Late spring");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(other.getByRole("dialog")).toHaveCount(0);
+  // A local demo has no relay. A second tab still receives saved edits.
+  await expect(page.locator(".sld-peers")).toHaveCount(0);
+  await expect(other.locator(".sld-peers")).toHaveCount(0);
   await other.getByRole("button", { name: /^Undo/ }).click();
   await expect(notes(other)).toHaveValue("");
   await expect(title(other)).toHaveValue("Late spring");
