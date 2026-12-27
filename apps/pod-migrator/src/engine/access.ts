@@ -15,6 +15,7 @@ import {
   requireStored,
   serialize,
 } from "./rdf.js";
+import { lockPrefix } from "./record.js";
 import { download, ResourceReadError } from "./resource-body.js";
 import { isTemporary, PauseError, pauseFor } from "./retry.js";
 import { type AcpDialect, readAcp, writeAcp } from "./systems/acp.js";
@@ -168,22 +169,26 @@ export async function readAccess(
   if (requireSpecific) await assertSpecificAccess(resource, url, undefined, document);
   return document;
 }
-/**
- * Whether these are exactly the rules this app gives a new file until it is shared. Rules that say
- * the same in other words are somebody else's, so they are never replaced without a word.
- */
-export async function isOwnLock(
+/** Checks the shape of the lock, not who wrote this version. */
+export async function isOwnerLock(
   side: PodSide,
   resource: string,
   document: AccessDocument,
   system: AccessSystem,
   dialect: AcpDialect,
+  marker?: string,
 ): Promise<boolean> {
   const policy = ownerPolicy(side.ownerWebId, resource.endsWith("/"));
+  const name = document.policy.grants[0]?.source.node.split("#")[0];
+  const prefix = marker
+    ? lockPrefix(document.url, marker)
+    : name?.startsWith(lockPrefix(document.url, ""))
+      ? name
+      : document.url;
   const written =
     system === "wac"
-      ? await writeWac(policy, resource, document.url)
-      : await writeAcp(policy, resource, document.url, dialect);
+      ? await writeWac(policy, resource, document.url, prefix)
+      : await writeAcp(policy, resource, document.url, dialect, prefix);
   // Servers may add or leave out types, which change nothing here.
   const statements = async (turtle: string) =>
     new Store(
@@ -202,12 +207,17 @@ export async function writeAccess(
   dialect: AcpDialect,
   conditional: { ifMatch?: string; ifNoneMatch?: "*"; beforeRetry?: () => Promise<void> } = {},
   mergeDocument?: AccessDocument,
+  marker?: string,
 ): Promise<Response> {
   assertNotWider(scopePolicy(policy, "resource"), ownerPolicy(side.ownerWebId));
   if (resource.endsWith("/"))
     assertNotWider(scopePolicy(policy, "members"), ownerPolicy(side.ownerWebId));
   if (system === "unknown") throw new TypeError("Cannot lock an unknown access system");
-  const prefix = mergeDocument ? `${url}?migration=${crypto.randomUUID()}` : url;
+  const prefix = marker
+    ? lockPrefix(url, marker)
+    : mergeDocument
+      ? lockPrefix(url, crypto.randomUUID())
+      : url;
   let turtle =
     system === "wac"
       ? await writeWac(policy, resource, url, prefix)

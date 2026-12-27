@@ -276,7 +276,7 @@ it.each([
   "open",
   "unknown version",
   "owner",
-])("only accepts an exact, versioned owner lock that the server added on create (%s)", async (kind) => {
+])("preserves even an exact, versioned owner lock that appeared during create (%s)", async (kind) => {
   const { target, to, review } = await shared();
   const run = await review();
   const rules = await acl(target, to, kind === "open" ? policy(grant()) : policy());
@@ -290,22 +290,27 @@ it.each([
       );
   };
   const result = await run();
+  expect(result.verified).toBe(false);
+  expect(result.failed[0]?.error).toContain(
+    kind === "unknown version" ? "require an ETag" : "changed after write",
+  );
+  expect(target.data.get(to)?.bytes.length).toBe(0);
+  expect(
+    target.requests.filter(({ method, url }) => method === "PUT" && url === target.acl(to)),
+  ).toHaveLength(0);
   if (kind === "owner") {
-    expect(result).toMatchObject({ verified: true, copied: [to] });
+    const lock = target.access.get(target.acl(to));
+    const resume = await review({ "target-exists": "overwrite" });
+    expect(await resume()).toMatchObject({ verified: true, copied: [to], stillPrivate: [to] });
+    expect(target.access.get(target.acl(to))).toBe(lock);
+    const approve = await review({ "not-shared": "per-resource" });
+    expect(await approve()).toMatchObject({ verified: true, copied: [] });
     expect(
       target.requests
         .find(({ method, url }) => method === "PUT" && url === target.acl(to))
         ?.headers.get("if-match"),
-    ).toBeTruthy();
-  } else {
-    expect(result.verified).toBe(false);
-    expect(result.failed[0]?.error).toContain(
-      kind === "open" ? "changed after write" : "require an ETag",
-    );
-    expect(target.data.get(to)?.bytes.length).toBe(0);
-    expect(
-      target.requests.filter(({ method, url }) => method === "PUT" && url === target.acl(to)),
-    ).toHaveLength(0);
+    ).toBe(lock?.etag);
+    expect(await target.permissions(to)).toEqual(new Set(["read"]));
   }
 });
 

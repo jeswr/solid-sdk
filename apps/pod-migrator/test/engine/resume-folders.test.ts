@@ -68,7 +68,15 @@ it.each([
       next.report.find((item) => item.resourceUrl === from && item.kind === "target-exists")
         ?.recommended,
     ).toBe("overwrite");
-  const result = await executeMigration(finalizePlan(next, resolve(next)), sides);
+  if (delivered)
+    expect(next.report.find((i) => i.kind === "not-shared")).toMatchObject({
+      recommended: "owner-only",
+      affected: [from],
+    });
+  const result = await executeMigration(
+    finalizePlan(next, resolve(next, { "not-shared": "per-resource" })),
+    sides,
+  );
   expect(result).toMatchObject({ verified: true, failed: [], copied: delivered ? [] : [to] });
   expect(
     target.requests.slice(before).filter((r) => r.method === "PUT" && r.url === to),
@@ -152,7 +160,11 @@ it.each([
   expect(declined.aclWritten).toEqual([]);
   expect(declined.copied).toEqual([]);
   expect(declined.skipped).toContainEqual({ url: from, reason: reasons.notChosen });
-  const result = await executeMigration(finalizePlan(next, resolve(next)), options);
+  if (kind === "empty file with a normalized media type") expect(question.recommended).toBe("skip");
+  const result = await executeMigration(
+    finalizePlan(next, resolve(next, { finish: "per-resource" })),
+    options,
+  );
   expect(result).toMatchObject({ verified: true, failed: [] });
   expect(await target.permissions(to)).toEqual(new Set());
   expect(await target.permissions(to, { agent: stranger })).toEqual(new Set(["read"]));
@@ -357,7 +369,7 @@ async function example(writeEtags = false) {
 
 it("can close the tab after every delivered request and resume without a broader permission at any write", async () => {
   const attempt = async (cut: number) => {
-    const { source, target, sides, check, run } = await example();
+    const { source, target, sides, check } = await example();
     const stop = new AbortController();
     const history: string[] = [];
     const violations: string[] = [];
@@ -410,7 +422,15 @@ it("can close the tab after every delivered request and resume without a broader
       expect(result.cancelled).toBe(true);
       sides.source = source.side();
       sides.target = target.side();
-      const resumed = await run();
+      const next = await planMigration(sides);
+      // The owner recognizes the item and explicitly approves finishing
+      // when a crash prevented the move from recording a server version.
+      for (const item of next.report) {
+        if (item.kind === "not-shared") expect(item.recommended).toBe("owner-only");
+        if (item.kind === "finish") expect(item.severity).toBe("needs-decision");
+      }
+      const approved = resolve(next, { finish: "per-resource", "not-shared": "per-resource" });
+      const resumed = await executeMigration(finalizePlan(next, approved), sides);
       expect(resumed).toMatchObject({ verified: true, failed: [] });
       expect(resumed.stillPrivate).toBeUndefined();
     } else expect(result.verified).toBe(true);

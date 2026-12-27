@@ -6,7 +6,7 @@ import { ExportLimitError, inventoryPod } from "@jeswr/pod-export";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { groupBy } from "../group-by.js";
-import { detectAccessSystem, isOwnLock, readAccess, readPublicGroups } from "./access.js";
+import { detectAccessSystem, isOwnerLock, readAccess, readPublicGroups } from "./access.js";
 import { PlanBlock } from "./blocked.js";
 import { type MovedContent, modified, movedContent, strongTag, versionOf } from "./content.js";
 import { checkCapacity, InventoryLimitError, MAX_ITEMS } from "./inventory-limit.js";
@@ -31,7 +31,7 @@ import {
   unionPolicies,
 } from "./policy.js";
 import { aclLink, links, parent, parse, requireOk } from "./rdf.js";
-import type { MoveJournal } from "./record.js";
+import { type MoveJournal, ownership, pendingMoves } from "./record.js";
 import { contentHash, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { pauseFor } from "./retry.js";
 import { linkedDocuments } from "./rewrite.js";
@@ -791,7 +791,8 @@ async function buildPlan(opts: {
   const dialect = target.implementation === "ess" ? "ess" : "css";
   // When durable receipts are available, an older tab's list of names can
   // never authorize sharing, even for the same account pair.
-  const recorded = new Set(opts.journal ? [] : opts.unshared);
+  const recorded = new Set(opts.unshared);
+  const recent = pendingMoves.get(target.http);
   // Sharing a folder also shares its listing. An extra child at the destination
   // is not covered by this plan's proof, even if its name looks familiar.
   const otherChildren = new Set<string>();
@@ -806,7 +807,7 @@ async function buildPlan(opts: {
   }
   const unshared: string[] = [];
   const separateChildren = new Set<string>();
-  const owned = ownerPolicy(target.ownerWebId);
+  const ownedPolicy = ownerPolicy(target.ownerWebId);
   const sourceRules = new Map<string, string>();
   for (const doc of sourceDocs.values()) if (doc) sourceRules.set(doc.url, doc.turtle);
   for (const [index, { resource }] of resources.entries()) {
@@ -881,54 +882,64 @@ async function buildPlan(opts: {
       isProfileDocument(target.ownerWebId, resource.targetUrl);
     const keepBoth = resource.besideUrl !== undefined && !targetUnreadable;
     const targetPrivate =
-      exists && !guarded && !targetUnreadable && admits(owned, targetEffective, proof);
+      exists && !guarded && !targetUnreadable && admits(ownedPolicy, targetEffective, proof);
     const targetDocument = targetDocs.get(resource.targetUrl);
-    const previous = opts.journal?.previous.get(resource.sourceUrl);
+    const local = recent?.source === source.http ? recent.rows.get(resource.sourceUrl) : undefined;
+    const previous = opts.journal
+      ? opts.journal.previous.get(resource.sourceUrl)
+      : recorded.has(resource.targetUrl) || local?.stage === "locked"
+        ? local
+        : undefined;
     const receipt =
       previous?.targetUrl === resource.targetUrl && previous.sourceUrl === resource.sourceUrl
         ? previous
         : undefined;
-    const untouched =
-      !receipt ||
-      ((!receipt.acl || receipt.acl === targetAcl) &&
-        (!receipt.aclEtag || receipt.aclEtag === targetDocument?.etag));
-    const waiting = receipt
-      ? receipt.pending &&
-        (resource.kind === "container" ||
-          (receipt.hash === matches.get(resource.sourceUrl)?.hash &&
-            (!receipt.etag ||
-              receipt.stage === "copying" ||
-              receipt.etag === targetHead.headers.get("etag"))))
-      : recorded.has(resource.targetUrl);
-    const locked =
+    const { marked, owned, lock } = ownership(receipt, targetHead, targetAcl, targetDocument);
+    const folder = resource.kind === "container";
+    const privateLock =
       targetPrivate &&
-      untouched &&
       strongTag(targetDocument?.etag) &&
-      (resource.kind === "container" || strongTag(targetHead.headers.get("etag"))) &&
-      (await isOwnLock(target, resource.targetUrl, targetDocument, targetSystem, dialect));
-    // A stop immediately after creation may leave an empty name inheriting
-    // WAC Read. It still needs a lock before any content or children. It might
-    // also belong to someone else, so require a choice even with an intent.
+      (folder || strongTag(targetHead.headers.get("etag"))) &&
+      (await isOwnerLock(target, resource.targetUrl, targetDocument, targetSystem, dialect));
+    // An intent does not identify a resource. An empty name with no rule
+    // still requires the person's approval and a fresh emptiness check.
+    const pending = receipt?.pending === true;
     const needsLock =
       exists &&
       !guarded &&
       !targetUnreadable &&
-      untouched &&
       !targetDocument &&
-      receipt?.pending === true &&
+      pending &&
       (receipt.stage === "creating" || receipt.stage === "locking") &&
       (!receipt.etag || receipt.etag === targetHead.headers.get("etag")) &&
       (targetPrivate ||
-        (targetSystem === "wac" && admits(owned, changesOnly(targetEffective), proof))) &&
-      (resource.kind === "container"
+        (targetSystem === "wac" && admits(ownedPolicy, changesOnly(targetEffective), proof))) &&
+      (folder
         ? !parents.has(resource.targetUrl)
         : strongTag(targetHead.headers.get("etag")) &&
           targetHead.headers.get("content-length") === "0" &&
           empty.has(resource.sourceUrl));
+    // Losing the lock response loses its validator. Even our own marker
+    // could have been saved again by the owner. Leave it alone by default.
+    const askFinish =
+      pending &&
+      privateLock &&
+      receipt.stage === "locking" &&
+      !receipt.aclEtag &&
+      !!receipt.marker &&
+      (folder ? !parents.has(resource.targetUrl) : marked) &&
+      (await isOwnerLock(
+        target,
+        resource.targetUrl,
+        targetDocument,
+        targetSystem,
+        dialect,
+        receipt.marker,
+      ));
     const resumeFolder =
-      resource.kind === "container" &&
-      (locked || needsLock) &&
-      waiting &&
+      folder &&
+      pending &&
+      ((privateLock && owned) || needsLock || askFinish) &&
       !otherChildren.has(resource.targetUrl);
     const kept =
       exists &&
@@ -937,22 +948,21 @@ async function buildPlan(opts: {
       !resumeFolder;
     const canReplace =
       (noWider || needsLock) && strongTag(targetHead.headers.get("etag")) && !targetUnreadable;
-    const unchangedCopy = canReplace && untouched && unchangedCopies.has(resource.sourceUrl);
-    // Empty files deliberately put there after a completed move are edits too.
+    const unchangedCopy = canReplace && owned && unchangedCopies.has(resource.sourceUrl);
     const fillEmpty =
       canReplace &&
-      untouched &&
-      (!receipt ||
-        (receipt.pending === true &&
-          (!receipt.etag || receipt.etag === targetHead.headers.get("etag")))) &&
-      empty.has(resource.sourceUrl);
-    if (needsLock && resumeFolder)
+      pending &&
+      empty.has(resource.sourceUrl) &&
+      ((privateLock && owned) || (needsLock && marked));
+    if ((needsLock && (resumeFolder || !marked)) || askFinish)
       report.push({
         ...reportItem(
           "target-exists",
           resource.sourceUrl,
-          "The last move started creating this item. It is empty and has no rules of its own.",
-          ["per-resource", "skip", "abort"],
+          "The earlier move stopped at an empty item. Check that this one belongs to that move before finishing here.",
+          askFinish || !folder
+            ? ["skip", "per-resource", "abort"]
+            : ["per-resource", "skip", "abort"],
           "finish",
         ),
         kind: "finish",
@@ -1075,10 +1085,10 @@ async function buildPlan(opts: {
     // Rules somebody else wrote are never replaced. A file without its own can be given some.
     if (
       resource.already &&
-      untouched &&
+      (!receipt?.aclEtag || lock || !targetDocument) &&
       targetPrivate &&
       strongTag(targetHead.headers.get("etag")) &&
-      (locked || !targetDocument)
+      (privateLock || !targetDocument)
     ) {
       const first = translatePolicy(sourceEffective, targetSystem, context).report;
       const widest = Object.fromEntries(
@@ -1087,8 +1097,11 @@ async function buildPlan(opts: {
           .map((item) => [item.id, "expand" as const]),
       );
       const { policy } = translatePolicy(sourceEffective, targetSystem, context, widest);
-      if (!admits(owned, policy, context)) {
-        sharing = (locked || needsLock) && waiting ? "again" : "ask";
+      if (!admits(ownedPolicy, policy, context)) {
+        sharing =
+          privateLock && owned && pending && receipt.hash === matches.get(resource.sourceUrl)?.hash
+            ? "again"
+            : "ask";
         if (sharing === "ask") unshared.push(resource.sourceUrl);
       }
     }
@@ -1107,7 +1120,7 @@ async function buildPlan(opts: {
       targetPrivate,
       ...(sharing ? { sharing } : {}),
       needsLock,
-      leftover: (locked || needsLock) && fillEmpty,
+      leftover: fillEmpty || askFinish || (needsLock && !folder),
       targetEtag: targetHead.headers.get("etag") ?? undefined,
       targetUnreadable,
     });
@@ -1297,7 +1310,11 @@ function* review(
         : atNewAddress(state, resource.targetUrl)),
     };
     const protectedDecision = decisions.get(`protected-target:${resource.sourceUrl}`);
-    const existingDecision = decisions.get(`target-exists:${resource.sourceUrl}`);
+    const existingDecision =
+      resource.kind === "resource" &&
+      decisions.get(`finish:${resource.sourceUrl}`) === "per-resource"
+        ? "overwrite"
+        : decisions.get(`target-exists:${resource.sourceUrl}`);
     // An existing container is never written, like the skipped root: only its contents are active.
     // Unlike "skip" this does not cascade; every descendant is still proven against its policies.
     const leftOut = isUnder(resource.sourceUrl, exclusions);

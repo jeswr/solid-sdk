@@ -266,6 +266,75 @@ describe.sequential("real CSS 7.2 migration security", () => {
     };
   }
 
+  async function interruptedMove() {
+    const old = await target("acp");
+    const next = await target("wac");
+    const source = await emptyFolder(old, "acp");
+    const destination = await emptyFolder(next, "wac");
+    const saved = new Map<string, MoveRow>();
+    const run = async (signal?: AbortSignal) => {
+      const journal = {
+        previous: structuredClone(saved),
+        async put(row: MoveRow) {
+          saved.set(row.sourceUrl, structuredClone(row));
+        },
+      };
+      const sides = { source, target: destination, leaving: true, journal };
+      const plan = await planMigration(sides);
+      const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
+      return executeMigration(finalizePlan(plan, choices), { ...sides, signal });
+    };
+    function intercept(fetcher: typeof fetch) {
+      destination.http = createPodHttp({
+        root: destination.root,
+        allowInsecureLoopback: true,
+        fetch: fetcher,
+      });
+    }
+    return { old, next, source, destination, saved, run, intercept };
+  }
+
+  it("preserves a private folder when its owner saved the same lock again after a lost reply", async () => {
+    const { old, next, source, destination, saved, run, intercept } = await interruptedMove();
+    const from = `${source.root}photos/`,
+      to = `${destination.root}photos/`;
+    await putFixture(source, "photos/", "");
+    await setAccess(source, "acp", from, [
+      ownerRule(old.webId, true),
+      { public: true, scope: "both", allow: ["read"] },
+    ]);
+    const stop = new AbortController();
+    intercept(async (url, init) => {
+      stop.signal.throwIfAborted();
+      const response = await next.fetch(url, init);
+      if (url === `${to}.acl` && init?.method === "PUT" && response.ok) {
+        await response.arrayBuffer();
+        stop.abort();
+        stop.signal.throwIfAborted();
+      }
+      return response;
+    });
+    expect((await run(stop.signal)).cancelled).toBe(true);
+    expect(saved.get(from)?.stage).toBe("locking");
+    intercept(next.fetch);
+    const link = accessLink(await destination.http.head(to), to);
+    const lock = () => destination.http.get(link, { accept: "text/turtle" });
+    const previous = await lock();
+    const tag = previous.headers.get("etag") as string;
+    const edit = await destination.http.put(link, await previous.text(), {
+      ifMatch: tag,
+      contentType: "text/turtle",
+    });
+    expect(edit.ok).toBe(true);
+    const changed = (await lock()).headers.get("etag");
+    expect(changed).not.toBe(tag);
+    expect((await boundedFetch(to)).status).toBe(401);
+    const result = await run();
+    expect((await boundedFetch(to)).status).toBe(401);
+    expect((await lock()).headers.get("etag")).toBe(changed);
+    expect(result.aclWritten).toEqual([]);
+  });
+
   it("finishes folder sharing after a stop, a 429 and a lost PUT reply, leaving broken Turtle behind", async () => {
     const old = await target("acp");
     const next = await target("wac");

@@ -1,0 +1,127 @@
+// AUTHORED-BY GPT-6.3 Astra
+import { expect, it } from "vitest";
+import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
+import type { MoveRow } from "../../src/engine/record.js";
+import { acl, grant, pods, policy, resolve } from "./helpers.js";
+
+async function move(folder: boolean, system: "wac" | "acp" = "wac") {
+  const { source, target } = await pods("acp", system);
+  target.writeEtags = false;
+  const path = folder ? "photos/" : "note";
+  const from = source.root + path,
+    to = target.root + path;
+  source.store(from, folder ? "" : "shared", folder ? "text/turtle" : "text/plain");
+  source.setAcl(
+    from,
+    await acl(source, from, policy(grant(undefined, { appliesTo: folder ? "both" : "resource" }))),
+  );
+  const rows = new Map<string, MoveRow>();
+  const stop = new AbortController();
+  const close = () => {
+    stop.abort();
+    stop.signal.throwIfAborted();
+  };
+  const run = async (cut?: MoveRow["stage"]) => {
+    const options = {
+      source: source.side(),
+      target: target.side(),
+      leaving: true,
+      journal: {
+        previous: structuredClone(rows),
+        async put(row: MoveRow) {
+          rows.set(row.sourceUrl, structuredClone(row));
+          if (row.stage === cut) close();
+        },
+      },
+    };
+    const plan = await planMigration(options);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+      ...options,
+      signal: cut ? stop.signal : undefined,
+    });
+    return { plan, result };
+  };
+  return { source, target, from, to, rows, run, close };
+}
+
+it.each([
+  "wac",
+  "acp",
+] as const)("a creation intent cannot authorize sharing someone else's identical %s file", async (system) => {
+  const { target, from, to, run } = await move(false, system);
+  expect((await run("creating")).result.cancelled).toBe(true);
+  expect(target.data.has(to)).toBe(false);
+  target.store(to, "shared");
+  target.setAcl(to, await acl(target, to));
+  const before = target.access.get(target.acl(to));
+  const { result } = await run();
+  expect(result.stillPrivate).toContain(to);
+  expect(result.skipped).toContainEqual({ url: from, reason: "It is already in the new pod" });
+  expect(target.access.get(target.acl(to))).toBe(before);
+  expect(await target.permissions(to)).toEqual(new Set());
+});
+
+it.each([
+  false,
+  true,
+])("a new empty file keeps its own rule when the person replaces only its content (intent %s)", async (intent) => {
+  const { target, to, source, from, run, rows } = await move(false);
+  if (intent) expect((await run("creating")).result.cancelled).toBe(true);
+  target.store(to, "");
+  target.setAcl(to, await acl(target, to));
+  const before = target.access.get(target.acl(to));
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: { previous: rows, put: async () => {} },
+  };
+  const plan = await planMigration(sides);
+  const answer = plan.report.find((i) => i.resourceUrl === from && i.kind === "target-exists");
+  expect(answer?.recommended).toBe("per-resource");
+  const result = await executeMigration(
+    finalizePlan(plan, resolve(plan, { "target-exists": "overwrite" })),
+    sides,
+  );
+  expect(result.copied).toEqual([to]);
+  expect(result.stillPrivate).toContain(to);
+  expect(target.access.get(target.acl(to))).toBe(before);
+  expect(await target.permissions(to)).toEqual(new Set());
+});
+
+for (const folder of [false, true])
+  it.each([
+    "creation",
+    "lock",
+    "lock saved again",
+    "recorded lock",
+  ] as const)(`preserves new private rules after closing a ${folder ? "folder" : "file"} at %s`, async (at) => {
+    const { target, from, to, rows, run, close } = await move(folder);
+    target.afterWrite = (url) => {
+      if (at !== "recorded lock" && url === (at === "creation" ? to : target.acl(to))) close();
+    };
+    expect((await run("locked")).result.cancelled).toBe(true);
+    target.afterWrite = undefined;
+    expect(rows.get(from)?.aclEtag !== undefined).toBe(at === "recorded lock");
+    const written = target.access.get(target.acl(to));
+    const next =
+      at === "lock saved again" ? new TextDecoder().decode(written?.bytes) : await acl(target, to);
+    target.setAcl(to, next);
+    const edit = target.access.get(target.acl(to));
+    const file = target.data.get(to);
+    await run();
+    expect(target.access.get(target.acl(to))).toBe(edit);
+    expect(target.data.get(to)).toBe(file);
+    expect(await target.permissions(to)).toEqual(new Set());
+  });
+
+it("does not open a file saved again with identical bytes while its grant is pending", async () => {
+  const { target, from, to, run, rows } = await move(false);
+  expect((await run("copied")).result.cancelled).toBe(true);
+  expect(rows.get(from)?.etag).toBe(target.data.get(to)?.etag);
+  target.store(to, "shared");
+  const lock = target.access.get(target.acl(to));
+  const { result } = await run();
+  expect(result.stillPrivate).toContain(to);
+  expect(target.access.get(target.acl(to))).toBe(lock);
+});

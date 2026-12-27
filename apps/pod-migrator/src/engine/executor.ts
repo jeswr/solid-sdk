@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { extractMediaType } from "@jeswr/fetch-rdf";
-import { isOwnLock, readAccess, readPublicGroups, writeAccess } from "./access.js";
+import { isOwnerLock, readAccess, readPublicGroups, writeAccess } from "./access.js";
 import { movedContent, SourceChanged, strongTag, versionOf } from "./content.js";
 import { RUN_RECORD, reasons, refusedFile } from "./places.js";
 import {
@@ -29,7 +29,7 @@ import {
   requireRepresentation,
   requireStored,
 } from "./rdf.js";
-import type { MoveRow } from "./record.js";
+import { type MoveRow, pendingMoves, placeholderType } from "./record.js";
 import { contentHash, download, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { pauseFor } from "./retry.js";
 import {
@@ -190,9 +190,8 @@ export async function executeMigration(
     stage: MoveRow["stage"],
     extra?: Partial<MoveRow>,
   ) {
-    if (!state.journal) return;
     const { sourceUrl, targetUrl } = entry.state.resource;
-    const previous = receipts.get(sourceUrl) ?? state.journal.previous.get(sourceUrl);
+    const previous = receipts.get(sourceUrl) ?? state.journal?.previous.get(sourceUrl);
     const row: MoveRow = {
       ...(stage !== "creating" && previous?.targetUrl === targetUrl ? previous : {}),
       sourceUrl,
@@ -204,7 +203,7 @@ export async function executeMigration(
       aclEtag: aclEtags.get(targetUrl),
       ...extra,
     };
-    await state.journal.put(row);
+    await state.journal?.put(row);
     receipts.set(sourceUrl, row);
   }
   async function verifyContent(url: string) {
@@ -359,7 +358,7 @@ export async function executeMigration(
     url: string,
     policy: EffectivePolicy,
     mergeDocument?: AccessDocument,
-    locking?: { etag?: string; resumedFolder: boolean },
+    locking?: { etag?: string; resumedFolder: boolean; marker: string },
     recheck?: () => Promise<boolean>,
   ): Promise<boolean> {
     const acl = accessAt(url);
@@ -384,22 +383,15 @@ export async function executeMigration(
       readAccess(state.target, url, state.targetSystem, undefined, acl, true),
     ]);
     await assertSpecificAccess(url, acl, targetInventory, document);
-    let etag = aclEtags.get(url);
+    const etag = aclEtags.get(url);
     if (written.has(url) && !document)
       throw new TypeError("Target access document disappeared after write");
     if (etag && document?.etag !== etag)
       throw new TypeError("Target access document changed after write");
-    if (!etag && document) {
-      // Only a newly materialised, exact owner lock can be adopted on creation.
-      // Never adopt a new validator for a document that changed since review.
-      if (
-        !locking ||
-        !(await isOwnLock(state.target, url, document, state.targetSystem, state.dialect))
-      )
-        throw new TypeError("Target access document changed after write");
-      etag = document.etag ?? undefined;
-    }
-    if (document && !strongTag(etag)) throw new TypeError("Safe access writes require an ETag");
+    // An owner-only rule that appeared after review may be a new decision.
+    if (document && !strongTag(document.etag))
+      throw new TypeError("Safe access writes require an ETag");
+    if (!etag && document) throw new TypeError("Target access document changed after write");
     // Journal writes, link discovery and access reads can all take time.
     // Validate the contents and the old rules after those waits.
     if (recheck) {
@@ -423,6 +415,7 @@ export async function executeMigration(
         },
       },
       mergeDocument,
+      locking?.marker,
     );
     const nextEtag = response.headers.get("etag");
     if (nextEtag) aclEtags.set(url, nextEtag);
@@ -434,10 +427,13 @@ export async function executeMigration(
   }
   async function lock(entry: (typeof active)[number], etag?: string) {
     const url = entry.state.resource.targetUrl;
-    await record(entry, "locking", { etag });
+    const from = entry.state.resource.sourceUrl;
+    const marker = receipts.get(from)?.marker ?? crypto.randomUUID();
+    await record(entry, "locking", { etag, marker });
     await writeAcl(url, ownerPolicy(state.target.ownerWebId, url.endsWith("/")), undefined, {
       etag,
       resumedFolder: entry.state.exists && url.endsWith("/"),
+      marker,
     });
     // CSS does not return an ETag on PUT. Pin the version of the exact owner
     // lock before sending any bytes or creating a child in this folder.
@@ -446,7 +442,7 @@ export async function executeMigration(
     if (
       actual.url !== aclUrls.get(url) ||
       (aclEtags.has(url) && actual.etag !== aclEtags.get(url)) ||
-      !(await isOwnLock(state.target, url, actual, state.targetSystem, state.dialect))
+      !(await isOwnerLock(state.target, url, actual, state.targetSystem, state.dialect, marker))
     )
       throw new TypeError("Target access document changed after write");
     if (!strongTag(actual.etag)) throw new TypeError("Safe access writes require an ETag");
@@ -675,7 +671,7 @@ export async function executeMigration(
       checkCancel();
       current = entry.state.resource.targetUrl;
       if (!entry.state.exists) {
-        await record(entry, "creating");
+        await record(entry, "creating", { marker: crypto.randomUUID() });
         const response = requireStored(
           await state.target.http.put(current, "", {
             contentType: "text/turtle",
@@ -724,13 +720,14 @@ export async function executeMigration(
       checkCancel();
       let etag = entry.state.targetEtag;
       if (!entry.state.exists) {
-        await record(entry, "creating", { hash, contentType });
+        const marker = crypto.randomUUID();
+        await record(entry, "creating", { hash, contentType, marker });
         // Empty bytes alone cannot distinguish our interrupted create from
         // someone else's new file. Use a fresh, non-secret media parameter
         // only for the empty request. The actual upload uses the original type.
         const placeholder = requireStored(
           await state.target.http.put(current, new Uint8Array(), {
-            contentType: `${contentType}; move=${crypto.randomUUID()}`,
+            contentType: placeholderType(contentType, marker),
             ifNoneMatch: "*",
           }),
         );
@@ -807,7 +804,12 @@ export async function executeMigration(
       copies.set(current, { hash, contentType });
       result.copied.push(current);
       if (entry.opens && getsSharing(entry)) waiting.add(current);
-      await record(entry, "copied", { etag: filled.headers.get("etag") ?? undefined });
+      // CSS omits PUT validators. Capture the new content version before
+      // treating a stopped upload as a candidate for automatic sharing.
+      const version =
+        filled.headers.get("etag") ??
+        (await state.target.http.head(current, { signal: opts.signal })).headers.get("etag");
+      await record(entry, "copied", { etag: version ?? undefined });
       log("info", `Copied ${current}`);
       progress("copy", index + 1, files.length, current);
     };
@@ -994,7 +996,14 @@ export async function executeMigration(
         }
         // Do not open a changed file to anyone, even before the final check.
         if (entry.opens) {
-          await verifyContent(current);
+          const tag = await verifyContent(current);
+          if (entry.state.resource.kind === "resource") {
+            const expected = entry.shareOnly
+              ? entry.state.targetEtag
+              : receipts.get(entry.state.resource.sourceUrl)?.etag;
+            if (!strongTag(expected) || expected !== tag)
+              throw new TypeError("Target changed before sharing");
+          }
           await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
         }
         return true;
@@ -1134,6 +1143,8 @@ export async function executeMigration(
   const mentions = oldLinks.filter((url) => copies.has(url));
   if (mentions.length) result.oldLinks = mentions;
   result.unshared = waiting.size ? [...waiting] : undefined;
+  if (receipts.size)
+    pendingMoves.set(state.target.http, { source: state.source.http, rows: receipts });
   // The app awaits durable, per-item writes. Keep one final compatibility
   // record for small direct callers that still use leftUnshared().
   if (!state.journal)

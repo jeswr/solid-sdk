@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Running a move again: nothing is copied twice, a stopped run is finished, and what the person
 // changed in the meantime stays as it is.
@@ -285,9 +286,21 @@ describe.each(["wac", "acp"] as const)("sharing in a new pod with %s rules", (sy
   async function emptied(rules: "own" | "other" | "none") {
     const made = await moved(["1.txt"]);
     const { target, sides } = made;
-    await stopped(sides);
     const url = `${target.root}1.txt`;
-    target.store(url, "");
+    // Stop on the actual lock. Replacing a completed file with an empty
+    // one is an owner edit, covered separately by the ownership tests.
+    const stop = new AbortController();
+    target.afterWrite = (written) => {
+      if (written === target.acl(url)) stop.abort();
+    };
+    const plan = await planMigration(sides);
+    const first = await executeMigration(finalizePlan(plan, resolve(plan)), {
+      ...sides,
+      signal: stop.signal,
+    });
+    expect(first.cancelled).toBe(true);
+    expect(target.data.get(url)?.bytes.length).toBe(0);
+    target.afterWrite = undefined;
     const own = new TextDecoder().decode((target.access.get(target.acl(url)) as Stored).bytes);
     if (rules === "none") target.access.delete(target.acl(url));
     if (rules === "other") target.setAcl(url, own.replaceAll(/(authorization|policy)-0/g, "mine"));
@@ -317,7 +330,12 @@ describe.each(["wac", "acp"] as const)("sharing in a new pod with %s rules", (sy
   ] as const)("stays as it is on an empty file with %s rules of its own, which the report lists", async (rules) => {
     const { target, sides } = await emptied(rules);
     const before = target.access.get(target.acl(`${target.root}1.txt`));
-    const { result } = await run(sides);
+    const { result } = await run(sides, {}, (plan) => {
+      expect(plan.report.find((item) => item.kind === "target-exists")?.recommended).toBe(
+        "per-resource",
+      );
+      return resolve(plan, { "target-exists": "overwrite" });
+    });
     expect(text(target, "1.txt")).toBe("1.txt");
     expect(result.stillPrivate).toEqual([`${target.root}1.txt`]);
     expect(result.unshared).toBeUndefined();

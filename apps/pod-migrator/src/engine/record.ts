@@ -1,4 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { strongTag } from "./content.js";
+import type { AccessDocument, PodHttp } from "./types.js";
+
 /** A receipt describes a write or an intent. Never persist bodies, permissions or sessions. */
 export interface MoveRow {
   sourceUrl: string;
@@ -14,6 +17,8 @@ export interface MoveRow {
     | "verified";
   acl?: string;
   aclEtag?: string;
+  /** Random identifier recorded before creating an empty item or its owner lock. */
+  marker?: string;
   etag?: string;
   sourceVersion?: string;
   hash?: string;
@@ -24,4 +29,48 @@ export interface MoveRow {
 export interface MoveJournal {
   previous: ReadonlyMap<string, MoveRow>;
   put(row: MoveRow): Promise<void>;
+}
+
+// Direct callers can pass back a list of pending paths. Only the same live
+// clients can also supply their receipts. Names alone never authorize a grant.
+export const pendingMoves = new WeakMap<
+  PodHttp,
+  { source: PodHttp; rows: ReadonlyMap<string, MoveRow> }
+>();
+
+export const placeholderType = (type: string, marker: string) => `${type}; move=${marker}`;
+export const lockPrefix = (url: string, marker: string) => `${url}?migration=${marker}`;
+
+/** A write intent, the shape of a policy and a digest of identical data are
+ * not ownership. The server must return our marker or BOTH recorded versions.
+ * Folder representations change as children arrive. Their unique lock and
+ * a separate check of every actual child stand in for a content validator. */
+export function ownership(
+  row: MoveRow | undefined,
+  head: Response,
+  acl: string | undefined,
+  document: AccessDocument | undefined,
+) {
+  const etag = head.headers.get("etag");
+  const marked =
+    !!row?.marker &&
+    !!row.contentType &&
+    head.headers.get("content-length") === "0" &&
+    head.headers.get("content-type") === placeholderType(row.contentType, row.marker);
+  const lock =
+    !!row &&
+    !!acl &&
+    row.acl === acl &&
+    document?.url === acl &&
+    strongTag(row.aclEtag) &&
+    row.aclEtag === document.etag;
+  const content = strongTag(row?.etag) && row.etag === etag;
+  const folder =
+    !!row?.marker &&
+    row.targetUrl.endsWith("/") &&
+    !!document &&
+    document.policy.grants.some((rule) =>
+      rule.source.node.startsWith(`${lockPrefix(document.url, row.marker as string)}#`),
+    );
+  return { marked, lock, owned: lock && (content || folder) };
 }
