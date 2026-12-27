@@ -16,6 +16,7 @@ export const reasons = {
   refused: "The old pod would not let us read this file",
   rejected: "The new pod would not accept this file",
   changed: "The file changed in the old pod during the move",
+  ruleChanged: "The sharing rules in the old pod changed during the move",
   unreviewed: "We couldn’t check the old file when you chose to replace this copy",
   targetChanged: "The file in the new pod changed after you made the plan",
   tooBig: "It is too big for the room that is left, or for the new service",

@@ -9,6 +9,91 @@ import { acl, grant, pods, policy, resolve, stranger } from "./helpers.js";
 import { RdfNode } from "./rdf-node.js";
 
 it.each([
+  401,
+  403,
+  404,
+  410,
+  "new plan",
+  "tighter rule",
+  "while sharing",
+  "removed while sharing",
+] as const)("isolates a pending file from a healthy sibling after a change at %s", async (change) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  const healthy = `${source.root}z`,
+    next = `${target.root}z`;
+  source.store(from, "waiting");
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  const privateRule = await acl(source, from);
+  const previous = new Map<string, MoveRow>();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous,
+      async put(row: MoveRow) {
+        previous.set(row.sourceUrl, row);
+        if (row.sourceUrl === from && row.stage === "sharing") {
+          if (change === "while sharing") source.setAcl(from, privateRule);
+          if (change === "removed while sharing") source.data.delete(from);
+        }
+      },
+    },
+  };
+  if (change !== "new plan") {
+    const first = await planMigration(sides);
+    const stop = new AbortController();
+    const result = await executeMigration(finalizePlan(first, resolve(first)), {
+      ...sides,
+      signal: stop.signal,
+      onProgress({ phase }) {
+        if (phase === "copy") stop.abort();
+      },
+    });
+    expect(result.cancelled).toBe(true);
+  }
+  source.store(healthy, "this can move");
+  source.setAcl(healthy, await acl(source, healthy, policy(grant())));
+  const plan = await planMigration(sides);
+  const selected = finalizePlan(plan, resolve(plan));
+  if (change === "new plan" || change === "tighter rule") source.setAcl(from, privateRule);
+  const before = target.access.get(target.acl(to));
+  const result = await executeMigration(selected, {
+    ...sides,
+    onProgress({ phase, current }) {
+      if (typeof change === "number" && phase === "compare" && current === from)
+        source.denied.set(`HEAD ${from}`, change);
+    },
+  });
+  expect(target.access.get(target.acl(to))).toBe(before);
+  if (change !== "new plan") expect(await target.permissions(to)).toEqual(new Set());
+  else expect(target.data.has(to)).toBe(false);
+  if (change === 401) {
+    expect(result.paused).toBe("signin");
+    expect(result.copied).toEqual([]);
+    return;
+  }
+  expect(result.failed).toEqual([]);
+  expect(result.copied).toEqual([next]);
+  expect(await target.permissions(next)).toEqual(new Set(["read"]));
+  expect(previous.get(healthy)?.stage).toBe("verified");
+  expect(previous.get(from)?.stage).not.toBe("verified");
+  expect(result.skipped.filter((s) => s.url === from)).toEqual([
+    {
+      url: from,
+      reason:
+        change === 403
+          ? reasons.refused
+          : change === 404 || change === 410 || change === "removed while sharing"
+            ? reasons.missing
+            : expect.stringMatching(/sharing.*changed/),
+    },
+  ]);
+});
+
+it.each([
   "copy",
   "old rules",
   "new child",

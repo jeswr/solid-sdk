@@ -240,12 +240,33 @@ export async function executeMigration(
   function omit(entry: (typeof active)[number], reason: string, error: unknown) {
     const { sourceUrl, targetUrl } = entry.state.resource;
     const message = error instanceof Error ? error.message : String(error);
+    entry.skipped = true;
+    waiting.delete(targetUrl);
+    if (copies.delete(targetUrl)) {
+      outdated.add(targetUrl);
+      if (reason !== reasons.targetChanged) stillPrivate.add(targetUrl);
+    }
     omitted.add(sourceUrl);
     problems.push({ url: targetUrl, error: message });
     result.skipped.push({ url: sourceUrl, reason });
     log("warn", `${sourceUrl} — ${message}`);
   }
   const checkCancel = () => opts.signal?.throwIfAborted();
+  function checkRules(
+    entry: (typeof active)[number],
+    source: EffectivePolicy,
+    planned: EffectivePolicy,
+  ) {
+    try {
+      assertNotWider(source, planned, context);
+    } catch (error) {
+      if (entry.state.resource.kind === "container") throw error;
+      // Isolate a file only if leaving the existing rules in place is safe.
+      // A folder may already pass on wider grants to every descendant.
+      assertNotWider(source, entry.state.targetEffective, context);
+      throw new SourceChanged(reasons.ruleChanged);
+    }
+  }
   /** Created in the step that is running, so still empty. */
   let created: { entry: (typeof active)[number]; etag: string | undefined } | undefined;
   /** Whether the bytes of a file are on their way, and not the small things around it. */
@@ -324,17 +345,12 @@ export async function executeMigration(
               side === state.target,
               phase === "check-target" ? discovered : undefined,
             ).catch((error: Error) => {
-              if (phase === "preflight" && error.cause instanceof PodResponseError) {
+              if (side === state.source && error.cause instanceof PodResponseError) {
                 const reason = refusedFile(error.cause.status);
                 const entry = bySource.get(url as string);
-                if (
-                  reason &&
-                  entry &&
-                  !entry.shareOnly &&
-                  entry.state.resource.kind === "resource"
-                ) {
+                if (reason && entry?.state.resource.kind === "resource") {
+                  if (phase !== "preflight") throw new SourceChanged(reason);
                   omit(entry, reason, error);
-                  entry.skipped = true;
                   return undefined;
                 }
               }
@@ -509,8 +525,6 @@ export async function executeMigration(
         result.skipped.push({ url: sourceUrl, reason: reasons.already });
       } catch (error) {
         if (!(error instanceof SourceChanged)) throw error;
-        entry.skipped = true;
-        waiting.delete(targetUrl);
         stillPrivate.delete(targetUrl);
         omit(entry, error.reason, error);
       }
@@ -584,7 +598,7 @@ export async function executeMigration(
       ) {
         if (head.status === 401) requireOk(head);
         const error = new TypeError("Target changed after review");
-        if (entry.state.resource.kind === "container" || entry.shareOnly) throw error;
+        if (entry.state.resource.kind === "container") throw error;
         omit(entry, reasons.targetChanged, error);
         continue;
       }
@@ -610,7 +624,13 @@ export async function executeMigration(
         : entry.decision === "merge"
           ? unionPolicies(targetEffective, scopePolicy(entry.policy, "resource"))
           : entry.policy;
-      assertNotWider(sourceEffective, scopePolicy(actualPolicy, "resource"), context);
+      try {
+        checkRules(entry, sourceEffective, scopePolicy(actualPolicy, "resource"));
+      } catch (error) {
+        if (!(error instanceof SourceChanged)) throw error;
+        omit(entry, error.reason, error);
+        continue;
+      }
       const acl = aclLink(head, current, state.target.root);
       if (acl) {
         targetInventory.set(current, acl);
@@ -653,6 +673,9 @@ export async function executeMigration(
           context,
         );
     }
+    // Omitted files cannot participate in grants or justify opening a parent.
+    // Prove the remaining transitions against the new snapshot before writing.
+    active = active.filter((entry) => !entry.skipped);
     await runInSlices(proveExecutionPhases(state, resources, targetDocs), opts);
     const files = active.filter(
       (e) =>
@@ -917,6 +940,7 @@ export async function executeMigration(
         .filter(
           (e) =>
             !e.leftOut &&
+            !omitted.has(e.state.resource.sourceUrl) &&
             (written.has(e.state.resource.targetUrl) ||
               copies.has(e.state.resource.targetUrl) ||
               e.kept),
@@ -926,24 +950,10 @@ export async function executeMigration(
     // Check the original after the grant intent has committed (also on each
     // retry), and once more after reading the copy back for the final receipt.
     // A stale copy must not count as an arrival or unlock a parent folder.
-    async function currentCopy(entry: (typeof active)[number]) {
+    async function checkCurrentCopy(entry: (typeof active)[number]) {
       const { targetUrl } = entry.state.resource;
       const expected = copies.get(targetUrl);
-      if (expected) {
-        try {
-          await checkSource(entry, expected);
-        } catch (error) {
-          if (!(error instanceof SourceChanged)) throw error;
-          outdated.add(targetUrl);
-          accounted.delete(targetUrl);
-          copies.delete(targetUrl);
-          waiting.delete(targetUrl);
-          stillPrivate.add(targetUrl);
-          omit(entry, error.reason, error);
-          return false;
-        }
-      }
-      return true;
+      if (expected) await checkSource(entry, expected);
     }
     // A new child (including one added during a pause) has never been proved.
     // WAC stops at the child's own ACL. ACP adds member controls even across
@@ -1011,10 +1021,10 @@ export async function executeMigration(
             state.source.implementation,
           );
           // Includes what the folders above pass on, not only what this document says.
-          assertNotWider(
+          checkRules(
+            entry,
             currentSource,
             effectivePolicy(state.targetSystem, current, state.target.root, finalDocs),
-            context,
           );
           if (entry.opens && current.endsWith("/") && entry.decision !== "merge") {
             assertNotWider(
@@ -1049,7 +1059,7 @@ export async function executeMigration(
               throw new TypeError("Target changed before sharing");
           }
           await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
-          if (!(await currentCopy(entry))) return false;
+          await checkCurrentCopy(entry);
         }
         return true;
       };
@@ -1077,7 +1087,11 @@ export async function executeMigration(
       try {
         await share(index, entry);
       } catch (error) {
-        if (outdated.has(current)) continue;
+        if (error instanceof SourceChanged && entry.state.resource.kind === "resource") {
+          accounted.delete(current);
+          omit(entry, error.reason, error);
+          continue;
+        }
         await podFull(error, true);
         waitingForRoom = grants
           .slice(index)
@@ -1105,8 +1119,14 @@ export async function executeMigration(
       }
       if (entry.state.resource.kind === "container" && current !== state.target.root)
         folders.push(current);
-      if ((await currentCopy(entry)) && !entry.skipped && !waiting.has(current))
-        await record(entry, "verified", { etag });
+      try {
+        await checkCurrentCopy(entry);
+      } catch (error) {
+        if (!(error instanceof SourceChanged)) throw error;
+        omit(entry, error.reason, error);
+        continue;
+      }
+      if (!entry.skipped && !waiting.has(current)) await record(entry, "verified", { etag });
       progress("verify", index + 1, checked.length, current);
     }
     if (stillPrivate.size || waitingForRoom.length) {
