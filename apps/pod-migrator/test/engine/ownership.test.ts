@@ -234,3 +234,38 @@ it("leaves an unmarked folder alone if a different one appeared before a failed 
   expect(target.data.has(to)).toBe(true);
   expect(target.requests.every((r) => r.method !== "DELETE")).toBe(true);
 });
+
+it("does not open a filled file without a content version", async () => {
+  const { target, from, to, rows, run } = await move(false);
+  target.afterWrite = (url) => {
+    if (url !== to || !target.data.get(to)?.bytes.length) return;
+    target.responses.set(
+      `HEAD ${to}`,
+      () =>
+        new Response(null, {
+          headers: { link: `<${target.acl(to)}>; rel="acl"`, "content-type": "text/plain" },
+        }),
+    );
+  };
+  const { result } = await run();
+  expect(rows.get(from)?.etag).toBeUndefined();
+  expect(result.verified).toBe(false);
+  expect(await target.permissions(to)).toEqual(new Set());
+});
+
+it.each([
+  "replaced",
+  "removed",
+])("cannot claim a grant that was %s before confirming the write", async (change) => {
+  const { target, to, rows, from, run } = await move(false);
+  const replacement = await acl(target, to, policy(grant()));
+  target.afterWrite = (url) => {
+    if (url !== target.acl(to) || !target.data.get(to)?.bytes.length) return;
+    if (change === "replaced") target.setAcl(to, replacement);
+    else target.access.delete(url);
+  };
+  const { result } = await run();
+  expect(result.verified).toBe(false);
+  expect(result.failed[0]?.error).toContain("changed after write");
+  expect(rows.get(from)?.stage).toBe("sharing");
+});

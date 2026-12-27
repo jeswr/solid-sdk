@@ -211,6 +211,42 @@ it.each([
   }
 });
 const name = "photo.jpg";
+
+it("never offers to overwrite a linked page which the server protects as a description", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const page = `${source.root}page.ttl`,
+    to = `${target.root}page.ttl`;
+  const photo = source.root + name;
+  const graph = new Store();
+  new RdfNode(page, graph, DataFactory).add("https://example.org/photo", photo);
+  source.store(page, await serialize(graph), "text/turtle");
+  source.store(photo, "old", "image/jpeg");
+  const sides = { source: source.side(), target: target.side(), rewriteIris: true };
+  const first = await planMigration(sides);
+  expect((await executeMigration(finalizePlan(first, resolve(first)), sides)).verified).toBe(true);
+  const before = target.data.get(to);
+  target.store(target.root + name, "owner's new image", "image/jpeg");
+  const head = sides.target.http.head;
+  sides.target.http = {
+    ...sides.target.http,
+    head: async (url, init) => {
+      const response = await head(url, init);
+      if (url === target.root + name) {
+        response.headers.append("link", `<${to}>; rel="describedby"`);
+        response.headers.delete("content-type");
+      }
+      return response;
+    },
+  };
+  const plan = await planMigration(sides);
+  const item = plan.report.find((i) => i.resourceUrl === page && i.kind === "update-links");
+  expect(item?.options.map((o) => o.id)).toEqual(["skip", "abort"]);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result.verified).toBe(false);
+  expect(target.data.get(to)).toBe(before);
+  expect(result.skipped).toContainEqual({ url: page, reason: expect.stringMatching(/links/) });
+});
+
 async function scenario(beside = false) {
   const { source, target } = await pods("acp", "wac");
   const from = source.root + name,
