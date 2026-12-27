@@ -6,9 +6,10 @@ import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { updateYFragment, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { Doc, XmlFragment } from "yjs";
+import { normaliseImageLink } from "../../editor/image-link";
 import { protectiveLinkRel } from "../../editor/link-rel";
 import { compatibleCodeExtensions } from "./code-mark";
-import { normaliseDestination } from "./destination";
+import { normaliseDestination, normaliseImageDestination } from "./destination";
 import {
   footnoteHref,
   footnoteId,
@@ -78,6 +79,35 @@ export function normaliseNote(content: readonly JSONContent[] = []): JSONContent
     if (node.type === "hardBreak") return [{ type: "hardBreak" }];
     if (node.type === "chip")
       return node.attrs?.label ? [{ type: "text", text: String(node.attrs.label) }] : [];
+    if (node.type === "image") {
+      // A note can hold links but cannot display an image. Keep the words
+      // even when its source is a relative or otherwise unusable address.
+      const { src, alt, title, caption, link } = node.attrs ?? {};
+      const href = normaliseImageDestination(String(src));
+      const [label, ...details] = [
+        ...new Set([alt, title, caption].filter((part) => typeof part === "string" && part.trim())),
+      ];
+      const target = normaliseImageLink(
+        link ?? node.marks?.find((mark) => mark.type === "link")?.attrs,
+      );
+      if (!label && !href && !target) return [];
+      const picture = inline({
+        type: "text",
+        text: (label || "Picture") + details.map((part) => ` (${part})`).join(""),
+        ...(href && { marks: [{ type: "link", attrs: { href } }] }),
+      });
+      if (target?.href && target.href !== href) {
+        picture.push(
+          { type: "text", text: " " },
+          ...inline({
+            type: "text",
+            text: target.title || target.href,
+            marks: [{ type: "link", attrs: target }],
+          }),
+        );
+      }
+      return picture;
+    }
     if (node.text === undefined) return (node.content ?? []).flatMap(inline);
     // A note has no notes of its own.
     const text = signOf(node.marks) ? node.text.replace(SIGN, "") : node.text;
@@ -94,12 +124,13 @@ export function normaliseNote(content: readonly JSONContent[] = []): JSONContent
   const paragraphs = (node: JSONContent): JSONContent[] => {
     const parts = node.content ?? [];
     if (
+      node.type !== "image" &&
       !parts.some((part) => part.text !== undefined || /^(?:chip|hardBreak)$/.test(`${part.type}`))
     )
       return node.type === "paragraph" && !parts.length
         ? [{ type: "paragraph" }]
         : parts.flatMap(paragraphs);
-    const words = parts.flatMap(inline);
+    const words = node.type === "image" ? inline(node) : parts.flatMap(inline);
     return [{ type: "paragraph", ...(words.length ? { content: words } : {}) }];
   };
   const kept = content.flatMap(paragraphs);

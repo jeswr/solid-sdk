@@ -345,7 +345,13 @@ export function Footnotes({
   useEffect(() => {
     const present = shown.split(",");
     const next = wanted.current;
-    if (next && present.includes(next.id)) go.current(next.id, next.type);
+    if (next && present.includes(next.id)) {
+      // The opening action may still be flushing its own redraw. Let it focus
+      // the note in the same tap. Only a later arrival needs this fallback.
+      queueMicrotask(() => {
+        if (wanted.current === next) go.current(next.id, next.type);
+      });
+    }
     // Undo, or somebody else, took the note that was being written: go on in the text.
     if (focused.current && !present.includes(focused.current)) {
       focused.current = undefined;

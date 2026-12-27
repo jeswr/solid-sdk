@@ -1322,7 +1322,9 @@ function HydratedEditor({
           accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
           onChange={(event) => {
             const file = event.target.files?.[0];
-            if (file) handlers.current.image(file);
+            // A file picker can leave focus on this hidden control. Return
+            // to the writing position now so Tab reaches the description.
+            if (file && handlers.current.image(file) && editor) focusDocument(editor);
             event.target.value = "";
           }}
         />

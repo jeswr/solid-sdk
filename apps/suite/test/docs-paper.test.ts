@@ -433,6 +433,36 @@ it("keeps page setup actions in the phone keyboard area handled by the shell", (
   expect(actions?.contains(screen.getByRole("button", { name: "Cancel" }))).toBe(true);
   expect(actions?.contains(screen.getByLabelText("Footer"))).toBe(false);
 });
+it("keeps the current field in view as the page setup panel changes height", () => {
+  const callbacks = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly notify: () => void) {}
+      observe(element: Element) {
+        callbacks.set(element, this.notify);
+      }
+      disconnect() {
+        for (const [key, fn] of callbacks) if (fn === this.notify) callbacks.delete(key);
+      }
+    },
+  );
+  dialog({});
+  const footer = screen.getByLabelText("Footer");
+  const panel = footer.closest(".docs-page-setup-body") as HTMLElement;
+  const reveal = vi.spyOn(footer, "scrollIntoView");
+  footer.focus();
+  reveal.mockClear();
+  const resize = callbacks.get(panel);
+  expect(resize).toBeTypeOf("function");
+  resize?.();
+  expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  screen.getByRole("button", { name: "Cancel" }).focus();
+  resize?.();
+  expect(reveal).toHaveBeenCalledTimes(1);
+  cleanup();
+  expect(callbacks.has(panel)).toBe(false);
+});
 it("fits page setup above the touch browser keyboard until the dialog closes", () => {
   const viewport = Object.assign(new EventTarget(), { height: 640, offsetTop: 0 });
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));

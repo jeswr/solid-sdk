@@ -145,6 +145,34 @@ describe("signs and notes", () => {
     ]);
     expect(normaliseNote([])).toEqual(EMPTY_NOTE);
   });
+  it("keeps a note’s picture caption and each surrounding paragraph in reading order", () => {
+    const address = "https://pod.example/diagram";
+    const page = "https://pod.example/guide";
+    const image = {
+      type: "image",
+      attrs: {
+        alt: "Route",
+        title: "Route",
+        caption: "Turn left",
+        src: address,
+        link: { href: page },
+      },
+    };
+    const note = normaliseNote([
+      { type: "blockquote", content: [p(t("Start")), image, p(t("End"))] },
+    ]);
+    expect(note.map(jsonWords)).toEqual([
+      "Start",
+      "Route (Turn left) https://pod.example/guide",
+      "End",
+    ]);
+    expect(note[1]?.content).toMatchObject([
+      t("Route (Turn left)", link(address)),
+      t(" "),
+      t(page, link(page)),
+    ]);
+    expect(normaliseNote([{ type: "image" }])).toEqual(EMPTY_NOTE);
+  });
   it("shares notes beside the text and reads the ones that signs name", () => {
     const shared = new Doc();
     writeFootnotes(shared, { a: [p(t("One"))], b: [p(t("Two"))] });
@@ -352,6 +380,70 @@ describe("Word", () => {
 });
 
 describe("Markdown", () => {
+  it("keeps footnote picture descriptions and links through file import, saving and export", async () => {
+    const source = "Fact[^a].\n\n[^a]: ![Drawing a plan](https://pod.example/plan.png)";
+    const file = Object.assign(new File([source], "plan.md"), { text: async () => source });
+    const result = await convertImport(file, session, upload, () => {});
+    expect(read(result.json)).toEqual(["Fact{Drawing a plan}."]);
+    expect(result.skipped).toEqual([
+      { label: "Footnote pictures kept as links", count: 1, kept: true },
+    ]);
+    expect(result.html).toContain('href="https://pod.example/plan.png"');
+    expect(result.html).not.toContain("<img");
+    const saved = new Doc();
+    writeFootnotes(saved, footnotesOf(result.json));
+    const markdown = exportMarkdown(withFootnotes(result.json, saved));
+    expect(markdown).toContain("[^1]: [Drawing a plan](https://pod.example/plan.png)");
+    expect(read(importMarkdown(markdown, "again.md", "editable").json)).toEqual(read(result.json));
+  });
+
+  it("keeps pictures in place among the words of a note and counts each link once", () => {
+    const source = [
+      "Route[^a] and bus[^b]",
+      '[^a]: Take ![the **path**](https://pod.example/path "West") to ![](https://pod.example/exit).',
+      '[^b]: <img src="https://pod.example/bus" alt="Bus stop">',
+    ].join("\n\n");
+    const { json, skipped } = importMarkdown(source, "map.md", "editable");
+    expect(read(json)).toEqual(["Route{Take the path (West) to Picture.} and bus{Bus stop}"]);
+    expect(skipped).toEqual([{ label: "Footnote pictures kept as links", count: 3, kept: true }]);
+    const markdown = exportMarkdown(json);
+    for (const address of ["path", "exit", "bus"])
+      expect(markdown).toContain(`https://pod.example/${address}`);
+  });
+
+  it("keeps descriptions as ordinary words when a note cannot link to the picture", () => {
+    const source = "Text[^a]\n\n[^a]: ![Diagram](javascript:alert(1)) and ![Sketch](../file.png)";
+    const { json, skipped } = importMarkdown(source, "notes.md", "editable");
+    expect(read(json)).toEqual(["Text{Diagram and Sketch}"]);
+    expect(skipped).toEqual([{ label: "Unsafe images", count: 2 }]);
+    expect(JSON.stringify(footnotesOf(json))).not.toMatch(/javascript:|file\.png|href/);
+  });
+  it("keeps the title of a picture without a label and the words of an unsafe HTML picture", () => {
+    const source =
+      'View[^a] and key[^b]\n\n[^a]: ![](https://pod.example/map "Map")\n\n[^b]: <img src="javascript:bad()" alt="Map key"> <img title="Scale" src="bad">';
+    const { json, skipped } = importMarkdown(source, "view.md", "editable");
+    expect(read(json)).toEqual(["View{Map} and key{Map key Scale}"]);
+    expect(skipped).toEqual([
+      { label: "Footnote pictures kept as links", count: 1, kept: true },
+      { label: "Unsafe images", count: 2 },
+    ]);
+    const written = exportMarkdown(json);
+    expect(written).toContain("[Map](https://pod.example/map)");
+    expect(written).not.toContain("javascript");
+  });
+
+  it("keeps the picture address and the destination wrapped around it in a note", () => {
+    const { json, skipped } = importMarkdown(
+      'Route[^x]\n\n[^x]: [![Map](https://pod.example/map.png)](https://pod.example/guide "Guide")',
+      "map.md",
+      "editable",
+    );
+    const exported = exportMarkdown(json);
+    expect(exported).toContain("[Map](https://pod.example/map.png)");
+    expect(exported).toContain("[Guide](https://pod.example/guide)");
+    expect(skipped).toEqual([{ label: "Footnote pictures kept as links", count: 1, kept: true }]);
+  });
+
   it("leaves line breaks in HTML beside a Markdown sign in place", () => {
     const source = "<p>First<br>Last[^a]</p>\n\n[^a]: More";
     const { json } = importMarkdown(source, "notes.md", "editable");

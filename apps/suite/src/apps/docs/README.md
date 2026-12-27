@@ -44,8 +44,10 @@ Insert > Footnote or Ctrl+Alt+F creates a numbered reference. Add Shift to move
 between a reference and its note. Escape returns from the note. Notes appear
 together after the text on screen and in browser prints. Word export uses native
 footnotes. Markdown files import paired references and definitions as editable
-notes. If two definitions use one label, both and their references stay in the
-text. The Markdown reader keeps both parts as text by default for callers
+notes. The import summary counts pictures kept as links in notes. The link
+uses the picture description, which stays as text even when its address
+cannot be used. If two definitions use one label, both and their references
+stay in the text. The Markdown reader keeps both parts as text by default for callers
 that only store the body. Paste into another document to keep the notes. Inside a note,
 pasting keeps the reference numbers and words as text. References use
 a single linked character that older editors understand.

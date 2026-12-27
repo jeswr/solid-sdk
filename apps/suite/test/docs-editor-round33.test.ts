@@ -811,6 +811,28 @@ it("round36 menu Find keeps typing focus and never edits the document", async ()
   }
 });
 
+it("returns from the file picker to writing with Tab available for the picture description", async () => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
+  try {
+    const input = view.host.querySelector<HTMLInputElement>('[aria-label="Upload image"]');
+    if (!input) throw new Error("The picker needs a file input");
+    await act(async () => {
+      input.focus();
+      Object.defineProperty(input, "files", {
+        value: [new File(["image"], "image.png", { type: "image/png" })],
+      });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    await act(async () => view.body.dispatchEvent(tab));
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement?.closest('[aria-label="Describe the picture"]')).not.toBeNull();
+  } finally {
+    await view.close();
+  }
+});
+
 it.each([
   ["More formatting", "Link"],
   ["More formatting", "Insert image"],

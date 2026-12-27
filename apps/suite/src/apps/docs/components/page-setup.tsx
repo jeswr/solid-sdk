@@ -14,7 +14,6 @@ import {
   useId,
   useLayoutEffect,
   useMemo,
-  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -248,7 +247,6 @@ export function PageSetupDialog({
   done: () => void;
 }) {
   const id = useId();
-  const panel = useRef<HTMLDivElement>(null);
   // The native shell already tracks this. In a touch browser, page setup
   // uses the same inset to leave room for both the field and the buttons.
   useLayoutEffect(() => {
@@ -258,9 +256,9 @@ export function PageSetupDialog({
     )
       return trackKeyboard();
   }, []);
-  // The keyboard can arrive after the browser has scrolled to the field.
-  useLayoutEffect(() => {
-    const body = panel.current;
+  // The portal mounts after layout effects. Watch the actual scrolling panel
+  // so a keyboard arriving later keeps the field above the buttons.
+  const panel = useCallback((body: HTMLDivElement | null) => {
     if (!body || typeof ResizeObserver === "undefined") return;
     const watch = new ResizeObserver(() => {
       const field = document.activeElement;
