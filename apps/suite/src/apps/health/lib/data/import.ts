@@ -10,6 +10,7 @@ import {
   editReading,
   emptyHealthDocument,
   firstAppleIdentity,
+  HealthIoError,
   importAppleHealth,
   type Measurement,
   type MetricKind,
@@ -29,12 +30,7 @@ import {
   sameValue,
 } from "./apple-readings";
 import type { RouteCounts } from "./apple-routes";
-import {
-  type SavedWorkout,
-  type SavedYear,
-  saveAppleWorkouts,
-  type WorkoutFill,
-} from "./apple-workouts";
+import { type SavedWorkout, saveAppleWorkouts, type WorkoutFill } from "./apple-workouts";
 import {
   changeShard,
   type HealthStore,
@@ -99,8 +95,11 @@ export class PartialImportError extends Error {
       ...(workouts.written ? [some(workouts.written, "workout")] : []),
       ...(workouts.updated ? [some(workouts.updated, "workout update")] : []),
     ].join(" and ");
+    const denied = cause instanceof HealthIoError && cause.status === 403;
     super(
-      `Import stopped. ${saved} saved. What was saved is kept. You can safely import the whole file again: nothing is saved twice.`,
+      denied
+        ? `Import stopped. ${samplesWritten || workouts.written || workouts.updated ? `${saved} saved. ` : ""}Your pod refused the change. Check your write access before trying again.`
+        : `Import stopped. ${saved} saved. What was saved is kept. You can safely import the whole file again: nothing is saved twice.`,
     );
   }
 }
@@ -491,42 +490,33 @@ export async function importHealth(
     cancelled,
   });
   const report = () => options.onProgress?.(current());
-  const saveWorkouts = async () => {
-    let trying: SavedYear | undefined;
-    try {
-      await saveAppleWorkouts(
-        store,
-        owner,
-        [...workouts.values()],
-        options.fingerprint,
-        ({ added, filled, known, leftOut, tooMany, routes }) => {
-          count.routes.linked += routes.linked;
-          count.routes.known += routes.known;
-          count.routes.leftOut += routes.leftOut;
-          count.saved = [...count.saved, ...added];
-          count.filled = [...count.filled, ...filled];
-          count.updated = count.filled.length;
-          count.written = count.saved.length;
-          count.known += known;
-          count.leftOut += leftOut;
-          count.tooMany += tooMany;
-          trying = undefined;
-          report();
-          signal?.throwIfAborted();
-        },
-        (year) => {
-          trying = year;
-        },
-        options.routes ? { files: options.routes, signal, onRoutes: options.onRoutes } : { signal },
-      );
-    } catch (error) {
-      if (trying) {
-        count.saved = [...count.saved, ...trying.added];
-        count.filled = [...count.filled, ...trying.filled];
-      }
-      throw error;
-    }
-  };
+  const saveWorkouts = () =>
+    saveAppleWorkouts(
+      store,
+      owner,
+      [...workouts.values()],
+      options.fingerprint,
+      ({ added, filled, known, leftOut, tooMany, routes }) => {
+        count.routes.linked += routes.linked;
+        count.routes.known += routes.known;
+        count.routes.leftOut += routes.leftOut;
+        count.saved = [...count.saved, ...added];
+        count.filled = [...count.filled, ...filled];
+        count.updated += filled.length;
+        count.written += added.length;
+        count.known += known;
+        count.leftOut += leftOut;
+        count.tooMany += tooMany;
+        report();
+        signal?.throwIfAborted();
+      },
+      ({ added, filled }) => {
+        // Receipts for Undo only. Don't include uncertain edits in saved totals.
+        count.saved = [...count.saved, ...added];
+        count.filled = [...count.filled, ...filled];
+      },
+      options.routes ? { files: options.routes, signal, onRoutes: options.onRoutes } : { signal },
+    );
   const waiting = new Map<string, AppleReading[]>();
   let held = 0;
   const given = new Map<string, Given>();

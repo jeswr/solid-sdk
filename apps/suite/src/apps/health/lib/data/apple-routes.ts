@@ -21,8 +21,8 @@ export function ownRoute(store: Pick<HealthStore, "base">, iri: string) {
 export interface RouteReceipt {
   iri: string;
   gpx: string;
-  /** Kept only until Undo. Don't delete a replacement file, even under the same address. */
-  routeDigest: string;
+  /** Only a file we created (or whose PUT reply was lost) can be removed by Undo. */
+  routeDigest?: string;
 }
 export interface RouteCounts {
   linked: number;
@@ -49,7 +49,7 @@ export async function removeRoute(store: HealthStore, iri: string, etag: string 
 /** False for a file somebody replaced. A missing one is already undone. */
 export async function removeMatchingRoute(
   store: HealthStore,
-  receipt: RouteReceipt,
+  receipt: { iri: string; routeDigest: string },
 ): Promise<boolean> {
   const route = ownRoute(store, receipt.iri);
   const file = await store.readRoute(route.key);
@@ -88,13 +88,15 @@ export async function attachRoutes(
       else counts.leftOut++;
       // A yearly write raced a deletion or an edit. Don't leave our new file unattached.
       const prior = uploaded.get(iri);
-      if (prior && file.gpx !== gpx) await removeMatchingRoute(store, prior);
+      if (prior?.routeDigest && file.gpx !== gpx)
+        await removeMatchingRoute(store, { iri, routeDigest: prior.routeDigest });
       uploaded.delete(iri);
       continue;
     }
     let receipt = uploaded.get(iri);
     if (!receipt) {
-      if (choice.signal?.aborted) break;
+      // A later item in this batch may still have a receipt from a previous attempt.
+      if (choice.signal?.aborted) continue;
       const entry = choice.files.get(references[0] as string);
       let xml: string;
       try {
@@ -116,15 +118,9 @@ export async function attachRoutes(
       pending,
       async ({ receipt, key, xml }) => {
         if (choice.signal?.aborted) return;
-        try {
-          await store.saveRoute(key, xml, () => {
-            uploaded.set(receipt.iri, receipt);
-          });
-        } catch (error) {
-          // A definite refusal is never permission to remove a pre-existing file on Undo.
-          if (error instanceof HealthIoError && error.status < 500) uploaded.delete(receipt.iri);
-          throw error;
-        }
+        const result = await store.saveRoute(key, xml, () => uploaded.set(receipt.iri, receipt));
+        if (result === "reused") delete receipt.routeDigest;
+        uploaded.set(receipt.iri, receipt);
       },
       AT_ONCE,
     );

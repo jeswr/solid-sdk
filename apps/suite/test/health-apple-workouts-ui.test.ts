@@ -281,6 +281,32 @@ it("shows the calories of a workout that came with them, and no gap for one with
   await swim.unmount();
 });
 
+it("explains a refused calorie edit without offering to undo somebody else's work", async () => {
+  let refused = false;
+  const { show } = await healthUi(
+    "https://apple-denied.test/",
+    (inner) => async (input, init) =>
+      refused && init?.method === "PUT" && String(input).endsWith("apple-2026.ttl")
+        ? new Response(null, { status: 403 })
+        : inner(input, init),
+  );
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await exported());
+  await ready(BOTH);
+  await click(control(BOTH));
+  await says(host, "3 workouts saved.");
+  const burned =
+    '<WorkoutStatistics type="HKQuantityTypeIdentifierActiveEnergyBurned" sum="300" unit="kcal"/>';
+  await choose(await exported((await fixture).replace("<WorkoutRoute", `${burned}<WorkoutRoute`)));
+  await ready(BOTH);
+  refused = true;
+  await click(control(BOTH));
+  await says(host, "Import stopped.");
+  expect(host.textContent).toContain("Check your write access");
+  expect(host.textContent).not.toContain("Undo the workouts");
+  expect(host.textContent).not.toContain("workout update saved");
+  await unmount();
+});
 it("offers Undo when the only change was filling in missing calories", async () => {
   const { store, show } = await healthUi("https://apple-backfill.test/");
   const { host, unmount } = await show(h(ImportView));

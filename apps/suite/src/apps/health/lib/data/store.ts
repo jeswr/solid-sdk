@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
 import { createHealthStore, type HealthStoreOptions, MAX_HEALTH_BODY_BYTES } from "../model";
@@ -16,7 +17,11 @@ async function createOrConfirm(
     response.status !== 412 ||
     new Headers(init?.headers).get("if-none-match") !== "*" ||
     typeof init?.body !== "string" ||
-    url.endsWith("/")
+    url.endsWith("/") ||
+    // These callers distinguish reuse from creation for Undo. A matching
+    // resource can belong to another import. Let them handle the real 412.
+    url.endsWith("/route.gpx") ||
+    /\/workouts\/apple-\d{4}\.ttl$/.test(url)
   )
     return response;
   const existing = await fetch(url, { redirect: "error" });

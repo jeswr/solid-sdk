@@ -381,7 +381,8 @@ it("gives workouts that were saved without calories theirs, and changes nothing 
   await deleteWorkout(store, phone, fetch);
   const before = await all();
   puts.length = 0;
-  expect((await run({ xml: WITH_CALORIES })).workouts).toMatchObject({
+  const retry = (await run({ xml: WITH_CALORIES })).workouts;
+  expect(retry).toMatchObject({
     written: 0,
     known: 2,
     leftOut: 1,
@@ -390,14 +391,14 @@ it("gives workouts that were saved without calories theirs, and changes nothing 
   expect(puts).toEqual([YEAR]);
   const [swim, run2] = before as [WorkoutSummary, WorkoutSummary];
   expect(await all()).toEqual([swim, { ...run2, calories: 312.5 }]);
-  // Seen before its calories came, it is still the same workout to delete or to undo.
+  // Both passes belong to this import. Undo needs the receipt for the calorie fill too.
   await labelImportedWorkout(store, run2, { kind: kindOf(watch).kind, name: "", note: "" });
-  expect(await undoAppleWorkouts(store, first.workouts.saved)).toBe(1);
+  expect(await undoAppleWorkouts(store, first.workouts.saved, retry.filled)).toBe(1);
   expect(await all()).toEqual([]);
 });
 it("never replaces another app's energy in an unfamiliar format", async () => {
   const { run, all, store, puts } = setup();
-  await run();
+  const { workouts } = await run();
   const watch = (await all())[1] as WorkoutSummary;
   const { document, etag } = await store.read(YEAR);
   const energy = new WorkoutEnergy(watch.iri, document, DataFactory);
@@ -406,6 +407,11 @@ it("never replaces another app's energy in an unfamiliar format", async () => {
   puts.length = 0;
   expect((await run({ xml: WITH_CALORIES })).workouts.filled).toEqual([]);
   expect(puts).toEqual([]);
+  expect(await undoAppleWorkouts(store, workouts.saved)).toBe(1);
+  expect(await all()).toEqual([watch]);
+  expect(
+    new WorkoutEnergy(watch.iri, (await store.read(YEAR)).document, DataFactory).hasValue,
+  ).toBe(true);
 });
 
 it("undoes calories added to an older workout without undoing the owner's later note", async () => {

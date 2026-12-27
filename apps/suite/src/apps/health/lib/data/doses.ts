@@ -54,7 +54,7 @@ const change = (
   store: HealthStore,
   path: string,
   edit: (document: HealthDocument) => boolean,
-): Promise<void> => changeShard(store, path, edit, "doses/");
+): Promise<void> => changeShard(store, path, edit, { folder: "doses/" });
 export interface DoseLogInput {
   /** Kept for a retry, so a lost response never logs the same dose twice. */
   id: string;
@@ -122,8 +122,7 @@ export async function removeDose(
       if (!sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
       return dropDose(document, match.iri);
     },
-    "doses/",
-    stillQueued,
+    { folder: "doses/", onAttempt: stillQueued },
   );
 }
 /**

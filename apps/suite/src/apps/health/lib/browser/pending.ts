@@ -222,8 +222,7 @@ export async function writeManual(
       }
       return true;
     },
-    undefined,
-    stillQueued,
+    { onAttempt: stillQueued },
   );
 }
 
@@ -275,7 +274,6 @@ async function writeEntry(
       putDose(document, { ...dose, medication: statement.medication, patient: owner });
       return true;
     },
-    "doses/",
-    stillQueued,
+    { folder: "doses/", onAttempt: stillQueued },
   );
 }
