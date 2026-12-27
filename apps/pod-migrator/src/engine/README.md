@@ -99,9 +99,11 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
   and requires that the target owner retains control. In WAC, inherited Read alone is accepted for
   that empty moment, as it shows only the name. Other unsafe target inheritance is refused;
   owner-only output cannot remove additive ACP ancestor grants. Unknown target systems must abort.
-- Placeholder resources are created with `If-None-Match: *`, then locked, then filled using the
-  placeholder's ETag. Existing content is overwritten only by explicit choice with its reviewed
-  ETag and unchanged safe target permissions. Missing validators cause a safe failure.
+- Create new files with `If-None-Match: *`, zero bytes and `application/octet-stream; move=<uuid>`.
+  Check the exact marker before recovering a missing creation ETag. Lock before sending
+  the original type and bytes under `If-Match`. An existing file requires a replacement
+  choice bound to the reviewed destination ETag and the reviewed input version or digest.
+  Keep its existing rules. A stale comparison or failed condition blocks replacement.
 - Grants are installed deepest first. WAC-to-ACP uses explicit controls on existing resources and
   owner-only member controls, with a `per-resource` decision; future children receive no shared
   grants. Other model pairs retain safely translated member controls. Finalization also proves
@@ -157,23 +159,38 @@ content validators, and root-merge validators. Independent metadata reads run in
 to four, with a single read per shared ancestor. The proof waits for every batch. File contents
 are still read, copied and released one file at a time. It checks the source version and destination
 permissions again after saving the content intent and before each attempt to fill the file.
-It checks source permissions again before each grant.
-Safe reads and conditional PUTs have at most three attempts, with jitter and `Retry-After`.
-A lost write reply triggers a fresh GET. Only an unchanged precondition and rechecked
-permissions allow a repeat. An already delivered write is acknowledged from the read-back.
-Network loss, sign-in loss, rate limits and exhausted space return a pause for a fresh plan.
-The verified receipt pins the version from the GET, including after a CSS PUT without an
-ETag. Only a verified unchanged copy with suitable controls can be suggested for an update.
-Strong validators can avoid comparison downloads. Weak source tags still need a fresh read,
-and the final check always reads and hashes matched files.
+It checks source permissions and the file again before opening each copy and on retries.
+Safe reads and conditional PUTs and DELETEs have up to three attempts, with jitter and
+`Retry-After`. A lost write reply triggers a GET for a PUT or a HEAD for a DELETE.
+Recheck the original precondition and permissions before repeating the write. Only
+an unchanged empty item belonging to this move is eligible for removal. Report any
+unconfirmed cleanup. Network loss, sign-in loss, sustained gateway errors, rate limits
+and exhausted space pause for a fresh plan. A single file returning 500 is left out.
+
+`ownership` in `record.ts` checks the empty item's exact creation identifier or both
+recorded versions of the content and lock. Folder listings can change as children arrive.
+Check the folder's marked lock, version and actual children before sharing. A rule graph
+alone gives no authority. A CSS PUT without an ETag requires immediate read-back to pin
+the version. Final verification cannot adopt an owner's later save.
+
+Strong validators can avoid comparison downloads for files outside the RDF formats.
+RDF matches depend on the selected addresses and link and WebID options. An address
+change invalidates an affected match and requires a choice before updating it. The
+final check hashes every counted file, including matches. Check the current source
+version too, rereading weakly validated files. A sharing-only receipt uses the current
+digest and media type. A temporary type parameter prevents verification even for zero bytes.
 If a translation decision loses effective permissions the new copy is owner-only. This is
 checked against inherited permissions too. The executor rechecks the children of a shared
 folder and verifies the bytes of files awaiting a grant, including on a resumed move.
+An ACP parent cannot change a child's current effective permissions. Confirm children
+inside out so a single Continue can finish every level of a known branch.
 These checks detect stale review decisions; they cannot provide a transaction across independent
 pods. Concurrent external permission edits after a check are outside the migration's control.
 Cancellation stops subsequent requests after the current safe unit, finishing an owner-only lock
 when necessary. No rollback broadens or restores old permissions. The app provides a `MoveJournal`
-backed by IndexedDB. It commits intents and receipts per item and pauses on storage failure.
+backed by IndexedDB. It commits choices and exclusions together, retains them in each
+item's receipt, and pauses on storage failure. Continue requires the same move and complete
+choices even after another tab held the lock.
 A fresh plan reads the receipts under the destination's Web Lock, which is held during
 execution too. Replacements that keep existing access do not create pending grants. Small
 direct engine calls without a journal keep one final compatibility record in tab storage.

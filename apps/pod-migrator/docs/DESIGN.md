@@ -10,10 +10,11 @@ direction, and carries the access controls across. The first-class pair is Inrup
 (ESS, Access Control Policies) and solidcommunity.net (Web Access Control). Same-model
 migrations (WAC to WAC, ACP to ACP) use the same pipeline.
 
-The one rule that overrides every other consideration: **a migration never makes any resource
-more accessible than it was in the source, at any moment, including partway through.** When a
-rule cannot be expressed faithfully, the migrator either drops it, substitutes something
-strictly narrower, or stops. It never substitutes something broader.
+**No step may make the old pod's data more accessible.** If a rule cannot be expressed
+faithfully, a new copy stays owner-only and the app reports it, or the item is left out.
+An existing destination can already expose names. In particular, a WAC default can allow
+Read of a new empty placeholder until its lock arrives, even during a stop. It carries no
+file bytes or original media type. The exact exception is in section 5.
 
 ### Threat model and completeness
 
@@ -91,7 +92,14 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
    is refused. Skipping the rest could hide a shared access document.
 4. **Review** (UI). Show the plan: resource counts, bytes, and every report item with its
    options. Nothing has been written yet. The user resolves each item or aborts. Resolutions can
-   be applied in bulk to items of one kind that offer the same options; groups stay separate.
+   be applied in bulk to items of one kind that offer the same options. Groups stay separate.
+   Bind a replacement to the reviewed destination ETag and the source version. Without
+   a strong source validator, retain the digest and type of the reviewed input before
+   rewriting. A failed comparison never authorizes replacement.
+   For matching RDF, retain the address lookups that can be affected by a choice.
+   Resolve these again after applying **Keep both**. A changed address invalidates the
+   earlier match. The plan asks whether to update the referring file when safe. Declining
+   leaves it untouched, reports the old links and prevents a verified result.
 5. **Execute** (writes, target only). Recheck source and target access before any mutation.
    Up to four independent metadata reads run together. Wait for each batch and repeat the
    proof on the fresh documents before writing.
@@ -102,8 +110,10 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      exact upload bytes and release the body after the write. Memory for file contents
      depends on the largest file and its conversions. Metadata scales with the item count.
      Recheck the source immediately before filling a file and after review for files
-     already matched, including those still waiting for sharing. With a weak or absent
-     version tag, read the file again and compare the media type and upload digest.
+     already matched, including those still waiting for sharing. A missing or refused
+     file or a narrower source rule can invalidate a pending grant. Leave the item out,
+     retain the lock and prove the remaining work again where independent. If retaining
+     the current target access would be unsafe, refuse the affected plan.
    - *Lock.* Create missing parents top down. Empty source folders also move. Immediately
      after creating a folder, write an
      owner-only ACL/ACR on it (owner gets Read, Write, Control on the container and its members;
@@ -111,7 +121,7 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      adding contents. Before writing any resource directly into a target container that already
      existed before the migration, first create it empty, lock it owner-only, then write its
      content.
-   - *Copy.* Create each new resource's empty placeholder with a temporary media type parameter and
+   - *Copy.* Create each new file's zero-byte placeholder with `application/octet-stream; move=<uuid>` and
      `If-None-Match: *`, lock it, then PUT its bytes with the placeholder's ETag in `If-Match` (never
      overwrite unless the user chose "overwrite" for that path). Pass file bytes to the
      authenticated fetch as a Blob so a sign-in challenge can replay even a large upload.
@@ -198,12 +208,21 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      There is no new remote-context, HEAD-length or unbounded negotiation loop.
    - *Grant.* Write the final ACLs/ACRs **bottom up** (deepest first, containers after their
      members). A WAC lock with the exact final permissions on the item and members
-     stays in place and goes through final verification without another PUT. Every intermediate
-     state is bounded by the source permissions.
+     stays in place and goes through final verification without another PUT. Count a
+     confirmed child folder immediately so its parent can finish on the same Continue.
+     Unexpected children prevent sharing. WAC requires a child's own ACL. For ACP, repeat
+     the source proof and compare each child's effective access before and after adding the
+     parent rule. A default cannot change access to a child, even if an owner made it
+     private while the old pod still allowed public Read.
 6. **Verify.** Re-read each written ACL/ACR, re-parse it, and compare it with the planned rules.
-   Read back each copied resource with its copied media type in `Accept` and compare its digest
-   and media type. Shared copies also get this check after recording the intended grant
-   and before granting access. The downloadable report lists checked folders separately.
+   Read back each selected file, including earlier matches, with its media type in `Accept`.
+   Compare its SHA-256 and type to the result of the final choices. A remaining temporary
+   parameter fails verification, including on zero-byte files. Check the current source
+   version and available type. With a weak or missing validator, reread the source and
+   compare the input and rewritten output. Repeat these checks after recording a grant
+   intent, before sharing and on a retry. Drift after upload prevents verification and
+   removes the item from the counts. Sharing left to finish is reported separately.
+   The downloadable report lists checked folders separately.
    App registrations use only confirmed locations, including empty folders. A claim of
    owner-only access, even after a quota refusal, requires a fresh effective-policy check.
 
@@ -216,17 +235,23 @@ available to download. Neither is executable.
 
 The browser stores one header per move and a small IndexedDB row per item, keyed by move
 ID and source address. The header is keyed by source and target WebIDs and pod roots in order,
-destination, and link and identity choices. A row contains only its paths, stage, pending
-sharing, access address, validators, content type, SHA-256 and any exclusion. No bodies,
-credentials, raw rules or logs are written to IndexedDB. Records are read in batches of 512.
+destination, and link and identity choices. It includes account setup choices and counts
+of exclusions and answers. Each row can hold paths, stage, pending sharing, access address,
+a random creation identifier, validators, content type, SHA-256, exclusions and review
+answers. No bodies, credentials, raw rules or logs are written to IndexedDB. Records are
+read in batches of 512. Save the header and selections together before the first write.
+Each later receipt retains the choices for that item.
 A Web Lock on the destination pod excludes concurrent writers, including account setup and
 deletion of a record. The locked start checks the revision read during planning, so a stale
 review in another tab cannot write after the first tab finishes. Browser closure releases the
 lock. Storage failures pause writes. A completed record can be removed locally.
 
-Continuing restores the destination, choices about updating links and exclusions for this
-account pair. It inventories both pods, checks versions and content, and asks for a fresh
-review. No destructive choice from a previous review is replayed.
+Continuing carries the move ID and settings through lock conflicts and retries. Check
+saved choices before offering Continue and again under the lock. An incomplete record
+cannot start a move. Keep explicit exclusions, including clashes the person skipped,
+even if the clash disappears. Preserve answers for temporarily absent items. A new plan
+inventories both pods and restores safe answers. Show prior replacements and sensitive
+sharing choices for fresh approval. Starting always requires a new confirmation.
 
 The execution record covers folders and files. It records an intent before creation or
 sharing, so a missing response never authorizes a blind repeat. A new plan inspects the
@@ -235,9 +260,14 @@ For an empty item still waiting for its lock, the person can choose to finish or
 alone. For a file, this requires a strong version, including when the source is empty too.
 For a folder, check again before locking that no child has appeared. Prove the empty step
 and the lock again before copying, including under inherited WAC Read.
-Otherwise only the app's exact owner lock with an unchanged recorded version
-can be finished automatically. A folder containing unrelated items keeps its rules. A change
-of access-document address or version invalidates the earlier decision.
+The single `ownership` check in `record.ts` looks for the exact empty creation marker,
+or for both the recorded strong content validator and the recorded strong lock validator
+at the same access address. A folder's listing changes with its children and may have
+no validator. Its unique lock identifier, unchanged lock version and fresh membership
+checks cover that case. A missing folder ETag is represented consistently as `undefined`.
+Equal permissions alone cannot establish authorship. Losing the lock response leaves
+no recorded lock version, so even an identical saved lock requires a choice. The default
+leaves it alone. Pending paths without receipts confer no authority.
 
 ## 3. Neutral model
 
@@ -452,8 +482,10 @@ documents before the first write; semantically equal initial permissions can con
 ancestor policies behind a denial that will be replaced. Both passes use the same incremental
 replay. Adding an item checks that item. Replacing a document checks its resource and every
 present descendant, including children with their own ACR. Other resources cannot consult that
-document. The browser runs review and replay in short slices with progress and cancellation.
-The tests compare this traversal with a full replay over generated policy trees.
+document. Inventory, link discovery, planning, review and replay yield to the page
+after about 6 ms of work between checkpoints. A single listing, parser or proof operation
+can take longer. The tests measure the longest timer gap and compare this traversal
+with a full replay over generated policy trees.
 Saved exclusions are indexed by path. The screen counts the target inventory, destination checks,
 comparisons and fresh preflight reads separately so a long run shows which work remains.
 Files that match earlier copies still count toward final verification on a sharing-only resume.
@@ -465,12 +497,13 @@ Existing paths kept by skip/overwrite and
 root merges retain their actual documents. No proof may rely on an orphan ACR denial after locking
 has replaced that ACR. Every partial execution state must remain safe.
 
-One state is judged differently. On a WAC target, a new item under a folder that is kept is empty
-until it is locked, and only then do the folder's default rules apply to it. If those let more
-people *read*, they learn its name, which the folder's listing shows them anyway, so Read alone is
-allowed for that one step. Anything that lets others append, write or control is still refused, as
-is an orphan ACL already waiting at the new address. ACP adds member rules for good, so there is
-no such step on an ACP target.
+On a WAC target a kept folder's defaults apply **before** the new item's lock exists.
+An anonymous GET can return 200 during that step and after a tab closes there. The
+exception permits Read of the empty placeholder only. A reader can see the name in the
+listing, zero bytes and the neutral type with its random parameter. Folders use the
+server's empty RDF listing. The review warns about names. Extra append, write or control
+rights and an orphan ACL at the new address remain unsafe. ACP member controls are
+additive, so ACP has no such exception.
 
 CSS applies Write→Append implication after ACP denial subtraction. To keep this representable,
 translated denials of either mode deny both; existing target denials of just one mode are refused.
@@ -511,6 +544,7 @@ controls the target pod.
 | Unknown source access-control system | — | — | `acl-system-unknown`: **owner-only for everything** / **abort** |
 | Unknown target access-control system or unestablished ACP implementation | — | — | `acl-system-unknown`: **abort** |
 | File already matches | — | — | Skip the upload and verify the selected copy. When a receipt shows pending sharing and the app’s own lock still matches, finish sharing after the same proof. Without a receipt, eligible private copies get one `not-shared` question with **owner-only** (suggested) or **per-resource** (share again). Preserve changed rules. Only a fresh owner-only check can put a copy in `stillPrivate`. |
+| Matching page whose links may change | — | — | `update-links` offers **skip**, **overwrite** when the path and version allow it, or **abort**. An unchanged final address keeps the match. |
 | File with different contents | — | — | `target-exists` offers **per-resource** (keep both using a free `name-from-old-pod.ext`), **skip**, **overwrite** (keep existing permissions) or **abort** when the path can be reviewed safely. An unfinished empty placeholder can receive the planned sharing after the person chooses to finish it. |
 | Existing folder | — | — | `target-exists` offers **per-resource** (keep the folder and its rules, copy children with explicit controls), **skip** the subtree or **abort**. Warn when more people can see names. Use a separate folder beside an unsafe one when others could change more than before or additive member rules would widen access. Later plans recognize that folder. |
 | Interrupted folder | — | — | A pending folder with the recorded owner lock can finish sharing automatically after the child checks. An empty folder still missing the lock needs a `finish` choice to continue, skip the subtree or abort. |
@@ -530,25 +564,36 @@ same strong target version, unchanged sharing evidence and the permission proof.
 requires a choice. An edited target, including a file the person emptied, keeps the
 suggestion to keep both. The plan shows each available Last-Modified date. Replacements
 and access edits require a single strong ETag. A weak tag, wildcard or list cannot
-authorize a write. Unchanged strong versions can save both comparison downloads when
-the copy is independent of link placement. A weak source version needs a fresh read.
-All selected matches still undergo a full final hash check.
+authorize a write. Unchanged strong versions can save both comparison downloads for
+files outside the RDF formats the app can rewrite. Recompute RDF matches even when
+turning updates off. A weak source version needs a fresh read. All selected matches
+still undergo a full final hash check. A sharing-only receipt uses the current match's
+hash, type and versions. Verification never adopts a later owner's version.
 
 Target addresses are never the old path pasted after a new root. `targetUrlFor` (`target-url.ts`)
 gives every path segment the one spelling Community Solid Server accepts
 (`encodeURIComponent(decodeURIComponent(segment))`); it answers 401 for any other, such as a
 literal `:`.
 
-HTTP reads and conditional PUTs have three attempts, with exponential jitter, abortable waits
+HTTP reads, conditional PUTs and conditional DELETEs have up to three attempts, with exponential jitter, abortable waits
 and a `Retry-After` floor. A delay over 30 seconds pauses the move. A file download or
 read-back interrupted after the headers gets up to three complete reads, each with fresh
 headers. A malformed or mismatched body is a file error. A PUT with an uncertain
-outcome first gets a fresh GET. Matching bytes and media type or a matching complete access
-graph establish delivery. Repeating the PUT requires the original precondition and a fresh
+outcome first gets a fresh GET. Check exact bytes and type for a file, including the
+presence or absence of its temporary marker. Check the complete graph including unique
+rule identifiers for an access write. Repeating the PUT requires the original precondition and a fresh
 check of any permissions or content on which the write depends. An ambiguous folder creation
 requires a new inventory. The browser requests a screen wake lock and releases it on every
 exit. The person can continue after a lost connection, a sign-in prompt, a busy service or
-lost space. Continuing always builds a fresh plan.
+lost space. Persistent 408, 425, 429, 502, 503 and 504 responses pause the move.
+An isolated file returning 500 after retries is left out. A broken public group list
+cannot authorize expansion. Continuing always builds a fresh plan.
+
+If a lock or fill is refused, remove an empty placeholder only with fresh evidence
+that it belongs to the move and a strong `If-Match`. After an uncertain DELETE, HEAD
+checks for absence or the same version. A retry rechecks the lock, access address
+and emptiness. A confirmed absence clears the old authority with a `removed` receipt.
+An unresolved cleanup is listed for review and prevents a verified result.
 
 A 413 to a file's content means that this file does not fit. The file and any that is no
 smaller are `skipped` as too big, and the smaller ones are still tried. For an upload over
@@ -696,19 +741,19 @@ ESS serializes resource Control through `acp:access` and descendant Control thro
 scopes round-trip independently, so owner-only folder locks also authorize nested creation.
 Resource `acp:Control` is inactive and is never emitted.
 
-Each empty file creation uses a fresh random media type parameter. It carries no credentials.
-When the response is lost, the zero bytes alone could belong to another writer. A read-back
-must match that parameter as well to let the move fill the file. Servers that discard it
-leave the name for a fresh review. The file upload uses the original content type.
-
 CSS 7.2's `PutOperationHandler` returns 201/205 without an ETag for content and access
-documents. An empty placeholder's ETag may be recovered by HEAD only when its content length
-is zero. Before replacing an already written access document, recover a missing response ETag
-from the fresh negotiated read only if both its resource and member policies still equal the
-previously written policy. Missing validators, changed policies, and deleted access documents
-stop execution; never retry a failed condition unconditionally. A pre-existing specific access
-document, including a server-created default, is replaced using its read ETag. Access reads
-parse the returned media type and normalize to Turtle for later scope checks and merges.
+documents. Recover an empty file's ETag by HEAD only with zero length and the exact
+neutral type and random identifier saved before creation. An intervening empty file
+without this identifier belongs to someone else. The locked fill uses the original
+content type, even for an empty source.
+
+Every access PUT uses distinct rule identifiers. Read back the owner lock, verify its
+identifier, resource and member rules, and pin a strong validator before filling.
+For a grant without a response validator, read the specific grant back immediately.
+An access document that appears unexpectedly blocks replacement. A planned change to
+an existing document requires its reviewed version and a conditional write. Never
+retry a failed condition unconditionally. Access reads parse the returned media type
+and normalize to Turtle for later scope checks and merges.
 
 ## 7. Testing
 
@@ -719,14 +764,18 @@ parse the returned media type and normalize to Turtle for later scope checks and
   tricks).
   The scale tests compare incremental and full proofs on 600 generated policy trees,
   measure planning and review for 3,000 files in nested folders, and reopen a move with
-  10,001 verified files plus folders and files awaiting sharing. A separate test closes
-  the simulated tab after each request in turn and checks access after every write.
+  10,001 verified files plus folders and files awaiting sharing. Tests close the
+  simulated tab at every request of the initial execution and again on a resumed
+  move. On WAC and ACP the owner saves content or rules between attempts. Check
+  access after every write, preserve each edit and compare the final counted files.
 - Integration (`pnpm test:css`, not in the default gate): two local Community Solid Server
   instances, one WAC (`@css:config/file.json`-style) and one ACP
   (`ldp/authorization/acp.json`), seeded with resources and permissions, then migrate WAC→ACP and
   ACP→WAC with client-credential DPoP tokens, and assert data and effective permissions through
   anonymous and second-account requests. The larger scenarios include 300 files, a 20 MiB video,
   broken Turtle, a 429 and a lost response after a successful conditional PUT.
+  CSS cases also check neutral placeholders under public defaults, intervening empty
+  files, unconfirmed lock versions and nested public folders in one Continue.
 - UI: Playwright screenshots at 375 / 768 / 1280 px, light and dark. Check the computed sizes of
   phone controls and steps. `pnpm test:e2e:live` uses a local HTTPS proxy, local PodSpaces
   fixtures and CSS, including login, a lost connection, a second tab, stop, close and resume.
