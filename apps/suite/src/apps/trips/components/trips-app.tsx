@@ -36,6 +36,7 @@ import {
 } from "../state/trips-context";
 import { BookingEditor, TripEditor } from "./editors";
 import { ImportDialog } from "./import-dialog";
+import { KeptBookingNotice } from "./kept-bookings";
 import { OpenedTrips } from "./opened-trips";
 import { ReadNotice } from "./read-notice";
 import { type Scan, ScanResults } from "./scan-results";
@@ -69,6 +70,7 @@ function Workspace() {
     savedAt,
     retry,
     missing,
+    retained,
   } = useTrips();
   const router = useRouter();
   const params = useSearchParams();
@@ -235,6 +237,13 @@ function Workspace() {
           )
         )}
         {missing && <MissingEdits {...missing} />}
+        {retained?.map((kept) => (
+          <KeptBookingNotice
+            key={kept.tripId}
+            kept={kept}
+            busy={saving > 0 || connection.disabled}
+          />
+        ))}
         <ReadNotice notice={notice} />
         <StorageNotice store={store} />
         {scan && <ScanResults scan={scan} again={runScan} close={() => setScan(undefined)} />}

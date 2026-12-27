@@ -33,6 +33,7 @@ import {
   queued,
   type Records,
   replay,
+  waitingBookings,
 } from "../lib/data/offline-changes";
 import { tripChangesKey } from "../lib/data/offline-key";
 import { openTrips } from "../lib/data/open";
@@ -106,7 +107,7 @@ export function TripsProvider({
   const uploads = useMemo(() => ticketUploads(session.webId, session.storageUrl), [session]);
   useEffect(() => {
     void uploads
-      .tidy(() => namedTickets(changes.read()?.now ?? { reservations: [] }))
+      .tidy(() => namedTickets({ reservations: waitingBookings(changes.read()) }))
       .catch(() => {});
     return () => uploads.close();
   }, [uploads, changes]);
@@ -146,7 +147,7 @@ export function TripsProvider({
         showKept(
           over(changes.read(), { trips, reservations }),
           Date.now(),
-          seenReaders({ trips, reservations }, now.store),
+          seenReaders({ trips, reservations }, now.store, state.wasShared),
         );
       };
       const stop = state.subscribe(move);
@@ -175,7 +176,7 @@ export function TripsProvider({
         key,
         { ...rest, trips, reservations },
         Date.now(),
-        seenReaders({ trips, reservations }, ready.store),
+        seenReaders({ trips, reservations }, ready.store, state.wasShared),
       );
     };
     save();
@@ -222,7 +223,7 @@ export function TripsProvider({
             (unsaved) => reportUnsaved(session, unsaved),
             tripAccess(session),
             {
-              seen: waiting?.base,
+              earlierReaders: keeps.current ? recallTrips(device, key)?.readers : undefined,
               prepareTickets: (input) =>
                 uploads.prepare(
                   input,
@@ -232,7 +233,7 @@ export function TripsProvider({
               keepUnsent: (confirmed, now) => {
                 if (!keeps.current) return false;
                 const after = addressed(now, session.storageUrl);
-                const readers = seenReaders(confirmed, store);
+                const readers = seenReaders(confirmed, store, state?.wasShared);
                 if (!changes.add(confirmed, after, Date.now(), readers)) return false;
                 report();
                 stop.abort();

@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { newInlineId, type Reservation, type Trip } from "@jeswr/solid-trips";
 import { expect, it, vi } from "vitest";
-import { changeText, differences } from "../src/apps/trips/lib/data/offline-changes";
+import { changeText } from "../src/apps/trips/lib/data/offline-changes";
 import { sharedChanges } from "../src/apps/trips/lib/data/shared-changes";
 import { addItems } from "../src/apps/trips/lib/packing";
 import { createSharedTripState } from "../src/apps/trips/state/shared-trip-state";
@@ -30,7 +30,7 @@ async function fixture() {
   const describe = () => {
     const pending = edits.changes.read();
     if (!pending) throw new Error("Expected waiting edits");
-    return differences(pending.base, pending.now).map(changeText).join("\n");
+    return pending.waiting.map(changeText).join("\n");
   };
   return {
     kit,

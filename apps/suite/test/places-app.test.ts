@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // The whole app over a storage that can fail: what a form holds must survive it.
 import "./drive-ui-dom";
@@ -5,6 +6,7 @@ import "./drive-ui-dom";
 import {
   entities,
   type PlaceData,
+  PlacesChangedError,
   PlacesPrivacyError,
   type PlacesRepository,
   type PlacesSnapshot,
@@ -15,6 +17,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { placeCopies } from "../src/apps/places/lib/offline";
 import { ownUnsaved } from "../src/shell/lib/unsaved";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 import { clearMessages, messages, tryAgain } from "./unsaved-toasts";
@@ -446,4 +449,35 @@ it("deletes a list without its places, leaves its address, and brings it back", 
     { lists: ["Views", "Ghent"] },
   ]);
   expect(shown).toHaveBeenLastCalledWith("The list 'Ghent' is back");
+});
+
+it("keeps editing and visits available for confirmed places while a different place awaits a choice", async () => {
+  const repo = setup();
+  const device = placeCopies(session, () => ({ active: true, offline: false, keep: true }));
+  device.add({
+    data: { ...place.data, saved: true, name: "Bridge", notes: "Near pier" },
+    created: new Date(),
+    key: "pending",
+  });
+  repo.addPlace.mockRejectedValueOnce(new PlacesChangedError("Place"));
+  repo.addVisit.mockResolvedValueOnce(visit);
+  await openApp();
+  expect((named("Edit place") as HTMLButtonElement).disabled).toBe(false);
+  await click(named("Edit place"));
+  await type("Notes", "Still open");
+  await submit();
+  expect(repo.savePlace).toHaveBeenCalledWith(place, { notes: "Still open" });
+  await click(named("New visit"));
+  await submit();
+  expect(repo.addVisit).toHaveBeenCalledOnce();
+  expect(device.waiting()).toMatchObject([{ data: { notes: "Near pier" }, conflict: true }]);
+  await click(named("Review Bridge"));
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain("Near pier");
+  await click(named("Discard device copy"));
+  await click(named("Keep copy"));
+  expect(device.waiting()).toHaveLength(1);
+  await click(named("Discard device copy"));
+  await click(named("Discard copy"));
+  expect(device.waiting()).toHaveLength(0);
+  expect(repo.removePlace).not.toHaveBeenCalled();
 });
