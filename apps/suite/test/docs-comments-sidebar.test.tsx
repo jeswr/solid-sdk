@@ -21,6 +21,7 @@ import {
 import userEvent from "../../../packages/suite-ui/node_modules/@testing-library/user-event";
 import { saveChat } from "../src/apps/chat/lib/model/io";
 import { ChatNode, NS } from "../src/apps/chat/lib/model/rdf";
+import { CommentDraftContext, Drafts } from "../src/apps/docs/components/comment-drafts";
 import {
   type CommentActions,
   CommentComposer,
@@ -39,7 +40,7 @@ import {
   type CommentThread,
   DocumentCommentStore,
 } from "../src/apps/docs/lib/model/comments";
-import { ResourceWriteError } from "../src/apps/docs/lib/model/errors";
+import { ResourceDeleteError, ResourceWriteError } from "../src/apps/docs/lib/model/errors";
 import { DocsStore } from "../src/apps/docs/lib/model/store";
 import * as commentAccess from "../src/apps/docs/lib/sharing/comment-access";
 import * as chips from "../src/components/chips";
@@ -47,6 +48,8 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { settleCopies } from "../src/lib/session/device-databases";
 import { closeOpenCopies } from "../src/lib/session/open-copies";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
+import type { Unsaved } from "../src/shell/lib/unsaved";
+import * as unsavedNotice from "../src/shell/unsaved/use-left-unsaved";
 
 const resource = "https://pod.example/docs/plan.ttl";
 const webId = "https://pod.example/profile#me";
@@ -1339,6 +1342,62 @@ it("removes only this editor's saved words after it posts a reply", async () => 
   fireEvent.click(button("Reply"));
   await waitFor(() => expect(send).toHaveBeenCalledOnce());
   await waitFor(async () => expect(await queued()).toBe(0));
+});
+
+it("shows the people already mentioned when a writer reopens a draft", async () => {
+  const drafts = new Drafts(vi.fn());
+  drafts.keep({ kind: "new" }, { text: "Please check", mentions: [{ webId }] });
+  const submit = vi.fn().mockResolvedValue(true);
+  render(
+    <CommentDraftContext.Provider value={{ drafts, close: vi.fn() }}>
+      <CommentComposer
+        label="Add comment"
+        reason={undefined}
+        submit={submit}
+        cancel={vi.fn()}
+        search={async () => []}
+      />
+    </CommentDraftContext.Provider>,
+  );
+  expect(screen.getByRole("combobox", { name: "Mention people" })).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(button("Comment"));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("Please check", [webId]));
+  expect(drafts.items.size).toBe(0);
+});
+
+it.each([
+  "removed",
+  "gone",
+])("keeps a comment deletion available for retry until it is confirmed as %s", async (result) => {
+  const lost = vi.fn<(item: Unsaved) => void>();
+  vi.spyOn(unsavedNotice, "useLeftUnsaved").mockReturnValue(lost);
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([{ root, replies: [] }]);
+  const remove = vi
+    .spyOn(DocumentCommentStore.prototype, "delete")
+    .mockRejectedValueOnce(new Error("Connection closed"))
+    .mockRejectedValueOnce(new ResourceDeleteError(root.url, 503));
+  if (result === "gone") remove.mockRejectedValueOnce(new ResourceDeleteError(root.url, 410));
+  else remove.mockResolvedValueOnce("removed");
+  const view = render(<Harness />);
+  await act(async () => {
+    editor.commands.setTextSelection(1);
+    editor.commands.setTextSelection(2);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Comments, 1 open" }));
+  openMenu(button("Comment options"));
+  fireEvent.click(menuItem("Delete"));
+  await waitFor(() => expect(lost).toHaveBeenCalledOnce());
+  expect(screen.getByText("Discuss")).toBeTruthy();
+  view.unmount();
+  const next = await lost.mock.calls[0]?.[0].retry?.();
+  expect(next?.act).toBe("delete");
+  expect(await next?.retry?.()).toBeUndefined();
+  expect(remove).toHaveBeenCalledTimes(3);
+  for (const [comment, author] of remove.mock.calls) {
+    expect(comment).toBe(root);
+    expect(author).toBe(webId);
+  }
 });
 
 it("holds mentions with their words until the post finishes", async () => {
