@@ -244,6 +244,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   useFoundWord(editor, () => cameFrom?.(), announce);
   const addPicture = async (file: File) => {
     const added = await store.uploadImage(file);
+    if (session.active?.() === false) throw new Error("This account has closed.");
     sharePictureOnceSaved(note.url, added, session);
     return added;
   };
@@ -342,8 +343,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const act = (work: (saved: StoredNote) => Promise<unknown>) => {
     if (!lock()) return Promise.resolve();
     return flush()
-      .then(work)
+      .then((saved) => session.active?.() === false ? undefined : work(saved))
       .catch((error) => {
+        if (session.active?.() === false) return;
         if (error instanceof NoteMoveBlockedError) reportError(error);
         else if (accessDenied(error)) toast.error(NO_ACCESS);
         else toast.error("Couldn't complete that action. Your note is still here.");
@@ -358,7 +360,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     if (connection === "online")
       return act(async (saved) => {
         await moveWithUndo(saved, action);
-        closeNote();
+        if (session.active?.() !== false) closeNote();
       });
     if (!lock()) return;
     try {
@@ -413,9 +415,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           prefs.colours[note.url] ?? "default",
         );
       getPendingDrafts(session.webId).discard(note.url);
+      if (session.active?.() === false) return;
       commit(note, undefined);
       closeNote();
     } catch {
+      if (session.active?.() === false) return;
       toast.error("Couldn't save a new note. Your words are still here.");
       unlock();
     }
@@ -648,7 +652,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               try {
                 return await addPicture(file);
               } catch (error) {
-                if (accessDenied(error))
+                if (session.active?.() !== false && accessDenied(error))
                   toast.error("You don't have access. Your image and description are still here.");
                 throw error;
               }
@@ -757,7 +761,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 try {
                   await navigator.clipboard.writeText(`${draft.title}\n${draft.body}`);
                 } catch {
-                  toast.error("Couldn't copy. Download your changes instead.");
+                  if (session.active?.() !== false)
+                    toast.error("Couldn't copy. Download your changes instead.");
                 }
               }}
             >
@@ -824,6 +829,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                       reminder,
                       ...(repeat ? { repeat } : {}),
                     });
+                    if (session.active?.() === false) return;
                     accept(updated);
                     if (reminder) offerReminderPermission(session.webId);
                     unlock();
@@ -848,6 +854,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                   void act(async (saved) => {
                     // What another device added since, a picture say, is shared and taken back too.
                     const latest = await store.read(saved.url);
+                    if (session.active?.() === false) return;
                     if (!latest) throw new Error("This note isn't here any more");
                     setSharing(latest);
                     unlock();
@@ -917,6 +924,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                         false,
                         prefs.colours[note.url] ?? "default",
                       );
+                      if (session.active?.() === false) return;
                       toast.success("Copy added to your notes");
                       unlock();
                     });
@@ -971,7 +979,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           close={() => setDeleting(false)}
           confirm={async () => {
             await mutations.deleteForever(note);
-            closeNote();
+            if (session.active?.() !== false) closeNote();
           }}
         />
       )}

@@ -121,6 +121,7 @@ function tellIfStillOpen(work: PictureWork, at: Pick<PictureTask, "note" | "pict
 /** Does what is wanted for one picture, unless something else is wanted when its turn comes. */
 function start(work: PictureWork, at: Pick<PictureTask, "note" | "picture">, saved?: StoredNote) {
   const { session, read, notes } = work;
+  if (session.active?.() === false) return;
   const { webId } = session;
   const want = taskOf(webId, at)?.want;
   if (want !== "share" && want !== "close") return;

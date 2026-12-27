@@ -41,14 +41,19 @@ export function useRescue(session: PodSession) {
     setRescuing(true);
     try {
       await save(keep);
+      if (session.active?.() === false) return;
       const href = url && noteHref(url);
+      const open = () => {
+        if (href && session.active?.() !== false) router.push(href);
+      };
       toast.success(
         pictures || recordings
           ? `Saved in your notes, without the ${[pictures && "pictures", recordings && "recordings"].filter(Boolean).join(" and ")}. Those belong to the other note.`
           : "Saved in your notes",
-        href ? { action: { label: "Open", onClick: () => router.push(href) } } : {},
+        href ? { action: { label: "Open", onClick: open } } : {},
       );
     } catch (error) {
+      if (session.active?.() === false) return;
       toast.error(
         accessDenied(error)
           ? `${NO_ACCESS} Your words are still here.`

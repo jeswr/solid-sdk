@@ -245,6 +245,34 @@ it("reports partial deletion counts after failure and requires a fresh preview f
   expect(mocks.scan).toHaveBeenCalledTimes(2);
 });
 
+it("stops clean-up on a session change and hides late results", async () => {
+  let active = true;
+  Object.assign(mocks.context.session as object, { active: () => active });
+  const deleting = deferred<NoteImageCleanupResult>();
+  mocks.remove.mockReturnValueOnce(deleting.promise);
+  await mount(h(NotesSidebar));
+  await open();
+  await click(button("Delete unused images"));
+  const canContinue = mocks.remove.mock.calls[0]?.[1] as () => boolean;
+  expect(canContinue()).toBe(true);
+  active = false;
+  expect(canContinue()).toBe(false);
+  await act(() => deleting.resolve({ deleted: 1, kept: 0, failed: 0 }));
+  expect(text()).not.toContain("Deleted 1 image");
+});
+
+it("does not offer a clean-up plan after switching accounts", async () => {
+  let active = true;
+  Object.assign(mocks.context.session as object, { active: () => active });
+  const reading = deferred<NoteImageCleanupPlan>();
+  mocks.scan.mockReturnValueOnce(reading.promise);
+  await mount(h(NotesSidebar));
+  await open();
+  active = false;
+  await act(() => reading.resolve(plan));
+  expect(text()).not.toContain("Delete unused images");
+});
+
 it("uses current connectivity during deletion and keeps partial counts visible offline", async () => {
   const deleting = deferred<NoteImageCleanupResult>();
   mocks.remove.mockReturnValueOnce(deleting.promise);

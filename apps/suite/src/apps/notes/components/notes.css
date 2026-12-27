@@ -112,6 +112,12 @@
   letter-spacing: -0.035em;
   margin: 0;
 }
+.notes-link-choice {
+  display: inline-block;
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}
 .notes-page-actions {
   display: flex;
   align-items: center;

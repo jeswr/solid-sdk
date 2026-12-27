@@ -479,6 +479,77 @@ it("keeps a newly referenced image after confirmation, even with an image ACL", 
   expect(deletes(http)).toEqual([]);
 });
 
+it.each(["new", "edited", "archive", "trash", "document"])("keeps a recording linked during the previous deletion (%s)", async (where) => {
+  const { store, put, http, pod, override, addNote } = await fixture();
+  const voice = `${MEDIA}voice.webm`;
+  await put(voice, "words", "audio/webm");
+  const initial = await store.create({ title: "Diary" });
+  const plan = await store.imageCleanup.scan();
+  expect(urls(plan)).toEqual([IMAGE, voice]);
+  override.mockImplementation(async (url, init) => {
+    if (url !== IMAGE || init?.method !== "DELETE") return;
+    const body = `<a href="${voice}">Listen</a>`;
+    if (where === "edited") {
+      const other = createNotesStore({ fetch: pod.fetch, podRoot: POD, webId: `${POD}#me` });
+      await other.save(initial, { body }, initial.etag);
+    } else if (where === "document") {
+      const doc = `${POD}docs/listen.ttl`;
+      await writeRdf(doc, buildDocument(doc, { title: "Listen", body }), {
+        createOnly: true,
+        fetchImpl: pod.fetch,
+      });
+    } else {
+      const folder = where === "new" ? "" : where === "trash" ? ".trash/" : "archive/";
+      await addNote(`${POD}notes/${folder}listen.ttl`, body);
+    }
+  });
+  expect(await store.imageCleanup.delete(plan)).toEqual({ deleted: 1, kept: 1, failed: 0 });
+  expect(deletes(http).map(([url]) => url)).toEqual([IMAGE]);
+  expect(await (await pod.fetch(voice)).text()).toBe("words");
+});
+
+it("keeps a photo added to a saved note while deleting another photo", async () => {
+  const { store, put, http, override, addNote } = await fixture();
+  const second = `${MEDIA}second.png`;
+  await put(second);
+  const plan = await store.imageCleanup.scan();
+  override.mockImplementation(async (url, init) => {
+    if (url === IMAGE && init?.method === "DELETE")
+      await addNote(`${POD}notes/album.ttl`, img(second));
+  });
+  expect(await store.imageCleanup.delete(plan)).toEqual({ deleted: 1, kept: 1, failed: 0 });
+  expect(deletes(http).map(([url]) => url)).toEqual([IMAGE]);
+});
+
+it("stops with the right count if the next check of saved notes is refused", async () => {
+  const { store, put, http, override } = await fixture();
+  await put(`${MEDIA}voice.webm`, "words", "audio/webm");
+  const plan = await store.imageCleanup.scan();
+  override.mockImplementation(async (url) => {
+    if (url === `${POD}notes/` && deletes(http).length) return new Response(null, { status: 403 });
+  });
+  expect(await store.imageCleanup.delete(plan)).toEqual({
+    deleted: 1, kept: 0, failed: 1, stopped: "failed", denied: true,
+  });
+  expect(deletes(http).map(([url]) => url)).toEqual([IMAGE]);
+});
+
+it.each(["draft", "offline"])("checks for changes while reading the file's age (%s)", async (change) => {
+  const { store, http, override } = await fixture();
+  const plan = await store.imageCleanup.scan();
+  let changed = false;
+  override.mockImplementation(async (url, init) => {
+    if (url === IMAGE && init?.method === "HEAD") changed = true;
+  });
+  const result = await store.imageCleanup.delete(
+    plan, () => !changed || change !== "offline", () => changed ? [img()] : [],
+  );
+  expect(result).toEqual(change === "draft"
+    ? { deleted: 0, kept: 1, failed: 0 }
+    : { deleted: 0, kept: 0, failed: 0, stopped: "offline" });
+  expect(deletes(http)).toEqual([]);
+});
+
 it("rescans every note once before the batch and only deletes images from the plan", async () => {
   const { store, http, put, addNote } = await fixture();
   const second = `${MEDIA}second.png`;
@@ -494,14 +565,16 @@ it("rescans every note once before the batch and only deletes images from the pl
   http.mockClear();
   expect(await store.imageCleanup.delete(plan)).toEqual({ deleted: 2, kept: 0, failed: 0 });
   expect(deletes(http).map(([url]) => url)).toEqual(plan.images.map((image) => image.url));
-  // The complete rescan comes first (every note, then every folder in the pod);
-  // each image is then re-checked with a HEAD immediately before its own DELETE.
-  const reads = http.mock.calls.filter(
-    ([, init]) => !["DELETE", "HEAD"].includes(init?.method ?? ""),
-  );
+  // Keep the exact whole-pod pass before the batch. Require a fresh pass over
+  // the five Notes and Docs folders and all three notes before the next DELETE.
+  const reads = http.mock.calls.slice(0, http.mock.calls.findIndex(([, init]) => init?.method === "HEAD"));
   expect(reads).toHaveLength(14);
   expect(reads.filter(([url]) => !String(url).endsWith("/"))).toEqual(noteReads);
-  expect(http.mock.calls.slice(0, 14)).toEqual(reads);
+  const heads = http.mock.calls.filter(([, init]) => init?.method === "HEAD");
+  const removals = deletes(http);
+  expect(http.mock.calls).toEqual([
+    ...reads, heads[0], removals[0], heads[1], ...reads.slice(0, 8), removals[1],
+  ]);
   expect(http.mock.calls.filter(([, init]) => init?.method === "HEAD")).toHaveLength(2);
   for (const [url, init] of deletes(http)) {
     expect(init?.headers).toEqual({

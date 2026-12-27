@@ -101,6 +101,7 @@ const { getPendingDrafts } = await import("../src/apps/notes/state/draft-registr
 const webId = "https://pod.example/#me";
 const captureKey = () => `notes-capture-draft:${getPendingDrafts(webId).tabId}`;
 const { CaptureBar } = await import("../src/apps/notes/components/capture-bar");
+const { useRescue } = await import("../src/apps/notes/components/kept-words");
 const { NoteDialog } = await import("../src/apps/notes/components/note-dialog");
 const { NotesGrid } = await import("../src/apps/notes/components/notes-grid");
 const { NoteCard } = await import("../src/apps/notes/components/note-card");
@@ -1043,6 +1044,53 @@ it("empty trash reports refused notes and continues deleting the rest", async ()
   expect(alert?.querySelectorAll("button")).toHaveLength(2);
   await click(alert?.querySelector("button") as HTMLButtonElement);
   expect(mocks.context.openShare).toHaveBeenCalledExactlyOnceWith(shared.url);
+});
+
+it.each(["saved", "failed"])("does not announce rescued words after a session change (%s)", async (outcome) => {
+  let active = true;
+  const writing = deferred<void>();
+  function Rescue() {
+    const { rescue } = useRescue({ ...mocks.context.session as Parameters<typeof useRescue>[0], active: () => active });
+    return h("button", { onClick: () => void rescue(() => writing.promise) }, "Rescue");
+  }
+  await mount(h(Rescue));
+  await click(button("Rescue"));
+  active = false;
+  await act(() => outcome === "saved" ? writing.resolve() : writing.reject({ status: 403 }));
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+});
+
+it.each(["saved", "failed"])("does not show a deleted title or close the new account's editor after a delayed move (%s)", async (outcome) => {
+  let active = true;
+  Object.assign(mocks.context.session as object, { active: () => active });
+  const moving = deferred<StoredNote>();
+  mocks.context.move = vi.fn().mockReturnValueOnce(moving.promise);
+  const original = note();
+  await mount(h(NoteDialog, { note: original }));
+  await click(button("Delete"));
+  expect(mocks.context.move).toHaveBeenCalledOnce();
+  active = false;
+  await act(() => outcome === "saved" ? moving.resolve(original) : moving.reject({ status: 403 }));
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+  expect(mocks.context.closeNote).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("does not offer a document link when the account changed during Copy to Docs (private %s)", async (confirmed) => {
+  let active = true;
+  Object.assign(mocks.context.session as object, { active: () => active });
+  const writing = deferred<StoredDocument>();
+  mocks.createDoc.mockReturnValueOnce(writing.promise);
+  mocks.owner.confirmed = confirmed;
+  await mount(h(NoteDialog, { note: note() }));
+  await openDocs("Copy to Docs");
+  expect(mocks.createDoc).toHaveBeenCalledOnce();
+  active = false;
+  await act(() => writing.resolve(createdDocument()));
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+  expect(mocks.push).not.toHaveBeenCalled();
 });
 
 it.each([

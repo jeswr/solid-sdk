@@ -268,6 +268,12 @@ export function CaptureBar({ label }: { label?: string }) {
       submitting.delete(captureKey);
       submitted.current = false;
       if (mounted.current) setBusy(false);
+      if (session.active?.() === false) {
+        // Leave the words and any file we could keep for the account that made them.
+        persistCapture();
+        draftSettled(captureKey);
+        return;
+      }
       if (recorded && results.some((result) => result.status === "rejected")) {
         // The microphone or the save failed. Leave the problem and text here for another try.
         persistCapture();
@@ -331,6 +337,10 @@ export function CaptureBar({ label }: { label?: string }) {
         }
         submitted.current = false;
         submitting.delete(captureKey);
+        if (session.active?.() === false) {
+          draftSettled(captureKey);
+          return;
+        }
         if (mounted.current) {
           setBusy(false);
           setError(message);
@@ -339,6 +349,7 @@ export function CaptureBar({ label }: { label?: string }) {
           action: {
             label: "Retry",
             onClick: () => {
+              if (session.active?.() === false) return;
               const detail = {
                 key: captureKey,
                 webId: session.webId,
@@ -403,6 +414,7 @@ export function CaptureBar({ label }: { label?: string }) {
       if (localStorage.getItem(key) === text) localStorage.removeItem(key);
     };
     const restore = () => {
+      if (session.active?.() === false) return;
       const inFlight = submitting.has(captureKey);
       setBusy(inFlight);
       if (inFlight) return;
@@ -552,7 +564,7 @@ export function CaptureBar({ label }: { label?: string }) {
       window.removeEventListener(DRAFT_SETTLED, settled);
       window.removeEventListener(captureRetry, retry);
     };
-  }, [session.webId, session.storageUrl, captureKey, tabId, receiveFile]);
+  }, [session, captureKey, tabId, receiveFile]);
   useEffect(() => {
     if (captureText === null) return;
     persistTimer.current = setTimeout(persistCapture, 200);
@@ -584,7 +596,7 @@ export function CaptureBar({ label }: { label?: string }) {
   const reading = [active, archived, trashed].some((list) => list.loading && !list.data);
   // Use the latest words when a list arrives. Typing must never itself trigger a match.
   const checkDrafts = useEffectEvent((inPod: NonNullable<typeof active.data>) => {
-    if (!inPod.length) return;
+    if (!inPod.length || session.active?.() === false) return;
     const settle = (draft: CaptureDraft, pin = draft.pinned, tint = draft.colour) => {
       const note = noteOfDraft(draft, inPod);
       // Fill in missing preferences. Only explicit edits during the check
@@ -772,13 +784,19 @@ export function CaptureBar({ label }: { label?: string }) {
         return add({ src: "", picture: await onDevice.keep(file, recordingId) });
       } catch (error) {
         if (group.discarded) return false;
+        if (session.active?.() === false) throw error;
         if (about.voice) {
           // A recording cannot be chosen again. Keep a way to save it even after navigation.
           toast.error(
             "Couldn't keep the recording. Save it as a file before you leave this page.",
             {
               duration: Number.POSITIVE_INFINITY,
-              action: { label: "Save file", onClick: () => downloadBlob(file.name, file) },
+              action: {
+                label: "Save file",
+                onClick: () => {
+                  if (session.active?.() !== false) downloadBlob(file.name, file);
+                },
+              },
             },
           );
           throw error;
@@ -796,11 +814,12 @@ export function CaptureBar({ label }: { label?: string }) {
               if (group.discarded) return false;
               if (isNetworkFailure(error)) return keep();
               if (about.voice) {
-                if (error?.status === 403)
+                if (error?.status === 403 && session.active?.() !== false)
                   toast.error("You don't have access. The recording hasn't been uploaded.");
                 return keep();
               }
               if (drawing) throw error;
+              if (session.active?.() === false) return false;
               toast.error(
                 error?.status === 403
                   ? "You don't have access."

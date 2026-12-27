@@ -98,7 +98,7 @@ export function useNoteDraft(
       // The record of restored mentions belongs to the draft, not to the stored note.
       const { restoredMentions, ...input } = changes;
       const saved = await store.save(note, input, etag);
-      if (!session) return saved;
+      if (!session || session.active?.() === false) return saved;
       // A restore brings back old chips nobody typed (a collaborator may have written them):
       // never deliver mention notifications for them from this user's session. A mention typed
       // after the restore, in the same unsaved draft, is new and is still delivered; a restore
@@ -130,7 +130,9 @@ export function useNoteDraft(
   const flush = useCallback(() => pending.flush(baseline.current, save), [pending, save]);
   /** Undo can outlive the editor. Join its writer, including any changes made since Close. */
   const restoreBody: RestoreBody = async (restore) => {
+    if (session?.active?.() === false) return;
     const read = pending.get(note.url)?.note ?? (await store.read(note.url));
+    if (session?.active?.() === false) return;
     // A new draft may have arrived while the read was in flight.
     const entry = pending.get(note.url);
     const latest = entry?.note ?? read;

@@ -98,6 +98,15 @@ it.each([
   expect(await store.list("active")).toEqual([]);
 });
 
+it("reserves an archived capture's name when two different IDs start alike", async () => {
+  const { store } = fixture();
+  const first = await store.createOnce({ title: "Plan" }, "3f2a9c1e-7b4d-0000-0000-000000000000");
+  await store.archive(first);
+  const next = await store.createOnce({ title: "Plan" }, KEY);
+  expect(next.url).toBe(`${POD}notes/plan-3f2a9c1e7b4d-2.ttl`);
+  expect((await store.archive(next)).url).toBe(`${POD}notes/archive/plan-3f2a9c1e7b4d-2.ttl`);
+});
+
 it("moves past a resource at that name that is not a note", async () => {
   const { store, fetchImpl } = fixture();
   await writeRdf(`${POD}notes/x-3f2a9c1e7b4d.ttl`, new Store(), { fetchImpl, createOnly: true });
