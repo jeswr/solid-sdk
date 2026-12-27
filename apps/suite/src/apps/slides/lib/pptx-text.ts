@@ -28,9 +28,18 @@ export interface PptxParagraph {
   rule?: boolean;
   /** A block of code, already set at its own scale. */
   code?: boolean;
+  /** A table inside a shape uses one tab stop per cell, including empty cells. */
+  row?: { header: boolean; stops: { pos: number; align: string }[] };
 }
 
-export type BlockNote = "heading-1" | "heading-2" | "heading-3" | "quote" | "rule";
+export type BlockNote =
+  | "heading-1"
+  | "heading-2"
+  | "heading-3"
+  | "quote"
+  | "rule"
+  | "table-head"
+  | "table-row";
 /**
  * PowerPoint has no headings, quotes or rules inside a text box. Export notes them beside the
  * paragraph, in the place the format keeps for an app's own notes, so that import finds them again.

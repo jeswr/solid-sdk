@@ -116,8 +116,9 @@ sign out. **Trash** opens the bin in Drive, where you can restore deleted presen
   on phones) also offers a movable table and **Chart from Sheets**. Paste or
   choose a chart picture, preview it and describe it for readers. This inserts
   a snapshot. It gives readers no access to the spreadsheet. A standalone table
-  with room for its cells stays editable in PowerPoint. Grouped, rotated and
-  decorated tables travel as text inside their shapes.
+  with room for its cells stays editable in PowerPoint. When a table has to stay
+  inside a shape, PowerPoint shows the columns as tabbed text. Importing the file
+  back into Slides restores the cells from that text, including empty cells.
 - Close **Comments** and reopen it to carry on writing. Finish or cancel the
   draft before starting another reply. If a conversation disappears or someone
   edits the same comment, you can still copy your words. When device storage

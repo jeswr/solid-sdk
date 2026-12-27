@@ -65,6 +65,7 @@ import {
   OWN_PICTURE_NOTE,
   PART_GAP,
   type PptxParagraph,
+  type PptxPart,
   type PptxRun,
   type PptxTable,
   paragraphGap,
@@ -75,6 +76,7 @@ import {
   pptxFit,
   rowHeights,
   TABLE_LINE,
+  TABLE_SCALE,
 } from "./pptx-text";
 import { type Entrance, entranceOf } from "./reveal";
 
@@ -216,7 +218,7 @@ function runXml(run: PptxRun, paragraph: PptxParagraph, style: TextStyle): strin
   return `<a:r><a:rPr lang="en-GB" ${flags.join(" ")} dirty="0">${fill(colour)}<a:latin typeface="${font}"/>${link}</a:rPr><a:t>${xmlText(run.text)}</a:t></a:r>`;
 }
 function paragraphXml(paragraph: PptxParagraph, index: number, style: TextStyle): string {
-  const { marker, level, quote } = paragraph;
+  const { marker, level, quote, row } = paragraph;
   const indent = Math.round(INDENT * style.size * EMU_PER_POINT);
   const left = indent * (level + (marker ? 1 : 0)) + (quote ? Math.round(indent * 0.7) : 0);
   const gap = index ? paragraphGap(paragraph) * style.size * paragraph.scale : 0;
@@ -233,11 +235,14 @@ function paragraphXml(paragraph: PptxParagraph, index: number, style: TextStyle)
     ...(quote ? ["quote" as const] : []),
     ...(paragraph.rule ? ["rule" as const] : []),
   ];
+  if (row) notes.push(row.header ? "table-head" : "table-row");
   // PowerPoint has no line across a text box, but an underlined tab to its far side is one.
   const rule = paragraph.rule && style.width;
-  const across = rule
-    ? `<a:tabLst><a:tab pos="${Math.round(rule - left)}" algn="r"/></a:tabLst>`
-    : "";
+  const across = row
+    ? `<a:tabLst>${row.stops.map(({ pos, align }) => `<a:tab pos="${pos}" algn="${align}"/>`).join("")}</a:tabLst>`
+    : rule
+      ? `<a:tabLst><a:tab pos="${Math.round(rule - left)}" algn="r"/></a:tabLst>`
+      : "";
   const drawn = rule
     ? `<a:r><a:rPr lang="en-GB" sz="${Math.round(style.size * 50)}" u="sng" dirty="0">${fill("tx2")}</a:rPr><a:t>\t</a:t></a:r>`
     : "";
@@ -294,16 +299,48 @@ function tableXml(
 const block = (id: number, name: string, box: Box, shape = "rect") =>
   `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="${shape}"><a:avLst/></a:prstGeom>${fill("accent1")}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>`;
 
-/** A table inside a text box, which PowerPoint can't have: its rows as lines, its cells apart. */
-const tableLines = ({ rows }: PptxTable): PptxParagraph[] =>
-  rows.map((cells) => ({
+/** PowerPoint cannot put a table in a shape. Give each column a fixed tab stop, shared
+ * by every row. Only the visible runs hold the values, so later edits travel back too. */
+function tableLines(table: PptxTable, width: number): PptxParagraph[] {
+  let left = 0;
+  const shares = columnShares(table);
+  const header = table.rows[0] as PptxTable["rows"][number];
+  const stops = header.map(({ align: side }, column) => {
+    const share = shares[column] as number;
+    const align = side === "right" ? "r" : side === "center" ? "ctr" : "l";
+    const pos = Math.round(
+      width * (left + share * (align === "r" ? 0.95 : align === "ctr" ? 0.5 : 0.05)),
+    );
+    left += share;
+    return { pos, align };
+  });
+  return table.rows.map((cells, index) => ({
     level: 0,
-    scale: 1,
-    runs: cells.flatMap(({ paragraph }, at) => [
-      ...(at ? [{ text: "\t" }] : []),
-      ...paragraph.runs,
+    scale: TABLE_SCALE,
+    row: { header: index === 0, stops },
+    runs: cells.flatMap(({ paragraph }) => [
+      { text: "\t" },
+      ...paragraph.runs.map((run) => ({ ...run, text: run.text.replaceAll("\t", " ") })),
     ]),
   }));
+}
+/** A whole table with room for its rows travels as editable cells. A PowerPoint table
+ * cannot turn or be grouped, and would grow out of a tight text box. */
+function editableTable(object: SlideObject, parts: PptxPart[]): PptxTable | undefined {
+  const [only] = parts;
+  if (
+    isTextBox(object) &&
+    !object.rotation &&
+    !slotOf(object.fill) &&
+    !slotOf(object.stroke) &&
+    object.group === undefined &&
+    only &&
+    parts.length === 1 &&
+    isPptxTable(only) &&
+    partsFit(parts, textRoom(object), textSizeOf(object)) === 1
+  )
+    return only;
+}
 interface ObjectPicture {
   id: string;
   size: { width: number; height: number };
@@ -355,7 +392,9 @@ function objectXml(
   if (box && !text.trim() && !ground && !stroke) return "";
   const room = textRoom(object);
   const parts = markdownParts(text);
-  const paragraphs = parts.flatMap((part) => (isPptxTable(part) ? tableLines(part) : part));
+  const paragraphs = parts.flatMap((part) =>
+    isPptxTable(part) ? tableLines(part, room.w * emu) : part,
+  );
   const size = textSizeOf(object);
   const align = { center: "center", end: "right" } as const;
   const style: TextStyle = {
@@ -367,20 +406,8 @@ function objectXml(
       ? { align: align[object.textAlign as keyof typeof align] }
       : {}),
   };
-  // A whole table with room for its rows travels as editable cells. A PowerPoint table
-  // cannot turn or be grouped, and would grow out of a tight text box.
-  const [only] = parts;
-  if (
-    box &&
-    !rotation &&
-    !ground &&
-    !stroke &&
-    object.group === undefined &&
-    only &&
-    parts.length === 1 &&
-    isPptxTable(only) &&
-    partsFit(parts, room, size) === 1
-  ) {
+  const only = editableTable(object, parts);
+  if (only) {
     const rows = rowHeights(only, w, size);
     const spare = (h - rows.reduce((total, row) => total + row, 0)) / rows.length;
     return tableXml(
@@ -942,11 +969,7 @@ export async function collectPptxImages(
   });
   return { images, skipped: urls.size - images.size };
 }
-/**
- * What the PowerPoint file leaves out, as one sentence or two for the export toast: images in a
- * format PowerPoint export cannot embed (or that failed to load), and slides whose linked
- * drawing is not exported. Undefined when nothing was left out.
- */
+/** What PowerPoint leaves out or presents differently, for the export toast. */
 export function pptxExportWarning(deck: Deck, skippedImages: number): string | undefined {
   const drawings = deck.slides.filter((slide) => slide.drawing).length;
   const parts: string[] = [];
@@ -958,5 +981,12 @@ export function pptxExportWarning(deck: Deck, skippedImages: number): string | u
     parts.push(
       `${drawings === 1 ? "1 slide's drawing isn't" : `${drawings} slides' drawings aren't`} included. Linked drawings aren't exported to PowerPoint.`,
     );
+  const asText = (object: SlideObject) => {
+    if (!object.text?.includes("|") || object.image || isLine(object)) return false;
+    const content = markdownParts(object.text);
+    return content.some(isPptxTable) && !editableTable(object, content);
+  };
+  if (deck.slides.some((slide) => slide.objects?.some(asText)))
+    parts.push("PowerPoint shows some tables as text in columns.");
   return parts.length ? parts.join(" ") : undefined;
 }

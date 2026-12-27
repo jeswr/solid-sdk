@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 /** Groups of objects, and how objects come in, to PowerPoint and back, and from other apps. */
 import { type Deck, newDeck, newSlide, type SlideObject } from "@jeswr/solid-slides";
@@ -7,7 +8,7 @@ import { expect, it, vi } from "vitest";
 import { skippedLines } from "../../src/apps/slides/lib/import/files";
 import { importPptx } from "../../src/apps/slides/lib/import/import-pptx";
 import { readPptx } from "../../src/apps/slides/lib/import/pptx-read";
-import { deckToPptx, type PptxImage } from "../../src/apps/slides/lib/pptx";
+import { deckToPptx, type PptxImage, pptxExportWarning } from "../../src/apps/slides/lib/pptx";
 import { PNG, para, pic, presentation, run, shape, slideXml, xfrm, zip } from "./pptx-fixtures";
 
 const A = "https://pod.example/slides/a.png";
@@ -169,6 +170,79 @@ it("keeps a rotated or grouped table with the shape it belongs to", () => {
   const objects = [{ ...table, group: "g" }, { group: "g" }, { ...table, rotation: 30 }];
   expect(written(objects).all("tbl")).toHaveLength(0);
   expect(groupsOf(back(objects))).toBe("AA-");
+});
+const scores = {
+  text: "| Name | Monday | Friday |\n| --- | --- | --- |\n| Alice |  | 90 |\n| Bob | 90 |  |",
+  width: 480,
+  height: 190,
+  textSize: 24,
+};
+it("keeps the column of each value and empty cell when grouping a table", () => {
+  const objects = [
+    { ...scores, group: "g" },
+    { text: "Scores", group: "g" },
+  ];
+  const read = back(objects);
+  expect(groupsOf(read)).toBe("AA");
+  expect(read).toMatchObject([scores, { text: "Scores" }]);
+  expect(written(objects).all("tabLst")).toHaveLength(3);
+  expect(pptxExportWarning(deckOf(objects), 0)).toBe(
+    "PowerPoint shows some tables as text in columns.",
+  );
+  expect(pptxExportWarning(deckOf([scores]), 0)).toBeUndefined();
+});
+it("keeps table cells in rotated, decorated and small boxes alongside other paragraphs", () => {
+  const prices = "| Item | Cost |\n| :-: | --: |\n| **A** | 3 |\n| B |  |";
+  const objects = [
+    { ...scores, rotation: 30 },
+    { ...scores, fill: "soft", text: prices },
+    { ...scores, height: 30 },
+    { ...scores, text: `Before\n\n${prices}\n\nAfter\n\n${scores.text}` },
+  ];
+  expect(back(objects)).toMatchObject(objects);
+});
+function edited(objects: Partial<SlideObject>[], change: (xml: string) => string) {
+  const parts = unzipSync(file(deckOf(objects)));
+  const part = "ppt/slides/slide1.xml";
+  return readPptx(
+    zip({ ...parts, [part]: change(strFromU8(parts[part] as Uint8Array)) }),
+    "Edited.pptx",
+  );
+}
+const changedRow = (text: string) => (xml: string) =>
+  xml.replace(/<a:p>.*?<\/a:p>/g, (line) =>
+    line.includes("Alice") ? line.replace(/<a:r>.*<\/a:r>/, `<a:r><a:t>${text}</a:t></a:r>`) : line,
+  );
+it("reads the edited values when a row becomes a single run of text", () => {
+  const { deck, skipped } = edited([{ ...scores, rotation: 15 }], (xml) =>
+    changedRow("\tNew entry\t91\t")(xml).replace(' algn="l"', ""),
+  );
+  expect(skipped.size).toBe(0);
+  expect(deck.slides[0]?.objects?.[0]?.text).toBe(
+    scores.text.replace("Alice |  | 90", "New entry | 91 | "),
+  );
+});
+it.each([
+  "Row\t91",
+  "\tRow\t91",
+  "\tRow\t91\t\t92",
+])("keeps the words and reports the table when an edit changes the columns (%s)", (text) => {
+  const { deck, skipped } = edited([{ ...scores, rotation: 15 }], changedRow(text));
+  expect(skipped.get("table")).toEqual([1]);
+  const words = deck.slides[0]?.objects?.[0]?.text;
+  expect(words).toContain("Row");
+  expect(words).toContain("91");
+  expect(words).toContain("Bob");
+});
+it("keeps the text and reports rows without their heading or tab stops", () => {
+  for (const change of [
+    (xml: string) => xml.replace("solid-slides:table-head", "other"),
+    (xml: string) => xml.replace(/<a:tabLst>.*?<\/a:tabLst>/, ""),
+  ]) {
+    const { deck, skipped } = edited([{ ...scores, rotation: 15 }], change);
+    expect(skipped.get("table")).toEqual([1]);
+    expect(deck.slides[0]?.objects?.[0]?.text).toContain("Alice");
+  }
 });
 /** The groups as letters, in the order they are met. */
 const groupsOf = (objects: readonly SlideObject[]) => {
