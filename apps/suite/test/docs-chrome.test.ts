@@ -798,7 +798,7 @@ it("offers separate sheets in supporting browsers and explains pageless view els
   await openMenu("View");
   const pages = () => screen.getByRole("menuitemradio", { name: "Pages" });
   expect(pages().hasAttribute("data-disabled")).toBe(true);
-  expect(screen.getByText(/can’t show separate pages/)).toBeTruthy();
+  expect(screen.getByText("This browser can’t show separate pages yet.")).toBeTruthy();
   view.rerender(menu(true));
   expect(pages().hasAttribute("data-disabled")).toBe(false);
   fireEvent.click(pages());
