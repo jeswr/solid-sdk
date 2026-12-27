@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * Keeps every shared folder the same as its playlist or album while Music is open, and finishes
  * what it was doing when Music closes. One list is worked on at a time, and a change to a list
@@ -48,6 +49,7 @@ function inTurn<T>(folder: string, work: () => Promise<T>): Promise<T> {
 }
 
 export interface KeeperOptions {
+  readonly needed?: (urls: readonly string[]) => Promise<void>;
   /** Must go on working after Music has closed. */
   readonly fetch?: typeof globalThis.fetch;
   /** Who can open a folder, or undefined for nobody else. It rejects when that can't be told. */
@@ -57,7 +59,7 @@ export interface KeeperOptions {
 export function createSharingKeeper(
   session: PodSession,
   hold: SharingHold,
-  { fetch = session.fetch, audience }: KeeperOptions = {},
+  { fetch = session.fetch, audience, needed }: KeeperOptions = {},
 ) {
   const { storageUrl: storage } = session;
   const links = sharingStore(fetch, storage);
@@ -241,6 +243,7 @@ export function createSharingKeeper(
         fetch,
         storage,
         links,
+        needed,
         signal: stop.signal,
         onProgress(progress) {
           if (!ends.has(id)) show(id, { state: link.paused ? "stopped" : "copying", progress });

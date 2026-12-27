@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -725,4 +726,82 @@ it("doesn't say saved while a cell holds text that isn't in the workbook yet", a
   } finally {
     await editor.unmount();
   }
+});
+
+it("keeps the desktop menus below the title and shares workbook stars with Drive", async () => {
+  const { book } = await setup();
+  const storage = `suite.drive.prefs.${WEBID}`;
+  localStorage.setItem(
+    storage,
+    JSON.stringify({ starred: ["https://pod.example/another/"], view: "grid" }),
+  );
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  const top = editor.host.querySelector(".sht-actions");
+  expect(top?.querySelector(".sht-save")?.textContent).toBe("Saved to your pod");
+  expect(editor.host.querySelector('.sht-editor [aria-label="Spreadsheet menus"]')).not.toBeNull();
+  const star = editor.host.querySelector<HTMLButtonElement>('[aria-label="Star spreadsheet"]');
+  expect(star?.getAttribute("aria-pressed")).toBe("false");
+  await click(star as HTMLButtonElement);
+  expect(JSON.parse(localStorage.getItem(storage) as string)).toMatchObject({
+    starred: ["https://pod.example/another/", book.container],
+    view: "grid",
+  });
+  expect(star?.getAttribute("aria-pressed")).toBe("true");
+  await click(star as HTMLButtonElement);
+  expect(JSON.parse(localStorage.getItem(storage) as string).starred).toEqual([
+    "https://pod.example/another/",
+  ]);
+  await editor.unmount();
+  localStorage.removeItem(storage);
+});
+
+it("names the permission required to read the edit log and waits for an explicit retry", async () => {
+  const { book, setHook } = await setup();
+  let refused = 0;
+  setHook(({ url, method }) => {
+    if (url.includes("/collab/") && method === "GET") {
+      refused++;
+      return new Response(null, { status: 403 });
+    }
+    return undefined;
+  });
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  try {
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(editor.host.querySelector(".sht-grid-loading [role=alert]")).toBeTruthy();
+    });
+    expect(editor.host.textContent).toContain("access to the edits");
+    expect(mocks.mount).not.toHaveBeenCalled();
+    expect(refused).toBe(1);
+    setHook(() => undefined);
+    await click(button(editor.host, "Retry"));
+    await act(async () => {
+      await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledOnce());
+    });
+  } finally {
+    await editor.unmount();
+  }
+});
+
+it("includes the words still being typed when making a copy from File", async () => {
+  const { book, service } = await setup();
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  await act(() => vi.waitFor(() => expect(mocks.mount).toHaveBeenCalled()));
+  const engine = (await mocks.mount.mock.results[0]?.value) as SheetEngine;
+  const latest = snapshot("Latest words");
+  engine.commitEdit = vi.fn(() => {
+    engine.load(latest);
+    return true;
+  });
+  const create = vi.spyOn(service, "create");
+  await key(button(editor.host, "File"), "ArrowDown");
+  const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (node) => node.textContent === "Make a copy",
+  );
+  if (!item) throw new Error("Missing copy command");
+  await click(item);
+  await act(() => vi.waitFor(() => expect(mocks.push).toHaveBeenCalledOnce()));
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ snapshot: latest, copy: true }));
+  await editor.unmount();
 });

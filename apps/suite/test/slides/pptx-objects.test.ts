@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 /** Pictures, text boxes and shapes placed on a slide, to PowerPoint and back, and from other apps. */
 import {
@@ -194,7 +195,7 @@ it("leaves out what has nothing to show, and pictures the file can't hold", asyn
       { id: "f", x: 0, y: 0, width: 50, height: 50, image: B, flip: "horizontal" },
     ],
   });
-  const { slide } = parts(deck);
+  const { slide, files } = parts(deck);
   expect(slide.match(/<p:cNvPr id="1\d\d"/g)).toHaveLength(4);
   expect(slide).toContain('prst="rect"');
   expect(slide).toContain('flipH="1"');
@@ -203,6 +204,12 @@ it("leaves out what has nothing to show, and pictures the file can't hold", asyn
   expect((await collectPptxImages(deck, read)).skipped).toBe(2);
   expect(read.mock.calls.flat().sort()).toEqual([B, "https://pod.example/slides/c.webp"]);
   expect(withoutIds(back(deck).deck.slides[0]?.objects)?.[0]?.text).toBe(
+    "| a | b |\n| --- | --- |\n| 1 | 2 |",
+  );
+  // Earlier files had tabs only between words, with no stops or row markers.
+  const plain = slide.replace(/<a:tabLst>.*?<\/a:pPr><a:r>.*?<\/a:r>/g, "</a:pPr>");
+  const older = readPptx(zip({ ...files, "ppt/slides/slide1.xml": plain }), "Older.pptx");
+  expect(withoutIds(older.deck.slides[0]?.objects)?.[0]?.text).toBe(
     "**a** **b**  \n1 2".replace("  \n", "\n\n"),
   );
 });

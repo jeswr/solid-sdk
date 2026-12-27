@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import type { MediaEntry, MediaRecord } from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
@@ -18,6 +19,8 @@ export interface ReviewDraft {
   /** The box has focus, so what is in it stays as it is. */
   focused: boolean;
   state: ReviewState;
+  /** Undo failed. Keep the words for copying, never for an automatic write. */
+  detached?: boolean;
 }
 /** What drafts need of the open library. */
 export interface ReviewLibrary {
@@ -112,6 +115,19 @@ export class ReviewDrafts {
     if (draft) this.publish(this.drafts.filter((other) => other !== draft));
     return draft;
   }
+  keepForCopy(draft: ReviewDraft): ReviewDraft {
+    // Another item may have taken the deleted one's address.
+    const copy: ReviewDraft = {
+      ...draft,
+      id: crypto.randomUUID(),
+      url: null,
+      focused: false,
+      state: "gone",
+      detached: true,
+    };
+    this.put(copy);
+    return copy;
+  }
   putBack(draft: ReviewDraft): Promise<void> {
     this.put({ ...draft, state: draft.state === "saving" ? "idle" : draft.state });
     return this.save(draft.id);
@@ -149,7 +165,7 @@ export class ReviewDrafts {
     const draft = this.drafts.find((other) => other.id === id);
     const library = this.library;
     // A save that is under way looks again at the text when it ends.
-    if (!draft || !library || draft.state === "saving") return;
+    if (!draft || draft.detached || !library || draft.state === "saving") return;
     if (!isUnsaved(draft)) {
       if (!draft.focused) this.take(draft);
       return;

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { expect, type Page, test } from "@playwright/test";
 
@@ -52,6 +53,13 @@ test.describe("before any script has arrived", () => {
     await expect(page.locator(".shell-boot-topbar")).toBeVisible();
     await expect(page.locator(".shell-boot-sidebar")).toHaveCount(0);
   });
+
+  for (const path of ["/events/view", "/recipes/view", "/forms/f"])
+    test(`${path} keeps a main landmark while opening a public link`, async ({ page }) => {
+      await page.goto(path);
+      await expect(page.locator("main#main-content")).toBeVisible();
+      await expect(page.getByRole("status").first()).toBeVisible();
+    });
 });
 
 test("somebody who has never signed in here goes straight from / to the welcome page", async ({
@@ -64,6 +72,16 @@ test("somebody who has never signed in here goes straight from / to the welcome 
   await expect(
     page.getByRole("heading", { name: "Everyday apps that keep your data yours" }),
   ).toBeVisible();
+});
+
+test("a signed-out visit to a private app reaches sign-in before the scripts arrive", async ({
+  page,
+}) => {
+  await page.route("**/_next/static/chunks/**", () => {});
+  const path = "/tasks/inbox?q=family&view=list";
+  await page.goto(path, { waitUntil: "commit" });
+  await expect(page).toHaveURL(`/signin?next=${encodeURIComponent(path)}`);
+  await expect(page.getByRole("textbox", { name: "Account ID" })).toBeVisible();
 });
 
 test("the sign-in card stays where it was when the scripts arrive", async ({ browser, page }) => {
@@ -99,7 +117,13 @@ async function firstLoad(page: Page, path: string) {
  * component from a "use client" file, never from the `@jeswr/suite-ui` index, which would send
  * all of it. Raise a number only for something that every visit to the page needs.
  */
-for (const [path, budget] of Object.entries({ "/signin": 2_800, "/home": 3_900, "/tasks": 4_400 }))
+for (const [path, budget] of Object.entries({
+  "/signin": 2_800,
+  "/home": 3_900,
+  "/tasks": 4_400,
+  "/docs": 4_000,
+  "/notes": 4_200,
+}))
   test(`${path} loads no more script than it needs, and one font`, async ({ page }) => {
     const { kb, fonts } = await firstLoad(page, path);
     test.info().annotations.push({ type: "script", description: `${kb} KB` });

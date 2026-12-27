@@ -9,6 +9,7 @@ import { HOST } from "./hosted";
 import { markKnownGap } from "./known-gaps";
 import { POD_ORIGIN, podUrl } from "./origins";
 import {
+  answersTo,
   createPerson,
   expect,
   hold,
@@ -575,7 +576,7 @@ test.describe("two people", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator(".wb-save")).toHaveText("Saved");
     await kept;
-    // What Alice draws next replaces a version that is kept beside the board, and a deleted board takes both folders along.
+    // What Alice draws next replaces a version that is kept beside the board, and a board deleted for ever takes both folders along.
     await page.getByRole("button", { name: "Board menu", exact: true }).click();
     await page.getByRole("menuitem", { name: "Version history…" }).click();
     const history = page.getByRole("dialog", { name: "Version history" });
@@ -587,11 +588,26 @@ test.describe("two people", () => {
         (answer) => answer.request().method() === "DELETE" && answer.url().endsWith(name),
         { timeout: 45_000 },
       );
-    const gone = Promise.all([folderGone(".versions/"), folderGone(".comments/")]);
     await page.getByRole("button", { name: "All boards", exact: true }).click();
     await page.getByRole("button", { name: "Actions for Shed plan" }).click();
     await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("“Shed plan” moved to Trash")).toBeVisible();
+    // It goes to Trash once it can no longer be undone here.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            Object.keys(localStorage).some((key) => key.startsWith("whiteboard.deleting")),
+          ),
+        { timeout: 45_000 },
+      )
+      .toBe(false);
+    await page.goto("/drive/trash");
+    await page.getByRole("button", { name: "Delete for ever: Shed plan" }).click();
+    const gone = Promise.all([folderGone(".versions/"), folderGone(".comments/")]);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete for ever" }).click();
     for (const answer of await gone) expect(answer.ok()).toBe(true);
+    await expect(page.getByRole("button", { name: "Delete for ever: Shed plan" })).toHaveCount(0);
     await page.close();
   });
 
@@ -950,11 +966,12 @@ test.describe("two people", () => {
       .toBeGreaterThan(0);
     // A second window of Bob's, which goes on asking for the picture.
     const left = await bob.context.newPage();
-    await left.route(file, (route) => route.abort());
+    await podTrouble(left, ({ url }) => (url === file ? 0 : undefined));
     await left.goto(link);
     await left.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(left.locator('[data-docs-image-state="error"]')).toBeAttached();
-    await left.route(/\/notes\/[^/]+\.ttl$/, (route) => route.abort());
+    const note = /\/notes\/[^/]+\.ttl$/;
+    await podTrouble(left, ({ url }) => (url === file || note.test(url) ? 0 : undefined));
 
     await dialog.getByRole("img", { name: "The wrong one", exact: true }).click();
     await page.keyboard.press("Backspace");
@@ -968,12 +985,12 @@ test.describe("two people", () => {
     await page.getByRole("option", { name: /Remove/ }).click();
     await expect(personIn(share)).toHaveCount(0);
     await settled(page);
-    const refused = left.waitForResponse(
-      (response) => response.url() === file && response.request().method() === "GET",
-    );
-    await left.unroute(file);
+    expect(await answersTo(left, "GET", file)).toEqual([]);
+    await podTrouble(left, ({ url }) => (note.test(url) ? 0 : undefined));
     await left.evaluate(() => window.dispatchEvent(new Event("online")));
-    expect([401, 403]).toContain((await refused).status());
+    await expect.poll(async () => (await answersTo(left, "GET", file)).length).toBeGreaterThan(0);
+    await settled(left);
+    for (const status of await answersTo(left, "GET", file)) expect([401, 403]).toContain(status);
     await left.close();
     await theirs.close();
     await page.close();
@@ -1011,11 +1028,12 @@ test.describe("two people", () => {
 
     // A second window of Bob's, which will not hear of what happens next.
     const left = await bob.context.newPage();
-    await left.route(file, (route) => route.abort());
+    await podTrouble(left, ({ url }) => (url === file ? 0 : undefined));
     await left.goto(link);
     await left.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(left.locator('[data-docs-image-state="error"]')).toBeAttached();
-    await left.route(/\/notes\/[^/]+\.ttl$/, (route) => route.abort());
+    const note = /\/notes\/[^/]+\.ttl$/;
+    await podTrouble(left, ({ url }) => (url === file || note.test(url) ? 0 : undefined));
 
     await page.getByRole("button", { name: "Share note", exact: true }).click();
     const share = page.getByRole("dialog", { name: /^Share / });
@@ -1030,12 +1048,12 @@ test.describe("two people", () => {
     await expect(theirs.getByRole("main").getByRole("alert")).toBeVisible({ timeout: 12_000 });
     await expect(picture).toHaveCount(0);
     // Asked for once more with Bob's account, the server refuses the picture itself.
-    const refused = left.waitForResponse(
-      (response) => response.url() === file && response.request().method() === "GET",
-    );
-    await left.unroute(file);
+    expect(await answersTo(left, "GET", file)).toEqual([]);
+    await podTrouble(left, ({ url }) => (note.test(url) ? 0 : undefined));
     await left.evaluate(() => window.dispatchEvent(new Event("online")));
-    expect([401, 403]).toContain((await refused).status());
+    await expect.poll(async () => (await answersTo(left, "GET", file)).length).toBeGreaterThan(0);
+    await settled(left);
+    for (const status of await answersTo(left, "GET", file)) expect([401, 403]).toContain(status);
     await left.close();
     await theirs.close();
     await page.close();

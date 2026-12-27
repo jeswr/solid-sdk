@@ -21,15 +21,15 @@ const PAGE_TWIPS = 9026;
  * A table's column widths in CSS pixels, when they say something: columns that share the page
  * equally are what the editor draws anyway, on any screen.
  */
-function columnWidths(table: Element): number[] | undefined {
+function columnWidths(table: Element, room: number): number[] | undefined {
   const widths = Array.from(wordChild(table, "tblGrid")?.children ?? [])
     .filter((child) => child.localName === "gridCol")
     .map((child) => Number(child.getAttributeNS(WORD, "w")));
   const total = widths.reduce((sum, width) => sum + width, 0);
   if (!widths.length || !widths.every((width) => width > 0)) return undefined;
   const equal = widths.every((width) => Math.abs(width * widths.length - total) < total * 0.05);
-  if (equal && total > PAGE_TWIPS * 0.9) return undefined;
-  const scale = Math.min(1, PAGE_TWIPS / total) / 15;
+  if (equal && total > room * 0.9) return undefined;
+  const scale = Math.min(1, room / total) / 15;
   return widths.map((width) => Math.max(32, Math.round(width * scale)));
 }
 
@@ -38,6 +38,8 @@ export function identifyDocxBlocks(
   body: string,
   styles: string,
   numbering: ReturnType<typeof readNumbering>,
+  /** The width of the text on this file's paper. */
+  room = PAGE_TWIPS,
 ) {
   const parser = new DOMParser();
   const document = parser.parseFromString(body, "application/xml");
@@ -92,7 +94,7 @@ export function identifyDocxBlocks(
         : {
             type: "table",
             indent: Number(indent?.getAttributeNS(WORD, "w") ?? 0),
-            widths: columnWidths(element),
+            widths: columnWidths(element, room),
           }),
     });
     if (paragraph) {

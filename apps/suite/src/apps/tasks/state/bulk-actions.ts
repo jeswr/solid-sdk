@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { toast } from "@jeswr/suite-ui";
 import { isIssuesProject } from "../lib/issues/model";
@@ -8,7 +9,7 @@ import { descendantsFirst } from "../lib/views/clear-completed";
 import type { CompletionPlan } from "../lib/views/completion";
 import { type PriorityLevel, priorityValue, type TaskView } from "../lib/views/types";
 import { rescheduleToDay } from "../lib/views/upcoming";
-import { pendingDeletes } from "./actions";
+import { canDeleteTasks, pendingDeletes } from "./actions";
 import { UNDO_WINDOW } from "./delayed-delete";
 import type { TasksContextValue } from "./tasks-context";
 import { undoMove } from "./undo-move";
@@ -247,6 +248,7 @@ export function deleteTasks(
   tasks: BulkTasks,
   options: { completedOnly?: boolean; description?: () => string | undefined } = {},
 ): number {
+  if (!canDeleteTasks(tasks.cache)) return 0;
   const deletes = pendingDeletes(tasks.cache);
   const toastId = crypto.randomUUID();
   const committing: { view: TaskView; item: StoredTask }[] = [];

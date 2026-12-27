@@ -15,7 +15,6 @@ import {
 import { daemonDouble } from "./daemon-double";
 import { agentScreenshot, openAgent } from "./helpers";
 
-test.use({ trace: "on" });
 /** The quieter actions live in a menu beside the filter. */
 const fromMenu = async (page: Page, name: string) => {
   await page.locator(".agent-page").getByRole("button", { name: "More", exact: true }).click();

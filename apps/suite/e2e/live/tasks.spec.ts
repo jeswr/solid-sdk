@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // Tasks where the server matters: two people in one project, and changes made offline.
 import { type Locator, type Page, test } from "@playwright/test";
@@ -179,9 +180,22 @@ test.describe("two people in one project", () => {
     await settled(theirs);
     await alice.context.setOffline(false);
     const dialog = page.getByRole("dialog", { name: "This item changed somewhere else" });
-    await expect(dialog).toContainText("Mine: 'Book the big van'. Theirs: 'Book two vans'.", {
-      timeout: 45_000,
-    });
+    // Sync now gives each version its own section. Check the complete comparison,
+    // including who made each change, before choosing to keep both.
+    await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(
+      ["On this device", "In your pod"],
+      { timeout: 45_000 },
+    );
+    for (const [name, title] of [
+      ["On this device", "Book the big van"],
+      ["In your pod", "Book two vans"],
+    ] as const) {
+      const heading = page.getByRole("heading", { name, level: 3, exact: true });
+      await expect(dialog.getByRole("heading", { name, level: 3, exact: true })).toBeVisible();
+      const version = dialog.locator("section").filter({ has: heading }).locator("p");
+      await expect(version).toBeVisible();
+      await expect(version).toHaveText(`'${title}' No priority`);
+    }
     await dialog.getByRole("button", { name: "Keep both", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await settled(page);

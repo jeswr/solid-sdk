@@ -1,20 +1,39 @@
+// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * The per-account IndexedDB databases of `device-storage.ts`'s list: whole documents and
  * workbooks, the queue of changes made offline and photos still to upload. A copy whose edits all reached the pod is
  * deleted; one with edits that did not, or that cannot be read to tell, is kept and counted.
  */
+import { outboxStoreLock } from "@jeswr/solid-offline/outbox";
+import { draftOwner } from "@/apps/docs/editor/draft-owner";
 import {
   NOTES_COPIES_PREFIX,
   NOTES_PICTURES_PREFIX,
   picturesWait,
 } from "@/apps/notes/lib/offline/keys";
+import { whenCopyClosed } from "@/apps/sheets/lib/collaboration/copy-guard";
+import {
+  knownWorkbookStores,
+  workbookMirrorName,
+} from "@/apps/sheets/lib/collaboration/mirror-name";
+import {
+  TICKET_COPIES_PREFIX,
+  TICKET_UPLOADS_PREFIX,
+  ticketsWait,
+} from "@/apps/trips/lib/data/offline-key";
+import { WALLET_FILES_PREFIX } from "@/apps/wallet/state/offline-cache-key";
+import { createConcurrentMapper, mapConcurrent } from "../parallel";
 import type { DeviceAccount } from "./device-storage";
+import { EDIT_NAMESPACE, editNamespace } from "./edit-scope";
 
 type Owner = Pick<DeviceAccount, "webId" | "storageUrl">;
 interface Named {
   /** Undefined when the name does not say; `[legacy]` names say only where the document is. */
   webId?: string;
+  namespace?: string;
   /** The document's or workbook's address (or a draft's id): its databases go or stay together. */
   item: string;
 }
@@ -44,6 +63,12 @@ const webIdFirst = (rest: string): Named | undefined => {
   const [webId, item] = list(rest) ?? [];
   return webId && item ? { webId, item } : undefined;
 };
+/** Photos stores [webId, storageUrl]. Each pod has its own upload queue and saved list. */
+const photosPod = (rest: string): Named | undefined => {
+  const [webId, root] = list(rest) ?? [];
+  if (!webId || !root || !URL.canParse(root)) return;
+  return { webId, item: root, namespace: editNamespace(root) };
+};
 
 /** Every per-account database, except those a kept record explains (`KEPT_DATABASES`). */
 export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
@@ -60,13 +85,36 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
   { prefix: "suite.sheets.offline:", holds: "spreadsheet", as: "copy", read: webIdFirst },
   { prefix: "suite.sheets.workbook:", holds: "spreadsheet", as: "edits", read: webIdFirst },
   // Files on their way to Photos, which the pod does not have yet.
-  { prefix: "suite.photos.uploads:", holds: "uploads", as: "edits", read: webIdFirst },
+  { prefix: "suite.photos.uploads:", holds: "uploads", as: "edits", read: photosPod },
   // What Photos last showed, without the pictures.
-  { prefix: "suite.photos.library:", holds: "document", as: "copy", read: webIdFirst },
+  { prefix: "suite.photos.library:", holds: "document", as: "copy", read: photosPod },
   // Songs kept to play without a connection, with a copy of Music's documents.
   { prefix: "suite.music.downloads:", holds: "document", as: "copy", read: webIdFirst },
+  { prefix: "suite.docs.comments:", holds: "queue", as: "edits", read: webIdFirst },
+  { prefix: "suite.docs.pictures:", holds: "queue", as: "edits", read: webIdFirst },
+  { prefix: WALLET_FILES_PREFIX, holds: "document", as: "copy", read: webIdFirst },
+  // Pending tickets are part of the unsaved booking already counted in Trips.
+  {
+    prefix: TICKET_UPLOADS_PREFIX,
+    holds: "document",
+    as: "copy",
+    waits: ticketsWait,
+    read: webIdFirst,
+  },
+  // Tickets of coming trips, to open without a connection.
+  { prefix: TICKET_COPIES_PREFIX, holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },
-  { prefix: "suite.docs.draft:", holds: "document", as: "edits", read: webIdFirst },
+  {
+    prefix: "suite.docs.draft:",
+    holds: "document",
+    as: "edits",
+    read(rest) {
+      const parts = list(rest) ?? [];
+      const [webId, id, namespace] = parts;
+      if (!webId || !id || (parts.length !== 2 && (parts.length !== 3 || !namespace))) return;
+      return namespace ? { webId, item: rest, namespace } : { webId, item: id };
+    },
+  },
   {
     prefix: "suite.docs:",
     holds: "document",
@@ -82,11 +130,12 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
     holds: "queue",
     as: "edits",
     read: (rest) => {
-      // Namespaced queues are Chat's, which counts and discards its own.
-      if (rest.includes(":")) return undefined;
+      // Chat counts and discards its own. Count each edits database independently.
+      const namespace = rest.match(EDIT_NAMESPACE)?.[0].slice(0, -1);
+      if (!namespace && rest.includes(":")) return undefined;
       try {
-        const webId = decodeURIComponent(rest);
-        return { webId, item: webId };
+        const webId = decodeURIComponent(rest.replace(EDIT_NAMESPACE, ""));
+        return namespace ? { webId, item: rest, namespace } : { webId, item: webId };
       } catch {
         return undefined;
       }
@@ -106,6 +155,7 @@ export const SHARED_DATABASES: Readonly<Record<string, string>> = {
     "addresses of files whose access or deletion Drive still has to finish, with the access rules",
   "solid-suite-agent-keys": "keys that cannot be read out, which sign requests to an agent",
   "solid-suite-demo": "the demo pod's files",
+  "suite.health.sync": "an empty, temporary lock for Health tabs without Web Locks",
   "suite-tasks-documents":
     "the task documents each account has read; sign-out deletes the account's own from it",
   "suite.notes.reminders": "which note reminders were shown, so they show once",
@@ -155,6 +205,14 @@ async function opened<T>(
   }
 }
 
+/** Inspect a mirror without replaying a document's entire edit history. */
+export async function mirrorFields(name: string, fields: string[]): Promise<unknown[]> {
+  return opened(indexedDB, name, async (db) => {
+    const custom = db.transaction("custom", "readonly").objectStore("custom");
+    return Promise.all(fields.map((field) => settled(custom.get(field))));
+  });
+}
+
 const bytes = (value: unknown): Uint8Array | undefined =>
   Object.prototype.toString.call(value) === "[object ArrayBuffer]"
     ? new Uint8Array(value as ArrayBuffer)
@@ -170,19 +228,23 @@ async function inspect(
 ): Promise<{ unsaved: boolean; promoted?: string }> {
   try {
     const { updates, pending, confirmed, promoted } = await opened(factory, name, async (db) => {
+      if (name.startsWith("suite.sheets.workbook:") && !(await knownWorkbookStores(db)))
+        return { updates: [], pending: true };
       const stores = ["updates", "custom"].filter((store) => db.objectStoreNames.contains(store));
       if (!stores.length) return { updates: [] };
       const transaction = db.transaction(stores, "readonly");
       const custom = stores.includes("custom") ? transaction.objectStore("custom") : undefined;
-      const [updates, pending, confirmed, promoted] = await Promise.all([
+      const [updates, pending, confirmed, promoted, folder] = await Promise.all([
         stores.includes("updates")
           ? settled(transaction.objectStore("updates").getAll() as IDBRequest<Uint8Array[]>)
           : [],
         custom && settled(custom.get("pending")),
         custom && settled(custom.get("confirmed")),
         custom && settled(custom.get("promoted")),
+        name.startsWith("suite.docs.draft:") && custom && settled(custom.get("startFolder")),
       ]);
-      return { updates, pending, confirmed, promoted };
+      // A saved document may still need its shortcut in the chosen Drive folder.
+      return { updates, pending: pending || (promoted && folder), confirmed, promoted };
     });
     const as = typeof promoted === "string" ? { promoted } : {};
     if (pending) return { unsaved: true, ...as };
@@ -212,6 +274,37 @@ async function queuedChanges(factory: Factory, name: string, store = "items"): P
   }
 }
 
+/**
+ * A blocked deleteDatabase cannot be cancelled. It would silently delete any edits
+ * the blocking tab saves before closing, even after we told the person cleanup failed.
+ * Ask those connections to close with an upgrade we always abort. A blocked probe
+ * can never turn into a delete, and the database keeps its schema and version.
+ */
+async function closeWriters(factory: Factory, name: string, version?: number): Promise<boolean> {
+  if (!version || !Number.isSafeInteger(version + 1)) return false;
+  try {
+    return await new Promise<boolean>((resolve) => {
+      const request = factory.open(name, version + 1);
+      let acquired = false;
+      request.onblocked = () => resolve(false);
+      request.onupgradeneeded = ({ oldVersion }) => {
+        acquired = oldVersion === version;
+        request.transaction?.abort();
+      };
+      request.onerror = (event) => {
+        event.preventDefault();
+        resolve(acquired && request.error?.name === "AbortError");
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve(false);
+      };
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** Resolves false when the database could not be deleted within `blockedMs`. */
 export function deleteDatabase(
   name: string,
@@ -232,11 +325,20 @@ export function deleteDatabase(
  * Delete a queue that holds nothing. Under the queue's own Web Lock, which every write to it takes,
  * so a change queued meanwhile is never lost; without Web Locks the empty database stays.
  */
-async function deleteEmptyQueue(factory: Factory, name: string): Promise<boolean> {
+async function deleteEmptyQueue(
+  factory: Factory,
+  name: string,
+  version: number | undefined,
+  wanted: () => boolean,
+): Promise<boolean> {
   const locks = globalThis.navigator?.locks;
   if (!locks) return true;
-  return await locks.request(name, async () =>
-    (await queuedChanges(factory, name)) ? true : await deleteDatabase(name, factory),
+  return await locks.request(name, () =>
+    locks.request(outboxStoreLock(name), async () => {
+      if (wanted() || (await queuedChanges(factory, name))) return true;
+      if (!(await closeWriters(factory, name, version))) return false;
+      return wanted() || (await deleteDatabase(name, factory));
+    }),
   );
 }
 
@@ -254,8 +356,18 @@ const named = (name: string): { entry: DatabaseEntry; of: Named } | undefined =>
       }
     : undefined;
 };
-const isOf = ({ webId, item }: Named, { webId: owner, storageUrl }: Owner): boolean =>
-  webId === undefined ? storageUrl !== "" && item.startsWith(storageUrl) : webId === owner;
+const isOf = ({ webId, item, namespace }: Named, { webId: owner, storageUrl }: Owner): boolean =>
+  webId === undefined
+    ? storageUrl !== "" && item.startsWith(storageUrl)
+    : webId === owner && (!namespace || (!!storageUrl && editNamespace(storageUrl) === namespace));
+
+const oldDraft = ({ entry, of }: NonNullable<ReturnType<typeof named>>) =>
+  entry.prefix === "suite.docs.draft:" && !of.namespace;
+
+async function identifyDraft(factory: Factory, name: string, of: Named) {
+  const namespace = await opened(factory, name, draftOwner);
+  if (namespace) of.namespace = namespace;
+}
 
 /**
  * Go through the copies of `owners` (or, without owners, of every account): `remove` deletes
@@ -266,12 +378,15 @@ export async function settleCopies(
   owners: readonly Owner[] | undefined,
   {
     remove,
+    pods = owners,
     queues = true,
     wanted = () => false,
     counted,
     factory = browserFactory(),
   }: {
     remove: boolean;
+    /** Per-pod queues can leave while the same WebID still uses its shared copies. */
+    pods?: readonly Owner[];
     /** Whether an empty queue (offline changes, uploads) goes too: not while its account is
      * signed in, which may be about to use it. */
     queues?: boolean;
@@ -284,20 +399,35 @@ export async function settleCopies(
   const result: CopiesResult = { documents: 0, spreadsheets: 0, queued: 0 };
   if (!factory) return result;
   if (typeof factory.databases !== "function") return { ...result, unlisted: true };
-  let names: string[];
+  const versions = new Map<string, number | undefined>();
   try {
-    names = (await factory.databases()).flatMap(({ name }) => (name ? [name] : []));
+    for (const { name, version } of await factory.databases())
+      if (name) versions.set(name, version);
   } catch {
     return { ...result, unlisted: true };
   }
-  const groups = new Map<string, { entry: DatabaseEntry; of: Named; names: string[] }>();
-  for (const name of names) {
+  type Group = { entry: DatabaseEntry; of: Named; names: string[] };
+  const groups = new Map<string, Group>();
+  for (const name of versions.keys()) {
     const found = named(name);
     if (found?.entry.waits?.(found.of.webId as string)) continue;
-    if (!found || (owners && !owners.some((owner) => isOf(found.of, owner)))) continue;
+    if (!found) continue;
+    if (oldDraft(found) && owners) {
+      if (![...owners, ...(pods ?? [])].some(({ webId }) => webId === found.of.webId)) continue;
+      try {
+        await identifyDraft(factory, name, found.of);
+      } catch {
+        // Missing or contradictory reservations cannot authorize discarding this copy.
+        result.unlisted = true;
+        if (remove) result.failed = true;
+        continue;
+      }
+    }
+    const accounts = found.of.namespace ? pods : owners;
+    if (accounts && !accounts.some((owner) => isOf(found.of, owner))) continue;
     // A document's databases link to one another, so they are judged as one.
     const key =
-      found.entry.as === "copy"
+      found.entry.as === "copy" || found.entry.holds === "queue"
         ? name
         : JSON.stringify([found.entry.holds, found.of.webId ?? "", found.of.item]);
     const group = groups.get(key) ?? { ...found, names: [] };
@@ -306,45 +436,108 @@ export async function settleCopies(
   }
   // A draft and the document it became are one piece of work.
   const unsaved = { document: new Set<string>(), spreadsheet: new Set<string>() };
-  const saved: { entry: DatabaseEntry; names: string[] }[] = [];
-  await Promise.all(
-    [...groups.values()].map(async ({ entry, of, names }) => {
-      if (entry.holds === "queue") {
-        const queued = await queuedChanges(factory, names[0] as string);
-        result.queued += queued;
-        if (queued) return;
-      } else if (entry.holds === "uploads") {
-        const photos = await queuedChanges(factory, names[0] as string, "files");
-        if (photos) {
-          result.photos = (result.photos ?? 0) + photos;
-          return;
-        }
-      } else if (entry.as === "edits") {
-        const found = await Promise.all(names.map((name) => inspect(factory, name)));
-        if (found.some((mirror) => mirror.unsaved)) {
-          const item = found.find(({ promoted }) => promoted)?.promoted ?? of.item;
-          unsaved[entry.holds].add(JSON.stringify([of.webId ?? "", item]));
-          return;
-        }
+  const saved: Group[] = [];
+  const mirrors = createConcurrentMapper(8);
+  const hasEdits = async ({ entry, of, names }: Group) => {
+    if (entry.holds === "queue") {
+      const queued = await queuedChanges(factory, names[0] as string);
+      result.queued += queued;
+      if (queued) return true;
+    } else if (entry.holds === "uploads") {
+      const photos = await queuedChanges(factory, names[0] as string, "files");
+      if (photos) {
+        result.photos = (result.photos ?? 0) + photos;
+        return true;
       }
-      saved.push({ entry, names });
-    }),
-  );
+    } else if (entry.as === "edits") {
+      const found = await mirrors(names, (name) => inspect(factory, name));
+      if (found.some((mirror) => mirror.unsaved)) {
+        const item = found.find(({ promoted }) => promoted)?.promoted ?? of.item;
+        unsaved[entry.holds].add(JSON.stringify([of.webId ?? "", item]));
+        return true;
+      }
+    }
+    return false;
+  };
+  await mapConcurrent([...groups.values()], async (group) => {
+    if (!(await hasEdits(group))) saved.push(group);
+  });
   result.documents = unsaved.document.size;
   result.spreadsheets = unsaved.spreadsheet.size;
   counted?.({ ...result });
   if (!remove) return result;
-  await Promise.all(
-    saved.map(async ({ entry, names }) => {
-      if (wanted() || ((entry.holds === "queue" || entry.holds === "uploads") && !queues)) return;
-      const deleted = await Promise.all(
-        names.map((name) =>
-          entry.holds === "queue" ? deleteEmptyQueue(factory, name) : deleteDatabase(name, factory),
-        ),
+  /** Every copy of one workbook, under the lock its editors hold. */
+  const removeWorkbook = async ({ entry, of }: Group) => {
+    const closed = await whenCopyClosed(
+      workbookMirrorName(of.webId as string, of.item),
+      async () => {
+        // A replacement or an archive can have appeared after the count.
+        // Keep its registry with it even when all the older copies look clean.
+        const current = (await factory.databases()).flatMap(({ name, version }) => {
+          const copy = name ? named(name) : undefined;
+          return name &&
+            copy?.entry === entry &&
+            copy.of.webId === of.webId &&
+            copy.of.item === of.item
+            ? [{ name, version }]
+            : [];
+        });
+        const writers = await mirrors(current, ({ name, version }) =>
+          closeWriters(factory, name, version),
+        );
+        if (writers.includes(false)) return false;
+        // The first count may precede a change or a whole visit in another tab.
+        if (await hasEdits({ entry, of, names: current.map(({ name }) => name) })) return true;
+        if (wanted()) return true;
+        const deleted = await mirrors(current, ({ name }) => deleteDatabase(name, factory));
+        return !deleted.includes(false);
+      },
+      true,
+    ).catch(() => false);
+    if (!closed) result.failed = true;
+  };
+  await mapConcurrent(saved, async (group) => {
+    const { entry, names } = group;
+    if (wanted() || ((entry.holds === "queue" || entry.holds === "uploads") && !queues)) return;
+    if (entry.holds === "spreadsheet" && entry.as === "edits" && group.of.webId)
+      return removeWorkbook(group);
+    if (entry.as === "edits" && entry.holds !== "queue") {
+      const closed = await mirrors(names, (name) =>
+        closeWriters(factory, name, versions.get(name)),
       );
-      if (deleted.includes(false)) result.failed = true;
-    }),
-  );
+      if (closed.includes(false)) {
+        result.failed = true;
+        return;
+      }
+      // Transactions another tab started during the count have now finished.
+      // A legacy draft can also have been assigned to another pod meanwhile.
+      if (owners && entry.prefix === "suite.docs.draft:") {
+        for (const name of names) {
+          const found = named(name);
+          if (!found || !oldDraft(found)) continue;
+          try {
+            await identifyDraft(factory, name, found.of);
+          } catch {
+            result.failed = true;
+            return;
+          }
+          if (found.of.namespace !== group.of.namespace) return;
+        }
+      }
+      if ((await hasEdits(group)) || wanted()) return;
+    }
+    const deleted = await mirrors(
+      names,
+      async (name) =>
+        wanted() ||
+        (entry.holds === "queue"
+          ? deleteEmptyQueue(factory, name, versions.get(name), wanted)
+          : deleteDatabase(name, factory)),
+    );
+    if (deleted.includes(false)) result.failed = true;
+  });
+  result.documents = unsaved.document.size;
+  result.spreadsheets = unsaved.spreadsheet.size;
   return result;
 }
 
@@ -352,11 +545,49 @@ export async function settleCopies(
 export async function discardCopies(
   owners: readonly Owner[],
   factory: Factory | undefined = browserFactory(),
+  stillSignedOut: (owner: Owner, perPod: boolean) => boolean = () => true,
+  pods: readonly Owner[] = owners,
 ): Promise<boolean> {
   if (typeof factory?.databases !== "function") return false;
-  const names = (await factory.databases()).flatMap(({ name }) => {
-    const found = name ? named(name) : undefined;
-    return name && found && owners.some((owner) => isOf(found.of, owner)) ? [name] : [];
+  const databases = await factory.databases();
+  const removed = await mapConcurrent(databases, async ({ name, version }) => {
+    if (!name) return true;
+    const found = named(name);
+    if (!found) return true;
+    const legacy = oldDraft(found);
+    if (legacy && ![...owners, ...pods].some(({ webId }) => webId === found.of.webId)) return true;
+    const discard = async () => {
+      if (legacy) {
+        try {
+          await identifyDraft(factory, name, found.of);
+        } catch {
+          return false;
+        }
+      }
+      const perPod = !!found.of.namespace;
+      const owner = (perPod ? pods : owners).find((account) => isOf(found.of, account));
+      // An account or draft can return while waiting on a send or promotion.
+      if (!owner) return true;
+      if (!stillSignedOut(owner, perPod)) return false;
+      if (found.entry.as === "edits") {
+        if (!(await closeWriters(factory, name, version))) return false;
+        if (legacy) {
+          try {
+            const current = await opened(factory, name, draftOwner);
+            if (current !== found.of.namespace) return false;
+          } catch {
+            return false;
+          }
+        }
+        if (!stillSignedOut(owner, perPod)) return false;
+      }
+      return deleteDatabase(name, factory);
+    };
+    const locks = globalThis.navigator?.locks;
+    if (locks && legacy) return locks.request(name, discard);
+    return locks && found.entry.holds === "queue"
+      ? locks.request(name, () => locks.request(outboxStoreLock(name), discard))
+      : discard();
   });
-  return !(await Promise.all(names.map((name) => deleteDatabase(name, factory)))).includes(false);
+  return !removed.includes(false);
 }

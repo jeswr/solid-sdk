@@ -54,7 +54,8 @@ test("DOCX import keeps headings, lists, tables, an image and its footnote", asy
   await upload(page, fileURLToPath(new URL("./fixtures/docs-import.docx", import.meta.url)));
   const skipped = page.getByRole("dialog", { name: "Document imported", exact: true });
   await expect(skipped).toBeVisible();
-  await expect(skipped).toContainText("Footnotes moved to the end (1)");
+  await expect(skipped).toContainText("Some formatting may differ from the original");
+  await expect(skipped).not.toContainText("Footnotes");
   await audit(page);
   await skipped.getByRole("button", { name: "Open document", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Document body", exact: true });
@@ -62,11 +63,114 @@ test("DOCX import keeps headings, lists, tables, an image and its footnote", asy
   await expect(body.locator("ul")).toContainText("Prepare launch");
   await expect(body.locator("table")).toContainText("Alice");
   await expect(body.getByRole("img", { name: "Fixture image", exact: true })).toBeVisible();
-  // The footnote used to be dropped; it now follows the text, under its own heading.
-  await expect(body).toContainText("Source[1]");
-  await expect(body).toContainText("Notes");
-  await expect(body.locator("ol")).toContainText("This footnote must be reported");
+  await expect(body).toContainText("Source");
+  const sign = body.locator('[role="doc-noteref"]');
+  await expect(sign).toHaveAttribute("data-number", "1");
+  await expect(sign).toHaveAccessibleName(/Footnote 1: This footnote must be reported/);
+  const note = page.getByRole("textbox", { name: "Footnote 1", exact: true });
+  await expect(note).toHaveText("This footnote must be reported and omitted.");
+  await sign.click();
+  await expect(note).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(body).toBeFocused();
   await audit(page);
+});
+
+test("returns to the chosen reference of a shared Markdown note and keeps its link", async ({
+  page,
+  baseURL,
+}) => {
+  const link = new URL("/conditions", baseURL).href;
+  await upload(page, {
+    name: "Guide.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(`First[^a].\n\nSecond[^a].\n\n[^a]: See [terms][link].\n\n[link]: ${link}`),
+  });
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  const note = page.getByRole("textbox", { name: "Footnote 1", exact: true });
+  const signs = body.locator('[role="doc-noteref"]');
+  await expect(signs).toHaveCount(2);
+  await expect(note).toHaveText("See terms.");
+  await expect(note.locator("a")).toHaveAttribute("href", link);
+
+  await body.press("Control+End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Control+Alt+Shift+f");
+  await expect(note).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText(" again");
+  await expect(body.locator("p").nth(1)).toHaveText("Second∗ again.");
+
+  await body.press("Control+Home");
+  await signs.last().click();
+  await page.getByRole("button", { name: "Footnote 1: back to the text" }).click();
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText(" here");
+  await expect(body.locator("p").nth(1)).toHaveText("Second∗ here again.");
+  await expect(body.locator("p").first()).toHaveText("First∗.");
+  const { bytes } = await readDownload(page, "Markdown (.md)");
+  expect(bytes.toString("utf8")).toContain(`[terms](${link})`);
+});
+
+test("keeps a footnote picture linked and its number shared through Word", async ({
+  page,
+  baseURL,
+}, info) => {
+  test.slow();
+  const picture = new URL("/route-map.png", baseURL).href;
+  let requests = 0;
+  await page.route(picture, (route) => {
+    requests++;
+    return route.abort();
+  });
+  await upload(page, {
+    name: "Journey.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(
+      `First[^a]: here. Again[^a]: there. Later[^b].\n\n[^a]: ![Route map](${picture})\n\n[^b]: Timetable`,
+    ),
+  });
+  const summary = page.getByRole("dialog", { name: "Document imported", exact: true });
+  await expect(summary.getByRole("list", { name: "Imported in another form" })).toHaveText(
+    "Footnote pictures kept as links (1)",
+  );
+  await audit(page);
+  await page.screenshot({ path: `e2e/screenshots/docs-note-import-${info.project.name}.png` });
+
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  const signs = body.locator('[role="doc-noteref"]');
+  const first = page.getByRole("textbox", { name: "Footnote 1", exact: true });
+  async function openAndCheckNotes() {
+    await expect(summary).toBeVisible();
+    await summary.getByRole("button", { name: "Open document", exact: true }).click();
+    await expect(body).toContainText(": here");
+    await expect(body).toContainText(": there");
+    await expect(signs).toHaveCount(3);
+    for (const [i, number] of ["1", "1", "2"].entries())
+      await expect(signs.nth(i)).toHaveAttribute("data-number", number);
+    await expect(first).toHaveText("Route map");
+    await expect(first.locator("a")).toHaveAttribute("href", picture);
+    await expect(page.getByRole("textbox", { name: "Footnote 2", exact: true })).toHaveText(
+      "Timetable",
+    );
+  }
+  await openAndCheckNotes();
+  const result = await readDownload(page, "Microsoft Word (.docx)");
+  await upload(page, {
+    name: result.name,
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    buffer: result.bytes,
+  });
+  await openAndCheckNotes();
+  await signs.nth(1).click();
+  await expect(first).toBeFocused();
+  await first.press("Control+End");
+  await page.keyboard.insertText(" updated");
+  for (const i of [0, 1])
+    await expect(signs.nth(i)).toHaveAccessibleName("Footnote 1: Route map updated");
+  expect(requests).toBe(0);
+  await page.screenshot({ path: `e2e/screenshots/docs-note-edit-${info.project.name}.png` });
 });
 
 test("DOCX download contains the editor's heading, numbering, task, table and image relationship", async ({

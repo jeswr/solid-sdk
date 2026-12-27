@@ -64,7 +64,7 @@ export function Timers({ onOpen }: { onOpen?: ((recipe: string) => void) | undef
                     {timer.recipeName}
                   </button>
                 ) : (
-                  <small>{timer.recipeName}</small>
+                  <small dir="auto">{timer.recipeName}</small>
                 )}
               </span>
               <span className="recipes-timer-actions">

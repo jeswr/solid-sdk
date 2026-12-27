@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
@@ -16,6 +17,7 @@ import { reasons } from "../../src/engine/places.js";
 import { formatSize, peopleLeftBehind, planTree, selection } from "../../src/ui/leaving.js";
 import { kindOfData } from "../../src/ui/NewAccount.js";
 import { connectionFor, fakeAuth, samplePlan } from "./fixtures.js";
+import { browserHistory } from "./history-fake.js";
 
 vi.mock("../../src/engine/index.js", () => ({
   createPodHttp: vi.fn(({ root, fetch }) => ({
@@ -103,6 +105,7 @@ const result: MigrationResult = {
 };
 
 beforeEach(() => {
+  browserHistory();
   vi.clearAllMocks();
   sessionStorage.clear();
   localStorage.clear();
@@ -209,6 +212,121 @@ describe("leaving a service", () => {
 });
 
 describe("choosing what to move", () => {
+  it("can move an empty folder and finish its sharing even with no files", async () => {
+    vi.mocked(planMigration).mockResolvedValue({
+      ...plan,
+      resources: [item(""), item("photos/")],
+      stats: { resources: 0, containers: 2, bytes: 0, aclDocuments: 2 },
+      report: [],
+    });
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [],
+      folders: [`${fresh}photos/`],
+    });
+    await review();
+    fireEvent.click(box(/I have checked/));
+    const start = screen.getByRole("button", { name: "Start the move" });
+    expect(start).toBeEnabled();
+    fireEvent.click(start);
+    expect(await screen.findByRole("heading", { name: "1 folder checked" })).toBeVisible();
+    expect(screen.queryByText("The copies are checked")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Everything was left out/)).not.toBeInTheDocument();
+  });
+
+  it("counts verified earlier copies separately from an unreadable file on resume", async () => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [],
+      skipped: [
+        { url: `${old}contacts/index.ttl`, reason: reasons.already },
+        { url: `${old}notes.txt`, reason: reasons.missing },
+      ],
+      stillPrivate: [`${fresh}contacts/index.ttl`],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "1 file left out" })).toBeVisible();
+    expect(screen.getByText("The copies are checked")).toBeVisible();
+    expect(screen.queryByText(/open to the people your plan names/)).not.toBeInTheDocument();
+    expect(screen.getByText("Still private in your new pod (1)")).toBeVisible();
+    expect(screen.getByText(`notes.txt: ${reasons.missing}`)).toBeVisible();
+  });
+
+  it.each([
+    ["network", "The connection was lost"],
+    ["busy", "The pod asked us to wait"],
+    ["signin", "Sign in again"],
+  ] as const)("offers Continue and a fresh review after a %s pause", async (paused, words) => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      verified: false,
+      paused,
+      failed: [{ url: `${fresh}note`, error: "Temporary problem" }],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "The move is paused" })).toBeVisible();
+    expect(screen.getByText(new RegExp(words))).toBeVisible();
+    expect(screen.queryByText("The copies are checked")).not.toBeInTheDocument();
+    expect(addRegistrations).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("button", { name: "Start the move" })).toBeDisabled();
+    expect(planMigration).toHaveBeenCalledTimes(2);
+    expect(executeMigration).toHaveBeenCalledTimes(1);
+  });
+
+  it("requests a screen wake lock during the move and releases it after", async () => {
+    const release = vi.fn().mockResolvedValue(undefined);
+    const request = vi.fn().mockResolvedValue({ release });
+    Object.defineProperty(navigator, "wakeLock", { configurable: true, value: { request } });
+    try {
+      await review();
+      await run();
+      expect(request).toHaveBeenCalledWith("screen");
+      await waitFor(() => expect(release).toHaveBeenCalledTimes(request.mock.calls.length));
+    } finally {
+      Reflect.deleteProperty(navigator, "wakeLock");
+    }
+  });
+  it.each([
+    reasons.unchecked,
+    reasons.changed,
+    reasons.targetChanged,
+    reasons.links,
+    reasons.missing,
+    reasons.ruleChanged,
+    reasons.refused,
+  ])("does not claim a copy is absent when the check failed: %s", async (reason) => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      verified: false,
+      copied: [],
+      skipped: [{ url: `${old}contacts/index.ttl`, reason }],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "Some copies need checking" })).toBeVisible();
+    expect(screen.getByText(`contacts/index.ttl: ${reason}`)).toBeInTheDocument();
+    expect(screen.queryByText(/stayed only in your old pod|old pod only/)).toBeNull();
+    expect(screen.queryByText(/The check at the end did not run/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
+  it("lists the reason even when the only file is damaged", async () => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      verified: false,
+      copied: [],
+      skipped: [{ url: `${old}contacts/index.ttl`, reason: reasons.invalid }],
+      failed: [{ url: `${fresh}contacts/index.ttl`, error: "Invalid RDF" }],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "No files were copied" })).toBeVisible();
+    expect(screen.getByText("Files that were left out (1)")).toBeVisible();
+    expect(screen.getByText(`contacts/index.ttl: ${reasons.invalid}`)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "What stopped the move" })).not.toBeInTheDocument();
+  });
   it("shows the size, the largest file and files of unknown size", async () => {
     await review();
     expect(screen.getByText(/needs room for at least 62/)).toBeVisible();
@@ -296,6 +414,39 @@ describe("choosing what to move", () => {
     expect(screen.getByText("Files that were left out (1)")).toBeVisible();
   });
 
+  it("explains the missing mark and offers Continue to review the saved move before any more writes", async () => {
+    const url = `${fresh}photos/me.jpg`;
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [],
+      verified: false,
+      failed: [{ url, error: reasons.unconfirmed }],
+      skipped: [{ url: `${old}notes.txt`, reason: reasons.unfinished }],
+      stopped: "unconfirmed",
+      cleanup: [url],
+    });
+    await review();
+    await run();
+    expect(screen.getByText(/our mark is missing/)).toBeVisible();
+    expect(screen.getByText(/An empty file may still be here/)).toBeVisible();
+    expect(screen.getByText(/1 file was not tried/)).toBeVisible();
+    expect(screen.queryByText(/Make a new plan to go on/)).toBeNull();
+    expect(screen.getByRole("region", { name: "What stopped the move" })).toHaveTextContent(
+      "photos/me.jpg",
+    );
+    const resume = screen.getByRole("button", { name: "Continue" });
+    expect(resume).toBeEnabled();
+    expect(screen.getByText(/Continue to review the saved move/)).toHaveTextContent(
+      /leave it out/i,
+    );
+    expect(screen.queryByRole("button", { name: "Remove move record" })).toBeNull();
+    fireEvent.click(resume);
+    expect(await screen.findByRole("button", { name: "Start the move" })).toBeDisabled();
+    expect(planMigration).toHaveBeenCalledTimes(2);
+    expect(executeMigration).toHaveBeenCalledTimes(1);
+    expect(addRegistrations).not.toHaveBeenCalled();
+  });
+
   it("explains a full pod and what can be done", async () => {
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,
@@ -311,6 +462,7 @@ describe("choosing what to move", () => {
     await review();
     await run();
     expect(screen.getByRole("heading", { name: "Your new pod is full" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
     const full = within(screen.getByRole("region", { name: "The new pod is full" }));
     expect(full.getByText(/1 file arrived/)).toBeVisible();
     expect(full.getByText(/2 files were not tried/)).toBeVisible();
@@ -376,6 +528,54 @@ describe("choosing what to move", () => {
     const big = within(screen.getByRole("region", { name: "Files that did not fit" }));
     expect(big.getByText(/1 file is too big for the room/)).toBeVisible();
     expect(big.getByText(/ask its service for more room/)).toBeVisible();
+  });
+
+  it.each([
+    "file",
+    "folder",
+  ])("shows how to share a folder kept private by a left-out %s", async (kind) => {
+    const folder = `${fresh}photos/`;
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [`${fresh}notes.txt`],
+      skipped: [
+        {
+          url: old + (kind === "file" ? "photos/me.jpg" : "photos/trip/"),
+          reason: reasons.leftOut,
+        },
+      ],
+      stillPrivate: [folder],
+      foldersWithKeptItems: [folder],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "Some folders stayed private" })).toBeVisible();
+    expect(screen.getByText("Still private in your new pod (1)")).toBeVisible();
+    expect(screen.getByText(/Sharing this folder could reveal/).closest("li")).toHaveTextContent(
+      "photos/",
+    );
+    expect(screen.getByText(/Keep the move record/)).toHaveTextContent(/include.*again.*share/i);
+    expect(screen.queryByText(/stayed only in your old pod/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove move record" })).toBeVisible();
+  });
+
+  it("names held folders first even when hundreds of files also stayed private", async () => {
+    const folder = `${fresh}photos/`;
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      stillPrivate: [...Array.from({ length: 201 }, (_, i) => `${fresh}notes/${i}.txt`), folder],
+      foldersWithKeptItems: [folder],
+    });
+    await review();
+    await run();
+    const summary = screen.getByText("Still private in your new pod (202)");
+    const list = within(summary.closest("details") as HTMLElement);
+    expect(list.getAllByRole("listitem")[0]).toHaveTextContent(/photos\/.*Sharing this folder/);
+    expect(list.queryByText("notes/200.txt")).toBeNull();
+    fireEvent.click(list.getByRole("button", { name: "Show more (2 left)" }));
+    expect(list.getByText("notes/200.txt")).toBeVisible();
+    expect(list.getAllByRole("listitem")).toHaveLength(202);
   });
 
   it("ends a resumed move that found everything there like any other", async () => {

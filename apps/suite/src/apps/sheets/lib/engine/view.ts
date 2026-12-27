@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** Where the cells are on screen, and a place above them for the suite's own drawings. */
 import {
+  DeviceType,
   IRenderManagerService,
   IShortcutService,
   SHEET_VIEWPORT_KEY,
@@ -39,12 +41,7 @@ export function gridView(
   // Straight from the cells' own viewport: the engine's Scroll event isn't always connected.
   let watched: Viewport | undefined;
   let scrolled: { unsubscribe(): void } | undefined;
-  const watch = (main: Viewport) => {
-    if (main === watched) return;
-    scrolled?.unsubscribe();
-    watched = main;
-    scrolled = main.onScrollAfter$.subscribeEvent(changed);
-  };
+  let clicks: { unsubscribe(): void } | undefined;
   const resized = new ResizeObserver(changed);
   resized.observe(host);
   // The engine's shortcuts listen to the whole window: Delete on a chart would empty the cells.
@@ -87,7 +84,22 @@ export function gridView(
     const skeleton = render?.with(SheetSkeletonManagerService).getCurrentSkeleton();
     const main = render?.scene.getViewport(SHEET_VIEWPORT_KEY.VIEW_MAIN);
     if (!area || !render || !skeleton || !main) return undefined;
-    watch(main);
+    if (watched !== main) {
+      scrolled?.unsubscribe();
+      clicks?.unsubscribe();
+      watched = main;
+      scrolled = main.onScrollAfter$.subscribeEvent(changed);
+      // Univer counts taps by distance alone, even across a row boundary. A mouse
+      // can place the caret under the pointer. Touch uses the cell check below.
+      clicks = render.mainComponent?.onDblclick$.subscribeEvent({
+        priority: -2,
+        next: ([event, state]) => {
+          if (event.deviceType !== DeviceType.Touch) return;
+          state.skipNextObservers = true;
+          state.stopPropagation();
+        },
+      });
+    }
     // Another workbook has another canvas.
     if (host.parentElement !== area) area.append(host);
     const scale = render.scene.getAncestorScale().scaleX;
@@ -123,12 +135,22 @@ export function gridView(
   };
   const onHeadings = ({ x, y }: { x: number; y: number }, now: GridLayout) =>
     x < now.cells.left || y < now.cells.top;
-  const open = (at: { x: number; y: number }, first: { x: number; y: number }) => {
+  let lastCell: string | undefined;
+  const tap = (at: { x: number; y: number }, first?: { x: number; y: number }) => {
+    const previous = lastCell;
+    lastCell = undefined;
     const now = layout();
     if (!now || onHeadings(at, now)) return;
-    // The second tap chose its cell. On small cells the first may have been on the one beside it.
-    const range = current().getActiveSheet().getActiveRange()?.getRange();
+    const sheet = current().getActiveSheet();
+    const range = sheet.getActiveRange()?.getRange();
     if (!range) return;
+    // The same point can belong to a different cell if a row scrolls or resizes.
+    const address = JSON.stringify([sheet.getSheetId(), range.startRow, range.startColumn]);
+    if (!first) {
+      lastCell = address;
+      return;
+    }
+    if (address !== previous) return;
     const rect = cellsRect(range, now);
     const { left, top } = onScreen(rect, now);
     const x = first.x - left;
@@ -136,7 +158,7 @@ export function gridView(
     if (x >= 0 && y >= 0 && x <= rect.width * now.scale && y <= rect.height * now.scale)
       current().startEditing();
   };
-  const stopTouch = scrollByTouch(container, { wheel, open }, ({ x, y }) => {
+  const stopTouch = scrollByTouch(container, { wheel, tap }, ({ x, y }) => {
     const now = layout();
     const range = current().getActiveSheet().getActiveRange()?.getRange();
     if (!now || onHeadings({ x, y }, now)) return true;
@@ -173,6 +195,7 @@ export function gridView(
       stopTouch();
       listeners.clear();
       scrolled?.unsubscribe();
+      clicks?.unsubscribe();
       resized.disconnect();
       for (const event of events) event.dispose();
       host.remove();

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Slide text as the paragraphs a PowerPoint text box holds, read with the editor's own parser. */
 import { BODY_SIZE, type Box, fitScale } from "./design";
 import { parseSlideMarkdown, shownTable, type TextNode } from "./text/markdown";
@@ -27,9 +28,18 @@ export interface PptxParagraph {
   rule?: boolean;
   /** A block of code, already set at its own scale. */
   code?: boolean;
+  /** A table inside a shape uses one tab stop per cell, including empty cells. */
+  row?: { header: boolean; stops: { pos: number; align: string }[] };
 }
 
-export type BlockNote = "heading-1" | "heading-2" | "heading-3" | "quote" | "rule";
+export type BlockNote =
+  | "heading-1"
+  | "heading-2"
+  | "heading-3"
+  | "quote"
+  | "rule"
+  | "table-head"
+  | "table-row";
 /**
  * PowerPoint has no headings, quotes or rules inside a text box. Export notes them beside the
  * paragraph, in the place the format keeps for an app's own notes, so that import finds them again.
@@ -37,6 +47,12 @@ export type BlockNote = "heading-1" | "heading-2" | "heading-3" | "quote" | "rul
 export const blockNote = (name: BlockNote) => `solid-slides:${name}`;
 /** The same for something placed on a slide: PowerPoint keeps the size its text was fitted to. */
 export const placedNote = (textSize: number) => `solid-slides:placed-${textSize}`;
+/** Neighbours that need separate PowerPoint animation targets. Local to this slide. */
+export const groupNote = (first: number, index: number) => `solid-slides:group-${first}-${index}`;
+export function readGroupNote(uri: string) {
+  const match = /^solid-slides:group-(\d{1,10})-(\d{1,10})$/.exec(uri);
+  if (match) return { first: Number(match[1]), index: Number(match[2]) };
+}
 /** Beside it, on the slide's own picture once that was moved from where its layout puts it. */
 export const OWN_PICTURE_NOTE = "solid-slides:own-picture";
 export const readPlacedNote = (uri: string): number | undefined => {
@@ -175,14 +191,22 @@ function pptxTable(node: TextNode): PptxTable {
     ),
   };
 }
-export function markdownParts(markdown: string): PptxPart[] {
+/** Record point boundaries before several paragraphs are flattened into one PowerPoint shape. */
+export function markdownParts(markdown: string, starts?: Set<PptxParagraph>): PptxPart[] {
   const parts: PptxPart[] = [];
   for (const { node, raw } of parseSlideMarkdown(markdown).blocks) {
     const last = parts.at(-1);
     const table = node.type === "table" ? node : shownTable(raw);
     if (table) parts.push(pptxTable(table));
-    else if (last && !isPptxTable(last)) last.push(...paragraphs(node, 0, false));
-    else parts.push(paragraphs(node, 0, false));
+    else {
+      const lines = paragraphs(node, 0, false);
+      const list = node.type === "bulletList" || node.type === "orderedList";
+      lines.forEach((line, at) => {
+        if (at === 0 || (list && line.marker && !line.level)) starts?.add(line);
+      });
+      if (last && !isPptxTable(last)) last.push(...lines);
+      else parts.push(lines);
+    }
   }
   return parts;
 }
@@ -204,7 +228,7 @@ const letterWidth = (text: string) =>
   [...text].reduce((total, char) => total + (char > "\u2e7f" ? 1 : 0.53), 0);
 
 /** How a table is set, as on the slide: the size of its text, and the space around it in a cell. */
-const TABLE_SCALE = 0.84;
+export const TABLE_SCALE = 0.84;
 export const TABLE_LINE = 1.35;
 export const CELL_X = 0.6 * TABLE_SCALE;
 export const CELL_Y = 0.36 * TABLE_SCALE;

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -7,6 +8,7 @@ import { useDateFormat } from "@/lib/use-date-format";
 import type { SheetEngine } from "../lib/contract";
 import { type PrintJob, printJob, printSource } from "../lib/print/job";
 import { defaultOptions, type PrintOptions } from "../lib/print/options";
+import { pageLayout } from "../lib/print/pages";
 import { PrintDialog } from "./print-dialog";
 import { PrintPages } from "./print-pages";
 import "./print.css";
@@ -91,7 +93,7 @@ export function PrintWorkbook({
           words={words}
           options={options}
           onOptions={(next) => {
-            remembered = next;
+            if (!pageLayout(next).marginError) remembered = next;
             setOptions(next);
           }}
           onClose={() => setOptions(undefined)}

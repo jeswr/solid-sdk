@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 /**
  * Moving a row of a list by its handle, with a mouse or a finger. The browser's own drag and drop
@@ -46,6 +47,7 @@ export function useReorder(
     const { pointerId, clientX: startX, clientY: startY, currentTarget: handle } = event;
     const box = scroller(row);
     const across = direction === "across";
+    const rtl = across && getComputedStyle(row).direction === "rtl";
     const scrolled = box?.scrollTop ?? 0;
     let x = startX;
     let y = startY;
@@ -62,10 +64,11 @@ export function useReorder(
         rows.find((other) => {
           // Its own place is where it was, without the shift it has now.
           const shift = other === row ? by : 0;
-          const { top, bottom, right } = other.getBoundingClientRect();
+          const { top, bottom, left, right } = other.getBoundingClientRect();
           if (!across) return y < bottom - shift;
           // Reading order: an item further along this line, or any on a line below.
-          return y < top - shift || (y < bottom - shift && x < right - (other === row ? aside : 0));
+          const point = x + (other === row ? aside : 0);
+          return y < top - shift || (y < bottom - shift && (rtl ? point > left : point < right));
         }) ?? rows.at(-1);
       const next = target && Number(target.dataset.row);
       if (next === undefined || next === to) return;

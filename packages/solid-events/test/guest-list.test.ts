@@ -1,15 +1,24 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // The guest list that people with an event's link can see, on the memory pod through the real
 // pod-access code.
 import { createRequire } from "node:module";
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { readContainerMembers } from "@jeswr/ldp-container";
 import { StorageError } from "@jeswr/storage-client";
 import type { DataFactory } from "@rdfjs/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { publicName, serializeGuestList } from "../src/guest-list.js";
+import {
+  LISTED_DATES,
+  MAX_LISTED_A_DATE,
+  publicName,
+  serializeGuestList,
+} from "../src/guest-list.js";
 import {
   appendRsvp,
   createEventsRepository,
+  dayDate,
   EVENT_STATUS,
   type EventData,
   type EventsRepositoryOptions,
@@ -95,6 +104,15 @@ function signal() {
 }
 
 describe("what the list says", () => {
+  it("uses only undated answers after the host stops repeating", () => {
+    const all = reply({ guestKey: "all" });
+    const later = { ...all, response: no, onDate: dayDate("2027-03-15"), repliedAt: NOW };
+    const one = reply({ displayName: "Kai", onDate: dayDate("2027-03-13") });
+    const once = { url, startDate: new Date("2027-03-13T10:00Z") };
+    expect(listedGuests([all, later, one], once, SINCE, NOW)).toEqual([
+      { name: "Cleo", response: yes },
+    ]);
+  });
   it("has names and answers, by answer and then by name", () => {
     expect(
       listedGuests(
@@ -166,6 +184,120 @@ describe("what the list says", () => {
   });
 });
 
+describe("what the list of an event that repeats says", () => {
+  const weekly = link({
+    startDate: new Date("2026-12-31T19:00:00Z"),
+    repeats: "FREQ=WEEKLY",
+    timeZone: "Europe/London",
+    skippedDates: [dayDate("2027-01-14")],
+  });
+  const next = ["2027-01-07", "2027-01-21", "2027-01-28", "2027-02-04"];
+  const on = (replies: Reply[], patch: Partial<EventData> = {}, now = NOW) =>
+    listedGuests(replies, { ...weekly, ...patch, url }, SINCE, now);
+  it("has the answers for each of the next four dates", () => {
+    const later = new Date(+SINCE + 2000);
+    const guests = on([
+      reply({ displayName: "Bo" }),
+      // Comes to all but one.
+      reply({ displayName: "Cleo", guestKey: "cleo" }),
+      reply({
+        displayName: "Cleo",
+        guestKey: "cleo",
+        response: no,
+        onDate: dayDate("2027-01-21"),
+        repliedAt: later,
+      }),
+      reply({ displayName: "Dana", response: maybe, onDate: dayDate("2027-02-04") }),
+      // About dates that aren't listed: over, skipped, and further on.
+      ...["2026-12-31", "2027-01-14", "2027-02-11"].map((day) =>
+        reply({ displayName: "Zed", onDate: dayDate(day) }),
+      ),
+    ]);
+    expect(guests).toEqual([
+      { name: "Bo", response: yes, day: next[0] },
+      { name: "Cleo", response: yes, day: next[0] },
+      { name: "Bo", response: yes, day: next[1] },
+      { name: "Cleo", response: no, day: next[1] },
+      { name: "Bo", response: yes, day: next[2] },
+      { name: "Cleo", response: yes, day: next[2] },
+      { name: "Bo", response: yes, day: next[3] },
+      { name: "Cleo", response: yes, day: next[3] },
+      { name: "Dana", response: maybe, day: next[3] },
+    ]);
+  });
+  it("leaves out answers from before it was opened, for each date", () => {
+    const before = reply({ guestKey: "one", repliedAt: SINCE });
+    const again = reply({ guestKey: "one", onDate: dayDate("2027-01-07") });
+    expect(on([before, again])).toEqual([{ name: "Cleo", response: yes, day: "2027-01-07" }]);
+  });
+  it("shows the last date once every date is over, with nobody from another date", () => {
+    const one = { repeats: "FREQ=WEEKLY;COUNT=1" };
+    expect(on([reply()], one)).toEqual([{ name: "Cleo", response: yes, day: "2026-12-31" }]);
+    expect(on([reply({ onDate: dayDate("2027-01-07") })], one)).toEqual([]);
+    expect(on([reply()], { ...one, skippedDates: [dayDate("2026-12-31")] })).toEqual([]);
+  });
+  it("uses the last date that went ahead in the host's zone and the newest answer for it", () => {
+    const last = "2027-01-08";
+    expect(
+      on(
+        [
+          reply({ guestKey: "a" }),
+          reply({
+            guestKey: "a",
+            onDate: dayDate(last),
+            repliedAt: new Date(+SINCE + 2000),
+            response: no,
+          }),
+          reply({ guestKey: "b", onDate: dayDate("2027-01-15") }),
+          reply({ guestKey: "c", receivedAt: SINCE }),
+        ],
+        {
+          repeats: "FREQ=WEEKLY;COUNT=3",
+          timeZone: "Pacific/Auckland",
+          skippedDates: [dayDate("2027-01-15")],
+        },
+        new Date("2028-01-01"),
+      ),
+    ).toEqual([{ name: "Cleo", response: no, day: last }]);
+  });
+  it("is as for one that doesn't repeat when the rule isn't understood", () => {
+    expect(on([reply()], { repeats: "FREQ=YEARLY" })).toEqual([{ name: "Cleo", response: yes }]);
+  });
+  it("has a bounded number of guests for each date", () => {
+    const many = Array.from({ length: MAX_LISTED + 5 }, () => reply());
+    expect(on(many)).toHaveLength(LISTED_DATES * MAX_LISTED_A_DATE);
+    expect(on(many, { repeats: undefined })).toHaveLength(MAX_LISTED);
+  });
+  it("tells dates apart when comparing lists", () => {
+    const guest: ListedGuest = { name: "A", response: yes };
+    expect(sameGuests([guest], [{ ...guest, day: "2027-01-07" }])).toBe(false);
+    expect(sameGuests([{ ...guest, day: "2027-01-14" }], [{ ...guest, day: "2027-01-07" }])).toBe(
+      false,
+    );
+  });
+  it("writes the day beside the answer and the name, and nothing else", async () => {
+    const guests = on([reply({ comment: "Private", agent: "https://dana.example/me" })]);
+    const body = await serializeGuestList(url, { since: SINCE, guests }, factory);
+    const quads = [...(await parseRdf(body, "text/turtle", { baseIRI: list }))];
+    expect(new Set(quads.map(({ predicate }) => predicate.value))).toEqual(
+      new Set([
+        "http://purl.org/dc/terms/created",
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+        "https://schema.org/object",
+        "https://schema.org/rsvpResponse",
+        "https://schema.org/name",
+        "https://jeswr.org/ns/events#onDate",
+      ]),
+    );
+    expect(quads).toHaveLength(1 + 4 * 5);
+    expect(
+      quads
+        .filter(({ predicate }) => predicate.value.endsWith("onDate"))
+        .map((q) => q.object.value),
+    ).toEqual(next.map((day) => `${day}Z`));
+  });
+});
+
 describe("reading it as a guest", () => {
   const read = (body: string, status = 200) =>
     readGuestList(
@@ -193,6 +325,30 @@ describe("reading it as a guest", () => {
     }));
     const found = await read(await serializeGuestList(url, { since: SINCE, guests }, factory));
     expect(found?.guests).toHaveLength(MAX_LISTED);
+  });
+  it("reads back the longest list of an event that repeats", async () => {
+    const guests = Array.from({ length: LISTED_DATES }, (_, date) =>
+      Array.from({ length: MAX_LISTED_A_DATE }, (_, index) => ({
+        // The longest a name can be, in bytes.
+        name: `${index}`.padStart(3, "0") + "\u{1f389}".repeat(97),
+        response: yes,
+        day: `2027-01-0${date + 1}`,
+      })),
+    ).flat();
+    const found = await read(await serializeGuestList(url, { since: SINCE, guests }, factory));
+    expect(found?.guests).toEqual(guests);
+  });
+  it("takes a bounded number of guests for each date, and in all", async () => {
+    const some = (length: number, day: string) =>
+      Array.from({ length }, () => ({ response: yes, day }));
+    const one = [...some(MAX_LISTED_A_DATE + 5, "2027-01-07"), ...some(2, "2027-01-14")];
+    const found = await read(await serializeGuestList(url, { since: SINCE, guests: one }, factory));
+    expect(found?.guests).toHaveLength(MAX_LISTED_A_DATE + 2);
+    const days = Array.from({ length: 6 }, (_, date) =>
+      some(MAX_LISTED_A_DATE, `2027-01-0${date + 1}`),
+    ).flat();
+    const all = await read(await serializeGuestList(url, { since: SINCE, guests: days }, factory));
+    expect(all?.guests).toHaveLength(LISTED_DATES * MAX_LISTED_A_DATE);
   });
   it("takes a missing, private or unfinished list for none, and passes on other failures", async () => {
     for (const status of [401, 403, 404]) expect(await read("", status)).toBeUndefined();
@@ -701,6 +857,128 @@ describe("when something fails", () => {
     await updated;
     expect((await hidden).guestListVisible).toBe(false);
     expect(await missing(pod)).toBe(true);
+  });
+  it.each(
+    MODELS,
+  )("checks for replies deleted in another tab before publishing changed names on %s", async (model) => {
+    const pod = await start(model);
+    const shown = await pod.repository.create(link({ guestListVisible: true }), [], "supper");
+    const sent = await appendRsvp(pod.fetch, shown, {
+      event: `${url}#it`,
+      displayName: "Cleo",
+      guestKey: "private",
+      response: yes,
+      additionalGuests: 0,
+      repliedAt: new Date(),
+    });
+    const check = vi.fn((present?: ReadonlySet<string>) => {
+      if (!present?.has(sent.url)) throw new Error("Cleo's reply is gone");
+    });
+    const update = () =>
+      pod.repository.updateGuestList(shown, () => [{ name: "Cleo", response: yes }], check);
+    await update();
+    expect(check).toHaveBeenCalledWith(new Set([sent.url]));
+    await update();
+    expect(check).toHaveBeenCalledTimes(1);
+    await pod.repository.removeReply(shown, sent.url);
+    const clear = vi.fn();
+    await pod.repository.updateGuestList(shown, () => [], clear);
+    expect(clear).toHaveBeenCalledOnce();
+    expect(clear).toHaveBeenCalledWith(new Set());
+    await expect(update()).rejects.toThrow("Cleo's reply is gone");
+    vi.mocked(readContainerMembers).mockResolvedValueOnce(null);
+    await expect(update()).rejects.toThrow("Cleo's reply is gone");
+    vi.mocked(readContainerMembers).mockRejectedValueOnce(new Error("offline"));
+    await expect(update()).rejects.toThrow("offline");
+    expect((await pod.repository.guestList(shown))?.guests).toEqual([]);
+  });
+  it("rechecks the caller's snapshot after serializing the list, just before the write", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const write = vi.spyOn(pod.storage, "write");
+    let current = true;
+    const updated = pod.repository.updateGuestList(
+      shown,
+      () => {
+        queueMicrotask(() => {
+          current = false;
+        });
+        return [{ name: "Cleo", response: yes }];
+      },
+      () => {
+        if (!current) throw new Error("The replies changed");
+      },
+    );
+    await expect(updated).rejects.toThrow("The replies changed");
+    expect(write).not.toHaveBeenCalled();
+    expect((await pod.repository.guestList(shown))?.guests).toEqual([]);
+  });
+  it("checks the invitation version after reading reply URLs, before the public write", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const other = tab(pod);
+    vi.mocked(readContainerMembers).mockImplementationOnce(async () => {
+      await other.update(shown, { ...shown, repeats: "FREQ=DAILY;COUNT=5", timeZone: "UTC" });
+      return [];
+    });
+    const write = vi.spyOn(pod.storage, "write");
+    await expect(
+      pod.repository.updateGuestList(
+        shown,
+        () => [{ name: "Cleo", response: yes }],
+        () => {},
+      ),
+    ).rejects.toMatchObject({ code: "precondition-failed", url });
+    expect(write.mock.calls.filter(([at]) => at === list)).toEqual([]);
+  });
+  it("reports an update that can't be checked against the invitation afterwards", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const write = pod.storage.write.bind(pod.storage);
+    pod.storage.write = async (at, body, options) => {
+      const saved = await write(at, body, options);
+      if (at === list)
+        await pod.storage.delete(url, { ifMatch: (await pod.storage.head(url)).etag as string });
+      return { ...saved, created: false };
+    };
+    await expect(
+      pod.repository.updateGuestList(shown, () => [{ name: "Cleo", response: yes }]),
+    ).rejects.toThrow("HTTP 404");
+  });
+  it.each([
+    true,
+    false,
+  ])("reports a schedule change during the list PUT (created %s)", async (created) => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const other = tab(pod);
+    const write = pod.storage.write.bind(pod.storage);
+    pod.storage.write = async (at, body, options) => {
+      if (at !== list) return write(at, body, options);
+      await other.update(shown, { ...shown, repeats: "FREQ=DAILY;COUNT=5", timeZone: "UTC" });
+      return { ...(await write(at, body, options)), created };
+    };
+    await expect(
+      pod.repository.updateGuestList(shown, () => [{ name: "Cleo", response: yes }]),
+    ).rejects.toMatchObject({ code: "precondition-failed", url });
+    expect(await missing(pod)).toBe(false);
+  });
+  it.each([
+    { publication: "draft" },
+    { guestListVisible: false },
+  ] as const)("never refreshes an orphaned public list when the stored invitation says %j", async (patch) => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    await pod.storage.write(url, await entities.Event.serialize(url, { ...shown, ...patch }), {
+      contentType: "text/turtle",
+      ifMatch: shown.etag as string,
+    });
+    const current = await pod.repository.read(url);
+    const write = vi.spyOn(pod.storage, "write");
+    await expect(
+      pod.repository.updateGuestList(current, () => [{ name: "Cleo", response: yes }]),
+    ).resolves.toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
   });
   it("an update that was under way when hiding began writes nothing", async () => {
     const { pod, event } = await broken();

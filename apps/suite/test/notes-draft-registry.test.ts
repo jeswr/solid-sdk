@@ -53,6 +53,8 @@ it("durably records before the debounce; reload recovers the latest draft and it
   expect(await registry()).toBe(pending);
   pending.change(note, draft, vi.fn());
   const stored = JSON.parse(localStorage.getItem(noteKey) as string);
+  expect(pending.keptAt(note.url)).toBe(stored.updatedAt);
+  expect(pending.kept(note.url)).toBe(true);
   expect(stored).toEqual({
     version: 3,
     webId,
@@ -536,4 +538,83 @@ it("writes a very long note's changes together, and all of them before the page 
   expect(storedTitle()).toBe("three");
   events.get("pagehide")?.(new Event("pagehide"));
   expect(storedTitle()).toBe("four");
+});
+
+it("Load latest releases the original recovered draft so the next cold start cannot replay it", async () => {
+  const { createDraftRegistry } = await import("../src/apps/notes/state/draft-registry");
+  const make = (tabId: string) =>
+    createDraftRegistry(webId, { tabId, storage: localStorage, now: Date.now });
+  const editor = make("closed");
+  editor.restore({ note, draft, status: "conflict" });
+  editor.release();
+  const reviewing = make("review");
+  await reviewing.recover(note);
+  expect(reviewing.get(note.url)?.draft).toEqual(draft);
+  const latest = { ...note, title: "Other words", etag: '"v2"' };
+  reviewing.resolve(latest, false);
+  reviewing.release();
+  const reopened = make("next");
+  await reopened.recover(latest);
+  expect(reopened.get(note.url)).toBeUndefined();
+  expect(reopened.outside(() => false)).toEqual([]);
+});
+
+it("keeps the reviewed words when reading fails or the device ignores removal", async () => {
+  const editor = await independent("tab-a");
+  editor.restore({ note, draft, status: "conflict" });
+  const read = vi.spyOn(window.Storage.prototype, "getItem").mockImplementationOnce(() => {
+    throw new Error("Can't check this draft");
+  });
+  expect(() => editor.discard(note.url, draft)).toThrow();
+  read.mockRestore();
+  const remove = vi.spyOn(window.Storage.prototype, "removeItem").mockImplementationOnce(() => {});
+  expect(() => editor.discard(note.url, draft)).toThrow();
+  remove.mockRestore();
+  expect(editor.get(note.url)?.draft).toBe(draft);
+  expect((await independent("tab-a")).get(note.url)?.draft).toEqual(draft);
+  editor.discard(note.url, draft);
+  expect((await independent("tab-a")).get(note.url)).toBeUndefined();
+});
+
+it("leaves a later draft in the source tab alone when loading the latest version", async () => {
+  const editor = await independent("tab-a");
+  editor.restore({ note, draft, status: "conflict" });
+  editor.release();
+  const reviewing = await independent("reviewing");
+  await reviewing.recover(note);
+  const newer = { ...draft, title: "One more word" };
+  editor.restore({ note, draft: newer, status: "conflict" });
+  reviewing.resolve({ ...note, etag: '"v2"' }, false);
+  expect(reviewing.get(note.url)).toBeUndefined();
+  expect((await independent("tab-a")).get(note.url)?.draft).toEqual(newer);
+});
+
+it.each([
+  "original",
+  "adopted",
+])("keeps a conflict open when Load latest cannot remove the %s snapshot", async (refused) => {
+  const editor = await independent("tab-a");
+  editor.restore({ note, draft, status: "conflict" });
+  editor.release();
+  const reviewing = await independent("reviewing");
+  await reviewing.recover(note);
+  const latest = { ...note, title: "Other words", etag: '"v2"' };
+  const remove = window.Storage.prototype.removeItem;
+  const spy = vi.spyOn(window.Storage.prototype, "removeItem").mockImplementation(function (
+    this: Storage,
+    at,
+  ) {
+    if (at.endsWith(refused === "original" ? ":tab-a" : ":reviewing"))
+      throw new Error("Device refused the removal");
+    remove.call(this, at);
+  });
+  expect(() => reviewing.resolve(latest, false)).toThrow();
+  expect(reviewing.get(note.url)).toMatchObject({ draft, status: "conflict" });
+  expect(reviewing.kept(note.url)).toBe(true);
+  spy.mockRestore();
+  reviewing.resolve(latest, false);
+  reviewing.release();
+  const restarted = await independent("another");
+  await restarted.recover(latest);
+  expect(restarted.outside(() => false)).toEqual([]);
 });

@@ -2,6 +2,8 @@
 import { NodeSelection } from "@tiptap/pm/state";
 import type { Editor, JSONContent, Node } from "@tiptap/react";
 import { type DocumentHeading, documentHeadings, goToHeading } from "../../editor/headings";
+import { jsonWords } from "./footnote-signs";
+import { pageAt } from "./sheets";
 
 /**
  * Page breaks and tables of contents are lines with a kind. An app or an open tab that doesn't
@@ -14,7 +16,9 @@ export const ruleKind = (value: unknown): RuleKind | null =>
 const PAGE_BREAK_STYLE = /page-break-before:\s*always|break-(?:before|after):\s*page/;
 export const NO_HEADINGS = "Headings you add to the document are listed here.";
 
-function contentsView(editor: Editor) {
+// During initial layout the node view already has a DOM root, but TipTap
+// has not assigned editor.view yet. Observe the supplied root from the start.
+function contentsView(editor: Editor, text: HTMLElement) {
   const dom = document.createElement("nav");
   dom.className = "docs-contents";
   dom.contentEditable = "false";
@@ -34,6 +38,18 @@ function contentsView(editor: Editor) {
       ...(headings.length ? headings.map(entry) : [document.createElement("li")]),
     );
     if (!headings.length) (list.firstChild as HTMLElement).textContent = NO_HEADINGS;
+    entries = headings;
+  };
+  let entries: DocumentHeading[] = [];
+  /** The numbers are drawn for the pages on this screen; they are no part of the document. */
+  const number = () => {
+    const elements = text.querySelectorAll("h1,h2,h3");
+    const pages = entries.map(({ index }) => pageAt(text, elements[index]));
+    pages.forEach((page, at) => {
+      const { dataset } = list.children[at] as HTMLElement;
+      if (page) dataset.page = String(page);
+      else delete dataset.page;
+    });
   };
   const entry = ({ text, level, index }: DocumentHeading) => {
     const item = document.createElement("li");
@@ -49,9 +65,17 @@ function contentsView(editor: Editor) {
   const changed = ({ transaction }: { transaction: { docChanged: boolean } }) => {
     if (!transaction.docChanged) return;
     clearTimeout(timer);
-    timer = setTimeout(draw, 250);
+    timer = setTimeout(() => {
+      draw();
+      number();
+    }, 250);
   };
   draw();
+  // The first time it is on the page, and whenever the pages change.
+  const sized =
+    typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => number());
+  sized?.observe(dom);
+  sized?.observe(text);
   editor.on("transaction", changed);
   return {
     dom,
@@ -61,6 +85,7 @@ function contentsView(editor: Editor) {
       event.target instanceof HTMLButtonElement && !/^(?:drag|drop)/.test(event.type),
     destroy: () => {
       clearTimeout(timer);
+      sized?.disconnect();
       editor.off("transaction", changed);
     },
   };
@@ -92,9 +117,9 @@ export function withPageParts(rule: Node) {
       };
     },
     addNodeView() {
-      return ({ node, editor }) => {
+      return ({ node, editor, view }) => {
         const kind = ruleKind(node.attrs.kind);
-        if (kind === "contents") return contentsView(editor);
+        if (kind === "contents") return contentsView(editor, view.dom);
         if (kind === "page-break") return pageBreakView();
         return { dom: document.createElement("hr") };
       };
@@ -127,10 +152,9 @@ export function insertPagePart(editor: Editor, kind: RuleKind): boolean {
 export function contentsAsList(json: JSONContent): JSONContent {
   const headings: { text: string; level: number }[] = [];
   let found = false;
-  const text = (node: JSONContent): string => node.text ?? (node.content ?? []).map(text).join("");
   const visit = (node: JSONContent) => {
-    if (node.type === "heading" && text(node).trim())
-      headings.push({ text: text(node).trim(), level: Number(node.attrs?.level) });
+    if (node.type === "heading" && jsonWords(node).trim())
+      headings.push({ text: jsonWords(node).trim(), level: Number(node.attrs?.level) });
     if (node.type === "horizontalRule" && node.attrs?.kind === "contents") found = true;
     node.content?.forEach(visit);
   };

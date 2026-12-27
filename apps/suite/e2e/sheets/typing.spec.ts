@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page } from "@playwright/test";
 import { decodeRef } from "../../src/lib/refs";
@@ -30,6 +31,15 @@ async function reopened(page: Page, url: string) {
   await waitForEngine(page);
   return expect.poll(() => csv(page));
 }
+
+test("a new copy includes the text being typed and leaves the original saved", async ({ page }) => {
+  const url = await typed(page, "A few last words");
+  await chooseFrom(page, "File", "Make a copy");
+  await expect(page).not.toHaveURL(url);
+  await waitForEngine(page);
+  await expect.poll(() => csv(page)).toBe("A few last words");
+  await (await reopened(page, url)).toBe("A few last words");
+});
 
 test("keeps a typed value after a link, Back and another app", async ({ page }) => {
   const errors: string[] = [];

@@ -10,6 +10,7 @@ import { flushSync } from "react-dom";
 import { bulkFailureMessage, bulkNeedsConnection } from "../lib/bulk";
 import { hasNoteReminder, selectNotes } from "../lib/model/query";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
+import { isQueuedNote } from "../lib/offline/capture-queue";
 import {
   matchesNoteSearch,
   type NoteSearchFilters,
@@ -96,9 +97,12 @@ export function NotesGrid({
     ? (active.loading && !active.data) || (archived.loading && !archived.data)
     : resource.loading && !resource.data;
   const error = combined ? active.error || archived.error : resource.error;
+  // A first offline visit has no saved list. A failed read must not hide a note just
+  // captured here, or expose older cards from a list the pod no longer lets us read.
+  const available = loading || error ? notes.filter(isQueuedNote) : notes;
   const candidates = searching
-    ? notes.filter((note) => matchesNoteSearch(note, { ...search, q: "" }, searchContext))
-    : notes;
+    ? available.filter((note) => matchesNoteSearch(note, { ...search, q: "" }, searchContext))
+    : available;
   const select = (close: boolean) => {
     const result = selectNotes(candidates, prefs, {
       location: view === "reminders" ? "reminders" : location,
@@ -128,12 +132,12 @@ export function NotesGrid({
     { title: selected.pinned.length ? "Others" : "Notes", notes: selected.others },
   ];
   // Nothing is shown on the empty search landing, so nothing there may be acted on.
-  const visible = loading || error || browsing ? [] : sections.flatMap((section) => section.notes);
+  const visible = browsing ? [] : sections.flatMap((section) => section.notes);
   const nowDate = useMemo(() => new Date(now), [now]);
   /** Showing the ticks before anything is ticked, for people who can't press and hold. */
   const [selecting, setSelecting] = useState(false);
   // Only the main list has an order of its own: labels follow it, other views sort by date.
-  const canReorder = view === "active";
+  const canReorder = view === "active" && !loading && !error;
   const arrange = (urls: readonly string[]) =>
     updatePrefs((value) => ({
       ...value,
@@ -351,9 +355,11 @@ export function NotesGrid({
       {view === "trashed" && (
         <div className="notes-trash-banner">
           <p>Notes in Trash are deleted after 30 days.</p>
+          {count > 0 && !bulk.online && <p role="status">Reconnect to delete notes forever.</p>}
           {count > 0 && (
             <Button
               variant="outline"
+              disabled={!bulk.online}
               onClick={() => setEmptying(notes.filter((note) => note.location === "trashed"))}
             >
               Empty trash
@@ -362,7 +368,21 @@ export function NotesGrid({
         </div>
       )}
       <NoteFailures failures={failures} />
-      {loading ? (
+      {visible.length > 0 && (loading || !!error) && (
+        <div className="notes-availability" role="status">
+          {loading ? (
+            "Loading your other notes…"
+          ) : (
+            <>
+              Your other notes couldn't be loaded.
+              <Button variant="outline" size="sm" onClick={() => void refresh()}>
+                Retry
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {loading && !visible.length ? (
         <div className="notes-grid" role="status" aria-label="Loading notes" aria-busy="true">
           {[0, 1, 2, 3, 4, 5].map((index) => (
             <div key={index} className="notes-skeleton">
@@ -371,7 +391,7 @@ export function NotesGrid({
             </div>
           ))}
         </div>
-      ) : error ? (
+      ) : error && !visible.length ? (
         <NotesLoadError retry={() => void refresh()} />
       ) : browsing ? null : count === 0 ? (
         checkingShares ? null : (
@@ -449,6 +469,7 @@ export function NotesGrid({
       )}
       {emptying && (
         <ConfirmDialog
+          permanent
           title="Empty trash"
           description="Permanently delete all notes in Trash? This cannot be undone."
           close={() => setEmptying(undefined)}

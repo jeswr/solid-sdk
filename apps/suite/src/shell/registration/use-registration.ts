@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 /**
@@ -38,7 +39,7 @@ import {
   type UsernameAvailability,
 } from "./types";
 
-/** The English text, for the registration flow's errors, which are not translated yet. */
+/** The backend has no language preference. The progress panel translates this message. */
 export const SIGNUP_UNAVAILABLE_NOTE: string = en.signin.unavailable;
 
 const NO_FIXTURE: RegistrationFixture = { available: false, failOnce: [] };

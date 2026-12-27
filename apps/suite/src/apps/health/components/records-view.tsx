@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -16,12 +17,14 @@ import {
 import { dateText, momentLabel, timeLabel } from "../lib/format";
 import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
+import { asNeeded, lastTaken, takenText } from "./as-needed";
+import { DoseReview } from "./dose-row";
 import { HealthSheet } from "./health-sheet";
 import { adherenceText, MedicationDetail, scheduleText, UNKNOWN_TIME } from "./medication-detail";
-import { RecordSheet, SINGULAR } from "./record-sheet";
+import { DOSE_TIMES, RecordSheet, SINGULAR } from "./record-sheet";
 
 const TITLES = {
-  medications: "Medications",
+  medications: "Medicines",
   conditions: "Conditions",
   immunisations: "Immunisations",
 };
@@ -60,7 +63,7 @@ function RecordCard({
           </p>
         ))}
       </div>
-      <ChevronRight size={18} aria-hidden="true" />
+      <ChevronRight className="suite-rtl-mirror" size={18} aria-hidden="true" />
     </li>
   );
 }
@@ -103,20 +106,26 @@ type Open =
   // The version that was opened, so a change made elsewhere meanwhile is refused, not overwritten.
   | { mode: "edit"; record: ClinicalRecord };
 export function RecordsView({ kind }: { kind: ClinicalKind }) {
-  return kind === "medications" ? <Medications /> : <Records kind={kind} />;
+  const state = useRecords(kind);
+  return kind === "medications" ? (
+    <Medications state={state} />
+  ) : (
+    <Records kind={kind} state={state} />
+  );
 }
-function Medications() {
-  const doses = useDoses();
-  return <Records kind="medications" doses={doses} />;
+function Medications({ state }: { state: ReturnType<typeof useRecords> }) {
+  const doses = useDoses(state);
+  return <Records kind="medications" state={state} doses={doses} />;
 }
 function Records({
   kind,
+  state,
   doses,
 }: {
   kind: ClinicalKind;
+  state: ReturnType<typeof useRecords>;
   doses?: ReturnType<typeof useDoses> | undefined;
 }) {
-  const state = useRecords(kind);
   const { invalidate, clock } = useHealth();
   // Search opens the record it found.
   const asked = useSearchParams().get("open");
@@ -160,6 +169,13 @@ function Records({
       detail: [record.dose, scheduleText(record)].filter(Boolean).join(" · "),
       lines: current
         ? [
+            asNeeded(record)
+              ? doses?.doses
+                ? takenText(lastTaken(record, doses.doses), clock)
+                : doses?.status === "error"
+                  ? "Couldn't load the last dose."
+                  : "Loading doses…"
+              : "",
             current && due ? `Due today at ${timeLabel(due.scheduledAt)}` : "",
             next
               ? `Next: ${momentLabel(next, clock)}`
@@ -198,6 +214,7 @@ function Records({
           <span>Add {singular}</span>
         </Button>
       </header>
+      {doses && state.status !== "loading" && <DoseReview entries={doses.review} now={clock} />}
       {state.status === "loading" ? (
         <LoadingSkeleton preset="list" label={`Loading ${title.toLowerCase()}`} />
       ) : state.status === "error" ? (
@@ -212,7 +229,7 @@ function Records({
           title={`No ${title.toLowerCase()} yet`}
           body={
             kind === "medications"
-              ? "Add one to be reminded when it's due and keep track of what you've taken."
+              ? `Keep track of what you've taken. ${DOSE_TIMES}`
               : kind === "conditions"
                 ? "Keep a note of anything a new doctor would ask about."
                 : "Keep the dates of your vaccines in one place."
@@ -224,14 +241,12 @@ function Records({
           {ordered.length > 0 && list(ordered, title)}
           {past.length > 0 && (
             <section>
-              <h2>Past medications</h2>
-              {list(past, "Past medications")}
+              <h2>Past medicines</h2>
+              {list(past, "Past medicines")}
             </section>
           )}
           {kind === "medications" && (
-            <p className="hlt-muted hlt-small">
-              Reminders follow the schedule you enter. They aren't dosage advice.
-            </p>
+            <p className="hlt-muted hlt-small">{DOSE_TIMES} Your schedule isn't dosage advice.</p>
           )}
         </>
       ) : null}

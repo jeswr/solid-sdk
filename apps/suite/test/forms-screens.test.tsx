@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 
@@ -81,7 +82,7 @@ async function setup() {
     const key = asked(form.model)[0]?.key as string;
     const { body } = await storeModule.writeAnswer(
       form.model as FormModel,
-      `${url}#it`,
+      `${url}#response`,
       { [key]: [words] },
       sender,
     );
@@ -158,7 +159,27 @@ it("brings a form back from Trash, or deletes it for good after asking", async (
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
   await screen.findByText("Deleted “Tea” for good");
   expect(pod.has(form.url)).toBe(false);
+  expect(pod.has(`${answersFolder(form.model.shape)}a.ttl`)).toBe(false);
   expect(pod.has(answersFolder(form.model.shape))).toBe(false);
+});
+
+it("keeps the form available without an expiry date while storage cannot date its deletion", async () => {
+  const { session, store, access, form } = await setup();
+  const { stored } = await trashForm(
+    { store, access },
+    form,
+    new Date(Date.now() - 31 * 86_400_000),
+  );
+  vi.spyOn(store, "list").mockResolvedValue({
+    forms: [{ ...stored, modified: null }],
+    skipped: [],
+    pictured: new Set(),
+  });
+  at.query = "view=trash";
+  show(session);
+  await screen.findByRole("button", { name: "Restore Tea" });
+  expect(screen.queryByText(/Deleted for good on/)).toBeNull();
+  expect(screen.getByText(/at least 30 days/)).toBeTruthy();
 });
 
 it("clears out what was deleted over 30 days ago, by the storage's clock, when Forms opens", async () => {
@@ -375,6 +396,68 @@ it("makes a form when asked to by the palette or the launcher, once", async () =
   );
   expect(at.router.replace).toHaveBeenCalledWith("/forms");
   expect((await store.list()).forms).toHaveLength(2);
+});
+
+it.each([
+  "strong",
+  "weak",
+])("keeps only ticks for unchanged answers after refresh with a %s validator", async (validator) => {
+  const { session, access, form, answer, store, pod } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("first", "Original");
+  await answer("second", "Unchanged");
+  if (validator === "weak") {
+    const fetch = pod.fetch;
+    vi.spyOn(pod, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).endsWith("/first.ttl")) response.headers.set("etag", 'W/"same"');
+      return response;
+    });
+  }
+  at.query = `form=${formParam(form.url, store.formsFolder)}&view=answers&show=table`;
+  show(session);
+  const selectAll = await screen.findByRole("checkbox", {
+    name: "Select all answers on this page",
+  });
+  fireEvent.click(selectAll);
+  await screen.findByText("2 selected");
+
+  await answer("first", "Corrected words");
+  fireEvent(document, new Event("visibilitychange"));
+  const row = (text: string) => within(screen.getByRole("row", { name: new RegExp(text) }));
+  await screen.findByText("Corrected words");
+  expect(row("Corrected words").getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
+  expect(row("Unchanged").getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
+  expect(selectAll.getAttribute("aria-checked")).toBe("mixed");
+  expect(screen.getByText("1 selected")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await screen.findByRole("heading", { name: "1 answer" });
+  expect(screen.queryByRole("toolbar", { name: "Selected answers" })).toBeNull();
+  const folder = answersFolder(form.model.shape);
+  expect(pod.has(`${folder}first.ttl`)).toBe(true);
+  expect(pod.has(`${folder}second.ttl`)).toBe(false);
+});
+
+it("keeps the corrected words and reports their location when a confirmation is open", async () => {
+  const { session, access, form, answer, store, pod } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("first", "Original");
+  at.query = `form=${formParam(form.url, store.formsFolder)}&view=answers&show=each`;
+  show(session);
+  await screen.findByText("Original");
+  fireEvent.click(screen.getByRole("button", { name: "Delete this answer" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await answer("first", "Corrected");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  const url = `${answersFolder(form.model.shape)}first.ttl`;
+  await screen.findByText("Forms kept items it could not verify");
+  expect(screen.getByText(new URL(url).pathname)).toBeTruthy();
+  expect(screen.queryByText("Answer deleted")).toBeNull();
+  expect(pod.has(url)).toBe(true);
+  await screen.findByText("Corrected");
 });
 
 it("names senders without vouching for them, and deletes several answers at once", async () => {
@@ -858,4 +941,71 @@ it("stops reading a picture that is larger than a form takes", async () => {
   const { store, form, taken } = await withFiles();
   expect((await store.file(taken, form.model, { maxBytes: 1 })).size).toBe(1);
   await expect(store.file(taken, form.model, { maxBytes: 0 })).rejects.toThrow();
+});
+
+it("offers to finish a permanent deletion after the storage reconnects", async () => {
+  const { session, form, answer, store, access } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("first", "Blue");
+  await trashForm({ store, access }, form);
+  const real = session.fetch;
+  let away = true;
+  const fetch: PodSession["fetch"] = async (input, init) =>
+    away && init?.method === "DELETE" && String(input).endsWith("/first.ttl")
+      ? new Response(null, { status: 503 })
+      : real(input, init);
+  at.query = "view=trash";
+  show({ ...session, fetch });
+  fireEvent.click(await screen.findByRole("button", { name: "Delete forever: Tea" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+  await screen.findByText("Couldn't delete all of the form. Try again.");
+  away = false;
+  const finish = await screen.findByRole("button", { name: "Finish deleting Tea" });
+  expect(screen.queryByRole("button", { name: "Restore Tea" })).toBeNull();
+  fireEvent.click(finish);
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete forever" }),
+  );
+  await screen.findByText("Deleted “Tea” for good");
+  await screen.findByText("Trash is empty");
+});
+
+it("offers the complete link to copy when a form address exceeds the email app limit", async () => {
+  const { session, access, store } = await setup();
+  const long = await store.create(
+    buildForm("https://example.org/long.ttl#form", { label: "Long address" }, [["text", "Name"]]),
+    "a".repeat(2000),
+  );
+  await access.open(long.model.shape, { kind: "anyone" });
+  show(session);
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More for Long address" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const input = (await screen.findByLabelText("Link to send people")) as HTMLInputElement;
+  expect(input.value).toContain(encodeURIComponent(long.model.shape));
+  expect(screen.queryByRole("link", { name: "Email" })).toBeNull();
+  expect(screen.getByText(/Copy the link into your email/)).toBeTruthy();
+});
+
+it("refreshes the answer tray when the author moves a form to Trash and brings it back", async () => {
+  const { session, form, answer, access } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("one", "Autumn");
+  show(session);
+  await screen.findByText("1 answer");
+  const { onAnswers } = await import("../src/apps/forms/lib/seen");
+  const refresh = vi.fn();
+  const stop = onAnswers(session.webId, refresh);
+  try {
+    await chooseDelete();
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    fireEvent.click(undo);
+    await screen.findByRole("link", { name: /^Tea$/ });
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
 });

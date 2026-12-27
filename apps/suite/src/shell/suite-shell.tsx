@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -25,7 +26,7 @@ import { OfflinePill } from "@jeswr/suite-ui/sync";
 import { type ReactNode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { followsDrawerLink } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
-import { WalkthroughDock } from "@/welcome/walkthrough";
+import { OptionalGuide } from "@/welcome/optional-guide";
 import { AccountMenu } from "./account/account-menu";
 import { BootFrame } from "./boot-frame";
 import { useSuiteEnvironment } from "./environment";
@@ -322,7 +323,7 @@ function Frame({
           {children}
         </ShellFrame>
         <ShellSyncSheet open={syncOpen} onOpenChange={setSyncOpen} />
-        <WalkthroughDock />
+        <OptionalGuide />
       </RailPreferencesProvider>
     </NavigationLinkProvider>
   );

@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import type { Invitation, InviteeData } from "@jeswr/solid-events";
 import { Button } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { count } from "../lib/format";
-import { planChange, planOf } from "../lib/invitations";
+import { planChange, planOf, skippedText } from "../lib/invitations";
 
 /**
  * Asked on the event's page once a change of when or where is saved. Nobody is told until the
@@ -29,7 +30,12 @@ export function TellGuests({
 }) {
   const id = useId();
   const change = planChange(planOf(before), event);
-  const what = [change?.when && "time", change?.where && "place"].filter(Boolean).join(" and ");
+  const dates = change?.dates;
+  const when = dates ? dates.other : change?.when && "time";
+  const what = [when, change?.where && "place"].filter(Boolean).join(" and ");
+  const about = [what && `You changed the ${what}.`, dates && skippedText(dates)]
+    .filter(Boolean)
+    .join(" ");
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLElement>(null);
   // On a phone the photo and the buttons can fill the window, and leave the question below it.
@@ -40,10 +46,7 @@ export function TellGuests({
   return (
     <section ref={box} className="ev-panel ev-tell" aria-labelledby={id}>
       <h2 id={id}>Tell your guests?</h2>
-      <p>
-        You changed the {what}. Guests see it when they next open the event, but nobody has been
-        told.
-      </p>
+      <p>{about} Guests see it when they next open the event, but nobody has been told.</p>
       <div className="ev-actions">
         {guests.length > 0 && (
           <Button

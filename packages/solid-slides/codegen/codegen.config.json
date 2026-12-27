@@ -50,7 +50,8 @@
         },
         "objectUrls": {
           "iriScheme": "http-https"
-        }
+        },
+        "pointByPoint": {}
       }
     },
     {
@@ -79,7 +80,10 @@
         "strokeWidth": {},
         "textColour": {},
         "textSize": {},
-        "textAlign": {}
+        "textAlign": {},
+        "group": {},
+        "entrance": {},
+        "entranceClick": {}
       }
     }
   ]

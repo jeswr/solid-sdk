@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What Drive may change, delete, add to and share. Menus, keyboard shortcuts, drag and drop and
@@ -122,7 +123,8 @@ export function mayDelete(item: Subject, place: Place): boolean {
  * folder holds all of them. For another person's item, its owner's storage decides.
  */
 export function mayShare(item: Subject, place: Place): boolean {
-  if (!isOwnStorage(item.url, place.storageUrl) || managedBy(item, place.storageUrl)) return true;
+  if (!isOwnStorage(item.url, place.storageUrl)) return !item.target;
+  if (managedBy(item, place.storageUrl)) return true;
   if (item.target) return false;
   return mayAddTo(item.url, place) && item.url !== place.storageUrl;
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * What the overview, reports and budget say about a person's money, worked out from the ledger.
  * Every sum is of whole minor units in one currency, so nothing is rounded or converted.
@@ -496,6 +497,10 @@ export const titleOf = (row: Pick<Transaction, "description">) =>
 export const noteOf = (row: Pick<Transaction, "description">) =>
   row.description.trim().split("\n").slice(1).join("\n").trim();
 export const isTransfer = (row: Transaction) => Boolean(row.debitAccount || row.creditAccount);
+/** A manual expense can have a note but no payee. Its display text isn't a merchant. */
+export const QUICK_EXPENSE = "Expense";
+export const unnamedExpense = (row: Transaction) =>
+  !row.derivedFrom && !row.payee && row.amount.startsWith("-") && titleOf(row) === QUICK_EXPENSE;
 
 /** Rows by civil day, newest day first, keeping the order within a day. */
 export function byDay<T extends Pick<Transaction, "postingTime">>(
@@ -530,7 +535,7 @@ export function merchants(
   const found = new Map<string, { name: string; out: number; count: number; category?: string }>();
   const newest = [...transactions].sort((a, b) => b.postingTime.localeCompare(a.postingTime));
   for (const row of newest) {
-    if (isTransfer(row)) continue;
+    if (isTransfer(row) || unnamedExpense(row)) continue;
     const name = titleOf(row);
     const key = name.toLowerCase();
     const entry = found.get(key) ?? { name, out: 0, count: 0 };
@@ -582,6 +587,7 @@ const words = (text: string) =>
  * a statement writes its name another way ("SQ *PILOT LIGHT 4471" for "Pilot Light Coffee").
  */
 export function suggestCategory(row: Transaction, known: readonly Merchant[]): string | undefined {
+  if (unnamedExpense(row)) return undefined;
   const name = titleOf(row).toLowerCase();
   const exact = known.find((merchant) => merchant.category && merchant.name.toLowerCase() === name);
   if (exact) return exact.category;

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
@@ -148,4 +149,11 @@ it("keeps the way out and the way back apart when they share one reference", () 
   expect(deduplicate([{ ...out, trust: "verified" }, back]).map(({ id }) => id)).toEqual(["out"]);
   expect(standsFor({ ...out, trust: "verified" }, back)).toBe(true);
   expect(standsFor(out, back)).toBe(false);
+});
+
+it("orders simultaneous activities by their identity regardless of how the pod listed them", () => {
+  const entries = ["z", "a"].map((name) =>
+    item(name, { kind: "EventReservation", title: name, start: "2027-01-08T10:00:00" }),
+  );
+  expect(summary(tripDays(trip(entries), entries))[0]?.[1]).toEqual(["start a", "start z"]);
 });

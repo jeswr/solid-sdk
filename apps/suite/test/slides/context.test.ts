@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
-import { type DeckRepository, newDeck } from "@jeswr/solid-slides";
+import { DeckConflictError, type DeckRepository, newDeck } from "@jeswr/solid-slides";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   allowDeviceWrites,
@@ -28,6 +28,7 @@ vi.mock("../../src/apps/slides/demo/sample", () => ({ seedSlides: fixtures.seed 
 vi.mock("@jeswr/suite-ui", () => ({ toast: { error: fixtures.error, warning: fixtures.warning } }));
 
 import { SlidesProvider, useSlides } from "../../src/apps/slides/state/slides-context";
+import { leavingNeedsWarning } from "../../src/shell/lib/leave-warning";
 import { beforeSignOut } from "../../src/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "../../src/shell/session/types";
 
@@ -86,6 +87,35 @@ afterEach(() => {
 });
 it("requires a provider", async () => {
   await expect(mount(h(Reader))).rejects.toThrow("provider");
+});
+it("keeps the page open when a conflict has no backup on this device", async () => {
+  const repo = repository();
+  const url = "https://pod.example/slides/a.ttl";
+  const file = { url, etag: '"1"', deck: newDeck("One") };
+  vi.mocked(repo.list).mockResolvedValue({ decks: [file], broken: [] } as never);
+  vi.mocked(repo.save).mockImplementationOnce(async (_, deck) => {
+    throw new DeckConflictError(deck, { url, etag: '"2"', deck: newDeck("Two") });
+  });
+  fixtures.connect.mockResolvedValue(repo);
+  const view = await mount(node());
+  vi.spyOn(Object.getPrototypeOf(localStorage), "setItem").mockImplementation(() => {
+    throw Error("no space");
+  });
+  await act(async () => {
+    current.store.edit(url, newDeck("Mine"));
+    await current.store.flush();
+  });
+  expect(current).toMatchObject({
+    pending: 0,
+    deviceError: true,
+    conflict: { local: { name: "Mine" } },
+  });
+  const event = new Event("beforeunload", { cancelable: true });
+  await act(async () => window.dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(true);
+  expect(leavingNeedsWarning()).toBe(true);
+  await view.unmount();
+  expect(leavingNeedsWarning()).toBe(false);
 });
 it("boots, restores drafts, exposes optimistic state and flushes on hidden/pagehide/online", async () => {
   const repo = repository();
@@ -195,6 +225,9 @@ it("waits without a session, and shows nothing of the last one when it changes",
 it("tells being turned away from being offline", async () => {
   for (const [failure, shown] of [
     [Object.assign(new Error("no"), { code: "forbidden" }), "Retry forbidden"],
+    [Object.assign(new Error("no"), { status: 403 }), "Retry forbidden"],
+    [Object.assign(new Error("no"), { status: 401 }), "Retry forbidden"],
+    [Object.assign(new Error("failed"), { status: 500 }), "Retry unreachable"],
     [new Error("offline"), "Retry unreachable"],
   ] as const) {
     fixtures.connect.mockRejectedValueOnce(failure);

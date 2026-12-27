@@ -102,6 +102,41 @@ async function fixture() {
 }
 
 it.each([
+  "opening",
+  "publishing",
+] as const)("keeps a working document and device copy when the browser blocks %s tab notifications", async (stage) => {
+  const attempted = vi.fn();
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      constructor() {
+        if (stage === "opening") {
+          attempted();
+          throw new DOMException("Not available", "SecurityError");
+        }
+      }
+      postMessage() {
+        attempted();
+        throw new DOMException("Channel closed", "InvalidStateError");
+      }
+      close() {}
+    },
+  );
+  const { original, client, url } = await fixture();
+  original.online = false;
+  appendParagraph(original, "Afternoon service");
+  await vi.waitFor(() => expect(original.localState).toBe("saved"));
+  expect(attempted).toHaveBeenCalled();
+  await original.destroy();
+  const another = client();
+  await another.open(url);
+  expect(JSON.stringify(yDocToProsemirrorJSON(another.doc))).toContain("Afternoon service");
+  await another.reconnect();
+  expect(another.state).toBe("saved");
+  expect((await another.store.read(url))?.data.body).toContain("Afternoon service");
+});
+
+it.each([
   { broadcast: true, keepMine: true },
   { broadcast: false, keepMine: false },
 ])("round45 competing pending renames survive offline navigation and reload ($broadcast; keep mine $keepMine)", async ({

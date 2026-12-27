@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { ITEM_KINDS, type WalletItemData } from "@jeswr/solid-wallet";
 import { expect, it, vi } from "vitest";
 import { arrangeCards } from "@/apps/wallet/lib/arrange";
@@ -7,6 +8,7 @@ import {
   type CardType,
   cardType,
   defaultName,
+  duplicateCard,
   groupCounts,
   issuerText,
   numberTail,
@@ -152,6 +154,31 @@ it("shows only the end of a number, and nothing of one too short to hide", () =>
   expect(numberTail("2901 5550 0173 64")).toBe("7364");
   expect(numberTail("12-345")).toBeUndefined();
   expect(numberTail(undefined)).toBeUndefined();
+});
+it("finds flights and licences in everyday words, without matching every ticket", () => {
+  const flight = card({ kind: "ticket", name: "Flight to Lisbon" });
+  const train = card({ kind: "ticket", name: "Rail pass" });
+  const licence = card({ kind: "driving-licence", name: "My car", identifier: "AB-123 456" });
+  const search = (words: string) => searchCards([flight, train, licence], words, "all");
+  for (const words of ["boarding pass", "plane", "Airplane ticket", "plane LISBON"])
+    expect(search(words)).toEqual([flight]);
+  expect(search("ticket")).toEqual([flight, train]);
+  for (const words of ["license", "driver's license", "licence", "AB123456"])
+    expect(search(words)).toEqual([licence]);
+});
+it("spots the same kind and number with different spaces or dashes, or the same scannable code", () => {
+  const existing = {
+    ...card({ kind: "loyalty-card", identifier: "AB-6338 1234 5678" }),
+    code: "qrCode:claim",
+  };
+  const same = (identifier: string, code = "") =>
+    duplicateCard([existing], type("loyalty"), identifier, code);
+  expect(same("Ab6338 1234–5678")).toEqual({ card: existing, by: "number" });
+  expect(same("other", "qrCode:claim")).toEqual({ card: existing, by: "code" });
+  expect(same("AB-6338 1234 567")).toBeUndefined();
+  expect(same("", "qrCode:Claim")).toBeUndefined();
+  expect(duplicateCard([card({})], type("other"), " - ", "")).toBeUndefined();
+  expect(duplicateCard([existing], type("passport"), "AB633812345678", "")).toBeUndefined();
 });
 it("shows an issuer known only by its address as a site", () => {
   expect(issuerText("https://academy.example/profile#issuer")).toBe("academy.example");

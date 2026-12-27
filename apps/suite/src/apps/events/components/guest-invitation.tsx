@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   EVENT_STATUS,
@@ -6,25 +8,34 @@ import {
   guestListAvailable,
   type Invitation,
   readInvitation,
+  repliesOn,
   showsGuestList,
 } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { CalendarPlus, LockKeyhole } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
-import { entriesICal } from "@/apps/calendar/state/add-to-calendar";
+import { AddToCalendar, downloadCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
-import { saveBlob } from "@/lib/native/save-file";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
-import { calendarEntry } from "../lib/calendar";
+import { calendarDate, calendarEntry } from "../lib/calendar";
 import { hostOf } from "../lib/format";
-import { changeText, inOrganisersPod, type Receipt, readReceipt } from "../lib/invitations";
+import {
+  type Answers,
+  changeSince,
+  dateOn,
+  dayText,
+  firstDate,
+  inOrganisersPod,
+  onlyOn,
+  readAnswers,
+} from "../lib/invitations";
 import { calendarFileName } from "../lib/links";
 import { useSeenList } from "../state/guest-list";
 import { useReplies } from "../state/replies";
 import { invitationFetch } from "../state/transport";
+import { EventDates } from "./event-dates";
 import { EventHeader } from "./event-view";
 import { SeenGuests } from "./guest-list";
 import { RepliesPanel } from "./replies-panel";
@@ -186,21 +197,35 @@ function ReadyInvitation({
   const vouched = inOrganisersPod(event);
   const names = useDisplayNames(vouched && session ? [event.organizer] : [], session);
   const own = session?.webId === event.organizer;
-  const [receipt, setReceipt] = useState<Receipt>();
-  useEffect(() => setReceipt(readReceipt(session?.webId, event.url)), [session, event.url]);
-  const changed = changeText(receipt?.plan, event);
-  const entry = calendarEntry(event);
+  const [answers, setAnswers] = useState<Answers>();
+  useEffect(() => setAnswers(readAnswers(session?.webId, event.url)), [session, event.url]);
+  const changed = useMemo(
+    () => answers && changeSince(session?.webId, answers, event),
+    [answers, session, event],
+  );
+  const [picked, setPicked] = useState<string>();
+  // The picked date, while the event has it; otherwise the one that is on or comes next.
+  const date = useMemo(() => {
+    const current = firstDate(event);
+    return current && picked ? (dateOn(event, picked) ?? current) : current;
+  }, [event, picked]);
+  const day = date?.day;
+  const entry = useMemo(() => calendarEntry(event), [event]);
   return (
     <div className="ev-detail">
       {notice}
       {changed && event.eventStatus === EVENT_STATUS.scheduled && (
         <div className="ev-notice ev-changed" role="status">
-          <strong>{changed.title}</strong>
-          <span>{changed.before} Update your reply if your answer is different now.</span>
+          <strong dir="auto">{changed.title}</strong>
+          <span>
+            {changed.before && `${changed.before} `}Update your reply if your answer is different
+            now.
+          </span>
         </div>
       )}
       <EventHeader
         event={event}
+        picked={date}
         focus={focus}
         host={
           vouched
@@ -208,18 +233,12 @@ function ReadyInvitation({
             : `From ${hostOf(event.url)}. Says the host is at ${hostOf(event.organizer)}.`
         }
         actions={
-          session ? (
-            <AddToCalendar session={session} entries={[entry]} />
+          entry.unavailable ? null : session ? (
+            <AddToCalendar session={session} entries={[entry]} openAt={calendarDate(event, date)} />
           ) : (
             <Button
               variant="outline"
-              onClick={() => {
-                saveBlob(
-                  new Blob([entriesICal([entry])], { type: "text/calendar" }),
-                  calendarFileName(event.name),
-                  "text/calendar",
-                ).catch(() => toast.error("Couldn't save the calendar file. Try again."));
-              }}
+              onClick={() => void downloadCalendar([entry], calendarFileName(event.name))}
             >
               <CalendarPlus size={16} aria-hidden="true" />
               Add to calendar
@@ -231,21 +250,39 @@ function ReadyInvitation({
         <div className="ev-column">
           {event.description && (
             <section className="ev-panel" aria-label="About this event">
-              <p className="ev-description">{event.description}</p>
+              <p dir="auto" className="ev-description">
+                {event.description}
+              </p>
             </section>
           )}
-          {listed && <RepliesPanel event={event} replies={replies} />}
-          {summary && <SeenGuests list={seen} />}
+          {day && <EventDates event={event} day={day} onPick={setPicked} />}
+          {listed && (
+            <RepliesPanel
+              event={date ? onlyOn(event, date) : event}
+              replies={{
+                ...replies,
+                state: { ...replies.state, replies: repliesOn(replies.state.replies, day) },
+              }}
+              date={date && dayText(date.start)}
+            />
+          )}
+          {summary && (
+            <SeenGuests
+              list={seen}
+              date={day && date ? { day, name: dayText(date.start) } : undefined}
+            />
+          )}
         </div>
         <RsvpPanel
           key={`${event.url}:${session?.webId ?? "anonymous"}`}
           event={event}
+          day={day}
           fetch={fetch}
           session={session}
           again={again}
           onReply={(reply) => {
             replies.add(reply);
-            setReceipt(readReceipt(session?.webId, event.url));
+            setAnswers(readAnswers(session?.webId, event.url));
             onReplied?.(event);
           }}
         />

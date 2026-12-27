@@ -12,6 +12,7 @@ import { createFetchPodWriter } from "./pod-writer.js";
 import { Provenance } from "./provenance.js";
 import { createMemoryPod, TEST_POD_ROOT, TEST_PROFILE_DOC, TEST_WEBID } from "./testing.js";
 import type { NormalisedDoc, VocabMap } from "./types.js";
+import * as vocab from "./vocab.js";
 import { CLASSES, DataCollection, MusicRecording, VOCAB_PREFIXES } from "./vocab.js";
 
 const sessions: ReturnType<typeof createImportSession>[] = [];
@@ -50,6 +51,62 @@ function setup(vocabMap?: VocabMap, options: ImportSessionOptions = {}, pod = cr
 }
 
 describe("bounded run provenance", () => {
+  it("keeps counts stable across retries of an existing document", async () => {
+    const { writer, session, doc } = setup(undefined, { trackChanges: true });
+    const same = doc("a.ttl", ["first"]);
+    await writer.write(same);
+    await session.write(same);
+    expect(session.counts()).toMatchObject({ unchanged: 1, updated: 0, created: 0 });
+    const changed = doc("a.ttl", ["first", "second"]);
+    await session.write(changed);
+    await session.write(changed);
+    expect(session.counts()).toMatchObject({ unchanged: 0, updated: 1, created: 0 });
+  });
+
+  it("retains previous history if an older activity's types cannot be read", async () => {
+    const { writer, session, pod } = setup(undefined, { maxRunActivities: 1 });
+    await session.finish();
+    const runs = writer.resolve("_provenance.ttl");
+    const previous = pod.get(runs);
+    const next = createImportSession(writer, "accounting", "urn:synthetic:export", {
+      maxRunActivities: 1,
+    });
+    const types = vi.spyOn(Provenance.prototype, "types", "get");
+    types
+      .mockImplementationOnce(function (this: Provenance) {
+        return Reflect.get(vocab.PodThing.prototype, "types", this);
+      })
+      .mockImplementationOnce(() => {
+        throw new Error("unreadable type");
+      });
+    try {
+      await next.finish();
+      expect(types).toHaveBeenCalledTimes(2);
+      expect(pod.get(runs)).not.toBe(previous);
+      expect(
+        pod.dataset(runs).getSubjects("http://www.w3.org/ns/prov#wasAssociatedWith", null, null),
+      ).toHaveLength(2);
+    } finally {
+      types.mockRestore();
+      next.release();
+    }
+  });
+
+  it("still refuses an unparsable agent if the IRI check admits it", () => {
+    const { writer } = setup();
+    const iri = "https://[x";
+    const accepted = vi.spyOn(vocab, "safeIri").mockReturnValueOnce(iri);
+    try {
+      expect(() =>
+        createImportSession(writer, "accounting", "urn:synthetic:export", {}, undefined, {
+          iri,
+          label: "Sample",
+        }),
+      ).toThrow("absolute HTTPS IRI");
+    } finally {
+      accepted.mockRestore();
+    }
+  });
   it.each([
     1, 3,
   ])("retains at most %i distinct sources while preserving every derivation", async (cap) => {

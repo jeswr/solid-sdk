@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it } from "vitest";
 import {
   describeRecurrence,
@@ -30,6 +31,16 @@ const monthly = (description: string, day: string, amount: string, months: strin
   months.map((month) => row(description, `2026-${month}-${day}`, amount));
 
 describe("recurring payments", () => {
+  it("doesn't turn several unnamed manual expenses into a bill", () => {
+    const expenses = monthly("Expense", "05", "-20", ["08", "09", "10", "11"]);
+    expect(recurringPayments(expenses, "2026-11-20")).toEqual([]);
+    expect(
+      recurringPayments(
+        expenses.map((payment) => ({ ...payment, payee: "https://shop.example/" })),
+        "2026-11-20",
+      ),
+    ).toHaveLength(1);
+  });
   it("finds bills and income on a schedule, with their next date", () => {
     const rows = [
       ...monthly("Willow Court · Rent", "01", "-1100", ["08", "09", "10"]),

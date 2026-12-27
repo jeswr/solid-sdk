@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -22,6 +24,7 @@ import {
   setScopedGrants,
 } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
+import type { GroupPart } from "../../../../shell/groups/group-sharing";
 import { holdsProfile } from "../../../home/lib/permissions/profile-place";
 import { SharingError } from "./rdf";
 import type { AccessOrigin, SharingRole, SharingSelection, SharingState } from "./types";
@@ -37,6 +40,7 @@ import {
 } from "./verify";
 
 export interface SharingSession {
+  active?(): boolean;
   readonly fetch: typeof globalThis.fetch;
   readonly storageUrl: string;
   readonly webId: string;
@@ -54,6 +58,7 @@ export interface SharingSnapshot {
   /** An application may coordinate this item with companion resources. */
   readonly notice?: string;
   readonly needsSave?: boolean;
+  readonly groupPart?: GroupPart;
 }
 
 const CONFLICT_RELOADED =
@@ -409,9 +414,13 @@ export async function applySharing(
   if (snapshot.state.link !== "none" && generalChoice(selection) === "none")
     await keepProfile(session, snapshot.resource);
   let writing = false;
-  const fetch: typeof globalThis.fetch = (input, init) => {
-    if (init?.method === "PUT") writing = true;
-    return session.fetch(input, init);
+  let uncertain = false;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (init?.method !== "PUT") return session.fetch(input, init);
+    writing = true;
+    const response = await session.fetch(input, init);
+    uncertain = response.status >= 500 || response.status === 408;
+    return response;
   };
   const mutation = { ...options({ ...session, fetch }, snapshot.resource), webId: session.webId };
   let failure: unknown;
@@ -429,6 +438,13 @@ export async function applySharing(
       throw new SharingConflictError(
         await loadSharing(session, snapshot.resource).catch(() => undefined),
       );
+    // A proxy error can arrive after the pod accepted the change. Only
+    // report a refusal if a fresh read still shows the previous access.
+    if (uncertain) {
+      const fresh = await loadSharing(session, snapshot.resource).catch(() => undefined);
+      if (!fresh || unmet(fresh.state, snapshot.state).length)
+        throw new SharingRefreshError(failure, false);
+    }
     throw saveError(failure, writing);
   }
   // From here on part of the selection may already be stored, so every failure is reported
@@ -507,6 +523,7 @@ export function groupAccess(grants: readonly RoleGrant[]): GroupAccess[] {
 
 /** A folder's access shown separately for the folder itself and for the items inside it. */
 export interface ScopedSharingSnapshot {
+  readonly commentFolder?: string;
   readonly resource: string;
   readonly grants: ScopedGrantSnapshot;
   readonly folder: SharingState;
@@ -546,8 +563,11 @@ export class ScopedSharingIncompleteError extends Error {
 export async function loadScopedSharing(
   session: SharingSession,
   resource: string,
+  commentFolder?: string,
 ): Promise<ScopedSharingSnapshot> {
-  const { recorder, grants } = await recorded(session, resource, readScopedGrants);
+  const { recorder, grants } = await recorded(session, resource, (url, options) =>
+    readScopedGrants(url, commentFolder ? { ...options, commentFolder } : options),
+  );
   const folder = toSharingState(grants.folder);
   const contents = toSharingState(grants.contents);
   await verifyScopedAccess(
@@ -555,12 +575,14 @@ export async function loadScopedSharing(
     () => recorder.documents(resource),
     grants.folder,
     grants.contents,
+    commentFolder,
   );
   const owns = (state: SharingState) =>
     state.people.some((p) => p.webId === session.webId && p.role === "owner");
   return {
     resource,
     grants,
+    ...(commentFolder ? { commentFolder } : {}),
     folder,
     contents,
     groups: { folder: groupAccess(grants.folder), contents: groupAccess(grants.contents) },
@@ -679,6 +701,7 @@ export async function applyScopedSharing(
       { folder, contents },
       {
         ...options({ ...session, fetch }, snapshot.resource),
+        ...(snapshot.commentFolder ? { commentFolder: snapshot.commentFolder } : {}),
         webId: session.webId,
         expected: snapshot.grants,
       },
@@ -697,7 +720,7 @@ export async function applyScopedSharing(
   if (!writing) return { snapshot, changed: false };
   let fresh: ScopedSharingSnapshot;
   try {
-    fresh = await loadScopedSharing(session, snapshot.resource);
+    fresh = await loadScopedSharing(session, snapshot.resource, snapshot.commentFolder);
   } catch (cause) {
     throw new SharingRefreshError(cause);
   }

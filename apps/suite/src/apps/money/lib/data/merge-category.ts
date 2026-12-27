@@ -4,6 +4,7 @@ import { type Allocation, money } from "../budget";
 import { type Category, MoneyIoError } from "../model";
 import {
   assertIncomeKept,
+  forgetEmptyAssignments,
   incomeCategoryIds,
   loadBudgetHistory,
   saveBudgetAssignments,
@@ -30,21 +31,31 @@ async function hasRules(client: MoneyClient, id: string): Promise<boolean> {
     throw cause;
   }
 }
-/** The months with an amount set for the category. */
+/** The months that name the category, and the amounts set for it. */
 const plannedFor = async (client: MoneyClient, id: string) =>
   (await loadBudgetHistory(client)).flatMap(({ month, assignments }) => {
-    const moving = assignments.filter((row) => row.categoryId === id && row.amount.minor !== 0);
-    return moving.length ? [{ month, assignments, moving }] : [];
+    const own = assignments.filter((row) => row.categoryId === id);
+    const moving = own.filter((row) => row.amount.minor !== 0);
+    return own.length ? [{ month, assignments, moving }] : [];
   });
+const emptyMonths = (planned: Awaited<ReturnType<typeof plannedFor>>) =>
+  planned.filter(({ moving }) => !moving.length).map(({ month }) => month);
 
 export const CATEGORY_HAS_PLANS =
   "This category has a budget or rules. Delete it again to choose where they go.";
 /** Deletes a category that nothing uses, also no budget in any month and no rule. */
 export async function deleteUnusedCategory(client: MoneyClient, id: string) {
-  if ((await hasRules(client, id)) || (await plannedFor(client, id)).length)
+  const planned = await plannedFor(client, id);
+  if ((await hasRules(client, id)) || planned.some(({ moving }) => moving.length))
     throw new Error(CATEGORY_HAS_PLANS);
   const { categories } = await loadCategories(client);
-  return carryOut(client, categories, { id, into: undefined, ruled: false, months: [] });
+  return carryOut(client, categories, {
+    id,
+    into: undefined,
+    ruled: false,
+    months: [],
+    empty: emptyMonths(planned),
+  });
 }
 
 /** Shown when a merge or deletion stopped with some of it done. */
@@ -80,7 +91,9 @@ export async function mergeCategory(
   const ruled = await hasRules(client, id);
   // Income has no envelope, so what was planned for the category goes back to be assigned.
   const envelope = into === undefined || incomeCategoryIds(categories).has(into) ? undefined : into;
-  const months = (await plannedFor(client, id)).map(({ month, assignments, moving }) => {
+  const planned = await plannedFor(client, id);
+  const moves = planned.filter(({ moving }) => moving.length);
+  const months = moves.map(({ month, assignments, moving }) => {
     const currencies = new Set(moving.map((row) => row.amount.currency));
     const held = assignments.filter(
       (row) => row.categoryId === envelope && currencies.has(row.amount.currency),
@@ -99,7 +112,7 @@ export async function mergeCategory(
       }),
     };
   });
-  return carryOut(client, categories, { id, into, ruled, months });
+  return carryOut(client, categories, { id, into, ruled, months, empty: emptyMonths(planned) });
 }
 
 /** Does what was found to be needed, and keeps what `undoMerge` needs of it. */
@@ -111,6 +124,7 @@ async function carryOut(
     into,
     ruled,
     months,
+    empty,
   }: {
     id: string;
     into: string | undefined;
@@ -120,6 +134,8 @@ async function carryOut(
       changes: readonly Allocation[];
       expected: readonly Allocation[];
     }[];
+    /** Months with nothing set for it, which are still told that it goes. */
+    empty: readonly string[];
   },
 ): Promise<MergedCategory | undefined> {
   const category = categories.find((row) => row.id === id);
@@ -160,6 +176,7 @@ async function carryOut(
       await saveBudgetAssignments(client, month, changes, expected);
       started = true;
     }
+    for (const month of empty) await forgetEmptyAssignments(client, month, id);
     await deleteCategory(client, id, into, (row) => transactions.push(row));
   } catch (cause) {
     const partly = merged();

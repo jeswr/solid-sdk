@@ -167,6 +167,7 @@ function FormsList() {
                       return atAddress({ ...again, label }, shape);
                     },
                     false,
+                    form.model,
                   )
                 }
               />
@@ -232,7 +233,11 @@ function Card({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {model.description && <p className="fm-muted fm-clamp">{model.description}</p>}
+      {model.description && (
+        <p dir="auto" className="fm-muted fm-clamp">
+          {model.description}
+        </p>
+      )}
       <div className="fm-card-foot">
         <Badge variant={open ? "default" : "outline"}>{accessText(access, model)}</Badge>
         <Link href={href("answers")}>

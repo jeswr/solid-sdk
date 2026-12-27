@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
@@ -12,6 +13,7 @@ import {
   Utensils,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import {
@@ -23,15 +25,25 @@ import {
 import type { DiaryDraft } from "../lib/data/diary";
 import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
-import { loadMeasurements } from "../lib/data/metrics";
+import { loadSummaryReadings } from "../lib/data/opening";
+import { weeklyTotals } from "../lib/data/workout-stats";
 import { diaryDay } from "../lib/diary-time";
-import { changeText, dayLabel, durationText, unitText, valueText, whenLabel } from "../lib/format";
+import {
+  changeText,
+  dayLabel,
+  durationText,
+  readingText,
+  unitText,
+  valueText,
+  whenLabel,
+} from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useGoals } from "../state/goals";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { DiaryCard } from "./diary-card";
 import { DiarySheet } from "./diary-sheet";
+import { Progress, WeeklyExercise } from "./goal-progress";
 import { GoalsSheet } from "./goals-sheet";
 import { useMeasurement } from "./health-app";
 import { MedicationToday } from "./medication-today";
@@ -51,21 +63,6 @@ export function trendText(change: number | null) {
   return `${Math.abs(change).toFixed(0)}% ${change > 0 ? "higher" : "lower"} than the week before`;
 }
 
-function Progress({ value, goal, label }: { value: number; goal: number; label: string }) {
-  const percent = Math.min(100, (value / goal) * 100);
-  return (
-    <div
-      className="hlt-progress"
-      role="progressbar"
-      aria-label={label}
-      aria-valuenow={Math.round(percent)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-    >
-      <span style={{ width: `${percent}%` }} />
-    </div>
-  );
-}
 function StepsToday({ card, goal }: { card: DashboardCard; goal: number | undefined }) {
   const add = useMeasurement();
   const steps = card.today;
@@ -244,7 +241,7 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
     <article className="hlt-metric-card" data-testid={`health-card-${card.id}`}>
       <Link className="hlt-card-link" href={`/health/m/${card.id}`}>
         <h3>{card.label}</h3>
-        <ChevronRight size={18} aria-hidden="true" />
+        <ChevronRight className="suite-rtl-mirror" size={18} aria-hidden="true" />
       </Link>
       {card.latest ? (
         <>
@@ -252,6 +249,9 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
             <Reading card={card} />
           </p>
           <p className="hlt-muted hlt-small">{caption(card, now)}</p>
+          {card.id === "weight" && goals.weight && (
+            <p className="hlt-small">Target weight {readingText("weight", goals.weight)}</p>
+          )}
           <Chart card={card} goals={goals} now={now} />
           {text && <p className="hlt-trend-copy">{text}</p>}
         </>
@@ -267,20 +267,27 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
   );
 }
 export function Dashboard() {
-  const { store, invalidate, pending, clock, acknowledge } = useHealth();
+  const { store, invalidate, pending, clock, acknowledge, opening } = useHealth();
   const { goals, stored, load: loadGoals, save: saveGoals } = useGoals();
   const [editingGoals, setEditingGoals] = useState<StoredGoals | null>(null);
+  const asked = useSearchParams().get("open") === "goals";
+  const router = useRouter();
+  useEffect(() => {
+    if (!asked || !stored || editingGoals) return;
+    setEditingGoals(stored);
+    router.replace("/health", { scroll: false });
+  }, [asked, stored, editingGoals, router]);
   const day = diaryDay(clock);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new day needs a new window
-  const loader = useCallback(async () => {
-    const leftOut = new Set<string>();
-    const entries = await loadMeasurements(store, dashboardRange(new Date()), (iri) =>
-      leftOut.add(iri),
-    );
-    return { entries, leftOut: leftOut.size };
-  }, [store, day]);
+  const loader = useCallback(
+    () => opening.take("readings", () => loadSummaryReadings(store)),
+    [store, day, opening],
+  );
   const state = useHealthResource(loader, neverEmpty);
-  const loadWorkouts = useCallback(() => store.loadWorkouts(), [store]);
+  const loadWorkouts = useCallback(
+    () => opening.take("workouts", () => store.loadWorkouts()),
+    [store, opening],
+  );
   const workoutState = useHealthResource(loadWorkouts, neverEmpty);
   const read = state.status === "ready" || state.status === "empty" ? state.data : null;
   const loaded = read?.entries ?? null;
@@ -289,11 +296,11 @@ export function Dashboard() {
       ? workoutState.data
       : NO_WORKOUTS;
   useEffect(() => {
-    if (loaded) acknowledge(loaded.map((entry) => entry.iri));
+    if (loaded) acknowledge(loaded, true);
   }, [loaded, acknowledge]);
   // The minute clock can trail a reading saved a moment ago.
   // biome-ignore lint/correctness/useExhaustiveDependencies: every new reading is judged against the time it arrived
-  const now = useMemo(() => new Date(), [clock, loaded, pending]);
+  const now = useMemo(() => new Date(), [clock, loaded, pending, workouts]);
   const cards = useMemo(() => {
     if (!loaded) return null;
     const { start } = dashboardRange(now);
@@ -326,7 +333,7 @@ export function Dashboard() {
               onClick={() => setEditingGoals(stored)}
             >
               <Target size={16} aria-hidden="true" />
-              {goals.steps || goals.sleep ? "Goals" : "Set goals"}
+              {Object.keys(goals).length ? "Goals" : "Set goals"}
             </button>
           </div>
           {state.status === "loading" ? (
@@ -338,6 +345,18 @@ export function Dashboard() {
             </div>
           ) : (
             <p className="hlt-muted">Couldn't load today's readings.</p>
+          )}
+          {workoutState.status === "ready" || workoutState.status === "empty" ? (
+            <WeeklyExercise
+              seconds={weeklyTotals(workouts, now, 1)[0]?.seconds ?? 0}
+              goal={goals.weeklyExercise}
+              summary
+            />
+          ) : (
+            goals.weeklyExercise &&
+            workoutState.status === "error" && (
+              <p className="hlt-muted">Couldn't load this week's workouts.</p>
+            )
           )}
         </section>
       </div>

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
@@ -132,6 +133,63 @@ it("re-resolves a missing validator on each non-conflict Retry and permits Disca
   expect(failure?.conflict).toBe(false);
   controller.discardFailed(failure?.id ?? -1);
   expect(controller.getSnapshot().failed).toEqual([]);
+});
+
+it.each([
+  "save",
+  "delete",
+])("does not use a newer writer's version for a queued %s after a PUT without an ETag", async (action) => {
+  const { controller, store, server } = fixture();
+  const first = { ...original, text: "First edit", etag: null };
+  vi.mocked(store.save).mockResolvedValueOnce(first);
+  const remote = { ...first, text: "Written on the laptop", etag: '"laptop"' };
+  server.set(original.url, remote);
+  controller.save(first, original);
+  if (action === "save") controller.save({ ...data, text: "Second edit" }, original);
+  else controller.remove(original);
+  await controller.settled();
+  expect(server.get(original.url)).toEqual(remote);
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(store.save).toHaveBeenCalledTimes(1);
+  expect(controller.getSnapshot().failed).toMatchObject([
+    { conflict: true, data: action === "save" ? { text: "Second edit" } : null },
+  ]);
+});
+
+it("resolves a weak PUT version only against the same journal entry", async () => {
+  const { controller, store, server } = fixture();
+  const weak = { ...original, etag: 'W/"a"' };
+  controller.save({ ...data, text: "Mine" }, weak);
+  await controller.settled();
+  expect(store.save).toHaveBeenCalledWith(expect.objectContaining({ text: "Mine" }), original);
+  const current = { ...weak, text: "Changed elsewhere" };
+  server.set(original.url, current);
+  controller.remove(weak);
+  await controller.settled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ conflict: true }]);
+});
+
+it("will not send a weak version with a journal edit or an explicit overwrite", async () => {
+  const { controller, store, server } = fixture();
+  const weak = { ...original, etag: 'W/"only"' };
+  server.set(original.url, weak);
+  controller.save({ ...data, text: "More words" }, weak);
+  await controller.settled();
+  expect(store.save).not.toHaveBeenCalled();
+  const failed = controller.getSnapshot().failed[0];
+  expect(failed?.data?.text).toBe("More words");
+  controller.retryFailed();
+  await controller.settled();
+  expect(store.save).not.toHaveBeenCalled();
+  server.set(original.url, { ...weak, text: "Other words" });
+  controller.retryFailed();
+  await controller.settled();
+  const conflict = controller.getSnapshot().failed[0];
+  expect(conflict?.conflict).toBe(true);
+  controller.overwriteFailed(conflict?.id ?? -1);
+  await controller.settled();
+  expect(store.save).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -754,4 +812,52 @@ describe("importing entries", () => {
     await controller.importEntries(items(3));
     expect(store.save).not.toHaveBeenCalled();
   });
+});
+
+it("keeps words and photos in one waiting edit before releasing its draft", async () => {
+  const { store, controller } = fixture();
+  const photos = [new Blob(["image"], { type: "image/png" })];
+  const staged = { ...original, ...data, etag: "journal-local-revision" };
+  const stage = vi.fn(async () => staged);
+  Object.assign(store, { stage });
+  vi.mocked(store.list).mockResolvedValue([staged]);
+  const settled = vi.fn();
+  controller.save(data, original, photos, settled);
+  await controller.settled();
+  expect(stage).toHaveBeenCalledWith(data, original, photos);
+  expect(settled).toHaveBeenCalledOnce();
+  expect(store.attach).not.toHaveBeenCalled();
+  expect(store.save).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().entries).toEqual([staged]);
+  stage.mockRejectedValueOnce(new Error("Disk is full"));
+  controller.save(data, staged, photos, settled);
+  await controller.settled();
+  expect(settled).toHaveBeenCalledOnce();
+  expect(controller.getSnapshot().failed).toMatchObject([{ data, photos }]);
+});
+
+it("carries newly queued photos into words edited while the first save was pending", async () => {
+  const { store, controller } = fixture();
+  const saving = deferred<JournalEntry>();
+  const stage = vi.fn(
+    async (_data: EntryData, _entry: JournalEntry, _photos: Blob[]) => saving.promise,
+  );
+  const image = "https://pod.example/journal/first.png";
+  const existing = "https://pod.example/journal/older.png";
+  const earlier = { ...original, images: [existing] };
+  const first = { ...earlier, etag: "journal-local-first", images: [existing, image] };
+  Object.assign(store, { stage });
+  controller.save(earlier, earlier, [new Blob(["image"])]);
+  await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce());
+  const pending = controller.getSnapshot().entries[0];
+  controller.save({ ...data, text: "Another thought", images: [] }, pending);
+  saving.resolve(first);
+  await controller.settled();
+  expect(stage).toHaveBeenLastCalledWith(
+    { ...data, text: "Another thought", images: [image] },
+    first,
+    [],
+  );
+  expect(store.attach).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toEqual([]);
 });

@@ -1,4 +1,6 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { beforeEach, expect, it, vi } from "vitest";
 import { writeSamples } from "../src/apps/health/lib/data/import";
 import { loadMetric } from "../src/apps/health/lib/data/metrics";
@@ -24,7 +26,8 @@ vi.mock("../src/apps/health/components/health-app", () => ({
       opener.open(...args),
 }));
 // Radix portals must be imported after the DOM harness installs document.
-const { useState } = await import("react");
+const { useState, useLayoutEffect } = await import("react");
+const { useUnsavedForm } = await import("../src/apps/health/components/unsaved");
 const { HealthProvider } = await import("../src/apps/health/state/health-context");
 const { MeasurementSheet } = await import("../src/apps/health/components/measurement-sheet");
 const { MetricView } = await import("../src/apps/health/components/metric-view");
@@ -98,7 +101,7 @@ async function setup(
   const listed = () =>
     [...view.host.querySelectorAll(".hlt-entry strong")].map((item) => item.textContent);
   await eventually(() => expect(listed()).not.toEqual([]));
-  return { stored, listed, store, host: view.host };
+  return { stored, listed, store, pod, host: view.host };
 }
 async function eventually(assert: () => unknown) {
   await vi.waitFor(
@@ -172,8 +175,12 @@ it("corrects a reading in the form it was added with, and shows it once througho
   await submit();
   await eventually(() => expect(held).toBe(true));
   expect(listed()).toEqual(["71.5 kg"]);
+  const locked = ["#hlt-value", "#hlt-note", "#hlt-unit"].every((selector) =>
+    document.querySelector(selector)?.closest("[inert], :disabled"),
+  );
   await act(async () => release.resolve());
   await eventually(() => expect(dialog()).toBeNull());
+  expect(locked).toBe(true);
   await eventually(async () =>
     expect(await stored("weight")).toEqual([{ ...before, value: 71.5 }]),
   );
@@ -373,6 +380,43 @@ async function addWeight() {
   await eventually(() => expect(dialog()?.textContent).toContain("Add measurement"));
 }
 
+it("removes the leave warning in the same frame that a saved form closes", async () => {
+  const warnings: boolean[] = [];
+  function Form() {
+    const [draft, setDraft] = useState(true);
+    useUnsavedForm(draft, "Discard?", () => setDraft(false));
+    useLayoutEffect(() => {
+      warnings.push(leavingNeedsWarning());
+    }, [draft]);
+    return h("button", { onClick: () => setDraft(false) }, "Saved");
+  }
+  const view = await mount(h(Form));
+  const saved = view.host.querySelector("button");
+  if (!saved) throw new Error("Missing button");
+  await click(saved);
+  expect(warnings).toEqual([true, false]);
+});
+it("protects a time entered first even after switching which number to log", async () => {
+  await setup("weight", [{}]);
+  await addWeight();
+  expect(leavingNeedsWarning()).toBe(false);
+  const when = document.querySelector<HTMLInputElement>(
+    '[role="dialog"] input[role="combobox"], [role="dialog"] input:not([id^="hlt-"])',
+  );
+  await fill(`#${CSS.escape(when?.id ?? "")}`, "yesterday 6pm");
+  await act(async () => when?.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true })));
+  expect(leavingNeedsWarning()).toBe(true);
+  await select("#hlt-metric", "steps");
+  await press("Cancel");
+  await eventually(() => expect(asked()?.textContent).toContain("Discard this measurement?"));
+  await press("Keep editing", asked());
+  await eventually(() => expect(asked()).toBeNull());
+  expect(leavingNeedsWarning()).toBe(true);
+  await press("Cancel");
+  await press("Discard", asked());
+  await eventually(() => expect(leavingNeedsWarning()).toBe(false));
+});
+
 it("asks before Escape or Cancel throws away a half-filled measurement", async () => {
   await setup("weight", [{}]);
   await addWeight();
@@ -401,6 +445,31 @@ it("asks before Escape or Cancel throws away a half-filled measurement", async (
   await eventually(() => expect(dialog()).toBeNull());
   expect(asked()).toBeNull();
   expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("keeps typed values and the other device's edit when a new measurement's reply was lost", async () => {
+  let lose = true;
+  const { stored, store, pod } = await setup("weight", [{}], async (init, url) => {
+    if (lose && init?.method === "PUT" && url.includes("/observations/") && url.endsWith(".ttl")) {
+      lose = false;
+      await pod.fetch(url, init);
+      throw new TypeError("Lost reply");
+    }
+    return undefined;
+  });
+  await addWeight();
+  await fill("#hlt-value", "75");
+  await fill("#hlt-note", "After lunch");
+  await submit();
+  await eventually(() => expect(dialog()?.textContent).toContain("Couldn't save"));
+  const added = (await stored("weight")).find(({ value }) => value === 75) as Measurement;
+  expect(added.note).toBe("After lunch");
+  await writeSamples(store, [{ ...added, value: 70 }], OWNER, () => {});
+  await submit();
+  await eventually(() => expect(dialog()?.textContent).toContain("changed on your pod"));
+  expect(value("#hlt-note")).toBe("After lunch");
+  expect(value("#hlt-value")).toBe("75");
+  expect((await stored("weight")).map(({ value }) => value).sort()).toEqual([70, 73.2]);
 });
 
 it("reads a comma as the decimal point, and grouped digits in steps", async () => {
@@ -453,6 +522,232 @@ it("asks before saving a value far outside the usual, and again when it changes"
   await eventually(async () =>
     expect((await stored("weight")).map((entry) => entry.note)).toContain("The whole family"),
   );
+});
+
+it.each([
+  ["7:30", "", 27000],
+  ["7", "30", 27000],
+  ["", "35", 2100],
+  ["7.5", "", 27000],
+] as const)("records sleep as %s hours and %s minutes", async (hours, minutes, seconds) => {
+  const { stored } = await setup("weight", [{}]);
+  await act(async () => opener.open("sleep"));
+  await eventually(() => expect(dialog()?.textContent).toContain("Hours"));
+  await fill("#hlt-value", hours);
+  if (minutes) await fill("#hlt-second", minutes);
+  await submit();
+  await eventually(async () => expect(await stored("sleep")).toMatchObject([{ value: seconds }]));
+});
+
+async function select(id: string, choice: string) {
+  const element = document.querySelector<HTMLSelectElement>(id);
+  if (!element) throw new Error(`Missing choice ${id}`);
+  await act(async () => {
+    element.value = choice;
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+it("never reuses a blood pressure, pulse or sleep minutes for another metric", async () => {
+  await setup("weight", [{}]);
+  await addWeight();
+  await select("#hlt-metric", "blood-pressure");
+  await fill("#hlt-value", "126");
+  await fill("#hlt-second", "74");
+  await fill("#hlt-pulse", "71");
+  await fill("#hlt-note", "At home");
+  await select("#hlt-metric", "sleep");
+  expect(asked()?.textContent).toContain("Discard these numbers to change the metric?");
+  await press("Keep editing", asked());
+  expect(value("#hlt-metric")).toBe("blood-pressure");
+  expect(value("#hlt-pulse")).toBe("71");
+  expect(value("#hlt-second")).toBe("74");
+  await select("#hlt-metric", "sleep");
+  await press("Discard", asked());
+  expect(value("#hlt-metric")).toBe("sleep");
+  expect(value("#hlt-value")).toBe("");
+  expect(value("#hlt-second")).toBe("");
+  expect(value("#hlt-note")).toBe("At home");
+  await select("#hlt-metric", "blood-pressure");
+  expect(value("#hlt-pulse")).toBe("");
+});
+it("keeps both numbers if changing the unit cannot resolve two sleep durations", async () => {
+  await setup("weight", [{}]);
+  await act(async () => opener.open("sleep"));
+  await fill("#hlt-value", "7:30");
+  await fill("#hlt-second", "20");
+  await select("#hlt-unit", "min");
+  expect(value("#hlt-unit")).toBe("h");
+  expect(dialog()?.textContent).toContain("Leave Minutes blank");
+  expect(value("#hlt-value")).toBe("7:30");
+  expect(value("#hlt-second")).toBe("20");
+});
+it("keeps sleep on the sheet for bad minutes or two durations and converts to minutes only", async () => {
+  const { stored } = await setup("weight", [{}]);
+  await act(async () => opener.open("sleep"));
+  await fill("#hlt-value", "7:60");
+  await submit();
+  expect(dialog()?.textContent).toContain("7:30");
+  await fill("#hlt-value", "7");
+  await fill("#hlt-second", "60");
+  await submit();
+  expect(dialog()?.textContent).toContain("0 to 59");
+  await fill("#hlt-value", "7:30");
+  await fill("#hlt-second", "10");
+  await submit();
+  expect(dialog()?.textContent).toContain("Leave Minutes blank");
+  expect(await stored("sleep")).toEqual([]);
+  await fill("#hlt-second", "");
+  const unit = document.querySelector("#hlt-unit") as HTMLSelectElement;
+  await act(async () => {
+    unit.value = "min";
+    unit.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(value("#hlt-value")).toBe("450");
+  await submit();
+  await eventually(async () => expect(await stored("sleep")).toMatchObject([{ value: 27000 }]));
+});
+
+it("keeps unrounded seconds when editing a sleep note", async () => {
+  const { stored } = await setup("sleep", [{ kind: "sleep", value: 27013 }]);
+  const [reading] = await stored("sleep");
+  await act(async () => opener.open("sleep", [reading]));
+  await eventually(() => expect(value("#hlt-value")).toBe("7"));
+  expect(value("#hlt-second")).toBe("30");
+  await fill("#hlt-note", "Slept well");
+  await submit();
+  await eventually(async () =>
+    expect(await stored("sleep")).toMatchObject([{ value: 27013, note: "Slept well" }]),
+  );
+});
+
+it("logs an optional pulse at the same instant and in the same write as a blood pressure", async () => {
+  let writes = 0;
+  const { stored } = await setup("weight", [{}], async (init, url) => {
+    if (init?.method === "PUT" && url.includes("observations/20")) writes++;
+    return undefined;
+  });
+  await act(async () => opener.open("blood-pressure"));
+  await fill("#hlt-value", "121");
+  await fill("#hlt-second", "75");
+  await fill("#hlt-pulse", "abc");
+  await submit();
+  expect(dialog()?.textContent).toContain("Enter a positive pulse");
+  await fill("#hlt-pulse", "893");
+  await submit();
+  expect(dialog()?.textContent).toContain("893 bpm");
+  expect(writes).toBe(0);
+  await fill("#hlt-pulse", "83");
+  await fill("#hlt-note", "At lunch");
+  await submit();
+  await eventually(async () =>
+    expect(await stored("heartRate")).toMatchObject([{ value: 83, note: "At lunch" }]),
+  );
+  const instant = (await stored("heartRate"))[0]?.at;
+  expect(await stored("systolic")).toMatchObject([{ value: 121, at: instant }]);
+  expect(await stored("diastolic")).toMatchObject([{ value: 75, at: instant }]);
+  expect(writes).toBe(1);
+});
+
+it.each(["80", "120"])("asks about %s over 120 and waits for a decision", async (top) => {
+  const { stored } = await setup("weight", [{}]);
+  await act(async () => opener.open("blood-pressure"));
+  await eventually(() => expect(dialog()).not.toBeNull());
+  await fill("#hlt-value", top);
+  await fill("#hlt-second", "120");
+  await submit();
+  expect(dialog()?.textContent).toContain("Are these the wrong way round?");
+  expect(await stored("systolic")).toEqual([]);
+  await fill("#hlt-second", "70");
+  expect(dialog()?.textContent).not.toContain("wrong way round");
+  await submit();
+  await eventually(async () => expect(await stored("diastolic")).toMatchObject([{ value: 70 }]));
+});
+
+it.each([
+  "91",
+  "64",
+])("checks a jump to %s kg against the most recent weight, and accepts confirmation", async (next) => {
+  const { stored } = await setup("weight", [
+    { value: 73 },
+    { value: Number(next), at: new Date(at.getTime() - DAY) },
+  ]);
+  await addWeight();
+  await fill("#hlt-value", next);
+  await fill("#hlt-note", "Checked");
+  await submit();
+  expect(dialog()?.textContent).toContain("Your last weight was 73 kg");
+  expect(value("#hlt-note")).toBe("Checked");
+  expect(await stored("weight")).toHaveLength(2);
+  await submit();
+  await eventually(async () => expect(await stored("weight")).toHaveLength(3));
+});
+
+it("checks a jump offline against the readings already open without contacting the pod", async () => {
+  let disconnected = false;
+  let reads = 0;
+  await setup("weight", [{ value: 73 }], async (_init, url) => {
+    if (disconnected && /observations\/20/.test(url)) {
+      reads++;
+      throw new TypeError("Offline");
+    }
+    return undefined;
+  });
+  await addWeight();
+  try {
+    disconnected = true;
+    await act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+      window.dispatchEvent(new Event("offline"));
+    });
+    await fill("#hlt-value", "91");
+    await submit();
+    expect(dialog()?.textContent).toContain("Your last weight was 73 kg");
+    expect(reads).toBe(0);
+  } finally {
+    disconnected = false;
+    Reflect.deleteProperty(navigator, "onLine");
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+  }
+});
+
+it("does not accept new typing that would be lost when a slow save closes the sheet", async () => {
+  const wait = deferred<Response | undefined>();
+  let waiting = false;
+  const { stored } = await setup("weight", [{}], async (init, url) => {
+    if (init?.method === "PUT" && /observations\/20/.test(url)) {
+      waiting = true;
+      return wait.promise;
+    }
+    return undefined;
+  });
+  await addWeight();
+  await fill("#hlt-value", "74");
+  await fill("#hlt-note", "Walk");
+  await submit();
+  await eventually(() => expect(waiting).toBe(true));
+  try {
+    expect(document.querySelector("#hlt-note")?.matches(":disabled")).toBe(true);
+    expect(document.querySelector("#hlt-value")?.matches(":disabled")).toBe(true);
+  } finally {
+    await act(async () => wait.resolve(undefined));
+  }
+  await eventually(async () =>
+    expect(await stored("weight")).toMatchObject([{ value: 74, note: "Walk" }, { value: 73.2 }]),
+  );
+});
+
+it("ignores old and future weights and accepts exactly a ten percent change", async () => {
+  const { stored } = await setup("weight", [
+    { value: 45, at: new Date(at.getTime() - 32 * DAY) },
+    { value: 110, at: new Date(Date.now() + DAY / 2) },
+    { value: 70 },
+  ]);
+  await addWeight();
+  await fill("#hlt-value", "77");
+  await submit();
+  await eventually(async () => expect(await stored("weight")).toHaveLength(4));
 });
 
 it("asks about either half of a blood pressure reading", async () => {

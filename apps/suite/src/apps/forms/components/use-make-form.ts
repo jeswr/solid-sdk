@@ -7,7 +7,7 @@ import { formHref } from "../lib/form-url";
 import type { FormModel } from "../lib/questions";
 import { markSeen } from "../lib/seen";
 import { templates } from "../lib/templates";
-import { useForms } from "./forms-context";
+import { reportKept, useForms } from "./forms-context";
 
 const blank = templates[0]?.build as (shape: string) => FormModel;
 
@@ -16,12 +16,15 @@ export function useMakeForm() {
   const { library, put, session } = useForms();
   const router = useRouter();
   const [making, setMaking] = useState<string>();
-  const make = async (id = "blank", build = blank, open = true) => {
+  /** `of`: the form this is a copy of, whose pictures it needs copies of. */
+  const make = async (id = "blank", build = blank, open = true, of?: FormModel) => {
     if (!library || making) return;
     setMaking(id);
     try {
       const { formsFolder } = library.store;
-      const stored = await library.store.create(build(`${formsFolder}new.ttl#form`));
+      const pictures = of && (await library.store.pictures(of));
+      const draft = build(`${formsFolder}new.ttl#form`);
+      const stored = await library.store.create(draft, undefined, pictures, reportKept);
       // Every answer to a form made here is new, from the first one on.
       markSeen(session.webId, stored.url, []);
       put({ ...stored, access: { status: "closed", unopened: true }, answers: 0 });

@@ -5,6 +5,7 @@ import { RRule } from "./rrule.js";
 import {
   type CalendarDate,
   type CalendarEvent,
+  isMonthlyWeekday,
   type RecurrenceRule,
   WEEKDAYS,
   type Weekday,
@@ -90,7 +91,13 @@ export function toRRule(rule: RecurrenceRule, start: CalendarDate, timeZone = "U
         : typeof rule.until === "string"
           ? new Date(+asDate(rule.until) + 86399999)
           : wallClock(asDate(rule.until), timeZone),
-    byweekday: rule.byDay?.length ? rule.byDay.map((day) => RRule[day]) : null,
+    byweekday: rule.byDay?.length
+      ? rule.byDay.map((day) =>
+          isMonthlyWeekday(day)
+            ? RRule[day.slice(-2) as Weekday].nth(Number(day.slice(0, -2)))
+            : RRule[day],
+        )
+      : null,
     bymonthday: rule.byMonthDay?.length ? rule.byMonthDay : null,
     bymonth: rule.byMonth?.length ? rule.byMonth : null,
   });

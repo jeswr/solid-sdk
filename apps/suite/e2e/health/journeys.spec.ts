@@ -1,15 +1,16 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
-import { accessible, ready, resetHealthDemo } from "./helpers";
+import { accessible, emptyHealth, ready, resetHealthDemo } from "./helpers";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
   await resetHealthDemo(page);
 });
-const reminders = (page: Page) => page.getByRole("region", { name: "Medication reminders" });
+const reminders = (page: Page) => page.getByRole("region", { name: "Medicines" });
 const toast = (page: Page, text: string | RegExp) =>
   page.locator("[data-sonner-toast]").filter({ hasText: text });
 const saved = (page: Page) => expect(page.getByText("Saving to your pod…")).toHaveCount(0);
@@ -17,52 +18,6 @@ const noSidewaysScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-
-/** Leaves the demo pod's Health folder with nothing recorded, as in a pod that is new. */
-async function emptyHealth(page: Page) {
-  await ready(page, "/health", "Summary");
-  await saved(page);
-  await page.route("**/__health-test-empty", (route) =>
-    route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Empty</title>" }),
-  );
-  await page.goto("/__health-test-empty");
-  const removed = await page.evaluate(async () => {
-    const answer = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    const kept =
-      /^(\..*|(observations|records|conditions|medications|immunisations|workouts|diary|doses)\/(\.acl)?)?$/;
-    const drop = (url: string) => {
-      const at = url.indexOf("/health/");
-      return at >= 0 && !kept.test(url.slice(at + "/health/".length));
-    };
-    const database = await answer(indexedDB.open("solid-suite-demo"));
-    const transaction = database.transaction("pods", "readwrite");
-    const pods = transaction.objectStore("pods");
-    let count = 0;
-    for (const key of await answer(pods.getAllKeys())) {
-      const record = await answer(pods.get(key));
-      const snapshot = record.snapshot ?? record;
-      for (const field of ["resources", "containers"])
-        snapshot[field] = snapshot[field].filter(([url]: [string]) => {
-          if (drop(url)) count++;
-          return !drop(url);
-        });
-      for (const [, container] of snapshot.containers)
-        for (const [name, value] of Object.entries(container ?? {}))
-          if (Array.isArray(value))
-            container[name] = value.filter((item) => typeof item !== "string" || !drop(item));
-      pods.put(record, key);
-    }
-    await new Promise((resolve) => {
-      transaction.oncomplete = resolve;
-    });
-    return count;
-  });
-  expect(removed).toBeGreaterThan(20);
-}
 
 test("with nothing recorded, Health says where to start and takes the first reading", async ({
   page,
@@ -74,19 +29,22 @@ test("with nothing recorded, Health says where to start and takes the first read
     "href",
     "/health/import",
   );
-  await expect(page.getByRole("link", { name: "Add a medication", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Add a medicine", exact: true })).toBeVisible();
   await accessible(page);
   await page.getByRole("button", { name: "Add measurement", exact: true }).first().click();
   const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
+  if ((page.viewportSize()?.width ?? 0) <= 767) {
+    await expect(sheet.locator("#hlt-value")).toBeFocused();
+    await page.keyboard.type("71");
+    await expect(sheet.locator("#hlt-value")).toHaveValue("71");
+  }
   await sheet.getByLabel("Metric", { exact: true }).selectOption("weight");
   await sheet.getByLabel("Value", { exact: true }).fill("71,4");
   await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByTestId("health-card-weight")).toContainText("71.4");
-  await ready(page, "/health/medications", "Medications");
-  await expect(page.getByRole("button", { name: "Add medication", exact: true })).not.toHaveCount(
-    0,
-  );
+  await ready(page, "/health/medications", "Medicines");
+  await expect(page.getByRole("button", { name: "Add medicine", exact: true })).not.toHaveCount(0);
   await accessible(page);
 });
 
@@ -124,7 +82,7 @@ test("a measure's page says how it went over a month and a year", async ({ page 
 
 test("a goal is set, changed and taken away", async ({ page }) => {
   await ready(page, "/health", "Summary");
-  const sheet = page.getByRole("dialog", { name: "Daily goals", exact: true });
+  const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
   const goals = page.getByRole("button", { name: /^(Set goals|Goals)$/ });
   for (const steps of ["30,000", "25,000"]) {
     await goals.click();
@@ -145,8 +103,8 @@ test("a goal is set, changed and taken away", async ({ page }) => {
 test("a dose logged late is noted at its own time, skipped and undone on the medicine's page", async ({
   page,
 }) => {
-  await ready(page, "/health/medications", "Medications");
-  const list = page.getByRole("list", { name: "Medications", exact: true });
+  await ready(page, "/health/medications", "Medicines");
+  const list = page.getByRole("list", { name: "Medicines", exact: true });
   await expect(list).toContainText("Due today at 8:00");
   await page.getByRole("button", { name: "Vitamin D", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Vitamin D", exact: true });
@@ -169,13 +127,13 @@ test("a dose logged late is noted at its own time, skipped and undone on the med
 test("a medicine's times are changed, and it is stopped after today and kept after all", async ({
   page,
 }) => {
-  await ready(page, "/health/medications", "Medications");
+  await ready(page, "/health/medications", "Medicines");
   const row = page.getByRole("button", { name: "Vitamin D", exact: true });
   await row.click();
   const sheet = page.getByRole("dialog", { name: "Vitamin D", exact: true });
-  await sheet.getByRole("button", { name: "Edit medication", exact: true }).click();
-  const edit = page.getByRole("dialog", { name: "Edit medication", exact: true });
-  await edit.getByLabel("Reminder time", { exact: true }).fill("07:30");
+  await sheet.getByRole("button", { name: "Edit medicine", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit medicine", exact: true });
+  await edit.getByLabel("Dose time", { exact: true }).fill("07:30");
   await edit.getByLabel("End date (optional)", { exact: true }).fill("2026-11-20");
   await edit.getByRole("button", { name: "Save record", exact: true }).click();
   await expect(edit).toBeHidden();
@@ -429,7 +387,7 @@ test("what is typed in the search box is suggested, and opens itself", async ({ 
   // The page's own heading is hidden from assistive technology while the dialog is open.
   await expect(page.getByRole("dialog", { name: "Vitamin D", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("heading", { level: 1, name: "Medications" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Medicines" })).toBeVisible();
   await suggest("harbour", /^Harbour loop/);
   await expect(page.getByRole("heading", { level: 1, name: "Harbour loop" })).toBeVisible();
 });
@@ -472,7 +430,7 @@ test("on a phone the main action is a round button within reach of a thumb", asy
     ["/health", "Summary", "Add measurement"],
     ["/health/m/weight", "Weight", "Add weight"],
     ["/health/diary", "Diary", "Log meal"],
-    ["/health/medications", "Medications", "Add medication"],
+    ["/health/medications", "Medicines", "Add medicine"],
   ] as const) {
     await ready(page, path, heading);
     const button = page.locator(".hlt-main-action");
@@ -500,7 +458,7 @@ test("nothing scrolls sideways at 320 px", async ({ page }) => {
     ["/health/m/steps", "Steps"],
     ["/health/diary", "Diary"],
     ["/health/diary/patterns", "Patterns"],
-    ["/health/medications", "Medications"],
+    ["/health/medications", "Medicines"],
     ["/health/workouts", "Workouts"],
     ["/health/import", "Import"],
   ] as const) {

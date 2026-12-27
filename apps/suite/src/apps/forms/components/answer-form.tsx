@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -26,6 +27,7 @@ import {
   type FieldDescriptor,
   type FormModel,
   type FormValues,
+  inAnswerOrder,
   offered,
   otherKey,
   questionType,
@@ -34,6 +36,7 @@ import {
 } from "../lib/questions";
 import { marksText } from "../lib/quiz";
 import { FileAnswer } from "./file-answer";
+import { FormPicture, type LoadPicture } from "./form-picture";
 import { GridAnswer } from "./grid-answer";
 
 /** Past this many choices, a menu is easier to use than a list of buttons. */
@@ -84,7 +87,7 @@ function Control({
                 )
               }
             />
-            <span>{option.label}</span>
+            <span dir="auto">{option.label}</span>
           </Label>
         ))}
         {own}
@@ -139,7 +142,7 @@ function Control({
           {options.map((option, index) => (
             <Label key={option.value} className="fm-choice" htmlFor={`${id}-${index}`}>
               <RadioGroupItem id={`${id}-${index}`} value={option.value} />
-              <span>{option.label}</span>
+              <span dir="auto">{option.label}</span>
             </Label>
           ))}
         </RadioGroup>
@@ -157,7 +160,9 @@ function Control({
     "aria-required": required,
   };
   if (type === "multiline")
-    return <Textarea {...common} rows={4} onChange={(event) => change(event.target.value)} />;
+    return (
+      <Textarea dir="auto" {...common} rows={4} onChange={(event) => change(event.target.value)} />
+    );
   // Numbers stay text so that a mistyped one is explained rather than silently lost.
   return (
     <Input
@@ -173,6 +178,7 @@ function Control({
 
 /** A form as the people answering it see it. The caller keeps what they type. */
 export function AnswerForm({
+  answerId,
   form,
   inputs,
   chosen,
@@ -181,8 +187,11 @@ export function AnswerForm({
   submitLabel,
   disabled = false,
   heading: Heading = "h1",
+  picture,
   children,
 }: {
+  /** The same id follows a draft through a reload. A preview has one of its own. */
+  answerId?: string;
   form: FormModel;
   inputs: Inputs;
   /** The files that answers name, which can't be kept with what is typed. */
@@ -193,10 +202,12 @@ export function AnswerForm({
   submitLabel: string;
   disabled?: boolean;
   heading?: "h1" | "h2";
+  picture: LoadPicture;
   /** Shown between the last questions and the button. */
   children?: ReactNode;
 }) {
   const prefix = useId();
+  const [order] = useState(() => answerId ?? crypto.randomUUID());
   const [found, setFound] = useState<Record<string, string>>({});
   const [at, setAt] = useState(0);
   /** What to put the cursor in after the next change of page: a question, or the page itself. */
@@ -240,6 +251,7 @@ export function AnswerForm({
     setAt(next);
   };
   const question = (field: FieldDescriptor) => {
+    const shown = inAnswerOrder(field, order);
     const id = idOf(field);
     const type = questionType(field);
     const grouped =
@@ -274,7 +286,7 @@ export function AnswerForm({
     const words = Object.hasOwn(inputs, otherKey(field)) ? inputs[otherKey(field)] : "";
     const title = (
       <>
-        {field.label ?? "Question"}
+        <bdi>{field.label ?? "Question"}</bdi>
         {field.minCount > 0 && (
           <span className="fm-required">
             {" "}
@@ -297,12 +309,13 @@ export function AnswerForm({
           </Label>
         )}
         {field.description && (
-          <p id={`${id}-help`} className="fm-muted">
+          <p dir="auto" id={`${id}-help`} className="fm-muted">
             {field.description}
           </p>
         )}
+        {field.picture && <FormPicture picture={field.picture} load={picture} />}
         {field.rows ? (
-          <GridAnswer {...about} field={field} inputs={inputs} change={answers} />
+          <GridAnswer {...about} field={shown} inputs={inputs} change={answers} />
         ) : field.files ? (
           <FileAnswer
             {...about}
@@ -314,12 +327,13 @@ export function AnswerForm({
         ) : (
           <Control
             {...about}
-            field={field}
+            field={shown}
             value={given}
             change={(value) => answer(field.key, value)}
             own={
               choseOther(field, inputs) && (
                 <Input
+                  dir="auto"
                   id={`${id}-own`}
                   className="fm-own"
                   aria-label={`Your own answer to ${field.label ?? "this question"}`}
@@ -376,8 +390,13 @@ export function AnswerForm({
           : {})}
       >
         <header className="fm-answer-head">
+          {place === 0 && form.picture && <FormPicture picture={form.picture} load={picture} />}
           <Heading>{form.label ?? "Untitled form"}</Heading>
-          {place === 0 && form.description && <p className="fm-description">{form.description}</p>}
+          {place === 0 && form.description && (
+            <p dir="auto" className="fm-description">
+              {form.description}
+            </p>
+          )}
           {required && (
             <p className="fm-muted">
               <span className="fm-required" aria-hidden="true">
@@ -402,7 +421,7 @@ export function AnswerForm({
             page.fields.map(question)
           ) : (
             <section className="fm-section" aria-label={page.label ?? "Section"}>
-              {page.label && <h2>{page.label}</h2>}
+              {page.label && <h2 dir="auto">{page.label}</h2>}
               {page.fields.map(question)}
             </section>
           ))}

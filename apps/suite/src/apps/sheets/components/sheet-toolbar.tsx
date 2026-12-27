@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -369,6 +370,16 @@ export interface SheetToolbarProps {
 
 const MORE = 40;
 const LINE = 9;
+
+function fitting(tools: Tooling[], width: number) {
+  let used = 0;
+  const ends = tools.map((tool, index) => {
+    used += tool.width + (index > 0 && tools[index - 1]?.group !== tool.group ? LINE : 0);
+    return used;
+  });
+  if (used <= width) return tools;
+  return tools.slice(0, ends.filter((end) => end <= width - MORE - LINE).length);
+}
 
 /** What a person reaches for most, for a computer and a phone. The menus hold everything. */
 export function SheetToolbar({
@@ -910,17 +921,19 @@ export function SheetToolbar({
   ];
   const offered = all.filter((tool) => !viewOnly || tool.reads);
   if (phone) offered.sort((a, b) => a.phone - b.phone);
-  // Whatever does not fit goes into More, from the end.
-  let shown = offered.length;
+  let shown = offered;
   if (!phone && width > 0) {
-    let used = 0;
-    let last = "";
-    const ends = offered.map((tool) => {
-      used += tool.width + (last && last !== tool.group ? LINE : 0);
-      last = tool.group;
-      return used;
-    });
-    if (used > width) shown = ends.filter((end) => end <= width - MORE - LINE).length;
+    // Allow for the bar's padding on both sides. On a tablet keep Bold and Italic
+    // within reach while typing. Number format still offers currency and percent.
+    const room = width - 16;
+    shown = fitting(offered, room);
+    if (!viewOnly && !shown.some((tool) => tool.id === "italic"))
+      shown = fitting(
+        offered.filter(
+          (tool) => tool.group !== "zoom" && (tool.group !== "number" || tool.id === "format"),
+        ),
+        room,
+      );
   }
   const now: Run = (todo) => void todo();
   const chosen = useRef<() => unknown>(undefined);
@@ -943,15 +956,15 @@ export function SheetToolbar({
             settle(event.target as HTMLElement);
         }}
       >
-        {offered.slice(0, shown).map((tool, index) => (
+        {shown.map((tool, index) => (
           <Fragment key={tool.id}>
-            {!phone && index > 0 && offered[index - 1]?.group !== tool.group && (
+            {!phone && index > 0 && shown[index - 1]?.group !== tool.group && (
               <span className="sht-tool-line" aria-hidden="true" />
             )}
             {tool.draw(false, now)}
           </Fragment>
         ))}
-        {shown < offered.length && (
+        {shown.length < offered.length && (
           <Popover open={more} onOpenChange={setMore}>
             <PopoverTrigger asChild>
               <Tool
@@ -976,9 +989,11 @@ export function SheetToolbar({
                 void todo();
               }}
             >
-              {offered.slice(shown).map((tool) => (
-                <Fragment key={tool.id}>{tool.draw(true, later)}</Fragment>
-              ))}
+              {offered
+                .filter((tool) => !shown.includes(tool))
+                .map((tool) => (
+                  <Fragment key={tool.id}>{tool.draw(true, later)}</Fragment>
+                ))}
             </PopoverContent>
           </Popover>
         )}

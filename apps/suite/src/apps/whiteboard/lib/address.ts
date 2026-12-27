@@ -8,6 +8,8 @@ const read = (name: string) =>
 const go = (how: "push" | "replace", url: string) =>
   how === "push" ? history.pushState(null, "", url) : history.replaceState(null, "", url);
 export const boardHref = (id: string) => `/whiteboard${query(id)}`;
+/** A board's whole address, to give to someone. */
+export const boardLink = (id: string) => new URL(boardHref(id), location.href).href;
 export const boardInAddress = () => read(PARAMETER);
 /** What the list of boards is searched for. */
 export const searchInAddress = () => read(SEARCH) ?? "";

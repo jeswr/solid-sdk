@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { importGpx } from "../src/apps/health/lib/data/workouts";
 import type { WorkoutSummary } from "../src/apps/health/lib/model";
@@ -101,6 +102,10 @@ it("shows time for workouts without a distance, and never calls one Other", asyn
   await save();
   await closed();
   await says(summary.host, "1 workout in the last 7 days1 h 30 min in total.");
+  const exercise = summary.host.querySelector(".hlt-weekly-goal");
+  expect(exercise?.textContent).toContain("Exercise this week");
+  expect(exercise?.textContent).toContain("90 min");
+  expect(exercise?.querySelector('[role="progressbar"]')).toBeNull();
   await summary.unmount();
   const list = await show(h(WorkoutsView));
   await says(list.host, "This week1 h 30 min1 workout");

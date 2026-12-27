@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -51,7 +52,7 @@ import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { draftSavedAs, type JournalDraft, type StrandedDraft } from "../lib/drafts";
+import { draftHasWords, draftSavedAs, type JournalDraft, type StrandedDraft } from "../lib/drafts";
 import {
   dayName,
   type EntryFilters,
@@ -64,6 +65,7 @@ import {
   relativeDay,
   timeOfDay,
 } from "../lib/entries";
+import { isWaitingEntry } from "../offline/entry";
 import { useDrafts, useJournal } from "../state/journal-context";
 import type { FailedEdit } from "../state/journal-controller";
 import { JournalCalendar, MiniCalendar } from "./calendar";
@@ -79,6 +81,7 @@ import { PrivacyRepair } from "./privacy-repair";
 import { Reader } from "./reader";
 import { StrandedDrafts } from "./stranded-drafts";
 import { downloadMarkdown, UnsavedChanges } from "./unsaved-changes";
+import { WaitingEntries } from "./waiting-entries";
 
 const VIEWS = [
   { key: "timeline", label: "Entries", icon: BookOpen },
@@ -186,7 +189,9 @@ export function JournalPage() {
   const linkTarget = saving > 0 || failed.length > 0 || writings.length > 0 ? "_blank" : "_self";
   /** Failed words or photos that only this page has. */
   const onlyHere = failed.some(
-    (edit) => edit.photos?.length || (edit.data && !(edit.draft && drafts.stored(edit.draft))),
+    (edit) =>
+      edit.photos?.length ||
+      (edit.data && !(edit.draft && draftHasWords(drafts.stored(edit.draft), edit.data))),
   );
   useEffect(() => (onlyHere ? warnBeforeLeaving() : undefined), [onlyHere]);
   // These finish when the person moves to another app, but not when the page closes.
@@ -206,7 +211,7 @@ export function JournalPage() {
   }, [drafts]);
   useEffect(() => {
     for (const draft of stored)
-      if (entries.some((entry) => draftSavedAs(draft, entry))) drafts.remove(draft.id);
+      if (entries.some((entry) => draftSavedAs(draft, entry))) drafts.remove(draft.id, draft);
   }, [entries, stored, drafts]);
   useEffect(() => {
     const element = sentinel.current;
@@ -353,7 +358,8 @@ export function JournalPage() {
   const resumeStranded = ({ key, draft }: StrandedDraft) => {
     const { entry: _entry, ...rest } = draft;
     const moved = { ...rest, id: crypto.randomUUID(), images: [], updated: Date.now() };
-    if (drafts.put(moved)) drafts.dropStranded(key);
+    if (drafts.put(moved, null) && !drafts.dropStranded(key, draft))
+      toast.error("Your new draft is here. Check the earlier draft before discarding it.");
     resume(moved);
   };
   /** The version the pod did not take, with its photos. It is a draft again until it is saved. */
@@ -364,18 +370,21 @@ export function JournalPage() {
     drafts.recall(draft);
     if (!data) return;
     const theirs = drafts.stored(draft);
-    if (theirs && theirs.updated !== edit.version) {
+    if (theirs && (theirs.updated !== edit.version || !draftHasWords(theirs, data))) {
       // Another tab carried on with this draft, so these words become one of their own.
       draft = crypto.randomUUID();
       const { title = "", text, tags = [], location = "", weather = "", images = [], mood } = data;
-      drafts.put({
-        id: draft,
-        updated: Date.now(),
-        created: data.created.toISOString(),
-        ...{ title, text, tags: [...tags], location, weather, images: [...images] },
-        ...(mood ? { mood } : {}),
-        ...(existing?.etag ? { entry: { url: existing.url, etag: existing.etag } } : {}),
-      });
+      drafts.put(
+        {
+          id: draft,
+          updated: Date.now(),
+          created: data.created.toISOString(),
+          ...{ title, text, tags: [...tags], location, weather, images: [...images] },
+          ...(mood ? { mood } : {}),
+          ...(existing?.etag ? { entry: { url: existing.url, etag: existing.etag } } : {}),
+        },
+        null,
+      );
     }
     write({ id: draft, entry: existing, start: data, photos: photos as File[] });
   };
@@ -397,14 +406,18 @@ export function JournalPage() {
       action: { label: "Undo", onClick: undo },
     });
   };
-  const discard = (id: string) => {
-    drafts.remove(id);
+  const discard = (id: string, reviewed: JournalDraft | undefined) => {
+    if (reviewed && !drafts.remove(id, reviewed)) {
+      toast.error("This browser couldn't discard that draft. Check it and try again.");
+      return;
+    }
     setWritings((items) => items.filter((item) => item.id !== id));
   };
   /** Everything unfinished: drafts this browser stored, and words that only this page has. */
   const unfinished = [
     ...stored.map((draft) => ({
       id: draft.id,
+      reviewed: draft,
       entry: draft.entry,
       title: draft.title,
       text: draft.text,
@@ -420,6 +433,7 @@ export function JournalPage() {
         ? [
             {
               id: item.id,
+              reviewed: undefined,
               entry: item.entry,
               ...item.unfinished,
               updated: undefined,
@@ -442,7 +456,9 @@ export function JournalPage() {
   const groups = Map.groupBy(filtered.slice(0, limit), (entry) => dayKey(entry.created, timeZone));
   const memoryList = memories.map((entry) => (
     <Button key={entry.url} variant="ghost" onClick={() => openEntry(entry)}>
-      <span className="jn-memory-title">{entryHeading(entry)}</span>
+      <span dir="auto" className="jn-memory-title">
+        {entryHeading(entry)}
+      </span>
       <span className="jn-count">{entry.created.getFullYear()}</span>
     </Button>
   ));
@@ -608,12 +624,7 @@ export function JournalPage() {
             {store.registrationWarning}
           </p>
         )}
-        {connection !== "online" && (
-          <div className="jn-notice" role="status">
-            You're offline. You can keep writing: unsaved words stay in this browser. Save them once
-            you're connected.
-          </div>
-        )}
+        <WaitingEntries />
         <div role="status" className="jn-muted jn-saving">
           {saving
             ? `Saving ${saving === 1 ? "your entry" : `${saving} entries`}…`
@@ -665,7 +676,7 @@ export function JournalPage() {
               <DraftActions
                 resumeLabel="Continue writing"
                 resume={draft.resume}
-                discard={() => discard(draft.id)}
+                discard={() => discard(draft.id, draft.reviewed)}
               />
             </section>
           ))}
@@ -983,17 +994,18 @@ const EntryCard = memo(function EntryCard({
     <article className="jn-entry">
       <div className="jn-entry-words">
         <h3>
-          <button type="button" className="jn-open" onClick={() => open(entry)}>
+          <button type="button" dir="auto" className="jn-open" onClick={() => open(entry)}>
             <Highlight text={heading} terms={terms} />
           </button>
         </h3>
         {/* Without a title the heading already is the opening words. */}
         {words && (entry.title || words !== heading) && (
-          <p className="jn-excerpt">
+          <p className="jn-excerpt" dir="auto">
             <Highlight text={words} terms={terms} />
           </p>
         )}
         <div className="jn-facts">
+          {isWaitingEntry(entry) && <span>Waiting to sync</span>}
           <time dateTime={entry.created.toISOString()}>{timeOfDay(entry.created)}</time>
           {entry.mood && (
             <button

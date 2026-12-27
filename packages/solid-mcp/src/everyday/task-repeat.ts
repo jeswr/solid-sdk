@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * Completing a repeating task as the Tasks app does: the finished one is kept as a closed copy
  * beside it, and the task itself moves on to its next date.
@@ -181,9 +182,11 @@ export async function completeRepeating(
   const { copies, complete } = await read((reader) => readCopies(reader, document));
   const orphans = copies.filter((copy) => copy.orphan);
   const orphan = orphans.find((copy) => copy.due && stored && +copy.due === +stored) ?? orphans[0];
-  if (repeat?.rule.count !== undefined && !complete)
+  // Even an unbounded series may have an unlinked finished copy left by an
+  // interrupted completion. A partial read cannot rule one out.
+  if (!complete)
     throw new EverydayToolError(
-      "This task repeats a set number of times, and the ones already done could not all be read, so nothing was changed. Try again.",
+      "The tasks already done could not all be read, so nothing was changed. Try again.",
     );
   const done = copies.length - orphans.length;
   const last = !repeat || (repeat.rule.count !== undefined && done + 1 >= repeat.rule.count);

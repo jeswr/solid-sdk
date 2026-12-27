@@ -1,8 +1,10 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Drive's rules for the signed-in storage, and what to say when one of them refuses. */
 import { useMemo } from "react";
 import type { DriveItem } from "../lib/client/client";
+import { isOwnStorage } from "../lib/client/ownership";
 import { appName } from "../lib/documents/documents";
 import {
   keeperOf,
@@ -45,6 +47,8 @@ export function driveRules(place: Place): DriveRules {
     whyNotMove: (items) => reason(items.find((item) => !mayMove(item, place))),
     whyNotDelete: (items) => reason(items.find((item) => !mayDelete(item, place))),
     whyNotShare: (item) => {
+      if (item.target && !isOwnStorage(item.url, place.storageUrl))
+        return "Ask the document owner to share it";
       const keeper = keeperOf(item.target ?? item.url, place.storageUrl);
       return keeper && keeper !== "suite"
         ? `Share it from ${appName(keeper)}`

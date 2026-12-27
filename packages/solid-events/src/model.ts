@@ -1,7 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import type { EventData, InviteeData, RsvpData } from "./generated/model.js";
 import { entities } from "./generated/model.js";
+import { repeatOf, validateRepeat } from "./repeat.js";
 
 export type { EventData, InviteeData, RsvpData };
 export { entities };
@@ -70,11 +73,28 @@ export function showsGuestList(event: Pick<EventData, "visibility" | "guestListV
   return event.guestListVisible && event.visibility === "link";
 }
 
+/** Older schedules can overlap at a clock change. Keep them readable and cancellable,
+ * but check every new or changed schedule. An unfamiliar rule stays opaque. */
+function keepsStoredRule(data: EventData, stored?: EventData): boolean {
+  if (!stored?.repeats || stored.repeats !== data.repeats || stored.timeZone !== data.timeZone)
+    return false;
+  if (repeatOf(stored))
+    return (
+      !!repeatOf(data) &&
+      +stored.startDate === +data.startDate &&
+      stored.endDate?.getTime() === data.endDate?.getTime()
+    );
+  if (repeatOf(data)) return false;
+  const days = (event: EventData) => (event.skippedDates ?? []).map(Number).sort().join(",");
+  return days(stored) === days(data);
+}
+
 /**
+ * Give the stored version only when reading or editing. A new event must use a supported rule.
  * The order of the dates is checked here, not in the model: a rule in the model would refuse a whole
  * event whose stored end or deadline can't be read, where parsing leaves that value out.
  */
-export function validateEvent(data: EventData): void {
+export function validateEvent(data: EventData, stored?: EventData): void {
   const parsed = entities.Event.parse(
     "https://validation.invalid/event",
     entities.Event.build("https://validation.invalid/event", data),
@@ -88,6 +108,7 @@ export function validateEvent(data: EventData): void {
     (!Number.isFinite(data.rsvpDeadline.getTime()) || data.rsvpDeadline > data.startDate)
   )
     throw new TypeError("The reply deadline must be before the event starts");
+  if (!keepsStoredRule(data, stored)) validateRepeat(data);
   if (
     data.capacity !== undefined &&
     (!Number.isSafeInteger(data.capacity) || data.capacity < 0 || data.capacity > 1000000)

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { PublicationError, type PublishRepository } from "@jeswr/solid-publish";
 import { toast } from "@jeswr/suite-ui";
@@ -22,6 +23,8 @@ interface PublishContextValue {
   session: PodSession;
   repository: PublishRepository;
   workspace: PublishWorkspace;
+  warnings: readonly string[];
+  dismissWarnings: () => void;
 }
 const Context = createContext<PublishContextValue | null>(null);
 const accountKey = (session: PodSession) =>
@@ -38,6 +41,7 @@ export function PublishProvider({
   fallback: (error: boolean, retry: () => void, message?: string) => ReactNode;
 }) {
   const [attempt, setAttempt] = useState(0);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [connection, setConnection] = useState<{
     session: PodSession;
     repository?: PublishRepository;
@@ -50,7 +54,12 @@ export function PublishProvider({
   useEffect(() => {
     let alive = true;
     setConnection(undefined);
-    void connectPublish(session).then(
+    setWarnings([]);
+    // Success can cover a warning in the toast stack. Keep private recovery
+    // details with the account that made the change until it dismisses them.
+    void connectPublish(session, (message) => {
+      if (alive) setWarnings((shown) => (shown.includes(message) ? shown : [...shown, message]));
+    }).then(
       (repository) => {
         if (alive) setConnection({ session, repository });
       },
@@ -76,6 +85,8 @@ export function PublishProvider({
       key={`${session.webId}:${attempt}`}
       session={session}
       repository={connection.repository}
+      warnings={warnings}
+      dismissWarnings={() => setWarnings([])}
     >
       {children}
     </Connected>
@@ -84,12 +95,10 @@ export function PublishProvider({
 function Connected({
   session,
   repository,
+  warnings,
+  dismissWarnings,
   children,
-}: {
-  session: PodSession;
-  repository: PublishRepository;
-  children: ReactNode;
-}) {
+}: Omit<PublishContextValue, "workspace"> & { children: ReactNode }) {
   const accounts = useOptionalAccounts();
   // biome-ignore lint/correctness/useExhaustiveDependencies: the accounts value changes on every shell render; bind once per session, which changes with its account
   const workspace = useMemo(() => {
@@ -110,11 +119,29 @@ function Connected({
   }, [repository, session]);
   useEffect(() => {
     void workspace.load();
+    const check = () => void workspace.checkAccess();
+    const visible = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    const sites = new URL("public/sites/", session.storageUrl).href;
+    const stop = session.subscribe((url) => {
+      if (url.startsWith(sites) && /^[a-z0-9-]+\/(?:\.acl|\.acr)?$/.test(url.slice(sites.length)))
+        check();
+    });
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", visible);
     return () => {
+      stop();
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", visible);
       workspace.dispose();
     };
-  }, [workspace]);
-  return <Context value={{ session, repository, workspace }}>{children}</Context>;
+  }, [workspace, session]);
+  return (
+    <Context value={{ session, repository, workspace, warnings, dismissWarnings }}>
+      {children}
+    </Context>
+  );
 }
 export function usePublish() {
   const value = useContext(Context);

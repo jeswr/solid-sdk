@@ -1,17 +1,23 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+
+import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem, ReplayDelegate } from "@jeswr/suite-sdk/offline";
 import { isomorphic } from "rdf-isomorphic";
 import { z } from "zod";
+import { isStrongEtag } from "@/lib/strong-etag";
+import type { EditVersions } from "@/shell/sync/edit-context";
 import { formatDue } from "../lib/format/due";
 import { IssuesTaskStore } from "../lib/issues/store";
 import { ModelError } from "../lib/model/errors";
 import { RdfIO, type Resource } from "../lib/model/io";
-import { DataFactory, NS, node, parse, SCHEMA, serialize } from "../lib/model/rdf";
-import type { TaskStore } from "../lib/model/store";
+import { DataFactory, NS, node, parse, SCHEMA, Store, serialize } from "../lib/model/rdf";
+import { humanise } from "../lib/model/recurrence";
+import { TaskStore } from "../lib/model/store";
 import {
   createTask,
   type TaskDetails,
@@ -19,11 +25,13 @@ import {
   taskDetails,
   validateTask,
 } from "../lib/model/task";
-import { TaskTracker } from "../lib/model/tracker";
+import { createTracker, TaskTracker } from "../lib/model/tracker";
+import { reminderLabel } from "../lib/reminders/choices";
 import { archiveJournalKey } from "./archive-journal";
 import { CACHE_PREFIX, cacheKey, purgeCacheKey, replayStateOnly } from "./offline-cache-key";
 import { forgetSavedDocuments, type SavedDocuments } from "./saved-documents";
 
+export const DELETE_ONLINE = "Reconnect to delete tasks";
 export const TASKS_REPLAY = "tasks.intent.v1";
 export const DEPENDENCY_MESSAGE = "An earlier Tasks change must sync first";
 export const SKIPPED_MESSAGE = "An earlier Tasks change was not applied, so this one was held back";
@@ -107,7 +115,10 @@ const savedSchema = z.object({
   /** When its folder says it last changed: while that stays the same, the copy is current. */
   modified: z.number().optional(),
 });
+const movedTo = z.object({ url: z.url(), body: z.string() });
+type MoveScope = { pending: string[]; destination?: z.infer<typeof movedTo> };
 const intentSchema = z.object({
+  destination: movedTo.optional(),
   url: z.url(),
   before: z.string().nullable(),
   after: z.string().nullable(),
@@ -115,6 +126,8 @@ const intentSchema = z.object({
   dependsOn: z.array(z.string()).default([]),
   /** Earlier changes in the same scope (a move) that must have applied, not only settled. */
   requires: z.array(z.string()).default([]),
+  /** This Inbox has only ever been seen on this device. Check it before delivering. */
+  openInbox: z.boolean().optional(),
   revision: z.string(),
 });
 export type Saved = z.infer<typeof savedSchema>;
@@ -148,7 +161,48 @@ export function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Couldn't save your changes";
 }
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sameBytes = (a: Uint8Array, b: Uint8Array | null) =>
+  b !== null && a.length === b.length && a.every((byte, index) => b[index] === byte);
 const networkError = (error: unknown) => error instanceof TypeError;
+const membershipOnline = "Reconnect to change who can use this project";
+/** Setup and deletion change the project and its permissions as one operation. In
+ * particular, a late Inbox registration must retry on open, never as a user edit. */
+function checkProjectEdit(
+  url: string,
+  before: Resource["dataset"] | null,
+  after: Resource["dataset"],
+) {
+  const id = `${url}#this`;
+  if (!before) throw new OfflineRefusal("Reconnect to create a project");
+  const from = new TaskTracker(id, before, DataFactory);
+  const next = new TaskTracker(id, after, DataFactory);
+  if (!from.isTracker || !equal(from.groupMembers, next.groupMembers))
+    throw new OfflineRefusal(membershipOnline);
+  const was = node(id, before);
+  const now = node(id, after);
+  for (const key of ["initializationOwner", "initializationState", "deletionState"]) {
+    const property = NS.SCHEDULING + key;
+    if (was.text(property) !== now.text(property))
+      throw new OfflineRefusal("Reconnect to finish setting up or removing this project");
+  }
+}
+function localDocument(storageUrl: string, url: string) {
+  try {
+    const root = new URL(storageUrl);
+    const target = new URL(url);
+    return (
+      !target.username &&
+      !target.password &&
+      !target.search &&
+      !target.hash &&
+      target.origin === root.origin &&
+      !/%2f|%5c/i.test(target.pathname) &&
+      target.pathname.startsWith(root.pathname.endsWith("/") ? root.pathname : `${root.pathname}/`)
+    );
+  } catch {
+    return false;
+  }
+}
 const conflictError = (url: string, etag: string | null = null) =>
   new StorageError("precondition-failed", {
     url,
@@ -169,6 +223,11 @@ function version({ title, dueDate, allDay, state }: TaskDetails): string {
 /** A session-owned transport adapter. The shell's durable outbox owns every queued write. */
 export class TasksOffline {
   private cleared = false;
+  private deviceInbox = false;
+  /** What Tasks shows is only what was added here: the pod's own tasks were never read. */
+  get unread(): boolean {
+    return this.deviceInbox;
+  }
   private readonly receipts = new Set<
     (url: string, local: string, remote: string | null) => void
   >();
@@ -181,6 +240,7 @@ export class TasksOffline {
     };
   };
   readonly confirm = (url: string, local: string, remote: string | null) => {
+    if (!isStrongEtag(remote)) return;
     this.validators.set(`${url}\u0000${local}`, remote);
     this.save();
     for (const listener of this.receipts) listener(url, local, remote);
@@ -194,20 +254,30 @@ export class TasksOffline {
   };
   readonly wasApplied = (id: string) => this.applied.has(id);
   /** A replay settled this resource: fence listing reads that began before it. */
-  readonly settled = (url: string) => {
+  readonly settled = async (url: string, saved: Resource | null) => {
     for (const key of [url, new URL(".", url).href])
       this.changes.set(key, (this.changes.get(key) ?? 0) + 1);
+    if (!this.options.edits || this.cleared) return;
+    try {
+      // Retain the result including any merged fields. The outbox drops
+      // the pending overlay as soon as this callback returns.
+      const body = saved && (await serialize(saved.dataset));
+      await this.remember(url, body, saved?.etag ?? null, false);
+    } catch {
+      // Losing a cached read must not retry a committed mutation.
+      this.drop(url);
+    }
   };
   // Writes inside one scope (a project move) replay in order across resources: a source
   // delete never replays before the destination create it depends on has succeeded.
   // The scope belongs to the requests, not to the time: an unrelated edit made while a move runs
   // neither waits for the move nor fails with it (sst-s5i9 F10).
   readonly ordered = (): { fetch: typeof globalThis.fetch; start: () => void } => {
-    let scope: string[] = [];
+    let scope: MoveScope = { pending: [] };
     return {
       fetch: (input, init) => this.send(input, init, scope),
       start: () => {
-        scope = [];
+        scope = { pending: [] };
       },
     };
   };
@@ -224,6 +294,9 @@ export class TasksOffline {
    */
   direct: (url: string) => boolean = () => false;
   private readonly changes = new Map<string, number>();
+  // An access refusal also invalidates earlier responses still being read.
+  private readonly reads = new Set<{ url: string; refused: number }>();
+  private readonly relisting = new Map<string, Promise<void>>();
   private readonly versions = new Map<string, Saved>();
   private readonly documents = new Map<string, Saved>();
   /** Documents whose saved copy (in `options.archive`) is out of date. */
@@ -241,6 +314,11 @@ export class TasksOffline {
       online: () => boolean;
       outbox: () => Outbox | null;
       storage?: CacheStorage | undefined;
+      /** The shell's per-pod edit queue never accepts a permanent delete or an access change. */
+      edits?: boolean;
+      demo?: boolean;
+      /** No open page to tell background replay when the user cleared saved copies. */
+      background?: boolean;
       /** Where documents that the pod has too are saved; in `storage` when absent. */
       archive?: SavedDocuments<Saved> | undefined;
       onConfirm?: (url: string, local: string, remote: string | null) => void;
@@ -248,10 +326,11 @@ export class TasksOffline {
       onApplied?: (id: string) => void;
       wasApplied?: (id: string) => boolean;
       onEnqueue?: () => void;
-      onSettled?: (url: string) => void;
+      onSettled?: (url: string, saved: Resource | null) => Promise<void>;
     },
   ) {
     this.key = cacheKey(options.webId, options.storageUrl);
+    this.left = !!options.background;
     this.io = new RdfIO(options.fetch);
     try {
       const stored = z
@@ -264,7 +343,8 @@ export class TasksOffline {
         .parse(JSON.parse(options.storage?.getItem(this.key) ?? "null"));
       if (stored.webId === options.webId) {
         for (const [url, saved] of Object.entries(stored.documents)) this.documents.set(url, saved);
-        for (const [key, etag] of Object.entries(stored.validators)) this.validators.set(key, etag);
+        for (const [key, etag] of Object.entries(stored.validators))
+          if (isStrongEtag(etag)) this.validators.set(key, etag);
         for (const id of stored.applied) this.applied.add(id);
       }
     } catch {
@@ -311,10 +391,13 @@ export class TasksOffline {
    */
   readonly savedMember = async (url: string, modified: number): Promise<Resource | undefined> => {
     if (this.restoring) await this.restoring;
+    if (this.options.edits && this.waiting(url)) return undefined;
     const saved = this.documents.get(url);
     if (this.cleared || !saved || saved.local || saved.deleted || saved.modified !== modified)
       return undefined;
-    return { url, etag: saved.etag, dataset: await parse(url, saved.body) };
+    const dataset = await parse(url, saved.body);
+    if (this.documents.get(url) !== saved) return undefined;
+    return { url, etag: saved.etag, dataset };
   };
   /** Documents last answered from their saved copy, because the pod gave no answer. */
   private readonly unreached = new Set<string>();
@@ -459,6 +542,7 @@ export class TasksOffline {
    */
   clear() {
     this.cleared = true;
+    for (const read of this.reads) read.refused = 401;
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
     this.documents.clear();
@@ -476,20 +560,6 @@ export class TasksOffline {
     }
   }
   readonly online = () => this.options.online();
-  private ownStorage(url: string): boolean {
-    try {
-      const root = new URL(this.options.storageUrl);
-      const target = new URL(url);
-      return (
-        target.origin === root.origin &&
-        target.pathname.startsWith(
-          root.pathname.endsWith("/") ? root.pathname : `${root.pathname}/`,
-        )
-      );
-    } catch {
-      return false;
-    }
-  }
   private waiting(url: string, includeFailed = true) {
     return (
       this.options
@@ -499,9 +569,12 @@ export class TasksOffline {
     );
   }
   /** Lost access to a container or tracker also loses the cached documents inside it. */
-  private evict(url: string) {
+  private evict(url: string, status: number) {
     this.drop(url);
     const prefix = url.endsWith("/") ? url : url.replace(/\.ttl$/, "/");
+    for (const read of this.reads)
+      if (read.url === url || (prefix.endsWith("/") && read.url.startsWith(prefix)))
+        read.refused = status;
     if (prefix === url && !url.endsWith("/")) return;
     for (const [child, saved] of [...this.documents])
       if (child.startsWith(prefix) && child !== url && !(saved.local && this.waiting(child, false)))
@@ -528,6 +601,13 @@ export class TasksOffline {
     const parent = new URL(".", url).href;
     for (const key of [url, parent]) this.changes.set(key, (this.changes.get(key) ?? 0) + 1);
     const wacAllow = this.documents.get(url)?.wacAllow;
+    // The per-pod queue owns provisional versions. Keep the confirmed
+    // document and listing underneath until the change actually lands.
+    if (local && this.options.edits) {
+      this.keepVersion(url, { body: body ?? "", etag, local, deleted: body === null, wacAllow });
+      this.save();
+      return;
+    }
     this.keepVersion(url, this.documents.get(url));
     if (body === null) this.keep(url, { body: "", etag, local, deleted: true });
     else this.keep(url, { body, etag, local, ...(wacAllow ? { wacAllow } : {}) });
@@ -540,17 +620,25 @@ export class TasksOffline {
    * rather than reported as the write's failure.
    */
   private async relist(parent: string, url: string, present: boolean) {
-    const listing = this.documents.get(parent);
-    if (!listing) return;
-    try {
-      const dataset = await parse(parent, listing.body);
-      const members = node(parent, dataset).iris(`${NS.LDP}contains`);
-      if (present) members.add(url);
-      else members.delete(url);
-      this.keep(parent, { ...listing, body: await serialize(dataset) });
-    } catch {
-      this.drop(parent);
-    }
+    // If two writes finish together, each change starts with the listing
+    // left by the previous one. A refusal or a newer read takes precedence.
+    const update = (this.relisting.get(parent) ?? Promise.resolve()).then(async () => {
+      const listing = this.documents.get(parent);
+      if (!listing) return;
+      try {
+        const dataset = await parse(parent, listing.body);
+        const members = node(parent, dataset).iris(`${NS.LDP}contains`);
+        if (present) members.add(url);
+        else members.delete(url);
+        const body = await serialize(dataset);
+        if (listing === this.documents.get(parent)) this.keep(parent, { ...listing, body });
+      } catch {
+        if (listing === this.documents.get(parent)) this.drop(parent);
+      }
+    });
+    this.relisting.set(parent, update);
+    await update;
+    if (this.relisting.get(parent) === update) this.relisting.delete(parent);
   }
   /**
    * A write that goes straight to the pod (Issues, other pods, non-task documents). On success
@@ -587,7 +675,7 @@ export class TasksOffline {
       )
         this.drop(url);
   }
-  private async overlay(url: string, body: string): Promise<string> {
+  private async overlay(url: string, body: string, localOnly = false): Promise<string> {
     if (!url.endsWith("/")) return body;
     const waiting = (this.options.outbox()?.pending() ?? []).filter(
       (item) => item.guard?.tag === TASKS_REPLAY && new URL(".", item.url).href === url,
@@ -596,35 +684,124 @@ export class TasksOffline {
     const dataset = await parse(url, body);
     const members = node(url, dataset).iris(`${NS.LDP}contains`);
     for (const item of waiting) {
-      if (item.op === "create") members.add(item.url);
+      if (item.op === "create" || (localOnly && item.op === "write")) members.add(item.url);
       if (item.op === "delete") members.delete(item.url);
     }
     return serialize(dataset);
+  }
+  /**
+   * Even a first visit offline can take a task. Give Tasks only its conventional Inbox
+   * and this person's waiting tasks. No placeholder is saved as a pod read or a grant.
+   */
+  private async inboxOnDevice(url: string) {
+    const { storageUrl, webId } = this.options;
+    const projects = new URL("tasks/projects/", storageUrl).href;
+    const inbox = `${projects}inbox.ttl`;
+    const folder = `${projects}inbox/`;
+    const local = (body: string) => this.response(url, { body, etag: null, local: true });
+    if (url === inbox) {
+      this.deviceInbox = true;
+      const { dataset } = createTracker(inbox, "Inbox", folder, [webId], new Date());
+      return local(await serialize(dataset));
+    }
+    if (url === folder) return local(await this.overlay(url, "", true));
+    if (url === projects) {
+      const listing = new Store();
+      node(url, listing).iris(`${NS.LDP}contains`).add(inbox);
+      return local(await serialize(listing));
+    }
+  }
+  /**
+   * The durable queue may outlive the read cache (quota, sign-out or clearing saved copies).
+   * Recover the last version we accepted, including its validator for the next offline edit.
+   */
+  private async restoreWaiting(outbox: Outbox, url: string): Promise<Saved | undefined> {
+    if (!localDocument(this.options.storageUrl, url)) return;
+    await outbox.ready.catch(() => {});
+    if (this.cleared || outbox !== this.options.outbox()) return;
+    const cached = this.documents.get(url);
+    if (url.endsWith("/")) {
+      if (!cached || this.online()) return;
+      const body = await this.overlay(url, cached.body);
+      if (!this.cleared && cached === this.documents.get(url) && body !== cached.body)
+        return { ...cached, body };
+      return;
+    }
+    const item = outbox
+      .pending()
+      .findLast(
+        (item) =>
+          item.url === url &&
+          item.guard?.tag === TASKS_REPLAY &&
+          (item.status !== "failed" || !this.online()),
+      );
+    if (!item || !url.endsWith(".ttl")) return;
+    try {
+      const bytes = await outbox.localBody(item.id);
+      if (
+        !bytes ||
+        this.cleared ||
+        cached !== this.documents.get(url) ||
+        outbox !== this.options.outbox() ||
+        !outbox.pending().some(({ id }) => id === item.id)
+      )
+        return;
+      const intent = intentSchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
+      if (intent.url !== url || (intent.after === null && !intent.requires.length)) return;
+      const etag = `"tasks-offline-${intent.revision}"`;
+      const saved = {
+        body: intent.after ?? "",
+        etag,
+        local: true,
+        deleted: intent.after === null,
+        wacAllow: cached?.wacAllow,
+      };
+      this.keepVersion(url, saved);
+      return saved;
+    } catch {
+      // Leave unreadable work in Sync status. It must not hide a readable copy.
+    }
   }
   readonly fetch: typeof fetch = (input, init) => this.send(input, init);
   private async send(
     input: Parameters<typeof fetch>[0],
     init: Parameters<typeof fetch>[1],
-    scope?: string[],
+    scope?: MoveScope,
   ): Promise<Response> {
     if (this.cleared) throw new Error("The Tasks account is no longer active");
     const url = String(input);
     const method = init?.method ?? "GET";
-    if (this.restoring) await this.restoring;
+    if (this.restoring) {
+      await this.restoring;
+      if (this.cleared) throw new Error("The Tasks account is no longer active");
+    }
     const outbox = this.options.outbox();
-    const cached = this.documents.get(url);
+    let provisional: Saved | undefined;
+    if ((method === "GET" || method === "DELETE") && this.options.edits && outbox) {
+      provisional = await this.restoreWaiting(outbox, url);
+      if (this.cleared) throw new Error("The Tasks account is no longer active");
+    }
+    const cached = provisional ?? this.documents.get(url);
     if (method === "GET") {
       const generation = this.changes.get(url);
+      const read = { url, refused: 0 };
       const newer = () => {
+        if (read.refused) return new Response(null, { status: read.refused });
         if (generation === this.changes.get(url)) return null;
         const saved = this.documents.get(url);
-        return saved ? this.response(url, saved) : this.fetch(input, init);
+        return saved && !(this.options.edits && this.waiting(url))
+          ? this.response(url, saved)
+          : this.fetch(input, init);
       };
       if (cached && (!this.options.online() || (cached.local && this.waiting(url, false)))) {
         this.unreached.add(url);
         return this.response(url, cached);
       }
       if (!this.options.online()) {
+        if (this.options.edits) {
+          const local = await this.inboxOnDevice(url);
+          if (local) return local;
+        }
         // A container's parent listing is one level up, not the container itself.
         const parent = new URL(url.endsWith("/") ? ".." : ".", url).href;
         const listing = this.documents.get(parent);
@@ -637,9 +814,16 @@ export class TasksOffline {
           return new Response(null, { status: 404 });
         throw new TypeError("Not available offline");
       }
+      this.reads.add(read);
       try {
         const response = await this.options.fetch(input, init);
         this.unreached.delete(url);
+        // An intervening edit doesn't restore authority to read this file.
+        if (response.status === 401 || response.status === 403) {
+          this.evict(url, response.status);
+          this.save();
+          return response;
+        }
         const latest = newer();
         if (latest) return latest;
         if (
@@ -649,6 +833,8 @@ export class TasksOffline {
         ) {
           const text = await readCapped(response.clone(), CACHE_DOCUMENT_LIMIT);
           if (text === null) {
+            const latest = newer();
+            if (latest) return latest;
             // Too large for the localStorage cache: pass it through and drop any older copy.
             this.drop(url);
             this.save();
@@ -660,15 +846,21 @@ export class TasksOffline {
             local: false,
             wacAllow: response.headers.get("WAC-Allow"),
           };
+          const listing = url.endsWith("/") ? await parse(url, text) : undefined;
           const latest = newer();
           if (latest) return latest;
           this.keepVersion(url, cached);
-          this.keep(url, saved);
-          if (url.endsWith("/")) this.prune(url, await parse(url, text));
+          this.keep(url, this.options.edits ? { ...saved, body: text } : saved);
+          if (
+            this.deviceInbox &&
+            url === new URL("tasks/projects/inbox.ttl", this.options.storageUrl).href
+          )
+            this.deviceInbox = false;
+          if (listing) this.prune(url, listing);
           this.saveRead();
           return this.response(url, saved);
-        } else if ([401, 403, 404, 410].includes(response.status)) {
-          this.evict(url);
+        } else if ([404, 410].includes(response.status)) {
+          this.evict(url, response.status);
           this.save();
         }
         return response;
@@ -677,17 +869,37 @@ export class TasksOffline {
         if (latest) return latest;
         if (!cached || !networkError(error)) throw error;
         this.unreached.add(url);
+        if (this.options.edits && url.endsWith("/")) {
+          const body = await this.overlay(url, cached.body);
+          return newer() ?? this.response(url, { ...cached, body });
+        }
         return this.response(url, cached);
+      } finally {
+        this.reads.delete(read);
       }
     }
+    if (this.options.edits && !this.online() && method !== "HEAD" && method !== "OPTIONS") {
+      if (!outbox)
+        throw new OfflineRefusal("This device can't keep this edit. Reconnect to save it.");
+      if (method !== "PUT" && !(method === "DELETE" && scope?.pending.length))
+        throw new OfflineRefusal(
+          method === "DELETE" ? DELETE_ONLINE : "Reconnect to make this change",
+        );
+      if (this.direct(url) || /\.(?:acl|acr|meta)$/.test(url))
+        throw new OfflineRefusal("Reconnect to make this change");
+    }
+    // A queued move must not send a later step directly, even if we came
+    // back online between requests or the source was too large to cache.
+    if (scope?.pending.length && (!outbox || this.direct(url)))
+      throw new OfflineRefusal(DEPENDENCY_MESSAGE);
     if (!outbox || !["PUT", "DELETE"].includes(method) || this.direct(url))
       return this.passThrough(input, init, url, method);
     // The outbox confines every delivery to this account's storage, so a shared project in another
     // pod can never replay: write it directly online, and refuse offline instead of queueing an
     // entry that would fail permanently (sst-l9od, int10 591-F8).
-    if (!this.ownStorage(url)) {
+    if (!localDocument(this.options.storageUrl, url)) {
       // A move whose earlier step queued must not run this step ahead of it.
-      if (this.options.online() && !scope?.length)
+      if (this.options.online() && !scope?.pending.length)
         return this.passThrough(input, init, url, method);
       throw new OfflineRefusal("Reconnect to edit a project shared from another pod");
     }
@@ -696,16 +908,37 @@ export class TasksOffline {
       after === null ? (cached ? await parse(url, cached.body) : null) : await parse(url, after);
     const task = dataset ? new TaskItem(`${url}#it`, dataset, DataFactory) : null;
     const tracker = dataset ? new TaskTracker(`${url}#this`, dataset, DataFactory) : null;
-    if (!task?.isTask && !tracker?.isTracker) return this.passThrough(input, init, url, method);
+    if (!task?.isTask && !tracker?.isTracker) {
+      if (scope?.pending.length) throw new OfflineRefusal(DEPENDENCY_MESSAGE);
+      if (this.options.edits && !this.online())
+        throw new OfflineRefusal("Reconnect to make this change");
+      return this.passThrough(input, init, url, method);
+    }
     const headers = new Headers(init?.headers);
     const creating = headers.get("If-None-Match") === "*";
+    if (scope && creating && task?.isTask && after) scope.destination ??= { url, body: after };
+    const openInbox =
+      this.deviceInbox &&
+      creating &&
+      isDirectChild(url, new URL("tasks/projects/inbox/", this.options.storageUrl).href);
+    const local = headers.get("If-Match");
+    const remote = local === null ? null : this.baseEtag(url, local);
+    // Replay may have merged somebody else's changes into the pod document. In
+    // that case this device's older document has no matching pod validator. Pass
+    // its next edit through field-by-field replay too, even on a live connection.
+    const needsMerge =
+      this.options.edits && local?.startsWith('"tasks-offline-') && remote === local;
     // Once a write in this scope is queued, later writes in it queue behind it.
-    if (this.options.online() && !this.waiting(url) && !scope?.length) {
+    if (
+      !openInbox &&
+      !needsMerge &&
+      this.options.online() &&
+      !this.waiting(url) &&
+      !scope?.pending.length
+    ) {
       try {
         // A view may still hold the synthetic validator of a change that has since replayed;
         // send the pod's ETag it was confirmed as, not a guaranteed 412 (int10 591-F13).
-        const local = headers.get("If-Match");
-        const remote = local === null ? null : this.baseEtag(url, local);
         const sent = new Headers(headers);
         if (remote !== null && remote !== local) sent.set("If-Match", remote);
         const response = await this.options.fetch(input, { ...init, headers: sent });
@@ -715,36 +948,48 @@ export class TasksOffline {
         if (!networkError(error) || init?.signal?.aborted) throw error;
       }
     }
-    const base =
-      cached?.etag === headers.get("If-Match")
-        ? cached
-        : this.versions.get(`${url}\u0000${headers.get("If-Match")}`);
+    // A delete that loses the network during its Undo window must fail back to the list.
+    if (this.options.edits && method === "DELETE" && !scope?.pending.length)
+      throw new OfflineRefusal(DELETE_ONLINE);
+    if (this.options.edits && !url.endsWith(".ttl"))
+      throw new OfflineRefusal("Reconnect to make this change");
+    let base = cached?.etag === local ? cached : this.versions.get(`${url}\u0000${local}`);
+    if (!base && this.options.edits && local?.startsWith('"tasks-offline-')) {
+      const queued = await this.restoreWaiting(outbox, url);
+      if (queued?.etag === local) base = queued;
+    }
     if (!creating && !base) throw new Error("Not available offline");
-    if (tracker?.isTracker && base && after !== null) {
+    if (tracker?.isTracker && dataset && after !== null) {
       // Replay merges only the fields it knows; never queue a change it would silently drop.
-      const from = new TaskTracker(`${url}#this`, await parse(url, base.body), DataFactory);
-      if (from.isTracker && from.stateStore !== tracker.stateStore)
+      const previous = !creating && base ? await parse(url, base.body) : null;
+      if (this.options.edits) checkProjectEdit(url, previous, dataset);
+      const from = previous && new TaskTracker(`${url}#this`, previous, DataFactory);
+      if (from?.isTracker && from.stateStore !== tracker.stateStore)
         throw new OfflineRefusal("Reconnect to repair this project");
       if (
-        from.isTracker &&
+        from?.isTracker &&
         (!equal(from.parent, tracker.parent) || !equal(from.savedViews, tracker.savedViews))
       )
         throw new OfflineRefusal("Reconnect to change this project's nesting or saved views");
     }
     const intent = {
       url,
+      ...(openInbox ? { openInbox } : {}),
+      ...(after === null && scope?.destination ? { destination: scope.destination } : {}),
       revision: crypto.randomUUID(),
       before: creating ? null : (base?.body ?? null),
       after,
-      etag: headers.get("If-Match"),
+      etag: local,
       dependsOn: outbox
         .pending()
         .filter((item) => item.guard?.tag === TASKS_REPLAY && item.url === url)
         .slice(-1)
         .map((item) => item.id)
-        .concat(scope ?? []),
-      requires: [...(scope ?? [])],
+        .concat(scope?.pending ?? []),
+      requires: [...(scope?.pending ?? [])],
     };
+    if (this.cleared || outbox !== this.options.outbox())
+      throw new Error("The Tasks account is no longer active");
     const queued = await outbox.enqueue({
       op: creating ? "create" : method === "DELETE" ? "delete" : "write",
       url,
@@ -761,12 +1006,21 @@ export class TasksOffline {
       body: JSON.stringify(intent),
       contentType: "application/json",
       ...(intent.etag ? { ifMatch: intent.etag } : {}),
-      label: task?.isTask ? (task.title ?? "Task") : (tracker?.title ?? "Project"),
-      guard: { tag: TASKS_REPLAY, assertions: { url } },
+      label: this.options.edits
+        ? task?.isTask
+          ? "Task"
+          : "Project"
+        : task?.isTask
+          ? (task.title ?? "Task")
+          : (tracker?.title ?? "Project"),
+      guard: {
+        tag: TASKS_REPLAY,
+        assertions: { url, webId: this.options.webId, storageUrl: this.options.storageUrl },
+      },
     });
     const etag = `"tasks-offline-${intent.revision}"`;
     await this.remember(url, after, etag, true);
-    scope?.push(queued.id);
+    scope?.pending.push(queued.id);
     this.options.onEnqueue?.();
     return new Response(null, { status: 204, headers: { ETag: etag } });
   }
@@ -814,21 +1068,20 @@ export class TasksOffline {
     for (const item of outbox?.pending() ?? []) {
       if (item.url !== delivery.url || item.guard?.tag !== TASKS_REPLAY) continue;
       const body = await outbox?.localBody(item.id);
-      if (body && equal([...body], [...(delivery.body ?? [])])) return item.id;
+      if (body && sameBytes(body, delivery.body)) return item.id;
     }
     return undefined;
   }
-  readonly replay: ReplayDelegate = async (delivery, ctx) => {
+  readonly replay: ReplayDelegate = async (delivery) => {
     try {
       // "Keep both" copies the change elsewhere, so the queued intent itself never applies.
       const id = delivery.purpose === "resolve-both" ? undefined : await this.entryId(delivery);
-      const result = await this.deliver(delivery, ctx);
+      const result = await this.deliver(delivery);
       if (id) {
         (this.options.onApplied ?? this.markApplied)(id);
       }
-      (this.options.onSettled ?? this.settled)(delivery.url);
+      await (this.options.onSettled ?? this.settled)(result?.url ?? delivery.url, result);
       this.resumeFollowers();
-      return result;
     } catch (error) {
       if (error instanceof ModelError && error.status === 0)
         throw new StorageError("network", { url: delivery.url, method: "PUT", cause: error });
@@ -837,7 +1090,7 @@ export class TasksOffline {
       throw error;
     }
   };
-  private readonly deliver: ReplayDelegate = async (delivery) => {
+  private async deliver(delivery: Parameters<ReplayDelegate>[0]): Promise<Resource | null> {
     const intent = intentSchema.parse(
       JSON.parse(new TextDecoder().decode(delivery.body ?? new Uint8Array())),
     );
@@ -848,7 +1101,22 @@ export class TasksOffline {
     // scoped prerequisite (e.g. a child remap before a move deletes its source) must apply.
     if (intent.requires.some((id) => !(this.options.wasApplied ?? this.wasApplied)(id)))
       throw new Error(SKIPPED_MESSAGE);
-    const assertions = z.object({ url: z.string() }).parse(delivery.assertions);
+    const assertions = z
+      .object({
+        url: z.string(),
+        webId: z.string().optional(),
+        storageUrl: z.string().optional(),
+      })
+      .parse(delivery.assertions);
+    if (
+      this.options.edits &&
+      (assertions.webId !== this.options.webId ||
+        assertions.storageUrl !== this.options.storageUrl ||
+        !localDocument(this.options.storageUrl, intent.url) ||
+        !intent.url.endsWith(".ttl") ||
+        (intent.after === null && !intent.requires.length))
+    )
+      throw new Error("This change cannot be sent to this storage");
     if (
       intent.url !== assertions.url ||
       (delivery.purpose !== "resolve-both" && delivery.url !== intent.url) ||
@@ -857,6 +1125,36 @@ export class TasksOffline {
       throw new Error("Invalid Tasks replay destination");
     let before = intent.before === null ? null : await parse(intent.url, intent.before);
     const after = intent.after === null ? null : await parse(intent.url, intent.after);
+    if (this.options.edits && after) {
+      const project = new TaskTracker(`${intent.url}#this`, after, DataFactory);
+      if (project.isTracker) {
+        checkProjectEdit(intent.url, before, after);
+      } else if (!taskDetails(intent.url, after)) throw new Error("Invalid task");
+    }
+    if (intent.openInbox) {
+      const { storageUrl, webId, fetch, demo } = this.options;
+      const session = { storageUrl, webId, fetch, mode: demo ? "demo" : "solid" };
+      const projects = new URL("tasks/projects/", storageUrl).href;
+      if (
+        !this.options.edits ||
+        before ||
+        !after ||
+        !isDirectChild(intent.url, `${projects}inbox/`) ||
+        taskDetails(intent.url, after)?.project !== `${projects}inbox.ttl#this`
+      )
+        throw new Error("This is not an Inbox task.");
+      // Only after sign-in, use the same checks as opening Tasks. This never grants
+      // access or changes an existing policy. Register on the next regular visit.
+      const { ensurePrivateTasksAccess } = await import("./access");
+      const store = new TaskStore({
+        storage: storageUrl,
+        webId,
+        fetch,
+        typeIndex: false,
+        ensurePrivateTasksAccess: (...args) => ensurePrivateTasksAccess(session, ...args),
+      });
+      await store.bootstrapInbox();
+    }
     if (delivery.purpose === "resolve-both") {
       if (!after) throw new Error("A deleted task cannot be copied");
       const data = taskDetails(intent.url, after);
@@ -871,7 +1169,7 @@ export class TasksOffline {
         )
           continue;
         const body = await outbox?.localBody(item.id);
-        if (body && equal([...body], [...(delivery.body ?? [])])) {
+        if (body && sameBytes(body, delivery.body)) {
           entry = item;
           break;
         }
@@ -884,37 +1182,60 @@ export class TasksOffline {
         title: `${data.title} (copy)`,
         created: data.created ?? new Date(entry.createdAt),
       });
-      await this.createOnce(url, dataset);
-      return;
+      return this.createOnce(url, dataset);
     }
-    if (!before && delivery.purpose === "resolve-mine")
-      before = (await this.io.read(intent.url)).dataset;
-    if (!before) {
+    if (!before && delivery.purpose !== "resolve-mine") {
       if (!after) throw new Error("Missing task contents");
       const result = await this.createOnce(intent.url, after);
       const local = `"tasks-offline-${intent.revision}"`;
       this.confirm(intent.url, local, result.etag);
       this.options.onConfirm?.(intent.url, local, result.etag);
-      return;
+      return result;
     }
     let current: Resource;
     try {
       current = await this.io.read(intent.url);
     } catch (error) {
-      if (!after && error instanceof ModelError && [404, 410].includes(error.status)) return;
+      if (!after && error instanceof ModelError && [404, 410].includes(error.status)) return null;
+      if (this.options.edits && error instanceof ModelError && [404, 410].includes(error.status))
+        throw conflictError(intent.url);
       throw error;
     }
+    if (delivery.purpose === "resolve-mine" && current.etag !== delivery.ifMatch)
+      throw conflictError(intent.url, current.etag);
+    // A collision on create has no earlier document. Work on a separate copy.
+    before ??= new Store([...current.dataset]);
     if (!after) {
       const base = (this.options.baseEtag ?? this.baseEtag)(intent.url, intent.etag);
       if (delivery.purpose === "replay" && (!base || current.etag !== base))
         throw conflictError(intent.url, current.etag);
+      if (this.options.edits) {
+        // A receipt proves the copy once arrived. After a crash it may have
+        // changed or disappeared. Never remove the original on that basis.
+        const { destination } = intent;
+        if (
+          delivery.purpose !== "replay" ||
+          !destination ||
+          !localDocument(this.options.storageUrl, destination.url) ||
+          !destination.url.endsWith(".ttl") ||
+          destination.url === intent.url
+        )
+          throw conflictError(intent.url, current.etag);
+        const copy = await this.io.optional(destination.url);
+        if (
+          !copy ||
+          !isomorphic([...copy.dataset], [...(await parse(destination.url, destination.body))])
+        )
+          throw conflictError(intent.url, current.etag);
+      }
       try {
         await this.io.remove(intent.url, current.etag);
       } catch (error) {
         if (!(error instanceof ModelError && [404, 410].includes(error.status))) throw error;
       }
-      return;
+      return null;
     }
+    const snapshot = [...current.dataset];
     const original = taskDetails(intent.url, before);
     const theirs = taskDetails(intent.url, current.dataset);
     const ours = taskDetails(intent.url, after);
@@ -934,6 +1255,7 @@ export class TasksOffline {
       changed.length
     )
       throw conflictError(intent.url, current.etag);
+    let changedDocument: boolean;
     if (original && ours && theirs) {
       const target = new TaskItem(`${intent.url}#it`, current.dataset, DataFactory);
       for (const key of Object.keys({ ...original, ...ours }) as (keyof typeof ours)[]) {
@@ -956,7 +1278,8 @@ export class TasksOffline {
           for (const value of (ours[key] ?? []) as string[]) values.add(value);
         } else Reflect.set(target, key, ours[key]);
       }
-      target.modified = new Date();
+      changedDocument = !isomorphic(snapshot, [...current.dataset]);
+      if (changedDocument) target.modified = ours.modified;
       validateTask(
         taskDetails(intent.url, current.dataset) as NonNullable<ReturnType<typeof taskDetails>>,
       );
@@ -984,7 +1307,8 @@ export class TasksOffline {
           const remote = target[key].find((value) => value.id === category.id);
           if (delivery.purpose === "replay" && !equal(remote, previous) && !equal(remote, category))
             throw conflictError(intent.url, current.etag);
-          if (!previous) {
+          if (equal(remote, category)) continue;
+          if (!previous || !remote) {
             const added = target.defineCategory(
               kind,
               category.name,
@@ -999,42 +1323,71 @@ export class TasksOffline {
               value.setNumber(`${SCHEMA}position`, category.position);
             if (previous.color !== category.color) value.setText(`${SCHEMA}color`, category.color);
           }
+          if (kind === "Section" && remote?.wipLimit !== category.wipLimit)
+            target.setSectionWipLimit(category.id, category.wipLimit);
         }
         for (const category of from[key]) {
           if (to[key].some((value) => value.id === category.id)) continue;
-          if (
-            delivery.purpose === "replay" &&
-            !equal(
-              category,
-              target[key].find((value) => value.id === category.id),
-            )
-          )
+          const remote = target[key].find((value) => value.id === category.id);
+          if (!remote) continue;
+          if (delivery.purpose === "replay" && !equal(category, remote))
             throw conflictError(intent.url, current.etag);
           for (const quad of current.dataset.match(DataFactory.namedNode(category.id)))
             current.dataset.delete(quad);
         }
       }
       if (!equal(from.groupMembers, to.groupMembers)) {
+        if (this.options.edits) throw new OfflineRefusal(membershipOnline);
         const members = new Set(target.groupMembers);
         for (const member of from.groupMembers)
           if (!to.groupMembers.includes(member)) members.delete(member);
         for (const member of to.groupMembers) members.add(member);
         target.setGroupMembers([...members]);
       }
-      target.modified = new Date();
+      changedDocument = !isomorphic(snapshot, [...current.dataset]);
+      if (changedDocument) target.modified = to.modified;
     }
     try {
-      const result = await this.io.write(intent.url, current.dataset, { etag: current.etag });
-      const local = `"tasks-offline-${intent.revision}"`;
-      this.confirm(intent.url, local, result.etag);
-      this.options.onConfirm?.(intent.url, local, result.etag);
+      // An interrupted send may already have committed. Don't write a fresh
+      // generation for it. A merged generation cannot authorize replacing or
+      // deleting the whole document from the unmerged device copy.
+      if (changedDocument) {
+        if (!isStrongEtag(current.etag)) throw conflictError(intent.url, current.etag);
+        await this.checkInboxWrite(intent.url);
+      }
+      const result = changedDocument
+        ? await this.io.write(intent.url, current.dataset, { etag: current.etag })
+        : current;
+      if (isomorphic([...after], [...result.dataset])) {
+        const local = `"tasks-offline-${intent.revision}"`;
+        this.confirm(intent.url, local, result.etag);
+        this.options.onConfirm?.(intent.url, local, result.etag);
+      }
+      return result;
     } catch (error) {
       if (error instanceof Error && "status" in error && error.status === 412)
         throw conflictError(intent.url, null);
       throw error;
     }
-  };
+  }
+
+  /** A cached Inbox may no longer be private by the time a change is delivered.
+   * Check the actual write target too, including a new copy with its own policy. */
+  private async checkInboxWrite(url: string) {
+    const { storageUrl, webId, fetch, demo, edits } = this.options;
+    if (!edits) return;
+    const inbox = new URL("tasks/projects/inbox", storageUrl).href;
+    const folder = `${inbox}/`;
+    if (url !== `${inbox}.ttl` && !isDirectChild(url, folder)) return;
+    const { ensurePrivateTasksAccess } = await import("./access");
+    const session = { storageUrl, webId, fetch, mode: demo ? "demo" : "solid" };
+    const targets = url === `${inbox}.ttl` ? [url] : [folder, url];
+    for (const target of targets)
+      if (!(await ensurePrivateTasksAccess(session, target, webId)))
+        throw new Error("Couldn’t confirm that your Inbox is private. Check access and try again.");
+  }
   private async createOnce(url: string, dataset: Parameters<RdfIO["write"]>[1]) {
+    await this.checkInboxWrite(url);
     try {
       return await this.io.write(url, dataset, { create: true });
     } catch (error) {
@@ -1054,11 +1407,14 @@ export class TasksOffline {
 export class OfflineTaskStore extends IssuesTaskStore {
   constructor(
     options: ConstructorParameters<typeof IssuesTaskStore>[0],
-    private readonly online: () => boolean,
+    readonly online: () => boolean,
     private readonly inOrder?: TasksOffline["ordered"],
-    private readonly saved?: Pick<TasksOffline, "savedMember" | "keepMember">,
+    private readonly saved?: Pick<TasksOffline, "savedMember" | "keepMember" | "unread">,
   ) {
     super(options);
+  }
+  override get unread() {
+    return this.saved?.unread ?? false;
   }
   protected override async savedMember(url: string, modified: number) {
     return this.saved?.savedMember(url, modified);
@@ -1086,4 +1442,99 @@ export class OfflineTaskStore extends IssuesTaskStore {
     }
     return this.readProject(`${this.projects}inbox.ttl`);
   }
+}
+
+/** The only reads here are the two versions of the selected conflict. */
+export async function reviewTask(
+  storageUrl: string,
+  url: string,
+  body: Uint8Array | null,
+  fetch: typeof globalThis.fetch | undefined,
+): Promise<EditVersions> {
+  const intent = intentSchema.parse(JSON.parse(new TextDecoder().decode(body ?? new Uint8Array())));
+  if (!localDocument(storageUrl, url) || url !== intent.url || !url.endsWith(".ttl"))
+    throw new Error("Invalid task address");
+  const describe = (dataset: Resource["dataset"]) => {
+    const task = taskDetails(url, dataset);
+    if (task) {
+      const due = { due: task.dueDate, allDay: task.allDay };
+      return [
+        version(task),
+        task.description,
+        task.priority ? `Priority is ${task.priority}` : "No priority",
+        task.assignee && `Assigned to ${task.assignee}`,
+        task.recurrence && task.dueDate && humanise(task.recurrence, task.dueDate),
+        ...(task.reminders ?? []).map((alarm) => reminderLabel(alarm, due)),
+        ...(task.attachments ?? []),
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    const project = new TaskTracker(`${url}#this`, dataset, DataFactory);
+    if (!project.isTracker) throw new Error("Invalid project");
+    return [
+      project.title,
+      project.description,
+      project.archivedAt ? "Archived" : "Active",
+      project.color,
+      ...project.sections.map((row) =>
+        row.wipLimit ? `${row.name} (limit ${row.wipLimit})` : row.name,
+      ),
+      ...project.labels.map((row) => row.name),
+    ]
+      .filter(Boolean)
+      .join("\n");
+  };
+  const local = intent.after && (await parse(url, intent.after));
+  const current = fetch ? await new RdfIO(fetch).read(url).catch(() => undefined) : undefined;
+  return {
+    ...(local ? {} : { move: true }),
+    mine: local
+      ? describe(local)
+      : "The task was moved, but the original could not be removed safely. Keep the original and check both projects.",
+    theirs: current && describe(current.dataset),
+    etag: current?.etag,
+    canCopy: !!local && !!taskDetails(url, local),
+  };
+}
+
+/** A delivery stays tied to the shell session even after the Tasks page closes. */
+export function tasksReplay({
+  webId,
+  storageUrl,
+  fetch,
+  outbox,
+  mounted,
+  edits = true,
+  demo = false,
+}: {
+  webId: string;
+  storageUrl: string;
+  fetch: typeof globalThis.fetch;
+  outbox: Outbox;
+  mounted: TasksOffline | undefined;
+  edits?: boolean;
+  demo?: boolean;
+}): ReplayDelegate {
+  return (delivery, ctx) => {
+    const replay = new TasksOffline({
+      webId,
+      storageUrl,
+      fetch: (input, init) => fetch(input, { ...init, signal: ctx.signal }),
+      online: () => true,
+      outbox: () => outbox,
+      edits,
+      demo,
+      ...(mounted
+        ? {
+            onConfirm: mounted.confirm,
+            onSettled: mounted.settled,
+            baseEtag: mounted.baseEtag,
+            onApplied: mounted.markApplied,
+            wasApplied: mounted.wasApplied,
+          }
+        : { storage: safeStorage(), background: true }),
+    });
+    return replay.replay(delivery, ctx);
+  };
 }

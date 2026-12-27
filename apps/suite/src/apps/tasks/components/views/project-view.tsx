@@ -30,6 +30,7 @@ import { LabelFilterBar } from "../label-filter-bar";
 import { ProjectDot } from "../project-dot";
 import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskList } from "../task-list";
+import { UnreadTasks, useUnreadTasks } from "../unread-tasks";
 import { NoTaskMatches } from "../view-search";
 import { projectHref, useViewMode } from "../view-toggle";
 import { ViewToolsSlot } from "../view-tools";
@@ -46,6 +47,7 @@ export function ProjectView({
 }) {
   const tasks = useTasks();
   const offline = useConnectionState() !== "online";
+  const unread = useUnreadTasks() && inbox;
   const { preferences } = useTasksPreferences();
   const pathname = usePathname();
   // The sort key matches the menu, which keys views by the slash-free route.
@@ -123,7 +125,12 @@ export function ProjectView({
           <NoTaskMatches />
         </div>
       )}
-      {empty && !query && (
+      {unread && !(empty && query) && (
+        <div className={empty ? "tsk-project-empty" : undefined}>
+          <UnreadTasks empty={empty} />
+        </div>
+      )}
+      {empty && !query && !unread && (
         <div className="tsk-project-empty">
           <EmptyState
             icon={

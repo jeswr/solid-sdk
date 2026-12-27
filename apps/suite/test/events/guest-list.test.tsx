@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   createEventsRepository,
+  dayDate,
   EVENT_STATUS,
   type GuestList,
   type Invitation,
@@ -10,12 +13,14 @@ import {
   readGuestList,
   readReplies,
 } from "@jeswr/solid-events";
+import { StorageError } from "@jeswr/storage-client";
 import { DataFactory } from "n3";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { GuestListSwitch, SeenGuests } from "../../src/apps/events/components/guest-list";
 import {
   bringUpToDate,
+  guestsOn,
   type HostedList,
   useHostedList,
   useSeenList,
@@ -100,6 +105,12 @@ function store(list: GuestList | undefined = { since: SINCE, guests: [] }) {
   return { state, controller: { repository: { updateGuestList } } as never, updateGuestList };
 }
 
+it("hides old dated rows while a one-off invitation waits for its public list to refresh", () => {
+  const every = { name: "Kai", response: RSVP_RESPONSE.yes };
+  const one = { name: "Tavi", day: "2027-03-15", response: RSVP_RESPONSE.no };
+  expect(guestsOn([every, one], undefined)).toEqual([every]);
+  expect(guestsOn([every, one], one.day)).toEqual([every, one]);
+});
 it("writes every page of answers, and counts the ones from before the list", async () => {
   vi.mocked(readReplies)
     .mockResolvedValueOnce({ ...loaded(), replies: [reply("Bo")], nextOffset: 400 })
@@ -119,6 +130,38 @@ it("writes every page of answers, and counts the ones from before the list", asy
     { name: "Bo", response: yes },
     { name: "Cleo", response: yes },
   ]);
+});
+
+it("counts people who last answered before the list opened, not their dates", async () => {
+  const weekly = { ...event, repeats: "FREQ=WEEKLY", timeZone: "UTC" };
+  const { controller, state } = store();
+  const replies = [
+    reply("Bo"),
+    { ...reply("Cleo"), receivedAt: SINCE },
+    reply("Dee", -1),
+    { ...reply("Dee"), onDate: dayDate("2099-02-08") },
+    { ...reply("Early", -2), onDate: dayDate("2099-02-15") },
+    { ...reply("Early", -1), onDate: dayDate("2099-02-22") },
+  ];
+  expect(await bringUpToDate(controller, vi.fn(), weekly, loaded({ replies }))).toEqual({
+    status: "shown",
+    earlier: 2,
+  });
+  expect(state.list?.guests.map(({ name }) => name)).toEqual(["Bo", "Bo", "Dee", "Bo", "Bo"]);
+});
+it("does not count a removed reply or a later date outside the published list as early", async () => {
+  const { controller } = store();
+  const weekly = { ...event, repeats: "FREQ=WEEKLY", timeZone: "UTC" };
+  const gone = reply("Deleted", -1);
+  const replies = [gone, { ...reply("Far"), onDate: dayDate("2099-03-01") }];
+  expect(
+    await bringUpToDate(
+      controller,
+      vi.fn(),
+      weekly,
+      loaded({ replies, deleted: new Set([gone.url]) }),
+    ),
+  ).toEqual({ status: "shown", earlier: 0 });
 });
 
 let hosted: HostedList & { retry(): void };
@@ -202,6 +245,42 @@ it.each(["slow", "refused"])("an overtaken update that is %s writes nothing", as
   expect(state.list?.guests).toEqual([{ name: "Bo", response: yes }]);
   expect(hosted.status).toBe("shown");
   expect(updateGuestList).toHaveBeenCalledTimes(2);
+});
+it.each([
+  "overtaken",
+  "deleted",
+])("doesn't publish stale names if a reply is %s while the list is being serialized", async (reason) => {
+  const gone = reply("Mallory");
+  const deleted = new Set<string>();
+  const prepared = deferred<void>();
+  const ready = deferred<void>();
+  const writes: string[][] = [];
+  const repository = {
+    async updateGuestList(
+      _: Invitation,
+      guests: (list: GuestList) => readonly ListedGuest[],
+      ensureCurrent?: () => void,
+    ) {
+      const list = { since: SINCE, guests: guests({ since: SINCE, guests: [] }) };
+      if (list.guests.some(({ name }) => name === "Mallory")) {
+        prepared.resolve();
+        await ready.promise;
+      }
+      ensureCurrent?.();
+      writes.push(list.guests.map((guest) => guest.name as string));
+      return list;
+    },
+  };
+  const update = (replies: Reply[]) =>
+    bringUpToDate({ repository } as never, fetch, event, loaded({ replies, deleted }));
+  const first = update([reply("Bo"), gone]);
+  await prepared.promise;
+  if (reason === "overtaken") await update([reply("Bo")]);
+  else deleted.add(gone.url);
+  ready.resolve();
+  if (reason === "overtaken") await expect(first).rejects.toThrow("later update");
+  else expect(await first).toEqual({ status: "shown", earlier: 0 });
+  expect(writes).toEqual([["Bo"]]);
 });
 it("leaves out a reply on a later page that the host has deleted", async () => {
   const { controller, state } = store();
@@ -324,6 +403,117 @@ it("asks before it shows the list, and says who isn't on it", async () => {
   expect(retry).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  true,
+  false,
+])("regenerates the list on the latest schedule in an old tab (newer list already written: %s)", async (written) => {
+  const real = await vi.importActual<typeof import("@jeswr/solid-events")>("@jeswr/solid-events");
+  vi.mocked(readReplies).mockImplementation(real.readReplies);
+  const root = "https://host.example/";
+  const pod = createDemoPod({ root });
+  const tab = () =>
+    createEventsRepository({
+      fetch: pod.fetch,
+      storageRoot: root,
+      owner: event.organizer,
+      demo: true,
+      factory: DataFactory,
+    });
+  const repository = tab();
+  const other = tab();
+  const { url: _url, etag: _etag, ...details } = event;
+  const old = await repository.create(
+    {
+      ...details,
+      repeats: "FREQ=DAILY;COUNT=5",
+      timeZone: "UTC",
+    },
+    [],
+    "e",
+  );
+  vi.setSystemTime(Date.now() + 60_000);
+  await real.appendRsvp(pod.fetch, old, { ...reply("Bo"), repliedAt: new Date() }, "one");
+  const state = loaded(await real.readReplies(pod.fetch, old.url));
+  const refresh = (repo: typeof repository, version: Invitation) =>
+    bringUpToDate({ repository: repo } as never, pod.fetch, version, state);
+  await refresh(repository, old);
+  const newest = await other.update(old, { ...old, skippedDates: [dayDate("2099-02-01")] });
+  if (written) await refresh(other, newest);
+  expect(await refresh(repository, old)).toMatchObject({ status: "shown" });
+  const publicList = await real.readGuestList(pod.fetch, old.url, DataFactory);
+  expect(publicList?.guests.map(({ day }) => day)).toEqual([
+    "2099-02-02",
+    "2099-02-03",
+    "2099-02-04",
+    "2099-02-05",
+  ]);
+});
+it("repairs a public PUT that arrived after the other tab restored the first date", async () => {
+  const real = await vi.importActual<typeof import("@jeswr/solid-events")>("@jeswr/solid-events");
+  vi.mocked(readReplies).mockImplementation(real.readReplies);
+  const root = "https://host.example/";
+  const pod = createDemoPod({ root });
+  const options = {
+    fetch: pod.fetch,
+    storageRoot: root,
+    owner: event.organizer,
+    demo: true,
+    factory: DataFactory,
+  };
+  const other = createEventsRepository(options);
+  const { url: _url, etag: _etag, ...details } = event;
+  const all = await other.create(
+    { ...details, repeats: "FREQ=DAILY;COUNT=5", timeZone: "UTC" },
+    [],
+    "e",
+  );
+  vi.setSystemTime(Date.now() + 60_000);
+  await real.appendRsvp(pod.fetch, all, { ...reply("Bo"), repliedAt: new Date() }, "one");
+  const state = loaded(await real.readReplies(pod.fetch, all.url));
+  const guests = ({ since }: GuestList) => real.listedGuests(state.replies, all, since);
+  const original = await other.updateGuestList(all, guests);
+  expect(original?.guests.map(({ day }) => day)).toEqual([
+    "2099-02-01",
+    "2099-02-02",
+    "2099-02-03",
+    "2099-02-04",
+  ]);
+  const skipped = await other.update(all, { ...all, skippedDates: [dayDate("2099-02-01")] });
+  let writes = 0;
+  const fetch: typeof pod.fetch = async (input, init) => {
+    if (init?.method === "PUT" && String(input).endsWith("/guest-list.ttl") && ++writes === 1) {
+      const restored = await other.update(skipped, { ...skipped, skippedDates: [] });
+      // The current list already says Feb 1–4. Restoring the date doesn't change its version.
+      expect(await other.updateGuestList(restored, guests)).toEqual(original);
+    }
+    return pod.fetch(input, init);
+  };
+  const repository = createEventsRepository({ ...options, fetch });
+  const result = await bringUpToDate({ repository } as never, fetch, skipped, state);
+  expect(result.status).toBe("shown");
+  expect((await real.readGuestList(pod.fetch, all.url, DataFactory))?.guests).toEqual(
+    original?.guests,
+  );
+  expect(writes).toBe(2);
+});
+it("stops a refresh when reloading the invitation shows the host hid the list", async () => {
+  const updateGuestList = vi.fn().mockRejectedValue(
+    new StorageError("precondition-failed", {
+      url: event.url,
+      method: "PUT",
+      status: 412,
+    }),
+  );
+  const read = vi.fn().mockResolvedValue({ ...event, guestListVisible: false });
+  const controller = { repository: { updateGuestList, read } } as never;
+  await expect(bringUpToDate(controller, fetch, event, loaded())).resolves.toEqual({
+    status: "off",
+    earlier: 0,
+  });
+  expect(read).toHaveBeenCalledWith(event.url);
+  expect(updateGuestList).toHaveBeenCalledOnce();
+  expect(readReplies).not.toHaveBeenCalled();
+});
 it("works from the host's switch to the guest's page on one pod", async () => {
   const real = await vi.importActual<typeof import("@jeswr/solid-events")>("@jeswr/solid-events");
   vi.mocked(readReplies).mockImplementation(real.readReplies);
@@ -350,6 +540,25 @@ it("works from the host's switch to the guest's page on one pod", async () => {
   expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([
     { name: "Cleo", response: yes },
   ]);
+  // Another tab can delete a reply without the old tab knowing about it. Even if it
+  // refreshes the public document afterwards, its stale snapshot cannot put Cleo back.
+  const other = createEventsRepository({
+    fetch: pod.fetch,
+    storageRoot: Root,
+    owner: `${Root}me`,
+    demo: true,
+    factory: DataFactory,
+  });
+  // A tab last read before Cleo answered. Its empty snapshot must not clear the name.
+  await bringUpToDate({ repository: other } as never, pod.fetch, listed, loaded());
+  expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([
+    { name: "Cleo", response: yes },
+  ]);
+  await other.removeReply(listed, (replies[0] as Reply).url);
+  await bringUpToDate({ repository: other } as never, pod.fetch, listed, loaded());
+  expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([]);
+  await bringUpToDate({ repository } as never, pod.fetch, listed, loaded({ replies }));
+  expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([]);
   await repository.hideGuestList(listed);
   expect(await real.readGuestList(pod.fetch, listed.url, DataFactory)).toBeUndefined();
 });

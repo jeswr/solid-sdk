@@ -13,6 +13,7 @@ import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { importDocument } from "../src/apps/docs/editor/import-document";
 import { deleteDocument, restoreDocument } from "../src/apps/docs/editor/operations";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
+import { jsonFootnotes, readNote } from "../src/apps/docs/lib/editor/footnotes";
 import {
   buildDocument,
   type DocsStore,
@@ -112,12 +113,7 @@ it.each([
         );
   const imported = await importDocument(file as unknown as File, session, vi.fn());
   expect(imported.skipped).toEqual(
-    format === "DOCX"
-      ? [
-          { label: "Footnotes moved to the end", count: 1, kept: true },
-          { label: "Some formatting may differ from the original", count: 1 },
-        ]
-      : [],
+    format === "DOCX" ? [{ label: "Some formatting may differ from the original", count: 1 }] : [],
   );
   const runtime = client();
   await runtime.open(imported.url);
@@ -131,6 +127,15 @@ it.each([
   try {
     expect(remote.getMap("document").get("instanceId")).toBe(runtime.stored?.data.instanceId);
     expect(yDocToProsemirrorJSON(remote)).toEqual(content);
+    const ids = jsonFootnotes(content);
+    expect(ids).toHaveLength(format === "DOCX" ? 1 : 0);
+    for (const id of ids) {
+      const note = readNote(remote, id);
+      expect(note).toEqual(readNote(runtime.doc, id));
+      expect(note).toMatchObject([
+        { type: "paragraph", content: [{ text: "This footnote must be reported and omitted." }] },
+      ]);
+    }
   } finally {
     remote.destroy();
   }

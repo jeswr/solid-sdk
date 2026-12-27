@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 /**
@@ -6,9 +7,10 @@
  * advertises nothing, so it derives nothing and keeps its labels; `SUITE_TEST_CAPS` overrides win.
  */
 
-import { createPodClient, type StorageClient } from "@jeswr/storage-client";
+import type { StorageClient } from "@jeswr/storage-client";
 import { deriveSuiteCaps } from "@jeswr/suite-sdk/react";
 import { useEffect, useMemo, useState } from "react";
+import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { type CapFlags, type HomeCaps, homeCaps } from "../lib/permissions/caps";
@@ -35,10 +37,7 @@ export function discoverCaps(
   const identity = `${session.webId}\u0000${session.storageUrl}`;
   const hit = discoveries.get(session.fetch);
   if (hit?.identity === identity) return hit.value;
-  const value: Promise<Discovered | undefined> = createPodClient({
-    storage: session.storageUrl,
-    fetch: session.fetch,
-  }).then(
+  const value: Promise<Discovered | undefined> = openPodClient(session).then(
     ({ storage, features, description }) => ({
       flags: deriveSuiteCaps(features),
       storage,

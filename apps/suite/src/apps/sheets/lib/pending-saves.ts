@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
@@ -40,6 +41,7 @@ export function createPendingSaves() {
     let title = initial.metadata.title;
     let storedTitle = title;
     let dropped = false;
+    let edit = Symbol();
     let snapshotCurrent = false;
     let restoring = false;
     let restorePublished = false;
@@ -221,6 +223,7 @@ export function createPendingSaves() {
     const flush = () => (opened.readOnly ? Promise.resolve() : queue.flush()).then(releaseIdle);
     const schedule = (next: () => Snapshot) => {
       if (opened.readOnly) return;
+      edit = Symbol();
       read = next;
       queue.schedule(() => {
         local = read();
@@ -283,6 +286,9 @@ export function createPendingSaves() {
           queue.setOnline(opened.readOnly ? false : online);
         publish();
       },
+      get edit() {
+        return edit;
+      },
       get dirty() {
         return queue.dirty;
       },
@@ -336,6 +342,10 @@ export function createPendingSaves() {
       setReadOnly(readOnly = true) {
         if (!readOnly && !opened.readOnly) return;
         opened = { ...opened, readOnly };
+        if (!readOnly) {
+          edit = Symbol();
+          service.resumeWriting?.(initial.container);
+        }
         // Stop timers and capture the engine getter without discarding its pending edit.
         // Restored Write resumes with the registry's current connectivity.
         queue.setOnline(readOnly ? false : online);
@@ -351,6 +361,7 @@ export function createPendingSaves() {
         void flush();
       },
       reset(next: OpenedWorkbook) {
+        edit = Symbol();
         snapshotCurrent = false;
         opened = next;
         seen = next.snapshot;
@@ -368,6 +379,7 @@ export function createPendingSaves() {
         releaseIdle();
       },
       drop() {
+        edit = Symbol();
         dropped = true;
         queue.reset();
         settle();

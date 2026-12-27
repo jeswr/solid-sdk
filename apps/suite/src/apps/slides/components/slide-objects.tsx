@@ -15,6 +15,7 @@ import {
   textRoom,
   textSizeOf,
 } from "../lib/objects";
+import { entranceOf, type Reveal, revealMark } from "../lib/reveal";
 import { type PictureMode, SlidePicture } from "./slide-picture";
 import { FitText, SlideMarkdown } from "./slide-text";
 
@@ -103,17 +104,25 @@ export function ObjectText({ object, children }: { object: SlideObject; children
 export function ObjectView({
   object,
   mode,
+  reveal,
   onSize,
   children,
 }: {
   object: SlideObject;
   mode: PictureMode;
+  /** How far the slide has come while presenting; everything is there without it. */
+  reveal?: Reveal | undefined;
   onSize?: ((size: { width: number; height: number }) => void) | undefined;
   /** The editor for its text, while someone writes in it. */
   children?: ReactNode;
 }) {
+  const entrance = entranceOf(object);
   return (
-    <div className="sld-object" style={placeOf(object)}>
+    <div
+      className="sld-object"
+      style={placeOf(object)}
+      {...(reveal && entrance && revealMark(object.entranceClick ?? 0, entrance, reveal))}
+    >
       {object.image ? (
         <SlidePicture
           url={object.image}
@@ -135,13 +144,15 @@ export function SlideObjects({
   objects = [],
   behind,
   mode,
+  reveal,
 }: {
   objects: readonly SlideObject[] | undefined;
   /** Those drawn behind the slide's title and text, or those in front. */
   behind: boolean;
   mode: PictureMode;
+  reveal?: Reveal | undefined;
 }) {
   return objects
     .filter((object) => !!object.behindText === behind)
-    .map((object) => <ObjectView key={object.id} object={object} mode={mode} />);
+    .map((object) => <ObjectView key={object.id} object={object} mode={mode} reveal={reveal} />);
 }

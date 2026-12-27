@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { type SharingPerson, validatePersonEntry } from "@jeswr/suite-ui";
 
@@ -58,6 +59,12 @@ export function typedRecipient(
   const person = offered.find(({ webId }) => webId === match?.webId);
   if (person) return { person, typed: false };
   if (match?.webId) return already(match.displayName ?? value);
+  if (
+    !match &&
+    value &&
+    offered.some((choice) => folded(choice.displayName ?? "").includes(folded(value)))
+  )
+    return { error: "Choose the person you mean from the list." };
   // No one, or a contact without an address: say what can be entered instead.
   return result.valid ? { person: result.person, typed: false } : { error: result.message };
 }

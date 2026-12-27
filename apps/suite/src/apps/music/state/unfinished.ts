@@ -1,8 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * What the person asked for and this device has not finished, kept for the next time Music opens:
  * the sharing that has to end, and the files of deleted songs. It belongs to one account.
  */
+import { isStrongEtag } from "@/lib/strong-etag";
+
 type Account = { readonly webId: string; readonly storageUrl: string };
 const keyOf = (prefix: string, { webId, storageUrl }: Account) =>
   `${prefix}${JSON.stringify([webId, storageUrl])}`;
@@ -61,14 +64,20 @@ interface DeletedFiles {
   /** When they were deleted, or 0 once that can't be undone any more. */
   readonly at: number;
   readonly files: readonly string[];
+  /** Without a matching copy of this version in Trash, leave the original alone. */
+  readonly versions?: Readonly<Record<string, string>>;
 }
 const isDeletedFiles = (value: unknown): value is DeletedFiles => {
-  const { id, at, files } = (value ?? {}) as Partial<DeletedFiles>;
+  const { id, at, files, versions } = (value ?? {}) as Partial<DeletedFiles>;
   return (
     typeof id === "string" &&
     typeof at === "number" &&
     Array.isArray(files) &&
-    files.every((file) => typeof file === "string")
+    files.every((file) => typeof file === "string") &&
+    (versions === undefined ||
+      (versions !== null &&
+        typeof versions === "object" &&
+        Object.values(versions).every(isStrongEtag)))
   );
 };
 /**
@@ -77,7 +86,10 @@ const isDeletedFiles = (value: unknown): value is DeletedFiles => {
  */
 export function deletedFiles(
   account: Account,
-  remove: (files: readonly string[]) => Promise<readonly string[]>,
+  remove: (
+    files: readonly string[],
+    versions?: Readonly<Record<string, string>>,
+  ) => Promise<readonly string[]>,
 ) {
   const store = kept(FILES_PREFIX, account, isDeletedFiles);
   const find = (id: string) => store.load().find((entry) => entry.id === id && entry.at > 0);
@@ -97,7 +109,10 @@ export function deletedFiles(
           store.load().flatMap((one) => (one.id !== entry.id && one.at > 0 ? one.files : [])),
         );
         const unneeded = entry.files.filter((file) => !offered.has(file));
-        const files = await remove(unneeded).catch(() => unneeded);
+        const files = await (entry.versions
+          ? remove(unneeded, entry.versions)
+          : remove(unneeded)
+        ).catch(() => unneeded);
         store.change((now) => [
           ...now.filter(others(entry.id)),
           ...(files.length ? [{ ...entry, at: 0, files }] : []),
@@ -105,9 +120,27 @@ export function deletedFiles(
       }
     });
   return {
+    /** A replaced picture can also belong to a deleted song whose Undo is still open. */
+    async discard(
+      files: readonly string[],
+      versions?: Readonly<Record<string, string>>,
+    ): Promise<void> {
+      if (!files.length) return;
+      const id = crypto.randomUUID();
+      store.change((now) => [...now, { id, at: 0, files, ...(versions && { versions }) }]);
+      await finish((entry) => entry.id === id);
+    },
     /** Remembers them; without `whileOffered` they are deleted when Music next looks. */
-    keep(files: readonly string[], id: string = crypto.randomUUID()): string {
-      if (files.length) store.change((now) => [...now, { id, at: Date.now(), files }]);
+    keep(
+      files: readonly string[],
+      id: string = crypto.randomUUID(),
+      versions?: Readonly<Record<string, string>>,
+    ): string {
+      if (files.length)
+        store.change((now) => [
+          ...now,
+          { id, at: Date.now(), files, ...(versions && { versions }) },
+        ]);
       return id;
     },
     /** Deletes them once Undo has been offered for `ms` and is not `held` open; `ended` is told. */

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6
@@ -84,6 +85,8 @@ export interface ShapeConstraint {
   maxInclusive?: number;
   /** `sh:minLength` (minimum string length), if declared. */
   minLength?: number;
+  /** `sh:maxLength` (maximum string length), if declared. */
+  maxLength?: number;
   /** The skolemized IRI of the property shape (was a blank node). */
   shapeIri: string;
 }
@@ -632,6 +635,8 @@ export function parseShapes(
       if (maxInclusive !== undefined) constraint.maxInclusive = maxInclusive;
       const minLength = parameterNumber(graph, propObj, "minLength");
       if (minLength !== undefined) constraint.minLength = minLength;
+      const maxLength = parameterNumber(graph, propObj, "maxLength");
+      if (maxLength !== undefined) constraint.maxLength = maxLength;
       properties.push(constraint);
     }
     properties.sort((a, b) => compareStrings(a.pathIri, b.pathIri));

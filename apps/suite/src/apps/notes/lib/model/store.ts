@@ -13,6 +13,7 @@ import { AclResource, Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { listedSize } from "../../../../lib/listed-size";
 import { mapConcurrent } from "../../../../lib/parallel";
+import { isStrongEtag } from "../../../../lib/strong-etag";
 import { wacView } from "../../../../lib/wac-view";
 import { wacOnlyFetch } from "../../../../shell/share/verified-wac-adapter";
 import { uploadPodImage } from "../../../docs/lib/editor/image-upload";
@@ -55,8 +56,9 @@ import {
   type NoteLocation,
   parseNote,
 } from "./note";
+import { digest, noteDigest } from "./note-digest";
 
-/** The most names `createOnce` tries for one capture before it gives up. */
+/** The most names a create or a move tries before it gives up. */
 export const MAX_CAPTURE_NAMES = 20;
 
 export interface StoredNote extends Note {
@@ -64,6 +66,12 @@ export interface StoredNote extends Note {
   readOnly?: boolean | undefined;
   /** Local request/write order; independent of RDF dates and discarded on draft recovery. */
   localGeneration?: number;
+}
+/** A queued move records each attempted destination before sending any bytes. */
+export interface NoteMoveProgress {
+  copy: StoredNote | undefined;
+  prepare: (note: Note) => void;
+  verify: () => Promise<StoredNote>;
 }
 export interface NoteChanges {
   /** Restore saves retain the replaced title/body as a named revision atomically. */
@@ -148,7 +156,15 @@ export class NotesStore {
   private initialization?: Promise<void>;
   private generation = 0;
   /** What was last sent for a note without an answer: it may have been saved all the same. */
-  private readonly unanswered = new Map<string, Pick<Note, "title" | "body">>();
+  private readonly unanswered = new Map<
+    string,
+    {
+      words: Pick<Note, "title" | "body">;
+      from: string | null;
+      content: string;
+      input: string;
+    }
+  >();
   private readonly fired: FiredReminderStore | undefined;
   private readonly onSaved: NotesStoreOptions["saved"];
   private readonly onDeleted: NotesStoreOptions["deleted"];
@@ -232,7 +248,12 @@ export class NotesStore {
     });
     const note = parseNote(url, dataset, location);
     return (
-      note && { ...note, etag, localGeneration, ...(readOnly === undefined ? {} : { readOnly }) }
+      note && {
+        ...note,
+        etag: isStrongEtag(etag) ? etag : null,
+        localGeneration,
+        ...(readOnly === undefined ? {} : { readOnly }),
+      }
     );
   }
 
@@ -390,18 +411,19 @@ export class NotesStore {
    */
   private async stored(note: Note, etag: string | null): Promise<StoredNote> {
     const localGeneration = ++this.generation;
-    if (etag !== null) {
+    if (isStrongEtag(etag)) {
       const saved = { ...note, etag, localGeneration };
       this.seen.set(note.url, saved);
       return saved;
     }
-    const same = ({ title, body, modified, labels, reminder, repeat }: Note) =>
-      JSON.stringify([title, body, modified, [...labels].sort(), reminder, repeat]);
     // The note is saved whatever this finds: without a version, its next save merges.
     const latest = await this.read(note.url).catch(() => undefined);
     return {
       ...note,
-      etag: latest && same(latest) === same(note) ? latest.etag : null,
+      etag:
+        latest && isStrongEtag(latest.etag) && noteDigest(latest) === noteDigest(note)
+          ? latest.etag
+          : null,
       localGeneration,
     };
   }
@@ -414,8 +436,10 @@ export class NotesStore {
     const dot = filename.lastIndexOf(".");
     const stem = dot > 0 ? filename.slice(0, dot) : filename;
     const extension = dot > 0 ? filename.slice(dot) : "";
-    for (let suffix = 1; ; suffix++) {
-      const url = `${container}${stem}${suffix === 1 ? "" : `-${suffix}`}${extension}`;
+    for (let suffix = 1; suffix <= MAX_CAPTURE_NAMES; suffix++) {
+      // A busy folder may already contain many notes with the same title.
+      const name = suffix === MAX_CAPTURE_NAMES ? crypto.randomUUID() : suffix;
+      const url = `${container}${stem}${suffix === 1 ? "" : `-${name}`}${extension}`;
       const location = this.scope(url);
       const dataset = await build(url);
       try {
@@ -430,6 +454,7 @@ export class NotesStore {
         throw error;
       }
     }
+    throw new Error("No free name for this note");
   }
 
   async create(input: NoteChanges = {}, origin: NoteOrigin = {}): Promise<StoredNote> {
@@ -520,9 +545,8 @@ export class NotesStore {
       if (etag === null) throw new NoteConflictError(note.url);
       saved = await this.write(note, input, etag);
     } catch (error) {
-      // A restored version replaces the whole note, so there is nothing to merge.
-      if (!(error instanceof NoteConflictError) || input.preserveCurrent) throw error;
-      ({ saved, from } = await this.saveMerged(note, input, error));
+      if (!(error instanceof NoteConflictError)) throw error;
+      ({ saved, from } = await this.saveMerged(note, input, error, etag));
     }
     this.recordOverdueIdentity(note, saved);
     // A save always sends the version it replaces (writeRdf refuses one without).
@@ -536,15 +560,37 @@ export class NotesStore {
     note: Note,
     input: NoteChanges,
     conflict: NoteConflictError,
+    etag: string | null,
   ): Promise<{ saved: StoredNote; from: string | null }> {
-    let sent = this.unanswered.get(note.url);
+    const last = this.unanswered.get(note.url);
+    let sent = last?.from === etag ? last : undefined;
+    // A restore replaces the whole note. A retry can recognize the exact
+    // restore that landed, but must never merge it into another version.
+    if (input.preserveCurrent && !sent) throw conflict;
     for (let attempt = 1; ; attempt++) {
       const latest = await this.read(note.url).catch((error) => {
         // Moved or deleted since: the person decides, as for any other change they can't share.
         if (error instanceof RdfFetchError && error.status === 404) throw conflict;
         throw error;
       });
-      if (!latest) throw conflict;
+      // A deleted note's address can be reused. A different note there
+      // must never inherit a pending edit, even when the words match.
+      if (
+        !latest ||
+        !isStrongEtag(latest.etag) ||
+        latest.instanceId !== note.instanceId ||
+        latest.created !== note.created ||
+        latest.creator !== note.creator
+      )
+        throw conflict;
+      // A lost reply may be the only link between a queued move and the new
+      // version. Only a read-back of the exact write can supply that link.
+      if (sent && sent.from !== null && sent.content === noteDigest(latest)) {
+        this.unanswered.delete(note.url);
+        if (sent.input === digest(JSON.stringify(input))) return { saved: latest, from: sent.from };
+        this.onSaved?.(note.url, sent.from, latest.etag);
+      }
+      if (input.preserveCurrent) throw conflict;
       // Two people set different reminders: neither can stand for the other.
       if (
         input.reminder !== undefined &&
@@ -554,7 +600,12 @@ export class NotesStore {
       )
         throw conflict;
       // An earlier save of these same words, whose answer was lost, is not someone else's change.
-      const base = sent?.title === latest.title && sent.body === latest.body ? latest : note;
+      // An unanswered attempt only identifies the words. Preserve label
+      // changes made meanwhile by still comparing labels with the original.
+      const base =
+        sent?.words.title === latest.title && sent.words.body === latest.body
+          ? { ...note, ...sent.words }
+          : note;
       const merged = mergeNotes(
         base,
         {
@@ -610,7 +661,12 @@ export class NotesStore {
         throw new NoteConflictError(note.url, { cause: error });
       if (error instanceof ResourceWriteError && error.status === 403)
         throw new NotePermissionError(note.url, ++this.generation, error);
-      this.unanswered.set(note.url, sent);
+      this.unanswered.set(note.url, {
+        words: sent,
+        from: etag,
+        content: noteDigest(parseNote(note.url, dataset, note.location) as Note),
+        input: digest(JSON.stringify(input)),
+      });
       throw error;
     }
   }
@@ -635,7 +691,11 @@ export class NotesStore {
     }
   }
 
-  private async move(note: StoredNote, action: NoteAction): Promise<StoredNote> {
+  async move(
+    note: StoredNote,
+    action: NoteAction,
+    progress?: NoteMoveProgress,
+  ): Promise<StoredNote> {
     this.scope(note.url, note.location);
     const state = stateAfter(note, action);
     if (state.status === note.location) return note;
@@ -643,28 +703,42 @@ export class NotesStore {
     await this.assertMovable(note);
     await this.ensureContainers();
     const filename = new URL(note.url).pathname.split("/").at(-1) as string;
-    const moved = await this.allocate(this.containers[state.status], filename, (url) => {
-      // Relink every entity, including foreign/imported IDs, without carrying a
-      // predecessor back into the old resource. No content revision is added by a move.
-      const revisions: Revision[] = note.revisions.map((revision, index) => ({
-        ...revision,
-        id: revision.id.startsWith(`${note.url}#`)
-          ? `${url}${revision.id.slice(note.url.length)}`
-          : `${url}#imported-${index}`,
+    if (progress?.copy) this.scope(progress.copy.url, state.status);
+    let moved =
+      progress?.copy ??
+      (await this.allocate(this.containers[state.status], filename, (url) => {
+        // Relink every entity, including foreign/imported IDs, without carrying a
+        // predecessor back into the old resource. No content revision is added by a move.
+        const revisions: Revision[] = note.revisions.map((revision, index) => ({
+          ...revision,
+          id: revision.id.startsWith(`${note.url}#`)
+            ? `${url}${revision.id.slice(note.url.length)}`
+            : `${url}#imported-${index}`,
+        }));
+        for (const [index, revision] of revisions.entries())
+          revision.wasRevisionOf = revisions[index + 1]?.id;
+        const dataset = buildNote(url, {
+          ...this.input(note),
+          priorRevisions: revisions,
+          now: new Date(revisions[0]?.generatedAt ?? note.modified ?? this.now()),
+          reminder: state.status === "trashed" ? null : note.reminder,
+          trashedAt: state.status === "trashed" ? this.now() : undefined,
+          previousContainer:
+            state.status === "trashed" ? this.containers[state.previous] : undefined,
+        });
+        new NoteDoc(documentSubject(url), dataset, DataFactory).modified = this.now();
+        if (progress) progress.prepare(parseNote(url, dataset, state.status) as Note);
+        return dataset;
       }));
-      for (const [index, revision] of revisions.entries())
-        revision.wasRevisionOf = revisions[index + 1]?.id;
-      const dataset = buildNote(url, {
-        ...this.input(note),
-        priorRevisions: revisions,
-        now: new Date(revisions[0]?.generatedAt ?? note.modified ?? this.now()),
-        reminder: state.status === "trashed" ? null : note.reminder,
-        trashedAt: state.status === "trashed" ? this.now() : undefined,
-        previousContainer: state.status === "trashed" ? this.containers[state.previous] : undefined,
+    // After an interruption the original might be the only intact copy.
+    // Re-read the recorded destination immediately before deleting anything.
+    if (progress) moved = await progress.verify();
+    // With no usable PUT validator, stored() only supplies one for the
+    // exact note we sent. A failed or different read must keep the source.
+    if (!isStrongEtag(moved.etag))
+      throw new NoteMoveUncertainError(note.url, moved.url, {
+        cause: new ConcurrencyValidatorError(moved.url),
       });
-      new NoteDoc(documentSubject(url), dataset, DataFactory).modified = this.now();
-      return dataset;
-    });
     this.recordOverdueIdentity(note, moved);
     try {
       await this.remove(note.url, sourceEtag);

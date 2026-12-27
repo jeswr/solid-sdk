@@ -27,6 +27,8 @@ export {
   type RestoreDelta,
   type RevokeChange,
   type RevokePlan,
+  removalUnsupported,
+  UncheckedAccessError,
 } from "./revoke";
 export { roleForModes } from "./roles";
 export type {

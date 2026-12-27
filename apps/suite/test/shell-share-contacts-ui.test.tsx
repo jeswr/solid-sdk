@@ -1,4 +1,6 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -83,8 +85,34 @@ it("says when a contact has no account ID", async () => {
   type("bram");
   expect(await screen.findByText(/no account ID in Contacts for Bram Hill/)).toBeTruthy();
 });
-function shareWithBo(caps = wacShareCapabilities) {
+
+it.each([
+  [true, false],
+  [false, true],
+  [false, false],
+])("Enter checks for missing namesakes (%s) or an incomplete book (%s)", async (namesake, broken) => {
+  book(
+    { displayName: "Bo Lind", webId: BO },
+    ...(namesake ? [{ displayName: "Bo Hill" }] : []),
+    ...(broken ? ["unavailable"] : []),
+  );
+  render(<Picker />);
+  type("bo");
+  await screen.findByRole("option", { name: /Bo Lind/ });
+  if (broken) await screen.findByText(/Some contacts couldn't be loaded/);
+  const input = screen.getByRole("combobox", { name: "Add people" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  if (namesake || broken) {
+    expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+    expect(input).toHaveProperty("value", "bo");
+  } else {
+    expect(input).toHaveProperty("value", "");
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+});
+function shareWithBo(caps = wacShareCapabilities, incomplete = false) {
   vi.mocked(loadSharingContacts).mockResolvedValue({
+    incomplete,
     people: [
       { displayName: "Bo Lind", webId: BO },
       { displayName: "Kit Lane", webId: KIT },
@@ -127,6 +155,26 @@ function shareWithBo(caps = wacShareCapabilities) {
       ),
   };
 }
+it("asks for a choice when a second book might contain a namesake", async () => {
+  shareWithBo(wacShareCapabilities, true);
+  const input = await screen.findByRole("combobox", { name: "Add people" });
+  type("bo");
+  await screen.findByRole("option", { name: /Bo Lind/ });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input).toHaveProperty("value", "bo");
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+  fireEvent.click(screen.getByRole("option", { name: /Bo Lind/ }));
+  expect(input).toHaveProperty("value", "");
+});
+it("keeps the full name for the sharer to check when only one book loaded", async () => {
+  const { add } = shareWithBo(wacShareCapabilities, true);
+  const input = await screen.findByRole("combobox", { name: "Add people" });
+  type("Bo Lind");
+  await screen.findByRole("option", { name: /Bo Lind/ });
+  add();
+  expect(input).toHaveProperty("value", "Bo Lind");
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+});
 it("shares with a contact found by name, with no contacts passed by the app", async () => {
   const dialog = shareWithBo();
   await dialog.pick();
@@ -220,6 +268,37 @@ it("tells someone whose access was saved although the answer was lost", async ()
   await vi.waitFor(() =>
     expect(screen.queryByRole("button", { name: /Remove Bo Lind/ })).toBeNull(),
   );
+});
+
+it.each([
+  "role",
+  "expiry",
+  "inherited",
+  "pending",
+])("doesn't send an invitation on a different or unconfirmed grant after a lost answer (%s)", async (difference) => {
+  const dialog = shareWithBo();
+  await dialog.pick();
+  fireEvent.change(note(), { target: { value: "For Sunday" } });
+  const load = vi.spyOn(dialog.adapter, "load").mockResolvedValue({
+    canManage: true,
+    general: { mode: "restricted" },
+    people: [
+      { webId: ME, role: "owner" },
+      {
+        webId: BO,
+        role: difference === "role" ? "editor" : "viewer",
+        ...(difference === "expiry" ? { expires: new Date(0) } : {}),
+        ...(difference === "inherited" ? { inherited: { from: url, fromName: "Parent" } } : {}),
+      },
+    ],
+    pendingAccess: difference === "pending",
+  });
+  vi.spyOn(dialog.adapter, "setPerson").mockRejectedValueOnce(new Error("Connection lost"));
+  dialog.add();
+  await screen.findByRole("alert");
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(tellShared).not.toHaveBeenCalled();
+  expect(note().value).toBe("For Sunday");
 });
 
 it("tells nobody whose access wasn't saved", async () => {

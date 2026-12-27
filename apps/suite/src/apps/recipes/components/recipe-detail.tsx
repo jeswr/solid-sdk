@@ -100,7 +100,7 @@ export function RecipeDetail({
           to={{ recipe: undefined, cook: false, factor: 1 }}
           go={go}
         >
-          <ArrowLeft aria-hidden="true" />
+          <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" />
           All recipes
         </RouteLink>
         <span className="recipes-bar-actions">

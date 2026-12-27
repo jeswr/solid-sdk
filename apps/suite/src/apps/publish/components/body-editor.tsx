@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
+import { linkPresentation } from "@jeswr/solid-publish";
 import {
   Button,
   DropdownMenu,
@@ -40,6 +42,7 @@ import {
   ListOrdered,
   Minus,
   Quote,
+  RectangleHorizontal,
   Redo2,
   Rows2,
   Star,
@@ -50,7 +53,6 @@ import {
 } from "lucide-react";
 import {
   createContext,
-  type FormEvent,
   type KeyboardEvent,
   type ReactNode,
   type Ref,
@@ -62,12 +64,12 @@ import {
 } from "react";
 import { afterBlock, changeColumns, columnsHere, insertColumns } from "../lib/body/columns";
 import { insertPictures as insertInto, writeBelowPicture } from "../lib/body/insert";
-import { typedLink } from "../lib/body/links";
 import { looksLikeMarkdown, type OpenedBody, openBody } from "../lib/body/parse";
 import { bodyExtensions, MAX_SIDE_BY_SIDE, Picture } from "../lib/body/schema";
 import { closeBody } from "../lib/body/serialize";
 import { isOwnPicture, ownPastedHtml, PICTURE_ACCEPT } from "../lib/pictures";
 import { usePublish } from "../state/publish-context";
+import { LinkForm, type Linking } from "./link-form";
 import { usePictures } from "./private-pictures";
 
 interface PictureTools {
@@ -103,7 +105,7 @@ function PictureView({
   const src = node.attrs.src as string;
   const own = isOwnPicture(src, siteUrl);
   const { loaded, failed } = usePictures(session, own ? [src] : []);
-  const shown = own ? loaded.get(src) : src;
+  const shown = loaded.get(src);
   const near = useEditorState({ editor, selector: () => neighbours(editor, getPos) });
   const beside = near.after && node.attrs.beside === true;
   return (
@@ -117,7 +119,13 @@ function PictureView({
           // biome-ignore lint/performance/noImgElement: private bytes read as their owner
           <img src={shown} alt={node.attrs.alt} referrerPolicy="no-referrer" />
         ) : (
-          <p role="status">{failed ? "This picture couldn't be loaded." : "Loading picture…"}</p>
+          <p role="status">
+            {!own
+              ? "Picture from another site. Its address is kept."
+              : failed
+                ? "This picture couldn't be loaded."
+                : "Loading picture…"}
+          </p>
         )}
         <div className="pub-picture-tools">
           <Button
@@ -220,7 +228,7 @@ export function BodyEditor({
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [adding, setAdding] = useState(0);
-  const [linking, setLinking] = useState(false);
+  const [linking, setLinking] = useState<Linking>(false);
   const latest = useRef({ onChange, addPicture });
   latest.current = { onChange, addPicture };
   const live = useRef<Editor | null>(null);
@@ -260,7 +268,8 @@ export function BodyEditor({
       handleKeyDown: (_view, event) => {
         if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return false;
         event.preventDefault();
-        setLinking(true);
+        if (live.current?.can().setMark("link")) setLinking("link");
+        else toast.info("Put the cursor in ordinary text to add a link.");
         return true;
       },
       handleTextInput: (view, _from, _to, text) => {
@@ -352,8 +361,8 @@ function EditorTools({
   insertPictures,
 }: {
   editor: Editor;
-  linking: boolean;
-  setLinking: (open: boolean) => void;
+  linking: Linking;
+  setLinking: (open: Linking) => void;
   insertPictures: (files: readonly File[]) => Promise<void>;
 }) {
   const file = useRef<HTMLInputElement>(null);
@@ -365,6 +374,8 @@ function EditorTools({
       italic: e.isActive("italic"),
       strike: e.isActive("strike"),
       link: e.isActive("link"),
+      canLink: e.can().setMark("link"),
+      button: linkPresentation(e.getAttributes("link").title).button,
       bullets: e.isActive("bulletList"),
       numbers: e.isActive("orderedList"),
       quote: e.isActive("blockquote"),
@@ -404,11 +415,17 @@ function EditorTools({
     const at = buttons.indexOf(document.activeElement as HTMLElement);
     if (!step || at < 0) return;
     event.preventDefault();
-    buttons[(at + step + buttons.length) % buttons.length]?.focus();
+    for (let i = 1; i <= buttons.length; i++) {
+      const next = buttons[(at + step * i + buttons.length) % buttons.length];
+      if (next && !next.matches(":disabled, [aria-disabled=true]")) {
+        next.focus();
+        break;
+      }
+    }
   }
   const size = { size: 17, "aria-hidden": true } as const;
   return (
-    <Popover open={linking} onOpenChange={setLinking}>
+    <Popover open={Boolean(linking)} onOpenChange={(open) => !open && setLinking(false)}>
       <PopoverAnchor asChild>
         <div
           className="pub-tools"
@@ -417,7 +434,7 @@ function EditorTools({
           aria-label="Formatting"
           onKeyDown={move}
         >
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="sm" className="pub-style">
                 <span className="sr-only">Text style: </span>
@@ -425,16 +442,22 @@ function EditorTools({
                 <ChevronDown size={14} aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+            <DropdownMenuContent
+              align="start"
+              onCloseAutoFocus={(event) => {
+                if (!editor.isDestroyed && editor.view.hasFocus()) event.preventDefault();
+              }}
+            >
               {STYLES.map(([name, level]) => (
                 <DropdownMenuItem
                   key={name}
-                  onSelect={() =>
-                    // After the menu has given focus back.
-                    setTimeout(() =>
-                      level ? run().setHeading({ level }).run() : run().setParagraph().run(),
-                    )
-                  }
+                  onSelect={() => {
+                    if (level) editor.commands.setHeading({ level });
+                    else editor.commands.setParagraph();
+                    // Restore the selection in this event. The next key can arrive
+                    // before a timer or the editor's deferred focus command runs.
+                    editor.view.focus();
+                  }}
                 >
                   <span className="pub-style-name" data-level={level}>
                     {name}
@@ -451,7 +474,20 @@ function EditorTools({
             () => run().toggleStrike().run(),
             state.strike,
           )}
-          {tool("Link", <Link2 {...size} />, () => setLinking(true), state.link)}
+          {tool(
+            "Link",
+            <Link2 {...size} />,
+            () => setLinking("link"),
+            state.link && !state.button,
+            !state.canLink,
+          )}
+          {tool(
+            "Button",
+            <RectangleHorizontal {...size} />,
+            () => setLinking("button"),
+            state.button,
+            !state.canLink,
+          )}
           <span className="pub-tools-gap" />
           {tool(
             "Bulleted list",
@@ -515,8 +551,20 @@ function EditorTools({
           />
         </div>
       </PopoverAnchor>
-      <PopoverContent align="start" className="pub-link-form" aria-label="Link">
-        <LinkForm editor={editor} close={() => setLinking(false)} />
+      <PopoverContent
+        align="start"
+        className="pub-link-form"
+        aria-label="Link"
+        onEscapeKeyDown={(event) => {
+          event.preventDefault();
+          setLinking(false);
+          if (!editor.isDestroyed) editor.view.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!editor.isDestroyed && editor.view.hasFocus()) event.preventDefault();
+        }}
+      >
+        <LinkForm asButton={linking === "button"} editor={editor} close={() => setLinking(false)} />
       </PopoverContent>
     </Popover>
   );
@@ -576,72 +624,5 @@ function ColumnsMenu({ editor, full }: { editor: Editor; full: boolean }) {
         {item("Delete this column", "remove")}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-function LinkForm({ editor, close }: { editor: Editor; close: () => void }) {
-  const id = useId();
-  const current = editor.getAttributes("link").href as string | undefined;
-  const [value, setValue] = useState(current ?? "");
-  const [error, setError] = useState("");
-  function apply(event: FormEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    const href = typedLink(value);
-    if (!href) {
-      setError("Enter a web address, such as example.org, or an email address.");
-      return;
-    }
-    const chain = editor.chain().focus();
-    if (editor.state.selection.empty && !current)
-      chain
-        .insertContent({
-          type: "text",
-          text: value.trim(),
-          marks: [{ type: "link", attrs: { href } }],
-        })
-        .run();
-    else chain.extendMarkRange("link").setLink({ href }).run();
-    close();
-  }
-  return (
-    <form onSubmit={apply}>
-      <Label htmlFor={id}>Link to</Label>
-      <Input
-        id={id}
-        value={value}
-        inputMode="url"
-        autoComplete="off"
-        placeholder="example.org"
-        aria-invalid={Boolean(error)}
-        aria-describedby={error ? `${id}-error` : undefined}
-        onChange={(event) => {
-          setValue(event.target.value);
-          setError("");
-        }}
-      />
-      {error && (
-        <p id={`${id}-error`} role="alert" className="pub-error">
-          {error}
-        </p>
-      )}
-      <div className="pub-actions">
-        {current && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              editor.chain().focus().extendMarkRange("link").unsetLink().run();
-              close();
-            }}
-          >
-            Remove link
-          </Button>
-        )}
-        <Button type="submit" size="sm">
-          {current ? "Change link" : "Add link"}
-        </Button>
-      </div>
-    </form>
   );
 }

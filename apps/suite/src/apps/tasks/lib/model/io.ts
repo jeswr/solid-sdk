@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -6,6 +7,7 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
 import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { ModelError } from "./errors";
 import { aliases, NS, node, requireHttp, Store, serialize } from "./rdf";
 
@@ -14,7 +16,6 @@ const cssSlug = "urn:npm:solid:community-server:http:slug";
 /** Browsers refuse more than 64 KiB of requests that may outlive their page, all together. */
 const KEEPALIVE_BYTES = 60 * 1024;
 let keptAlive = 0;
-const strongEtag = /^"[^"\r\n]*"$/;
 
 export interface Resource {
   url: string;
@@ -127,7 +128,7 @@ export class RdfIO {
     });
     if (phase) phase.committed = true;
     const resource = { url, dataset: new Store([...dataset]), etag: response.headers.get("ETag") };
-    if (resource.etag) return resource;
+    if (isStrongEtag(resource.etag)) return resource;
     // A transformed PUT may omit validators. Never attach a read validator to
     // different data: that could authorize overwriting or deleting another writer.
     const current = await this.read(url);
@@ -137,7 +138,7 @@ export class RdfIO {
       const slugs = stored.nodes(cssSlug);
       if (
         !generation ||
-        !strongEtag.test(current.etag ?? "") ||
+        !isStrongEtag(current.etag) ||
         stored.nodes(`${NS.LDP}contains`).size > 0 ||
         owners.length > 1 ||
         slugs.size > 1 ||
@@ -249,7 +250,6 @@ export class RdfIO {
   }
 }
 export function requireEtag(value: string | null): string {
-  if (!value || !strongEtag.test(value))
-    throw new TypeError("A strong ETag from the last read is required.");
+  if (!isStrongEtag(value)) throw new TypeError("A strong ETag from the last read is required.");
   return value;
 }

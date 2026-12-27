@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
@@ -378,8 +379,48 @@ it("routes Ctrl+K from the grid to cell links and blocks it while locked", async
   grid.remove();
 });
 
-/** Radix gives focus back in a timer, which is when a chosen command runs. */
+/** Radix gives focus back in a timer, which must not steal the next keystroke. */
 const closed = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+it.each([
+  false,
+  true,
+])("accepts Space in the grid immediately after inserting checkboxes (compact %s)", async (compact) => {
+  const f = fixture();
+  const grid = document.createElement("button");
+  document.body.append(grid);
+  const run = vi.fn(() => {
+    expect(document.activeElement).toBe(grid);
+  });
+  const tick = vi.fn();
+  grid.addEventListener("keydown", (event) => {
+    if (event.key === " " && run.mock.calls.length === 1) tick();
+  });
+  f.engine.focus = () => grid.focus();
+  const ui = await mount(
+    h(DataMenus, {
+      engine: f.engine,
+      locked: false,
+      compact,
+      insert: [{ label: "Checkbox", inGrid: true, run }],
+    }),
+  );
+  try {
+    await key(button(compact ? "Menu" : "Insert"), "ArrowDown");
+    if (compact) await click(item("Insert"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await key(item("Checkbox"), "Enter");
+    await key(document.activeElement as Element, " ");
+    expect(tick).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(100).then(() => undefined));
+    expect(document.activeElement).toBe(grid);
+    expect(run).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    await ui.unmount();
+    grid.remove();
+  }
+});
 
 it("gives the keyboard back to the cells before a command runs on them", async () => {
   const f = fixture();
@@ -520,6 +561,70 @@ it("offers the whole table first and warns before sorting only some of its cells
   await click(item("Sort range"));
   expect(labels()[1]).toBe("Only the selected rows (A2:C4)");
   await rows.unmount();
+});
+
+it("sorts by further columns, each used once, with an order of its own", async () => {
+  const f = fixture();
+  const choices = [
+    sortChoice("table", "A1:C6"),
+    sortChoice("range", "B2:C4", {
+      narrow: true,
+      column: 1,
+      columns: [
+        { index: 1, letter: "B", heading: "Who" },
+        { index: 2, letter: "C", heading: "Amount" },
+      ],
+    }),
+  ];
+  f.engine.sortChoices = () => choices;
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  await open();
+  await click(item("Sort range"));
+  const names = (id: string) =>
+    [...document.querySelectorAll(`#${id} option`)].map((option) => option.textContent);
+  await click(button("Add another column"));
+  expect(document.activeElement?.id).toBe("sht-sort-column-2");
+  expect(names("sht-sort-column")).toEqual(["Item (column A)", "Amount (column C)"]);
+  expect(names("sht-sort-column-2")).toEqual(["Column B", "Amount (column C)"]);
+  await fill("sht-sort-column-2", "2");
+  await fill("sht-sort-direction-2", "desc");
+  await click(button("Add another column"));
+  await fill("sht-sort-direction-3", "desc");
+  // Every column is used now.
+  expect(() => button("Add another column")).toThrow();
+  await submit();
+  expect(f.engine.sortRange).toHaveBeenLastCalledWith({
+    scope: "table",
+    column: 0,
+    ascending: true,
+    header: true,
+    thenBy: [
+      { column: 2, ascending: false },
+      { column: 1, ascending: false },
+    ],
+  });
+
+  // It starts afresh, and one taken out is free again.
+  await open();
+  await click(item("Sort range"));
+  expect(document.querySelector("#sht-sort-column-2")).toBeNull();
+  await click(button("Add another column"));
+  await click(button("Add another column"));
+  await click(button("Remove column 2"));
+  expect(document.activeElement).toBe(button("Add another column"));
+  expect(names("sht-sort-column-2")).toEqual(["Column B", "Amount (column C)"]);
+  await click(button("Add another column"));
+  // Fewer cells to sort: only the columns among them stay, and none twice.
+  await scope("range");
+  await submit();
+  expect(f.engine.sortRange).toHaveBeenLastCalledWith({
+    scope: "range",
+    column: 1,
+    ascending: true,
+    header: true,
+    thenBy: [{ column: 2, ascending: true }],
+  });
+  await ui.unmount();
 });
 
 it("says which rows of totals stay and which formulas may change", async () => {
@@ -835,5 +940,19 @@ it("treats whole columns as one row, so nobody inserts or deletes them all again
   await key(item("Delete"), "ArrowRight");
   expect(item("Row").getAttribute("aria-disabled")).toBe("true");
   expect(item("Column").getAttribute("aria-disabled")).toBeNull();
+  await ui.unmount();
+});
+
+it("asks for a fresh sort choice when a table grows or moves while the dialog is open", async () => {
+  const { engine } = fixture();
+  const ui = await mount(h(DataMenus, { engine, locked: false }));
+  await open();
+  await click(item("Sort range"));
+  await click(button("Add another column"));
+  engine.sortChoices = () => [sortChoice("table", "A1:C9")];
+  await submit();
+  expect(engine.sortRange).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("range has changed");
+  expect(button("Sort").disabled).toBe(true);
   await ui.unmount();
 });

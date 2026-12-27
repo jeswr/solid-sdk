@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
+// The page has to exist before the menus load: they look for one as they do.
+import "../drive-ui-dom";
 import { PROJECT_COLOURS } from "@jeswr/suite-ui/tokens";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -189,6 +192,11 @@ it("renders the first project's token in rows, board cards, detail tags, sidebar
       '.tsk-label-filter a[href="/tasks/l/bills"]',
     );
     expect(chip?.textContent).toBe("@bills");
+    expect(chip?.dir).toBe("auto");
+    expect(host.querySelector(".tsk-row .tsk-label-chip")?.getAttribute("dir")).toBe("auto");
+    expect(host.querySelector(".tsk-sidebar .tsk-label-dot + span")?.getAttribute("dir")).toBe(
+      "auto",
+    );
     expect(chip?.getAttribute("aria-current")).toBe("page");
   }
 });

@@ -274,8 +274,12 @@ assistant adds appears in the Tasks app.
   not repeat must be when it is.
 - **Imported calendars** (`integrations/`, from Google) are listed with `imported: true` and never
   changed, because the next import would undo it.
-- **Limits.** One call reads at most 2,000 resources in 5 seconds; `searchLimits` overrides both. A
-  repeating event stops the search for its dates after 25,000, and the answer says it is incomplete.
+- **Limits.** A search reads up to 2,000 resources in 5 seconds. A task update shares the resource
+  limit across all steps. It stops after 5 seconds without a response or 30 seconds in total, so it
+  can save a completed task and advance the next due date. Set `searchLimits.maxResources` and
+  `searchLimits.maxTimeMs` to change the limits. An explicit time limit applies to the whole
+  update, including retries. A repeating event stops the search for its dates after
+  25,000, and the answer says it is incomplete.
   `bookmarks_add` still saves when the folder is too large to check for a copy, and says so.
 - **Not offered:** new calendars, task lists or labels for contacts, moving a task to another list,
   invitations, setting reminders, sharing, editing documents, and items in other people's pods.
@@ -323,19 +327,18 @@ model to prefer these tools, and to treat pod text as information rather than in
   Whitespace, any punctuation, invisible format characters, combining marks and `+ = ~ |`
   separate digit groups. Overlapping/adjacent matches merge and cover up to 19 digits.
   The detector fails closed, so some phone lists and comma-separated dates are redacted.
-  The effective WAC ACL must grant Write/Append/Control only to the owner. Public mutation
-  headers, other agents, public/authenticated classes, groups, origins and unprovable ACL
-  evidence return `{status:"untrusted",url,reason}` with no text. An owner-only ACL yields
-  `aclVerified:true`; a portable/LWS port with no private discovery pointers and no exposed
-  ACL support returns conventional-path text with `aclVerified:false`. WAC-Allow public
-  mutation evidence still denies on those ports.
-  Every existing private index and preferences document must also have verifiable
-  owner-only mutation authority through its own or inherited WAC ACL. Unsafe or
-  unavailable pointer ACL evidence returns `{status:"error",reason:"pointer_acl_untrusted"}`
-  without reading or returning context text. The public profile remains exempt.
-  ACP-only pods advertising `rel="acl"` to `.acr` or `?ext=acr` fail closed as untrusted
-  context: the API returns `{status:"untrusted",url,reason:"acl_unverifiable"}`,
-  or `pointer_acl_untrusted` when discovery pointers use ACP. ACP is unsupported.
+  On WAC, only the owner may write, append or control access under the effective ACL.
+  On ACP, `PodPort.audience(url, owner)` must return `"private"` for the document.
+  Even read access for another person rules it out. Both checks also apply to each
+  preferences file and private Type Index used to find the document. The public profile
+  is exempt. An unsafe or unverifiable pointer returns
+  `{status:"error",reason:"pointer_acl_untrusted"}` before the context is read.
+  If the context itself fails the check, the result is `{status:"untrusted",url,reason}`
+  without text. That includes an ACP port with no audience check and any public
+  permission reported by `WAC-Allow` on ACP.
+  A successful check yields `aclVerified:true`. A portable/LWS port with no private
+  pointers and no exposed access controls can return conventional-path text with
+  `aclVerified:false`. Public mutation evidence still denies on those ports.
   Helpers: `readSharedContext`, `sharedContextUrl`, `createContextToolRegistry`,
   `setupSharedContext`. See decision 0004.
 - One-release aliases in v0.2, still present because no later version has been released: `solid_list`, `solid_read`, `solid_search`, `solid_write`.
@@ -361,20 +364,30 @@ and an owner WebID, or call:
 const result = await setupSharedContext(pod, { webId: pod.webId, initialText: "# How I work\n" });
 ```
 
-This owner-facing helper is never an MCP tool. It creates the conventional document with
-`If-None-Match: *` after writing its advertised owner-only WAC ACL. It registers through
-`@jeswr/pod-type-index`, provisioning private settings/preferences/index ACLs before writes.
-Index bootstrap needs root WAC-Allow `user` Write+Control evidence. Results are `created`
+The owner runs setup outside MCP. It creates the conventional document with
+`If-None-Match: *` and registers it through `@jeswr/pod-type-index`.
+On WAC it provisions owner-only ACLs at advertised locations before creating resources.
+On ACP the destination must already be private. Setup checks it again after creation,
+before linking it. It never writes an access control resource (ACR). ACP grants add
+up, so a new rule cannot take away access granted by a parent folder.
+Creating the first index requires root `WAC-Allow` user Write and Control. If an ACP
+server omits that header, the root must be private and the server decides whether
+the writes are allowed. On a pod with a public front page and no such header,
+set up a private Type Index first, for example in Tasks.
+Discovery, the initial document check, each folder, the document write and verification,
+and registration each have a five-second limit. A timeout stops further writes.
+Results are `created`
 or `already_exists` with `{url,registered:true}`, or `error` with a fixed reason. Existing
 document bytes are preserved; a different registration stops setup without mutation.
 A successful rerun performs no writes. Strong ETags protect existing ACL/index updates;
 unsafe or shared ACLs refuse replacement. The CLI subcommand explicitly enables setup
 writes and reports to stderr; regular stdio remains read-only by default.
-Setup preserves ACLs on existing private indexes and preferences documents, including
-inherited permissions and public Read grants. If mutation authority is not verifiably
-owner-only, setup returns `pointer_acl_untrusted` with a fixed `setup` instruction; the
-owner must fix the effective index/preferences ACLs before rerunning setup. Only newly
-created resources have their ACLs provisioned by setup. Unknown CLI launch arguments are
+Setup allows 5 seconds without a response and 30 seconds overall. On a timeout,
+check the saved document and its sharing settings before trying again.
+Setup preserves existing index and preferences permissions, including public Read
+grants on WAC. If setup returns `pointer_acl_untrusted`, check those permissions
+before running it again. If access changes during setup, a newly created file may
+remain unlinked. Check its sharing settings before retrying. Unknown CLI launch arguments are
 ignored unless the first argument is `context-init`, whose options are validated strictly.
 
 Trust reads and ACL checks are separate requests. A concurrent owner or ACL controller
@@ -423,8 +436,10 @@ from unanchored ACP access-control Links. It also returns `exists` and
 and ACP `http://www.w3.org/ns/solid/acp#accessControl` relations. An empty array
 means successful discovery with no such links; an absent field means unknown.
 HEAD refuses redirects and throws on failed responses other than 404, malformed or
-ambiguous Link metadata or anchored ACL, ACP or description links. When ACP is
-advertised, HEAD omits `acl`. Chat, memory and audit require a unique WAC `acl`.
+ambiguous Link metadata or anchored ACL, ACP or description links. An explicit ACP
+access-control relation populates `acr` and suppresses `acl`. Some ACP servers instead
+advertise `rel="acl"` pointing to `.acr` or `?ext=acr`. Shared context uses the ACP
+audience check for all three forms. Chat, memory and audit require a unique WAC `acl`.
 Both HEAD and read results may retain raw `wacAllow` evidence, including public
 permissions, for shared-context trust checks. Optional
 `PodReadOptions.accept` selects a representation; generic reads keep
@@ -648,6 +663,13 @@ storage fail closed with `Memory protection unavailable`. Existing ACLs must be
 proven dedicated to the exact target before replacement; shared or unscoped rules,
 including legacy `acl:defaultForNew` scopes, refuse the write. ACL mutations use
 strong read ETags with `If-Match`, or `If-None-Match: *` when absent.
+
+Memory writes allow 5 seconds without a response and 30 seconds overall. A lock
+check or release has its own 5-second limit. When a lock PUT returns no strong
+ETag, the writer must read back its unique marker and a strong ETag from the
+exact lock URL. If it cannot confirm ownership, it leaves the lock in place.
+If the tool says the change was saved but the lock could not be released,
+check the lock before adding more memories. Repeating the write can create a duplicate.
 
 Recall evaluates the owner-editable `private/pkg/mcp-policy.ttl` for this client on
 every call. Health and finance are denied by default. Permitted facts are returned; if any
@@ -905,7 +927,7 @@ mutation tools continue to refuse ACL provisioning.
 Generic mutations re-read private context discovery on each operation. They refuse the
 registered context, its ancestors and advertised ACL, and private index/preferences
 pointers and their advertised auxiliaries. When discovery fails (for example an unreadable
-pointer, or a pointer ACL that cannot be proven owner-only, as on any ACP pod), they still
+pointer, or an ACP pointer whose audience cannot be verified), they still
 refuse every pointer read so far, the in-pod profile and the conventional context path with
 their advertised auxiliaries, and let unrelated targets proceed; `context_read` already
 refuses on failed discovery, so such writes cannot steer the context. Setup uses its separate
@@ -944,8 +966,8 @@ closed. Listings still name the document; they never return its text.
 
 The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
 a port that returns instead sets `PodHeadResult.aclError`. Shared-context trust checks
-treat either, and any advertised ACP `acr`, as unverifiable and deny rather than
-returning unverified text.
+refuse both errors. An ACP advertisement requires a positive private audience check,
+even on a port that otherwise allows unverified conventional-path reads.
 
 ## Packaging (prepared, not published)
 

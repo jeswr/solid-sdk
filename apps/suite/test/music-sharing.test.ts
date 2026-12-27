@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPlaylist, deletePlaylist, editPlaylist } from "../src/apps/music/lib/data/playlists";
 import { MusicWriteError } from "../src/apps/music/lib/model";
@@ -51,6 +52,27 @@ const withoutReceipts =
 afterEach(() => vi.restoreAllMocks());
 
 describe("sharing a playlist", () => {
+  it("marks every copy as needed before it writes that file", async () => {
+    const pod = await library();
+    const folder = await share(pod, pod.playlist.id);
+    const waiting = new Set<string>();
+    const stored: string[] = [];
+    const checked: Http = async (input, init) => {
+      const url = String(input);
+      if (method(init) === "PUT" && url.startsWith(folder) && !url.endsWith(".ttl")) {
+        expect(waiting.delete(url)).toBe(true);
+        stored.push(url);
+      }
+      return pod.http(input, init);
+    };
+    await run(checked, pod.playlist.id, {
+      needed: async (urls) => {
+        for (const url of urls) waiting.add(url);
+      },
+    });
+    expect(stored).toHaveLength(5);
+    expect(waiting.size).toBe(0);
+  });
   it("copies its songs, their cover and lyrics into a folder of its own", async () => {
     const pod = await library();
     const id = pod.playlist.id;
@@ -656,6 +678,14 @@ describe("the settings file", () => {
 });
 
 describe("a shared folder's requests", () => {
+  it.each([202, 206, 207])("do not treat %i as a completed copy or removal", async (status) => {
+    const folder = openFolder(
+      async () => new Response(null, { status }),
+      `${sharedRoot(storage)}${"a".repeat(20)}/`,
+    );
+    await expect(folder.put("x.mp3", new Blob(), "audio/mpeg")).rejects.toMatchObject({ status });
+    await expect(folder.remove(`${folder.url}x.mp3`)).rejects.toMatchObject({ status });
+  });
   it("pass on errors that are not about something missing", async () => {
     const folder = openFolder(
       async () => new Response(null, { status: 500 }),

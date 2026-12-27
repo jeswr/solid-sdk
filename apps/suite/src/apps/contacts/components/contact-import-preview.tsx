@@ -156,7 +156,9 @@ function Table({ sections, onInclude }: { sections: Section[]; onInclude: RowPro
                 <td>
                   <Include row={row} index={index} onInclude={onInclude} />
                 </td>
-                <th scope="row">{nameOf(row)}</th>
+                <th dir="auto" scope="row">
+                  {nameOf(row)}
+                </th>
                 <td>{emailsOf(row).join(", ")}</td>
                 <td>{phonesOf(row).join(", ")}</td>
                 <td className="con-import-notes">
@@ -179,7 +181,9 @@ function List({ sections, onInclude }: { sections: Section[]; onInclude: RowProp
           <li key={index}>
             <Include row={row} index={index} onInclude={onInclude} />
             <div className="con-import-person">
-              <p className="con-import-name">{nameOf(row)}</p>
+              <p dir="auto" className="con-import-name">
+                {nameOf(row)}
+              </p>
               {[...emailsOf(row), ...phonesOf(row)].map((value) => (
                 <p key={value}>{value}</p>
               ))}

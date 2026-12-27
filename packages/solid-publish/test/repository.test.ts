@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 import { checkOwnerOnly, readWac } from "@jeswr/pod-access";
 import { readGrants, setGrants } from "@jeswr/pod-access/roles";
@@ -105,10 +106,19 @@ describe("pod source, Type Index and public artifacts", () => {
     const shared = [agent(owner, "manager"), agent("https://bob.example/#me", "editor")];
     const result = await setGrants([folder], shared, { ...options, expected, ownOnly: true });
     expect(result.failed).toEqual([]);
+    const before = pod.calls.length;
     const changed = { ...live.page.data, title: "A new title" };
     await repo.publish(live.site, live.page, changed, true);
     const html = await (await pod.fetch(`${folder}index.html`)).text();
     expect(html).toContain("A new title");
+    expect(pod.calls.slice(before).filter(({ method }) => method === "PUT")).toEqual([]);
+    expect((await readGrants(folder, options)).grants).toContainEqual(
+      expect.objectContaining({
+        agent: { type: "webid", id: "https://bob.example/#me" },
+        role: "editor",
+        inherited: false,
+      }),
+    );
   });
   it("keeps updating a site whose page folder is open to everyone by a rule of its own", async () => {
     const pod = await podFixture();
@@ -126,15 +136,25 @@ describe("pod source, Type Index and public artifacts", () => {
     });
     const own = [
       grant({ type: "webid", id: owner }, "manager"),
+      grant({ type: "webid", id: "https://bob.example/#me" }, "editor"),
       grant({ type: "public" }, "viewer"),
     ];
     const expected = await readGrants(folder, options);
     const result = await setGrants([folder], own, { ...options, expected, ownOnly: true });
     expect(result.failed).toEqual([]);
+    const before = pod.calls.length;
     const changed = { ...live.page.data, title: "A new title" };
     await repo.publish(live.site, live.page, changed, true);
     const html = await (await pod.fetch(`${folder}index.html`)).text();
     expect(html).toContain("A new title");
+    expect(pod.calls.slice(before).filter(({ method }) => method === "PUT")).toEqual([]);
+    expect((await readGrants(folder, options)).grants).toContainEqual(
+      expect.objectContaining({
+        agent: { type: "webid", id: "https://bob.example/#me" },
+        role: "editor",
+        inherited: false,
+      }),
+    );
   });
   it.each([
     "wac",
@@ -213,6 +233,66 @@ describe("pod source, Type Index and public artifacts", () => {
     expect(await repo.isClosed(reopened)).toBe(false);
     expect(await isPublic("one/index.html")).toBe(true);
   });
+  it.each([
+    "wac",
+    "acp",
+  ] as const)("checks the edited source's own permissions once per publish (%s)", async (model) => {
+    const pod = await podFixture(owner, model);
+    const repo = publishRepository(pod.storage, pod.fetch, owner);
+    const created = await repo.createSite("field", siteData);
+    const page = await repo.createPage(created, "first", pageData);
+    const live = await repo.publish(created, page, page.data, true);
+    const policy = live.page.url + (model === "acp" ? ".acr" : ".acl");
+    const before = pod.calls.length;
+    await repo.publish(live.site, live.page, { ...live.page.data, title: "New title" }, false);
+    const checks = pod.calls
+      .slice(before)
+      .filter(({ method, url }) => method === "GET" && url === policy);
+    expect(checks).toHaveLength(1);
+  });
+  it.each([
+    "wac",
+    "acp",
+  ] as const)("never reopens a site closed while its public files are being refreshed (%s)", async (model) => {
+    const pod = await podFixture(owner, model);
+    const repo = publishRepository(pod.storage, pod.fetch, owner);
+    const created = await repo.createSite("field", siteData);
+    const page = await repo.createPage(created, "first", pageData);
+    const { site } = await repo.publish(created, page, page.data, true);
+    const front = repo.publicUrl(site);
+    const options = { fetch: pod.fetch, webId: owner, root, model, kind: "folder" as const };
+    let closedAt = 0;
+    const write: typeof pod.storage.write = async (url, ...args) => {
+      const result = await pod.storage.write(url, ...args);
+      if (url === `${front}index.html`) {
+        const expected = await readGrants(front, options);
+        const done = await setGrants(
+          [front],
+          expected.grants.filter(({ agent }) => agent.type === "webid" && agent.id === owner),
+          { ...options, expected, ownOnly: true },
+        );
+        expect(done.failed).toEqual([]);
+        closedAt = pod.calls.length;
+      }
+      return result;
+    };
+    const editing = publishRepository(pod.wrap({ write }), pod.fetch, owner);
+    const updated = await editing.refreshPublic(
+      await repo.saveSite(site, { ...siteData, name: "Our new site" }),
+    );
+    expect(closedAt).toBeGreaterThan(0);
+    expect(await repo.isClosed(updated)).toBe(true);
+    expect(pod.calls.slice(closedAt).filter(({ method }) => method === "PUT")).toEqual([]);
+    expect(
+      await checkOwnerOnly({
+        storage: pod.storage,
+        url: `${front}${pageData.slug}/index.html`,
+        ownerWebId: owner,
+        ...(model === "acp" ? { acpDialect: "css" as const } : {}),
+      }),
+    ).toEqual({ private: true });
+  });
+
   it("lets go of a public address whose files were all deleted in another app", async () => {
     const pod = await podFixture(owner);
     const repo = publishRepository(pod.storage, pod.fetch, owner);
@@ -416,7 +496,7 @@ describe("pod source, Type Index and public artifacts", () => {
       ifMatch: version.etag as string,
       contentType: "text/turtle",
     });
-    expect(await repo.listSites()).toEqual({ items: [], invalid: [{ url: site.url }] });
+    expect(await repo.listSites()).toEqual({ items: [], trash: [], invalid: [{ url: site.url }] });
   });
   it("refuses unsupported protocols and unavailable/changed access controls without source content", async () => {
     expect(() =>
@@ -452,7 +532,11 @@ describe("pod source, Type Index and public artifacts", () => {
     );
     const repo = publishRepository(pod.storage, pod.fetch, owner);
     const site = await repo.createSite("field", siteData);
-    expect(await noVersions.listSites()).toEqual({ items: [], invalid: [{ url: site.url }] });
+    expect(await noVersions.listSites()).toEqual({
+      items: [],
+      trash: [],
+      invalid: [{ url: site.url }],
+    });
     const weakVersions = publishRepository(
       pod.wrap({
         readRdf: async (url, options) => ({
@@ -463,8 +547,12 @@ describe("pod source, Type Index and public artifacts", () => {
       pod.fetch,
       owner,
     );
-    expect(await weakVersions.listSites()).toEqual({ items: [], invalid: [{ url: site.url }] });
-    await expect(repo.listPages(site)).resolves.toEqual({ items: [], invalid: [] });
+    expect(await weakVersions.listSites()).toEqual({
+      items: [],
+      trash: [],
+      invalid: [{ url: site.url }],
+    });
+    await expect(repo.listPages(site)).resolves.toEqual({ items: [], trash: [], invalid: [] });
     await pod.storage.create(`${root}publish/`, "ignored", {
       name: "not-a-site.txt",
       contentType: "text/plain",

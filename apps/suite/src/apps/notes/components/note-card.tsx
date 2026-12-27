@@ -117,11 +117,15 @@ const CardText = memo(
           onClick={props.onOpen}
         >
           {cover && <NoteCover {...cover} fetchImpl={props.fetchImpl} />}
-          <h3 id={id} className={title || !(items.length || excerpt) ? undefined : "sr-only"}>
+          <h3
+            dir="auto"
+            id={id}
+            className={title || !(items.length || excerpt) ? undefined : "sr-only"}
+          >
             {title ? <Marked text={title} sought={sought} /> : "Untitled note"}
           </h3>
           {excerpt && (
-            <p className="notes-excerpt">
+            <p dir="auto" className="notes-excerpt">
               <Marked text={excerpt} sought={sought} />
             </p>
           )}
@@ -141,7 +145,7 @@ const CardText = memo(
                       props.onToggle(index);
                     }}
                   />
-                  <span data-checked={item.checked}>
+                  <span data-checked={item.checked} dir="auto">
                     {item.text ? <Marked text={item.text} sought={sought} /> : "Empty item"}
                   </span>
                 </label>
@@ -342,7 +346,7 @@ export function NoteCard({
               <IconButton
                 label="Delete forever"
                 variant="ghost"
-                disabled={busy || pending}
+                disabled={busy || pending || connection !== "online"}
                 onClick={() => setDeleting(note)}
               >
                 <Trash2 size={17} aria-hidden="true" />
@@ -494,6 +498,7 @@ export function NoteCard({
       )}
       {deleting && (
         <ConfirmDialog
+          permanent
           title="Delete forever"
           description="This note will be permanently deleted from your pod."
           close={() => setDeleting(undefined)}

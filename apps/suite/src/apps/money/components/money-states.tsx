@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, ErrorState, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
@@ -84,6 +85,15 @@ export function focusMoneyHeading() {
   });
 }
 
+/** A failed refresh must keep open editors mounted, even before the first record is saved. */
+export function useWasOpen(key: string, readable: boolean) {
+  const [opened, setOpened] = useState(readable ? key : undefined);
+  useEffect(() => {
+    setOpened((previous) => (readable || previous === key ? key : undefined));
+  }, [key, readable]);
+  return opened === key;
+}
+
 /** Shared by every route, so read failures never turn into first-use empties. */
 export function MoneyContent({ children }: { children: ReactNode }) {
   const money = useMoney();
@@ -132,6 +142,9 @@ export function MoneyContent({ children }: { children: ReactNode }) {
     failedAccounts ||
     (scoped && !scopedHasData) ||
     budgetIndex;
+  const opened = useWasOpen(path, money.status !== "loading" && !wholeError);
+  // These pages know how to pause edits while their data is unavailable.
+  const keepEditors = opened && (budgetIndex || scoped?.kind === "rules");
   const failure =
     money.error ??
     problems?.find((problem) => accessDenied(problem.error))?.error ??
@@ -176,7 +189,7 @@ export function MoneyContent({ children }: { children: ReactNode }) {
           <h1 data-page-title="off">Opening Money</h1>
           <MoneyLoading />
         </>
-      ) : wholeError ? (
+      ) : wholeError && !keepEditors ? (
         <>
           <h1>
             Couldn't open {budgetIndex ? "your budget" : scoped ? `your ${scoped.kind}` : "Money"}

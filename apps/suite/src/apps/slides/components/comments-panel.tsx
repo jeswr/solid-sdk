@@ -6,9 +6,11 @@ import { Button, toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChipSearch } from "@/components/chips";
 import { OpenSharedLink } from "@/components/open-shared-link";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { useOnline } from "@/shell/lib/use-online";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
+import { key as draftKey, useCommentDrafts } from "../../docs/components/comment-drafts";
 import { CommentsSidebar, type MentionSearch } from "../../docs/components/comments-sidebar";
 import { useCommentAuthors } from "../../docs/hooks/use-comment-authors";
 import {
@@ -22,9 +24,10 @@ import { notifyMentioned } from "../../docs/lib/sharing/comment-access";
 import { commentsFolder } from "../lib/data/comment-access";
 import { commentedSlide, slideAnchor } from "../lib/slide-comments";
 import { useSlides } from "../state/slides-context";
-import type { SlideComments } from "./use-slide-comments";
+import { hasCommentDraft, type SlideComments } from "./use-slide-comments";
 
 const REFUSED = "You don't have permission to do that with the comments on this presentation.";
+const identity = (comment: DocumentComment) => draftKey({ kind: "edit", comment });
 const words = (error: unknown) => {
   const status = error instanceof Error && "status" in error ? error.status : undefined;
   return status === 401 || status === 403 ? REFUSED : commentError(error);
@@ -36,6 +39,7 @@ export default function CommentsPanel({
   deck,
   slide,
   comments,
+  open = true,
   linked,
   onLinked,
   writing,
@@ -49,6 +53,7 @@ export default function CommentsPanel({
   /** The slide being looked at: a new comment is about this one. */
   slide: Slide | undefined;
   comments: SlideComments;
+  open?: boolean;
   /** The conversation the page's address points to. */
   linked: string | undefined;
   /** It has been shown, and needn't be again when the panel is next opened. */
@@ -61,27 +66,91 @@ export default function CommentsPanel({
   onConsent: () => void;
   onClose: () => void;
 }) {
-  const { session } = useSlides();
+  const { session, store: editor } = useSlides();
   const { store, refresh, refused, may, own, threads } = comments;
+  // Use the shared comment queue and its sign-out handling. Its first key is local to
+  // the device and distinct from any document URL, even if a file changes type.
+  const drafts = useCommentDrafts(
+    editor,
+    store && {
+      webId: session.webId,
+      storageUrl: session.storageUrl,
+      url: JSON.stringify(["slides", session.mode, url]),
+      instanceId: deck.created.toISOString(),
+    },
+  );
+  // A comment can start before a new presentation has its permanent address.
+  const before = useRef({ editor, drafts });
+  useEffect(() => {
+    const previous = before.current;
+    before.current = { editor, drafts };
+    if (editor === previous.editor && !previous.drafts.backups && drafts.backups) {
+      for (const words of previous.drafts.items.values()) drafts.keep(words.target, words);
+    }
+  }, [drafts, editor]);
   const online = useOnline();
   const leftUnsaved = useLeftUnsaved(session);
   const searchPeople = useChipSearch(session, true);
   const authorName = useCommentAuthors(session, threads);
   const [filter, setFilter] = useState<CommentFilter>("open");
   /** Someone else may resolve this conversation, and what is being written must not go with it. */
-  const [replying, setReplying] = useState<string>();
+  const panel = useRef<HTMLDivElement>(null);
+  const shown = useRef(open);
+  useEffect(() => warnBeforeLeaving(() => hasCommentDraft(panel.current)), []);
+  useEffect(() => {
+    if (open && !shown.current) {
+      const node = panel.current;
+      (
+        node?.querySelector<HTMLTextAreaElement>("textarea:not([readonly])") ??
+        node?.querySelector("h2")
+      )?.focus();
+    }
+    shown.current = open;
+  }, [open]);
+  const [draft, setDraft] = useState<{
+    thread: SlideComments["threads"][number];
+    orphan: boolean;
+    editing?: DocumentComment;
+  }>();
+  const pinned = draft?.thread.root.url;
   const [active, setActive] = useState<string>();
   const [focusRequest, setFocusRequest] = useState<{ url: string }>();
   const [error, setError] = useState<string>();
   const busy = useRef(false);
   const grant = !own && session.mode === "solid" ? session.grantResource : undefined;
-  const reason = !store
-    ? "You can comment in a moment, once this presentation has saved."
-    : !online
-      ? "Reconnect to comment on this presentation."
-      : may.add === false
-        ? "You can read these comments, but not add to them."
-        : undefined;
+  const denied = refused === 401 || refused === 403;
+  // A reload can remove an entire conversation or change the words being edited.
+  // Preserve the original composer and never save a replacement over newly read words.
+  const current = threads.find(({ root }) => root.url === pinned);
+  const latest =
+    current &&
+    [current.root, ...current.replies].find((message) => message.url === draft?.editing?.url);
+  const changed =
+    !!draft?.editing &&
+    (!latest || identity(latest) !== identity(draft.editing) || latest.text !== draft.editing.text);
+  const missing =
+    !!draft && (!current || identity(current.root) !== identity(draft.thread.root) || changed);
+  const visible = threads.filter(
+    (thread) =>
+      thread.root.url === pinned || (!denied && filterThreads([thread], filter).length > 0),
+  );
+  if (missing) {
+    if (current) visible[visible.indexOf(current)] = draft.thread;
+    else visible.push(draft.thread);
+  }
+  const reason = denied
+    ? "Check comment access before sending."
+    : changed
+      ? "This comment changed or was removed. Copy your changes before cancelling."
+      : missing
+        ? "This conversation is unavailable. Copy your reply before closing."
+        : !store
+          ? "You can comment in a moment, once this presentation has saved."
+          : !online
+            ? "Reconnect to comment on this presentation."
+            : may.add === false
+              ? "You can read these comments, but not add to them."
+              : undefined;
   // Someone else may delete the slide meanwhile, and what is being written must not go with it.
   const last = useRef<Slide>(undefined);
   const about =
@@ -129,7 +198,7 @@ export default function CommentsPanel({
     left: Omit<Unsaved, "app">,
     task: (on: Awaited<NonNullable<typeof store>>) => Promise<unknown>,
   ) => {
-    if (!store || busy.current) return false;
+    if (!store || busy.current || denied || missing) return false;
     busy.current = true;
     setError(undefined);
     try {
@@ -155,32 +224,36 @@ export default function CommentsPanel({
     const target = commentedSlide(deck, comment);
     if (target) onSelect(target.id);
   };
-  const denied = refused === 401 || refused === 403;
-
   return (
-    <div className="sld-comments">
+    <div
+      ref={panel}
+      className="sld-comments"
+      data-unsent={drafts.items.size > 0 || undefined}
+      hidden={!open}
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Escape" || !hasCommentDraft(panel.current)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }}
+    >
       <CommentsSidebar
-        threads={
-          denied
-            ? []
-            : threads.filter(
-                (thread) =>
-                  thread.root.url === replying || filterThreads([thread], filter).length > 0,
-              )
-        }
-        onReplying={setReplying}
+        drafts={drafts}
+        threads={visible}
         authorName={authorName}
         active={active}
         focusRequest={focusRequest}
-        composer={denied ? undefined : anchor}
+        composer={anchor}
         reason={reason}
         error={
           error ??
-          (denied && !grant
-            ? "The comments on this presentation aren't shared with you."
-            : refused !== undefined && !denied
-              ? "Couldn't load comments. Check your connection."
-              : undefined)
+          (missing
+            ? reason
+            : denied && !grant
+              ? "You don’t have access to these comments."
+              : refused !== undefined && !denied
+                ? "Couldn't load comments. Check your connection."
+                : undefined)
         }
         webId={session.webId}
         filter={filter}
@@ -205,6 +278,31 @@ export default function CommentsPanel({
           })
         }
         actions={{
+          draft: {
+            start: (message, kind) => {
+              if (draft) {
+                panel.current?.querySelector<HTMLTextAreaElement>("article textarea")?.focus();
+                setError("Finish or cancel the comment you’re writing first.");
+                return false;
+              }
+              const thread = threads.find(
+                ({ root, replies }) =>
+                  root.url === message.url || replies.some(({ url }) => url === message.url),
+              );
+              if (!thread) return false;
+              // Moving between the list and the deleted-slides section would remount this form.
+              setDraft({
+                thread,
+                orphan: !commentedSlide(deck, thread.root),
+                ...(kind === "edit" ? { editing: message } : {}),
+              });
+              return true;
+            },
+            end: () => {
+              setDraft(undefined);
+              setError(undefined);
+            },
+          },
           owner: own,
           change: may.change !== false,
           reply: (root, text, mentions) =>
@@ -230,9 +328,22 @@ export default function CommentsPanel({
                 toast.error("Couldn't copy the link. Check that this site may use the clipboard."),
             ),
         }}
-        orphan={(comment) => !commentedSlide(deck, comment)}
+        orphan={(comment) =>
+          draft && comment.url === pinned ? draft.orphan : !commentedSlide(deck, comment)
+        }
         orphanNote="The slides these comments were about have been deleted."
       />
+      {denied && (
+        <Button
+          variant="outline"
+          onClick={() => {
+            setError(undefined);
+            void refresh();
+          }}
+        >
+          Check comment access
+        </Button>
+      )}
       {denied && grant ? (
         <OpenSharedLink
           grant={grant}

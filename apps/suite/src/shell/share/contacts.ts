@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import type { SharingPerson } from "@jeswr/suite-ui";
 import { mapConcurrent } from "@/lib/parallel";
@@ -8,8 +9,8 @@ export type KnownPerson = Omit<SharingPerson, "webId"> & { webId?: string };
 
 /**
  * The people in the signed-in person's address books, in batches as they are read. Like the
- * Contacts app, it finds the books through the private type index. A contact that can't be read
- * is left out; a book that can't be read throws once every other one has been offered.
+ * Contacts app, it finds the books through the private type index. A card or book that
+ * can't be read throws once every other one has been offered.
  */
 export async function* readContacts(
   session: Pick<PodSession, "fetch" | "storageUrl" | "webId">,
@@ -38,10 +39,14 @@ export async function* readContacts(
     const contacts = await mapConcurrent(
       index.data,
       ({ id }) =>
-        model
-          .loadContact(id)
-          .then(({ data }) => data)
-          .catch(() => undefined),
+        // An index can still point to a deleted card. A temporary failure,
+        // however, means a namesake could be missing from the results.
+        optionalDocument(() => model.loadContact(id))
+          .then((card) => card?.data)
+          .catch((cause: unknown) => {
+            failure = { cause };
+            return undefined;
+          }),
       12,
     );
     return known(contacts.filter((contact) => contact !== undefined));
@@ -87,6 +92,8 @@ export async function* readContacts(
 }
 
 export interface SharingContacts {
+  /** A book couldn't be read. Don't assume a matching name is unique. */
+  incomplete?: boolean;
   /** Contacts with an account address: they can be shared with by name. */
   people: SharingPerson[];
   /** Names of contacts without one, so the picker can say why they aren't offered. */
@@ -102,6 +109,7 @@ export async function loadSharingContacts(
 ): Promise<SharingContacts> {
   const people = new Map<string, SharingPerson>();
   const unaddressed = new Set<string>();
+  let incomplete = false;
   try {
     for await (const batch of readContacts(session))
       for (const { webId, ...person } of batch)
@@ -109,8 +117,9 @@ export async function loadSharingContacts(
         else if (person.displayName) unaddressed.add(person.displayName);
   } catch (error) {
     if (!people.size && !unaddressed.size) throw error;
+    incomplete = true;
   }
   // Someone listed twice, once with an address, can be shared with.
   for (const { displayName } of people.values()) unaddressed.delete(displayName as string);
-  return { people: [...people.values()], unaddressed: [...unaddressed] };
+  return { people: [...people.values()], unaddressed: [...unaddressed], incomplete };
 }

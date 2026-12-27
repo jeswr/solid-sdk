@@ -142,7 +142,7 @@ export function GuestsDialog({
               {invitees.map((guest) => (
                 <li key={guest.webId ?? guest.displayName}>
                   <span>
-                    <strong>{guestName(guest)}</strong>
+                    <strong dir="auto">{guestName(guest)}</strong>
                     {guest.displayName && <small>{shortWebId(guest.webId)}</small>}
                   </span>
                   {guest.webId && (

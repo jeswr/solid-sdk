@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -8,10 +9,13 @@ import { docContainerUrls } from "../../src/apps/docs/lib/model/layout";
 import { decodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
 
-async function companionGrants(page: Page, person: string) {
+async function companionGrants(
+  page: Page,
+  person: string,
+  scope: "comments" | "container" = "container",
+) {
   const resource = decodeRef(new URL(page.url()).pathname.split("/").at(-1) as string);
-  const { container } = docContainerUrls(resource);
-  const url = `${container}.acl`;
+  const url = `${docContainerUrls(resource)[scope]}.acl`;
   const turtle = await page.evaluate(async (url) => {
     const pod = window.__suiteDemoPod;
     if (!pod) throw new Error("Demo pod is not ready");
@@ -57,6 +61,51 @@ test.beforeEach(async ({ page }) => {
   await page.unroute("**/__docs-share-reset");
 });
 
+test("shows the link role, message and Done together on a new document", async ({ page }) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 1280, height: 800 });
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Quay plan");
+  await page.getByRole("textbox", { name: "Document body", exact: true }).fill("Our plan");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Quay plan" });
+  const control = dialog.getByRole("combobox", { name: "General access", exact: true });
+  await expect(control).toBeEnabled();
+  if ((page.viewportSize()?.width ?? 0) >= 1280) {
+    expect(
+      await dialog.evaluate((node) => node.scrollHeight - node.clientHeight),
+    ).toBeLessThanOrEqual(1);
+  }
+  const input = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await input.fill("bob");
+  await dialog.getByRole("option", { name: /Bob Meadow/ }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByText(/Bob Meadow can open this, but isn't told/)).toBeInViewport({
+    ratio: 1,
+  });
+  await control.click();
+  await page.getByRole("option", { name: "Anyone with the link", exact: true }).click();
+  const message = dialog.getByText("Anyone with the link now has access");
+  await expect(message).toBeInViewport();
+  const role = dialog.getByRole("combobox", { name: "General access role" });
+  await expect(role).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole("button", { name: "Done", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+  const toast = dialog
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Anyone with the link now has access" });
+  await expect(toast).toHaveAttribute("data-mounted", "true");
+  const shown = await toast.boundingBox();
+  const box = await role.boundingBox();
+  if (!shown || !box) throw new Error("The message and the role must both be visible");
+  expect(shown.y + shown.height <= box.y || shown.y >= box.y + box.height).toBe(true);
+  await role.click({ timeout: 2_000 });
+  await expect(page.getByRole("option", { name: "Editor", exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Commenter", exact: true })).toHaveCount(0);
+  await expect(message).toBeVisible();
+});
+
 test("shares a saved document from its header and File menu, persisting document and companion access", async ({
   page,
   context,
@@ -83,6 +132,7 @@ test("shares a saved document from its header and File menu, persisting document
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(BOB);
   await picker.press("Enter");
+  await expect(dialog.getByRole("radio", { name: "Commenter", exact: true })).toBeVisible();
   await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
   await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
   await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Editor");
@@ -176,4 +226,123 @@ test("disables header and menu sharing offline and restores them on reconnect", 
     dispatchEvent(new Event("online"));
   });
   await expect(share).toBeEnabled();
+});
+
+test("shares for comments and changes a commenter back to a viewer", async ({ page }, info) => {
+  test.slow();
+  await page.goto("/docs/new");
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await expect(body).toBeFocused({ timeout: 20000 });
+  await page.keyboard.type("Garden plans");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const share = page.getByRole("button", { name: "Share", exact: true });
+  await share.click();
+  const dialog = page.getByRole("dialog", { name: "Share Garden plans" });
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill(BOB);
+  await picker.press("Enter");
+  await dialog.getByRole("radio", { name: "Commenter", exact: true }).check();
+  await page.screenshot({ path: `e2e/screenshots/docs-commenter-${info.project.name}.png` });
+  await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
+  const selected = person(dialog, BOB).getByRole("combobox");
+  await expect(selected).toContainText("Commenter");
+  const reminder = dialog.getByText(/can open this, but isn't told/);
+  await expect(reminder).toBeInViewport({ ratio: 1 });
+  const draft = dialog.getByRole("link", { name: "Email", exact: true });
+  await expect(draft).toBeInViewport({ ratio: 1 });
+  const address = new URL((await draft.getAttribute("href")) ?? "");
+  expect(address.protocol).toBe("mailto:");
+  expect(address.pathname).toBe("");
+  expect(address.searchParams.get("body")).toBe(page.url());
+  await page.screenshot({ path: `e2e/screenshots/docs-shared-${info.project.name}.png` });
+  const read = "http://www.w3.org/ns/auth/acl#Read";
+  const append = "http://www.w3.org/ns/auth/acl#Append";
+  expect((await companionGrants(page, BOB)).flatMap((item) => item.modes)).toEqual([read]);
+  const comments = await companionGrants(page, BOB, "comments");
+  expect(
+    comments
+      .filter((item) => item.accessTo)
+      .flatMap((item) => item.modes)
+      .sort(),
+  ).toEqual([append, read]);
+  expect(comments.filter((item) => item.defaults).flatMap((item) => item.modes)).toEqual([read]);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.reload();
+  await expect(body).toHaveText("Garden plans");
+  await share.click();
+  await expect(selected).toContainText("Commenter");
+  await choose(page, selected, "Viewer");
+  await expect(selected).toContainText("Viewer");
+  await expect(dialog.getByText("Sharing saved", { exact: true })).toBeVisible();
+  expect(
+    (await companionGrants(page, BOB, "comments")).flatMap((item) => item.modes),
+  ).not.toContain(append);
+});
+
+test("a link can be checked and undone without obscuring its role", async ({ page }, info) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 1280, height: 800 });
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Outline");
+  await page.getByRole("textbox", { name: "Document body", exact: true }).fill("Spring");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Outline" });
+  const general = dialog.getByRole("combobox", { name: "General access", exact: true });
+  await expect(general).toBeEnabled();
+  const history = dialog.getByText(/can also see earlier versions/);
+  await expect(history).toBeInViewport({ ratio: 1 });
+  // The buttons stay at the bottom. On a new document nothing hides behind them.
+  const note = await history.boundingBox();
+  const done = await dialog.getByRole("button", { name: "Done" }).boundingBox();
+  expect(note && done && note.y + note.height <= done.y).toBe(true);
+  await page.screenshot({ path: `e2e/screenshots/docs-sharing-${info.project.name}.png` });
+  await choose(page, general, "Anyone with the link");
+  const undo = dialog.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  const role = dialog.getByRole("combobox", { name: "General access role", exact: true });
+  await expect(role).toContainText("Viewer");
+  await expect(role).toBeInViewport({ ratio: 1 });
+  await role.scrollIntoViewIfNeeded();
+  await expect(role).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: `e2e/screenshots/docs-general-${info.project.name}.png` });
+  for (const control of [role, undo]) {
+    expect(
+      await control.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return el.contains(
+          document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        );
+      }),
+    ).toBe(true);
+  }
+  await undo.click();
+  await expect(general).toContainText("Restricted");
+  await expect(role).toHaveCount(0);
+});
+
+test("Enter picks the only matching contact and waits for a separate sharing action", async ({
+  page,
+}, info) => {
+  const account = "https://bob.demo.pod/profile/card#me";
+  await page.route("https://bob.demo.pod/**", (route) => route.abort());
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document body", exact: true }).fill("Spring notes");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Spring notes" });
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill("bob");
+  await expect(dialog.getByRole("option", { name: /Bob Meadow/ })).toBeVisible();
+  await picker.press("Enter");
+  const chosen = dialog.getByRole("list", { name: "Selected people" });
+  await expect(chosen).toContainText(account);
+  await expect(picker).toHaveValue("");
+  await expect(picker).toBeFocused();
+  await page.screenshot({ path: `e2e/screenshots/docs-share-picked-${info.project.name}.png` });
+  await chosen.getByRole("button", { name: "Remove Bob Meadow" }).click();
+  await expect(chosen).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByRole("combobox", { name: "General access", exact: true })).toBeEnabled();
+  await expect(person(dialog, account)).toHaveCount(0);
 });

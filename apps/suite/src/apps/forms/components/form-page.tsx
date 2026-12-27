@@ -12,19 +12,22 @@ import {
 } from "@jeswr/suite-ui";
 import { ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import { shortcutKeys } from "../../slides/components/shortcut-keys";
 import type { Inputs } from "../lib/answers";
-import type { ChosenFiles } from "../lib/files";
+import { type ChosenFiles, newPictureName } from "../lib/files";
+import { picturesFolder } from "../lib/form-url";
 import { marksText, score } from "../lib/quiz";
 import { openDraft } from "../state/autosave";
 import { AnswerForm } from "./answer-form";
 import { AnswersView, type AnswerView } from "./answers-view";
 import { Designer } from "./designer";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
+import type { FormPictures } from "./picture-editor";
+import { readyPicture } from "./prepare-picture";
 import { accessText, isOpen, ShareDialog } from "./share-dialog";
 
 export const formViews = ["questions", "preview", "answers"] as const;
@@ -50,9 +53,9 @@ export function FormPage({
   go: (view: FormView, answerView?: AnswerView) => void;
 }) {
   const { put, session } = useForms();
-  const { store } = useLibrary();
+  const { store, access } = useLibrary();
   const [draft] = useState(() => openDraft(store, entry, put));
-  const { model, status, canUndo, canRedo } = useSyncExternalStore(
+  const { model, status, keptPicture, canUndo, canRedo } = useSyncExternalStore(
     draft.subscribe,
     draft.getState,
     draft.getState,
@@ -61,9 +64,34 @@ export function FormPage({
   const shareButton = useRef<HTMLButtonElement>(null);
   const [trying, setTrying] = useState<Inputs>({});
   const [tryingFiles] = useState<ChosenFiles>(() => new Map());
+  const { shape } = model;
+  /** Pictures on their way to the storage, which the form doesn't name yet. */
+  const adding = useRef(0);
+  const pictures = useMemo((): FormPictures | undefined => {
+    try {
+      picturesFolder(shape);
+    } catch {
+      return undefined;
+    }
+    return {
+      load: (name) => store.picture({ shape }, name),
+      async add(file) {
+        adding.current++;
+        try {
+          const { blob, width, height } = await readyPicture(file);
+          await access.pictures(shape);
+          const name = newPictureName(blob.type) as string;
+          await store.addPicture({ shape }, name, blob);
+          return { name, width, height };
+        } finally {
+          adding.current--;
+        }
+      },
+    };
+  }, [store, access, shape]);
   useEffect(() => {
     const leave = (event: BeforeUnloadEvent) => {
-      if (draft.unsaved) event.preventDefault();
+      if (draft.unsaved || adding.current) event.preventDefault();
     };
     const hide = () => void draft.flush(true);
     const hidden = () => {
@@ -121,7 +149,7 @@ export function FormPage({
     <section className="fm-stack">
       <header className="fm-form-head">
         <Link href="/forms" className="fm-back">
-          <ChevronLeft aria-hidden="true" size={16} /> All forms
+          <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" size={16} /> All forms
         </Link>
         <div className="fm-toolbar">
           <div className="fm-form-name">
@@ -141,7 +169,7 @@ export function FormPage({
                   disabled={!canUndo}
                   onClick={() => draft.undo()}
                 >
-                  <Undo2 />
+                  <Undo2 className="suite-rtl-mirror" />
                 </IconButton>
                 <IconButton
                   variant="ghost"
@@ -149,7 +177,7 @@ export function FormPage({
                   disabled={!canRedo}
                   onClick={() => draft.redo()}
                 >
-                  <Redo2 />
+                  <Redo2 className="suite-rtl-mirror" />
                 </IconButton>
               </>
             )}
@@ -161,10 +189,19 @@ export function FormPage({
       </header>
       {status === "failed" && (
         <div role="alert" className="fm-notice">
-          <p>Your last changes aren't saved yet. Keep this page open.</p>
+          <p>
+            {keptPicture
+              ? "The picture is still in storage. Save again to finish removing it, or use Undo."
+              : "Your last changes aren't saved yet. Keep this page open."}
+          </p>
           <Button size="sm" variant="outline" onClick={() => void draft.flush()}>
             Save now
           </Button>
+        </div>
+      )}
+      {status === "saved" && keptPicture && (
+        <div role="status" className="fm-notice">
+          <p>The file at the picture’s address changed. Forms left it in storage.</p>
         </div>
       )}
       {status === "changed" && (
@@ -209,6 +246,7 @@ export function FormPage({
               !current.access.unopened
             }
             share={() => setSharing(true)}
+            pictures={pictures}
           />
         </TabsContent>
         <TabsContent value="preview" className="fm-stack fm-narrow">
@@ -219,6 +257,7 @@ export function FormPage({
               form={model}
               inputs={trying}
               chosen={tryingFiles}
+              picture={(name) => store.picture({ shape }, name)}
               change={setTrying}
               submitLabel="Check answers"
               submit={(values) => {

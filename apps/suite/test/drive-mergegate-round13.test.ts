@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -243,6 +244,11 @@ function payloadWrites(text: string, name: string): string[] {
         expect(enclosing.getText(source)).toContain('"if-match": clear.etag');
         expect(enclosing.getText(source)).toContain("verifyHeaders: clear.verifyHeaders");
       } else expect(callee, `${name}: ${node.getText(source)}`).toBe("guardedWrite");
+      if (node.initializer.text === "PATCH") {
+        expect(name).toBe("file-description.ts");
+        expect(callee).toBe("guardedWrite");
+        expect(enclosing.arguments[0]?.getText(source)).toBe("destination.url");
+      }
       mutations.push(node.initializer.text);
     }
     ts.forEachChild(node, visit);
@@ -253,6 +259,7 @@ function payloadWrites(text: string, name: string): string[] {
 
 it.each([
   'http(url, { method: "PUT" })',
+  'http(destination.url, { method: "PATCH" })',
   'replayProtected(url, policy, { method: "POST" }); const replayProtected = async (url, policy, init) => { return http(url, init); }',
   'replayProtected(url, policy, { method: "PATCH" }); const replayProtected = async (url, policy, init) => { return guardedWrite(url, other); }',
   'replayOrQuarantine(url, policy, { method: "PUT" }); const replayOrQuarantine = async (url, policy, init) => { return replayProtected(url, policy, other); }',
@@ -269,7 +276,7 @@ it("every Drive payload PUT/POST/PATCH is sent through guardedWrite", () => {
     if (!name.endsWith(".ts") || name === "access.ts") continue;
     mutations.push(...payloadWrites(readFileSync(new URL(name, directory), "utf8"), name));
   }
-  expect(mutations).toEqual(["PUT", "PUT", "PUT", "PUT", "PUT"]);
+  expect(mutations.sort()).toEqual(["PATCH", "PUT", "PUT", "PUT", "PUT", "PUT"]);
 });
 async function trashedFolder() {
   const f = await wacPod();

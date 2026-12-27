@@ -17,6 +17,7 @@ import {
   useRef,
 } from "react";
 import { type Box, fitScale } from "../lib/design";
+import { markPoints, pointsOf, type Reveal, revealMark } from "../lib/reveal";
 import { slideParts, type TextNode } from "../lib/text/markdown";
 
 export const place = ({ x, y, w, h }: Box): CSSProperties => ({
@@ -78,8 +79,21 @@ export function FitText({
     </div>
   );
 }
-function SafeMarkdown({ text }: { text: string }) {
-  const html = useMemo(() => renderSlideMarkdown(text), [text]);
+/** Text whose points come one at a time, and how many points come before it. */
+interface Points {
+  reveal: Reveal | undefined;
+  before: number;
+}
+function SafeMarkdown({ text, reveal, before }: { text: string } & Points) {
+  const drawn = useMemo(() => renderSlideMarkdown(text), [text]);
+  // Only fixed attributes are added to the sanitised text.
+  const html = reveal
+    ? markPoints(drawn, (point) =>
+        Object.entries(revealMark(before + point, "fade", reveal))
+          .map(([name, value]) => ` ${name}="${value}"`)
+          .join(""),
+      ).html
+    : drawn;
   // biome-ignore lint/style/useNamingConvention: React requires the __html property.
   // biome-ignore lint/security/noDangerouslySetInnerHtml: package helper sanitises the marked output with a strict allowlist.
   return <div className="sld-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
@@ -107,7 +121,7 @@ const cellText = (node: TextNode, key: number) =>
       }, node.text)}
     </Fragment>
   );
-function SlideTable({ table }: { table: TextNode }) {
+function SlideTable({ table, reveal, before }: { table: TextNode } & Points) {
   const row = ({ content }: TextNode, key: number) => (
     <tr key={key}>
       {content?.map((cell, at) => {
@@ -127,7 +141,7 @@ function SlideTable({ table }: { table: TextNode }) {
   );
   const [head, ...body] = table.content as [TextNode, ...TextNode[]];
   return (
-    <div className="sld-markdown">
+    <div className="sld-markdown" {...(reveal && revealMark(before + 1, "fade", reveal))}>
       <table>
         <thead>{row(head, 0)}</thead>
         <tbody>{body.map(row)}</tbody>
@@ -135,21 +149,23 @@ function SlideTable({ table }: { table: TextNode }) {
     </div>
   );
 }
-export function SlideMarkdown({ text }: { text: string }) {
-  const parts = useMemo(() => slideParts(text), [text]);
-  return parts.map((part, at) =>
-    typeof part === "string" ? (
-      <SafeMarkdown
-        // biome-ignore lint/suspicious/noArrayIndexKey: a part is known by its place.
-        key={at}
-        text={part}
-      />
+export function SlideMarkdown({ text, reveal, before = 0 }: { text: string } & Partial<Points>) {
+  const parts = useMemo(() => {
+    let points = 0;
+    return slideParts(text).map((part) => {
+      const start = points;
+      points += typeof part === "string" ? pointsOf(part) : 1;
+      return { part, start };
+    });
+  }, [text]);
+  return parts.map(({ part, start }, at) => {
+    const points = { reveal, before: before + start };
+    return typeof part === "string" ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: a part is known by its place.
+      <SafeMarkdown key={at} text={part} {...points} />
     ) : (
-      <SlideTable
-        // biome-ignore lint/suspicious/noArrayIndexKey: a part is known by its place.
-        key={at}
-        table={part}
-      />
-    ),
-  );
+      // biome-ignore lint/suspicious/noArrayIndexKey: a part is known by its place.
+      <SlideTable key={at} table={part} {...points} />
+    );
+  });
 }

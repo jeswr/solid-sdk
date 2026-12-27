@@ -103,7 +103,7 @@ export function PhotoViewer({
               disabled={index === 0}
               onClick={() => turn(-1)}
             >
-              <ChevronLeft size={20} aria-hidden="true" />
+              <ChevronLeft className="suite-rtl-mirror" size={20} aria-hidden="true" />
             </IconButton>
             <IconButton
               label="Next photo"
@@ -112,7 +112,7 @@ export function PhotoViewer({
               disabled={index === images.length - 1}
               onClick={() => turn(1)}
             >
-              <ChevronRight size={20} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={20} aria-hidden="true" />
             </IconButton>
           </>
         )}

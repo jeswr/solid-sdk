@@ -34,6 +34,7 @@ import {
 } from "./slide-canvas";
 import { SlideTextField, SlideTitleField } from "./slide-fields";
 import { DRAWING_ALT, SlidePicture } from "./slide-picture";
+import { SlideCursors, type useSlideRoom } from "./slide-presence";
 import { FitText } from "./slide-text";
 import { useCoarsePointer } from "./use-coarse-pointer";
 import type { ObjectEditing } from "./use-objects";
@@ -48,6 +49,7 @@ const isCoarse = () => typeof matchMedia !== "undefined" && matchMedia("(pointer
 /** The slide being edited: what is typed appears where, and at the size, it will be shown. */
 export function SlideStage({
   slide,
+  presence,
   deck,
   textBeside,
   update,
@@ -61,6 +63,7 @@ export function SlideStage({
   busy,
 }: {
   slide: Slide;
+  presence?: ReturnType<typeof useSlideRoom>;
   deck: Deck;
   /** On a picture slide, whether the text box was asked for before anything is in it. */
   textBeside: boolean;
@@ -139,12 +142,12 @@ export function SlideStage({
         .elementsFromPoint(event.clientX, event.clientY)
         .find((element) => element.matches(".sld-object-hit"));
       const id = under?.getAttribute("data-object");
-      if (id) {
+      const object = editing.objects.find((entry) => entry.id === id);
+      if (object) {
         event.preventDefault();
         event.stopPropagation();
-        choose([id]);
-        editing.focus(id);
-        drag.start(event, "move", [id]);
+        drag.press(event, object, true);
+        if (!event.shiftKey && !editing.picking) editing.focus(object.id);
         return;
       }
     }
@@ -216,7 +219,11 @@ export function SlideStage({
       }}
       onPasteCapture={(event) => {
         // Text copied from an office app also carries a picture of itself: the text wins.
-        if (event.clipboardData.getData("text/plain")) return;
+        if (
+          event.clipboardData.getData("text/plain") ||
+          /<table[\s>]/i.test(event.clipboardData.getData("text/html"))
+        )
+          return;
         const files = pictureFiles(event.clipboardData);
         if (!files.length) return;
         event.preventDefault();
@@ -225,8 +232,9 @@ export function SlideStage({
       }}
     >
       <p id={help} hidden>
-        Arrow keys move it. Alt and arrow keys change its size. Enter edits its text. Delete removes
-        it.
+        Arrow keys move the selection. Alt and arrow keys change its size. Enter opens a group or
+        edits text. Escape leaves it. Use Choose several objects, then Tab and Space to add to the
+        selection. Delete removes the selection.
       </p>
       <SlidePaper deck={deck} layout={layout}>
         {layer(true)}
@@ -278,6 +286,16 @@ export function SlideStage({
         {layer(false)}
       </SlidePaper>
       <ObjectFrames editing={editing} drag={drag} height={height} />
+      {presence && (
+        <SlideCursors
+          connection={presence}
+          stage={stage}
+          slide={slide.id}
+          objects={editing.objects}
+          selected={editing.chosenIds}
+          height={height}
+        />
+      )}
       {dragging && (
         <p className="sld-drop" aria-hidden="true">
           Drop to add the picture

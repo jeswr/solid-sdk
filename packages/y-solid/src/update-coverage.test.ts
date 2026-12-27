@@ -187,6 +187,66 @@ describe("applyUntrusted with updates in any order", () => {
     expect(vi.mocked(Y.applyUpdate).mock.calls.length).toBe(50 + 3);
   });
 
+  it("fills an empty document with one event, exactly as the merged log would", () => {
+    let waited = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      const { updates, pick } = history(seed);
+      if (updates.length < 4) continue;
+      // Some are members that replaced earlier ones, and so overlap with what is still there.
+      const folded = Y.mergeUpdates(updates.filter(() => pick(4) > 0).concat(updates.slice(0, 1)));
+      const log = shuffled([...updates.filter(() => pick(3) > 0), folded], pick);
+      const doc = new Y.Doc();
+      const heard: unknown[] = [];
+      doc.on("update", (_bytes: Uint8Array, origin: unknown) => heard.push(origin));
+      const result = applyUntrusted(doc, log, "log");
+      expect(result).toEqual({ applied: log.length, complete: true, errors: [] });
+      expect(heard, `seed ${seed}`).toEqual(doc.store.clients.size ? ["log"] : []);
+      const merged = new Y.Doc();
+      Y.applyUpdate(merged, Y.mergeUpdates(log));
+      same(doc, merged);
+      if (doc.store.pendingStructs) waited++;
+      applyUntrusted(doc, updates, "log");
+      same(doc, oneByOne(updates));
+      expect(doc.store.pendingStructs, `seed ${seed}`).toBeNull();
+    }
+    expect(waited).toBeGreaterThan(30);
+  });
+
+  it("reads the long member of a log twice and never writes it out", () => {
+    const from = new Y.Doc();
+    from.getArray("rows").insert(
+      0,
+      Array.from({ length: 2000 }, (_, i) => `row ${i}`),
+    );
+    const long = Y.encodeStateAsUpdate(from);
+    const updates: Uint8Array[] = [];
+    from.on("update", (update: Uint8Array) => updates.push(update));
+    for (let i = 0; i < 5; i++) from.getMap("m").set(`k${i}`, i);
+    vi.mocked(Y.applyUpdate).mockClear();
+    vi.mocked(Y.mergeUpdates).mockClear();
+    const doc = new Y.Doc();
+    applyUntrusted(doc, [...updates, long], "log");
+    same(doc, from);
+    expect(doc.getArray("rows").length).toBe(2000);
+    const lengths = vi.mocked(Y.applyUpdate).mock.calls.map(([, update]) => update.length);
+    // Once to try it and once for the document. It was four times, with two writings between.
+    expect(lengths.filter((length) => length >= long.length)).toEqual([long.length, long.length]);
+    expect(vi.mocked(Y.mergeUpdates).mock.calls).toEqual([[updates]]);
+  });
+
+  it("skips and reports the ones that can't be read, long or short, and keeps the rest", () => {
+    const { updates } = history(7);
+    const long = new Uint8Array(5000).fill(9);
+    const short = new Uint8Array([1, 1, 9]);
+    for (const bad of [[long], [short], [short, long]]) {
+      const doc = new Y.Doc();
+      const result = applyUntrusted(doc, [...bad, ...updates], "log");
+      expect(result).toMatchObject({ applied: updates.length, complete: true });
+      expect(result.errors).toHaveLength(bad.length);
+      same(doc, oneByOne(updates));
+    }
+  });
+
   it("takes them one after another when they can't be merged", () => {
     const { updates } = history(7);
     vi.mocked(Y.mergeUpdates).mockImplementationOnce(() => {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { type EventData, type Invitation, isEventPicture } from "@jeswr/solid-events";
 import {
@@ -29,10 +30,15 @@ import {
   type DateFields,
   dateFields,
   defaultTimes,
+  deviceZone,
   invitationForm,
   inviteesFrom,
   moveStart,
+  type RepeatPart,
   readDates,
+  readRepeat,
+  repeatFields,
+  unfinishedRepeat,
 } from "../lib/forms";
 import type { FormGuest, KeptForm } from "../lib/kept-form";
 import { guestPage, invitationEmail } from "../lib/links";
@@ -41,6 +47,7 @@ import { GuestPicker } from "./guest-picker";
 import { guestName } from "./guests-dialog";
 import { InviteInstead } from "./invite-instead";
 import { PictureField } from "./picture-field";
+import { RepeatField } from "./repeat-field";
 import { openEmail } from "./send-invitations";
 
 /** Who to invite and take off along with the details. */
@@ -53,7 +60,7 @@ const asPeople = (invitees: readonly FormGuest[]): SharingPerson[] =>
     guest.webId ? [{ webId: guest.webId, displayName: guestName(guest) }] : [],
   );
 
-type KeptChoices = { [Key in "send" | "toEmail"]?: KeptForm[Key] | undefined };
+type KeptChoices = { [Key in "send" | "toEmail" | "schedule"]?: KeptForm[Key] | undefined };
 /** The same contact, also after a reload has made another object of it. */
 const same = (one: PersonWithoutAccount, other: PersonWithoutAccount) =>
   one.displayName === other.displayName && one.emails?.[0] === other.emails?.[0];
@@ -61,7 +68,7 @@ const same = (one: PersonWithoutAccount, other: PersonWithoutAccount) =>
 interface Problem {
   message: string;
   /** What it is about, where that is one part of the form. */
-  field?: DateField | "guests" | undefined;
+  field?: DateField | RepeatPart | "guests" | undefined;
 }
 
 /** One date and time on a line, as the browser's own pickers. A mistake is said under them. */
@@ -144,8 +151,8 @@ export function EventForm({
   copy?: boolean | undefined;
   /** The details and guests are what the person had written before, and this starts afresh. */
   kept?: ({ onRestart(): void } & KeptChoices) | undefined;
-  /** Told of everything in the form after each change to it, to keep it through a reload. */
-  onEdit?: ((form: Omit<KeptForm, "id">) => void) | undefined;
+  /** Keep each change through a reload. False means the browser couldn't store it. */
+  onEdit?: ((form: Omit<KeptForm, "id">) => boolean) | undefined;
   /** Who is invited now, or to start with; undefined when an event's guest list is not known. */
   invitees?: readonly FormGuest[] | undefined;
   /** The form stays open, with everything in it, until this resolves, and explains a rejection.
@@ -162,10 +169,20 @@ export function EventForm({
     const usual = defaultTimes(new Date());
     return { start: from?.startDate ?? usual.start, end: from ? from.endDate : usual.end };
   });
-  const [start, setStart] = useState(() => dateFields(initial.start));
-  const [end, setEnd] = useState(() => dateFields(initial.end));
+  const [start, setStart] = useState(() => kept?.schedule?.start ?? dateFields(initial.start));
+  const [end, setEnd] = useState(() => kept?.schedule?.end ?? dateFields(initial.end));
   const lastStart = useRef(initial.start);
-  const [deadline, setDeadline] = useState(() => dateFields(from?.rsvpDeadline));
+  const [deadline, setDeadline] = useState(
+    () => kept?.schedule?.deadline ?? dateFields(from?.rsvpDeadline),
+  );
+  const [{ timeZone, repetition }] = useState(() => {
+    const event = { ...from, startDate: initial.start };
+    const repetition = repeatFields(event, !!existing);
+    // Whose clock it goes by is settled by the first to say that it repeats.
+    const known = !["never", "elsewhere"].includes(repetition.choice) && event.timeZone;
+    return { timeZone: known || deviceZone(), repetition };
+  });
+  const [repeat, setRepeat] = useState(kept?.schedule?.repeat ?? repetition);
   const [visibility, setVisibility] = useState(from?.visibility ?? "invitees");
   // What the picker started from. The list can arrive or change while the form is open; compared
   // with that one, everyone the picker never showed would count as taken off.
@@ -192,6 +209,7 @@ export function EventForm({
   const [error, setError] = useState<Problem>();
   const [pending, setPending] = useState<{ data: EventData; guests: GuestChanges }>();
   const [edits, setEdits] = useState(kept ? 1 : 0);
+  const [temporary, setTemporary] = useState(false);
   const dirty = edits > 0;
   const form = useRef<HTMLFormElement>(null);
   const [saving, setSaving] = useState<"Saving…" | "Publishing…">();
@@ -217,12 +235,16 @@ export function EventForm({
       const date = new Date(`${day}T${time}`);
       return Number.isNaN(+date) ? undefined : date;
     };
-    onEdit({
+    const starts = when(start);
+    const repeats = unfinishedRepeat(repeat, starts ?? lastStart.current, timeZone);
+    const stored = onEdit({
+      schedule: { start, end, deadline, repeat },
       template: {
         name: text("name"),
-        startDate: when(start),
+        startDate: starts,
         endDate: when(end),
         rsvpDeadline: when(deadline),
+        ...(repeats && { repeats, timeZone }),
         location: text("location"),
         address: text("address"),
         onlineUrl: text("onlineUrl"),
@@ -236,6 +258,7 @@ export function EventForm({
       send,
       toEmail,
     });
+    setTemporary(stored === false);
   }, [edits]);
   const busy = useRef(false);
   const open = useRef(false);
@@ -253,13 +276,14 @@ export function EventForm({
   );
   const restart = useDiscardQuestion(true, "Discard this event?", () => kept?.onRestart());
   async function finish({ data, guests }: { data: EventData; guests: GuestChanges }) {
-    if (busy.current) return;
+    if (busy.current || session.active?.() === false) return;
     busy.current = true;
     setPending(undefined);
     setSaving(draft && data.publication === "published" ? "Publishing…" : "Saving…");
     const release = warnBeforeLeaving();
     try {
       const saved = await onSave(data, guests, () => open.current);
+      if (session.active?.() === false) return;
       const emails = toEmail.flatMap((person) => person.emails?.slice(0, 1) ?? []);
       const offer =
         !!toEmail.length && saved?.publication === "published" && saved.visibility === "link";
@@ -284,15 +308,18 @@ export function EventForm({
         toast.success(published ? "Event published" : existing ? "Changes saved" : "Draft saved");
       else toast.success(`'${saved.name}' is ${published ? "published" : "saved"}`);
     } catch (reason) {
+      if (session.active?.() === false) return;
       if (open.current) {
         setError({ message: explain(reason) });
         setSaving(undefined);
       }
-      // What was typed lives on only here.
+      // This can be the only copy left, for instance if the person started another event.
       else
         toast.error(explain(reason), {
           description: data.name,
-          duration: 30_000,
+          duration: Number.POSITIVE_INFINITY,
+          closeButton: true,
+          position: "top-center",
           action: { label: "Try again", onClick: () => void finish({ data, guests }) },
         });
     } finally {
@@ -305,6 +332,12 @@ export function EventForm({
     form.set("startDate", dates.start.toISOString());
     form.set("endDate", dates.end?.toISOString() ?? "");
     form.set("rsvpDeadline", dates.deadline?.toISOString() ?? "");
+    const rule = readRepeat(repeat, dates, timeZone);
+    const same = repeat === repetition && +dates.start === +initial.start;
+    // A rule that is left alone stays as it was written.
+    const keep = repeat.choice === "elsewhere" || (same && rule);
+    form.set("repeats", (keep ? from?.repeats : rule) ?? "");
+    form.set("timeZone", timeZone);
     // A picture of the person's own takes the place of an image on another website.
     if (picture) form.set("image", picture);
     form.set("publication", existing && !draft ? existing.publication : publication.current);
@@ -395,10 +428,16 @@ export function EventForm({
             }
           }}
         >
+          {temporary && (
+            <p role="alert" className="ev-notice">
+              This browser couldn't keep a draft. Keep this form open until you save it.
+            </p>
+          )}
           <div className="ev-form" inert={!!saving}>
             <div>
               <Label htmlFor="ev-name">Name</Label>
               <Input
+                dir="auto"
                 id="ev-name"
                 name="name"
                 required
@@ -438,12 +477,25 @@ export function EventForm({
                 problem={wrong("end")}
                 onChange={setEnd}
               />
+              <RepeatField
+                value={repeat}
+                start={
+                  start.day && start.time
+                    ? new Date(`${start.day}T${start.time}`)
+                    : lastStart.current
+                }
+                timeZone={timeZone}
+                elsewhere={repetition.choice === "elsewhere"}
+                problem={wrong("interval") ?? wrong("until") ?? wrong("count")}
+                onChange={setRepeat}
+              />
             </fieldset>
             <fieldset className="ev-section">
               <legend className="sr-only">Where</legend>
               <div className="ev-row">
                 <Label htmlFor="ev-location">Place</Label>
                 <Input
+                  dir="auto"
                   id="ev-location"
                   name="location"
                   maxLength={500}
@@ -454,6 +506,7 @@ export function EventForm({
               <div className="ev-row">
                 <Label htmlFor="ev-address">Address</Label>
                 <Input
+                  dir="auto"
                   id="ev-address"
                   name="address"
                   maxLength={1000}
@@ -631,6 +684,7 @@ export function EventForm({
             <div>
               <Label htmlFor="ev-description">Description (optional)</Label>
               <Textarea
+                dir="auto"
                 id="ev-description"
                 name="description"
                 rows={2}

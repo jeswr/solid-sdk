@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * Makes a shared folder match its playlist or album. It can run at any time, stop at any moment
  * and run on several devices at once:
@@ -32,6 +33,7 @@ export interface ReconcileOutcome {
   readonly progress?: SharedProgress;
 }
 export interface ReconcileOptions {
+  readonly needed?: ((urls: readonly string[]) => Promise<void>) | undefined;
   readonly fetch: typeof globalThis.fetch;
   readonly storage: string;
   readonly links: SharingStore;
@@ -106,7 +108,15 @@ export async function assertFits(folder: string, list: SharedList): Promise<void
 
 export async function reconcile(
   id: string,
-  { fetch, storage, links, signal, onlyRemove = false, onProgress }: ReconcileOptions,
+  {
+    fetch,
+    storage,
+    links,
+    signal,
+    onlyRemove = false,
+    onProgress,
+    needed = async () => {},
+  }: ReconcileOptions,
 ): Promise<ReconcileOutcome> {
   const originals = createPodScopedFetch(storage, { fetch });
   const absent = new Set<string>();
@@ -328,7 +338,7 @@ export async function reconcile(
       absent.add(original);
       return undefined;
     }
-    if (!response.ok) throw new MusicWriteError(response.status, null);
+    if (response.status !== 200) throw new MusicWriteError(response.status, null);
     const stored = (response.headers.get("content-type") ?? "").split(";")[0] as string;
     const type = copyType(role, original, stored.trim().toLowerCase());
     if (!type) {
@@ -337,7 +347,9 @@ export async function reconcile(
       return undefined;
     }
     const name = `${prefix}-${crypto.randomUUID().replaceAll("-", "")}.${type[1]}`;
-    await folder.put(name, await response.blob(), type[0], signal);
+    const body = await response.blob();
+    await needed([folder.url + name]);
+    await folder.put(name, body, type[0], signal);
     return name;
   }
 }

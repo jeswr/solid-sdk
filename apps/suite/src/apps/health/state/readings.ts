@@ -1,4 +1,6 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useCallback, useRef, useState } from "react";
@@ -9,6 +11,7 @@ import {
   editReadings,
   type ReadingChange,
   ReadingChangedError,
+  type ReadingCopies,
   restoreReadings,
 } from "../lib/data/readings";
 import type { Measurement } from "../lib/model";
@@ -23,7 +26,7 @@ export interface ReadingActions {
   readingEdits: readonly ReadingEdit[];
   /** The newest change that a read starting now is sure to include. */
   readingReadGeneration(): number;
-  editReading(changes: readonly ReadingChange[], copies: Set<string>): Promise<void>;
+  editReading(changes: readonly ReadingChange[], copies: ReadingCopies): Promise<void>;
   /** Deletes at once, with an Undo. `name` is what the message calls the reading. */
   removeReading(readings: readonly Measurement[], name: string): Promise<void>;
 }
@@ -41,7 +44,7 @@ export function showEdits(
 const NOTHING: ReadonlySet<string> = new Set();
 export function useReadingEdits(
   store: HealthStore,
-  mutate: <T>(write: () => Promise<T>, message?: string) => Promise<T>,
+  mutate: <T>(write: () => Promise<T>, message?: string, inline?: boolean) => Promise<T>,
   /** Drops readings from those just added, which would otherwise outlive this change. */
   forget: (iris: ReadonlySet<string>) => void,
 ): ReadingActions {
@@ -59,10 +62,14 @@ export function useReadingEdits(
       const edit: ReadingEdit = { generation: ++latest.current, hidden, shown };
       setEdits((current) => [...current, edit]);
       try {
-        await mutate(async () => {
-          await write();
-          completed.current = edit.generation;
-        }, message);
+        await mutate(
+          async () => {
+            await write();
+            completed.current = edit.generation;
+          },
+          message,
+          shown.length > 0 && hidden.size > 0,
+        );
         forget(hidden);
       } catch (error) {
         setEdits((current) => current.filter((entry) => entry !== edit));
@@ -72,7 +79,7 @@ export function useReadingEdits(
     [mutate, forget],
   );
   const editReading = useCallback(
-    (changes: readonly ReadingChange[], copies: Set<string>) =>
+    (changes: readonly ReadingChange[], copies: ReadingCopies) =>
       apply(
         new Set(changes.map(({ from }) => from.iri)),
         changes.map(({ to }) => to),

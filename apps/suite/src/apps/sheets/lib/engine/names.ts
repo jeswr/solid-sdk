@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Univer draws these buttons as bare icons, so a screen reader hears only "button". */
 const NAMES: readonly (readonly [string, string])[] = [
   ['[aria-haspopup="menu"] > [data-u-comp="sheet-bar-append-button"]', "All sheets"],
@@ -15,7 +16,7 @@ const FIELDS: readonly (readonly [string, string])[] = [
 
 /** The element that has the keyboard while the grid does, and the one for the formula bar. */
 export const CELL_EDITOR = "__editor___INTERNAL_EDITOR__DOCS_NORMAL";
-const BAR_EDITOR = "__editor___INTERNAL_EDITOR__DOCS_FORMULA_BAR";
+export const BAR_EDITOR = "__editor___INTERNAL_EDITOR__DOCS_FORMULA_BAR";
 /** The active cell when the grid is reached, and how to use the grid. */
 export const GRID_CELL = "sht-grid-cell";
 export const GRID_NOTE = "sht-grid-note";

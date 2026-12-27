@@ -1,7 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** Bringing one workbook's names, rules, filters and charts into another with its sheets. */
 import type { IWorkbookData } from "@univerjs/core";
-import { MAX_CHARTS, readCharts, withCharts } from "../charts/spec";
+import { chartRoom, MAX_CHARTS, readCharts, withCharts } from "../charts/spec";
 import type { Snapshot } from "../model/snapshot";
 import { type DefinedName, FILTERS, NAMES } from "./extras";
 import { CONDITIONAL_FORMATS, VALIDATIONS } from "./rules";
@@ -140,12 +141,12 @@ export function combineExtras(
   const found = readCharts(incoming as unknown as Snapshot).charts;
   if (found.length > 0) {
     const charts = readCharts(data as unknown as Snapshot).charts;
-    const room = MAX_CHARTS - charts.length;
+    const room = chartRoom(data as unknown as Snapshot);
     for (const chart of found.slice(0, room)) {
       const sheetId = ids.get(chart.sheetId);
       if (sheetId) charts.push({ ...chart, id: crypto.randomUUID(), sheetId });
     }
-    data.charts = withCharts({}, charts).charts;
+    data.charts = withCharts(data as unknown as Snapshot, charts).charts;
     if (found.length > room)
       leftOut.push(`Charts past the ${MAX_CHARTS} a spreadsheet can hold (${found.length - room})`);
   }

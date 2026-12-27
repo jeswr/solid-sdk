@@ -13,6 +13,20 @@ import { validateBodyFields } from '../shared/body-codec';
 
 const CHANNEL = 'solid-browser-ext';
 
+// The provider can replace this page before Chrome announces the sign-in popup.
+// A fragment directive is absent from location.hash but still on the navigation
+// entry. Keep only the random window marker in this tab, never the sign-in URL.
+const entry = (window as Window & { navigation?: { currentEntry?: { url?: string } } }).navigation
+  ?.currentEntry;
+const windowMarker = entry?.url?.match(/#:~:solid-window=[\da-f-]{36}$/)?.[0];
+if (windowMarker) {
+  try {
+    window.sessionStorage.setItem(windowMarker, '1');
+  } catch {
+    // Disabled storage must not prevent sign-in or the rest of the bridge.
+  }
+}
+
 interface PageMessage {
   channel: string;
   dir: string;
@@ -226,7 +240,24 @@ window.addEventListener('message', (event) => {
 });
 
 // Relay worker -> page state broadcasts.
-chrome.runtime.onMessage.addListener((message) => {
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (
+    message?.type === 'SOLID_PROVIDER_WINDOW' &&
+    sender.id === chrome.runtime.id &&
+    message.origin === window.location.origin &&
+    /^#:~:solid-window=[\da-f-]{36}$/.test(message.marker)
+  ) {
+    try {
+      if (window.sessionStorage.getItem(message.marker) === '1') {
+        window.sessionStorage.removeItem(message.marker);
+        reply(true);
+        return;
+      }
+    } catch {
+      // The provider can block storage on any page of the redirect chain.
+    }
+    reply(false);
+  }
   if (message?.type === 'SOLID_STATE_CHANGED' && message.origin === window.location.origin) {
     toPage({ type: 'SOLID_STATE_UPDATE', webId: message.webId ?? null });
   }

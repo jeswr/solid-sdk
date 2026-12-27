@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -126,6 +127,7 @@ export function NotesSelectionToolbar({
                 }}
               >
                 <Input
+                  dir="auto"
                   aria-label="Label name"
                   list="notes-bulk-labels"
                   value={label}
@@ -156,6 +158,7 @@ export function NotesSelectionToolbar({
       )}
       {deleting && (
         <ConfirmDialog
+          permanent
           title="Delete forever"
           description={`Permanently delete ${selected.length} selected notes? This cannot be undone.`}
           close={() => setDeleting(false)}

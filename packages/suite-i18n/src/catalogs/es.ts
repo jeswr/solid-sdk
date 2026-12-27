@@ -172,6 +172,7 @@ export const es = {
       "Los menús y los nombres de las aplicaciones están traducidos. Gran parte del texto de las aplicaciones sigue en inglés. Las fechas y las horas siguen tu idioma.",
     partlyTranslated: "traducción parcial",
     automatic: "Usar idioma del navegador",
+    automaticDevice: "Usar idioma del dispositivo",
     saved: "Guardado",
     visitOnly: "Los cambios solo se guardan para esta visita",
     legacyReview: "Revisa tu plan de legado",
@@ -189,6 +190,8 @@ export const es = {
     followSystem: "Seguir el sistema",
     reduce: "Reducir",
     colours: "Mostrar colores de apps en la barra",
+    weekStart: "La semana empieza el",
+    appWeek: "Usar el ajuste de cada aplicación",
     timeFormat: "Formato de hora",
     timeSystem: "Predeterminado del sistema",
     time12: "12 horas",
@@ -349,7 +352,11 @@ export const es = {
     noPhotos: "No hay fotos que mostrar aquí.",
     noMatch: "No se encontró nada para «{query}».",
     documents:
-      "Los documentos, las hojas de cálculo y las presentaciones se deben descargar antes desde su aplicación.",
+      "Los documentos, las hojas de cálculo y las presentaciones se añaden como archivos de Word, Excel y PowerPoint. La búsqueda los encuentra por su nombre.",
+    incomplete:
+      "{name} se ha añadido sin algunas de sus imágenes o dibujos. Abre el archivo para ver qué falta.",
+    openFirst:
+      "Una parte de {name} solo se calcula mientras está abierta. Ábrela en Sheets, descárgala allí y añade después el archivo.",
   },
   signin: {
     signingOut: "Terminando de cerrar sesión…",
@@ -383,6 +390,8 @@ export const es = {
         "Demasiados intentos de desbloqueo. Desbloquea el dispositivo con su código y vuelve a intentarlo.",
       "storage-full":
         "Este dispositivo guarda demasiados inicios de sesión. Cierra la sesión de esta cuenta y vuelve a iniciarla.",
+      "profile-closed":
+        "El perfil de esta cuenta no es público, así que no pudimos iniciar sesión. Las aplicaciones y los servidores necesitan poder leerlo. Quien gestiona tu servicio de pods puede volver a abrirlo.",
       "no-storage":
         "Esta cuenta no indica dónde está su pod. Pide a tu proveedor de pods que añada tu almacenamiento a tu perfil e inténtalo de nuevo.",
       "invalid-identity":

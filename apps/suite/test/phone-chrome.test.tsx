@@ -147,6 +147,31 @@ it("answers the Android back button", async () => {
   expect(fixture.remove).toHaveBeenCalledTimes(2);
 });
 
+it("stays in the app when a form's own question is answered quickly", async () => {
+  const view = await mount(h(PhoneChrome));
+  await settle(() => fixture.back);
+  layer('<div id="form" role="dialog" data-state="open"></div>');
+  const form = document.getElementById("form");
+  form?.addEventListener("keydown", () =>
+    layer('<div id="question" role="alertdialog" data-state="open"></div>'),
+  );
+  vi.useFakeTimers();
+  try {
+    fixture.back?.({ canGoBack: true });
+    expect(document.getElementById("question")).not.toBeNull();
+    // "Keep editing" within the time that a layer has to answer.
+    await vi.advanceTimersByTimeAsync(150);
+    document.getElementById("question")?.remove();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fixture.minimizeApp).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    form?.remove();
+    document.getElementById("question")?.remove();
+  }
+  await view.unmount();
+});
+
 it("goes back on iPhone for a swipe from the edge, and for no other touch", async () => {
   fixture.platform = "ios";
   fixture.pathname = "/drive/my/";

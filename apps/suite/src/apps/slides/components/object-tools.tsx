@@ -33,7 +33,10 @@ import {
   Baseline,
   ChevronDown,
   Crop as CropIcon,
+  Group,
   Layers,
+  ListChecks,
+  LogOut,
   type LucideIcon,
   MessageSquareText,
   PaintBucket,
@@ -79,10 +82,21 @@ const ALIGNMENTS: readonly [Alignment, string][] = [
   ["bottom", "Bottom"],
 ];
 type Entry = { label: string; keys?: string; run: () => void; destructive?: boolean };
+function grouping(editing: ObjectEditing, member = editing.chosen[0]?.id): Entry[] {
+  const entries: Entry[] = [];
+  if (editing.units.length > 1)
+    entries.push({ label: "Group", keys: "Ctrl G", run: editing.group });
+  if (editing.chosen.some((object) => object.group !== undefined))
+    entries.push({ label: "Ungroup", keys: "Ctrl Shift G", run: editing.ungroup });
+  if (editing.inside !== undefined)
+    entries.push({ label: "Leave group", keys: "Esc", run: editing.leave });
+  else if (editing.units.length === 1 && member !== undefined && editing.names.has(member))
+    entries.push({ label: "Edit group", keys: "Enter", run: () => editing.enter(member) });
+  return entries;
+}
 /** What the Arrange menu and the right-click menu hold, in groups. */
 function arrangement(editing: ObjectEditing): { name?: string; entries: Entry[] }[] {
-  const { chosen } = editing;
-  const several = chosen.length > 1;
+  const several = editing.units.length > 1;
   return [
     {
       entries: LAYERS.map(([to, label, keys]) => ({ label, keys, run: () => editing.layer(to) })),
@@ -91,7 +105,7 @@ function arrangement(editing: ObjectEditing): { name?: string; entries: Entry[] 
       name: several ? "Line up with each other" : "Line up on the slide",
       entries: ALIGNMENTS.map(([to, label]) => ({ label, run: () => editing.align(to) })),
     },
-    ...(chosen.length > 2
+    ...(editing.units.length > 2
       ? [
           {
             entries: [
@@ -106,11 +120,13 @@ function arrangement(editing: ObjectEditing): { name?: string; entries: Entry[] 
 export function ObjectMenu({
   editing,
   disabled,
+  member,
   onDescribe,
   children,
 }: {
   editing: ObjectEditing;
   disabled: boolean;
+  member: string;
   onDescribe: () => void;
   children: ReactNode;
 }) {
@@ -118,6 +134,7 @@ export function ObjectMenu({
   const [only] = chosen;
   const ids = chosen.map(({ id }) => id);
   const [layers, places] = arrangement(editing);
+  const groups = grouping(editing, member);
   const copy = (how: "copy" | "cut") => () => {
     editing.focus(only?.id);
     // Lets the menu close and the focus return first.
@@ -147,13 +164,22 @@ export function ObjectMenu({
         {item({ label: "Copy", keys: "Ctrl C", run: copy("copy") })}
         {item({ label: "Duplicate", keys: "Ctrl D", run: () => void editing.duplicate() })}
         <ContextMenuSeparator />
+        {groups.map(item)}
+        {groups.length > 0 && <ContextMenuSeparator />}
         {layers?.entries.map(item)}
         <ContextMenuSeparator />
         {places?.entries
           .filter(({ label }) => label === "Centre" || label === "Middle")
           .map(({ label, run }) =>
             item({
-              label: label === "Centre" ? "Centre across the slide" : "Centre down the slide",
+              label:
+                editing.units.length > 1
+                  ? label === "Centre"
+                    ? "Align centres horizontally"
+                    : "Align centres vertically"
+                  : label === "Centre"
+                    ? "Centre across the slide"
+                    : "Centre down the slide",
               run,
             }),
           )}
@@ -325,6 +351,91 @@ export function ObjectTools({
   const Align = { center: AlignCenter, end: AlignRight }[align] ?? AlignLeft;
   return (
     <>
+      {!writing && (
+        <>
+          {editing.inside !== undefined ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="sld-tool"
+              onMouseDown={keepFocus}
+              onClick={editing.leave}
+            >
+              <LogOut aria-hidden="true" size={18} />
+              Leave group
+            </Button>
+          ) : (
+            editing.objects.length > 1 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="sld-tool"
+                aria-pressed={editing.picking}
+                onMouseDown={keepFocus}
+                onClick={editing.pickSeveral}
+              >
+                <ListChecks aria-hidden="true" size={18} />
+                {editing.picking ? (
+                  `Done (${chosen.length})`
+                ) : (
+                  <span className="sld-tool-label">Choose several objects</span>
+                )}
+              </Button>
+            )
+          )}
+          {editing.units.length > 1 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="sld-tool"
+              onMouseDown={keepFocus}
+              onClick={editing.group}
+            >
+              <Group aria-hidden="true" size={18} />
+              Group
+            </Button>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className="sld-tool">
+                <Layers aria-hidden="true" size={18} />
+                <span className="sld-tool-label">Arrange</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" onCloseAutoFocus={back}>
+              {grouping(editing).map(({ label, keys, run }) => (
+                <DropdownMenuItem key={label} onSelect={run}>
+                  {label}
+                  {keys && <DropdownMenuShortcut>{shortcutKeys(keys)}</DropdownMenuShortcut>}
+                </DropdownMenuItem>
+              ))}
+              {grouping(editing).length > 0 && <DropdownMenuSeparator />}
+              {arrangement(editing).map(({ name, entries }, at) => (
+                <div key={entries[0]?.label}>
+                  {at > 0 && <DropdownMenuSeparator />}
+                  {name && <DropdownMenuLabel>{name}</DropdownMenuLabel>}
+                  {entries.map(({ label, keys, run }) => (
+                    <DropdownMenuItem key={label} onSelect={run}>
+                      {label}
+                      {keys && <DropdownMenuShortcut>{shortcutKeys(keys)}</DropdownMenuShortcut>}
+                    </DropdownMenuItem>
+                  ))}
+                </div>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void editing.duplicate()}>
+                Duplicate
+                <DropdownMenuShortcut>{shortcutKeys("Ctrl D")}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              {drawn.length < chosen.length ||
+              !drawn.every(isLine) ||
+              editing.units.some((unit) => unit.length > 1) ? (
+                <DropdownMenuItem onSelect={editing.turn}>Turn by 90°</DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      )}
       {shapes.length > 0 && !writing && (
         <ColourTool
           label="Fill colour"
@@ -421,48 +532,6 @@ export function ObjectTools({
       )}
       {!writing && (
         <>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="sld-tool">
-                <Layers aria-hidden="true" size={18} />
-                <span className="sld-tool-label">Arrange</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" onCloseAutoFocus={back}>
-              {arrangement(editing).map(({ name, entries }, at) => (
-                <div key={entries[0]?.label}>
-                  {at > 0 && <DropdownMenuSeparator />}
-                  {name && <DropdownMenuLabel>{name}</DropdownMenuLabel>}
-                  {entries.map(({ label, keys, run }) => (
-                    <DropdownMenuItem key={label} onSelect={run}>
-                      {label}
-                      {keys && <DropdownMenuShortcut>{shortcutKeys(keys)}</DropdownMenuShortcut>}
-                    </DropdownMenuItem>
-                  ))}
-                </div>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void editing.duplicate()}>
-                Duplicate
-                <DropdownMenuShortcut>{shortcutKeys("Ctrl D")}</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              {drawn.length < chosen.length || !drawn.every(isLine) ? (
-                <DropdownMenuItem
-                  onSelect={() =>
-                    editing.change(
-                      ids,
-                      ({ rotation = 0 }) => ({ rotation: (rotation + 90) % 360 }),
-                      {
-                        said: "Turned",
-                      },
-                    )
-                  }
-                >
-                  Turn by 90°
-                </DropdownMenuItem>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
           {chosen.length === 1 && !isTextBox(only) && (
             <Popover open={describing} onOpenChange={setDescribing}>
               <PopoverTrigger asChild>

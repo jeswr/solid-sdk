@@ -90,6 +90,8 @@ export interface PermissionsSnapshot {
   unchecked?: string[];
   /** The access records folder isn't proven owner-only, so its records were not used. */
   recordsUntrusted?: boolean;
+  /** The server lets everyone read what is in the pod, whatever its own rules say. */
+  openToAll?: boolean;
   summary: {
     apps: number;
     people: number;

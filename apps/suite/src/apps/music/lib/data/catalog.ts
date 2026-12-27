@@ -1,9 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** Correcting what the library says about a song, album or artist, and taking songs out of it. */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
 import type { Term } from "@rdfjs/types";
+import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { ShownError } from "../errors";
 import { VARIOUS_ARTISTS } from "../library";
 import {
@@ -15,12 +18,20 @@ import {
   MusicWriteError,
   nameKey,
   Playlist,
+  readLibrary,
   Store,
   saveMusic,
   Track,
 } from "../model";
 import { MO, NS, S } from "../model/vocab";
-import { documentUrl, type Library, loadLibrary, musicRoot, requireEtag } from "./library";
+import {
+  deletionConfirmed,
+  documentUrl,
+  type Library,
+  loadLibrary,
+  musicRoot,
+  requireEtag,
+} from "./library";
 import { createMusicBinary } from "./owned";
 import { editedTracks, listPlaylists } from "./playlists";
 import { fingerprint } from "./scrobbles";
@@ -50,14 +61,16 @@ const TRACK_NUMBERS = [`${S}trackNumber`, `${S}position`, `${MO}track_number`] a
 /** Documents changed together, each read once and saved once. */
 function workspace(fetch: typeof globalThis.fetch, storage: string) {
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
-  const open = new Map<string, MusicDocument>();
+  const open = new Map<string, MusicDocument & { etag: string }>();
   return {
     scoped,
     async document(iri: string): Promise<MusicDocument> {
       const url = documentUrl(storage, iri);
       let doc = open.get(url);
       if (!doc) {
-        doc = await loadMusic(scoped, url);
+        // Check every affected document before the first write or a copy to Trash.
+        const read = await loadMusic(scoped, url);
+        doc = { ...read, etag: requireEtag(read.etag) };
         open.set(url, doc);
       }
       return doc;
@@ -67,14 +80,14 @@ function workspace(fetch: typeof globalThis.fetch, storage: string) {
       const docs = [...open.values()];
       if (last) docs.sort((a, b) => Number(a.url === last) - Number(b.url === last));
       for (const doc of docs) {
-        const ifMatch = requireEtag(doc.etag);
+        const ifMatch = doc.etag;
         if (doc.dataset.size) await saveMusic(fetch, storage, doc.url, doc.dataset, { ifMatch });
         else {
           const response = await scoped(doc.url, {
             method: "DELETE",
             headers: { "If-Match": ifMatch },
           });
-          if (!response.ok && response.status !== 404)
+          if (!deletionConfirmed(response.status) && response.status !== 404)
             throw new MusicWriteError(response.status, response.headers.get("etag"));
         }
       }
@@ -168,24 +181,47 @@ export async function editAlbum(
   library: Library,
   id: string,
   details: AlbumDetails,
+  files?: {
+    needed(urls: readonly string[]): Promise<void>;
+    discard(urls: readonly string[], versions: Readonly<Record<string, string>>): Promise<void>;
+  },
 ): Promise<string> {
   const { cover } = details;
   if (!cover) return changeAlbum(fetch, storage, library, id, details);
+  const target = albumBy(library, details.title.trim(), details.artist.trim())?.value;
+  const prior = library.models.albums.filter(({ value }) => value === id || value === target);
+  const versions = await fileVersions(
+    fetch,
+    storage,
+    ownFiles(
+      storage,
+      prior.map((album) => album.imageUrl),
+    ),
+  );
+  const discard = (urls: readonly (string | undefined)[]) => {
+    const own = ownFiles(storage, urls);
+    return files ? files.discard(own, versions) : deleteUnused(fetch, storage, own, versions);
+  };
   // The picture goes first, so that the album never names one that is not there.
   const url = `${musicRoot(storage)}files/${crypto.randomUUID()}-cover.jpg`;
-  await createMusicBinary(fetch, storage, url, await cover.arrayBuffer(), cover.type);
+  await createMusicBinary(
+    fetch,
+    storage,
+    url,
+    await cover.arrayBuffer(),
+    cover.type,
+    files?.needed,
+    (etag) => {
+      versions[url] = etag;
+    },
+  );
   try {
     const now = await changeAlbum(fetch, storage, library, id, details, url);
     // The picture that this one replaces, on this album or the one that it joined.
-    const former = library.models.albums.filter(({ value }) => value === id || value === now);
-    await discard(
-      fetch,
-      storage,
-      former.map((album) => album.imageUrl),
-    );
+    await discard(prior.map((album) => album.imageUrl));
     return now;
   } catch (error) {
-    await discard(fetch, storage, [url]);
+    await discard([url]);
     throw error;
   }
 }
@@ -323,6 +359,8 @@ export async function removeTracks(
   ids: ReadonlySet<string>,
   /** The library as it was last read, for the names of what can't be read now. */
   shown?: Library,
+  /** Keep a recoverable copy before changing even the first document. */
+  protect?: (tracks: RemovedTracks) => Promise<void>,
 ): Promise<RemovedTracks> {
   const files = workspace(fetch, storage);
   const library = await readWhole(fetch, storage, shown, "deleted", "may still need these files");
@@ -340,9 +378,20 @@ export async function removeTracks(
   const described = (id: string) =>
     [...library.models.albums, ...library.models.artists].some((node) => node.value === id);
   const before = new Map<string, Store>();
+  // The set of songs, albums and files was decided from the first read.
+  // A newer version must not authorize deletion of a replacement.
+  const current = async (iri: string) => {
+    const { url, dataset, etag } = await files.document(iri);
+    if (
+      library.documents.get(url)?.etag !== etag ||
+      (shown && shown.documents.get(url)?.etag !== etag)
+    )
+      throw new MusicWriteError(412, etag);
+    return { url, dataset };
+  };
   /** The document to change, of which the first look is kept. */
   const change = async (iri: string) => {
-    const { url, dataset } = await files.document(iri);
+    const { url, dataset } = await current(iri);
     if (!before.has(url)) before.set(url, new Store([...dataset]));
     return dataset;
   };
@@ -362,15 +411,14 @@ export async function removeTracks(
   const places: { id: string; songs: { position: number; track: string }[] }[] = [];
   for (const { id, tracks } of listPlaylists(library)) {
     if (!tracks.some((track) => ids.has(track))) continue;
-    const playlist = new Playlist(id, (await files.document(id)).dataset);
+    const playlist = new Playlist(id, (await current(id)).dataset);
     const songs = playlist.tracks.flatMap((track, position) =>
       ids.has(track) ? [{ position, track }] : [],
     );
     places.push({ id, songs });
     playlist.setTracks(playlist.tracks.filter((track) => !ids.has(track)));
   }
-  await files.save();
-  return {
+  const deletion = {
     statements,
     places,
     albums: [...albumIds],
@@ -379,6 +427,9 @@ export async function removeTracks(
       ...albums.map((album) => album.imageUrl),
     ]),
   };
+  await protect?.(deletion);
+  await files.save();
+  return deletion;
 }
 
 /**
@@ -420,21 +471,41 @@ export async function restoreTracks(
     await change(url, (dataset) => {
       const type = DataFactory.namedNode(`${NS.RDF}type`);
       const back = new Store([...quads]);
-      // Only what was removed whole has a type here; the rest are links from an album that stayed.
-      for (const subject of quads.getSubjects(type, null, null))
-        if (subject.termType === "NamedNode" && dataset.countQuads(subject, type, null, null))
-          remove(subject.value, back);
+      // A previous try may already have restored some subjects. A different
+      // song at the same address is not a successful restore. Compare the
+      // complete overlapping subjects, including their private blank nodes.
+      const occupied = new Store([...dataset]);
+      for (const subject of quads.getSubjects(type, null, null)) {
+        if (subject.termType !== "NamedNode" || !dataset.countQuads(subject, null, null, null))
+          continue;
+        remove(subject.value, back);
+        remove(subject.value, occupied);
+      }
+      if (occupied.size !== dataset.size) {
+        const wanted = [...quads].filter((statement) => !back.has(statement));
+        const there = [...dataset].filter((statement) => !occupied.has(statement));
+        if (!isomorphic(wanted, there)) throw new MusicWriteError(412, null);
+      }
       const size = dataset.size;
       dataset.addQuads([...back]);
       return dataset.size > size;
     });
   for (const { id, songs } of places)
     await change(documentUrl(storage, id), (dataset, there) => {
-      const playlist = new Playlist(id, dataset);
+      // A former playlist's address may now describe a different resource.
+      const playlist = readLibrary(dataset).playlists.find((p) => p.value === id);
+      if (!there || !playlist) return false;
       const { tracks } = playlist;
-      const back = songs.filter(({ track }) => !tracks.includes(track));
-      // The playlist itself may have been deleted since.
-      if (!there || !back.length) return false;
+      // Count occurrences: a playlist can include the same song more than once.
+      const present = new Map<string, number>();
+      for (const track of tracks) present.set(track, (present.get(track) ?? 0) + 1);
+      const back = songs.filter(({ track }) => {
+        const left = present.get(track);
+        if (!left) return true;
+        present.set(track, left - 1);
+        return false;
+      });
+      if (!back.length) return false;
       playlist.setTracks(editedTracks(tracks, { kind: "insert", songs: back }));
       return true;
     });
@@ -451,11 +522,22 @@ const ownFiles = (storage: string, urls: readonly (string | undefined)[]): strin
     ),
   ];
 };
-const discard = (
+/** Pin an immediate cleanup before changing or checking the library. Delayed work
+ * carries those versions with it, even when the set of known versions is empty. */
+async function fileVersions(
   fetch: typeof globalThis.fetch,
   storage: string,
-  urls: readonly (string | undefined)[],
-) => deleteUnused(fetch, storage, ownFiles(storage, urls));
+  files: readonly string[],
+) {
+  const { scoped } = workspace(fetch, storage);
+  const versions: Record<string, string> = {};
+  await mapConcurrent(files, async (url) => {
+    const reply = await scoped(url, { method: "HEAD", cache: "no-cache" }).catch(() => undefined);
+    const tag = reply?.status === 200 ? reply.headers.get("etag") : null;
+    if (isStrongEtag(tag)) versions[url] = tag;
+  });
+  return versions;
+}
 
 /**
  * Deletes those of Music's own files that nothing in the library uses any more. The answer names
@@ -465,11 +547,20 @@ export async function deleteUnused(
   fetch: typeof globalThis.fetch,
   storage: string,
   urls: readonly string[],
+  /** Only the versions copied to Trash, uploaded or replaced may be removed. */
+  versions?: Readonly<Record<string, string>>,
 ): Promise<string[]> {
   const unused = new Set(ownFiles(storage, urls));
   if (!unused.size) return [];
+  const pinned = versions ?? (await fileVersions(fetch, storage, [...unused]));
   // Asked again after the save. A file left behind is only wasted space, so any doubt keeps it.
-  const now = await loadLibrary(fetch, storage).catch(() => undefined);
+  const now = await readWhole(
+    fetch,
+    storage,
+    undefined,
+    "deleted",
+    "may still need these files",
+  ).catch(() => undefined);
   if (!now) return [...unused];
   for (const track of now.models.tracks)
     for (const url of [track.contentUrl, track.lyricsUrl, track.imageUrl]) unused.delete(url ?? "");
@@ -477,11 +568,16 @@ export async function deleteUnused(
   const { scoped } = workspace(fetch, storage);
   const left: string[] = [];
   await mapConcurrent([...unused], async (url) => {
-    const status = await scoped(url, { method: "DELETE" }).then(
+    const etag = pinned[url] ?? null;
+    if (!isStrongEtag(etag)) return;
+    const status = await scoped(url, {
+      method: "DELETE",
+      headers: { "If-Match": etag },
+    }).then(
       (response) => response.status,
       () => 0,
     );
-    const done = (status >= 200 && status < 300) || status === 404 || status === 410;
+    const done = deletionConfirmed(status) || status === 404 || status === 410 || status === 412;
     if (!done) left.push(url);
   });
   return left;

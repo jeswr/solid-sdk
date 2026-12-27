@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -468,6 +469,7 @@ function ContactDraft({
         <Input
           id={fieldId}
           type={type}
+          dir={type === "text" ? "auto" : "ltr"}
           // These are someone else's details: the browser would offer the user's own.
           autoComplete="off"
           autoFocus={name === "name" && !person}
@@ -702,6 +704,7 @@ function ContactDraft({
                     <div className="con-field">
                       <label htmlFor={`con-${street}`}>Street</label>
                       <Textarea
+                        dir="auto"
                         id={`con-${street}`}
                         rows={2}
                         autoComplete="off"
@@ -783,7 +786,7 @@ function ContactDraft({
           )}
           <div className="con-field">
             <label htmlFor="con-note">Note</label>
-            <Textarea id="con-note" {...form.register("note")} />
+            <Textarea dir="auto" id="con-note" {...form.register("note")} />
           </div>
           <fieldset>
             <legend>Labels</legend>

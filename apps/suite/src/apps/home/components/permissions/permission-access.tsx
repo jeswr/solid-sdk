@@ -1,8 +1,11 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 "use client";
 
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
+import { resolveSuiteResource } from "@jeswr/suite-sdk/shared";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,6 +27,7 @@ import { Globe, Users } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { appItemPage } from "@/lib/app-item";
 import { encodeRef } from "@/lib/refs";
 import {
   type AgentRow,
@@ -32,6 +36,7 @@ import {
   modeLabel,
   type PermissionLine,
   PROFILE_STAYS_PUBLIC,
+  removalUnsupported,
   splitGroupsFolder,
 } from "../../lib/permissions";
 import { isSetUpOnly, showsProfile } from "../../lib/permissions/set-up";
@@ -159,8 +164,53 @@ const LWS_REMOVAL =
 
 /** Why a line's access can't be removed from this page at all, or "". */
 function removalBlocked(line: PermissionLine): string {
-  if (line.resources.some((r) => r.system === "acp")) return UNSUPPORTED;
-  return line.resources.some((r) => r.system === "lws") ? LWS_REMOVAL : "";
+  if (line.resources.some((r) => r.system === "lws")) return LWS_REMOVAL;
+  return line.resources.some(removalUnsupported) ? UNSUPPORTED : "";
+}
+
+/** Only route within this account, using the same addresses Home and Drive open. */
+function placeHref(url: string, storage: string) {
+  if (!isWithinPodScope(storage, url)) return undefined;
+  const page = appItemPage(url, storage);
+  if (page && page.href !== `/${page.app}`) return page.href;
+  return resolveSuiteResource({ url }, { storageUrl: storage, encodeRef }).href;
+}
+
+function Places({
+  line,
+  storage,
+  label,
+}: {
+  line: PermissionLine;
+  storage: string;
+  label: string;
+}) {
+  const link = (url: string, text: string) => {
+    const href = placeHref(url, storage);
+    return href ? (
+      <Link href={href} prefetch={false}>
+        {text}
+      </Link>
+    ) : (
+      text
+    );
+  };
+  const distinct = new Map(line.resources.map((resource) => [resource.url, resource]));
+  const target = line.item?.url ?? (distinct.size === 1 ? line.resources[0]?.url : undefined);
+  if (target) return <p className="hm-permission-places">{link(target, label)}</p>;
+  if (!distinct.size) return <p className="hm-permission-places">{label}</p>;
+  return (
+    <details className="hm-permission-places">
+      <summary>{label}</summary>
+      <ul>
+        {[...distinct.values()].map((resource) => (
+          <li key={resource.url}>
+            {link(resource.url, placesText([{ ...line, resources: [resource] }], storage))}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 /** Shared by the list and full-page detail, including the exact switch label. */
@@ -204,7 +254,9 @@ export function PermissionLines({
         // An LWS line can't be removed here, but its end date can still change.
         const durationReason =
           offline ||
-          (line.resources.some((r) => r.system === "acp") ? UNSUPPORTED : "") ||
+          (line.resources.some((r) => r.system === "acp" && removalUnsupported(r))
+            ? UNSUPPORTED
+            : "") ||
           (binding.busy ? "Saving access changes" : "");
         return (
           <section className="hm-permission-line" key={line.key} aria-label={accessLabel}>
@@ -216,7 +268,7 @@ export function PermissionLines({
                 </p>
                 <p className="hm-permission-muted">{lineRole(line)}</p>
                 {(scopeLabel || places) && (
-                  <p className="hm-permission-places">{scopeLabel || places}</p>
+                  <Places line={line} storage={storage} label={scopeLabel || places} />
                 )}
                 {!removed && leftOverText([line]) && (
                   <p className="hm-permission-muted">{leftOverText([line])}</p>
@@ -320,6 +372,7 @@ export function PermissionAccessRow({
   view,
   technical,
   alwaysExpanded = false,
+  expansion,
 }: {
   row: AgentRow;
   binding: PermissionsBinding;
@@ -329,9 +382,11 @@ export function PermissionAccessRow({
   view: PermissionsView;
   technical: boolean;
   alwaysExpanded?: boolean;
+  expansion?: { open: boolean; change: (open: boolean) => void };
 }) {
   const { row, groups } = splitGroupsFolder(whole, storage);
-  const [expanded, setExpanded] = useState(alwaysExpanded);
+  const [openHere, setOpenHere] = useState(false);
+  const expanded = alwaysExpanded || (expansion?.open ?? openHere);
   const [confirm, setConfirm] = useState<"all" | PermissionLine | null>(null);
   const focus = useRef<HTMLElement | null>(null);
   /** A confirmed Revoke all disables its button, so focus then goes to the row's header. */
@@ -375,10 +430,31 @@ export function PermissionAccessRow({
     profile,
   );
   const account = alwaysExpanded ? undefined : accountLine(row);
-  const revokeAll = () => binding.revoke(pseudo ? "makePrivate" : { ...row, lines: active });
+  const hidesListing = (line: PermissionLine) =>
+    webId === `${storage}profile/card#me` &&
+    line.resources.some(
+      (r) => r.url === storage && !r.inherited && r.scope !== "members" && r.modes.includes("read"),
+    );
+  const storageNotice = " Your profile will show your storage address so you can sign in again.";
+  const listsStorage =
+    pseudo &&
+    [whole, ...binding.rows].some(
+      (r) =>
+        r.kind === "public" &&
+        r.lines.some((line) => !binding.removed[line.key] && hidesListing(line)),
+    );
+  if (listsStorage) allCopy.description += storageNotice;
+  const listsOne = confirm && confirm !== "all" && row.kind === "public" && hidesListing(confirm);
+  const justListing =
+    listsOne && confirm.resources.length === 1 && confirm.modes.every((mode) => mode === "read");
+  const revokeAll = () =>
+    listsStorage
+      ? binding.revoke("makePrivate", true)
+      : binding.revoke(pseudo ? "makePrivate" : { ...row, lines: active });
   const expand = (next: boolean) => {
     if (alwaysExpanded) return;
-    setExpanded(next);
+    if (expansion) expansion.change(next);
+    else setOpenHere(next);
     if (!next) binding.collapse(row.key);
   };
   const open = (target: "all" | PermissionLine) => {
@@ -394,6 +470,7 @@ export function PermissionAccessRow({
     else if (line.item?.inChat) return;
     // Closing the profile can lock its owner out, so that is asked first.
     else if (isProfile(line)) open(line);
+    else if (row.kind === "public" && hidesListing(line)) open(line);
     // Its photos may have been shared on their own as well, which can't be told from here.
     else if (sharesPhotos(line)) open(line);
     // One document or room is what its name says; a folder's access covers more than one thing.
@@ -548,27 +625,32 @@ export function PermissionAccessRow({
               <AlertDialogTitle>
                 {closing
                   ? CLOSE_PROFILE.title
-                  : confirm && confirm !== "all"
-                    ? sharesPhotos(confirm)
-                      ? `Remove access to ${placesText([confirm], storage)}?`
-                      : `This changes access for everything in ${parentNames(confirm).join(", ")}`
-                    : allCopy.title}
+                  : justListing
+                    ? "Hide the list in your top folder?"
+                    : confirm && confirm !== "all"
+                      ? sharesPhotos(confirm) || listsOne
+                        ? `Remove access to ${placesText([confirm], storage)}?`
+                        : `This changes access for everything in ${parentNames(confirm).join(", ")}`
+                      : allCopy.title}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {closing
                   ? CLOSE_PROFILE.description
-                  : confirm && confirm !== "all"
-                    ? [
-                        `${consequence(confirm)}.`,
-                        row.kind === "public" && showsProfile({ ...row, lines: [confirm] }, webId)
-                          ? PROFILE_STAYS_PUBLIC
-                          : "",
-                        leftText(name, accessLeft(row, binding, confirm)),
-                        accountLine(row),
-                      ]
-                        .filter(Boolean)
-                        .join(" ")
-                    : allCopy.description}
+                  : justListing
+                    ? "This won't change who can open the files inside."
+                    : confirm && confirm !== "all"
+                      ? [
+                          `${consequence(confirm)}.`,
+                          row.kind === "public" && showsProfile({ ...row, lines: [confirm] }, webId)
+                            ? PROFILE_STAYS_PUBLIC
+                            : "",
+                          leftText(name, accessLeft(row, binding, confirm)),
+                          accountLine(row),
+                        ]
+                          .filter(Boolean)
+                          .join(" ")
+                      : allCopy.description}
+                {listsOne && storageNotice}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -580,7 +662,8 @@ export function PermissionAccessRow({
                   if (confirm === "all") {
                     confirmedAll.current = true;
                     void revokeAll();
-                  } else if (confirm) void binding.revoke(confirm);
+                  } else if (listsOne) void binding.revoke(confirm, true);
+                  else if (confirm) void binding.revoke(confirm);
                 }}
               >
                 {closing ? CLOSE_PROFILE.close : "Remove access"}

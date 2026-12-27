@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -28,6 +29,7 @@ import { capital } from "../lib/format";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { useDiaryActions } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
+import { HealthForm } from "./health-form";
 import { useSheetSide } from "./measurement-sheet";
 import { useUnsavedForm } from "./unsaved";
 
@@ -162,8 +164,8 @@ export function DiarySheet({
             )}
           </div>
         )}
-        <form
-          className="hlt-form"
+        <HealthForm
+          saving={saving}
           noValidate
           onSubmit={async (event) => {
             event.preventDefault();
@@ -257,7 +259,7 @@ export function DiarySheet({
                   };
             setSaving(true);
             try {
-              await save(draft, id, entry);
+              await save(draft, id, entry, "sheet");
               onClose();
             } catch (error) {
               setFailureAnnounced(error instanceof HealthPrivacyError);
@@ -461,7 +463,7 @@ export function DiarySheet({
               {saving ? "Saving…" : `Save ${kind}`}
             </Button>
           </div>
-        </form>
+        </HealthForm>
         {question}
       </SheetContent>
     </Sheet>

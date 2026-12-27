@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import { isKnownBankCsv, parseBankCsv } from "./csv.js";
@@ -478,4 +479,48 @@ describe("which way money went", () => {
       ways(file("Amount (GBP)", "Note", `5.00,${"debit ".repeat(100)}`)).doubt,
     ).toBeUndefined();
   });
+});
+describe("direction evidence for later months", () => {
+  it.each(["Debit", "Credit", "D"])("keeps both signs when Type always says %s", (word) => {
+    const file = `Date,Description,Amount (GBP),Type\n2026-01-03,Shop,-5,${word}\n2026-01-04,Pay,8,${word}`;
+    const parsed = readPlainCsv(file);
+    expect(parsed.rows?.map(({ amount }) => amount)).toEqual(["-5", "8"]);
+    expect(parsed).toMatchObject({ bySign: true, words: "Type", paid: false });
+  });
+  it("can go by a previously confirmed direction column or by the signs", () => {
+    const file = "Date,Description,Amount (GBP),Type\n2026-01-03,Bank,-40,Credit";
+    expect(readPlainCsv(file)).toMatchObject({
+      bySign: true,
+      doubt: "Type",
+      pairs: ["-in"],
+      rows: [{ amount: "-40" }],
+    });
+    expect(read(file, { by: "words" }).rows[0]?.amount).toBe("40");
+    const purchase = file.replace("Credit", "Purchase").replace("-40", "40");
+    expect(read(purchase, { by: "signs" }).rows[0]?.amount).toBe("40");
+    expect(read(purchase).rows[0]?.amount).toBe("-40");
+  });
+  it.each([
+    "Payment",
+    "Payment thank you",
+    "Autopay",
+    "Paiement reçu",
+    "ACH DEPOSIT",
+    "Payment - Thank you",
+    "Refund",
+  ])("recognises a possible credit in %s", (label) => {
+    expect(readPlainCsv(`Date,Description,Amount\n2026-04-15,${label},-12`).paid).toBe(true);
+  });
+  it.each([
+    "Card payment",
+    "Bill payment",
+    "Refundable deposit",
+  ])("keeps ordinary spending on %s", (label) => {
+    expect(readPlainCsv(`Date,Description,Amount\n2026-04-15,${label},-12`).paid).toBe(false);
+  });
+});
+it("does not take a property of Object for a direction code", () => {
+  const file =
+    "Date,Description,Amount (GBP),Type\n2026-01-03,Shop,-5,constructor\n2026-01-04,Pay,12,Credit";
+  expect(readPlainCsv(file).rows?.map(({ amount }) => amount)).toEqual(["-5", "12"]);
 });

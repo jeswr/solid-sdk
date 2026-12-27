@@ -1,9 +1,12 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // A film and a book from the list to the diary, a yearly goal, a list, and an order for what is
 // next, in an empty pod on a real server.
 
 import type { Page } from "@playwright/test";
-import { expect, settled, test } from "./people";
+import { expect, newContext, PHONE, settled, signedIn, test } from "./people";
+import { copiedLink } from "./two-people";
 
 test("Media logs a film that was on the list, moves a book on, and keeps a goal", async ({
   page,
@@ -59,8 +62,14 @@ test("Media logs a film that was on the list, moves a book on, and keeps a goal"
 
   await page.goto("/media/year");
   await main.getByRole("button", { name: "Set a goal" }).click();
-  await main.getByLabel("Things to finish").fill("10");
-  await main.getByRole("button", { name: "Save", exact: true }).click();
+  const goalDialog = page.getByRole("dialog", { name: /^Goal for \d{4}$/ });
+  const number = goalDialog.getByLabel("Things to finish", { exact: true });
+  await expect(goalDialog.getByRole("combobox", { name: "Count", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(number).toBeFocused();
+  await number.fill("10");
+  await goalDialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(goalDialog).toBeHidden();
   const goal = main.getByRole("progressbar", { name: /Goal for/ });
   // Other journeys of the same person may have finished something this year as well.
   await expect(goal).toHaveAttribute("aria-valuenow", /^[1-9]/);
@@ -148,12 +157,22 @@ test("Media keeps what is next in order, and starting takes it out until it is u
   const main = page.getByRole("main");
   await shelve(page, ["Hollow Keep", "Red Kite", "Paper Boats"], "game");
   await page.goto("/media?kind=game");
-  const next = main.getByRole("region", { name: "Up next" });
+  const strip = main.getByRole("region", { name: "Up next" });
+  // On a phone the strip scrolls under a finger. Its link opens the same ordering controls.
+  const next = PHONE ? main.getByRole("list", { name: "Up next, in your order" }) : strip;
+  const openOrder = async (first: string) => {
+    await expect(strip.getByRole("listitem").first().getByRole("link")).toHaveAccessibleName(first);
+    if (PHONE) await strip.getByRole("link", { name: "Change order" }).tap();
+  };
   const at = (title: string, position: number, of: number) =>
     expect(
-      next.getByRole("button", { name: `Move ${title}, position ${position} of ${of}` }),
+      next.getByRole("button", {
+        name: `Move ${title}, position ${position} of ${of}`,
+        exact: true,
+      }),
     ).toBeVisible();
   // What was added last comes first until there is an order.
+  await openOrder("Paper Boats");
   await at("Paper Boats", 1, 3);
   await next.getByRole("button", { name: /^Move Hollow Keep/ }).focus();
   await page.keyboard.press("Home");
@@ -169,6 +188,72 @@ test("Media keeps what is next in order, and starting takes it out until it is u
   await expect(main.getByRole("radio", { name: "Want to play" })).toBeChecked();
   await settled(page);
   await page.goto("/media?kind=game");
+  await openOrder("Hollow Keep");
   await at("Hollow Keep", 1, 3);
   await at("Paper Boats", 2, 3);
+});
+
+test("Media gives a list to someone and to anyone with the link, and takes it back", async ({
+  page,
+  browser,
+}) => {
+  test.slow();
+  const main = page.getByRole("main");
+  const dialog = page.getByRole("dialog");
+  await shelve(page, ["Winter Signal"]);
+  await page.goto("/media/lists");
+  await main.getByRole("button", { name: "New list" }).first().click();
+  await dialog.getByLabel("Name").fill("For the long weekend");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await main.getByRole("combobox", { name: "Add a title to this list" }).fill("Winter Signal");
+  await page.getByRole("option", { name: /^Winter Signal/ }).click();
+  await expect(main.getByText("Added Winter Signal")).toBeVisible();
+  await settled(page);
+
+  const bob = await signedIn(browser, "Bob");
+  await main.getByRole("button", { name: "Share list" }).click();
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill(bob.person.webId);
+  await picker.press("Enter");
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByRole("listitem").filter({ hasText: bob.person.name })).toBeVisible();
+  const link = await copiedLink(page, dialog);
+  const sharing = main.getByRole("region", { name: "Sharing", exact: true });
+  await expect(sharing).toContainText("Shared with 1 person");
+
+  // Bob keeps a title from it. Without an account nothing of it is shown yet.
+  const theirs = await bob.context.newPage();
+  await theirs.goto(link);
+  await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+  await expect(
+    theirs.getByRole("heading", { level: 1, name: "For the long weekend" }),
+  ).toBeVisible();
+  await theirs.getByRole("button", { name: "Want to watch: Winter Signal" }).click();
+  await expect(theirs.getByRole("link", { name: /Winter Signal, on your shelf/ })).toBeVisible();
+  await settled(theirs);
+  await bob.close();
+  const context = await newContext(browser);
+  const visitor = await context.newPage();
+  await visitor.goto(link);
+  await expect(visitor.getByText("This list is private")).toBeVisible();
+
+  await sharing.getByRole("button", { name: "Manage access" }).click();
+  await dialog.getByRole("combobox", { name: "General access", exact: true }).click();
+  await page.getByRole("option", { name: /^Anyone with the link/ }).click();
+  await settled(page);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await visitor.reload();
+  await expect(visitor.getByText("Winter Signal", { exact: true }).first()).toBeVisible();
+  await expect(visitor.getByRole("link", { name: "Sign in to keep titles" })).toBeVisible();
+
+  // A list that others can open is deleted only after asking, and closes for them with it.
+  await main.getByRole("button", { name: "Delete list" }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("can't open it any more");
+  await ask.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("'For the long weekend' is no longer shared")).toBeVisible();
+  await expect(page.getByText("Deleted 'For the long weekend'")).toBeVisible();
+  await visitor.reload();
+  await expect(visitor.getByText(/no longer shared|is private/)).toBeVisible();
+  await context.close();
 });

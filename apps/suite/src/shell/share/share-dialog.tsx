@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -58,13 +60,14 @@ import {
   useRef,
   useState,
 } from "react";
+import { emailAppLink } from "@/apps/mail/lib/client/handoff";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { shortWebId } from "@/lib/profile/display-name";
 import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
 import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
-import { GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
+import { type GroupPart, GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
 import {
   generalAccessNote,
   generalAccessOptions,
@@ -113,15 +116,29 @@ export interface ShareDialogProps {
   name: string;
   kind: ShareKind;
   adapter: SharingAdapter;
+  /** A stable account session for an app that replaces its adapter to reload an uncertain write. */
+  invitationSession?: object;
   caps: ShareCapabilities;
   suiteHref: string;
   /** Offered instead of the account's own contacts, which the dialog loads when it opens. */
   contacts?: SharingPerson[];
   groupSession?: GroupsSession | undefined;
   groupTargets?: string[] | undefined;
+  groupPart?: GroupPart | undefined;
   /** AUTHORED-BY Claude Opus 5.6: list groups with access for removal, without adding any. */
   groupsRemoveOnly?: boolean;
   notice?: ReactNode;
+  /** An app can also change who can open related items. Keep the choice next to the
+   * people controls, and use the same save guard and read-back for a partial retry. */
+  peopleScope?:
+    | {
+        disabled: boolean;
+        render: (
+          busy: boolean,
+          retry: (work: (signal: AbortSignal) => Promise<void>) => void,
+        ) => ReactNode;
+      }
+    | undefined;
   /** `run` gets a signal the dialog aborts when it stops waiting (timeout or close). */
   additionalAction?: { label: string; run: (signal?: AbortSignal) => Promise<void> };
   onPeopleAdded?: (count: number) => void;
@@ -172,6 +189,17 @@ function isNarrowed(state: SharingState, { agent, role }: Narrowing): boolean {
 }
 /** The dialog's toasts render in its own region, inside the modal's focus trap. */
 const SHARE_TOASTER = "share-dialog";
+
+/** Leave the recipients to the person sharing. Never offer an email missing its link. */
+function emailLink(name: string, text: string) {
+  const subject = [...name.trim()].slice(0, 80).join("");
+  const draft = (subject: string) => emailAppLink({ to: [], cc: [], subject, text });
+  const message = draft(subject);
+  if (!message.paste.length) return message.href;
+  const short = draft("");
+  return short.paste.length ? undefined : short.href;
+}
+
 /**
  * The confirming reload after a write, bounded: a hung reload would otherwise hold the dialog
  * open (the save guard blocks closing) and lock every control. Rejects on timeout even when the
@@ -193,10 +221,11 @@ const focusable =
   'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
 
 export function ShareDialog(props: ShareDialogProps) {
-  // Reset account-scoped rows before committing a render with a replacement adapter.
-  const [session, setSession] = useState({ adapter: props.adapter, serial: 0 });
-  if (session.adapter !== props.adapter)
-    setSession({ adapter: props.adapter, serial: session.serial + 1 });
+  // Preserve an unsent invitation through a recovery read, never between
+  // accounts. Apps without a session identity reset when the adapter changes.
+  const owner = props.invitationSession ?? props.adapter;
+  const [session, setSession] = useState({ owner, serial: 0 });
+  if (session.owner !== owner) setSession({ owner, serial: session.serial + 1 });
   const [mobile, setMobile] = useState(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
   // A save in flight holds the dialog open: closing would abandon it before it is confirmed.
@@ -221,20 +250,16 @@ export function ShareDialog(props: ShareDialogProps) {
   }, []);
   /** Whoever is chosen and has no access yet: closing now would leave them without it. */
   const [unshared, setUnshared] = useState("");
-  const discard = useDiscardQuestion(!!unshared, `Close without sharing with ${unshared}?`, () =>
-    props.onOpenChange(false),
-  );
+  const discard = useDiscardQuestion(!!unshared, unshared, () => props.onOpenChange(false));
   const onOpenChange = (next: boolean) => {
     if (next) return props.onOpenChange(next);
     if (!guard.busy()) discard.close();
   };
   useEffect(() => {
-    const query = matchMedia("(max-width: 767px)");
-    const update = () => setMobile(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
+    // Changing between Sheet and Dialog remounts the form and aborts a
+    // grant. CSS can resize it while it is open, including on rotation.
+    if (props.open) setMobile(matchMedia("(max-width: 767px)").matches);
+  }, [props.open]);
   useEffect(() => {
     if (props.open)
       restoreFocus.current =
@@ -289,10 +314,12 @@ function SharingContent({
   contacts: suppliedContacts,
   groupSession,
   groupTargets,
+  groupPart,
   groupsRemoveOnly = false,
   useProfile,
   mobile,
   notice,
+  peopleScope,
   additionalAction,
   onSaved,
   selfWebId: suppliedSelf,
@@ -328,6 +355,7 @@ function SharingContent({
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
+  const [queryError, setQueryError] = useState("");
   const [selected, setSelected] = useState<SharingPerson[]>([]);
   const [role, setRole] = useState<ShareRole>("viewer");
   const [notify, setNotify] = useState(true);
@@ -341,7 +369,7 @@ function SharingContent({
   const [noticesFailed, setNoticesFailed] = useState(false);
   /** Who a typed name turned out to be: shown for a check before anything is shared. */
   const [found, setFound] = useState("");
-  const foundAt = useRef(0);
+  const foundAt = useRef(Number.POSITIVE_INFINITY);
   const [message, setMessage] = useState("");
   const [purpose, setPurpose] = useState("");
   const [duration, setDuration] = useState<SharingDuration>("until-revoked");
@@ -350,7 +378,7 @@ function SharingContent({
   const [expiryRevision, setExpiryRevision] = useState(0);
   const [copied, setCopied] = useState(false);
   const [asking, setAsking] = useState(false);
-  const inside = useInsideAccess();
+  const inside = useInsideAccess(session?.active);
   const alive = useRef(true);
   const generation = useRef(0);
   // Aborted when this content unmounts (the dialog closed or switched account): widening writes in
@@ -432,13 +460,17 @@ function SharingContent({
     generation.current += 1;
     setAnnouncement("");
     setSaving("");
-    setSelected([]);
     const controller = new AbortController();
     setState(undefined);
     setError("");
     void adapter.load(url, controller.signal).then(
       (loaded) => {
-        if (!controller.signal.aborted) setState(loaded);
+        if (controller.signal.aborted) return;
+        setState(loaded);
+        // A lost response may have added some recipients. Keep the others
+        // and the person's message for retrying the same invitation.
+        const shared = new Set(loaded.people.map(({ webId }) => addressOf(webId)));
+        setSelected((before) => before.filter(({ webId }) => !shared.has(addressOf(webId))));
       },
       (cause) => {
         if (controller.signal.aborted) return;
@@ -493,6 +525,10 @@ function SharingContent({
     );
   }, []);
   const toCheck = query.trim() ? undefined : selected.find((person) => person.webId === found);
+  useEffect(() => {
+    // Count time from when the resolved address is on screen.
+    foundAt.current = toCheck?.webId ? performance.now() : Number.POSITIVE_INFINITY;
+  }, [toCheck?.webId]);
   const wanted = query.trim().toLowerCase();
   const unaddressed = wanted
     ? contacts.unaddressed.find((name) => name.toLowerCase().includes(wanted))
@@ -504,7 +540,7 @@ function SharingContent({
   );
   const behind = people.filter((person) => state?.behind?.people.includes(person.webId));
   const readOnly = !online || state?.readOnly || !state?.canManage;
-  const disabled = !!readOnly || !!saving || blocked;
+  const disabled = !!readOnly || !!saving || blocked || !!peopleScope?.disabled;
   const grants = sharingGrantPolicy(state);
   const grantsDisabled = disabled || grants.disabled;
   const warning =
@@ -523,6 +559,8 @@ function SharingContent({
   const mayShare = !!state?.canManage && !state.readOnly;
   /** Someone is chosen, or typed, who has no access yet: the main button gives it. */
   const pending = mayShare && (selected.length > 0 || !!query.trim());
+  const remind = noticesFailed || untold.length > 0 || quiet.length > 0;
+  const email = remind && emailLink(name, suiteHref);
   const namesOf = (webIds: readonly string[], known: readonly SharingPerson[] = []) =>
     new Intl.ListFormat("en").format(
       webIds.map(
@@ -533,12 +571,15 @@ function SharingContent({
           shortWebId(webId),
       ),
     );
-  const unshared = mayShare
-    ? namesOf(
-        selected.map((person) => person.webId),
-        selected,
-      )
-    : "";
+  const names = namesOf(
+    selected.map((person) => person.webId),
+    selected,
+  );
+  const unshared = names
+    ? `Close without sharing with ${names}?`
+    : query.trim() || message.trim() || purpose.trim()
+      ? "Discard the text you entered?"
+      : "";
   useEffect(() => {
     onUnshared(unshared);
     return () => onUnshared("");
@@ -571,6 +612,7 @@ function SharingContent({
   ) {
     if (
       guard.busy() ||
+      peopleScope?.disabled ||
       !alive.current ||
       !navigator.onLine ||
       !online ||
@@ -685,8 +727,18 @@ function SharingContent({
       person.webId,
       (signal) => adapter.setPerson(url, person.webId, null, { signal }),
       (loaded) => {
+        // Restoring the folder role on every related item could grant new access. Those
+        // roles need an explicit choice, and a person may still have link or group access.
+        if (loaded.people.some((entry) => entry.webId === person.webId))
+          return "This person still has access. Check sharing again.";
+        const name = person.name ?? person.webId;
+        if (peopleScope) return `Removed ${name} from the folder’s people list.`;
+        const message =
+          loaded.general.mode !== "restricted" || loaded.groups?.length
+            ? `Removed ${name} from the people list. Access through a link or group may still apply.`
+            : `Removed access for ${name}`;
         toasts.current.push(
-          toast(`Removed access for ${person.name ?? person.webId}`, {
+          toast(message, {
             duration: 8000,
             toasterId: SHARE_TOASTER,
             ...(!sharingGrantPolicy(loaded).disabled && {
@@ -772,10 +824,14 @@ function SharingContent({
     // Only those chosen when Share was pressed: another may be half typed by now.
     if (!adding.some((person) => accounts.missing.includes(person.webId))) void share(adding);
   }, [adding, accounts.checking]);
-  async function add() {
+  async function add(pressedAt: number, clicks = 1) {
     if (sharingGrantPolicy(current.current).disabled) return;
-    // The second half of a double-click is no answer to an address that has only just appeared.
-    if (toCheck && performance.now() - foundAt.current < READ_ADDRESS_MS) return;
+    // A busy page may deliver a second click or Enter much later than the press.
+    // Neither that nor a native double-click confirms a newly shown address.
+    if (toCheck) {
+      const elapsed = Math.min(pressedAt, performance.now()) - foundAt.current;
+      if (clicks > 1 || !(elapsed >= READ_ADDRESS_MS)) return;
+    }
     // An address still in the box counts: people press Share straight after typing it. A name does
     // not: names repeat and can be imitated, so its address is shown for a second press.
     let picked = selected;
@@ -790,17 +846,21 @@ function SharingContent({
         unaddressed: contacts.unaddressed,
       });
       if ("error" in entry) {
-        setError(entry.error);
+        setQueryError(entry.error);
+        return;
+      }
+      if (contacts.incomplete && !entry.typed) {
+        setQueryError("Choose the person you mean from the list.");
         return;
       }
       if (!selected.some((person) => person.webId === entry.person.webId))
         picked = [...selected, entry.person];
       setSelected(picked);
       setQuery("");
+      setQueryError("");
       if (!entry.typed) {
         setError("");
         setFound(entry.person.webId);
-        foundAt.current = performance.now();
         return;
       }
     }
@@ -869,6 +929,7 @@ function SharingContent({
       ]);
     // Written for these people: nobody added later gets it. Those who failed still can.
     if (complete && notify) setMessage((now) => (now === message ? "" : now));
+    if (complete && caps.grantPurpose) setPurpose((now) => (now === purpose ? "" : now));
     async function addPeople() {
       await act(
         "add",
@@ -908,7 +969,17 @@ function SharingContent({
       // Access can be saved although its answer was lost: they had none before, so look for it.
       if (attempt.webId) {
         const now = await reloadWithin(adapter, url).catch(() => undefined);
-        if (now?.people.some((entry) => addressOf(entry.webId) === addressOf(attempt.webId))) {
+        const person = now?.people.find(
+          (entry) => addressOf(entry.webId) === addressOf(attempt.webId),
+        );
+        if (
+          now?.canManage &&
+          !now.readOnly &&
+          !now.pendingAccess &&
+          person?.role === newRole &&
+          !person.inherited &&
+          person.expires?.getTime() === expires?.getTime()
+        ) {
           added.push(attempt.webId);
           if (active())
             setSelected((before) => before.filter((entry) => entry.webId !== attempt.webId));
@@ -962,8 +1033,8 @@ function SharingContent({
       </div>
       {/* The dialog's own region, inside the modal: the page's region is inert while it is
           open, so an Undo there could not be reached. Its own label keeps the two
-          regions distinguishable. On phones it hangs below the title and stays at the top of the
-          sheet as that scrolls, clear of the title, Close and Done. Elsewhere it stands above the buttons. */}
+          regions distinguishable. Keep it by the title on every screen, clear of the
+          link role and the buttons at the bottom. */}
       {/* Leaving a toast gives focus back to where it was before (Sonner). Here that is Close, the
           last control before the toasts, so Tab went round the two and never reached the rest. */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Nothing to operate: it follows focus. */}
@@ -977,16 +1048,14 @@ function SharingContent({
         <Toaster
           id={SHARE_TOASTER}
           containerAriaLabel="Sharing notifications"
-          position={mobile ? "top-center" : "bottom-right"}
-          offset={{ bottom: 88 }}
+          position="top-center"
         />
       </div>
-      {noticesFailed && (
-        <p role="alert">
-          Access was saved, but people couldn't be notified. Copy the link and send it to them.
-        </p>
-      )}
       {(error || warning) && <p role="alert">{error || warning}</p>}
+      {peopleScope?.render(
+        !!readOnly || !!saving || blocked,
+        (work) => void act("additional", work),
+      )}
       <InsideNotices
         entries={inside.entries}
         onContinue={(walk, before) => void inside.start(walk, before)}
@@ -1044,7 +1113,19 @@ function SharingContent({
             <fieldset disabled={grantsDisabled} className={styles.section}>
               <legend className="sr-only">Add people</legend>
               <PeoplePicker
-                contacts={{ people: recipients, state: { kind: "ready" } }}
+                contacts={{
+                  people: recipients,
+                  state: { kind: "ready" },
+                  // A namesake who already has access or has no account is
+                  // absent from this list. Ask for an explicit choice then.
+                  requireChoice:
+                    !!contacts.incomplete ||
+                    !!unaddressed ||
+                    people.some(({ name }) => name?.toLowerCase().includes(wanted)) ||
+                    sharedGroups.some(({ displayName }) =>
+                      displayName?.toLowerCase().includes(wanted),
+                    ),
+                }}
                 addButton={false}
                 // Focus starts here, and the list would cover who has access.
                 openOnFocus={false}
@@ -1060,7 +1141,11 @@ function SharingContent({
                   setSelected(people);
                 }}
                 query={query}
-                onQueryChange={setQuery}
+                queryError={queryError}
+                onQueryChange={(value) => {
+                  setQueryError("");
+                  setQuery(value);
+                }}
                 useProfile={useProfile ?? accounts.profile}
               />
               {toCheck && (
@@ -1080,6 +1165,7 @@ function SharingContent({
                 value={addRoles.includes(role) ? role : "viewer"}
                 roles={addRoles}
                 onChange={setRole}
+                {...(pending ? { onEnter: (pressedAt) => void add(pressedAt) } : {})}
               />
               {tells && (
                 <>
@@ -1136,6 +1222,92 @@ function SharingContent({
               {saving === "add" && <span role="status">Saving access…</span>}
             </fieldset>
           </section>
+        </>
+      )}
+      {/* Before the list of people, so that Tab reaches Share without passing every one of them.
+          The style sheet shows it last. */}
+      <div className={styles.footer}>
+        {remind && (
+          <div className={styles.reminder}>
+            {noticesFailed && (
+              <p role="alert">
+                Access was saved, but people couldn't be notified. Copy the link and send it to
+                them.
+              </p>
+            )}
+            {untold.length > 0 && (
+              <p role="status">
+                {`${namesOf(untold)} can open this, but couldn't be told. Copy the link and send it to them.`}
+              </p>
+            )}
+            {quiet.length > 0 && (
+              <p role="status">
+                {`${namesOf(quiet, [...contacts.people, ...sharedGroups, ...groups])} can open this, but ${quiet.length === 1 ? "isn't" : "aren't"} told. Send them the link.`}
+              </p>
+            )}
+          </div>
+        )}
+        <Button
+          variant="outline"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(suiteHref);
+              if (alive.current) setCopied(true);
+            } catch {
+              if (alive.current) setError("Couldn't copy the link. Try again.");
+            }
+          }}
+        >
+          Copy link
+        </Button>
+        {email && (
+          <Button variant="outline" asChild>
+            <a href={email}>Email</a>
+          </Button>
+        )}
+        <span role="status" className={styles.copied}>
+          {copied ? "Link copied" : ""}
+        </span>
+        <span role="status" className="suite-sr-only">
+          {announcement}
+        </span>
+        {/* A save in flight must finish (or fail) before the dialog can close. */}
+        {pending ? (
+          <RequiresOnline>
+            <Button
+              key="share"
+              disabled={grantsDisabled}
+              onClick={(event) => {
+                // Closes the box's list, or it would now cover the place that was pressed.
+                event.currentTarget.focus();
+                void add(event.timeStamp, event.detail);
+              }}
+              // Focus stays in the box until the click, or its list would close and move this
+              // button away from the pointer first.
+              onMouseDown={(event) => event.preventDefault()}
+              // A held Enter is one press: the next one confirms an address just shown.
+              onKeyDown={(event) => {
+                if (event.repeat) event.preventDefault();
+              }}
+            >
+              {accounts.missing.length && !query.trim() ? "Share anyway" : "Share"}
+            </Button>
+          </RequiresOnline>
+        ) : (
+          <Button
+            key="done"
+            disabled={!!saving || blocked}
+            onClick={(event) => {
+              // It takes the place of Share: the second half of a double-click isn't meant for it.
+              if (event.detail < 2) onOpenChange(false);
+            }}
+          >
+            Done
+          </Button>
+        )}
+      </div>
+      {state && (
+        <>
           <section className={styles.section} aria-label="People with access">
             <h2 tabIndex={-1} data-share-people-heading="">
               People with access
@@ -1314,6 +1486,14 @@ function SharingContent({
               session={groupSession}
               url={url}
               targets={groupTargets}
+              part={groupPart}
+              noGroupGrants={
+                !!adapter.listsAllGroups &&
+                !state.readOnly &&
+                !state.groups?.length &&
+                (!groupTargets ||
+                  groupTargets.every((target) => target === url || target === adapter.contents))
+              }
               removeOnly={groupsRemoveOnly}
               disabled={disabled}
               ref={groupSharing}
@@ -1387,7 +1567,8 @@ function SharingContent({
                 roles={roles.filter(
                   (entry) =>
                     entry !== "manager" &&
-                    (entry !== "commenter" || adapter.supportsGeneralCommenter !== false),
+                    (entry !== "commenter" || adapter.supportsGeneralCommenter !== false) &&
+                    (entry !== "editor" || adapter.supportsGeneralEditor !== false),
                 )}
                 value={state.general.role ?? "viewer"}
                 options={grants.roleOptions(state.general.role ?? "viewer")}
@@ -1463,75 +1644,12 @@ function SharingContent({
           {additionalAction.label}
         </Button>
       )}
-      {untold.length > 0 && (
-        <p role="status" className="text-sm">
-          {`${namesOf(untold)} can open this, but couldn't be told. Copy the link and send it to them.`}
-        </p>
-      )}
-      {quiet.length > 0 && (
-        <p role="status" className="text-sm">
-          {`${namesOf(quiet, [...contacts.people, ...sharedGroups, ...groups])} can open this, but ${quiet.length === 1 ? "isn't" : "aren't"} told. Send them the link.`}
-        </p>
-      )}
       {/* Someone who can't open the link can ask for access, if a request can reach the owner. */}
       {copied && session && state?.canManage && (
         <Suspense fallback={null}>
           <NoticesOffer session={session} title="Hear when someone asks for access" />
         </Suspense>
       )}
-      <div className={styles.footer}>
-        <Button
-          variant="outline"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(suiteHref);
-              if (alive.current) setCopied(true);
-            } catch {
-              if (alive.current) setError("Couldn't copy the link. Try again.");
-            }
-          }}
-        >
-          Copy link
-        </Button>
-        <span role="status">{copied ? "Link copied" : ""}</span>
-        <span role="status" className="suite-sr-only">
-          {announcement}
-        </span>
-        {/* A save in flight must finish (or fail) before the dialog can close. */}
-        {pending ? (
-          <RequiresOnline>
-            <Button
-              key="share"
-              disabled={grantsDisabled}
-              onClick={(event) => {
-                // Closes the box's list, or it would now cover the place that was pressed.
-                event.currentTarget.focus();
-                void add();
-              }}
-              // Focus stays in the box until the click, or its list would close and move this
-              // button away from the pointer first.
-              onMouseDown={(event) => event.preventDefault()}
-              // A held Enter is one press: the next one confirms an address just shown.
-              onKeyDown={(event) => {
-                if (event.repeat) event.preventDefault();
-              }}
-            >
-              {accounts.missing.length && !query.trim() ? "Share anyway" : "Share"}
-            </Button>
-          </RequiresOnline>
-        ) : (
-          <Button
-            key="done"
-            disabled={!!saving || blocked}
-            onClick={(event) => {
-              // It takes the place of Share: the second half of a double-click isn't meant for it.
-              if (event.detail < 2) onOpenChange(false);
-            }}
-          >
-            Done
-          </Button>
-        )}
-      </div>
     </>
   );
 }

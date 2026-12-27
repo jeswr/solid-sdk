@@ -15,11 +15,15 @@ import {
 
 const listing = new URL('../../docs/store-listing/', import.meta.url);
 const icons = new URL('../../src/icons/', import.meta.url);
-const popupSize = { width: 340, height: 600 };
+const popupSize = { width: 380, height: 600 };
 /** The addresses of the local servers, which mean nothing to a reader, and what stands for them. */
 const ADDRESSES = [
   ['http://localhost:8080', 'https://notes.example'],
   ['http://localhost:8081', 'https://planner.example'],
+  [TEST_WEBID, 'https://alex.pod.example/profile/card#me'],
+  [WORK_WEBID, 'https://morgan.pod.example/profile/card#me'],
+  ['localhost:3000/test-pod/profile/card', 'alex.pod.example'],
+  ['localhost:3000/work-pod/profile/card', 'morgan.pod.example'],
   ['localhost:3000', 'pod.example'],
 ] as const;
 
@@ -43,8 +47,8 @@ async function drawing(
     * { box-sizing: border-box; margin: 0; }
     body { width: ${size.width}px; height: ${size.height}px; overflow: hidden; display: flex;
       align-items: center; font-family: Onest; color: #12262b; background: #e4f3f3; }
-    h1 { font-weight: 650; letter-spacing: -.02em; line-height: 1.15; }
-    p { line-height: 1.45; color: #35535a; }
+    h1 { font-weight: 650; letter-spacing: -.02em; line-height: 1.15; text-wrap: balance; }
+    p { line-height: 1.45; color: #35535a; text-wrap: pretty; }
   </style>${body}`);
   await page.evaluate(() => document.fonts.ready);
   const png = await page.screenshot({ type: 'png', scale: 'css', omitBackground: true });
@@ -80,6 +84,32 @@ test.describe('store listing', () => {
         for (const [index, mark] of marks.entries()) mark.textContent = ['N', 'P'][index] ?? 'N';
         for (const option of document.querySelectorAll('option')) option.label = option.text;
       }, ADDRESSES);
+      if (filename === '01-save-page.png') {
+        // Include the entire save card and its margins, without part of the following account menu.
+        const save = page.locator('#save');
+        const height = await save.evaluate((node) =>
+          Math.ceil(node.getBoundingClientRect().height),
+        );
+        expect(height).toBeLessThanOrEqual(popupSize.height);
+        await page.setViewportSize({ width: popupSize.width, height: height + 20 });
+        // scrollIntoView centres within the space reserved for keyboard focus above the sticky bar.
+        await save.evaluate((node) => {
+          window.scrollBy({ top: node.getBoundingClientRect().top - 10, behavior: 'instant' });
+        });
+        await expect(save).toBeInViewport({ ratio: 1 });
+      } else if (filename === '03-sites-with-access.png') {
+        // Include the duration controls below the expanded grant, with both site names in view.
+        await page.setViewportSize({ width: 536, height: 800 });
+        const manager = page.getByRole('region', { name: 'Sites with access' });
+        const height = await manager.evaluate((node) =>
+          Math.ceil(node.getBoundingClientRect().height),
+        );
+        await page.setViewportSize({ width: 536, height: height + 16 });
+        await manager.evaluate((node) =>
+          window.scrollBy({ top: node.getBoundingClientRect().top - 4, behavior: 'instant' }),
+        );
+        await expect(manager).toBeInViewport({ ratio: 1 });
+      }
       const { width, height } = page.viewportSize()!;
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -107,6 +137,7 @@ test.describe('store listing', () => {
             style="width:${width * scale}px;height:${height * scale}px;border-radius:12px;box-shadow:0 12px 48px #12262b40"></div>`,
         ),
       );
+      return surface;
     }
     // The test pods share a portrait. Use generated monograms for the public captures.
     for (const [webId, initials] of [
@@ -162,7 +193,7 @@ test.describe('store listing', () => {
     await expect(saving.getByRole('heading', { name: 'Save this recipe' })).toBeInViewport();
     await saving.locator('#save').evaluate((node) => node.scrollIntoView({ block: 'start' }));
     await expect(saving.getByRole('button', { name: 'Save recipe' })).toBeInViewport();
-    await capture(
+    const recipePicture = await capture(
       saving,
       '01-save-page.png',
       'Save it somewhere that’s yours',
@@ -250,6 +281,22 @@ test.describe('store listing', () => {
     const screenshots = new URL('screenshots/', listing);
     await mkdir(screenshots, { recursive: true });
     for (const [filename, png] of captures) await writeFile(new URL(filename, screenshots), png);
+    const images = new URL('images/', listing);
+    await mkdir(images, { recursive: true });
+    const mark = await dataUrl('image/svg+xml', new URL('mark.svg', icons));
+    await writeFile(
+      new URL('promo-large-1400x560.png', images),
+      await drawing(
+        context,
+        { width: 1400, height: 560 },
+        `<div style="width:680px;margin-left:112px"><img width="96" height="96" src="${mark}">
+        <h1 style="font-size:60px;margin-top:24px">Save it to your own pod</h1>
+        <p style="font-size:26px;margin-top:20px">Keep pages, recipes and events in your Solid pod. Choose which apps can use them.</p></div>
+        <div style="flex:1;display:flex;justify-content:center"><img
+          src="data:image/png;base64,${recipePicture.toString('base64')}"
+          style="height:496px;border-radius:12px;box-shadow:0 12px 48px #12262b40"></div>`,
+      ),
+    );
   });
 
   test('draw the icons and the promotional pictures from the mark', async ({ context }) => {
@@ -281,18 +328,6 @@ test.describe('store listing', () => {
         { width: 440, height: 280 },
         `<div style="margin:auto;text-align:center">${image(112)}
         <h1 style="font-size:30px;margin-top:16px">Save it to your own pod</h1></div>`,
-      ),
-    );
-    const saving = await dataUrl('image/png', new URL('screenshots/01-save-page.png', listing));
-    await writeFile(
-      new URL('promo-large-1400x560.png', images),
-      await drawing(
-        context,
-        { width: 1400, height: 560 },
-        `<div style="width:640px;margin-left:96px">${image(96)}
-        <h1 style="font-size:60px;margin-top:24px">Save it to your own pod</h1>
-        <p style="font-size:26px;margin-top:20px">Pages, recipes and events, kept where any app you choose can use them.</p></div>
-        <div style="margin-left:140px;align-self:flex-end;width:408px;height:500px;border-radius:12px 12px 0 0;box-shadow:0 12px 48px #12262b40;background:url(${saving}) -712px -40px/1280px"></div>`,
       ),
     );
   });

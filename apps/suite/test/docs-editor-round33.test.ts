@@ -718,6 +718,72 @@ const menu = (view: { host: HTMLElement }, name: string) =>
     (trigger) => trigger.textContent === name,
   ) as HTMLElement;
 
+it("moves focus to a new note before an existing one from the Insert menu", async () => {
+  const view = await mountEditor();
+  const note = (number: number) =>
+    view.host.querySelector<HTMLElement>(`[aria-label="Footnote ${number}"][role="textbox"]`);
+  try {
+    const { editor } = view.body as unknown as { editor: Editor };
+    await act(async () => {
+      editor.commands.insertContent("Public transport survey");
+      view.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "f",
+          code: "KeyF",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(note(1)));
+    const field = note(1) as HTMLElement & { editor: Editor };
+    await act(async () => {
+      field.editor.commands.insertContent("Evening journeys");
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          code: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    await act(async () => {
+      editor.commands.insertContent(".");
+      editor.commands.setTextSelection(8);
+    });
+    await menuItem(menu(view, "Insert"), "Footnote");
+    await vi.waitFor(() =>
+      expect(view.body.querySelectorAll('[role="doc-noteref"]')).toHaveLength(2),
+    );
+    expect(document.activeElement).toBe(note(1));
+    expect(note(1)?.textContent).toBe("");
+    expect(note(2)?.textContent).toBe("Evening journeys");
+    const bar = view.host.querySelector('[aria-label="Footnote formatting"]') as HTMLElement;
+    const undo = bar.querySelector("button") as HTMLButtonElement;
+    await act(async () => {
+      undo.focus();
+      undo.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+      );
+    });
+    const back = bar.querySelector('[aria-label="Back to the text"]') as HTMLButtonElement;
+    expect(document.activeElement).toBe(back);
+    await act(async () => {
+      back.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    expect(editor.state.selection.from).toBe(9);
+    expect(back.textContent).toContain("Back to the text");
+  } finally {
+    await view.close();
+  }
+});
 it("round36 menu Find keeps typing focus and never edits the document", async () => {
   const view = await mountEditor();
   try {
@@ -740,6 +806,28 @@ it("round36 menu Find keeps typing focus and never edits the document", async ()
     expect(input.value).toBe("settings");
     expect(view.body.textContent).toBe("");
     expect(mocks.runtime?.draw).not.toHaveBeenCalled();
+  } finally {
+    await view.close();
+  }
+});
+
+it("returns from the file picker to writing with Tab available for the picture description", async () => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
+  try {
+    const input = view.host.querySelector<HTMLInputElement>('[aria-label="Upload image"]');
+    if (!input) throw new Error("The picker needs a file input");
+    await act(async () => {
+      input.focus();
+      Object.defineProperty(input, "files", {
+        value: [new File(["image"], "image.png", { type: "image/png" })],
+      });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    await act(async () => view.body.dispatchEvent(tab));
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement?.closest('[aria-label="Describe the picture"]')).not.toBeNull();
   } finally {
     await view.close();
   }
@@ -865,6 +953,61 @@ it.each([
     await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
     expect(view.body.textContent).toContain("Replacement");
   } finally {
+    await view.close();
+  }
+});
+
+it.each([
+  ["an offline document", { online: false }],
+  ["a save waiting to retry", { state: "retrying" }],
+  ["a more recent edit", { hasUnsentChanges: true }],
+  [
+    "a title choice",
+    { conflict: new TitleConflictError("https://pod.test/docs/plan.ttl", "Mine", "Theirs") },
+  ],
+  ["a document that became read-only", { readOnly: true }],
+] as const)("keeps %s open for saving before Delete", async (_reason, change) => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
+  const runtime = mocks.runtime as DocumentPersistence;
+  vi.mocked(runtime.flush).mockImplementationOnce(async () => {
+    Object.assign(runtime, change);
+  });
+  mocks.toast.error.mockClear();
+  mocks.remove.mockClear().mockResolvedValue({ done: [], failed: [] });
+  try {
+    await menuItem(menu(view, "File"), "Delete");
+    await act(async () =>
+      vi.waitFor(() =>
+        expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringMatching(/before deleting/i)),
+      ),
+    );
+    expect(runtime.flush).toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  } finally {
+    await view.close();
+  }
+});
+
+it("keeps the document still while it moves to Trash and editable if it stays", async () => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  mocks.remove.mockClear().mockImplementationOnce(async () => {
+    await gate;
+    return { done: [], failed: [] };
+  });
+  try {
+    await menuItem(menu(view, "File"), "Delete");
+    await act(async () => vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledOnce()));
+    expect(view.body.getAttribute("contenteditable")).toBe("false");
+    expect(menu(view, "File")?.closest("[inert]")).toBeTruthy();
+    expect(view.host.querySelector('[role="toolbar"]')?.closest("[inert]")).toBeTruthy();
+    await act(async () => finish());
+    await vi.waitFor(() => expect(view.body.getAttribute("contenteditable")).toBe("true"));
+  } finally {
+    await act(async () => finish());
     await view.close();
   }
 });

@@ -65,3 +65,14 @@ it("leaves the selection to the browser once it has reported it, and while compo
   expect(changes).not.toHaveBeenCalled();
   document.removeEventListener("selectionchange", changes);
 });
+
+it("goes to the start on Ctrl+Home even immediately after focus returns", () => {
+  const editor = open();
+  editor.commands.setTextSelection(20);
+  expect(press(editor, "Home", { ctrlKey: true })).toBe(false);
+  expect(editor.state.selection.from).toBe(1);
+  editor.commands.insertContent("Start: ");
+  expect(editor.getText()).toBe("Start: A clear plan for everyone.");
+  expect(press(editor, "Home", { ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(press(editor, "Home", { ctrlKey: true, isComposing: true })).toBe(true);
+});

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // Journal and Bookmarks on a real server: photos that nobody else can read, and what comes in from
 // another app's file. The demo pod gives every write a version and answers at once; this does not.
@@ -5,7 +6,18 @@ import { randomUUID } from "node:crypto";
 import type { Browser, Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { podUrl } from "./origins";
-import { expect, logIn, newContext, podTrouble, register, settled, test } from "./people";
+import {
+  expect,
+  logIn,
+  newContext,
+  pageErrors,
+  podTrouble,
+  register,
+  settled,
+  signedIn,
+  signIn,
+  test,
+} from "./people";
 
 const main = (page: Page) => page.getByRole("main");
 const button = (page: Page, name: string | RegExp) =>
@@ -149,6 +161,75 @@ test("Journal brings in another app's file, photo and all", async ({ page }) => 
   await expect(wordless.getByRole("img")).toBeVisible();
   await importing();
   await expect(dialog.getByRole("status")).toContainText("Nothing new to import.");
+});
+
+test("Journal replays two offline saves and one private photo to a fresh browser", async ({
+  browser,
+}) => {
+  test.slow();
+  // A first entry has to create its private folder. No other pictures should be loaded.
+  const me = await signedIn(browser, "Sky");
+  try {
+    const page = await me.context.newPage();
+    const title = "At the observatory";
+    await page.goto("/journal");
+    await expect(button(page, "New entry")).toBeVisible();
+    await settled(page);
+    const save = async (name: string, words: string, attach: boolean) => {
+      const editor = page.getByRole("dialog", { name, exact: true });
+      if (attach) {
+        await editor.getByLabel("Title (optional)").fill(title);
+        await editor.getByLabel("Attach photos").setInputFiles({
+          name: "stars.png",
+          mimeType: "image/png",
+          buffer: await picture(page, "midnightblue"),
+        });
+      }
+      await editor.getByLabel("Your words").fill(words);
+      await editor.getByRole("button", { name: "Save entry", exact: true }).click();
+      await expect(editor).toBeHidden();
+      await expect(page.locator(".jn-saving")).toHaveText("");
+    };
+    const entry = (on: Page) => on.getByRole("button", { name: title, exact: true });
+    await page.context().setOffline(true);
+    try {
+      await button(page, "New entry").click();
+      await save("New entry", "Before sunset", true);
+      await expect(button(page, "Offline, 1 change waiting")).toBeVisible();
+      await entry(page).click();
+      const reader = page.getByRole("dialog", { name: title });
+      await expect(reader).toContainText("Before sunset");
+      await reader.getByRole("button", { name: "Edit entry" }).click();
+      await save("Edit entry", "Saturn just above the trees", false);
+      await expect(button(page, "Offline, 2 changes waiting")).toBeVisible();
+    } finally {
+      await page.context().setOffline(false);
+    }
+    await expect(page.locator(".suite-offline-pill")).toHaveCount(0, { timeout: 45_000 });
+    await settled(page);
+    // A fresh device cannot answer from the original's cached journal or pending changes.
+    const second = await newContext(browser);
+    try {
+      const other = await second.newPage();
+      await signIn(other, me.person);
+      const asked = photosAsked(other);
+      await other.goto("/journal");
+      await expect(entry(other)).toHaveCount(1);
+      await entry(other).click();
+      await expect(other.locator(".jn-reader")).toContainText("Saturn just above the trees");
+      await button(other, "Open photo 1").click();
+      const shown = other.locator(".jn-viewer img");
+      await expect(shown).toBeVisible();
+      await expect(shown).toHaveJSProperty("naturalWidth", 64);
+      expect(asked.size).toBe(1);
+      expect(await strangerGets(browser, [...asked][0] as string)).toBe(401);
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await me.close();
+    expect.soft(pageErrors.splice(0)).toEqual([]);
+  }
 });
 
 test("Bookmarks brings in a file, tags it all at once and keeps it", async ({ page }) => {

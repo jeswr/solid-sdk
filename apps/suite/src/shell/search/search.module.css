@@ -95,7 +95,7 @@
 }
 .sheet > button {
   top: var(--space-3);
-  right: var(--space-2);
+  inset-inline-end: var(--space-2);
 }
 /* Until there is something to list. */
 .hint {

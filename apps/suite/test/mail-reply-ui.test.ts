@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // biome-ignore-all lint/style/noNonNullAssertion: Tests establish fixture entries before use.
@@ -7,7 +9,7 @@ import { folderIriFromKey, MailClient } from "../src/apps/mail/lib/client";
 import { MailError } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { decodeRef, encodeRef } from "../src/lib/refs";
-import { act, click, h, key, mount } from "./drive-ui-dom";
+import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(),
@@ -64,6 +66,7 @@ const MBOX = [
   "",
 ].join("\n");
 let client: MailClient;
+let reconnect: () => MailClient;
 let first: string;
 let thread: string;
 async function settle() {
@@ -73,7 +76,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mocks.params = new URLSearchParams();
   const pod = createDemoPod({ root });
-  client = new MailClient(pod.fetch, root, `${root}profile/card#me`, "demo");
+  reconnect = () => new MailClient(pod.fetch, root, `${root}profile/card#me`, "demo");
+  client = reconnect();
   async function* chunks() {
     yield new TextEncoder().encode(MBOX);
   }
@@ -108,14 +112,28 @@ async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string
 it("links Reply, Reply all and Forward to a prefilled compose", async () => {
   expect(replyHref(first, "all")).toBe(`/mail/compose?reply=${encodeRef(first)}&mode=all`);
   const many = await mount(
-    h(ReplyActions, { iri: first, others: 2, subject: "Garden rota", thread, details: null }),
+    h(ReplyActions, {
+      iri: first,
+      others: 2,
+      subject: "Garden rota",
+      message: { owner: "alice", body: () => "" },
+      thread,
+      details: null,
+    }),
   );
   const links = [...many.host.querySelectorAll("a")].map((a) => a.textContent);
   expect(links).toEqual(["Reply", "Reply all", "Forward"]);
   expect(many.host.querySelector("nav")?.getAttribute("aria-label")).toBe("Answer this message");
   await many.unmount();
   const one = await mount(
-    h(ReplyActions, { iri: first, others: 1, subject: "Garden rota", thread, details: null }),
+    h(ReplyActions, {
+      iri: first,
+      others: 1,
+      subject: "Garden rota",
+      message: { owner: "alice", body: () => "" },
+      thread,
+      details: null,
+    }),
   );
   expect([...one.host.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
     "Reply",
@@ -133,6 +151,8 @@ it("prefills a reply all, saves it in the message's account and joins the conver
   expect(field(view.host, "To").value).toBe("mira@example.org");
   expect(field(view.host, "Cc").value).toBe("alex@example.org");
   expect(field(view.host, "Subject").value).toBe("Re: Garden rota");
+  expect(field(view.host, "Message").value).toBe("");
+  await click(button(view.host, "Show quoted text"));
   expect(field(view.host, "Message").value).toContain("> Who waters on Thursday?");
   await click(button(view.host, "Save draft"));
   await settle();
@@ -150,6 +170,10 @@ it("prefills a reply all, saves it in the message's account and joins the conver
   await settle();
   expect(edit.host.querySelector("h1")?.textContent).toBe("Edit draft");
   const save = vi.spyOn(client, "saveDraft");
+  // Expand to replace the whole draft, including the saved quote.
+  expect(field(edit.host, "Message").value).toBe("");
+  await click(button(edit.host, "Show quoted text"));
+  expect(field(edit.host, "Message").value).toContain("> Who waters on Thursday?");
   await type(field(edit.host, "Message"), "Me, Thursday.");
   await click(button(edit.host, "Save draft"));
   await settle();
@@ -157,6 +181,34 @@ it("prefills a reply all, saves it in the message's account and joins the conver
   expect(save.mock.calls[0]?.[1]).not.toHaveProperty("inReplyTo");
   expect(await client.draft(iri)).toMatchObject({ inReplyTo: first, text: "Me, Thursday." });
   await edit.unmount();
+});
+
+it("keeps what was typed above a folded quotation across a renewed connection", async () => {
+  mocks.params.set("reply", encodeRef(first));
+  const match = vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+  const view = await mount(h(ComposePage));
+  try {
+    await settle();
+    expect(field(view.host, "Message").value).not.toContain("Who waters");
+    await type(field(view.host, "Message"), "I will water them.");
+    await type(field(view.host, "To"), "alex@example.org");
+    client = reconnect();
+    await view.render(h(ComposePage));
+    await settle();
+    expect(field(view.host, "Message").value).toBe("I will water them.");
+    expect(field(view.host, "To").value).toBe("alex@example.org");
+    await click(button(view.host, "Save draft"));
+    await settle();
+    const target = mocks.router.replace.mock.calls[0]?.[0] as string;
+    const iri = decodeRef(decodeURIComponent(target.split("draft=")[1] as string));
+    const saved = await client.draft(iri);
+    expect(saved.text).toContain("I will water them.");
+    expect(saved.text.split("> Who waters on Thursday?")).toHaveLength(2);
+    expect(saved.to).toEqual(["alex@example.org"]);
+  } finally {
+    match.mockRestore();
+    await view.unmount();
+  }
 });
 
 it("forwards without recipients and shows a plain message for a missing or bad reply link", async () => {
@@ -296,6 +348,60 @@ it("carries the original message's files onto a forward when the draft is first 
     "The original message's file is attached when you save this draft.",
   );
   await single.unmount();
+});
+
+it("keeps later typing separate when the first autosave of a forward meets another edit", async () => {
+  const initial = await client.saveDraft("personal", {
+    to: ["bob@example.org"],
+    cc: [],
+    subject: "Plans",
+    text: "See attached.",
+  });
+  const source = await client.attachToDraft(
+    initial,
+    new File(["a"], "plan.txt", { type: "text/plain" }),
+  );
+  const copying = deferred<void>();
+  const resume = deferred<void>();
+  let moved = "";
+  vi.spyOn(client, "carryAttachments").mockImplementationOnce(async (draft) => {
+    moved = draft.iri;
+    await client.saveDraft(
+      "personal",
+      {
+        to: ["bob@example.org"],
+        cc: [],
+        subject: "Other subject",
+        text: "Edited elsewhere",
+      },
+      draft,
+    );
+    copying.resolve();
+    await resume.promise;
+    return { draft, carried: 0, skipped: 1, conflict: true };
+  });
+  mocks.params = new URLSearchParams({ reply: encodeRef(source.iri), mode: "forward" });
+  const view = await mount(h(ComposePage));
+  await settle();
+  try {
+    await type(field(view.host, "Message"), "In progress");
+    await act(async () => copying.promise);
+    await type(field(view.host, "Message"), "My final line");
+    await act(async () => resume.resolve());
+    await settle();
+    expect(field(view.host, "Message").value).toBe("My final line");
+    expect(view.host.textContent).toContain("Save as a new draft");
+    await click(button(view.host, "Save as a new draft"));
+    await settle();
+    const href = mocks.router.replace.mock.calls.at(-1)?.[0] as string;
+    const iri = decodeRef(new URLSearchParams(href.split("?")[1]).get("draft") as string);
+    expect(iri).not.toBe(moved);
+    expect((await client.draft(iri)).text).toBe("My final line");
+    expect((await client.draft(iri)).attachments.map((file) => file.name)).toEqual(["plan.txt"]);
+    expect((await client.draft(moved)).text).toBe("Edited elsewhere");
+  } finally {
+    await view.unmount();
+  }
 });
 
 it("suggests people from recent mail and completes the typed address by keyboard", async () => {
@@ -485,11 +591,104 @@ it("puts the cursor above the quoted text of a reply, a reply to all and a forwa
     const view = await mount(h(ComposePage));
     await settle();
     const message = field(view.host, "Message");
+    expect(document.activeElement).toBe(message);
+    expect([message.selectionStart, message.selectionEnd]).toEqual([0, 0]);
+    if (mode !== "forward") {
+      expect(message.value).toBe("");
+      await click(button(view.host, "Show quoted text"));
+    }
     expect(message.value).toContain("Who waters on Thursday?");
     expect(document.activeElement).toBe(message);
     expect([message.selectionStart, message.selectionEnd]).toEqual([0, 0]);
     await view.unmount();
   }
+});
+it.each([
+  "reply",
+  "all",
+])("keeps the original with a folded touch %s until explicitly edited", async (mode) => {
+  const media = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((rule) => ({
+    ...media(rule),
+    matches: rule === "(pointer: coarse)",
+  }));
+  mocks.params = new URLSearchParams({ reply: encodeRef(first), mode });
+  const view = await mount(h(ComposePage));
+  await settle();
+  const message = field(view.host, "Message");
+  expect(message.value).toBe("");
+  expect(document.activeElement).toBe(message);
+  await type(message, "I can do it.");
+  const show = button(view.host, "Show quoted text");
+  expect(show.getAttribute("aria-expanded")).toBe("false");
+  await click(show);
+  expect(message.value).toMatch(/^I can do it\.\n\nOn .*wrote:\n> Who waters on Thursday\?/);
+  await click(button(view.host, "Hide quoted text"));
+  expect(message.value).toBe("I can do it.");
+  await click(button(view.host, "Save draft"));
+  await settle();
+  const target = mocks.router.replace.mock.calls[0]?.[0] as string;
+  const iri = decodeRef(decodeURIComponent(target.split("draft=")[1] as string));
+  expect((await client.draft(iri)).text).toContain("> Who waters on Thursday?");
+  await click(button(view.host, "Show quoted text"));
+  await type(message, "I can do it.\n\n> Who waters?");
+  expect(view.host.textContent).not.toContain("Hide quoted text");
+  await click(button(view.host, "Save draft"));
+  await settle();
+  expect((await client.draft(iri)).text).toBe("I can do it.\n\n> Who waters?");
+  await view.unmount();
+});
+it("keeps exactly one folded quote through writing, saving, reopening and replying", async () => {
+  mocks.params = new URLSearchParams({ reply: encodeRef(first), mode: "reply" });
+  const view = await mount(h(ComposePage));
+  await settle();
+  const message = field(view.host, "Message");
+  expect(message.value).toBe("");
+  expect(button(view.host, "Show quoted text").getAttribute("aria-expanded")).toBe("false");
+  await type(message, "I can.");
+  message.setSelectionRange(2, 2);
+  await click(button(view.host, "Show quoted text"));
+  const full = message.value;
+  expect(full).toMatch(/^I can\.\n\nOn .+ wrote:\n> Who waters on Thursday\?/);
+  expect(message.selectionStart).toBe(2);
+  expect(button(view.host, "Hide quoted text").getAttribute("aria-expanded")).toBe("true");
+  await click(button(view.host, "Hide quoted text"));
+  expect(message.value).toBe("I can.");
+  await click(button(view.host, "Save draft"));
+  await settle();
+  const link = mocks.router.replace.mock.calls[0]?.[0] as string;
+  const iri = decodeRef(decodeURIComponent(link.split("draft=")[1] as string));
+  expect((await client.draft(iri)).text).toBe(full);
+  await view.unmount();
+  mocks.params = new URLSearchParams({ draft: encodeRef(iri) });
+  const edit = await mount(h(ComposePage));
+  await settle();
+  const resumed = field(edit.host, "Message");
+  expect(resumed.value).toBe("I can.");
+  expect(resumed.selectionStart).toBe("I can.".length);
+  await type(resumed, "Yes.");
+  await click(button(edit.host, "Send"));
+  await settle();
+  const sent = (await client.thread(thread)).messages.at(-1);
+  expect(sent?.draft).toBe(false);
+  expect(sent?.quoted.segments.map((s) => s.text).join("")).toBe(full.replace("I can.", "Yes."));
+});
+it("never hides writing below an edited quote or reads it into the next draft", async () => {
+  const text = "My reply\n\nOn Friday, Pat wrote:\n> First?\nMy second answer";
+  const saved = await client.saveDraft("personal", {
+    to: ["p@example.com"],
+    cc: [],
+    subject: "Re: Garden",
+    text,
+    inReplyTo: first,
+  });
+  mocks.params = new URLSearchParams({ draft: encodeRef(saved.iri) });
+  const view = await mount(h(ComposePage));
+  await settle();
+  expect(field(view.host, "Message").value).toBe(text);
+  expect(view.host.textContent).not.toContain("Hide quoted text");
+  expect(view.host.textContent).not.toContain("Show quoted text");
+  await view.unmount();
 });
 it("opens a draft in its text and a new message at To", async () => {
   const input = { to: [], cc: [], subject: "Rota", text: "Dear all," };

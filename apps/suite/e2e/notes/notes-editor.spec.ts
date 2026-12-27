@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 
 import { fileURLToPath } from "node:url";
 import {
@@ -13,6 +14,30 @@ import {
   trashNote,
 } from "../fixtures/notes";
 import { historySettled } from "../history";
+
+for (const locale of ["ar", "en-GB"])
+  test.describe(`Formatting in ${locale}`, () => {
+    test.use({ locale });
+    test("the arrows follow the toolbar and wrap at either end", async ({ page }) => {
+      await page.goto("/notes");
+      await capture(page, "Book club", "A new plan");
+      const dialog = await openNote(page, "Book club");
+      const tools = dialog.getByRole("toolbar", { name: "Note formatting" });
+      const first = tools.getByRole("button", { name: "Checklist", exact: true });
+      const next = tools.getByRole("button", { name: "Bullet list", exact: true });
+      const last = tools.locator("button:enabled").last();
+      const rtl = locale === "ar";
+      await expect(page.locator("html")).toHaveAttribute("dir", rtl ? "rtl" : "ltr");
+      await first.press(rtl ? "ArrowLeft" : "ArrowRight");
+      await expect(next).toBeFocused();
+      await next.press("End");
+      await expect(last).toBeFocused();
+      await last.press(rtl ? "ArrowLeft" : "ArrowRight");
+      await expect(first).toBeFocused();
+      await first.press(rtl ? "ArrowRight" : "ArrowLeft");
+      await expect(last).toBeFocused();
+    });
+  });
 
 test("edits a captured note and remembers list and grid views across reload", async ({ page }) => {
   await page.goto("/notes");

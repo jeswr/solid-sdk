@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { MAX_NOTE_LENGTH, type RecipeRecord } from "@jeswr/solid-recipe";
 import { Button, Textarea, toast } from "@jeswr/suite-ui";
@@ -6,8 +7,17 @@ import { Pencil, Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { afterSaving, parseNoteDraft, tidyNote } from "../lib/note-draft";
-import { noteKey, readDevice, removeDevice, useKept, writeDevice } from "../state/device";
+import {
+  noteKey,
+  onlyInTab,
+  readDevice,
+  removeDevice,
+  useKept,
+  writeDevice,
+} from "../state/device";
 import { useRecipes } from "../state/recipes-context";
+
+const TEMPORARY = "Your note is only in this tab. Save it before closing or reloading.";
 
 /**
  * The notes of a recipe and what is being typed into them, on its page and in cook mode. What was
@@ -26,7 +36,8 @@ export function useNotes(
   const theirs = tidyNote(saved);
   const mine = draft ? tidyNote(draft.text) : theirs;
   const dirty = mine !== theirs;
-  /** What is on its way to the pod. It shows as saved already. */
+  const temporary = !!draft && onlyInTab(key);
+  /** The recipe already shows the pending change. Keep the draft until it is confirmed. */
   const [sent, setSent] = useState<{ note: string | undefined }>();
   const sending = useRef(sent);
   const conflict = dirty && tidyNote(draft?.from) !== theirs && !(sent && sent.note === theirs);
@@ -60,9 +71,13 @@ export function useNotes(
     if (!offline && !conflict) return send(going ? going.note : draft?.from);
     if (closing)
       toast.info(
-        conflict
-          ? "Your note isn't saved, because the recipe's notes changed somewhere else. Open the recipe to choose what to keep."
-          : "Your note is kept on this device. Open the recipe when you're online to save it.",
+        temporary
+          ? TEMPORARY
+          : conflict
+            ? "Your note isn't saved, because the recipe's notes changed somewhere else. Open the recipe to choose what to keep."
+            : "Your note is kept on this device. Open the recipe when you're online to save it.",
+        // Back can restore the note and its Save button while this is still on screen.
+        { position: "top-center" },
       );
     return true;
   };
@@ -86,6 +101,7 @@ export function useNotes(
     /** What is in the box. */
     text: tidyNote(typed) === mine ? typed : ((draft ? draft.text : saved) ?? ""),
     dirty,
+    temporary,
     saving: !!sent,
     /** What someone else, or another device, wrote since this was begun. */
     conflict: conflict ? { theirs } : undefined,
@@ -184,7 +200,9 @@ export function RecipeNotes({
           onClose={close}
         />
       ) : note ? (
-        <p className="recipes-note">{note}</p>
+        <p dir="auto" className="recipes-note">
+          {note}
+        </p>
       ) : (
         <Button
           ref={button}
@@ -221,6 +239,7 @@ function NoteEditor({
   return (
     <div className="recipes-note-editor recipes-no-print">
       <Textarea
+        dir="auto"
         aria-labelledby="recipe-notes-heading"
         rows={4}
         autoFocus={begun}
@@ -236,12 +255,19 @@ function NoteEditor({
       {shared && (
         <p className="recipes-muted">You've shared this recipe, so people can read its notes.</p>
       )}
-      {notes.dirty && (disabled || !begun) && (
+      {notes.temporary ? (
         <p className="recipes-muted" role="status">
-          {disabled
-            ? "You're offline. This stays on this device until you can save it."
-            : "You haven't saved this yet. It's only on this device."}
+          {TEMPORARY}
         </p>
+      ) : (
+        notes.dirty &&
+        (disabled || !begun) && (
+          <p className="recipes-muted" role="status">
+            {disabled
+              ? "You're offline. This stays on this device until you can save it."
+              : "You haven't saved this yet. It's only on this device."}
+          </p>
+        )
       )}
       <OtherNotes notes={notes} />
       <div className="recipes-actions">
@@ -279,6 +305,7 @@ export function CookNote({
     <div className="recipes-cook-note">
       <label htmlFor="cook-note">Anything to remember for next time?</label>
       <Textarea
+        dir="auto"
         id="cook-note"
         rows={3}
         maxLength={MAX_NOTE_LENGTH}
@@ -288,9 +315,11 @@ export function CookNote({
         onChange={(event) => notes.write(event.target.value)}
       />
       <p id="cook-note-hint" className="recipes-muted">
-        {offline
-          ? "You're offline. This stays on this device until you can save it."
-          : "Kept in the recipe's notes."}
+        {notes.temporary
+          ? TEMPORARY
+          : offline
+            ? "You're offline. This stays on this device until you can save it."
+            : "Finish cooking to save this in the recipe's notes."}
       </p>
       <OtherNotes notes={notes} />
     </div>

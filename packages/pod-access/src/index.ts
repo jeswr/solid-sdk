@@ -2,7 +2,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** Solid/LWS sharing, WAC/ACP translation and bounded access proofs. */
+export { isWithinPodRoot } from "@jeswr/guarded-fetch";
 export type { SignedInAbove } from "./above.js";
 export { createAccessClient } from "./access.js";
 export {
@@ -12,6 +14,7 @@ export {
   type OwnerOnlyConflict,
   type UndecidedReason,
 } from "./access-detect.js";
+export { listedResources } from "./listed-resources.js";
 export {
   type AudienceResult,
   checkAudienceWithin,

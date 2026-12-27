@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // One formula can fill many cells. The engine works the others out as it calculates and keeps them
 // apart from the workbook, so a copy of the workbook holds only the first. This puts them back for
@@ -113,12 +114,20 @@ function callFills(name: string, args: string[]): boolean {
 }
 
 /** Whether a formula may fill cells beside its own. Unsure ones do. */
-export function mayFill(formula: string): boolean {
+export function mayFill(formula: string, names?: ReadonlyMap<string, string>): boolean {
   let left = formula
     .slice(1)
     .replace(/"(?:[^"]|"")*"/g, "1")
     .replace(/'(?:[^']|'')*'!/g, "S!")
     .replace(/\{[^}]*\}/g, WIDE);
+  if (names?.size) {
+    // Replace only whole names, never a quoted string, a sheet name or a function.
+    left = left.replace(/[\p{L}_][\p{L}\p{N}_.]*/gu, (word, at: number) =>
+      /^[!(]/.test(left.slice(at + word.length, at + word.length + 1))
+        ? word
+        : (names.get(word.toLowerCase()) ?? word),
+    );
+  }
   // From the inside out, each call becomes one cell or several.
   for (let before = ""; before !== left; ) {
     before = left;
@@ -130,25 +139,49 @@ export function mayFill(formula: string): boolean {
 }
 const isOne = (axis: AxisRange | null | undefined) => !!axis && axis.start.index === axis.end.index;
 
+/** The dimensions of a named range count in an expression just as an A1 reference does. */
+function namedRanges(book: Partial<IWorkbookData>) {
+  const names = new Map<string, string>();
+  const resource =
+    Array.isArray(book.resources) &&
+    book.resources.find((item) => item?.name === "SHEET_DEFINED_NAME_PLUGIN");
+  if (!resource) return names;
+  try {
+    const parsed = JSON.parse(resource.data);
+    for (const item of Object.values(parsed) as { name?: string; formulaOrRefString?: string }[]) {
+      if (typeof item?.name !== "string" || typeof item.formulaOrRefString !== "string") continue;
+      const wide = reaches(item.formulaOrRefString.replace(/^=/, ""));
+      if (wide) names.set(item.name.toLowerCase(), wide > 1 ? WIDE : "A1:A2");
+    }
+  } catch {
+    // An unreadable resource changes nothing about direct references.
+  }
+  return names;
+}
+
 /** Whether a stored workbook lacks cells that its formulas fill. */
-export const lacksFilled = (snapshot: Snapshot): boolean =>
-  Object.values((snapshot as unknown as Partial<IWorkbookData>).sheets ?? {}).some((sheet) =>
+export function lacksFilled(snapshot: Snapshot): boolean {
+  const book = snapshot as unknown as Partial<IWorkbookData>;
+  const names = namedRanges(book);
+  return Object.values(book.sheets ?? {}).some((sheet) =>
     Object.values(sheet.cellData ?? {}).some((row) =>
       Object.values((row ?? {}) as Record<number, ICellData | null>).some(
-        (cell) => !!cell?.f && mayFill(cell.f),
+        (cell) => typeof cell?.f === "string" && mayFill(cell.f, names),
       ),
     ),
   );
+}
 
 /**
  * The engine works out a formula as a workbook opens only if it has no result yet, and then the
  * cells that it filled besides its own stay empty. Take the results of such formulas away.
  */
 export function forgetSpillResults(book: Partial<IWorkbookData>): Partial<IWorkbookData> {
+  const names = namedRanges(book);
   for (const sheet of Object.values(book.sheets ?? {}))
     for (const row of Object.values(sheet.cellData ?? {}))
       for (const cell of Object.values((row ?? {}) as Record<number, ICellData | null>))
-        if (cell?.f && mayFill(cell.f)) {
+        if (typeof cell?.f === "string" && mayFill(cell.f, names)) {
           delete cell.v;
           delete cell.t;
         }

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
@@ -10,6 +11,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,11 +20,13 @@ import {
 import { changeTouches, groupReloads } from "@/lib/pod-reloads";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { ExtensionSessionError } from "@/lib/session/extension-pod-session";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { reopenDelay } from "@/shell/sync/opening";
+import { AccessDenied, writeAccessProblem } from "../components/access-denied";
 import { WalletUnsupported } from "../components/wallet-unsupported";
 import { ensureWalletSample } from "../demo/sample";
 import { openWallet } from "../lib/data/client";
@@ -60,10 +64,14 @@ function useWalletCopy(session: PodSession, outOfReach: { current: boolean }) {
       }),
     [session, outOfReach],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (keep !== null) copy.setEnabled(keep);
   }, [copy, keep]);
-  return copy;
+  useLayoutEffect(
+    () => registerOpenCopy(session.webId, async () => copy.close()),
+    [copy, session.webId],
+  );
+  return { copy, files: keep ? copy.files : undefined };
 }
 
 /** The wallet on the screen. `saved` when it is only the copy kept on this device. */
@@ -72,8 +80,15 @@ interface Opened {
   saved?: boolean;
   error?: unknown;
   failure?: LoadFailure;
+  denied?: boolean;
 }
-const WalletContext = createContext<{ session: PodSession; state: WalletState } | null>(null);
+const WalletContext = createContext<{
+  session: PodSession;
+  state: WalletState;
+  files: WalletCopy["files"] | undefined;
+  /** A list can stay on screen after Settings clears the device copy. */
+  savedListAt: () => Date | undefined;
+} | null>(null);
 export function WalletProvider({
   session,
   children,
@@ -86,7 +101,7 @@ export function WalletProvider({
   opened.current = result;
   const [attempt, setAttempt] = useState(0);
   const { outOfReach, latest, recheck } = useOutOfReach();
-  const copy = useWalletCopy(session, latest);
+  const { copy, files } = useWalletCopy(session, latest);
   const restart = () => {
     setAttempt((value) => value + 1);
     void recheck?.();
@@ -156,11 +171,12 @@ export function WalletProvider({
         repository,
         (error, failure) =>
           toast.error(
-            failure?.action === "arrange"
-              ? "Some cards couldn't be moved. Check your connection, then arrange them again."
-              : failure && (failure.sessionEnded || staleSession(error))
-                ? `Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again.${failure.item.file ? " If the card has gone, its photo or PDF may still be in your pod: open Drive and look in wallet, files." : ""}`
-                : "Couldn't save to your pod. Your change was rolled back. Check your connection and permissions, then try again.",
+            failure?.action === "delete" && (failure.sessionEnded || staleSession(error))
+              ? `Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again.${failure.item.file ? " If the card has gone, its photo or PDF may still be in your pod: open Drive and look in wallet, files." : ""}`
+              : (writeAccessProblem(error) ??
+                  (failure?.action === "arrange"
+                    ? "Some cards couldn't be moved. Check your connection, then arrange them again."
+                    : "Couldn't save to your pod. Your change was rolled back. Check your connection and permissions, then try again.")),
           ),
         {
           copy,
@@ -204,7 +220,7 @@ export function WalletProvider({
       // Cards already on the screen stay there. The copy is opened only where nothing answered.
       const kept = failure !== "answered" && shown;
       if (!kept && !(failure === "unreached" && openSaved(true)))
-        return setResult({ error, failure });
+        return setResult({ error, failure, denied: watch.denied() });
       tryLater(() => setAttempt((value) => value + 1));
     });
     return () => {
@@ -216,7 +232,9 @@ export function WalletProvider({
     };
   }, [session, copy, attempt]);
   if (!result.state)
-    return (
+    return result.denied ? (
+      <AccessDenied retry={restart} />
+    ) : (
       <WalletBoot
         error={result.error}
         failure={result.failure}
@@ -224,7 +242,18 @@ export function WalletProvider({
         retry={restart}
       />
     );
-  return <WalletContext value={{ session, state: result.state }}>{children}</WalletContext>;
+  return (
+    <WalletContext
+      value={{
+        session,
+        state: result.state,
+        files,
+        savedListAt: () => copy.standIn(true)?.savedAt,
+      }}
+    >
+      {children}
+    </WalletContext>
+  );
 }
 
 /** An extension account switch rejects with "stale", possibly wrapped by storage-client. */

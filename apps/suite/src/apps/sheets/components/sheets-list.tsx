@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -88,11 +89,16 @@ function SortHeading({
 }
 
 export function SheetsList() {
+  const service = useWorkbookService();
+  const account = `${service.webId} ${service.root}`;
+  return <AccountSheets key={account} account={account} />;
+}
+
+function AccountSheets({ account }: { account: string }) {
   const offline = useConnectionState() === "offline";
   const sharingConnection = useNeedsConnection();
   const service = useWorkbookService();
   const router = useRouter();
-  const account = `${service.webId} ${service.root}`;
   const [rows, setRows] = useState(() => shownList.get(account));
   const [failed, setFailed] = useState<{ refused: boolean }>();
   const [attempt, setAttempt] = useState(0);
@@ -115,10 +121,20 @@ export function SheetsList() {
     setFailed(undefined);
     void service.list().then(
       (items) => {
+        if (!live) return;
         shownList.set(account, items);
-        if (live) setRows(items);
+        setRows(items);
       },
-      (error: unknown) => live && setFailed({ refused: hasStatus(error, 403) }),
+      (error: unknown) => {
+        if (!live) return;
+        const refused = hasStatus(error, 403) || hasStatus(error, 401);
+        if (refused) {
+          shownList.forget(account);
+          setRows(undefined);
+          setDialog(undefined);
+        }
+        setFailed({ refused });
+      },
     );
     return () => {
       live = false;

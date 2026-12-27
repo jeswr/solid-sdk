@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import {
   compileForm,
@@ -21,15 +22,30 @@ export type Choice = NonNullable<ShapeField["options"]>[number] & {
   /** In a quiz: a right answer. */
   right?: true;
 };
+/**
+ * A picture beside a question or at the top of a form. `name` is its file in the form's own folder
+ * for pictures (`pictureUrl`); a form never says where a picture is.
+ */
+export interface Picture {
+  name: string;
+  /** Its size in pixels, so that a page keeps the place while it loads. */
+  width: number;
+  height: number;
+  /** For people who can't see it. */
+  description?: string;
+}
 /** A question. What SHACL can say of it is in the shape; the rest is said beside it. */
 export interface FieldDescriptor extends Omit<ShapeField, "options"> {
   options?: Choice[];
+  /** Offer the choices in a fresh order with each answer. */
+  shuffle?: true;
   /** People can write an answer of their own beside the choices (`OTHER`). */
   other?: true;
   /** A grid: the choices are asked for each of these. */
   rows?: Row[];
   /** People answer with files of this kind. */
   files?: FileKind;
+  picture?: Picture;
   /** In a quiz: what a right answer is worth. */
   marks?: number;
   /** In a quiz: the right answers to a question without choices. */
@@ -52,6 +68,8 @@ export interface GroupDescriptor extends ShapeGroup {
 export interface FormModel extends Omit<ShapeForm, "fields" | "groups"> {
   fields: FieldDescriptor[];
   groups: GroupDescriptor[];
+  /** Shown at the top of the form. */
+  picture?: Picture;
   /** What people read once their answers are sent. */
   thanks?: string;
   /** The last day the form takes answers, as YYYY-MM-DD. */
@@ -111,9 +129,25 @@ export const literal = (value: string) => ({ value, termType: "Literal" as const
 
 /** The form as a SHACL shape can hold it. What is left out is written by `addExtras`. */
 export function shapeOf(form: FormModel): ShapeForm {
-  const { thanks: _thanks, closes: _closes, deleted: _deleted, quiz: _quiz, ...rest } = form;
+  const {
+    thanks: _thanks,
+    closes: _closes,
+    deleted: _deleted,
+    quiz: _quiz,
+    picture: _top,
+    ...rest
+  } = form;
   const fields = form.fields.flatMap(cellsOf).flatMap((cell) => {
-    const { other, files: _files, marks: _marks, right: _right, options, ...field } = cell;
+    const {
+      other,
+      files: _files,
+      marks: _marks,
+      right: _right,
+      picture: _picture,
+      shuffle: _shuffle,
+      options,
+      ...field
+    } = cell;
     const choices = options?.map(({ right: _is, ...option }) => option);
     return [
       {
@@ -295,6 +329,7 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
     ...(extras.closes === undefined ? {} : { closes: extras.closes }),
     ...(extras.deleted === undefined ? {} : { deleted: extras.deleted }),
     ...(extras.quiz ? { quiz: extras.quiz } : {}),
+    ...(extras.picture ? { picture: extras.picture } : {}),
     groups: compiled.groups.map((group) => {
       const when = extras.when.get(group.iri);
       return when ? { ...group, when } : group;
@@ -303,8 +338,15 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
       const files = stored.kind === "iri" ? extras.files.get(stored.path) : undefined;
       const marks = extras.quiz ? extras.marks.get(stored.path) : undefined;
       const right = extras.quiz ? extras.right.get(stored.path) : undefined;
+      const picture = extras.pictures.get(stored.path);
       const field = withRight(
-        { ...stored, ...(files ? { files } : {}), ...(marks !== undefined ? { marks } : {}) },
+        {
+          ...stored,
+          ...(stored.options && extras.shuffled?.has(stored.path) ? { shuffle: true } : {}),
+          ...(files ? { files } : {}),
+          ...(marks !== undefined ? { marks } : {}),
+          ...(picture ? { picture } : {}),
+        },
         right,
       );
       const { label, ...wordless } = field;
@@ -350,7 +392,7 @@ export function markable(field: FieldDescriptor): boolean {
 export function changeType(field: FieldDescriptor, type: QuestionType): FieldDescriptor {
   const { path, key, name, label, description, order, group, options, other } = field;
   const next = newQuestion("", type);
-  const { rows, marks } = field;
+  const { rows, marks, picture } = field;
   const keepsMarks = marks !== undefined && markable(next);
   return {
     ...next,
@@ -364,9 +406,11 @@ export function changeType(field: FieldDescriptor, type: QuestionType): FieldDes
     ...(group === undefined ? {} : { group }),
     // Moving between one and several choices keeps the choices.
     ...(next.options && options ? { options } : {}),
+    ...(next.options && field.shuffle ? { shuffle: true } : {}),
     ...(next.options && !next.rows && other ? { other } : {}),
     ...(next.rows && rows ? { rows } : {}),
     ...(keepsMarks ? { marks } : {}),
+    ...(picture ? { picture } : {}),
   };
 }
 
@@ -546,6 +590,25 @@ export function hasClosedEverywhere(form: Pick<FormModel, "closes">, now = new D
   return now.getTime() >= Date.UTC(year, month - 1, day + 1, 12);
 }
 
+/**
+ * A Fisher–Yates shuffle seeded by the random answer id and question path.
+ * This gives all the rows in a grid the same columns and keeps the order on Back,
+ * validation and resuming a saved draft. `offered` adds Other afterwards.
+ */
+export function inAnswerOrder(field: FieldDescriptor, answer: string): FieldDescriptor {
+  if (!field.shuffle || !field.options) return field;
+  const options = [...field.options];
+  let state = 2166136261;
+  for (const char of `${field.path}\n${answer}`)
+    state = Math.imul(state ^ char.charCodeAt(0), 16777619);
+  for (let i = options.length - 1; i > 0; i--) {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    const j = Math.floor((state / 4294967296) * (i + 1));
+    [options[i], options[j]] = [options[j] as Choice, options[i] as Choice];
+  }
+  return { ...field, options };
+}
+
 /** Every answer a question offers, for the kinds that have a fixed set of them. */
 export function offered(field: FieldDescriptor): { value: string; label: string }[] {
   if (field.kind === "boolean")
@@ -595,17 +658,27 @@ export const worthOf = (field: FieldDescriptor): number =>
     ? Math.min(MAX_MARKS, Math.max(0, Math.round(field.marks ?? 1) || 0))
     : 0;
 const words = (value: string | undefined) => (value?.trim() ? value : undefined);
+const described = ({ description, ...picture }: Picture): Picture => ({
+  ...picture,
+  ...(words(description) ? { description: description as string } : {}),
+});
+/** The files of the pictures a form shows. Two questions can show the same one. */
+export const picturesOf = (form: Pick<FormModel, "picture" | "fields">): Set<string> =>
+  new Set(
+    [form.picture, ...form.fields.map(({ picture }) => picture)].flatMap((one) => one?.name ?? []),
+  );
 /**
  * A form as it can be stored while it is still being written: unfinished parts (an empty title, a
  * blank choice, a lowest number above the highest) are left out rather than stopping the save.
  */
 export function storable(form: FormModel): FormModel {
-  const { label, description, thanks, closes, quiz, ...rest } = form;
+  const { label, description, thanks, closes, quiz, picture, ...rest } = form;
   return {
     ...rest,
     ...(words(thanks) ? { thanks: thanks as string } : {}),
     ...(isDay(closes) ? { closes } : {}),
     ...(quiz ? { quiz } : {}),
+    ...(picture ? { picture: described(picture) } : {}),
     ...(words(label) ? { label: label as string } : {}),
     ...(words(description) ? { description: description as string } : {}),
     groups: form.groups.map(({ label: name, when: _when, ...group }) => {
@@ -627,6 +700,7 @@ export function storable(form: FormModel): FormModel {
         rows,
         marks,
         right,
+        picture: beside,
         ...kept
       } = field;
       const marked = quiz && markable(field);
@@ -649,6 +723,7 @@ export function storable(form: FormModel): FormModel {
         ...kept,
         ...(words(title) ? { label: title as string } : {}),
         ...(words(help) ? { description: help as string } : {}),
+        ...(beside ? { picture: described(beside) } : {}),
         ...(choices
           ? {
               options: (choices.length ? choices : [literal("Option 1")]).map((choice) => {

@@ -10,10 +10,11 @@ import {
   type Node as TextDocument,
 } from "@tiptap/pm/model";
 import { type EditorState, Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
-import { TableMap } from "@tiptap/pm/tables";
+import { handlePaste as pasteCells, TableMap } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import { type Extensions, mergeAttributes, Node } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
+import { cellTable, tabularText } from "../sheet-table";
 import { isSlideLink, shownTable } from "./markdown";
 
 /** A block Slides keeps as it was written: shown as on the slide, moved or deleted as one. */
@@ -152,6 +153,17 @@ const beside = () =>
     props: {
       transformPastedHTML: linesInCells,
       transformPasted: linesForCell,
+      handlePaste(view, event) {
+        const data = event.clipboardData;
+        if (!data || view.state.selection.$from.parent.type.spec.code || data.getData("text/html"))
+          return false;
+        const rows = tabularText(data.getData("text/plain"));
+        if (!rows) return false;
+        const table = view.state.schema.nodeFromJSON(cellTable(rows));
+        if (!pasteCells(view, event, new Slice(Fragment.from(table), 0, 0)))
+          view.dispatch(view.state.tr.replaceSelectionWith(table).scrollIntoView());
+        return true;
+      },
       handleKeyDown(view, event) {
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return false;
         if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;

@@ -1,5 +1,6 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY Codex GPT-6 */
 
 /* ------------------------------------------------------------------ frame */
 .media-page {
@@ -127,7 +128,7 @@
   background: var(--surface-2);
 }
 .media-count {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
@@ -311,7 +312,7 @@
 }
 .media-strip > li {
   scroll-snap-align: start;
-  scroll-margin-left: var(--space-2);
+  scroll-margin-inline-start: var(--space-2);
 }
 .media-grid {
   display: grid;
@@ -617,7 +618,7 @@
   font-variant-numeric: tabular-nums;
 }
 .media-item-rating .media-star-input {
-  margin-left: -5px;
+  margin-inline-start: -5px;
 }
 .media-private {
   padding: var(--space-3);
@@ -694,7 +695,7 @@
   padding-top: var(--space-4);
 }
 .media-delete {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--destructive);
 }
 
@@ -719,7 +720,8 @@
 /* What was just said stays in reach beside an open form instead of over its buttons. */
 @media (min-width: 1200px) {
   body:has(.media-dialog) [data-sonner-toaster][data-x-position="center"] {
-    left: var(--space-6);
+    /* Clears the centred `left` whichever way the page reads. */
+    inset-inline: var(--space-6) auto;
     transform: none;
   }
 }
@@ -1007,6 +1009,11 @@
   border-top: 1px solid var(--border);
   padding-top: var(--space-4);
 }
+.media-export-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .media-export p {
   display: grid;
   flex: 1 1 240px;
@@ -1105,6 +1112,87 @@
   line-height: 1.5;
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+.media-page .media-sharing {
+  margin-bottom: 0;
+}
+.media-sharing > p {
+  flex: 1 1 260px;
+}
+.media-page .media-share-notice,
+.media-share-notice {
+  display: grid;
+  gap: var(--space-1);
+  padding-inline-start: 1.2em;
+  list-style: disc;
+}
+/* Someone else's list. */
+.media-shared-items > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.media-shared-items > li + li,
+.media-received li + li {
+  border-top: 1px solid var(--border);
+}
+.media-shared-take {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.media-page .media-shared-mine {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-h);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.media-received {
+  margin-top: var(--space-4);
+}
+.media-page .media-received h2 {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.media-received li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+.media-received .media-row-main {
+  flex: 1;
+}
+.media-public {
+  min-height: 100dvh;
+  margin-inline: auto;
+  max-width: 940px;
+  padding: var(--space-5) var(--space-4) var(--space-8);
+  color: var(--foreground);
+}
+.media-public > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+@media (max-width: 767px) {
+  .media-shared-items > li {
+    flex-wrap: wrap;
+    padding-bottom: var(--space-3);
+  }
+  .media-shared-take,
+  .media-page .media-shared-mine {
+    margin-inline-start: calc(1.6em + 52px + 2 * var(--space-3));
+    justify-content: flex-start;
+  }
 }
 .media-list-progress {
   display: flex;
@@ -1517,6 +1605,55 @@
   justify-content: space-between;
   gap: var(--space-2);
 }
+.media-compare {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+.media-compare-years {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.media-compare-years h3 {
+  font-weight: 700;
+  font-size: var(--text-lg);
+}
+.media-compare-years .media-figure {
+  margin-top: var(--space-2);
+}
+.media-compare-years dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.media-compare-years dl > div:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.media-compare-years dt {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.media-compare-years dd {
+  font-weight: 600;
+}
+@media (max-width: 639px) {
+  .media-compare-years .media-panel {
+    padding: var(--space-3);
+  }
+  .media-compare-years dl > div {
+    display: grid;
+  }
+  .media-compare-years .media-figure span {
+    display: block;
+  }
+}
 
 /* ------------------------------------------------------------------ diary */
 .media-year-tools {
@@ -1696,10 +1833,10 @@
 .media-table-scroll :is(th, td) {
   padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border);
-  text-align: right;
+  text-align: end;
 }
 .media-table-scroll th:first-child {
-  text-align: left;
+  text-align: start;
 }
 .media-year-picture svg {
   display: block;
@@ -1799,8 +1936,9 @@
     grid-auto-flow: column;
     grid-auto-columns: min(88%, 340px);
     gap: var(--space-3);
-    margin: 0 calc(-1 * var(--space-4)) 0 0;
-    padding-right: var(--space-4);
+    margin-block: 0;
+    margin-inline: 0 calc(-1 * var(--space-4));
+    padding-inline-end: var(--space-4);
     overflow-x: auto;
     scroll-snap-type: x mandatory;
     scrollbar-width: none;
@@ -1838,7 +1976,7 @@
   .media-page .media-strip {
     grid-auto-columns: calc((100% - 2 * var(--space-3)) / 3.2);
     gap: var(--space-3);
-    margin-right: calc(-1 * var(--space-4));
+    margin-inline-end: calc(-1 * var(--space-4));
     scrollbar-width: none;
   }
   .media-grid {
@@ -1850,7 +1988,7 @@
     width: 100%;
   }
   .media-shelf-view > button:last-child {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
   .media-shelf-view :is(button) {
     min-height: 44px;

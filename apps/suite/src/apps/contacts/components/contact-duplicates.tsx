@@ -68,6 +68,7 @@ function GroupCard({
             <ContactAvatar contact={projectContact(person)} />
             <span className="con-person-text">
               <Link
+                dir="auto"
                 className="con-name"
                 href={`/contacts/c/${encodeContactRef(bookUrl, contactId(person))}`}
               >

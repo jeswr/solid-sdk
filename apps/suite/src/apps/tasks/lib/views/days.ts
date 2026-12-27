@@ -1,8 +1,9 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { formatLocal, readerLocale } from "../format/locale";
 import { requireDate } from "../model/rdf";
 
-export type WeekStart = "monday" | "sunday" | "locale";
+export type WeekStart = "monday" | "sunday" | "locale" | 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 /** Local calendar date, yyyy-mm-dd. Never derive an all-day key from a UTC instant. */
 export function localDayKey(date: Date): string {
@@ -40,7 +41,14 @@ function localeFirstDay(): number {
 }
 
 export function startOfWeek(date: Date, weekStart: WeekStart): Date {
-  const firstDay = weekStart === "locale" ? localeFirstDay() : weekStart === "monday" ? 1 : 0;
+  const firstDay =
+    typeof weekStart === "number"
+      ? weekStart
+      : weekStart === "locale"
+        ? localeFirstDay()
+        : weekStart === "monday"
+          ? 1
+          : 0;
   const start = dateFromDayKey(localDayKey(date));
   return addDays(start, -((start.getDay() - firstDay + 7) % 7));
 }

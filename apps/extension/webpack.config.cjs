@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 const path = require('node:path');
 const CopyPlugin = require('copy-webpack-plugin');
 
@@ -42,6 +43,12 @@ module.exports = {
   },
   module: {
     rules: [
+      // Calendar's palette only needs the stored app colours in the background worker.
+      {
+        test: /[\\/]suite-ui[\\/]dist[\\/]tokens\.js$/,
+        issuer: path.resolve(__dirname, '../suite/src/apps/calendar/state/view.ts'),
+        loader: path.resolve(__dirname, 'scripts/calendar-colours.cjs'),
+      },
       {
         test: /\.ts$/,
         use: {

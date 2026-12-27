@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { WalletItemData } from "@jeswr/solid-wallet";
 import { expect, it } from "vitest";
 import { newPositions, usualOrder } from "@/apps/wallet/lib/arrange";
@@ -114,4 +115,12 @@ it("tells the hour in the name, as the ticket has it", () => {
 it("has nothing for Calendar of a card that isn't for one day, or has no day", () => {
   expect(ticketEntry({ ...ticket, kind: "passport" })).toBeUndefined();
   expect(ticketEntry({ ...ticket, expires: undefined })).toBeUndefined();
+});
+
+it("leaves an impossible clock time out of the event and never exports seat, gate or other notes", () => {
+  for (const time of ["24:00", "72:61", "9:72", "19:5", "20:30 B12"]) {
+    expect(ticketEntry({ ...ticket, notes: `Time: ${time}\nGate: B12\nSeat: 5D` })).toEqual(
+      ticketEntry(ticket),
+    );
+  }
 });

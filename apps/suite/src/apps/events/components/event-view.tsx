@@ -1,24 +1,36 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
+  currentDate,
   EVENT_STATUS,
+  type EventDate,
   type Invitation,
   isEventPicture,
+  onDate,
+  repeatOf,
   validateHttpUrl,
 } from "@jeswr/solid-events";
 import { Badge, Button } from "@jeswr/suite-ui";
 import { CalendarDays, Globe2, MapPin, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { calendarBlock, calendarSkips } from "../lib/calendar";
 import { period } from "../lib/format";
+import { deviceZone } from "../lib/forms";
 import { mapHref } from "../lib/links";
+import { clockName, repeatText } from "../lib/repeat-text";
 
-/** What an event's state is called, or undefined for one that is simply on. */
+/** What an event's state is called, or undefined for one that is simply on. One that repeats has
+ * ended once all its dates are over. */
 export function statusOf(event: Invitation, now = new Date()): string | undefined {
   if (event.eventStatus === EVENT_STATUS.cancelled) return "Cancelled";
   if (event.eventStatus === EVENT_STATUS.postponed) return "Postponed";
   if (event.publication === "draft") return "Draft";
-  return (event.endDate ?? event.startDate) < now ? "Ended" : undefined;
+  if (event.repeats && !repeatOf(event)) return "Schedule set elsewhere";
+  const { startDate, endDate } = currentDate(event, now);
+  return (endDate ?? startDate) < now ? "Ended" : undefined;
 }
 function coverOf(event: Invitation): string | undefined {
   if (event.image && isEventPicture(event.image)) return event.image;
@@ -33,12 +45,15 @@ function coverOf(event: Invitation): string | undefined {
 /** The top of an event for its organiser and its guests alike: what, when, where and actions. */
 export function EventHeader({
   event,
+  picked,
   own = false,
   host,
   actions,
   focus = false,
 }: {
   event: Invitation;
+  /** Show this occurrence while the status and repetition still refer to the whole event. */
+  picked?: EventDate | undefined;
   /** The organiser's own event, whose cover image they chose. */
   own?: boolean;
   host?: ReactNode;
@@ -55,6 +70,9 @@ export function EventHeader({
   // A picture kept in the event came with it: showing it asks nobody for anything.
   const shown = own || showImage || !!image?.startsWith("data:");
   const status = statusOf(event);
+  const date = picked ? onDate(event, picked) : currentDate(event);
+  const repeats = repeatText(event);
+  const blocked = calendarBlock(event);
   return (
     <header className="ev-head">
       {image && shown && (
@@ -72,18 +90,48 @@ export function EventHeader({
           <Badge variant={status === "Cancelled" ? "destructive" : "secondary"}>{status}</Badge>
         )}
         <AppHeading ref={title} tabIndex={-1} className="ev-title">
-          {event.name}
+          <span dir="auto">{event.name}</span>
         </AppHeading>
         <ul className="ev-facts">
           <li>
             <CalendarDays size={18} aria-hidden="true" />
-            <time dateTime={event.startDate.toISOString()}>{period(event)}</time>
+            {event.repeats ? (
+              <span>
+                <time dateTime={date.startDate.toISOString()}>{period(date)}</time>
+                {picked?.skipped && " · Called off"}
+                <span className="ev-repeats">
+                  {repeats ?? "Only the first date is shown and added to Calendar."}
+                  {repeats && !own && ". Pick a date to see it and reply."}
+                </span>
+                {repeats && event.timeZone && event.timeZone !== deviceZone() && (
+                  <span className="ev-repeats">
+                    The schedule follows {clockName(event.timeZone)} time. Dates are shown in your
+                    time zone.
+                  </span>
+                )}
+                {calendarSkips(event, picked) ? (
+                  <span className="ev-repeats">
+                    The clocks jump forward. Calendar skips this date
+                    {repeatOf(event)?.count && " and may show an extra date at the end"}. Add the
+                    dates by hand.
+                  </span>
+                ) : (
+                  blocked && <span className="ev-repeats">{blocked}</span>
+                )}
+              </span>
+            ) : (
+              <time dateTime={date.startDate.toISOString()}>{period(date)}</time>
+            )}
           </li>
           {(event.location || event.address) && (
             <li>
               <MapPin size={18} aria-hidden="true" />
               <span>
-                {event.location && <span className="ev-place">{event.location}</span>}
+                {event.location && (
+                  <span dir="auto" className="ev-place">
+                    {event.location}
+                  </span>
+                )}
                 {event.address && (
                   <a href={mapHref(event.address)} target="_blank" rel="noreferrer">
                     {event.address}

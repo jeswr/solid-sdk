@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
@@ -47,7 +48,7 @@ ontology (OWL/RDFS) + SHACL profile + codegen config
 - **Admission (tier-a)** refuses to generate from an ontology/profile that would produce a
   silently-incomplete model (missing labels, un-domained/ranged properties, a literal without a
   datatype, a class without a NodeShape). SHACL components are allowlisted: direct property paths,
-  datatype/IRI term kinds, cardinality, enums, numeric bounds, string minimum length, and composite
+  datatype/IRI term kinds, cardinality, enums, numeric bounds, string length bounds and composite
   `sh:class`/`sh:node` links, scalar `sh:hasValue`, and bounded node invariants (below). Only
   `^https?://`, `^https://` (emits `iriScheme: "https"`), the nonblank string pattern `\S`, and
   `^[A-Z]{3}$` on an `xsd:string` literal (emits `stringPattern: "upper-alpha-3"`, the ISO 4217
@@ -64,6 +65,9 @@ ontology (OWL/RDFS) + SHACL profile + codegen config
   stores values and cannot preserve noncanonical spellings such as `"01"^^xsd:integer`.
   `error` violations block; an unbounded-set `missing-cardinality`
   is an advisory `warning`.
+- **Maximum text length** is supported on optional `xsd:string` fields with
+  `sh:maxCount 1`. The smallest `sh:maxLength` across shapes becomes `guards.maxLength`
+  in Unicode code points. It must be at least the largest `sh:minLength`.
 - **Exact decimals (opt-in):** `"decimal": "exact"` on a field in `codegen.config.json`
   (flat entity or composite node field) types an `xsd:decimal` or plain `xsd:integer`
   field as `string` and emits

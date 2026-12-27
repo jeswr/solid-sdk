@@ -16,6 +16,7 @@ vi.mock("../../src/apps/slides/state/slides-context", () => ({
   useSlides: () => ({
     decks: [],
     broken: [],
+    refused: [],
     store: fixture.store,
     repository: { isOwn: () => true },
     session: { webId: "https://pod.example/#me" },
@@ -39,5 +40,6 @@ it("starts a presentation when asked to by the palette or the launcher, once", a
   await view.unmount();
   const again = await mount(h(DeckLibrary, { onOpen }));
   expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(fixture.store.add).toHaveBeenCalledOnce();
   await again.unmount();
 });

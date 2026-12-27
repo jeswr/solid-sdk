@@ -25,6 +25,7 @@ import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
 import { sharedFromHere } from "../lib/data/access";
 import {
+  AlbumAddressConflict,
   changeMembers,
   createAlbum,
   createAlbumWriter,
@@ -75,7 +76,7 @@ import { type UploadFile, type UploadResult, uploadFiles } from "../lib/data/upl
 import { takenAt } from "../lib/library/dates";
 import { type Edit, editedName } from "../lib/library/edit";
 import { quarterTurn } from "../lib/library/turn";
-import { PrivateDestinationError, thumbnailPlan } from "../lib/model";
+import { PhotoIoError, PrivateDestinationError, thumbnailPlan } from "../lib/model";
 import { accessRunner } from "./access-runner";
 import { useOfferUndo } from "./offer-undo";
 import { UploadQueue, type UploadState } from "./upload-queue";
@@ -91,6 +92,27 @@ interface Snapshot {
   albumFailures: Failure[];
 }
 type Patch = (state: Snapshot) => Snapshot;
+type SaveFailure = (reason: string) => void;
+
+function saveFailure(error: unknown) {
+  if (error instanceof AlbumAddressConflict)
+    return "Your storage didn't accept a new address for the album. Try again.";
+  if (statusOf(error) === 412)
+    return "This item changed elsewhere. Check the latest version and try again.";
+  if (error instanceof PrivateDestinationError)
+    return "Photos couldn't confirm that your photo folders are private to you, so this change wasn't saved.";
+  const refusal = refusalMessage(error);
+  if (refusal) return refusal;
+  switch (classifyError(error)) {
+    case "forbidden":
+      return "You don't have access to save here.";
+    case "reauth":
+      return "Sign in again to save your changes.";
+    default:
+      return "Please try again.";
+  }
+}
+
 const empty: Snapshot = {
   photos: [],
   albums: [],
@@ -241,6 +263,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       setSnapshot(pending.current.reduce((value, item) => item.patch(value), baseline.current));
   }, []);
   const refreshAgain = useRef<() => Promise<void>>(async () => {});
+  const sampleReady = useRef(session.mode !== "demo");
   /** Uploaded since the library was last asked for, so a listing on its way may lack them. */
   const arrived = useRef<LibraryPhoto[]>([]);
   const refresh = useCallback(async () => {
@@ -248,6 +271,15 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     const request = ++generation.current;
     arrived.current = [];
     try {
+      // The demo's first request can be refused too. Retry the same opening step
+      // with the rest of the library, including after a first attempt failed.
+      if (!sampleReady.current) {
+        const { ensureSample } = await import("../demo/sample");
+        if (!alive.current || request !== generation.current) return;
+        await ensureSample(session);
+        if (!alive.current || request !== generation.current) return;
+        sampleReady.current = true;
+      }
       // These are small, and a part of the library is shown only together with them.
       const beside = Promise.all([listAlbums(io), listTrash(io), preferences.read()]);
       let others: Awaited<typeof beside> | undefined;
@@ -292,23 +324,30 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       keepCopy();
     } catch (error) {
       if (!alive.current || request !== generation.current) return;
+      const reason = classifyError(error);
       // What was read before is still worth showing, and a photo may be open.
-      if (loaded.current)
-        toast.error("Couldn't refresh your photos. You're seeing them as they were.", {
+      if (loaded.current) {
+        const why =
+          reason === "forbidden"
+            ? "You don't have access to refresh your photos."
+            : reason === "reauth"
+              ? "Sign in again to refresh your photos."
+              : "Couldn't refresh your photos.";
+        toast.error(`${why} You're seeing them as they were.`, {
           id: "photos-refresh",
           action: { label: "Try again", onClick: () => void refreshAgain.current() },
         });
-      else {
+      } else {
         baseline.current = empty;
         redraw();
         setReading(undefined);
-        setFailure(classifyError(error));
+        setFailure(reason);
         setStatus("error");
       }
     } finally {
       firstRead.current?.resolve();
     }
-  }, [io, preferences, redraw, keepCopy]);
+  }, [io, preferences, redraw, keepCopy, session]);
   refreshAgain.current = refresh;
   /** Shows what Photos last showed on this device, while the pod is being read. */
   const showCopy = useRef(async () => {});
@@ -344,22 +383,14 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     alive.current = true;
     let timer: ReturnType<typeof setTimeout>;
     let live = true;
-    /** While the demo's sample is being put there, a part of it is not worth showing. */
     let filled = false;
-    // The sample library is downloaded only for the demo.
-    const ready =
-      session.mode === "demo"
-        ? import("../demo/sample").then(({ ensureSample }) => ensureSample(session))
-        : Promise.resolve();
-    void ready.then(
-      async () => {
-        await showCopy.current();
-        filled = true;
-        if (live) return refresh();
-      },
-      () => live && setStatus("error"),
-    );
+    void showCopy.current().then(() => {
+      filled = true;
+      if (live) return refresh();
+    });
     const unsubscribe = session.subscribe((url) => {
+      // Ignore the demo's own writes while it fills the library.
+      if (!sampleReady.current) return;
       if (!url.startsWith(io.root) && !url.startsWith(io.googlePhotos.root)) return;
       known.current.delete(url);
       // Uploads show each photo themselves, and the library is read again at their end. A listing
@@ -383,7 +414,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   }, [session, io, refresh]);
   /** Shows a change at once and saves it in its turn. */
   const run = useCallback(
-    (patch: Patch, work: () => Promise<Patch>): Promise<boolean> => {
+    (patch: Patch, work: () => Promise<Patch>, onFailure?: SaveFailure): Promise<boolean> => {
       const id = ++sequence.current;
       ++generation.current;
       pending.current.push({ id, patch });
@@ -398,13 +429,11 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         } catch (error) {
           // What was read before may be out of date in a way that its folder doesn't show.
           if (statusOf(error) === 412) known.current.clear();
-          toast.error(
-            statusOf(error) === 412
-              ? "This item changed elsewhere. Your photos have been refreshed."
-              : error instanceof PrivateDestinationError
-                ? "Photos couldn't confirm that your photo folders are private to you, so this change wasn't saved."
-                : `Couldn't save this change. ${refusalMessage(error) ?? "Please try again."}`,
-          );
+          const reason = saveFailure(error);
+          if (onFailure) onFailure(reason);
+          else if (statusOf(error) === 412 || error instanceof PrivateDestinationError)
+            toast.error(reason);
+          else toast.error(`Couldn't save this change. ${reason}`);
         } finally {
           pending.current = pending.current.filter((item) => item.id !== id);
           redraw();
@@ -421,12 +450,18 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     [redraw, refresh],
   );
   const editAlbum = useCallback(
-    (url: string, transform: (album: StoredAlbum) => StoredAlbum, message = "Album saved") => {
+    (
+      url: string,
+      transform: (album: StoredAlbum) => StoredAlbum,
+      message = "Album saved",
+      onFailure?: SaveFailure,
+      accepts?: (current: StoredAlbum) => boolean,
+    ) => {
       const patch: Patch = (state) => ({
         ...state,
         albums: state.albums.map((album) => (album.url === url ? transform(album) : album)),
       });
-      return run(patch, async () => {
+      const save = async (): Promise<Patch> => {
         // Only refs THIS edit's transform added: members someone else (e.g. a group Editor)
         // wrote to the album in the meantime must never be extended to the album's groups.
         let added: string[] = [];
@@ -442,6 +477,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         let saved: StoredAlbum;
         try {
           saved = await writeAlbum.edit(url, (fresh) => {
+            if (accepts && !accepts(fresh)) throw new PhotoIoError(url, 412);
             const changed = transform(fresh);
             added = changed.members.filter((member) => !fresh.members.includes(member));
             return changed;
@@ -456,13 +492,18 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
           ...state,
           albums: state.albums.map((album) => (album.url === url ? saved : album)),
         });
-      });
+      };
+      return run(patch, save, onFailure);
     },
     [writeAlbum, run, access, session],
   );
   /** Resolves with the new album's address, or undefined when it wasn't saved. */
   const newAlbum = useCallback(
-    async (name: string, refs: string[] = []): Promise<string | undefined> => {
+    async (
+      name: string,
+      refs: string[] = [],
+      onFailure?: SaveFailure,
+    ): Promise<string | undefined> => {
       const temporary: StoredAlbum = {
         name,
         url: `${io.root}albums/pending-${crypto.randomUUID()}.ttl`,
@@ -477,6 +518,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
           url = created.url;
           return (s) => ({ ...s, albums: [...s.albums, { ...created, members: refs }] });
         },
+        onFailure,
       );
       return ok ? url : undefined;
     },

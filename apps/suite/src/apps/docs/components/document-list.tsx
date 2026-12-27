@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Badge,
@@ -28,6 +30,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TemplateLauncher } from "@/components/templates/template-picker";
+import { toastFailure } from "@/lib/load-failure";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
@@ -35,10 +38,8 @@ import { useOnline } from "@/shell/lib/use-online";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
-import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
-import { downloadDocument, rowExport } from "../editor/export-document";
-import { importDocument } from "../editor/import-document";
+import { resumeListedPictures } from "../editor/pending-pictures";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
 import { useListPlace } from "../hooks/use-list-place";
@@ -93,7 +94,22 @@ function SharedWith({
     </span>
   );
 }
+// Keep a checkbox and an open menu with the selected file across refreshes.
+const choiceKey = ({ url, instanceId, etag }: DocumentEntry) =>
+  JSON.stringify([url, instanceId, instanceId ? null : etag]);
+
 export function DocumentList({ session }: { session: PodSession }) {
+  // Reset the list, dialogs and selection before the first render for another pod.
+  // A reset effect would already have offered the previous titles to search.
+  return (
+    <AccountDocuments
+      key={JSON.stringify([session.mode, session.webId, session.storageUrl])}
+      session={session}
+    />
+  );
+}
+
+function AccountDocuments({ session }: { session: PodSession }) {
   const listRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
   const dialogRowIndex = useRef(0);
@@ -117,10 +133,13 @@ export function DocumentList({ session }: { session: PodSession }) {
   const { view, choose: chooseView, sort, chooseSort } = useListView();
   const [chosen, setChosen] = useState<readonly string[]>([]);
   const [entries, setEntries] = useState<DocumentEntry[] | null>(null);
-  const [localDrafts, setLocalDrafts] = useState<{ webId: string; entries: LocalDraft[] } | null>(
-    null,
-  );
-  const drafts = localDrafts?.webId === session.webId ? localDrafts.entries : [];
+  const [localDrafts, setLocalDrafts] = useState<{
+    session: PodSession;
+    entries: LocalDraft[];
+    incomplete: boolean;
+  } | null>(null);
+  const [draftAttempt, setDraftAttempt] = useState(0);
+  const drafts = localDrafts?.session === session ? localDrafts.entries : [];
   const [error, setError] = useState(false);
   /** The pod has answered with the list, so nothing else holds it up. */
   const [settled, setSettled] = useState(false);
@@ -137,12 +156,11 @@ export function DocumentList({ session }: { session: PodSession }) {
     const listed = readListed(session);
     try {
       const next = await store.list(listed);
-      if (session.active?.() === false) return;
+      if (session.active?.() === false || generation !== loadGeneration.current) return;
       keepListed(session, next);
-      if (generation === loadGeneration.current) {
-        setEntries(next);
-        setSettled(true);
-      }
+      setEntries(next);
+      void resumeListedPictures(session, store, next);
+      setSettled(true);
     } catch {
       if (generation !== loadGeneration.current) return;
       // Without a connection the last list still leads to the documents kept on this device.
@@ -154,20 +172,34 @@ export function DocumentList({ session }: { session: PodSession }) {
     // The documents of the last visit, at once; what changed since follows.
     setEntries(readListed(session) ?? null);
   }, [session]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry checks this device again
   useEffect(() => {
     let active = true;
-    void listLocalDrafts(session.webId).then(
+    let incomplete = false;
+    void listLocalDrafts(
+      session.webId,
+      session.storageUrl,
+      () => {
+        incomplete = true;
+      },
+      { session, store },
+    ).then(
       (local) => {
-        if (active) setLocalDrafts({ webId: session.webId, entries: local });
+        if (active) setLocalDrafts({ session, entries: local, incomplete });
       },
       () => {
-        if (active) setLocalDrafts({ webId: session.webId, entries: [] });
+        if (active)
+          setLocalDrafts((before) => ({
+            session,
+            entries: before?.session === session ? before.entries : [],
+            incomplete: true,
+          }));
       },
     );
     return () => {
       active = false;
     };
-  }, [session.webId]);
+  }, [session, store, draftAttempt]);
   useEffect(() => {
     void reload();
     const online = () => void reload();
@@ -183,7 +215,7 @@ export function DocumentList({ session }: { session: PodSession }) {
       entries.filter((entry) => !leaving.includes(entry.url)),
       { filter, sort, starred, now: Date.now() },
     );
-  useListPlace(listRef, `${session.webId} ${filter}`, !!rows);
+  useListPlace(listRef, JSON.stringify([session.webId, session.storageUrl, filter]), !!rows);
   // Search reads the documents themselves, but not large ones, nor any before it has been to the
   // storage. Every one listed here is found by name at least.
   useAppSearchItems(
@@ -201,15 +233,15 @@ export function DocumentList({ session }: { session: PodSession }) {
     true,
   );
   // A document that has left the view is no longer part of the selection.
-  const selected = (rows ?? []).filter((entry) => chosen.includes(entry.url));
-  const choose = (url: string, on: boolean) =>
-    setChosen((current) => (on ? [...current, url] : current.filter((item) => item !== url)));
+  const selected = (rows ?? []).filter((entry) => chosen.includes(choiceKey(entry)));
+  const choose = (key: string, on: boolean) =>
+    setChosen((current) => (on ? [...current, key] : current.filter((item) => item !== key)));
   const act = async (task: () => Promise<void>) => {
     setBusy(true);
     try {
       await task();
-    } catch {
-      toast.error("We couldn't complete that action. Please try again.");
+    } catch (cause) {
+      toastFailure(cause, "We couldn't complete that action. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -220,9 +252,11 @@ export function DocumentList({ session }: { session: PodSession }) {
       const stars = urls.filter((url) => starred.includes(url));
       removing.current = true;
       setLeaving((current) => [...current, ...urls]);
-      setChosen((current) => current.filter((url) => !urls.includes(url)));
+      const keys = new Set(gone.map(choiceKey));
+      setChosen((current) => current.filter((key) => !keys.has(key)));
       try {
-        const moved = await trashDocumentsWithUndo(gone, session, async (restored) => {
+        const documents = gone.map((entry) => ({ ...entry, etag: entry.etag ?? null }));
+        const moved = await trashDocumentsWithUndo(documents, session, async (restored) => {
           for (const url of stars) {
             const back = restored.get(url);
             if (back) toggle(back);
@@ -243,7 +277,7 @@ export function DocumentList({ session }: { session: PodSession }) {
     if (!leaving.length) removing.current = false;
   }, [leaving]);
   const rowActions = (entry: DocumentEntry) => (
-    <ActionsMenu label={`Actions for ${entry.title || "Untitled document"}`}>
+    <ActionsMenu key={choiceKey(entry)} label={`Actions for ${entry.title || "Untitled document"}`}>
       {(choose) => (
         <>
           <DropdownMenuItem asChild>
@@ -274,6 +308,7 @@ export function DocumentList({ session }: { session: PodSession }) {
             disabled={busy}
             onSelect={() =>
               void act(async () => {
+                const { copyDocument } = await import("../editor/copy");
                 const source = await store.read(entry.url);
                 if (!source) throw new Error("Missing document");
                 const copy = await copyDocument(store, source, session);
@@ -286,6 +321,7 @@ export function DocumentList({ session }: { session: PodSession }) {
           <DownloadMenu
             download={(format) =>
               void act(async () => {
+                const { downloadDocument, rowExport } = await import("../editor/export-document");
                 const { json, page } = await rowExport(entry.url, session);
                 toast.success(
                   await downloadDocument(
@@ -376,6 +412,14 @@ export function DocumentList({ session }: { session: PodSession }) {
           </div>
         </div>
         {filter === "all" && <TemplateRow session={session} />}
+        {localDrafts?.session === session && localDrafts.incomplete && (
+          <div role="alert">
+            <p>Couldn't check all drafts on this device.</p>
+            <Button variant="outline" onClick={() => setDraftAttempt((attempt) => attempt + 1)}>
+              Check drafts again
+            </Button>
+          </div>
+        )}
         {drafts.length > 0 && (
           <aside aria-label="Unsaved documents on this device">
             <h2>Unsaved documents on this device</h2>
@@ -394,6 +438,7 @@ export function DocumentList({ session }: { session: PodSession }) {
           <ImportDialog
             close={() => setImporting(false)}
             run={async (file, progress) => {
+              const { importDocument } = await import("../editor/import-document");
               const result = await importDocument(file, session, progress);
               return {
                 skipped: result.skipped,
@@ -500,7 +545,7 @@ export function DocumentList({ session }: { session: PodSession }) {
                     checked={
                       selected.length === rows.length || (selected.length ? "indeterminate" : false)
                     }
-                    onCheckedChange={(on) => setChosen(on ? rows.map((entry) => entry.url) : [])}
+                    onCheckedChange={(on) => setChosen(on ? rows.map(choiceKey) : [])}
                   />
                 </th>
                 <th scope="col">Name</th>
@@ -520,12 +565,15 @@ export function DocumentList({ session }: { session: PodSession }) {
             </thead>
             <tbody>
               {rows.map((entry) => (
-                <tr key={entry.url} data-selected={chosen.includes(entry.url) || undefined}>
+                <tr
+                  key={choiceKey(entry)}
+                  data-selected={chosen.includes(choiceKey(entry)) || undefined}
+                >
                   <td className="docs-pick">
                     <Checkbox
                       aria-label={`Select ${entry.title || "Untitled document"}`}
-                      checked={chosen.includes(entry.url)}
-                      onCheckedChange={(on) => choose(entry.url, on === true)}
+                      checked={chosen.includes(choiceKey(entry))}
+                      onCheckedChange={(on) => choose(choiceKey(entry), on === true)}
                     />
                   </td>
                   <td className="docs-name">
@@ -535,7 +583,7 @@ export function DocumentList({ session }: { session: PodSession }) {
                         size={24}
                         decorative
                       />
-                      <span>{entry.title || "Untitled document"}</span>
+                      <span dir="auto">{entry.title || "Untitled document"}</span>
                       {starred.includes(entry.url) && <Star size={14} aria-label="Starred" />}
                       {entry.legacy && <Badge>Older location</Badge>}
                     </Link>
@@ -580,6 +628,7 @@ export function DocumentList({ session }: { session: PodSession }) {
             >
               <label htmlFor="rename-title">Document title</label>
               <Input
+                dir="auto"
                 id="rename-title"
                 maxLength={200}
                 value={renaming?.title ?? ""}

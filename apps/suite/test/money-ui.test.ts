@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
+import "./drive-ui-dom";
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import type { Transaction } from "@jeswr/solid-money";
+import { BackLayerProvider, type OpenBackLayer } from "@jeswr/suite-ui";
 import { Fragment } from "react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
@@ -32,7 +35,11 @@ import { OverviewScreen } from "../src/apps/money/components/overview";
 import { ReportsScreen } from "../src/apps/money/components/reports";
 import { TransactionDialog } from "../src/apps/money/components/transaction-dialog";
 import { parseMoney as budgetAmount } from "../src/apps/money/lib/budget";
-import { type AccountType, createAccount } from "../src/apps/money/lib/data/accounts";
+import {
+  type AccountType,
+  createAccount,
+  deleteAccount,
+} from "../src/apps/money/lib/data/accounts";
 import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
@@ -168,6 +175,23 @@ async function screen(f: Awaited<ReturnType<typeof setup>>, node: ReturnType<typ
     }),
   );
 }
+it("opens the category tree to the left in Arabic, and returns to the right", async () => {
+  const { DirectionProvider } = await import("@jeswr/suite-ui");
+  const f = await setup();
+  await screen(f, h(DirectionProvider, { dir: "rtl", children: h(CategoriesScreen) }));
+  const food = must(
+    f.app.host.querySelector<HTMLElement>('[role="treeitem"][aria-label^="Food,"]'),
+  );
+  await act(() => food.focus());
+  await key(food, "ArrowLeft");
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Groceries,/);
+  await key(document.activeElement as Element, "ArrowRight");
+  expect(document.activeElement).toBe(food);
+  await key(food, "ArrowRight");
+  expect(food.getAttribute("aria-expanded")).toBe("false");
+  await key(food, "ArrowLeft");
+  expect(food.getAttribute("aria-expanded")).toBe("true");
+});
 it("renders overview, ledger, cards, category tree and search with named controls", async () => {
   const f = await setup();
   await screen(f, h(OverviewScreen));
@@ -874,6 +898,78 @@ it.each([
   expect(saved.account).toBe(
     change === "account" ? money.accounts.find((a) => a.label === "Savings")?.id : f.id,
   );
+});
+
+it("lets a quick expense choose the one remaining account when the selected one goes away", async () => {
+  const f = await setup();
+  const spare = await createAccount(f.session, "spare", {
+    name: "Spare",
+    type: "savings",
+    currency: "GBP",
+    openingBalance: "0",
+    date: money.today,
+  });
+  await act(() => money.refresh());
+  const close = vi.fn();
+  await screen(f, h(TransactionDialog, { open: true, onOpenChange: close }));
+  await fill("Amount (GBP)", "7.20");
+  await fill("Note (optional)", "Bus fare");
+  await select("Account", "Spare");
+  await deleteAccount(f.session, spare.id);
+  await act(() => money.refresh());
+  expect(money.accounts.map(({ id }) => id)).toEqual([f.id]);
+  await submit();
+  expect(close).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "can't read that account",
+  );
+  expect(field("Account").textContent).toBe("Choose an account");
+  expect(await allTransactions(f.session)).toHaveLength(1);
+  await select("Account", "Daily spending");
+  expect(field("Account").textContent).toBe("Daily spending");
+  expect(field("Amount (GBP)").value).toBe("7.20");
+  expect(field("Note (optional)").value).toBe("Bus fare");
+  await submit();
+  expect(close).toHaveBeenCalledWith(false);
+  expect(await allTransactions(f.session)).toContainEqual(
+    expect.objectContaining({ account: f.id, amount: "-7.20", description: "Expense\nBus fare" }),
+  );
+});
+
+it("locks a pending quick expense and reopens every field after a refused save", async () => {
+  const f = await setup();
+  const close = vi.fn();
+  await screen(f, h(TransactionDialog, { open: true, onOpenChange: close }));
+  await fill("Amount (GBP)", "7.20");
+  await fill("Note (optional)", "My last words");
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  f.intercept(async (input, init) => {
+    if (init?.method === "PUT" && String(input).endsWith(".ttl")) {
+      entered.resolve();
+      await release.promise;
+      return new Response(null, { status: 403 });
+    }
+    return f.pod.fetch(input, init);
+  });
+  await act(async () => {
+    must(document.querySelector('[role="dialog"] form')).dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await entered.promise;
+  });
+  const locked = () =>
+    ["Amount (GBP)", "Paid to", "Note (optional)"].every((label) => field(label).readOnly);
+  const pending = locked();
+  await act(async () => release.resolve());
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(money.saving).toBe(false);
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(field("Note (optional)").value).toBe("My last words");
+  expect(locked()).toBe(false);
+  expect(pending).toBe(true);
 });
 
 it.each([
@@ -1610,6 +1706,64 @@ function OpenAdd() {
   const add = useAddTransaction();
   return h("button", { type: "button", onClick: () => add() }, "Open");
 }
+
+it("asks before Back loses an amount in an expense opened from Home", async () => {
+  const f = await setup();
+  navigation.query = "create=transaction";
+  let back: (() => void) | undefined;
+  const host: OpenBackLayer = (close, options) => {
+    // A dialog opened by its own address normally has no entry over that page.
+    if (options.page && !options.always) return;
+    back = close;
+    return () => {
+      back = undefined;
+    };
+  };
+  await f.app.render(
+    h(MoneyProvider, {
+      session: f.session,
+      children: h(BackLayerProvider, {
+        value: host,
+        children: h(AddTransactionProvider, { children: h(TransactionsScreen) }),
+      }),
+    }),
+  );
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  expect(back).toBeUndefined();
+  await fill("Amount (GBP)", "10");
+  expect(back).toBeDefined();
+  await act(() => back?.());
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Discard this transaction?",
+  );
+  await click(button("Keep editing"));
+  expect(field("Amount (GBP)").value).toBe("10");
+  expect(leavingNeedsWarning()).toBe(true);
+  await key(must(dialog()), "Escape");
+  await click(button("Discard"));
+  expect(dialog()).toBeNull();
+  expect(leavingNeedsWarning()).toBe(false);
+});
+it("can save just the amount on a quick expense, while income still asks for its source", async () => {
+  const f = await setup();
+  navigation.query = "create=transaction";
+  await screen(f, h(TransactionsScreen));
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  await fill("Amount (GBP)", "15.45");
+  await click(must(document.querySelector('input[type="radio"][value="in"]')));
+  await submit();
+  expect(dialog()?.textContent).toContain("Enter who it came from");
+  await click(must(document.querySelector('input[type="radio"][value="out"]')));
+  await click(button("Add transaction", must(dialog())));
+  await saved();
+  expect(dialog()).toBeNull();
+  expect(money.transactions.find((row) => row.amount === "-15.45")).toMatchObject({
+    description: "Expense",
+    currency: "GBP",
+  });
+  const stored = await allTransactions(f.session);
+  expect(stored.find((row) => row.amount === "-15.45")?.description).toBe("Expense");
+});
 
 it("asks for a first account before a first transaction", async () => {
   const f = await setup(true);
