@@ -437,7 +437,7 @@ function indexUrlOf(driveRoot: string): string {
 const indexUpdates = new Map<string, Promise<void>>();
 
 /** A renewal can skip the write, or provide a final expiry check at the index PUT. */
-type IndexChange = (index: ReturnType<typeof emptyTrashIndex>) => undefined | false | (() => void);
+type IndexChange = (index: ReturnType<typeof emptyTrashIndex>) => undefined | false;
 
 /** Serialize this tab's bookkeeping across operations and live reconciliation.
  * Source reservations deliberately refuse duplicate user operations; independent
@@ -478,8 +478,7 @@ async function updateIndexUnlocked(
   const previous =
     current && isCheckedTag(current.etag) ? new Store([...current.dataset]) : undefined;
   const index = current ? trashIndexFrom(current.dataset) : emptyTrashIndex();
-  const check = change(index);
-  if (check === false) return;
+  if (change(index) === false) return;
   // An existing index without a validator cannot be replaced or treated as
   // an absent one. A concurrent removal must not resurrect all its records.
   if (current && !isStrongEtag(current.etag ?? null))
@@ -492,12 +491,6 @@ async function updateIndexUnlocked(
           contentType: "text/turtle",
           ...confirmationOptions(current),
           ...(previous && { previousIndex: previous }),
-          ...(check && {
-            verifyHeaders: (headers: Headers): undefined => {
-              current.verifyHeaders?.(headers);
-              check();
-            },
-          }),
         }
       : { contentType: "text/turtle", ifNoneMatch: "*" },
     { kind: "owner-only" },
@@ -986,27 +979,49 @@ function requirePending(pending: PendingTransfers, record: TrashRecord) {
   return expected;
 }
 
-async function renewPending(client: DriveClient, driveRoot: string, pending: PendingTransfers) {
+/**
+ * A phone that slept, or a tab that was frozen, comes back to a lease that ran out. The transfer
+ * goes on if nobody took it over meanwhile. Taking over changes the record in the index or, where
+ * that couldn't be written, leaves a receipt beside the copy.
+ */
+async function requireNoReceipt(
+  client: DriveClient,
+  driveRoot: string,
+  { owner, pending }: Pick<TransferLease, "owner" | "pending">,
+) {
+  if (![...pending.values()].some(({ until }) => until <= Date.now())) return;
+  const current = await client.readRdf(indexUrlOf(driveRoot));
+  if (!current) return;
+  const lapsed = trashEntries(trashIndexFrom(current.dataset)).filter(
+    ({ url }) => (pending.get(url)?.until ?? Number.POSITIVE_INFINITY) <= Date.now(),
+  );
+  await mapConcurrent(lapsed, async (entry) => {
+    const receipt = await recoveryRecord(client, driveRoot, entry);
+    if (receipt?.record.leaseOwner === owner)
+      throw new DriveError("invalid-trash-record", 409, entry.url);
+  });
+}
+
+async function renewPending(
+  client: DriveClient,
+  driveRoot: string,
+  { owner, pending }: Pick<TransferLease, "owner" | "pending">,
+) {
+  await requireNoReceipt(client, driveRoot, { owner, pending });
   let next = 0;
   const updated: { until: number }[] = [];
   await updateIndex(client, driveRoot, (index) => {
     next = Date.now() + LEASE_MS;
-    let earliest = Number.POSITIVE_INFINITY;
     for (const record of index.records) {
       if (!pending.has(record.value)) continue;
       const expected = requirePending(pending, record);
       if (expected.until >= next) continue;
-      earliest = Math.min(earliest, expected.until);
       updated.push(expected);
       record.leaseUntil = new Date(next);
     }
+    // If-Match keeps this from replacing another tab's record. The DELETE itself still needs a
+    // lease that has not run out (`verifyLease`).
     if (!updated.length) return false;
-    const check = () => {
-      if (earliest <= Date.now())
-        throw new DriveError("invalid-trash-record", 409, indexUrlOf(driveRoot));
-    };
-    check();
-    return check;
   });
   // A lost renewal must not invalidate the previous, still-live lease.
   for (const record of updated) record.until = Math.max(record.until, next);
@@ -1036,7 +1051,7 @@ async function withTransferLease<T>(
   const pending: PendingTransfers = new Map();
   let renewing: Promise<void> | undefined;
   const renew = () => {
-    renewing ??= renewPending(client, driveRoot, pending)
+    renewing ??= renewPending(client, driveRoot, { owner, pending })
       .catch((error: unknown) => {
         console.warn(new TrashIndexWarning(indexUrlOf(driveRoot), error));
       })
@@ -1058,6 +1073,8 @@ async function withTransferLease<T>(
   const intents: IntentReads = {
     read: async (read) => {
       if (due) intents.used();
+      // The device may just have woken, before the next beat.
+      else if ([...pending.values()].some(({ until }) => until <= Date.now())) void renew();
       await renewing;
       intentAt = Date.now();
       return read();

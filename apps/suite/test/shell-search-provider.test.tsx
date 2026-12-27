@@ -341,6 +341,18 @@ it("a list held by a closed app cannot return after expiry or answer through its
   expect((await docsPlans()).results).toEqual([]);
 });
 
+it("still finds an open app's list once its sign-in is confirmed or renewed", async () => {
+  // The phone opens on saved copies and confirms the sign-in later. Only a list that changed was
+  // handed in again, so everything the open app had loaded was missing from search.
+  const view = render(withDocs("Private plan"));
+  for (const status of ["expired", "ready"] as const) {
+    accounts.current = { ...accounts.current, status };
+    view.rerender(withDocs("Private plan"));
+    await act(async () => {});
+  }
+  expect((await docsPlans()).results.map((row) => row.title)).toEqual(["Private plan"]);
+});
+
 it("ignores a delete that finishes after another storage has loaded its own list", async () => {
   let finish!: (response: Response) => void;
   vi.mocked(accounts.current.fetch).mockImplementationOnce(

@@ -1129,3 +1129,35 @@ it("answers with the item as it is when nothing about it was changed", async () 
   expect(await store.save({ ...entry }, original)).toBe(original);
   expect(repo.save).not.toHaveBeenCalled();
 });
+
+it("saves a change to another title while a long import runs", async () => {
+  // Every change used to wait for the whole import, with its dialog locked meanwhile.
+  const own = { id: "https://p.example/1", url: "https://p.example/1", etag: '"1"' };
+  const film = (title: string): MediaEntry => ({ title, kind: "film", status: "want" });
+  let count = 0;
+  const saved: string[] = [];
+  const rest = deferred<void>();
+  const store = new MediaStore(async () => ({
+    load: async () => ({ records: [{ ...own, data: film("Mine") }], incomplete: false }),
+    save: async (data: MediaEntry, record?: MediaRecord) => {
+      if (data.title === "Film 59") await rest.promise;
+      saved.push(data.review ? `${data.title}: ${data.review}` : data.title);
+      const url = record?.url ?? `https://p.example/new${++count}`;
+      return { id: url, url, etag: '"2"', data };
+    },
+    remove: async () => {},
+    ...noLists,
+  }));
+  await store.load();
+  const job = store.importEntries(Array.from({ length: 60 }, (_, i) => film(`Film ${i}`)));
+  await vi.waitFor(() => expect(store.getSnapshot().records.length).toBeGreaterThan(60));
+  const last = store.getSnapshot().records.find(({ data }) => data.title === "Film 59");
+  const waiting = store.change(last?.id as string, { review: "Mine too" });
+  await store.change(own.id, { review: "Good" });
+  expect(store.getSnapshot().importJob?.processed).toBeLessThan(60);
+  rest.resolve();
+  await Promise.all([job, waiting]);
+  // A title of the import itself is still saved first, and changed after.
+  expect(saved.indexOf("Film 59")).toBeLessThan(saved.indexOf("Film 59: Mine too"));
+  expect(count).toBe(60);
+});
