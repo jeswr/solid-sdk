@@ -23,7 +23,7 @@ import type { Unsaved } from "@/shell/lib/unsaved";
 import { sampleWeek } from "../demo/sample";
 import { readTimeline } from "../lib/import-worker";
 import { changedLists, type ListChange } from "../lib/lists";
-import { type Addition, localPlace, type PlaceCopies } from "../lib/offline";
+import { type Addition, type Choice, localPlace, onDevice, type PlaceCopies } from "../lib/offline";
 
 /** What the edit form shows. A star given elsewhere does not stop its changes. */
 const FORM_FIELDS = ["name", "category", "address", "notes", "latitude", "longitude"] as const;
@@ -258,6 +258,17 @@ export function placesController(
     if (!alive || opening !== undefined || state.saving || device?.mode().offline) return;
     if (state.copy || pending.length) await open(true);
   }
+  async function decide(addition: Addition, choice: Choice) {
+    if (!alive || !device) return;
+    try {
+      const changed = await device.decide(addition, choice);
+      pending = device.waiting();
+      publish({ snapshot: visible() });
+      if (changed && choice === "separate") await reconnect();
+    } catch {
+      failed("This device couldn't update the waiting place. Your copy is still here.");
+    }
+  }
   async function refresh() {
     if (device?.mode().offline) return;
     if (state.copy) return reconnect();
@@ -301,7 +312,7 @@ export function placesController(
     patch: PlacePatch,
     { form = false }: { form?: boolean } = {},
   ): Promise<boolean> {
-    if (!alive) return Promise.resolve(false);
+    if (!alive || onDevice(place.url)) return Promise.resolve(false);
     if (holds(place, patch)) return Promise.resolve(true);
     const id = ++nextEdit;
     edits.set(id, ({ url }) => (url === place.url ? patch : undefined));
@@ -458,6 +469,7 @@ export function placesController(
     );
   };
   const addVisit = (placeUrl: string, data: Omit<VisitData, "place">) => {
+    if (onDevice(placeUrl)) return Promise.resolve(undefined);
     const place = entities.Place.subject(placeUrl);
     let before = confirmed.visits;
     const work = async () => {
@@ -629,6 +641,10 @@ export function placesController(
    * place gets this one change to whatever lists it has by then, so trying again does no harm.
    */
   async function relist(urls: readonly string[], change: ListChange) {
+    if (urls.some(onDevice)) {
+      failed("A place in this list is still on this device. Save it before changing the list.");
+      return;
+    }
     const chosen = new Set(urls);
     const id = ++nextEdit;
     edits.set(id, ({ url, data }) => {
@@ -748,6 +764,7 @@ export function placesController(
     open,
     refresh,
     reconnect,
+    decide,
     resolve: (url: string) => moved.get(url) ?? url,
     save,
     relist,

@@ -3,6 +3,7 @@
 import {
   CATEGORIES,
   type PlaceData,
+  PlacesChangedError,
   type PlacesRepository,
   type RecordValue,
 } from "@jeswr/solid-places";
@@ -16,9 +17,15 @@ export interface PlaceMode {
 type Place = RecordValue<PlaceData>;
 export type Addition = {
   key: string;
+  /** A previous request reached the pod, but its place has been edited since. */
+  conflict?: true;
+  /** A different creation key only after the owner chooses to save a separate place. */
+  separate?: string;
   created: Date;
   data: Omit<PlaceData, "created" | "modified">;
 };
+export type Choice = "discard" | "separate";
+export const onDevice = (url: string) => url.startsWith("urn:uuid:");
 export const localPlace = ({ key, data, created }: Addition): Place => ({
   url: "urn:uuid:" + key,
   etag: null,
@@ -104,6 +111,8 @@ export function placeCopies(
       return [];
     }
   }
+  // A full device may not have room even for the conflict flag.
+  const blocked = new Set<string>();
   function waiting(): Addition[] {
     const additions: Addition[] = [];
     if (!mode().active) return additions;
@@ -113,14 +122,22 @@ export function placeCopies(
         const name = db.key(i);
         if (!name?.startsWith(newPlace)) continue;
         try {
-          const { created, data } = JSON.parse(db.getItem(name) as string);
+          const { created, data, conflict, separate } = JSON.parse(db.getItem(name) as string);
           if (
             !usable(data) ||
             !Number.isFinite(Date.parse(created)) ||
             data.importKey !== undefined
           )
             continue;
-          additions.push({ key: name.slice(newPlace.length), created: new Date(created), data });
+          const key = name.slice(newPlace.length);
+          const other = typeof separate === "string" && separate;
+          additions.push({
+            key,
+            created: new Date(created),
+            data,
+            ...(other && { separate: other }),
+            ...((conflict === true || blocked.has(other || key)) && { conflict: true }),
+          });
         } catch {
           /* A broken entry stays on the device and does not hide the others. */
         }
@@ -138,6 +155,25 @@ export function placeCopies(
     storage().setItem(newPlace + key, JSON.stringify({ data, created }));
     return localPlace(addition);
   }
+  /** Change just this local copy under the same lock as replay. An older dialog must
+   * not discard a separate save already requested in another tab. */
+  async function decide(addition: Addition, choice: Choice) {
+    let changed = false;
+    await inTurn(newPlace, async () => {
+      const current = waiting().find((item) => item.key === addition.key);
+      if (!current?.conflict || current.separate !== addition.separate) return;
+      const { key, data, created } = current;
+      if (choice === "discard") storage().removeItem(newPlace + key);
+      else
+        storage().setItem(
+          newPlace + key,
+          JSON.stringify({ data, created, separate: crypto.randomUUID() }),
+        );
+      blocked.delete(current.separate ?? key);
+      changed = true;
+    });
+    return changed;
+  }
   async function send(
     repo: PlacesRepository,
     active: () => boolean,
@@ -146,14 +182,36 @@ export function placeCopies(
     await inTurn(newPlace, async () => {
       for (const addition of waiting()) {
         if (!active() || mode().offline || !mode().active) break;
-        const { data, key, created } = addition;
-        const result = await repo.addPlace(data, { key, created });
+        if (addition.conflict) continue;
+        const { data, key, created, separate } = addition;
+        // Settings can discard local work while a request is still on its way.
+        const offered = storage().getItem(newPlace + key);
+        if (!offered) continue;
+        const current = () => storage().getItem(newPlace + key) === offered;
+        let result: Place;
+        try {
+          result = await repo.addPlace(data, { key: separate ?? key, created });
+        } catch (error) {
+          if (!(error instanceof PlacesChangedError)) throw error;
+          if (!mode().active) break;
+          if (!current()) continue;
+          try {
+            storage().setItem(
+              newPlace + key,
+              JSON.stringify({ data, created, separate, conflict: true }),
+            );
+          } catch {
+            blocked.add(separate ?? key);
+          }
+          continue;
+        }
         if (!mode().active) break;
+        if (!current()) continue;
         storage().removeItem(newPlace + key);
         sent(localPlace(addition).url, result);
       }
     });
   }
-  return { mode, forget, keep, recall, waiting, add, send };
+  return { mode, forget, keep, recall, waiting, add, send, decide };
 }
 export type PlaceCopies = ReturnType<typeof placeCopies>;
