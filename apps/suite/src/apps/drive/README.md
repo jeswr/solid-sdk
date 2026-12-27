@@ -16,6 +16,8 @@ Use Sheets to rename the workbook title.
 Restore retains the trash copy if its original workbook slug is occupied, avoiding
 broken absolute RDF links or changes to the occupying workbook.
 
+Drive's Trash folder is private. Anything placed inside a trashed item's folder goes with it when the item is deleted for ever.
+
 Documents, notes, spreadsheets, presentations, albums and photos in other people's pods open in
 their own apps
 (`components/foreign-document.tsx`). Drive's page for the item recognises the address each app

@@ -1948,6 +1948,13 @@ export async function prepareBoardFolders(
         throw new BoardFilesKeptError(item.url);
       });
       check(item.url, child.etag);
+      // Earlier records included every JSON file in this folder, even private notes.
+      if (ending === ".comments/") {
+        const { MAX_REMARK_BYTES, readRemark } = await import("../../../whiteboard/lib/comments");
+        const file = await client.readLimited(item.url, MAX_REMARK_BYTES).catch(() => undefined);
+        if (!file || !readRemark(item.url.slice(url.length), await file.text()))
+          throw new BoardFilesKeptError(item.url);
+      }
     });
     check(url, folder.etag);
     folders.push(folder);

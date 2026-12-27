@@ -14,12 +14,11 @@ import { StorageError, wacAllowOf } from "@jeswr/storage-client";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
-import { type Remark, readRemark } from "./comments";
+import { MAX_REMARK_BYTES, type Remark, readRemark } from "./comments";
 import { boundedText } from "./drawing-io";
 
 /** Other people fill this folder, so what is read from it is bounded. */
 const MOST = 300;
-const LONGEST = 64 * 1024;
 const LONGEST_LIST = 4 * 1024 * 1024;
 
 /** Where the comments of people who only view a board go. */
@@ -34,7 +33,7 @@ export interface Waiting {
 export class BoardRemarks {
   private readonly http: typeof fetch;
   /** What has been read, by file: a comment left here never changes. */
-  private readonly read = new Map<string, Remark | null>();
+  private readonly read = new Map<string, { remark: Remark; etag: string | null } | null>();
   /** Where the next look begins, when there is too much for one. */
   private from = 0;
   constructor(
@@ -117,8 +116,12 @@ export class BoardRemarks {
       urls.filter((url) => !this.read.has(url)),
       async (url) => {
         try {
-          const { body } = await this.ask(url);
-          this.read.set(url, readRemark(nameOf(url), await boundedText(body, url, LONGEST, false)));
+          const { body, headers } = await this.ask(url);
+          const remark = readRemark(
+            nameOf(url),
+            await boundedText(body, url, MAX_REMARK_BYTES, false),
+          );
+          this.read.set(url, remark && { remark, etag: headers.get("etag") });
         } catch (error) {
           if (error instanceof StorageError && error.code === "payload-too-large")
             return void this.read.set(url, null);
@@ -127,9 +130,9 @@ export class BoardRemarks {
         }
       },
     );
-    return { remarks: urls.flatMap((url) => this.read.get(url) ?? []), whole };
+    return { remarks: urls.flatMap((url) => this.read.get(url)?.remark ?? []), whole };
   }
-  /** Files here that are no comment, for the owner to clear away. */
+  /** Files excluded from comment processing. Their contents belong to the owner. */
   useless(): string[] {
     return [...this.read].filter(([, remark]) => !remark).map(([url]) => nameOf(url));
   }
@@ -162,12 +165,12 @@ export class BoardRemarks {
   }
   /** Clears away comments that are in the board now. One that stays is tried again another time. */
   async clear(names: readonly string[]): Promise<void> {
-    await mapConcurrent(names, (name) =>
-      this.ask(new URL(`./${name}`, this.folder).href, { method: "DELETE" }).then(
-        () => {},
-        () => {},
-      ),
-    );
+    await mapConcurrent(names, async (name) => {
+      const url = `${this.folder}${name}`;
+      const etag = this.read.get(url)?.etag;
+      if (!etag || !/^"[^"]*"$/.test(etag)) return;
+      await this.ask(url, { method: "DELETE", headers: { "if-match": etag } }).catch(() => {});
+    });
   }
 }
 const nameOf = (url: string) => url.slice(url.lastIndexOf("/") + 1);

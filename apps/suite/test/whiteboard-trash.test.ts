@@ -16,6 +16,7 @@ import {
 } from "../src/apps/drive/lib/operations/operations";
 import { serializeTrashIndex, trashIndexFrom } from "../src/apps/drive/lib/operations/trash-index";
 import { drawingDemoTransport } from "../src/apps/whiteboard/demo/transport";
+import { placeAt, saidSince, startThread } from "../src/apps/whiteboard/lib/comments";
 import { remarksOf } from "../src/apps/whiteboard/lib/remarks";
 import { isConflict, openWhiteboards } from "../src/apps/whiteboard/lib/repository";
 import { BoardSharingAdapter } from "../src/apps/whiteboard/lib/sharing";
@@ -27,6 +28,10 @@ import { VerifiedWacSharingAdapter } from "../src/shell/share/verified-wac-adapt
 const BEN = "https://ben.example/card#me";
 const DRIVE = new URL("drive/", DEMO_ROOT).href;
 const signal = new AbortController().signal;
+const scene = emptyScene();
+const comment = JSON.stringify(
+  saidSince(scene, startThread(scene, placeAt(scene, [3, 5]), BEN, "A question"))[0],
+);
 const drawing = (...ids: string[]): Scene => ({
   ...emptyScene(),
   elements: ids.map((id, i) => rectangle(i * 20, 0, 10, 10, { id })),
@@ -195,7 +200,8 @@ it.each([
       headers: { "content-type": target.endsWith(".json") ? "application/json" : "text/plain" },
       body: text,
     });
-  if (change === "changed comment" || change === "existing note") await put("first");
+  if (change === "changed comment") await put(comment);
+  if (change === "existing note") await put("first");
   await boards.remove(await boards.read(board.id));
   const entries = await trash();
   if (change === "unrecorded history") {
@@ -233,6 +239,59 @@ it.each([
   expect(await status(snapshot)).toBe(200);
   expect(await trash()).toHaveLength(1);
   expect((await restoreItems(client, DRIVE, await trash())).failed).toEqual([]);
+});
+
+it.each([
+  "new",
+  "older",
+])("keeps unrelated JSON in the comments folder with %s Trash records", async (when) => {
+  const { boards, board, client, share, session, trash, pod, audience, status } = await setup();
+  await share();
+  const personal = `${remarksOf(board.id)}personal.json`;
+  const body = JSON.stringify({ notes: "Keep these words" });
+  await pod.fetch(personal, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+  const access = new VerifiedWacSharingAdapter(session);
+  await access.load(personal, signal);
+  await access.setPerson(personal, BEN, "viewer");
+  const parts = await boards.versions.capture(board);
+  const tag = JSON.stringify([personal, (await client.stat(personal)).etag]);
+  if (when === "new") expect(parts).not.toContain(tag);
+  await boards.remove(await boards.read(board.id), vi.fn(), undefined, parts);
+  if (when === "older") {
+    const url = `${DRIVE}.trash/index.ttl`;
+    const current = await client.readRdf(url);
+    if (!current) throw new Error("Expected the Trash index");
+    const index = trashIndexFrom(current.dataset);
+    index.record((await trash())[0]?.url as string).sourceVersions.add(tag);
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTrashIndex(index),
+    });
+  }
+  const result = await deleteForever(client, DRIVE, await trash());
+  expect(await (await pod.fetch(personal)).text()).toBe(body);
+  expect(await audience(personal)).toEqual([BEN]);
+  expect(result.failed[0]?.error).toMatchObject({ url: personal });
+  expect(await status(board.blob)).toBe(200);
+});
+
+it("removes a pending comment even when the pod selected its file name", async () => {
+  const { boards, board, client, share, trash, pod, status } = await setup();
+  await share();
+  const pending = `${remarksOf(board.id)}renamed.json`;
+  await pod.fetch(pending, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: comment,
+  });
+  await boards.remove(await boards.read(board.id));
+  expect((await deleteForever(client, DRIVE, await trash())).failed).toEqual([]);
+  expect(await status(pending)).toBe(404);
 });
 
 it("leaves an unrelated file and its sharing in place during deletion", async () => {
@@ -484,7 +543,7 @@ it("closes separate grants on a demo snapshot and a pending comment", async () =
   await pod.fetch(pending, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: "{}",
+    body: comment,
   });
   const files = new VerifiedWacSharingAdapter(session);
   for (const url of [snapshot, pending]) {
@@ -1307,7 +1366,7 @@ it("completes a permanent deletion in the registered folder after an interruptio
   await pod.fetch(`${folder}question.json`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: "{}",
+    body: comment,
   });
   const captured = await boards.versions.capture(board);
   await pod.fetch(board.id, { method: "DELETE" });

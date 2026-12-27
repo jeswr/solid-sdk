@@ -74,7 +74,8 @@ returns the description to its original address only with the drawing that went 
 it. Share the board again to invite others.
 
 Whiteboard records the versions of the drawing, history and comments when you choose
-**Delete**. **Delete for ever** checks those versions before removing anything. If a file
+**Delete**. It checks the contents of pending comments and leaves unrelated JSON files
+alone. **Delete for ever** checks those versions before removing anything. If a file
 has changed, arrived later or cannot be verified, Drive keeps the board in Trash and
 names the file or folder. This also protects older boards with no record of those files.
 If removal stops after it has started, Trash marks the deletion as incomplete. Use

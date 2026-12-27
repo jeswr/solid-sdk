@@ -31,6 +31,8 @@ export interface BoardThread {
 }
 export const COMMENTS_KEY = "whiteboardComments";
 export const MAX_COMMENT = 5000;
+/** Limit for a single pending comment, including its position and author. */
+export const MAX_REMARK_BYTES = 64 * 1024;
 /** Others write this file too, so what is read from it is bounded. */
 const MOST_THREADS = 1000;
 const MOST_MESSAGES = 200;
