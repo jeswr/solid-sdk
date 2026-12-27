@@ -1,9 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { AppIcon, Button, IconButton } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { useDemoLinks } from "./demo-link";
 import { stepsFor, type WalkthroughStep, walkthroughSteps } from "./steps";
@@ -46,6 +47,30 @@ function StepTasks({ step }: { step: WalkthroughStep }) {
   );
 }
 
+function StepCheck({ step }: { step: WalkthroughStep }) {
+  const walkthrough = useWalkthrough();
+  const box = useRef<HTMLInputElement>(null);
+  const done = walkthrough.progress.done.includes(step.id);
+  // Let the browser keep a click immediately. During startup a controlled box can
+  // revert to the previous tick until the whole guide renders again. Sync only
+  // when progress actually changes, including a saved tick or one from the dock.
+  useLayoutEffect(() => {
+    if (box.current) box.current.checked = done;
+  }, [done]);
+  return (
+    <label className="walkthrough-check">
+      <input
+        ref={box}
+        type="checkbox"
+        defaultChecked={done}
+        disabled={!walkthrough.ready}
+        onChange={() => walkthrough.toggle(step.id)}
+      />
+      I have tried {step.title}
+    </label>
+  );
+}
+
 export function WalkthroughPage() {
   const walkthrough = useWalkthrough();
   // Visiting the full guide starts or resumes it without discarding any ticks.
@@ -85,15 +110,7 @@ export function WalkthroughPage() {
             </div>
             <StepTasks step={step} />
             <StepLinks step={step} />
-            <label className="walkthrough-check">
-              <input
-                type="checkbox"
-                checked={walkthrough.progress.done.includes(step.id)}
-                disabled={!walkthrough.ready}
-                onChange={() => walkthrough.toggle(step.id)}
-              />
-              I have tried {step.title}
-            </label>
+            <StepCheck step={step} />
           </li>
         ))}
       </ol>
