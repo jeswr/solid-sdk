@@ -22,7 +22,7 @@ import {
 import { pause } from "../pause";
 import { SIMPLE, schedule, toFhirRecords } from "./export";
 import { byKnownMonth, MOST_IN_A_MONTH } from "./import";
-import { changeShard, type HealthStore, NO_TIME } from "./metrics";
+import { changeShard, type HealthStore } from "./metrics";
 import {
   type ClinicalKind,
   isRecordDate,
@@ -34,6 +34,7 @@ import {
 
 interface Reading {
   sample: Omit<Measurement, "iri">;
+  day?: string;
   diastolic?: number;
   began: boolean;
   key: string;
@@ -82,7 +83,9 @@ function reading(resource: ObservationResource, counts: Map<string, number>): Re
   const code = resource.code.coding[0].code;
   const sleep = code === METRIC_CODES.sleepDuration.code;
   const untimed = isRecordDate(time);
-  const at = new Date(untimed ? `${time}T12:00:00` : time);
+  // Only use a UTC date to choose the monthly document. Persist the original
+  // calendar day so a reader in another time zone never sees a made-up time.
+  const at = new Date(untimed ? `${time}T12:00:00Z` : time);
   const [line, detail, extra] = resource.note[0].text.split("\n", 3);
   const source = line?.startsWith("Source: ") ? line.slice(8).trim() : "";
   if (!source || source.length > 256 || extra !== undefined) return;
@@ -129,12 +132,12 @@ function reading(resource: ObservationResource, counts: Map<string, number>): Re
     key,
     occurrence,
     began,
+    ...(untimed ? { day: time } : {}),
     sample: {
       kind,
       at,
       source,
       value: sleep ? duration : amount,
-      ...(untimed ? { note: NO_TIME } : {}),
     },
     ...(diastolic === undefined ? {} : { diastolic }),
   };
@@ -315,7 +318,7 @@ export async function saveHealthFile(
         else if (parts.length > room) saved.full++;
         else {
           for (const part of parts) {
-            addMeasurement(document, part);
+            addMeasurement(document, part, item.day);
             document.observation(part.iri).patient = owner;
           }
           room -= parts.length;

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { safeHttpIri } from "@jeswr/rdf-serialize";
@@ -131,7 +132,7 @@ export function validateMeasurement(input: Measurement): void {
     throw new TypeError("Steps must be integral");
 }
 /** All values are canonical units from METRICS; callers normalize imports first. */
-export function addMeasurement(document: HealthDocument, input: Measurement): void {
+export function addMeasurement(document: HealthDocument, input: Measurement, day?: string): void {
   validateMeasurement(input);
   const metric = METRICS[input.kind];
   const observation = document.mintObservation(input.iri, metric.kind);
@@ -144,7 +145,8 @@ export function addMeasurement(document: HealthDocument, input: Measurement): vo
   observation.unitCode = metric.unitCode;
   const instant = document.mintInstant(`${input.iri}-time`);
   observation.effectiveTime = instant as Term;
-  instant.dateTime = input.at;
+  if (day === undefined) instant.dateTime = input.at;
+  else instant.day = day;
   const details = new Details(input.iri, document, documentFactory);
   details.source = input.source;
   details.note = input.note;

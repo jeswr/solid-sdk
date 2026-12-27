@@ -12,7 +12,11 @@ import {
 import { deleteReadings } from "../src/apps/health/lib/data/readings";
 import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
-import { type HealthRecords, serialiseFhirBundle } from "../src/apps/health/lib/fhir";
+import {
+  assertFhirBundle,
+  type HealthRecords,
+  serialiseFhirBundle,
+} from "../src/apps/health/lib/fhir";
 import {
   emptyHealthDocument,
   type Measurement,
@@ -68,6 +72,50 @@ const importFile = (
 ) => saveHealthFile(store, OWNER, previewHealthFile(json), progress, signal);
 
 describe("restoring Health’s own FHIR file", () => {
+  it.each([
+    ["Asia/Tokyo", "America/Los_Angeles"],
+    ["Pacific/Kiritimati", "Pacific/Honolulu"],
+    ["Pacific/Honolulu", "Pacific/Kiritimati"],
+  ] as const)("keeps January 1 readings without times between %s and %s", async (from, to) => {
+    const date = "2026-01-01";
+    const json = file({
+      observations: [
+        { ...weight, metric: "steps", unit: "{steps}", value: 1234, effective: date },
+        { ...bp, effective: date },
+        {
+          ...weight,
+          id: "sleep",
+          metric: "sleepDuration",
+          unit: "h",
+          value: 7.5,
+          effective: date,
+          detail: "This is only the day this sleep was noted. No time was recorded.",
+        },
+      ],
+    });
+    const store = storeFor();
+    try {
+      vi.stubEnv("TZ", from);
+      expect((await importFile(store, json)).added).toBe(3);
+      vi.stubEnv("TZ", to);
+      const january = exportRange(date, date, to);
+      const { json: exported } = await exportHealth(store, january, options);
+      const restored = assertFhirBundle(JSON.parse(exported)).entry ?? [];
+      expect(
+        restored.map(
+          ({ resource }) => resource.resourceType === "Observation" && resource.effectiveDateTime,
+        ),
+      ).toEqual([date, date, date]);
+      const readings = await loadMeasurements(store, january);
+      expect(readings).toHaveLength(4);
+      expect(readings.every((entry) => entry.untimed && entry.at.getHours() === 12)).toBe(true);
+      const { document } = await store.read("observations/2026-01.ttl");
+      for (const { iri } of readings) expect(document.instant(`${iri}-time`).day).toBe(date);
+      expect(await importFile(store, json)).toEqual({ added: 0, kept: 3, full: 0 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it.each([
     { dosageText: "Two pills, Daily at 20:00 (UTC)" },
     { dosageText: "Two pills, Daily at 08:00 (UTC)" },
