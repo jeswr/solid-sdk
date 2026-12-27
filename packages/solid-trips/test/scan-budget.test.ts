@@ -9,6 +9,18 @@ import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTripsStore, isTrusted, serializeReservation } from "../src/index.js";
 
+/** Called each time a document has been read and parsed. */
+const parsed = vi.hoisted(() => vi.fn());
+vi.mock("@jeswr/fetch-rdf", async (original) => {
+  const actual = await original<typeof import("@jeswr/fetch-rdf")>();
+  const parseRdf = async (...args: Parameters<typeof actual.parseRdf>) => {
+    const dataset = await actual.parseRdf(...args);
+    parsed();
+    return dataset;
+  };
+  return { ...actual, parseRdf };
+});
+
 const root = "https://pod.example/";
 const TRAIN = "http://schema.org/TrainReservation";
 const manual = `${root}trips/reservations/`;
@@ -217,9 +229,13 @@ it("marks the scan incomplete when its index lookup runs out of time", async () 
 });
 it("still returns the trip if checking its readers times out", async () => {
   const made = signals();
+  let checking = () => {};
+  const checked = new Promise<void>((resolve) => {
+    checking = resolve;
+  });
   const { store } = await fixture(async (url, folder, created) => {
     if (!folder && !created && url.startsWith(`${root}trips/`)) {
-      setTimeout(() => made.at(-1)?.abort(), 0);
+      checking();
       await never();
     }
   });
@@ -230,6 +246,11 @@ it("still returns the trip if checking its readers times out", async () => {
     endDate: "2026-10-04",
     reservations: [],
   });
+  // Only once the trip itself has been read: a timeout before that would rightly leave it out.
+  const read = new Promise<void>((resolve) => {
+    parsed.mockImplementation(resolve);
+  });
+  void Promise.all([checked, read]).then(() => setTimeout(() => made.at(-1)?.abort(), 0));
   const loaded = await store.load();
   expect(loaded.trips[0]?.name).toEqual(trip.name);
 });
