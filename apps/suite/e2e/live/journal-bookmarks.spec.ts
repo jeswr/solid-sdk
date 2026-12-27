@@ -316,7 +316,7 @@ async function waitForMove(page: Page, status: string) {
   await settled(page);
 }
 
-async function writeAndDelete(page: Page, title: string, colours = ["teal"]) {
+async function writeEntry(page: Page, title: string, colours = ["teal"]) {
   await page.goto("/journal");
   await button(page, "New entry").click();
   const editor = page.getByRole("dialog", { name: "New entry" });
@@ -334,6 +334,10 @@ async function writeAndDelete(page: Page, title: string, colours = ["teal"]) {
   await expect(button(page, title)).toBeVisible();
   await expect(page.locator(".jn-saving")).toHaveText("");
   await settled(page);
+}
+
+async function writeAndDelete(page: Page, title: string, colours = ["teal"]) {
+  await writeEntry(page, title, colours);
   const move = async () => {
     await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
     await waitForMove(page, ".jn-saving");
@@ -342,6 +346,87 @@ async function writeAndDelete(page: Page, title: string, colours = ["teal"]) {
   await move();
   return move;
 }
+
+test("Journal restores a retried deletion at a fresh address after reload", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { page, written, contents, close } = await binOwner(browser, "Watcher");
+  try {
+    const title = "Swallows over the lake";
+    await writeEntry(page, title);
+    const original = written(/\/journal\/[^/]+\.ttl$/);
+    const photo = written(/\/journal\/[^/]+\.png$/);
+    await podTrouble(page, ({ url, method }) =>
+      method === "DELETE" && url === original ? 504 : undefined,
+    );
+    await button(page, title).click();
+    await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(button(page, "Undo")).toBeVisible();
+    await page.mouse.move(0, 0);
+    const retry = button(page, "Retry unsaved changes");
+    await expect(retry).toBeVisible({ timeout: 30_000 });
+    const copy = written(/\/journal\/\.trash\/[^/]+\.ttl$/);
+    await contents([original, copy, photo], []);
+    await podTrouble(page);
+    await retry.click();
+    await expect(page.locator(".jn-saving")).toHaveText("");
+    await settled(page);
+    await contents([copy, photo], [original]);
+
+    // Only the saved copy can tell a fresh page that the first DELETE may still arrive.
+    await page.goto("/journal?view=deleted");
+    const deleted = page.getByRole("region", { name: "Recently deleted" });
+    await deleted.getByRole("button", { name: `Restore “${title}”` }).click();
+    await expect(deleted.getByRole("status")).toContainText("is back in your journal");
+    await settled(page);
+    const restored = written(/\/journal\/[^/]+\.ttl$/);
+    expect(restored).not.toBe(original);
+    await contents([restored, photo], [original, copy]);
+    await page.goto("/journal");
+    await button(page, title).click();
+    await expect(page.locator(".jn-reader")).toContainText("Swallows above the water");
+    await expect(button(page, "Open photo 1")).toBeVisible();
+  } finally {
+    await close();
+  }
+});
+
+test("Journal cancels a ZIP when sign-out interrupts a photo read", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { page, written, close } = await binOwner(browser, "Walker");
+  const reply = Promise.withResolvers<number>();
+  try {
+    await writeEntry(page, "Words for me alone");
+    const photo = written(/\/journal\/[^/]+\.png$/);
+    // Start with an empty photo cache and no thumbnails on screen.
+    await page.goto("/journal?view=moods");
+    await expect(page.getByRole("region", { name: "Moods" })).toBeVisible();
+    let reading = false;
+    await podTrouble(page, ({ method, url }) => {
+      if (url !== photo || method !== "GET") return;
+      reading = true;
+      return reply.promise;
+    });
+    const downloads: string[] = [];
+    page.on("download", (file) => downloads.push(file.suggestedFilename()));
+    await button(page, "Journal options").click();
+    await page.getByRole("menuitem", { name: "Export with photos (ZIP)" }).click();
+    await expect.poll(() => reading).toBe(true);
+    await expect(page.getByText("Preparing your journal…")).toBeVisible();
+    await button(page, /^Account: /).click();
+    await button(page, "Sign out").click();
+    await page.waitForURL(/\/(signin|welcome)/);
+    reply.resolve(503);
+    await settled(page);
+    await expect(page.getByText("Preparing your journal…")).toHaveCount(0);
+    await expect(page.getByText(/photo couldn't be read|Couldn't export your journal/)).toHaveCount(
+      0,
+    );
+    expect(downloads).toEqual([]);
+  } finally {
+    reply.resolve(503);
+    await close();
+  }
+});
 
 test("Journal keeps its bin private, restores the words and photo, then deletes only the entry", async ({
   browser,

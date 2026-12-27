@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { JournalEntry } from "@jeswr/solid-journal";
@@ -20,7 +21,7 @@ export function PrintView({
   entries: readonly JournalEntry[];
   done: (missing: number) => void;
 }) {
-  const { photo } = useJournal();
+  const { active, photo } = useJournal();
   const [pictures, setPictures] = useState<Map<string, string>>();
   const page = useRef<HTMLDivElement>(null);
   const finish = useRef(done);
@@ -31,36 +32,40 @@ export function PrintView({
     const queue = new Set(entries.flatMap((entry) => entry.images ?? [])).values();
     const work = async () => {
       for (const url of queue) {
-        if (!live) return;
+        if (!live || !active()) return;
         try {
           const blob = await photo(url);
-          if (live) found.set(url, rasterBlobUrl(blob));
+          if (live && active()) found.set(url, rasterBlobUrl(blob));
         } catch {
           // Counted below: the words still print.
         }
       }
     };
-    void Promise.all(Array.from({ length: 4 }, work)).then(() => live && setPictures(found));
+    void Promise.all(Array.from({ length: 4 }, work)).then(() => {
+      if (live && active()) setPictures(found);
+    });
     return () => {
       live = false;
       for (const src of found.values()) URL.revokeObjectURL(src);
     };
-  }, [entries, photo]);
+  }, [entries, photo, active]);
   useEffect(() => {
     if (!pictures) return;
     let live = true;
     const wanted = new Set(entries.flatMap((entry) => entry.images ?? [])).size;
-    const end = () => finish.current(wanted - pictures.size);
+    const end = () => {
+      if (active()) finish.current(wanted - pictures.size);
+    };
     addEventListener("afterprint", end);
     const images = [...(page.current?.querySelectorAll("img") ?? [])];
     void Promise.allSettled(images.map((image) => image.decode())).then(() => {
-      if (live) window.print();
+      if (live && active()) window.print();
     });
     return () => {
       live = false;
       removeEventListener("afterprint", end);
     };
-  }, [pictures, entries]);
+  }, [pictures, entries, active]);
   return createPortal(
     <div ref={page} className="jn-print">
       {pictures &&

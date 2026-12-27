@@ -34,6 +34,8 @@ import { BinStore, PHOTOS_KEPT } from "./bin-store";
 import { JournalController } from "./journal-controller";
 
 interface JournalContextValue {
+  /** Sign-out can precede React removing this journal. */
+  active: () => boolean;
   controller: JournalController;
   store: JournalStore;
   drafts: JournalDrafts;
@@ -78,11 +80,12 @@ export function JournalProvider({
   const [value, setValue] = useState<JournalContextValue | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [repair, setRepair] = useState<JournalStore | null>(null);
+  const [repair, setRepair] = useState<Pick<JournalContextValue, "store" | "active"> | null>(null);
   const [privacyMessage, setPrivacyMessage] = useState<string>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries setup
   useEffect(() => {
     let live = true;
+    const active = () => live && session.active?.() !== false;
     setValue(null);
     setError(false);
     setRepair(null);
@@ -94,7 +97,7 @@ export function JournalProvider({
       const journal = await openJournalData(session);
       opening = journal;
       await journal.initialize({ opening: true });
-      if (!live) return;
+      if (!active()) return;
       const bin = new BinStore({
         open: async () => {
           const { storage } = await openPodClient(session);
@@ -103,7 +106,7 @@ export function JournalProvider({
             folder: journal.container,
             now: () => podTime(session.fetch, journal.container),
             onCleanupDenied: () => {
-              if (live)
+              if (active())
                 toast.error(
                   `${NO_ACCESS} Your entry is back. We couldn't remove the copy from Recently deleted.`,
                 );
@@ -115,18 +118,25 @@ export function JournalProvider({
             },
           });
         },
-        restored: () => controller.reload(),
+        restored: async () => {
+          if (active()) await controller.reload();
+        },
       });
       const controller: JournalController = new JournalController(
         journal,
-        (error) =>
+        (error) => {
+          if (!active()) return;
           toast.error(
             accessDenied(error)
               ? NO_ACCESS
               : "Couldn't save your journal. Your words are kept here for retry.",
-          ),
+          );
+        },
         bin,
-        () => toast.warning(`Your pod has no bin. The entry was deleted for good. ${PHOTOS_KEPT}`),
+        () => {
+          if (active())
+            toast.warning(`Your pod has no bin. The entry was deleted for good. ${PHOTOS_KEPT}`);
+        },
       );
       removals = controller;
       const drafts = createJournalDrafts(
@@ -137,16 +147,16 @@ export function JournalProvider({
         (storageUrl) => inUse(session.webId, storageUrl),
       );
       const photo = createPhotoCache((url) => journal.photo(url));
-      setValue({ controller, store: journal, drafts, bin, photo });
+      const opened = { controller, store: journal, drafts, bin, photo, active };
+      setValue(opened);
       // Registering only helps other apps find the journal, so it never holds up the entries.
       void journal.register().then(
         () => {
           // Show the warning registration may have left on the store.
-          if (live && journal.registrationWarning)
-            setValue({ controller, store: journal, drafts, bin, photo });
+          if (active() && journal.registrationWarning) setValue({ ...opened });
         },
         () => {
-          if (live) warnRegistrationFailed("Journal entries");
+          if (active()) warnRegistrationFailed("Journal entries");
         },
       );
       await controller.load(async (options) => {
@@ -156,7 +166,7 @@ export function JournalProvider({
         await ensureSample(session, store);
         return take();
       });
-      if (!live) return;
+      if (!active()) return;
       stop = reloadOnChange(
         session,
         // One that waited its turn may find a save under way.
@@ -168,12 +178,12 @@ export function JournalProvider({
           !controller.getSnapshot().saving,
       );
     })().catch((cause) => {
-      if (live) {
+      if (active()) {
         setError(true);
         if (cause instanceof JournalPrivacyError) setPrivacyMessage(cause.message);
         if (accessDenied(cause)) setPrivacyMessage(NO_ACCESS);
         if (cause instanceof JournalPrivacyError && cause.canMakePrivate && opening)
-          setRepair(opening);
+          setRepair({ store: opening, active });
       }
     });
     return () => {
@@ -191,9 +201,12 @@ export function JournalProvider({
       repair
         ? () => {
             setError(false);
-            void repair.makePrivate().then(
-              () => setAttempt((n) => n + 1),
+            void repair.store.makePrivate().then(
+              () => {
+                if (repair.active()) setAttempt((n) => n + 1);
+              },
               (cause) => {
+                if (!repair.active()) return;
                 setError(true);
                 if (cause instanceof JournalPrivacyError) setPrivacyMessage(cause.message);
                 if (accessDenied(cause)) setPrivacyMessage(NO_ACCESS);

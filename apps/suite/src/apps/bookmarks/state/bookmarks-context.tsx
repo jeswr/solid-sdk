@@ -88,6 +88,7 @@ export function BookmarksProvider({
         !signedOutAccounts().some(({ id }) => id === account.id)
       );
     };
+    const active = () => session.active?.() !== false && current();
     const controller = new AbortController();
     let opened: LibraryStore | undefined;
     let off: (() => void) | undefined;
@@ -128,7 +129,7 @@ export function BookmarksProvider({
           folder,
           now: () => podTime(session.fetch, folder),
           onCleanupDenied: () => {
-            if (current())
+            if (active())
               toast.error(
                 `${NO_ACCESS} Your bookmark is back. We couldn't remove the copy from Recently deleted.`,
               );
@@ -140,7 +141,10 @@ export function BookmarksProvider({
           repository,
           (error, unsaved) => {
             const message = saveFailureMessage(error, unsaved);
-            if (!unsaved.closed) return toast.error(message);
+            if (!unsaved.closed) {
+              if (active()) toast.error(message);
+              return;
+            }
             // The person moved to another app. After a switch of account it is not theirs to see.
             if (!current()) return;
             const { text } = unsaved.closed;
@@ -190,7 +194,7 @@ export function BookmarksProvider({
           },
           deleted,
           (count) => {
-            if (!current()) return;
+            if (!active()) return;
             toast(
               `Your pod can't keep deleted bookmarks, so ${count === 1 ? "this one was" : `${count.toLocaleString("en-GB")} were`} deleted for good.`,
             );

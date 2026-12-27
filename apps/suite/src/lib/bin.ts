@@ -13,6 +13,7 @@ import {
   StorageError,
 } from "@jeswr/storage-client";
 import type { DatasetCore } from "@rdfjs/types";
+import { DatasetWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { isomorphicGraph, relocate } from "@/apps/drive/lib/client/rdf";
 import { lastAccessChange, OWNER_ONLY_TRUST_MS } from "./access-changes";
@@ -64,7 +65,7 @@ export interface Bin<T> {
   put(item: { url: string; etag: string }): Promise<void>;
   /** The newest deletion first. A missing bin is an empty one. */
   list(): Promise<{ items: BinItem<T>[]; unreadable: number; incomplete?: boolean }>;
-  /** Puts the item back and returns its address: the original one when it is free. */
+  /** Returns the restored address. A retried move cannot safely reuse the original. */
   restore(item: BinItem<T>): Promise<string>;
   /** Only a confirmed delete returns the document. */
   remove(item: BinItem<T>): Promise<BinItem<T> | "gone">;
@@ -133,6 +134,29 @@ async function copyName(url: string, etag: string) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}.ttl`;
+}
+
+/** The file name coordinates devices moving one source version. The PROV entity
+ * identifies one attempt, even when the clock and the bytes of the source repeat.
+ * Older copies describe the file itself and don't tell us if a DELETE was retried. */
+class BinDocument extends DatasetWrapper {
+  record(url: string) {
+    const [record, extra] = [...this.instancesOf(TRASH_ENTITY, TrashRecord)].filter(
+      ({ termType, value }) =>
+        termType === "NamedNode" && (value === url || value.startsWith(`${url}#`)),
+    );
+    if (!record || extra) return;
+    if (record.value === url) return { record, retry: true };
+    const id = record.value.slice(url.length);
+    if (
+      !/^#(move|retry)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+        id,
+      ) ||
+      this.match(this.factory.namedNode(url)).size !== 0
+    )
+      return;
+    return { record, retry: id.startsWith("#retry-") };
+  }
 }
 
 type PodTime = number | { lowerBound: number };
@@ -213,31 +237,38 @@ export function createBin<T>({
 
   const decode = (url: string, dataset: DatasetCore) => {
     try {
-      const record = new TrashRecord(url, dataset, DataFactory);
+      const move = new BinDocument(dataset, DataFactory).record(url);
+      if (!move) return;
+      const { record, retry } = move;
       const { originalDocument: original, deletedAt } = record;
       if (
         !record.unambiguous ||
-        !record.types.has(TRASH_ENTITY) ||
         !original ||
         !deletedAt ||
         Number.isNaN(deletedAt.getTime()) ||
         !isDirectChild(folder, original)
       )
         return;
-      const content = withoutTrashRecord(url, dataset);
+      const content = withoutTrashRecord(record.value, dataset);
       // Never strip someone else's extra statements about the document on restore.
       if (content.size + 3 !== dataset.size) return;
       const data = parse(original, content);
-      if (data !== undefined) return { original, deletedAt, content, data };
+      if (data !== undefined) return { original, deletedAt, content, data, retry };
     } catch {
       // A malformed value is a damaged document, not a failure to read the whole folder.
     }
   };
 
-  const current = async (item: BinItem<T>) => {
-    if (!isDirectChild(binFolder, item.url))
+  const current = async (item: BinItem<T>, action: "restore" | "remove") => {
+    if (!isDirectChild(binFolder, item.url) || !isDirectChild(folder, item.original))
       throw new TypeError("This item isn't in Recently deleted.");
     await open(false);
+    if (action === "restore") {
+      await secure(folder, false);
+      // Check the copy *after* observing the source. A second device may have
+      // claimed the copy for a retry just before the source disappeared.
+      await requireMoved(item.original, item.url, action);
+    }
     const { dataset, etag } = await read(item.url);
     const record = decode(item.url, dataset);
     if (!record) throw new TypeError("This deleted item can't be read.");
@@ -312,10 +343,14 @@ export function createBin<T>({
     // Reserve the name with just the link to the source. A lost CREATE reply can
     // only roll back this reservation, never a verified backup made by another
     // device at the same instant. The words are written once, with If-Match.
+    const describe = (subject: string, graph: Store) => {
+      const record = new TrashRecord(subject, graph, DataFactory);
+      record.types.add(TRASH_ENTITY);
+      record.originalDocument = url;
+      return record;
+    };
     const reservation = new Store();
-    const link = new TrashRecord(copy, reservation, DataFactory);
-    link.types.add(TRASH_ENTITY);
-    link.originalDocument = url;
+    describe(copy, reservation);
     let reserved: Awaited<ReturnType<typeof create>> | undefined;
     try {
       reserved = await create(binFolder, copy, reservation);
@@ -329,11 +364,7 @@ export function createBin<T>({
       const previous = decode(copy, graph);
       if (previous?.original !== url || !isomorphicGraph(previous.content, original.dataset))
         changed(copy);
-      return previous;
     };
-    const dataset = new Store([...original.dataset, ...reservation]);
-    const record = new TrashRecord(copy, dataset, DataFactory);
-    let deletedAt = new Date();
     let claim = reserved?.etagSource === "response" ? reserved.etag : null;
     let reused = false;
     if (!strongVersion(claim)) {
@@ -341,21 +372,23 @@ export function createBin<T>({
       if (!strongVersion(existing.etag)) changed(copy);
       claim = existing.etag;
       if (!isomorphicGraph(reservation, existing.dataset)) {
-        // A previous attempt got as far as copying. Reclaim only that same
-        // graph, with a new version its first writer cannot roll back under us.
-        const previous = matchingBackup(existing.dataset);
-        if (deletedAt.getTime() === previous.deletedAt.getTime())
-          deletedAt = new Date(previous.deletedAt.getTime() + 1);
+        // The previous writer may already have sent a DELETE. Record that
+        // possibility on the pod before issuing another matching request.
+        matchingBackup(existing.dataset);
         reused = true;
       }
     }
-    record.deletedAt = deletedAt;
+    const dataset = new Store([...original.dataset]);
+    const subject = `${copy}#${reused ? "retry" : "move"}-${crypto.randomUUID()}`;
+    describe(subject, dataset).deletedAt = new Date();
     let stored: Awaited<ReturnType<typeof read>>;
     try {
       const made = await storage.writeRdf(copy, dataset, { ifMatch: claim });
       stored = await read(copy);
       if (
         !isomorphicGraph(dataset, stored.dataset) ||
+        // The source may itself describe this address. Verify the result can be restored.
+        !decode(copy, stored.dataset) ||
         !strongVersion(stored.etag) ||
         (made.etagSource === "response" && stored.etag !== made.etag)
       )
@@ -481,12 +514,13 @@ export function createBin<T>({
     },
     restore: (item) =>
       serial(item.original, async () => {
-        const { original, content, etag } = await current(item);
-        await secure(folder, false);
-        await requireMoved(original, item.url, "restore");
+        const { original, content, etag, retry } = await current(item, "restore");
+        // A late DELETE can still match identical bytes at the original address.
+        // Give this attempt its own stable destination across devices and reloads.
+        const fallback =
+          folder + (retry ? await copyName(item.url, item.etag) : item.url.slice(binFolder.length));
         // An earlier restore may have succeeded at the fallback while its cleanup
         // failed. Check it first, even if the original address has since become free.
-        const fallback = folder + item.url.slice(binFolder.length);
         const moved = relocate(content, [[original, fallback]]);
         let restored = fallback;
         let alreadyThere = false;
@@ -496,7 +530,7 @@ export function createBin<T>({
           if (!isGone(error) && !isDamaged(error)) throw error;
         }
         if (!alreadyThere) {
-          if (await restoreTo(original, content, item.url)) restored = original;
+          if (!retry && (await restoreTo(original, content, item.url))) restored = original;
           else if (!(await restoreTo(fallback, moved))) changed(fallback);
         }
         try {
@@ -510,7 +544,7 @@ export function createBin<T>({
     remove: (item) =>
       serial(item.original, async () => {
         try {
-          const { original, deletedAt, etag, data } = await current(item);
+          const { original, deletedAt, etag, data } = await current(item, "remove");
           if (!etag) changed(item.url);
           // Never delete a copy that changed since the document was verified.
           if ((await storage.head(item.url, { revalidate: true })).etag !== etag) changed(item.url);
