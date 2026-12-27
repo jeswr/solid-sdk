@@ -288,8 +288,22 @@ function ObjectButton({
     toggled.current = event.shiftKey || editing.picking;
     drag.press(event, object);
   };
-  const onKeyDown = (event: KeyboardEvent) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const command = event.metaKey || event.ctrlKey;
+    // While choosing several, Tab crosses the text layer without focusing a field
+    // (which would cancel the selection). Leave both ends of the tab order open.
+    if (editing.picking && event.key === "Tab" && !command && !event.altKey) {
+      const stage = event.currentTarget.closest(".sld-editing");
+      const buttons = Array.from(
+        stage?.querySelectorAll<HTMLButtonElement>(".sld-object-hit") ?? [],
+      );
+      const next = buttons[buttons.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
+      if (next) {
+        event.preventDefault();
+        next.focus();
+      }
+      return;
+    }
     const step = event.shiftKey ? 1 : 10;
     const arrow = {
       ArrowLeft: { x: -step, y: 0 },

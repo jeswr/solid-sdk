@@ -142,7 +142,10 @@ test("puts a pasted picture in at once, then goes on writing and describes it la
   const question = page.getByRole("dialog", { name: "Describe the picture", exact: true });
   await expect(question).toBeVisible();
   await expect(body).toBeFocused();
-  await page.screenshot({ path: `e2e/screenshots/docs-picture-${info.project.name}.png` });
+  await page.screenshot({
+    animations: "disabled",
+    path: `e2e/screenshots/docs-picture-${info.project.name}.png`,
+  });
   await page.keyboard.type("It was busy.");
   await expect(question).toBeHidden();
   await expect(body.getByText("It was busy.")).toBeVisible();

@@ -31,7 +31,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useShortcut } from "@/shell/shortcuts/provider";
 import { boardLink } from "../lib/address";
@@ -120,9 +120,10 @@ export function BoardList({
   const clear = useRef<HTMLButtonElement>(null);
   const emptyAction = useRef<HTMLButtonElement>(null);
   const afterDelete = useRef<number | string | undefined>(undefined);
-  // The menu trigger disappears along with its card. Continue from its place.
+  // The menu trigger disappears along with its card. Wait for the menu's effect
+  // cleanup to lift inert before moving focus to the card that took its place.
   // Undo follows the restored board by id even if recent boards have changed order.
-  useLayoutEffect(() => {
+  useEffect(() => {
     const next = afterDelete.current;
     if (next === undefined) return;
     afterDelete.current = undefined;
@@ -131,6 +132,10 @@ export function BoardList({
         ? shown.findIndex((board) => board.id === next)
         : Math.min(next, shown.length - 1);
     const card = grid.current?.querySelectorAll<HTMLButtonElement>(".wb-preview")[index];
+    // Leaving Undo returns focus to the previous control synchronously. Let that
+    // finish before asking the browser to focus the restored card.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest("[data-sonner-toast]")) active.blur();
     (card ?? clear.current ?? emptyAction.current ?? importAction.current)?.focus();
   }, [shown]);
   const [page, setPage] = useState<"ready" | "loading" | "error">("ready");

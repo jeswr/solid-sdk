@@ -426,6 +426,29 @@ const dialog = (setup: PageSetup, languages = ["en-GB"]) => {
   return { doc, save, close };
 };
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+it("keeps page setup actions in the phone keyboard area handled by the shell", () => {
+  dialog({});
+  const actions = screen.getByRole("button", { name: "Save" }).closest("[data-form-actions]");
+  expect(actions).not.toBeNull();
+  expect(actions?.contains(screen.getByRole("button", { name: "Cancel" }))).toBe(true);
+  expect(actions?.contains(screen.getByLabelText("Footer"))).toBe(false);
+});
+it("fits page setup above the touch browser keyboard until the dialog closes", () => {
+  const viewport = Object.assign(new EventTarget(), { height: 640, offsetTop: 0 });
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  vi.stubGlobal("innerHeight", 640);
+  vi.stubGlobal("visualViewport", viewport);
+  dialog({});
+  screen.getByLabelText("Footer").focus();
+  viewport.height = 360;
+  viewport.dispatchEvent(new Event("resize"));
+  const root = document.documentElement;
+  expect(root.hasAttribute("data-phone-keyboard")).toBe(true);
+  expect(root.style.getPropertyValue("--keyboard-inset")).toBe("280px");
+  cleanup();
+  expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
+  expect(root.style.getPropertyValue("--keyboard-inset")).toBe("");
+});
 it("saves nothing about paper for an older document until somebody changes it", () => {
   const { doc } = dialog({});
   expect(screen.getByRole("combobox", { name: "Paper size" }).textContent).toBe(
@@ -587,6 +610,27 @@ it("updates the page number when the viewport or zoom changes without scrolling"
   expect(panel.container.textContent).toBe("Page 2 of 4");
   expect(observed.has(scale)).toBe(true);
   expect(observed.has(flow)).toBe(true);
+  // A phone's toolbar covers the bottom of the scroller, also when a note
+  // has focus. The page count should clear it and follow the keyboard.
+  const main = document.body.appendChild(document.createElement("main"));
+  main.id = "main-content";
+  const bar = main.appendChild(document.createElement("div"));
+  bar.className = "docs-toolbar";
+  bar.style.position = "fixed";
+  vi.spyOn(main, "getBoundingClientRect").mockReturnValue({ bottom: 744 } as DOMRect);
+  const barBox = vi.spyOn(bar, "getBoundingClientRect");
+  const counter = panel.container.querySelector(".docs-page-count") as HTMLElement;
+  try {
+    for (const top of [696, 350]) {
+      barBox.mockReturnValue({ top } as DOMRect);
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(counter.style.bottom).toBe(`${744 - top + 12}px`);
+    }
+  } finally {
+    main.remove();
+  }
   panel.unmount();
   expect(observed.size).toBe(0);
 });

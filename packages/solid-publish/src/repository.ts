@@ -1850,8 +1850,8 @@ export function publishRepository(
     // Stop inherited access first, then remove the copies (a page may have its own rule).
     await permissions(root, false);
     const { items } = await listPages(site);
-    for (const { data } of items)
-      if (data.status === "published") await removePageOutput(site, data.slug, data);
+    const published = items.filter(({ data }) => data.status === "published");
+    for (const { data } of published) await removePageOutput(site, data.slug, data);
     await cleanStaleOutput(site, []);
     await removeDocument(root, new URL("index.html", root).href);
     await removeDocument(root, new URL("feed.xml", root).href);

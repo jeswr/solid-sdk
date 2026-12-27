@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { newDeck, type Slide } from "@jeswr/solid-slides";
 import { expect, it, vi } from "vitest";
+import { closeOpenCopies } from "@/lib/session/open-copies";
 import { leavingNeedsWarning } from "@/shell/lib/leave-warning";
 import type { SlideComments } from "../../src/apps/slides/components/use-slide-comments";
 import { slideAnchor } from "../../src/apps/slides/lib/slide-comments";
@@ -14,8 +15,13 @@ vi.mock("../../src/apps/docs/hooks/use-comment-authors", () => ({
   useCommentAuthors: () => () => "Reader",
 }));
 vi.mock("../../src/apps/docs/lib/sharing/comment-access", () => ({ notifyMentioned: vi.fn() }));
+const session = vi.hoisted(() => ({
+  mode: "demo",
+  webId: "https://pod.example/me",
+  storageUrl: "https://pod.example/",
+}));
 vi.mock("../../src/apps/slides/state/slides-context", () => ({
-  useSlides: () => ({ session: { mode: "demo", webId: "https://pod.example/me" } }),
+  useSlides: () => ({ session }),
 }));
 
 // Radix measures its menu against the browser installed by the DOM harness.
@@ -38,7 +44,42 @@ const topic = {
   replies: [],
 };
 const words = "Please add a map";
-async function writing(reply: boolean | "edit", several = false) {
+it("shows an unsent mention alongside its words when the composer opens again", async () => {
+  const { CommentDraftContext, Drafts } = await import(
+    "../../src/apps/docs/components/comment-drafts"
+  );
+  const { CommentComposer } = await import("../../src/apps/docs/components/comments-sidebar");
+  const drafts = new Drafts(vi.fn());
+  const recipient = { webId: topic.root.creator, displayName: "Reader" };
+  drafts.keep({ kind: "new" }, { text: words, mentions: [recipient] });
+  const submit = vi.fn(async () => true);
+  const view = await mount(
+    h(
+      CommentDraftContext,
+      { value: { drafts, close: vi.fn() } },
+      h(CommentComposer, {
+        label: "Comment",
+        search: async () => [],
+        reason: undefined,
+        submit,
+        cancel: vi.fn(),
+      }),
+    ),
+  );
+  expect(view.host.querySelector("textarea")?.value).toBe(words);
+  expect(view.host.textContent).toContain("Reader");
+  expect(view.host.querySelector('[role="combobox"]')).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+  await click(
+    [...view.host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Comment",
+    ) as HTMLButtonElement,
+  );
+  expect(submit).toHaveBeenCalledExactlyOnceWith(words, [recipient.webId]);
+  expect(drafts.items.size).toBe(0);
+  await view.unmount();
+});
+async function writing(reply: boolean | "edit", several = false, saved = true) {
   const other = { ...topic, root: { ...topic.root, url: `${topic.root.url}-two`, text: "Time?" } };
   let first =
     reply === "edit" || several
@@ -59,7 +100,7 @@ async function writing(reply: boolean | "edit", several = false) {
         refresh,
         own: true,
         may: { add: !refused, change: !refused },
-        store: Promise.resolve({ comments: { reply: send } }),
+        store: saved ? Promise.resolve({ comments: { reply: send } }) : undefined,
       } as unknown as SlideComments,
       linked: undefined,
       onLinked: vi.fn(),
@@ -105,6 +146,19 @@ async function writing(reply: boolean | "edit", several = false) {
     host: view.host,
     onClose,
     startEdit,
+    saved: () => {
+      saved = true;
+      return view.render(show());
+    },
+    reopen: async () => {
+      await closeOpenCopies(session.webId);
+      await view.unmount();
+      return mount(show());
+    },
+    reused: () => {
+      first = { ...first, root: { ...first.root, created: new Date(0).toISOString() } };
+      return view.render(show());
+    },
     changed: () => {
       first = { ...first, root: { ...first.root, text: "Where shall we meet?", etag: "two" } };
       return view.render(show());
@@ -113,6 +167,60 @@ async function writing(reply: boolean | "edit", several = false) {
       view.render(show(status, missing, open, deleted)),
   };
 }
+it("keeps words started before the presentation received its address", async () => {
+  const view = await writing(false, false, false);
+  expect(view.button("Comment").getAttribute("aria-disabled")).toBe("true");
+  await view.saved();
+  expect(view.text()?.value).toBe(words);
+  const again = await view.reopen();
+  await vi.waitFor(() =>
+    expect(again.host.querySelector<HTMLTextAreaElement>("textarea[readonly]")?.value).toBe(words),
+  );
+  await again.unmount();
+});
+it("keeps a reply available when this browser cannot store a local draft", async () => {
+  const open = vi.spyOn(indexedDB, "open").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    const view = await writing(true);
+    await vi.waitFor(() => expect(open).toHaveBeenCalled());
+    await view.show(undefined, false, false);
+    expect(leavingNeedsWarning()).toBe(true);
+    await view.show();
+    expect(view.text()?.value).toBe(words);
+    await click(view.button("Reply"));
+    expect(view.send).toHaveBeenCalledOnce();
+    expect(leavingNeedsWarning()).toBe(false);
+  } finally {
+    open.mockRestore();
+  }
+});
+it.each([
+  [true, "reply"],
+  [false, "comment"],
+  ["edit", "edit"],
+] as const)("keeps the text on this device for review after reopening, %s", async (reply, kind) => {
+  const view = await writing(reply);
+  const again = await view.reopen();
+  const earlier = () => again.host.querySelector<HTMLTextAreaElement>("textarea[readonly]");
+  await vi.waitFor(() => expect(earlier()?.value).toBe(words));
+  expect(earlier()?.closest("label")?.textContent).toContain(`Saved ${kind}`);
+  expect(view.send).not.toHaveBeenCalled();
+  expect(leavingNeedsWarning()).toBe(false);
+  await again.unmount();
+});
+it("keeps a reply bound to its own conversation when the address is reused", async () => {
+  const view = await writing(true);
+  await view.reused();
+  expect(view.text()?.value).toBe(words);
+  expect(view.button("Reply").getAttribute("aria-disabled")).toBe("true");
+  expect(view.host.textContent).toContain("Copy your reply");
+  await click(view.button("Reply"));
+  expect(view.send).not.toHaveBeenCalled();
+  await click(view.button("Cancel"));
+  expect(view.text()).toBeNull();
+});
 it.each([
   true,
   false,

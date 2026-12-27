@@ -2,6 +2,7 @@
 import { LiveError } from "@jeswr/y-solid";
 import { YSolidProvider } from "@jeswr/y-solid/provider";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
+import { accountScope, accountSocket } from "./account";
 import type { LiveMode, Services } from "./services";
 
 export interface LiveRoomOptions {
@@ -28,12 +29,12 @@ function identifiesRoom(services: Services, container: string) {
   const template =
     services.live?.roomTemplate ??
     (endpoint === described?.endpoint ? described?.roomTemplate : undefined);
-  if (!template || !template.includes("{room}")) return false;
+  if (!template?.includes("{room}")) return false;
   try {
     const path = (room: string) =>
       new URL(template.replaceAll("{room}", encodeURIComponent(room))).pathname;
     // The SDK also checks the service origin, protocol, host and exact expanded socket path.
-    return path(container) !== path(container + "x");
+    return path(container) !== path(`${container}x`);
   } catch {
     return false;
   }
@@ -47,7 +48,8 @@ export class LiveRoom {
   readonly doc: Doc;
   readonly provider: YSolidProvider;
   readonly whenSynced: Promise<void>;
-  private readonly replica = new Doc();
+  private readonly replica: Doc;
+  private readonly open: () => boolean;
   private subscribed = false;
   private reconnecting = false;
   private released = false;
@@ -56,10 +58,13 @@ export class LiveRoom {
   private readonly subscription = new AbortController();
   protected readonly stop = new AbortController();
   private readonly local = (update: Uint8Array, origin: unknown) => {
-    if (origin !== this) applyUpdate(this.replica, update, this);
+    if (origin !== this && this.open()) applyUpdate(this.replica, update, this);
   };
   constructor({ doc, services, container, prepare, validate, changed }: LiveRoomOptions) {
     this.doc = doc;
+    this.open = accountScope(services.active, () => this.destroy());
+    this.replica = new Doc();
+    const socket = services.active && accountSocket(this.open, services.live?.WebSocket);
     applyUpdate(this.replica, encodeStateAsUpdate(doc));
     const notifications = services.notifications;
     const provider = new YSolidProvider({
@@ -67,7 +72,7 @@ export class LiveRoom {
       ...(!identifiesRoom(services, container) && { mode: "log" as const }),
       doc: this.replica,
       container,
-      live: { timeoutMs: 30_000, ...services.live },
+      live: { timeoutMs: 30_000, ...services.live, ...(socket && { WebSocket: socket }) },
       connect: false,
       compaction: false,
       ...(notifications && {
@@ -106,7 +111,7 @@ export class LiveRoom {
       throw error;
     }
     this.replica.on("update", (update: Uint8Array, origin: unknown) => {
-      if (origin === this || this.destroyed) return;
+      if (origin === this || this.destroyed || !this.open()) return;
       try {
         validate?.(this.replica, update);
         applyUpdate(doc, update, this);
@@ -140,7 +145,10 @@ export class LiveRoom {
     });
     this.whenSynced = provider
       .connect()
-      .then(() => this.stop.signal.throwIfAborted())
+      .then(() => {
+        this.stop.signal.throwIfAborted();
+        if (!this.open()) throw new DOMException("Account closed", "AbortError");
+      })
       .catch((error) => {
         this.destroy();
         throw error;
@@ -171,13 +179,15 @@ export class LiveRoom {
         listener(error instanceof Error ? error : new Error("Sync failed"));
   }
   sync() {
+    if (!this.open()) return Promise.reject(new DOMException("Account closed", "AbortError"));
     return this.provider.sync();
   }
   flush() {
+    if (!this.open()) return Promise.reject(new DOMException("Account closed", "AbortError"));
     return this.provider.flush();
   }
   leave() {
-    if (this.destroyed || this.released) return;
+    if (this.destroyed || this.released || !this.open()) return;
     this.released = true;
     this.subscription.abort();
     this.provider.awareness.setLocalState(null);

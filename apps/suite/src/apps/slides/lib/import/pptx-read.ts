@@ -30,7 +30,13 @@ import { readLookName } from "../look";
 import { lineBetween, type Point, SHAPES, type Shape, type ThemeColour, whole } from "../objects";
 import { PICTURE_LIMIT } from "../picture-files";
 import { ENTRANCE_PRESETS, THEME_SLOTS } from "../pptx";
-import { type BlockNote, blockNote, OWN_PICTURE_NOTE, readPlacedNote } from "../pptx-text";
+import {
+  type BlockNote,
+  blockNote,
+  OWN_PICTURE_NOTE,
+  readPlacedNote,
+  TABLE_SCALE,
+} from "../pptx-text";
 import type { Entrance } from "../reveal";
 import { UNTITLED } from "../templates";
 import { isSlideLink, type TextMark, type TextNode } from "../text/markdown";
@@ -248,11 +254,20 @@ const isDark = (colour: string) =>
       sum + Number.parseInt(colour.slice(at, at + 2), 16) * ([0.3, 0.59, 0.11][index] as number),
     0,
   ) < 140;
+const identity = (shape: Element) =>
+  kid(
+    [...shape.children].find(({ localName }) => /^nv/.test(localName)),
+    "cNvPr",
+  );
 const notesOf = (shape: Element) =>
-  [...shape.children]
-    .filter((child) => /^nv/.test(child.localName))
-    .flatMap((child) => kids(kid(child, "cNvPr", "extLst"), "ext"))
-    .map((note) => note.getAttribute("uri") ?? "");
+  kids(kid(identity(shape), "extLst"), "ext").map((note) => note.getAttribute("uri") ?? "");
+const nameOf = (shape: Element) => identity(shape)?.getAttribute("name") ?? "";
+const OBJECT_NAMES = new Set<string>([
+  ...Object.values(SHAPES).map(({ label }) => label),
+  "Text box",
+  "Picture",
+  "Table",
+]);
 const hasText = ({ paragraphs }: TextShape) =>
   paragraphs.some(({ nodes, table }) => table || plainText(nodes).trim());
 const plainShape = ({ paragraphs }: TextShape) =>
@@ -527,6 +542,10 @@ class PresentationReader {
     /** Shapes and lines without words. */
     const drawn: Placed[] = [];
     let order = 0;
+    // Some editors keep the theme and the standard shape names, but discard extensions and
+    // renumber the shapes. Only movable objects get a numbered name (e.g. "Table 100").
+    const namedObject = (shape: Element) =>
+      this.own && OBJECT_NAMES.has(/^(.+) [1-9]\d{2,}$/.exec(nameOf(shape))?.[1] ?? "");
 
     const master = layoutPath && this.related(layoutPath, "slideMaster");
     /** A colour from a fill, an outline or a style: the theme's by name in a file of our own. */
@@ -570,9 +589,13 @@ class PresentationReader {
       const outline = kid(properties, "ln");
       const stroke = paint(outline, kid(style, "lnRef"));
       const width = number(outline, "w", EMU_PER_POINT) * scale;
+      // Pictures have their own descriptions even when they become the slide's main picture.
+      const alt = shape.localName !== "pic" && identity(shape)?.getAttribute("descr");
+      if (alt) this.count(alt);
       return {
         id: crypto.randomUUID(),
         ...placeOf(box),
+        ...(alt ? { alt } : {}),
         ...(turn ? { rotation: (turn + 360) % 360 } : {}),
         ...(flip[0] || flip[1]
           ? { flip: flip[0] && flip[1] ? "both" : flip[0] ? "horizontal" : "vertical" }
@@ -641,7 +664,9 @@ class PresentationReader {
       shown.push({
         order: order++,
         object,
-        noted: !!object && notes.some((uri) => readPlacedNote(uri) !== undefined),
+        noted:
+          !!object &&
+          (notes.some((uri) => readPlacedNote(uri) !== undefined) || namedObject(shape)),
         own: notes.includes(OWN_PICTURE_NOTE),
         path: resolvePart(path, relation.target),
         alt: this.own ? alt : alt.replace(FILE_NAME, ""),
@@ -694,23 +719,22 @@ class PresentationReader {
         .map(readPlacedNote)
         .find((value) => value !== undefined);
       const object = placed(frame, undefined, box);
-      if (object && size !== undefined) {
-        object.textSize = size;
-        const alt = kid(frame, "nvGraphicFramePr", "cNvPr")?.getAttribute("descr");
-        if (alt) {
-          this.count(alt);
-          object.alt = alt;
-        }
+      const noted = size !== undefined || namedObject(frame);
+      if (object && noted) {
+        const points = number(all(frame, "rPr")[0], "sz", 1800) / 100;
+        object.textSize =
+          size ??
+          Math.max(4, Math.min(400, Math.round((points * EMU_PER_POINT * scale) / TABLE_SCALE)));
       }
       // A table of one cell is commonly a box around some text. Keep a known table intact.
       const paragraphs =
-        rows.length * width === 1 && size === undefined
+        rows.length * width === 1 && !noted
           ? read.flat().flatMap(({ paragraphs }) => paragraphs)
           : tableOf(read, width);
       texts.push({
         order: order++,
         object,
-        noted: size !== undefined,
+        noted,
         mark: undefined,
         box,
         paragraphs,
@@ -805,7 +829,7 @@ class PresentationReader {
           ...((look ?? base) as SlideObject),
           ...(words ? textLook(body, styles, noted, look?.fill) : {}),
         },
-        noted: noted !== undefined,
+        noted: noted !== undefined || namedObject(shape),
         mark,
         box,
         paragraphs,
@@ -818,6 +842,13 @@ class PresentationReader {
       }
       const fill = kid(properties, "blipFill");
       if (fill) addPicture(shape, fill, box, transform);
+      if (
+        this.own &&
+        !words &&
+        look?.shape === "rectangle" &&
+        /^(?:Accent|Rule)$/.test(nameOf(shape))
+      )
+        return;
       if (text.noted && !words) drawn.push(text);
       else if (mark || textBox || hasText(text)) texts.push(text);
       else if (look && !fill && !equations.length && !isOn(own?.getAttribute("userDrawn")))
@@ -878,7 +909,9 @@ class PresentationReader {
               drawn.push({
                 order: order++,
                 object: lineOf(child, object),
-                noted: notesOf(child).some((uri) => readPlacedNote(uri) !== undefined),
+                noted:
+                  notesOf(child).some((uri) => readPlacedNote(uri) !== undefined) ||
+                  namedObject(child),
               });
             else note("shape");
             break;
@@ -891,8 +924,7 @@ class PresentationReader {
             walk(kid(child, "Choice"), space, inGroup);
             break;
         }
-        const naming = [...child.children].find(({ localName }) => /^nv/.test(localName));
-        const id = kid(naming, "cNvPr")?.getAttribute("id");
+        const id = identity(child)?.getAttribute("id");
         if (id) spans.set(id, { from, to: order });
       }
     };

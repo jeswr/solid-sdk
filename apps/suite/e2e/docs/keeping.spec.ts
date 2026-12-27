@@ -32,6 +32,14 @@ async function refusable(page: Page) {
           if (
             method === "PUT" &&
             url.includes("/assets/") &&
+            sessionStorage.getItem("refuse-picture")
+          ) {
+            sessionStorage.setItem("picture-address", url);
+            return new Response(null, { status: 403 });
+          }
+          if (
+            method === "PUT" &&
+            url.includes("/assets/") &&
             sessionStorage.getItem("pause-picture")
           ) {
             sessionStorage.setItem("picture-address", url);
@@ -180,6 +188,11 @@ test("keeps a picture and its keyboard description when the tab closes during up
   await expect(card.getByLabel(/Describe this picture/)).toBeFocused();
   await expect(card.getByRole("status")).toContainText("Press Enter to save");
   await page.keyboard.type("Sun over the green hills");
+  // The local picture is visible before its first upload has even completed.
+  await expect
+    .poll(() => body.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(card.locator("img")).toBeVisible();
   await page.screenshot({
     path: `e2e/screenshots/docs-picture-description-${info.project.name}.png`,
   });
@@ -229,6 +242,122 @@ test("keeps a picture and its keyboard description when the tab closes during up
   await expect(picture).toHaveAttribute("data-docs-image-state", "loaded");
 });
 
+test("keeps a picture when access is refused and lets the writer retry by keyboard", async ({
+  page,
+}, info) => {
+  await refusable(page);
+  await page.goto("/docs/new");
+  const body = bodyOf(page);
+  await expect(body).toBeFocused({ timeout: 20000 });
+  await page.keyboard.insertText("On the coast");
+  await saved(page);
+  await page.evaluate(() => sessionStorage.setItem("refuse-picture", "1"));
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="100"><rect width="220" height="100" fill="lightblue"/><path d="M0 45H220V100H0Z" fill="steelblue"/></svg>';
+  await page
+    .getByLabel("Upload image", { exact: true })
+    .setInputFiles({ name: "sea.svg", mimeType: "image/svg+xml", buffer: Buffer.from(svg) });
+  await page.getByLabel(/Describe this picture/).fill("Calm sea");
+  await page.keyboard.press("Enter");
+  const refused = body.getByRole("alert");
+  await expect(refused).toContainText("You don't have access");
+  await expect(refused).toContainText("saved on this device");
+  await saved(page);
+  const retry = refused.getByRole("button", { name: "Try again" });
+  await retry.focus();
+  await page.screenshot({ path: `e2e/screenshots/docs-picture-refused-${info.project.name}.png` });
+  await page.evaluate(() => sessionStorage.removeItem("refuse-picture"));
+  await page.keyboard.press("Enter");
+  await expect(refused).toBeHidden();
+  await expect(body).toBeFocused();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const url = sessionStorage.getItem("picture-address");
+        return url && (await window.__suiteDemoPod?.fetch(url))?.text();
+      }),
+    )
+    .toBe(svg);
+  await page.reload();
+  await expect(body.getByRole("img", { name: "Calm sea" })).toHaveAttribute(
+    "data-docs-image-state",
+    "loaded",
+  );
+});
+test("keeps a picture replacement and caption through a tab closing mid-upload", async ({
+  page,
+  context,
+}, info) => {
+  await refusable(page);
+  await page.goto("/docs/new");
+  const body = bodyOf(page);
+  await expect(body).toBeFocused({ timeout: 20000 });
+  await page.keyboard.insertText("Hill walk");
+  await saved(page);
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const where = page.url();
+  const landscape = (sky: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="108"><rect width="240" height="108" fill="${sky}"/><path fill="seagreen" d="M0 65 L85 22 L240 80 V108 H0Z"/></svg>`;
+  await page.getByLabel("Upload image", { exact: true }).setInputFiles({
+    name: "dawn.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(landscape("lightblue")),
+  });
+  await page.getByLabel(/Describe this picture/).fill("The hill in the morning");
+  await page.keyboard.press("Enter");
+  const first = body.getByRole("img", { name: "The hill in the morning" });
+  await expect(first).toHaveAttribute("data-docs-image-state", "loaded");
+  await saved(page);
+  await page.evaluate(() => sessionStorage.setItem("pause-picture", "1"));
+  await first.click();
+  await page
+    .getByRole("toolbar", { name: "Selection formatting" })
+    .getByRole("button", { name: "Alt text", exact: true })
+    .click();
+  const details = page.getByRole("dialog", { name: "Image alt text" });
+  const evening = landscape("peachpuff");
+  await details.getByLabel("Replacement image").setInputFiles({
+    name: "evening.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(evening),
+  });
+  await details.getByLabel(/Describe this image/).fill("The hill in the evening");
+  await details.getByLabel("Caption (optional)").fill("After the walk");
+  for (const name of ["Cancel", "Replace image"])
+    await expect(details.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({
+    animations: "disabled",
+    path: `e2e/screenshots/docs-picture-replace-${info.project.name}.png`,
+  });
+  await details.getByRole("button", { name: "Replace image", exact: true }).click();
+  await expect(details).toBeHidden();
+  await expect(body).toContainText("After the walk");
+  await expect(body.getByRole("img", { name: "The hill in the evening" })).toHaveAttribute(
+    "data-docs-image-state",
+    "loaded",
+  );
+  await saved(page);
+  const address = () => page.evaluate(() => sessionStorage.getItem("picture-address"));
+  await expect.poll(address).toMatch(/\/assets\/.*\.svg$/);
+  const replacement = await address();
+  await page.close();
+  const back = await context.newPage();
+  await seedDemoSession(back, { story: true });
+  await back.goto(where);
+  await expect(bodyOf(back)).toContainText("After the walk", { timeout: 20000 });
+  const picture = bodyOf(back).getByRole("img", { name: "The hill in the evening" });
+  await expect(picture).toHaveAttribute("data-docs-image-state", "loaded");
+  await expect
+    .poll(() =>
+      back.evaluate(
+        async (url) => (await window.__suiteDemoPod?.fetch(url))?.text(),
+        replacement as string,
+      ),
+    )
+    .toBe(evening);
+  await back.reload();
+  await expect(picture).toHaveAttribute("data-docs-image-state", "loaded");
+});
 function driveFolder(page: Page) {
   const row = (name: string) =>
     page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });

@@ -34,6 +34,7 @@ import {
 } from "./slide-canvas";
 import { SlideTextField, SlideTitleField } from "./slide-fields";
 import { DRAWING_ALT, SlidePicture } from "./slide-picture";
+import { SlideCursors, type useSlideRoom } from "./slide-presence";
 import { FitText } from "./slide-text";
 import { useCoarsePointer } from "./use-coarse-pointer";
 import type { ObjectEditing } from "./use-objects";
@@ -48,6 +49,7 @@ const isCoarse = () => typeof matchMedia !== "undefined" && matchMedia("(pointer
 /** The slide being edited: what is typed appears where, and at the size, it will be shown. */
 export function SlideStage({
   slide,
+  presence,
   deck,
   textBeside,
   update,
@@ -61,6 +63,7 @@ export function SlideStage({
   busy,
 }: {
   slide: Slide;
+  presence?: ReturnType<typeof useSlideRoom>;
   deck: Deck;
   /** On a picture slide, whether the text box was asked for before anything is in it. */
   textBeside: boolean;
@@ -283,6 +286,16 @@ export function SlideStage({
         {layer(false)}
       </SlidePaper>
       <ObjectFrames editing={editing} drag={drag} height={height} />
+      {presence && (
+        <SlideCursors
+          connection={presence}
+          stage={stage}
+          slide={slide.id}
+          objects={editing.objects}
+          selected={editing.chosenIds}
+          height={height}
+        />
+      )}
       {dragging && (
         <p className="sld-drop" aria-hidden="true">
           Drop to add the picture

@@ -378,6 +378,24 @@ function writingNote() {
   if (!noteEditor) throw new Error("The footnote takes focus");
   return { page, peer, id, noteEditor };
 }
+it("keeps the words of pasted notes as numbered text inside a footnote", () => {
+  const source = shared("<p>Report</p>");
+  add(source, 7, "Quoted <b>words</b>");
+  source.editor.commands.selectAll();
+  const { dom } = source.editor.view.serializeForClipboard(source.editor.state.selection.content());
+  const { noteEditor } = writingNote();
+  act(() => {
+    noteEditor.view.setProps({ handleScrollToSelection: () => true }); // jsdom has no line boxes.
+    noteEditor.view.pasteHTML(dom.innerHTML);
+    noteEditor.view.pasteHTML(`<p><a href="${footnoteHref("x")}">Also${SIGN} this</a></p>`);
+  });
+  const pasted = noteEditor.getText();
+  expect(pasted).toContain("Report[1]");
+  expect(pasted).toContain("[1] Quoted <b>words</b>");
+  expect(pasted).toContain("Also this");
+  expect(pasted).not.toContain(SIGN);
+  expect(noteEditor.getHTML()).not.toContain("footnote.invalid");
+});
 it("offers the writer their text when another tab removes the reference during entry", async () => {
   const { page, peer, id, noteEditor } = writingNote();
   act(() => {

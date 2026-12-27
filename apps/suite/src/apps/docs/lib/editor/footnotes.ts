@@ -73,7 +73,7 @@ export const noteSchema = getSchema(noteExtensions);
 export const noteDocument = (content: JSONContent[]): JSONContent => ({ type: "doc", content });
 
 /** What a note keeps of anything written elsewhere: its paragraphs, in the order they are read. */
-export function normaliseNote(content: readonly JSONContent[]): JSONContent[] {
+export function normaliseNote(content: readonly JSONContent[] = []): JSONContent[] {
   const inline = (node: JSONContent): JSONContent[] => {
     if (node.type === "hardBreak") return [{ type: "hardBreak" }];
     if (node.type === "chip")
@@ -111,7 +111,7 @@ export const footnoteMap = (doc: Doc) => doc.getMap("footnotes");
 export function readNote(doc: Doc, id: string): JSONContent[] | undefined {
   const note = footnoteMap(doc).get(id);
   return note instanceof XmlFragment
-    ? normaliseNote((yXmlFragmentToProsemirrorJSON(note) as JSONContent).content ?? [])
+    ? normaliseNote((yXmlFragmentToProsemirrorJSON(note) as JSONContent).content)
     : undefined;
 }
 /** The note as it is shared, made when it isn't there. */
@@ -205,6 +205,9 @@ function raisedSign(link: Element) {
     sign = sign.parentElement;
   return sign;
 }
+// Only a repeated marker or a short return sign belongs to the numbering.
+// Keep prose that links back to the same place, including in an actual note.
+const returnSign = /^(?:back|[↩↵↑⇧⤴][\uFE0E\uFE0F]?)$/iu;
 const marker = /^\[?(?:\p{N}+|[ivxlcdm]+|[*†‡§]+)\]?$/iu;
 /**
  * Takes the notes out of HTML from here, Word, Google Docs, GitHub or Pandoc, and leaves our
@@ -226,12 +229,28 @@ export function takeFootnotes(root: Element | DocumentFragment): Map<string, str
     const name = target(anchor);
     const own = anchor.getAttribute("role") === "doc-noteref" ? OWN.exec(name)?.[1] : undefined;
     const place = places.get(name);
+    // A numbered table of contents can have reciprocal links too. Require
+    // some indication that the number or the target really denotes a note.
+    if (
+      !anchor.closest(
+        'sup, [role="doc-noteref"], [data-footnote-ref], .footnote-ref, [style*="mso-footnote-id" i]',
+      ) &&
+      !anchor.querySelector("sup") &&
+      !place?.closest(
+        '[role="doc-endnote"], [role="doc-footnote"], [role="doc-endnotes"], [data-footnotes], .footnotes, [style*="mso-element:footnote" i], [style*="mso-element:endnote" i]',
+      )
+    )
+      continue;
     const note = place && noteAround(place);
     if (note?.querySelector("img,table,hr,video,audio")) continue;
     const from = [...names(anchor), ...names(anchor.parentElement)];
     const returns =
       note && anchor.compareDocumentPosition(note) & 4 /* follows */
-        ? [...note.querySelectorAll('a[href^="#"]')].filter((link) => from.includes(target(link)))
+        ? [...note.querySelectorAll('a[href^="#"]')].filter((link) => {
+            if (!from.includes(target(link)) || link.querySelector("img,br")) return false;
+            const words = link.textContent.trim();
+            return returnSign.test(words) || words === anchor.textContent.trim();
+          })
         : [];
     if (note && (returns.length || notes.has(note))) {
       const id = notes.get(note) ?? own ?? newFootnoteId();
@@ -283,7 +302,7 @@ export function footnotesFromHtml(
   parse: (html: string) => JSONContent,
 ): Footnotes {
   return Object.fromEntries(
-    [...taken].map(([id, html]) => [id, normaliseNote(parse(html).content ?? [])]),
+    [...taken].map(([id, html]) => [id, normaliseNote(parse(html).content)]),
   );
 }
 

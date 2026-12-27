@@ -133,3 +133,16 @@ it("keeps the list for each account, and nothing that isn't one", () => {
   });
   expect(() => keepListed(account, [entry])).not.toThrow();
 });
+
+it("refreshes earlier cached rows once to remember the version of an unnumbered document", async () => {
+  const { store, read, http } = await fixture(1);
+  vi.setSystemTime(NOW + 60_000);
+  const entries = await store.list();
+  expect(entries[0]?.etag).toMatch(/^"/);
+  keepListed(account, entries);
+  expect(readListed(account)?.[0]?.etag).toBe(entries[0]?.etag);
+  http.mockClear();
+  const previous = entries.map(({ etag: _etag, ...row }) => row);
+  expect(await store.list(previous)).toEqual(entries);
+  expect(read()).toHaveLength(1);
+});

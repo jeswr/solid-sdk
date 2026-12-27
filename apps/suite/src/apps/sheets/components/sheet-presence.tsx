@@ -100,7 +100,7 @@ export function SheetPresence({
         (demo ? window.__sheetsPresence : undefined) ??
         (await liveServices(session, { realtimeCollab }, container));
       if (!live || session.active?.() === false) return;
-      room = openRelayPresence(container, services);
+      room = openRelayPresence(container, services, undefined, session);
       if (!room) return;
       room.awareness.on("change", read);
       tell();

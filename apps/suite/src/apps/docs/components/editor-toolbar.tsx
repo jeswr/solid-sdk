@@ -361,7 +361,7 @@ export function EditorToolbar({
   groups.push({
     label: "Paragraph style",
     section: "style",
-    width: compact ? 78 : 126,
+    width: compact ? 88 : 126,
     control: <BlockSelect editor={editor} />,
     overflow: (
       <DropdownMenuSub>

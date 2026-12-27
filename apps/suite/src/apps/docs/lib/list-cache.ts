@@ -17,6 +17,7 @@ function isEntry(value: unknown): value is DocumentEntry {
     typeof entry.title === "string" &&
     typeof entry.name === "string" &&
     (entry.instanceId === undefined || typeof entry.instanceId === "string") &&
+    (entry.etag == null || typeof entry.etag === "string") &&
     (entry.stamp === undefined || typeof entry.stamp === "string") &&
     (entry.modified === undefined || typeof entry.modified === "string")
   );

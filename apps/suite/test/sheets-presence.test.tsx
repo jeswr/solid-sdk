@@ -332,6 +332,51 @@ it("keeps selections off the browser channel without a relay", async () => {
   expect(screen.queryByRole("list")).toBeNull();
 });
 
+it("leaves an idle sheet's relay before answering a selection query after sign-out", async () => {
+  let active = true;
+  advertise();
+  render(
+    <SheetPresence
+      session={{ ...session, active: () => active }}
+      signal={access.signal}
+      container={container}
+      engine={grid().engine}
+      editing
+    />,
+  );
+  await settle(40);
+  const socket = relay.sockets[0];
+  if (!socket) throw new Error("Expected a relay connection");
+  expect(socket.readyState).toBe(1);
+  const sent = socket.sent.length;
+  expect(sent).toBeGreaterThan(0);
+  active = false;
+  socket.deliver(Uint8Array.of(3)); // Query awareness, without a change to the grid.
+  await settle();
+  expect(socket.sent).toHaveLength(sent);
+  expect(socket.readyState).toBe(3);
+  expect(screen.queryByRole("list")).toBeNull();
+});
+
+it("keeps a relay-only room within the account that discovered the service", async () => {
+  let active = true;
+  const offer = { ...advertise(), active: () => active };
+  const room = openRelayPresence(container, offer);
+  if (!room) throw new Error("Expected a relay room");
+  rooms.push(room);
+  await vi.waitFor(() => expect(room.connected).toBe(true));
+  const socket = relay.sockets[0];
+  if (!socket) throw new Error("Expected a relay connection");
+  const sent = socket.sent.length;
+  active = false;
+  room.awareness.setLocalState({ user: bob });
+  await settle();
+  expect(socket.sent).toHaveLength(sent);
+  expect(socket.readyState).toBe(3);
+  expect(() => openRelayPresence(container, offer)?.destroy()).toThrow(/account/i);
+  expect(relay.ticketRequests).toBe(1);
+});
+
 it("shows a plain label and accepts only public identities", () => {
   const read = (user: unknown) => peers(new Map([[2, { user }]]), 1);
   expect(read({ ...bob, name: "Bob\u202e Jones" })[0]?.name).toBe("Bob Jones");

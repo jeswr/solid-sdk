@@ -10,6 +10,7 @@ import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { useOnline } from "@/shell/lib/use-online";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
+import { key as draftKey, useCommentDrafts } from "../../docs/components/comment-drafts";
 import { CommentsSidebar, type MentionSearch } from "../../docs/components/comments-sidebar";
 import { useCommentAuthors } from "../../docs/hooks/use-comment-authors";
 import {
@@ -26,6 +27,7 @@ import { useSlides } from "../state/slides-context";
 import { hasCommentDraft, type SlideComments } from "./use-slide-comments";
 
 const REFUSED = "You don't have permission to do that with the comments on this presentation.";
+const identity = (comment: DocumentComment) => draftKey({ kind: "edit", comment });
 const words = (error: unknown) => {
   const status = error instanceof Error && "status" in error ? error.status : undefined;
   return status === 401 || status === 403 ? REFUSED : commentError(error);
@@ -64,8 +66,28 @@ export default function CommentsPanel({
   onConsent: () => void;
   onClose: () => void;
 }) {
-  const { session } = useSlides();
+  const { session, store: editor } = useSlides();
   const { store, refresh, refused, may, own, threads } = comments;
+  // Use the shared comment queue and its sign-out handling. Its first key is local to
+  // the device and distinct from any document URL, even if a file changes type.
+  const drafts = useCommentDrafts(
+    editor,
+    store && {
+      webId: session.webId,
+      storageUrl: session.storageUrl,
+      url: JSON.stringify(["slides", session.mode, url]),
+      instanceId: deck.created.toISOString(),
+    },
+  );
+  // A comment can start before a new presentation has its permanent address.
+  const before = useRef({ editor, drafts });
+  useEffect(() => {
+    const previous = before.current;
+    before.current = { editor, drafts };
+    if (editor === previous.editor && !previous.drafts.backups && drafts.backups) {
+      for (const words of previous.drafts.items.values()) drafts.keep(words.target, words);
+    }
+  }, [drafts, editor]);
   const online = useOnline();
   const leftUnsaved = useLeftUnsaved(session);
   const searchPeople = useChipSearch(session, true);
@@ -78,7 +100,10 @@ export default function CommentsPanel({
   useEffect(() => {
     if (open && !shown.current) {
       const node = panel.current;
-      (node?.querySelector("textarea") ?? node?.querySelector("h2"))?.focus();
+      (
+        node?.querySelector<HTMLTextAreaElement>("textarea:not([readonly])") ??
+        node?.querySelector("h2")
+      )?.focus();
     }
     shown.current = open;
   }, [open]);
@@ -100,8 +125,11 @@ export default function CommentsPanel({
   const latest =
     current &&
     [current.root, ...current.replies].find((message) => message.url === draft?.editing?.url);
-  const changed = !!draft?.editing && latest?.text !== draft.editing.text;
-  const missing = !!draft && (!current || changed);
+  const changed =
+    !!draft?.editing &&
+    (!latest || identity(latest) !== identity(draft.editing) || latest.text !== draft.editing.text);
+  const missing =
+    !!draft && (!current || identity(current.root) !== identity(draft.thread.root) || changed);
   const visible = threads.filter(
     (thread) =>
       thread.root.url === pinned || (!denied && filterThreads([thread], filter).length > 0),
@@ -200,6 +228,7 @@ export default function CommentsPanel({
     <div
       ref={panel}
       className="sld-comments"
+      data-unsent={drafts.items.size > 0 || undefined}
       hidden={!open}
       onKeyDownCapture={(event) => {
         if (event.key !== "Escape" || !hasCommentDraft(panel.current)) return;
@@ -209,6 +238,7 @@ export default function CommentsPanel({
       }}
     >
       <CommentsSidebar
+        drafts={drafts}
         threads={visible}
         authorName={authorName}
         active={active}

@@ -649,7 +649,7 @@ test("what two people draw at once on one board all stays", async ({ page, conte
   await expect(canvasOf(other)).toBeVisible();
   for (const [tab, key] of [
     [page, "n"],
-    [other, "e"],
+    [other, "o"],
   ] as const) {
     await tab.bringToFront();
     await canvasOf(tab).focus();
@@ -657,13 +657,16 @@ test("what two people draw at once on one board all stays", async ({ page, conte
     await tab.keyboard.press("Enter");
     await tab.keyboard.press("Escape");
   }
+  // Only count a shape on the canvas. The wide toolbar has an Ellipse button too.
+  const ellipse = /^\d+\. ellipse at/;
+  await expect(shape(other, ellipse)).toHaveCount(1);
   for (const tab of [page, other]) {
     await tab.bringToFront();
     await expect(tab.locator(".wb-save")).toHaveText("Saved");
   }
   await other.reload();
   await expect(shape(other, /sticky note/)).toHaveCount(1);
-  await expect(shape(other, /ellipse/i)).toHaveCount(1);
+  await expect(shape(other, ellipse)).toHaveCount(1);
 });
 
 test("a file from today's Excalidraw opens whole and goes back as it was", async ({ page }) => {
@@ -1148,6 +1151,10 @@ test("a deleted board comes back as the same board, and goes to Trash if it is n
   const restore = page.getByRole("button", { name: "Restore: Second thoughts", exact: true });
   await restore.click();
   await expect(restore).toHaveCount(0);
+  // The row leaves while Drive is still copying the board back to its original address.
+  await expect(page.getByText("Restored Second thoughts", { exact: true })).toBeVisible();
+  const descriptor = new URL(address).searchParams.get("board") as string;
+  await expect.poll(() => savedText(page, descriptor)).not.toBeNull();
   await page.goto(address);
   await expect(shape(page, /rectangle at/)).toHaveCount(1);
 });
@@ -1372,7 +1379,14 @@ test("shapes behind More shapes hold words, take arrows and grow a diagram", asy
   const canvas = canvasOf(page);
   await page.getByRole("button", { name: "More shapes (G)" }).click();
   const picker = page.getByRole("dialog", { name: "Shapes" });
-  await expect(picker.getByRole("button")).toHaveCount(12);
+  await expect(picker.getByRole("button").filter({ has: page.locator(".wb-outline") })).toHaveCount(
+    12,
+  );
+  const compact = (page.viewportSize()?.width ?? 0) < 880;
+  await expect(picker.getByRole("button")).toHaveCount(compact ? 16 : 12);
+  if (compact)
+    for (const name of ["Ellipse (O)", "Diamond (D)", "Line (L)", "Section (F)"])
+      await expect(picker.getByRole("button", { name, exact: true })).toBeVisible();
   await expect(picker).toHaveCSS("opacity", "1");
   expect((await new AxeBuilder({ page }).include(".wb-stickers").analyze()).violations).toEqual([]);
   await picker.getByRole("button", { name: "Triangle" }).click();

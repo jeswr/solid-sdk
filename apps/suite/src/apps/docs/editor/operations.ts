@@ -53,7 +53,7 @@ export async function deleteDocument(
   url: string,
   session: PodSession,
   title?: string,
-  instanceId?: string,
+  expected?: string | { etag: string | null },
 ) {
   const layout = assertDocument(url, session);
   const client = clientFor(session);
@@ -66,15 +66,26 @@ export async function deleteDocument(
   ]);
   // Check the actual document before compacting its updates or starting either
   // move. Drive then pins the source versions as it copies and removes them.
-  if (instanceId !== undefined) {
-    const { dataset, etag } = await readRdf(url, podFetch(session), DOCUMENT_BUDGET);
-    if (
-      parseDocument(url, dataset)?.instanceId !== instanceId ||
-      (etag && document.etag && document.etag !== etag)
-    )
-      throw new DocumentReplacedError();
+  if (expected !== undefined) {
+    if (!document.etag || document.etag.startsWith("W/")) throw new DocumentReplacedError();
+    if (typeof expected === "string") {
+      const { dataset, etag } = await readRdf(url, podFetch(session), DOCUMENT_BUDGET);
+      if (parseDocument(url, dataset)?.instanceId !== expected || document.etag !== etag)
+        throw new DocumentReplacedError();
+    } else if (document.etag !== expected.etag) throw new DocumentReplacedError();
   }
-  const items = companion ? [document, companion] : [document];
+  // Check the folder once, after Drive has pinned every companion file.
+  // A new occupant can now own those files. The snapshot's DELETE is final
+  // and its address need not answer any more requests.
+  let checked = false;
+  const beforeDelete = async () => {
+    if (session.active?.() === false) throw new DocumentReplacedError();
+    if (checked) return;
+    const siblings = await client.list(new URL(".", url).href);
+    if (siblings.some((item) => item.url === url)) throw new DocumentReplacedError();
+    checked = true;
+  };
+  const items = companion ? [document, { ...companion, beforeDelete }] : [document];
   if (items.length > 1) await compactDocumentLog(client, layout.updateLog, podFetch(session));
   // Trash lists what an app made by its title; the files keep their own names.
   const named = title

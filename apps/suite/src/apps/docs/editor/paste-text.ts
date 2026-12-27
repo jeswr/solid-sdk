@@ -4,7 +4,7 @@ import type { EditorView } from "@tiptap/pm/view";
 import { importMarkdown } from "../lib/convert/markdown";
 import { footnotesOf } from "../lib/editor/footnotes";
 import { looksLikeMarkdown } from "../lib/editor/markdown-paste";
-import { bringFootnotes } from "./footnotes";
+import { bringFootnotes, type FootnoteStorage, footnoteKey } from "./footnotes";
 
 /**
  * Plain text that is written as Markdown (from a code editor, a chat or a README) keeps its
@@ -14,7 +14,8 @@ export function pasteMarkdown(text: string, plain: boolean, view: EditorView): S
   if (plain || !looksLikeMarkdown(text)) return null;
   if (view.state.selection.$from.parent.type.spec.code) return null;
   try {
-    const { json } = importMarkdown(text, "");
+    const storage = footnoteKey.get(view.state)?.spec.storage as FootnoteStorage | undefined;
+    const { json } = importMarkdown(text, "", storage?.document ? "editable" : "text");
     const document = view.state.schema.nodeFromJSON(json);
     document.check();
     bringFootnotes(view, footnotesOf(json));
