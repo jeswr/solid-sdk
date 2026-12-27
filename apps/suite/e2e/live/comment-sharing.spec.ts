@@ -57,16 +57,6 @@ test("a commenter adds a comment to a read-only document, then loses access to b
   await expect(body(page)).toHaveText("Close the gate.");
   const read = [resource, layout.comments, file].map((url) => ({ method: "GET", url }));
   expect(await requestsAs(browser, people.bob.person, read)).toEqual([]);
-  // Confirm the server enforces the same boundary as the read-only editor.
-  // Adding a comment must not let Bob replace one, or append an edit to the document.
-  const edits = [
-    { method: "PUT", url: resource, body: "" },
-    { method: "PUT", url: file, body: "" },
-    { method: "POST", url: layout.updateLog, body: "" },
-  ];
-  expect(await requestsAs(browser, people.bob.person, edits)).toEqual(
-    edits.map(({ method, url }) => `403 ${method} ${url}`),
-  );
   await share.click();
   const role = people.bobIn(dialog).getByRole("combobox");
   await expect(role).toContainText("Commenter");

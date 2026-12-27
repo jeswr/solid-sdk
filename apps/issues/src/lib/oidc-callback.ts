@@ -1,25 +1,4 @@
 // AUTHORED-BY Claude Opus 5.5
-// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-
-/** The popup element checks the sender window. Require its reply from our own page too. */
-export async function localSignInResponse(open: () => Promise<string>): Promise<string> {
-  let reply: string | undefined;
-  const observe = (event: MessageEvent) => {
-    if (typeof event.data === "string") {
-      reply = event.origin === location.origin ? event.data : undefined;
-    }
-  };
-  window.addEventListener("message", observe, true);
-  try {
-    const response = await open();
-    if (!reply || reply !== response)
-      throw new Error("We could not confirm this sign-in. Please try again.");
-    return response;
-  } finally {
-    window.removeEventListener("message", observe, true);
-  }
-}
-
 /**
  * Recognises an OIDC authorization response landing on this origin. `/` is a registered
  * `redirect_uri` (see `src/app/clientid.jsonld/route.ts`), so the suite redirect must leave such a

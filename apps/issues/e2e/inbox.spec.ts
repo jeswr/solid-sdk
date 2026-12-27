@@ -1,6 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { LiteralFrom, NamedNodeFrom, OptionalAs, TermWrapper } from "@rdfjs/wrapper";
@@ -34,17 +33,15 @@ class AnnounceFixture extends TermWrapper {
 
 function announceTurtle(actor: string, target: string, issue: string, summary: string): Promise<string> {
   const dataset = new Store();
-  // Store treats an empty name as the default graph. Let Writer make the
-  // subject relative so that the receiving CSS resolves it to the new notice.
-  const baseIRI = "urn:notice:";
-  const activity = new AnnounceFixture(baseIRI, dataset, DataFactory);
+  // The receiving CSS resolves <> to its minted notification URL.
+  const activity = new AnnounceFixture("", dataset, DataFactory);
   activity.activityType = `${AS}Announce`;
   activity.actor = actor;
   activity.target = target;
   activity.issue = issue;
   activity.summary = summary;
   activity.published = new Date();
-  const writer = new Writer({ format: "text/turtle", baseIRI });
+  const writer = new Writer({ format: "text/turtle" });
   for (const quad of dataset) writer.addQuad(quad);
   return new Promise((resolve, reject) =>
     writer.end((error, turtle) => (error ? reject(error) : resolve(turtle))),
