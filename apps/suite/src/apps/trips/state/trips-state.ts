@@ -1164,7 +1164,7 @@ export function createTripsState(
     /** Resume an Undo after the tab that sent the removal closed. The current list has
      * already been reloaded. Never infer sharing grants from a cached trip or booking. */
     restore(tripId: string, bookings: readonly Reservation[], trip?: Trip) {
-      const before = { trips: trip ? [trip] : [], reservations: bookings };
+      const before = { trips: trip ? [trip] : [], reservations: [...bookings] };
       return undoFor(tripId, bookings, !!trip, { before, unsure: false })();
     },
     subscribe(listener: () => void) {

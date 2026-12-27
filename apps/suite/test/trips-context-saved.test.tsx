@@ -193,7 +193,7 @@ it.each([
       disconnect() {}
     },
   );
-  whenDone(() => vi.unstubAllGlobals());
+  whenDone(() => void vi.unstubAllGlobals());
   saved();
   connection = "offline";
   const close = vi.fn();
