@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * Invitations that other people sent. They come from the inbox, where anyone may post, so all an
  * offer says (its sender, its text) is a claim: it gives an address to open and nothing else. The
@@ -16,8 +17,10 @@ import {
   eventDocumentUrl,
   type Invitation,
   lastDate,
+  laterReply,
   nextDate,
   onDate,
+  type Reply,
   RSVP_RESPONSE,
   type RsvpData,
   repeatOf,
@@ -425,6 +428,8 @@ export function changeText(
 export interface Receipt {
   guestKey?: string;
   repliedAt?: Date;
+  receivedAt?: Date;
+  url?: string;
   response?: RsvpData["response"];
   displayName?: string;
   additionalGuests?: number;
@@ -441,11 +446,14 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
     const value = JSON.parse(localStorage.getItem(receiptKey(webId, url)) ?? "null");
     if (!value || typeof value !== "object") return undefined;
     const repliedAt = dateFrom(value.repliedAt);
+    const receivedAt = dateFrom(value.receivedAt);
     const text = (key: string) =>
       typeof value[key] === "string" ? { [key]: value[key] as string } : {};
     return {
       ...text("guestKey"),
+      ...text("url"),
       ...(repliedAt && { repliedAt }),
+      ...(receivedAt && { receivedAt }),
       ...text("displayName"),
       ...text("comment"),
       ...(Object.values(RSVP_RESPONSE).includes(value.response)
@@ -557,8 +565,7 @@ export interface Answers {
   /** By day. One is here only while no answer for all dates was sent after it. */
   dates: ReadonlyMap<string, Receipt>;
 }
-const newer = (kept: Receipt | undefined, than: Pick<Receipt, "repliedAt">) =>
-  !!(kept?.repliedAt && than.repliedAt && kept.repliedAt > than.repliedAt);
+const newer = (kept: Receipt | undefined, than: Receipt) => !!kept && laterReply(kept, than);
 
 export function readAnswers(webId: string | undefined, url: string): Answers {
   const all = readReceipt(webId, url);
@@ -577,7 +584,11 @@ export const answerOn = ({ all, dates }: Answers, day: string | undefined): Rece
   (day ? dates.get(day) : undefined) ?? all;
 /** Two tabs can finish sending in either order. Only replace receipts for earlier answers.
  * A false result means this device couldn't remember the reply. */
-export function keepAnswer(webId: string | undefined, reply: RsvpData, event: Invitation): boolean {
+export function keepAnswer(
+  webId: string | undefined,
+  reply: RsvpData & Partial<Pick<Reply, "receivedAt" | "url">>,
+  event: Invitation,
+): boolean {
   if (newer(readReceipt(webId, event.url), reply)) return true;
   if (reply.onDate) {
     const address = dateAddress(event.url, dayKey(reply.onDate));
