@@ -478,6 +478,90 @@ it.each([
   }
 });
 
+for (const system of ["wac", "acp"] as const)
+  it.each([
+    "leave out",
+    "keep mine",
+    "keep both",
+    "never copied",
+    "later rule edit",
+  ])(`finishes a resumed ${system} move with a choice inside a shared folder (%s)`, async (choice) => {
+    const { source, target } = await pods("acp", system);
+    target.writeEtags = false;
+    const paths = ["d/", "d/sub/"];
+    for (const path of paths) {
+      const url = source.root + path;
+      source.store(url, "", "text/turtle");
+      source.setAcl(url, await acl(source, url, policy(grant(undefined, { appliesTo: "both" }))));
+    }
+    for (const name of ["a", "b", "c"]) source.store(`${source.root}d/sub/${name}`, name);
+    const rows = new Map<string, MoveRow>();
+    const sides = () => ({
+      source: source.side(),
+      target: target.side(),
+      leaving: true,
+      journal: {
+        previous: structuredClone(rows),
+        async put(row: MoveRow) {
+          rows.set(row.sourceUrl, structuredClone(row));
+        },
+      },
+    });
+    const first = sides();
+    const plan = await planMigration(first);
+    const stop = new AbortController();
+    const stopped = await executeMigration(finalizePlan(plan, resolve(plan)), {
+      ...first,
+      signal: stop.signal,
+      onProgress({ phase, done }) {
+        if (phase === "copy" && done === 2) stop.abort();
+      },
+    });
+    const dir = `${target.root}d/sub/`;
+    const kept = `${dir}a`;
+    expect(stopped).toMatchObject({ cancelled: true, copied: [kept, `${dir}b`] });
+    const edited = choice === "keep mine" || choice === "keep both";
+    if (edited) target.store(kept, "owner edit");
+    const before = target.data.get(kept);
+    const rule = target.access.get(target.acl(kept));
+    const parent = `${target.root}d/`;
+    const ownRule = await acl(target, parent, policy(grant()));
+    const next = sides();
+    const again = await planMigration(next);
+    const answers = resolve(again, choice === "keep mine" ? { "target-exists": "skip" } : {});
+    const leave = choice === "never copied" ? "c" : "a";
+    const result = await executeMigration(
+      finalizePlan(again, answers, edited ? [] : [`${source.root}d/sub/${leave}`]),
+      {
+        ...next,
+        onProgress({ phase, current }) {
+          if (choice === "later rule edit" && phase === "verify" && current === parent)
+            target.setAcl(parent, ownRule);
+        },
+      },
+    );
+    expect(result).toMatchObject({ failed: [], verified: true });
+    expect(result.unshared).toBeUndefined();
+    expect(await target.permissions(`${dir}b`)).toEqual(new Set(["read"]));
+    if (choice === "never copied") {
+      expect(target.data.has(`${dir}c`)).toBe(false);
+      expect(await target.permissions(parent)).toEqual(new Set(["read"]));
+      expect(await target.permissions(dir)).toEqual(new Set(["read"]));
+      expect(result.stillPrivate).toBeUndefined();
+      return;
+    }
+    expect(target.data.get(kept)).toBe(before);
+    expect(target.access.get(target.acl(kept))).toBe(rule);
+    expect(await target.permissions(kept)).toEqual(new Set());
+    expect(await target.permissions(`${dir}c`)).toEqual(new Set(["read"]));
+    const confirmed = choice === "later rule edit" ? [dir] : [parent, dir];
+    for (const url of confirmed) expect(await target.permissions(url)).toEqual(new Set());
+    expect(result.stillPrivate?.toSorted()).toEqual(confirmed);
+    expect(result.foldersWithKeptItems?.toSorted()).toEqual(confirmed);
+    for (const path of paths) expect(rows.get(source.root + path)?.pending).toBe(false);
+    if (choice === "keep both") expect(result.copied).toContain(`${dir}a-from-old-pod`);
+  });
+
 it("can close the tab after every delivered request and resume without a broader permission at any write", async () => {
   const attempt = async (cut: number) => {
     const { source, target, sides, check } = await example();

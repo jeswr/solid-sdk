@@ -520,6 +520,24 @@ describe("choosing what to move", () => {
     expect(big.getByText(/ask its service for more room/)).toBeVisible();
   });
 
+  it("finishes with a reason for keeping a folder private after a copied file was left out", async () => {
+    const folder = `${fresh}photos/`;
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [`${fresh}notes.txt`],
+      skipped: [{ url: `${old}photos/me.jpg`, reason: reasons.leftOut }],
+      stillPrivate: [folder],
+      foldersWithKeptItems: [folder],
+    });
+    await review();
+    await run();
+    expect(screen.getByText("Still private in your new pod (1)")).toBeVisible();
+    expect(screen.getByText(/Sharing this folder could reveal/)).toBeVisible();
+    expect(screen.queryByText(/stayed only in your old pod/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove move record" })).toBeVisible();
+  });
+
   it("ends a resumed move that found everything there like any other", async () => {
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,

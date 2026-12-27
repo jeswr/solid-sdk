@@ -123,6 +123,8 @@ export interface MigrationResult {
   sharingLeft?: string[];
   /** New or existing items confirmed private instead of receiving the old sharing. */
   stillPrivate?: string[];
+  /** Of those, folders kept private to respect a choice about an existing child. */
+  foldersWithKeptItems?: string[];
   /** Possible empty items we could not safely remove or confirm gone. */
   cleanup?: string[];
   /** Copies whose planned sharing is not set yet. The next run in this browser may finish it. */

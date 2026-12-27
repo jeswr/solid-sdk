@@ -150,6 +150,7 @@ function readPreviousRun(): RunReport | null {
         ![
           result.oldLinks,
           result.stillPrivate,
+          result.foldersWithKeptItems,
           result.sharingLeft,
           result.folders,
           result.cleanup,
@@ -292,7 +293,9 @@ function outcome({ plan, target }: RunReport, result: MigrationResult) {
   const there = new Set(result.copied);
   const halted = plan?.resources?.find(({ sourceUrl }) => sourceUrl === stoppedAt);
   return {
-    uncertain: result.skipped.some(({ reason }) => uncertainCopies.has(reason)),
+    uncertain:
+      !!result.foldersWithKeptItems?.length ||
+      result.skipped.some(({ reason }) => uncertainCopies.has(reason)),
     /** One when the run stopped at a file, which then did not arrive. */
     unfinished: Number(halted?.kind === "resource" && !there.has(halted.targetUrl)),
     /** Copies that could not keep their name, so that they can be found. */
@@ -503,7 +506,11 @@ function ResultView({ report }: { report: RunReport }) {
             </details>
           )}
           {result.stillPrivate && (
-            <StillPrivate urls={result.stillPrivate} root={report.target.root} />
+            <StillPrivate
+              urls={result.stillPrivate}
+              root={report.target.root}
+              foldersWithKeptItems={result.foldersWithKeptItems}
+            />
           )}
           {result.oldLinks && <OldLinks urls={result.oldLinks} />}
           {result.cleanup && (

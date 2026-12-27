@@ -123,6 +123,8 @@ export interface ExecutionState {
     decision?: OptionId;
     skipped: boolean;
     leftOut: boolean;
+    /** Original item the person left out or chose to keep beside the copy. */
+    keptTarget?: string | undefined;
     /** A folder that is there already: it stays as it is, and its contents go into it. */
     kept: boolean;
     /** The new pod has this very file, still private, so only its old sharing is missing. */
@@ -1487,6 +1489,10 @@ function* review(
       policy,
       skipped: skip,
       leftOut,
+      keptTarget:
+        planned.exists && (isOut || resource.targetUrl !== planned.resource.targetUrl)
+          ? planned.resource.targetUrl
+          : undefined,
       kept,
       shareOnly,
       finishes,

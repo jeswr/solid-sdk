@@ -125,7 +125,16 @@ export function TooBig({ count }: { count: number }) {
 }
 
 /** Only the new owner can open these items, based on the final permission check. */
-export function StillPrivate({ urls, root }: { urls: readonly string[]; root: string }) {
+export function StillPrivate({
+  urls,
+  root,
+  foldersWithKeptItems,
+}: {
+  urls: readonly string[];
+  root: string;
+  foldersWithKeptItems?: readonly string[] | undefined;
+}) {
+  const held = new Set(foldersWithKeptItems);
   return (
     <details open>
       <summary>Still private in your new pod ({urls.length.toLocaleString()})</summary>
@@ -136,6 +145,9 @@ export function StillPrivate({ urls, root }: { urls: readonly string[]; root: st
         {urls.slice(0, 200).map((url) => (
           <li key={url} className="report-path">
             {podPath(url, root)}
+            {held.has(url) && (
+              <span> Sharing this folder could reveal files you left out or chose to keep.</span>
+            )}
           </li>
         ))}
       </ul>

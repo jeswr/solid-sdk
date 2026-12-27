@@ -1050,6 +1050,10 @@ export async function executeMigration(
         )
         .map((e) => [e.state.resource.targetUrl, e]),
     );
+    const keptItems = new Set(
+      resources.flatMap((entry) => (entry.keptTarget ? [entry.keptTarget] : [])),
+    );
+    const foldersWithKeptItems = new Set<string>();
     // Check the original after the grant intent has committed (also on each
     // retry), and once more after reading the copy back for the final receipt.
     // A stale copy must not count as an arrival or unlock a parent folder.
@@ -1066,7 +1070,14 @@ export async function executeMigration(
       for (const parentUrl of pending) {
         for (const child of await targetMembers(state.target, parentUrl, opts.signal)) {
           const entry = accounted.get(child);
-          if (!entry) return false;
+          if (!entry) {
+            // A deliberate omission that is actually in this listing is
+            // final. Carry that decision up through nested folders. An
+            // unexpected child or a transient failure can still be retried.
+            if (keptItems.has(child) || foldersWithKeptItems.has(child))
+              foldersWithKeptItems.add(folder);
+            return false;
+          }
           if (state.targetSystem === "wac") {
             if (
               !(await readAccess(
@@ -1119,7 +1130,12 @@ export async function executeMigration(
         if (sharesMembers && !(await canShareFolder(current, policy))) {
           finalDocs.set(current, { policy: ownerPolicy(state.target.ownerWebId, true) });
           stillPrivate.add(current);
-          log("warn", `Sharing left unchanged because this folder's contents changed: ${current}`);
+          log(
+            "warn",
+            foldersWithKeptItems.has(current)
+              ? `Sharing this folder could reveal items you left out or kept: ${current}`
+              : `Sharing left unchanged because this folder's contents changed: ${current}`,
+          );
           return false;
         }
         if (entry.opens) await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
@@ -1175,6 +1191,7 @@ export async function executeMigration(
       );
       if (!shared) {
         accounted.delete(current);
+        if (foldersWithKeptItems.has(current)) waiting.delete(current);
         return;
       }
       waiting.delete(current);
@@ -1254,6 +1271,8 @@ export async function executeMigration(
       }
       const privateCopies = [...stillPrivate].filter((url) => confirmed.has(url));
       if (privateCopies.length) result.stillPrivate = privateCopies;
+      const held = privateCopies.filter((url) => foldersWithKeptItems.has(url));
+      if (held.length) result.foldersWithKeptItems = held;
       const waiting = waitingForRoom.filter((url) => confirmed.has(url));
       if (waiting.length) result.sharingLeft = waiting;
     }
