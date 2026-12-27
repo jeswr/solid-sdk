@@ -2176,26 +2176,40 @@ export async function purgeExpired(
   const now = (options.now ?? new Date()).getTime();
   const days = options.days ?? 30;
   const cutoff = now - days * DAY;
-  const invalid: BatchResult<TrashEntry>["failed"] = [];
-  const expired: TrashEntry[] = [];
+  const done: TrashEntry[] = [];
+  const failed: BatchResult<TrashEntry>["failed"] = [];
+  const warnings: TrashIndexWarning[] = [];
   const entries = await listTrash(client, driveRoot, {
-    onInvalid: (error) => invalid.push({ url: error.url, error }),
+    onInvalid: (error) => failed.push({ url: error.url, error }),
   });
+  let remaining = options.limit ?? 50;
+  const expired: TrashEntry[] = [];
+  const flush = async () => {
+    const batch = await deleteForever(client, driveRoot, expired);
+    done.push(...batch.done);
+    failed.push(...batch.failed);
+    if (batch.warnings) warnings.push(...batch.warnings);
+    // A board can lack recorded versions indefinitely. Leave it in Trash
+    // without using a place needed for another eligible item.
+    remaining -=
+      expired.length -
+      batch.failed.filter(({ error }) => error instanceof BoardFilesKeptError).length;
+    expired.length = 0;
+  };
   for (const entry of entries.filter(
     (entry) => entry.status !== "partial" && entry.trashedAt.getTime() < cutoff,
   )) {
-    if (expired.length >= (options.limit ?? 50)) break;
+    if (remaining <= 0) break;
     try {
       if (!isBoardOriginal(client, entry.original) || (await boardExpired(client, entry, days)))
         expired.push(entry);
     } catch (error) {
-      invalid.push({ url: entry.url, error });
+      failed.push({ url: entry.url, error });
     }
+    if (expired.length >= remaining) await flush();
   }
-  if (expired.length === 0) return { done: [], failed: invalid };
-  const result = await deleteForever(client, driveRoot, expired);
-  result.failed.push(...invalid);
-  return result;
+  if (expired.length) await flush();
+  return { done, failed, ...(warnings.length ? { warnings } : {}) };
 }
 
 // ---------------------------------------------------------------- recent

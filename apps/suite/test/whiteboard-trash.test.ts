@@ -865,6 +865,51 @@ it.each([
   expect(await trash()).toHaveLength(1);
 });
 
+it.each([
+  "unrecorded history",
+  "unversioned child",
+])("counts only verified boards towards the cleanup limit (%s)", async (reason) => {
+  const { boards, board, client, server, pod, status, trash, refusing } = await setup(
+    (url, method, response) => {
+      if (
+        reason === "unversioned child" &&
+        method === "HEAD" &&
+        url.includes(".versions/") &&
+        url.endsWith(".excalidraw")
+      )
+        response.headers.delete("etag");
+      return response;
+    },
+  );
+  const now = Date.now();
+  const files = [`${DRIVE}next.txt`, `${DRIVE}last.txt`];
+  for (const [index, url] of files.entries()) {
+    expect((await pod.fetch(url, { method: "PUT", body: "Old file" })).ok).toBe(true);
+    const moved = await driveOperations.trashItems(client, DRIVE, [await client.stat(url)], {
+      now: new Date(now - (index + 1) * 5000),
+      webId: DEMO_WEBID,
+    });
+    expect(moved.failed).toEqual([]);
+  }
+  await boards.remove(
+    board,
+    undefined,
+    undefined,
+    reason === "unrecorded history" ? [] : undefined,
+  );
+  expect((await trash()).map((entry) => entry.original)).toEqual([board.id, ...files]);
+  server.now = now + 31 * 86400000;
+  refusing.when = (method, url) =>
+    reason === "unrecorded history" && method === "PUT" && url === `${DRIVE}.trash/index.ttl`;
+  const result = await purgeExpired(client, DRIVE, { now: new Date(server.now), limit: 1 });
+  expect(result.failed[0]?.error).toBeInstanceOf(driveOperations.BoardFilesKeptError);
+  expect(result.done.map((entry) => entry.original)).toEqual([files[0]]);
+  if (reason === "unrecorded history") expect(result.warnings).toHaveLength(1);
+  refusing.when = () => false;
+  expect((await trash()).map((entry) => entry.original)).toEqual([board.id, files[1]]);
+  expect(await status(board.blob)).toBe(200);
+});
+
 it("keeps a board for thirty whole days and checks the drawing before disposal", async () => {
   const { boards, board, trash, client, pod, server, status } = await setup();
   await boards.remove(board);
