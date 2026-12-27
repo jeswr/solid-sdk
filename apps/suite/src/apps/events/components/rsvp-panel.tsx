@@ -274,10 +274,9 @@ function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = f
             const post = async (now: Invitation) => {
               if (!canFinish()) return;
               // Tabs that opened the same invitation before either sent a reply now share a key.
-              reply.guestKey =
-                (live.current && syncAnswers()) ||
-                keyIn(readAnswers(session?.webId, event.url)) ||
-                reply.guestKey;
+              const shared =
+                (live.current && syncAnswers()) || keyIn(readAnswers(session?.webId, event.url));
+              if (shared) reply.guestKey = shared;
               const result = await appendRsvp(
                 async (input, init) => {
                   const response = await fetch(input, init);

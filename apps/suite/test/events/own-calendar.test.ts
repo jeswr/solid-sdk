@@ -1209,7 +1209,7 @@ it.each([
   await answer(event, RSVP_RESPONSE.yes);
   const send = session.fetch;
   let delayed: (() => Promise<number>) | undefined;
-  session.fetch = async (input, init) => {
+  (session as { fetch: typeof send }).fetch = async (input, init) => {
     if (delayed || init?.method !== "DELETE" || !isEntryDocument(String(input)))
       return send(input, init);
     const original = await send(input);

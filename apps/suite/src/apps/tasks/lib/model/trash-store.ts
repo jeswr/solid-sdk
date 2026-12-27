@@ -58,8 +58,7 @@ export async function changeTrashState(
   copy: Resource,
   step:
     | { phase: "deleting"; target?: Resource }
-    | { phase: "interrupted"; settled?: boolean }
-    | { phase: "purging" }
+    | { phase: "interrupted" | "purging"; settled?: boolean | undefined }
     | { phase: "restoring"; destination: string }
     | { phase: undefined; deletedAt?: Date; settled?: boolean | undefined },
 ) {
