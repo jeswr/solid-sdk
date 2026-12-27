@@ -466,6 +466,8 @@ describe('a page that is already a bookmark', () => {
       ['tags', 'art, later, new'],
       ['description', 'Stored details'],
       ['title', `${HTML} with more`],
+      ['title', HTML.slice(1)],
+      ['title', HTML.replace('src=x', 'src=y')],
     ])('asks before taking the edited %s to another pod', async (name, value) => {
       await show();
       type(name, value);
@@ -500,6 +502,24 @@ describe('a page that is already a bookmark', () => {
       expect(field('account').value).toBe('1');
       expect(field('note').value).toBe('My note with an extra line');
       expect(count('SOLID_SAVE_CHECK')).toBe(1);
+    });
+
+    it.each([
+      'deleted',
+      'cleared',
+    ])('keeps the origin of an edited private note when the stored one is %s', async (how) => {
+      await show();
+      type('note', 'My note with my edit');
+      answers.SOLID_SAVE_UPDATE = { changed: true };
+      answers.SOLID_SAVE_CHECK =
+        how === 'deleted' ? { checked: true } : found({ note: '', etag: '"2"' });
+      await press('Save changes');
+      expect(field('note').value).toBe('My note with my edit');
+      type('account', '2');
+      expect(root.querySelector('dialog')?.open).toBe(true);
+      expect(field('account').value).toBe('1');
+      await press('Keep editing here');
+      expect(field('note').value).toBe('My note with my edit');
     });
   });
 

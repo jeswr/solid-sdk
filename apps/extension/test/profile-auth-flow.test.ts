@@ -17,6 +17,7 @@ let discovery: Record<string, unknown>;
 let storage: Map<string, unknown>;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 let exchangeSucceeds: boolean;
+let tokenFields: Record<string, unknown>;
 /** The `iss` values in the provider's answer. */
 let answeredBy: string[];
 let stalled: string | undefined;
@@ -29,6 +30,7 @@ beforeEach(() => {
   claims = {};
   storage = new Map([['solid:session', { accessToken: 'fixture-legacy-unchanged' }]]);
   exchangeSucceeds = true;
+  tokenFields = {};
   answeredBy = [ISSUER];
   stalled = undefined;
   discovery = {};
@@ -101,6 +103,7 @@ beforeEach(() => {
         refresh_token: 'fixture-refresh',
         id_token: await mintIdToken(),
         expires_in: 3600,
+        ...tokenFields,
       });
     }
     throw new Error('Unexpected fixture URL');
@@ -138,6 +141,72 @@ describe('profile-owned auth credentials', () => {
       'Token exchange failed',
     );
     expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
+  });
+
+  it.each([
+    { access_token: ' ' },
+    { refresh_token: '' },
+    { expires_in: -1 },
+    { expires_in: '3600' },
+    { expires_in: null },
+    { error: 'invalid_grant' },
+  ])('does not accept unusable initial credentials (%j)', async (fields) => {
+    tokenFields = fields;
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow(/usable token/);
+    expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
+  });
+
+  it.each([
+    'login',
+    'refresh',
+  ])('counts time spent waiting for a %s reply against its lifetime', async (mode) => {
+    const { session, keyPair } = await profileCredentials();
+    tokenFields = { expires_in: 2 };
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const provider = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (mode === 'refresh') {
+        clock.mockReturnValue(now + 3000);
+        return Response.json({ access_token: 'expired', expires_in: 2 });
+      }
+      if (String(input) === JWKS) clock.mockReturnValue(now + 3000);
+      return provider(input, init);
+    });
+    try {
+      const pending =
+        mode === 'login'
+          ? initiateLogin({ webId: WEBID, clientId: CLIENT })
+          : refreshSession(session, keyPair);
+      await expect(pending).rejects.toThrow(/usable token/);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('stops reading a provider response that exceeds the sign-in document limit', async () => {
+    const { session, keyPair } = await profileCredentials();
+    const cancel = vi.fn();
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream(
+          {
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(JSON.stringify({ access_token: 'a'.repeat(1_000_000) })),
+              );
+            },
+            pull(controller) {
+              controller.close();
+            },
+            cancel,
+          },
+          { highWaterMark: 0 },
+        ),
+      ),
+    );
+    await expect(refreshSession(session, keyPair)).rejects.toThrow(/usable token/);
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it('signs in with the token shapes of other providers', async () => {

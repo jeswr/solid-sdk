@@ -14,6 +14,7 @@ import {
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, type Store } from "n3";
 import { z } from "zod";
+import { strongWriteEtag, WRITE_ETAG_REQUIRED } from "../generic-mutation.js";
 import { MemoryNode } from "../memory-context.js";
 import type { PodPort } from "../pod-port.js";
 import { defineTool, type PodTool, READ_HINTS } from "../tool.js";
@@ -23,6 +24,7 @@ import {
   type AppReader,
   itemId,
   itemUrl,
+  limitChange,
   linkedId,
   withAppReader,
 } from "./reader.js";
@@ -89,11 +91,14 @@ export async function readLists(pod: PodPort, reader: AppReader): Promise<TaskLi
     reader.files(new URL(FOLDER, pod.root).href),
   ]);
   const urls = new Set(usual.filter((url) => url.endsWith(".ttl")));
+  const folders = new Set([new URL(FOLDER, pod.root).href]);
   for (const entry of registered) {
     if (entry.instance) urls.add(entry.instance);
-    if (entry.container)
+    if (entry.container && !folders.has(entry.container)) {
+      folders.add(entry.container);
       for (const url of await reader.files(entry.container))
         if (url.endsWith(".ttl")) urls.add(url);
+    }
   }
   const lists = await reader.each(
     urls,
@@ -509,7 +514,7 @@ export function taskTools(
           allowShared: z.boolean().optional().describe(ALLOW_SHARED),
         }),
         outputSchema: z.object({ updated: taskShape, hint: hintField }),
-        async handler(input) {
+        handler: limitChange(pod, "tasks_list", async (pod, input) => {
           const at = clock(input.timeZone, defaultZone);
           const { done, title, due, dueTime, notes, priority } = input;
           if ([done, title, due, notes, priority].every((value) => value === undefined))
@@ -522,11 +527,11 @@ export function taskTools(
             throw new EverydayToolError("dueTime needs due, the day it is due.");
           // Before anything is read, so that a wrong day is refused at once.
           if (due && due !== "none") resolveDue(due, dueTime === "none" ? undefined : dueTime, at);
-          const lookup = () => findTask(pod, input.id);
           if (input.stopRepeating && !done)
             throw new EverydayToolError("stopRepeating goes with done: true.");
+          const initial = await findTask(pod, input.id);
           if (done && !input.stopRepeating) {
-            const document = await lookup();
+            const document = initial;
             const task = parseTask(document.url, document.dataset);
             if (
               task?.state === "open" &&
@@ -539,9 +544,15 @@ export function taskTools(
               return jsonResult(await completeRepeat(pod, document, task, at));
             }
           }
+          let current = initial;
+          let original: TaskData | undefined;
+          let originalDay: string | undefined;
           const { document, data } = await updateDocument(
             pod,
-            lookup,
+            async () => {
+              if (original) current = await findTask(pod, input.id);
+              return current;
+            },
             {
               listTool: "tasks_list",
               missing: MISSING,
@@ -554,6 +565,26 @@ export function taskTools(
               const before = parseTask(document.url, dataset);
               if (!before)
                 throw new EverydayToolError("That id is not a task. Use an id from tasks_list.");
+              // Merge unrelated edits only. A 412 is not permission to replace
+              // a newer title, note, priority or date that the caller never saw.
+              const day = dueDay(dataset, document.url);
+              if (
+                original &&
+                ((title !== undefined && original.title !== before.title) ||
+                  (notes !== undefined && original.description !== before.description) ||
+                  (priority !== undefined && original.priority !== before.priority) ||
+                  (due !== undefined &&
+                    (originalDay !== day ||
+                      original.dueDate?.getTime() !== before.dueDate?.getTime())) ||
+                  (done !== undefined && original.state !== before.state) ||
+                  original.project !== before.project ||
+                  original.created?.getTime() !== before.created?.getTime())
+              )
+                throw new EverydayToolError(
+                  "Someone else changed this task at the same time, so nothing was saved. Check tasks_list before trying again.",
+                );
+              original = before;
+              originalDay = day;
               const repeats = schedulingLinks(dataset, document.url, "recurrence");
               if (done && before.state === "open") {
                 // Someone may have made it repeat since it was looked at above.
@@ -607,9 +638,8 @@ export function taskTools(
               return { document, data, newText };
             },
           );
-          const list = await listName(pod, data.project);
-          return jsonResult({ updated: describe(pod, document, data, list, at) });
-        },
+          return jsonResult({ updated: describe(pod, document, data, current.list, at) });
+        }),
       },
       readOnly,
     ),
@@ -619,8 +649,9 @@ export function taskTools(
 const MISSING = "There is no such task any more. Use tasks_list to find its current id.";
 
 /** Finish one round of a repeating task: keep the finished one, and move the task on. */
-async function completeRepeat(pod: PodPort, document: AppDocument, task: TaskData, at: Clock) {
+async function completeRepeat(pod: PodPort, document: ListedTask, task: TaskData, at: Clock) {
   requireKnownZone(at, "the next date is worked out in it");
+  if (!document.etag || !strongWriteEtag(document.etag)) throw new Error(WRITE_ETAG_REQUIRED);
   const { url } = document;
   const before = describe(pod, document, task, "", at);
   const { copy, next } = await completeRepeating(document, {
@@ -649,7 +680,7 @@ async function completeRepeat(pod: PodPort, document: AppDocument, task: TaskDat
     }));
   await replaceDocument(pod, document, document.dataset, { listTool: "tasks_list", undone });
   const data = parseTask(url, document.dataset) as TaskData;
-  const updated = describe(pod, document, data, await listName(pod, data.project), at);
+  const updated = describe(pod, document, data, document.list, at);
   return {
     updated,
     hint: next
@@ -658,8 +689,10 @@ async function completeRepeat(pod: PodPort, document: AppDocument, task: TaskDat
   };
 }
 
+type ListedTask = AppDocument & { list: string };
+
 /** The task an id names, directly in the folder of one of the lists the Tasks app shows. */
-async function findTask(pod: PodPort, id: string): Promise<AppDocument> {
+async function findTask(pod: PodPort, id: string): Promise<ListedTask> {
   const url = itemUrl(pod, id, "tasks_list");
   if (itemId(pod, url).startsWith("integrations/"))
     throw new EverydayToolError(
@@ -669,16 +702,18 @@ async function findTask(pod: PodPort, id: string): Promise<AppDocument> {
   return withAppReader(pod, async (reader) => {
     if (!reader.allowed(url)) throw new EverydayToolError(MISSING);
     const lists = await readLists(pod, reader);
-    if (lists.some(({ tasks, archived }) => !archived && tasks === folder)) {
+    const list = lists.find(({ tasks, archived }) => !archived && tasks === folder);
+    if (list) {
       const document = await reader.document(url);
       if (document?.url !== url) throw new EverydayToolError(MISSING);
-      return document;
+      return { ...document, list: list.name };
     }
     if (reader.closed) throw maybeUnreadable("That task's list", reader.closed, "Tasks");
     if (reader.partial)
       throw new EverydayToolError(
         "The pod took too long to list its task lists, so nothing was changed. Try again.",
       );
+    if (!lists.length) throw new EverydayToolError(MISSING);
     throw new EverydayToolError(
       "That id is not a task in the person's lists. Use an id from tasks_list.",
     );
@@ -728,23 +763,10 @@ export async function removeTask(
       `This task has ${holds}, which would be lost, so nothing was removed. Ask the person to delete it in the Tasks app, or complete it instead with tasks_update.`,
     );
   await replaceDocument(pod, document, null, { listTool: "tasks_list" });
-  const details = describe(pod, document, task, await listName(pod, task.project), at);
+  const details = describe(pod, document, task, document.list, at);
   return {
     removed: details.title,
     details: { ...details, notes: block(task.description, 10_000) },
     hint: `The Tasks app keeps no copy. If it was a mistake, tasks_add can add it again from these details.${details.repeats ? " It repeated, which only the Tasks app can set up again." : ""}`,
   };
-}
-
-/** The name of the list a changed task is on; the change is saved whether or not this works. */
-async function listName(pod: PodPort, project: string | undefined): Promise<string> {
-  if (!project) return "";
-  try {
-    return await withAppReader(pod, async (reader) => {
-      const document = await reader.document(project.split("#")[0] as string);
-      return line(document && parseTracker(document.url, document.dataset)?.title);
-    });
-  } catch {
-    return "";
-  }
 }

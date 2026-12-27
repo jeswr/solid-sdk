@@ -129,13 +129,17 @@ waited for: the import then ends with its answer as `ResourceWriteError` or `Rdf
 adding the file again carries on. Cancelling the run ends a wait for the writer; the 30 seconds for
 confirming a document and the 10 for removing one go on during it.
 
-- A 429 was not carried out, so any request is sent again.
+- After a 429 the writer retries reads and conditional document changes. It stops an
+  unversioned document PUT or DELETE because someone may have changed the file during the wait.
 - A 503 can come from a gateway after the pod has carried the request out. Of the writes only a PUT
   with `If-None-Match: *` or a strong `If-Match` is sent again, after a HEAD shows the document
   still missing or still at that version. A 412 after that is reported as the 503, never as "it was
   there already", because the stored document may be this import's own.
-- Before a document is sent again its destination is proven private again, and the session is asked
-  again whether it has refused further writes: sharing can change during the wait.
+- Before resending a document, the writer checks its destination and the session's permission
+  to continue. A sync ACL retry also checks that the same WAC link still applies.
+- If a private PUT may have reached the pod without a usable reply, the writer checks access
+  again. If that check fails it warns of possible exposure. Without a receipt it leaves the
+  file in place, since a version observed later may belong to someone else.
 
 `createStoragePodWriter` takes a finished storage client and sends each request once, and so does
 the command line, whose `--watch` runs again by itself.

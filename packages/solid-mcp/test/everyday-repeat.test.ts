@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** Ticking off a repeating task: the finished copy, the next date, and what can go wrong. */
 import { parseTask } from "@jeswr/solid-task-model";
 import { NS } from "@jeswr/suite-vocab";
@@ -122,8 +123,39 @@ describe("completing a repeating task", () => {
     };
     expect(await refused(failing)).toMatch(/half made.*tasks_list/);
     expect(tasks()).toHaveLength(2);
+    const copy = tasks().find((path) => path !== ID) as string;
+    const unreadableCopy: PodPort = {
+      ...pod.port,
+      async read(target, options) {
+        if (target === url(copy)) throw Object.assign(new Error("unreadable"), { status: 503 });
+        return pod.port.read(target, options);
+      },
+    };
+    expect(await refused(unreadableCopy)).toMatch(/could not all be read.*nothing was changed/i);
+    expect(tasks()).toHaveLength(2);
     expect((await complete()).updated.due).toBe("2027-01-12");
     expect(tasks()).toHaveLength(2);
+  });
+
+  it("checks the original version before creating a finished copy", async () => {
+    await bins('s:frequency "WEEKLY"');
+    const write = vi.fn(pod.port.write);
+    const remove = vi.fn<PodPort["delete"]>(async () => {
+      throw new Error("refused");
+    });
+    const port: PodPort = {
+      ...pod.port,
+      write,
+      delete: remove,
+      async read(target, options) {
+        const read = await pod.port.read(target, options);
+        return target === url(ID) ? { ...read, etag: 'W/"old"' } : read;
+      },
+    };
+    expect(await refused(port)).toMatch(/ETag/);
+    expect(write).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(tasks()).toEqual([ID]);
   });
 
   it("takes the copy back when someone else changed the task meanwhile", async () => {

@@ -2283,6 +2283,35 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     expect(idbMeta.size).toBe(0);
   });
 
+  it.each([
+    'before the send',
+    'during the response',
+  ])('stops a page fetch when the account expires %s, even with a live site grant', async (when) => {
+    const { a } = await twoProfiles();
+    await loadWorker();
+    const now = vi.spyOn(Date, 'now');
+    const nonce = vi.spyOn(FakeReplicaDb.prototype, 'getNonce').mockImplementationOnce(async () => {
+      if (when === 'before the send') now.mockReturnValue(a.session.expiresAt);
+      return undefined;
+    });
+    fetchImpl = async () => {
+      now.mockReturnValue(a.session.expiresAt);
+      return new Response('private page', { headers: { etag: '"v1"' } });
+    };
+    try {
+      const response = await profileFetch();
+      expect(nonce).toHaveBeenCalledOnce();
+      expect(fetchCalls).toHaveLength(when === 'before the send' ? 0 : 1);
+      expect(response).toHaveProperty('error');
+      expect(response.body).toBeUndefined();
+      expect(cacheStore.size).toBe(0);
+      expect(idbMeta.size).toBe(0);
+    } finally {
+      nonce.mockRestore();
+      now.mockRestore();
+    }
+  });
+
   it('returns passthrough when logout cancels an automatic POST before egress', async () => {
     await twoProfiles();
     await loadWorker();
@@ -2794,6 +2823,40 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     expect((await profileFetch(PROFILE_APP_B)).status).toBe(200);
   });
 
+  it('never redeems a session read just before sign-out', async () => {
+    const { a, b } = await twoProfiles();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...a.session, expiresAt: 0 };
+    const { ProfileStore: Store } = await import('../src/background/core/profile-store');
+    const session = Store.prototype.session;
+    let release!: () => void;
+    let paused = false;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi
+      .spyOn(Store.prototype, 'session')
+      .mockImplementationOnce(session)
+      .mockImplementationOnce(async function (this: ProfileStore, id) {
+        const credentials = await session.call(this, id);
+        paused = true;
+        await held;
+        return credentials;
+      });
+    const pending = profileMessage('SOLID_GET_STATE');
+    try {
+      await vi.waitFor(() => expect(paused).toBe(true));
+      expect(await profileMessage('SOLID_LOGOUT')).toHaveProperty('ok', true);
+    } finally {
+      release();
+      read.mockRestore();
+    }
+    expect(await pending).toMatchObject({ isActive: false });
+    expect(fetchCalls).toHaveLength(0);
+    expect(profileDb.state.records[0].session).toBeNull();
+    expect(profileDb.state.records[1].session).toEqual(b.session);
+  });
+
   it('refreshes each profile with its own key and atomically retains rotated tokens across wake', async () => {
     const { a, b } = await twoProfiles();
     for (const record of profileDb.state.records)
@@ -3032,6 +3095,85 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
       title: `Signed in as ${next === 'profile' ? 'bob' : 'alice'}`,
     });
     expect(badge).toHaveBeenLastCalledWith({ text: ' ' });
+  });
+
+  it.each([
+    'SOLID_LOGOUT',
+    'SOLID_PROFILE_REMOVE',
+  ])('does not let a provider that answers after %s sign that account back in', async (type) => {
+    const { a, b } = await twoProfiles();
+    const answer = await profileCredentials();
+    let done!: () => void;
+    const provider = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    const initiateLogin = vi.fn(async () => {
+      await provider;
+      return { ...answer, name: 'Alice', photoUrl: null };
+    });
+    vi.doMock('../src/background/auth-flow', () => ({ initiateLogin }));
+    await loadWorker();
+    const pending = profileMessage('SOLID_SIGN_IN', { address: a.session.issuer });
+    await vi.waitFor(() => expect(initiateLogin).toHaveBeenCalledOnce());
+    try {
+      expect(await profileMessage(type, { profileId: '1' })).toHaveProperty('ok', true);
+    } finally {
+      done();
+    }
+    expect(await pending).toHaveProperty('error');
+    expect(
+      profileDb.state.records.find((entry) => entry.profile.webId === a.session.webId)?.session ??
+        null,
+    ).toBeNull();
+    expect(profileDb.state.records.find((entry) => entry.profile.id === '2')?.session).toEqual(
+      b.session,
+    );
+    // A new deliberate sign-in remains possible.
+    expect(await profileMessage('SOLID_SIGN_IN', { address: a.session.issuer })).toHaveProperty(
+      'ok',
+      true,
+    );
+  });
+
+  it.each([
+    'solid:origin-grants',
+    'solid:formfill-grants',
+  ])('does not restore grants on a new login after an interrupted sign-out at %s', async (key) => {
+    const { a } = await twoProfiles();
+    const next = await profileCredentials();
+    vi.doMock('../src/background/auth-flow', () => ({
+      initiateLogin: vi.fn(async () => ({ ...next, name: 'Alice', photoUrl: null })),
+    }));
+    const contact = { categories: ['contact'], createdAt: Date.now() };
+    const other = { ...contact, origin: PROFILE_APP_B.origin, profileId: '2' };
+    storage.set('solid:formfill-grants', [
+      { ...contact, origin: PROFILE_APP_A.origin, profileId: '1' },
+      other,
+    ]);
+    await loadWorker();
+    expect((await profileFetch()).status).toBe(200);
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    const failure = vi.spyOn(chrome.storage.local, 'set').mockImplementation(async (values) => {
+      if (key in values) throw new Error('Could not remove grant');
+      return set(values);
+    });
+    try {
+      expect(await profileMessage('SOLID_LOGOUT')).toHaveProperty('error');
+      expect(profileDb.state.records[0].session).toBeNull();
+      expect(await profileMessage('SOLID_LOGIN', { webId: a.session.webId })).toHaveProperty(
+        'error',
+      );
+      expect(profileDb.state.records[0].session).toBeNull();
+    } finally {
+      failure.mockRestore();
+    }
+    expect(await profileMessage('SOLID_LOGIN', { webId: a.session.webId })).toHaveProperty(
+      'ok',
+      true,
+    );
+    expect(await profileFetch()).toHaveProperty('error');
+    expect(storage.get('solid:formfill-grants')).toEqual([other]);
+    expect((await profileFetch(PROFILE_APP_B)).status).toBe(200);
   });
 
   it('keeps a new sign-in when the previous refusal arrives during a database outage', async () => {
@@ -3377,6 +3519,64 @@ describe('saving and signing in by provider belong to the extension’s own wind
     }
     expect(fetchCalls).toEqual([]);
     expect(JSON.stringify([...storage])).toBe(before);
+  });
+
+  it.each([
+    '1',
+    '2',
+  ])('keeps a newer draft for profile %s when a previous save in that panel finishes', async (profileId) => {
+    const { a, b } = await twoProfiles();
+    await loadWorker();
+    Object.assign(chrome.storage, { session: chrome.storage.local });
+    const sender = { ...PROFILE_OWNER, id: EXTENSION_ID, documentId: 'panel' };
+    const draft = { title: 'Story', url: 'https://news.example/story' };
+    const remember = (id: string, note: string) =>
+      sendMessage(
+        {
+          type: 'SOLID_SAVE_LOCAL_DRAFT',
+          form: {
+            draft,
+            typed: { kind: 'bookmark', values: { bookmark: { note } } },
+            profileId: id,
+            webId: id === '1' ? a.session.webId : b.session.webId,
+          },
+        },
+        sender,
+      );
+    const { SaveWorker } = await import('../src/background/save/worker');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const save = vi.spyOn(SaveWorker.prototype, 'handle').mockImplementation(async () => {
+      await gate;
+      return { ok: true };
+    });
+    const commit = () =>
+      sendMessage(
+        {
+          type: 'SOLID_SAVE_COMMIT',
+          profileId: '1',
+          item: { ...draft, kind: 'bookmark', note: 'First' },
+        },
+        sender,
+      );
+    try {
+      expect(await remember('1', 'First')).toEqual({ ok: true });
+      const pending = commit();
+      await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+      expect(await remember(profileId, 'Newer')).toEqual({ ok: true });
+      release();
+      expect(await pending).toEqual({ ok: true });
+      expect(JSON.stringify(storage.get('solid:sign-in'))).toContain('Newer');
+      expect(await commit()).toEqual({ ok: true });
+      expect(JSON.stringify(storage.get('solid:sign-in')).includes('Newer')).toBe(
+        profileId !== '1',
+      );
+    } finally {
+      release();
+      save.mockRestore();
+    }
   });
 
   it('accepts only an identified save window and its verified account for recovery', async () => {

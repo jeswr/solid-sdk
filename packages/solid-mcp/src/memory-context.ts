@@ -8,6 +8,7 @@ import { requirePodScopedUrl, requirePodScopedWriteUrl } from "./auth.js";
 import { MAX_CONTENT_BYTES } from "./content.js";
 import { CLIENT_IRI_REQUIRED, POLICY_MISSING, PodOutput } from "./output.js";
 import { personalAclOptions } from "./personal-data.js";
+import { beginPrivateWrite } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
 
 /** Operator-supplied identity; never take deletion authority from tool arguments. */
@@ -95,7 +96,7 @@ export function memoryContext(pod: PodPort, readOnly: boolean, client?: MemoryCl
     },
     delete: (url, cond) => pod.delete(mutationTarget(url), cond),
   };
-  const store = new NanopubStore(port, personalAclOptions(pod));
+  const store = new NanopubStore(port, { ...personalAclOptions(pod), beginPrivateWrite });
   return { store, port, reads, output, client };
 }
 

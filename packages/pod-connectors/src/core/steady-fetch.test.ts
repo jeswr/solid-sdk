@@ -67,6 +67,90 @@ describe("a pod transport for a busy server", () => {
     expect(transport).toHaveBeenCalledTimes(5);
   });
 
+  it("keeps the original target, bytes and validator while the caller reuses its buffers", async () => {
+    const url = new URL(URL_);
+    const headers = new Headers({ "if-match": '"v1"' });
+    const bytes = new Uint8Array([65, 66, 67]);
+    const init = { method: "PUT", headers, body: bytes.subarray(1) };
+    const attempts: unknown[] = [];
+    const transport: typeof fetch = async (input, options) => {
+      attempts.push([
+        String(input),
+        options?.method,
+        new Headers(options?.headers).get("if-match"),
+        ...Array.from(options?.body as Uint8Array),
+      ]);
+      return attempts.length === 1 ? busy(429) : status(201);
+    };
+    const answer = createSteadyFetch(transport)(url, init);
+    await vi.advanceTimersByTimeAsync(500);
+    url.pathname = "/another";
+    init.method = "POST";
+    headers.delete("if-match");
+    bytes.fill(90);
+    await vi.advanceTimersByTimeAsync(500);
+    expect((await answer).status).toBe(201);
+    expect(attempts).toEqual([
+      [URL_, "PUT", '"v1"', 66, 67],
+      [URL_, "PUT", '"v1"', 66, 67],
+    ]);
+  });
+
+  it("never dispatches when already cancelled", async () => {
+    const { transport } = server();
+    const send = createSteadyFetch(transport);
+    await expect(send(URL_, { signal: AbortSignal.abort(new Error("stop")) })).rejects.toThrow(
+      "stop",
+    );
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "ArrayBuffer",
+    "URLSearchParams",
+  ])("repeats the original %s even if its contents are changed", async (kind) => {
+    const params = new URLSearchParams("a=b");
+    const bytes = new TextEncoder().encode("a=b");
+    const body = kind === "ArrayBuffer" ? bytes.buffer : params;
+    const sent: string[] = [];
+    const send = createSteadyFetch(async (input, init) => {
+      sent.push(await new Request(input, init).text());
+      return sent.length === 1 ? busy(429) : status(201);
+    });
+    const answer = send(URL_, { method: "PUT", body });
+    await vi.advanceTimersByTimeAsync(500);
+    bytes.fill(0);
+    params.set("a", "changed");
+    await vi.advanceTimersByTimeAsync(500);
+    expect((await answer).status).toBe(201);
+    expect(sent).toEqual(["a=b", "a=b"]);
+  });
+
+  it("stops waiting for a retry guard when cancelled", async () => {
+    const { transport } = server(busy(429));
+    const stop = new AbortController();
+    const guard = Promise.withResolvers<void>();
+    const send = createSteadyFetch(transport, stop.signal).rechecking(() => guard.promise);
+    const result = send(URL_, create).catch((reason: unknown) => reason);
+    await vi.advanceTimersByTimeAsync(1_000);
+    stop.abort(new Error("Stopped"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await Promise.race([result, Promise.resolve("still waiting")])).toBe(stop.signal.reason);
+    guard.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
+  it("never retries after a probe answered by another resource", async () => {
+    const head = status(404);
+    Object.defineProperty(head, "url", { value: `${URL_}/other` });
+    const { transport, methods } = server(busy(503), head);
+    const answer = createSteadyFetch(transport)(URL_, create);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await answer).status).toBe(503);
+    expect(methods()).toEqual(["PUT", "HEAD"]);
+  });
+
   it.each(["31", "4294967296"])("does not retry after a delay of %s seconds", async (delay) => {
     const { transport } = server(busy(503, delay));
     const answer = createSteadyFetch(transport)(URL_);
@@ -113,6 +197,7 @@ describe("a pod transport for a busy server", () => {
 
   it.each([
     ["a stream", () => [URL_, { method: "PUT", body: new Blob(["a"]).stream(), duplex: "half" }]],
+    ["a multipart form", () => [URL_, { method: "PUT", body: new FormData() }]],
     ["a Request with a body", () => [new Request(URL_, { method: "PUT", body: "a" })]],
   ] as const)("does not send %s again", async (_name, args) => {
     const { transport } = server(busy(429));

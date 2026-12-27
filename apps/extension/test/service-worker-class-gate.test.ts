@@ -1521,6 +1521,27 @@ describe('Phase-2 requestAccess → consent → grant (wired)', () => {
     );
   }
 
+  it('refuses an approval when the session expires while the consent window is open', async () => {
+    const expiresAt = Date.now() + 60_000;
+    await seedSession({ expiresAt });
+    await loadWorker();
+    fetchImpl = routeFetch;
+    const pending = requestAccess();
+    await firstWindow;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(expiresAt);
+    vi.stubGlobal('navigator', { onLine: false });
+    try {
+      const approval = await approveConsent(0);
+      const result = await pending;
+      expect(approval).toHaveProperty('error');
+      expect(result).toHaveProperty('error');
+      expect(result.webId).toBeUndefined();
+      expect(storage.get('solid:origin-grants')).toEqual([]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it.each(
     ['SOLID_DISCONNECT', 'SOLID_ORIGIN_GRANT_REVOKE'].flatMap((type) =>
       [false, true].map((bound) => ({ type, bound })),
@@ -4261,6 +4282,44 @@ describe('worker-owned class discovery', () => {
     expect(fetchCalls).toHaveLength(1);
   });
 
+  it('does not start a second redemption while the first refusal is being recorded after tab closure', async () => {
+    await seedSession();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    const { ProfileStore: Store } = await import('../src/background/core/profile-store');
+    const session = Store.prototype.session;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let checking = false;
+    fetchImpl = async () => {
+      if (checking) return Response.json({ access_token: 'replacement', expires_in: 3600 });
+      vi.spyOn(Store.prototype, 'session').mockImplementationOnce(async function (
+        this: ProfileStore,
+        id,
+      ) {
+        checking = true;
+        await held;
+        return session.call(this, id);
+      });
+      return new Response(null, { status: 401 });
+    };
+    const pending = request([dataClass], { ...APPX, tab: { id: 75, url: APPX.url } });
+    try {
+      await vi.waitFor(() => expect(checking).toBe(true));
+      removedTab(75);
+      expect(await pending).toHaveProperty('error');
+      expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({
+        isActive: false,
+      });
+      expect(fetchCalls).toHaveLength(1);
+    } finally {
+      release();
+    }
+    await vi.waitFor(() => expect(profileDb.state.records[0].session).toBeNull());
+  });
+
   it('finishes a refusal when the last tab closes during the check for replacement credentials', async () => {
     await seedSession();
     await loadWorker();
@@ -4512,6 +4571,7 @@ describe('worker-owned class discovery', () => {
   it.each([
     'close tab',
     'deadline',
+    'grant expiry changed',
     'expired handoff',
   ] as const)('cancels a refresh during persistence on %s and hands the rotated chain to a later request', async (ending) => {
     await seedSession();
@@ -4556,6 +4616,26 @@ describe('worker-owned class discovery', () => {
       release();
       await vi.advanceTimersByTimeAsync(0);
       expect(profileDb.state).toEqual(before);
+      if (ending === 'grant expiry changed') {
+        storage.set('solid:origin-grants', [
+          {
+            profileId: '1',
+            origin: APPX.origin,
+            createdAt: Date.now(),
+            scope: { pods: [] },
+          },
+        ]);
+        expect(
+          await send(
+            {
+              type: 'SOLID_ORIGIN_GRANT_EXPIRY',
+              origin: APPX.origin,
+              expiresAt: Date.now() + 60_000,
+            },
+            EXT_SENDER,
+          ),
+        ).toHaveProperty('ok', true);
+      }
       if (ending === 'expired handoff') {
         vi.setSystemTime(Date.now() + 3600_000);
         fetchImpl = async (url, init) => {

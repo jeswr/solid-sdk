@@ -4,7 +4,7 @@ import { parseTask, parseTracker } from "@jeswr/solid-task-model";
 import { NS } from "@jeswr/suite-vocab";
 import { Parser, Store } from "n3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PodPort } from "../src/pod-port.js";
+import { configurePodSearchLimits, type PodPort } from "../src/pod-port.js";
 import {
   connect,
   type EverydayPod,
@@ -204,7 +204,146 @@ describe("tasks_add", () => {
 });
 
 describe("tasks_update", () => {
+  it("reports a missing task when the pod has no task lists", async () => {
+    const empty = await everydayPod();
+    const write = vi.fn(empty.port.write);
+    const { refuse } = await connect({ ...empty.port, write });
+    expect(await refuse("tasks_update", { id: "tasks/none.ttl", done: true })).toMatch(
+      /no such task/,
+    );
+    expect(write).not.toHaveBeenCalled();
+  });
+
   const id = "tasks/projects/inbox/a.ttl";
+  it("uses the active folder's list once and never follows an unrelated project pointer", async () => {
+    await seed.task(pod, "inbox", "a", { title: "A", project: url("other/list.ttl#this") });
+    const read = vi.fn(pod.port.read);
+    const { call } = await connect({ ...pod.port, read });
+    const { updated } = await call("tasks_update", { id, done: true });
+    expect(read.mock.calls.some(([target]) => target === url("other/list.ttl"))).toBe(false);
+    expect(read.mock.calls.filter(([target]) => target === url(id))).toHaveLength(1);
+    expect(updated.list).toBe("Inbox");
+  });
+
+  it.each([
+    [{ title: "Mine" }, { title: "Theirs" }],
+    [{ notes: "Mine" }, { description: "Theirs" }],
+    [{ notes: "" }, { description: "Theirs" }],
+    [{ priority: "high" }, { priority: "low" }],
+    [{ due: "none" }, { dueDate: at("2026-12-27T08:00:00Z") }],
+  ] as const)("keeps a simultaneous edit to the same field %j", async (input, newer) => {
+    await seed.task(pod, "inbox", "a", { title: "A", description: "Old" });
+    let writes = 0;
+    const { refuse } = await connect({
+      ...pod.port,
+      async write(...args) {
+        if (++writes === 1)
+          await seed.task(pod, "inbox", "a", { title: "A", description: "Old", ...newer });
+        return pod.port.write(...args);
+      },
+    });
+    expect(await refuse("tasks_update", { id, ...input })).toMatch(
+      /changed.*nothing was saved.*tasks_list/i,
+    );
+    expect(writes).toBe(1);
+    expect(await stored(id)).toMatchObject(newer);
+  });
+
+  it("counts all the different resources read for one change, including the final permission checks", async () => {
+    await seed.task(pod, "inbox", "a", { title: "A" });
+    const seen = new Set<string>();
+    const write = vi.fn(pod.port.write);
+    const port: PodPort = {
+      ...pod.port,
+      write,
+      async read(target, options) {
+        seen.add(target);
+        return pod.port.read(target, options);
+      },
+      async list(target) {
+        seen.add(target);
+        return pod.port.list(target);
+      },
+      async head(target) {
+        seen.add(target);
+        return (await pod.port.head?.(target)) ?? {};
+      },
+    };
+    configurePodSearchLimits(port, { maxResources: 12 });
+    const { refuse } = await connect(port);
+    expect(await refuse("tasks_update", { id, title: "Mine" })).toMatch(
+      /more items than one call can read \(12\)/,
+    );
+    expect(seen.size).toBeLessThanOrEqual(12);
+    expect(write).not.toHaveBeenCalled();
+    expect((await stored(id))?.title).toBe("A");
+  });
+
+  it("keeps the same deadline when the first write conflicts", async () => {
+    await seed.task(pod, "inbox", "a", { title: "A" });
+    let attempts = 0;
+    const port: PodPort = {
+      ...pod.port,
+      async write(...args) {
+        if (++attempts === 1) {
+          vi.setSystemTime(Date.now() + 100);
+          throw Object.assign(new Error("changed"), { status: 412 });
+        }
+        return pod.port.write(...args);
+      },
+    };
+    configurePodSearchLimits(port, { maxTimeMs: 80 });
+    const { refuse } = await connect(port);
+    expect(await refuse("tasks_update", { id, done: true })).toMatch(/too long/);
+    expect(attempts).toBe(1);
+    expect((await stored(id))?.state).toBe("open");
+  });
+
+  it.each([
+    "metadata",
+    "write",
+  ] as const)("ends a stalled %s operation without restarting work", async (where) => {
+    await seed.task(pod, "inbox", "a", { title: "A" });
+    let release!: () => void;
+    let entered!: () => void;
+    const stall = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let writes = 0;
+    const port: PodPort = {
+      ...pod.port,
+      async head(target) {
+        if (target === url(id) && where === "metadata") {
+          entered();
+          await stall;
+        }
+        return (await pod.port.head?.(target)) ?? {};
+      },
+      async write() {
+        writes++;
+        entered();
+        await stall;
+        throw Object.assign(new Error("conflict"), { status: 412 });
+      },
+    };
+    configurePodSearchLimits(port, { maxTimeMs: 250 });
+    const { refuse } = await connect(port);
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const response = refuse("tasks_update", { id, done: true });
+    await started;
+    await vi.advanceTimersByTimeAsync(251);
+    expect(await response).toMatch(
+      where === "write" ? /may already be saved.*tasks_list/i : /too long/,
+    );
+    release();
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(writes).toBe(where === "write" ? 1 : 0);
+    expect((await stored(id))?.state).toBe("open");
+  });
   it("ticks off, reopens and renames, keeping everything else in the document", async () => {
     await seed.task(pod, "inbox", "a", {
       project: url("tasks/projects/inbox.ttl#this"),

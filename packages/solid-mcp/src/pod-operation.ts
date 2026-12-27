@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { AsyncLocalStorage } from "node:async_hooks";
+import { PrivateWriteError } from "@jeswr/pkg-memory";
 import { limitedBody, mediaType, RDF_MEDIA_TYPES } from "./content.js";
 import { requireAuxiliaryMutationAccess, requireGenericPodAccess } from "./personal-data.js";
 import type { PodPort } from "./pod-port.js";
@@ -7,6 +8,19 @@ import type { PodPort } from "./pod-port.js";
 // Limits travel through the normal PodPort methods, including decorators. Only
 // the fetch adapter consumes this context; callers never recover its transport.
 const operations = new AsyncLocalStorage<(fetcher: typeof fetch) => typeof fetch>();
+const privateWrites = new AsyncLocalStorage<{ signal: AbortSignal; pending: number }>();
+
+/** The transport deadline must report an unconfirmed private PUT even if a
+ * decorated port does not observe cancellation. Never start one after timeout. */
+export function beginPrivateWrite() {
+  const state = privateWrites.getStore();
+  if (!state) return undefined;
+  state.signal.throwIfAborted();
+  state.pending++;
+  return () => {
+    state.pending--;
+  };
+}
 type ReadMode = "complete" | "fetch" | "fetch-complete" | "authorization";
 const readModes = new AsyncLocalStorage<ReadMode>();
 const dataAccess = new AsyncLocalStorage<
@@ -48,16 +62,21 @@ export async function withPodReadLimits<T>(operation: () => Promise<T>): Promise
   // Search supplies its own (possibly tighter) deadline and streaming budget.
   if (hasPodFetchLimits()) return operation();
   const controller = new AbortController();
+  const state = { signal: controller.signal, pending: 0 };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error("Pod read deadline reached."));
+      reject(
+        state.pending ? new PrivateWriteError(false) : new Error("Pod read deadline reached."),
+      );
     }, POD_READ_TIMEOUT_MS);
   });
   try {
     return await Promise.race([
-      withPodFetchLimits((fetcher) => boundedFetch(fetcher, controller.signal), operation),
+      privateWrites.run(state, () =>
+        withPodFetchLimits((fetcher) => boundedFetch(fetcher, controller.signal), operation),
+      ),
       deadline,
     ]);
   } finally {

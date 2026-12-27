@@ -9,10 +9,12 @@ import {
   parsePerson,
   personSubject,
 } from "@jeswr/solid-task-model/contacts";
-import { Parser, Store } from "n3";
+import { DataFactory, Parser, Store } from "n3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appendText, replaceText, tickItem } from "../src/everyday/note-html.js";
 import { htmlToText } from "../src/everyday/text.js";
+import { replaceDocument } from "../src/everyday/writer.js";
+import { MemoryNode } from "../src/memory-context.js";
 import type { PodPort } from "../src/pod-port.js";
 import {
   connect,
@@ -444,6 +446,79 @@ describe("when the pod misbehaves", () => {
     const result = await call("item_remove", { type: "note", id: NOTE, title: "Trip" });
     expect(result).toMatchObject({ removed: "Trip", inTrash: true });
     expect(pod.paths()).toContain("notes/.trash/trip.ttl");
+  });
+
+  it.each([
+    "other type",
+    "container",
+    "hidden",
+    "denied",
+    "failed check",
+  ] as const)("does not claim removal when a failed DELETE leaves the task unreadable (%s)", async (failure) => {
+    let attempted = false;
+    const { refuse } = await connect({
+      ...pod.port,
+      async delete() {
+        attempted = true;
+        throw Object.assign(new Error("refused"), { status: failure === "denied" ? 403 : 502 });
+      },
+      async read(target, options) {
+        const result = await pod.port.read(target, options);
+        if (!attempted || target !== url(TASK)) return result;
+        if (failure === "other type") return { ...result, contentType: "text/plain" };
+        if (failure === "container") return { ...result, isContainer: true };
+        throw Object.assign(new Error("hidden"), { status: 404 });
+      },
+      async head(target) {
+        if (attempted && target === url(TASK)) {
+          if (failure === "failed check") throw new Error("unavailable");
+          if (failure === "denied") return { exists: false };
+        }
+        return (await pod.port.head?.(target)) ?? {};
+      },
+    });
+    expect(await refuse("item_remove", { type: "task", id: TASK, title: "Milk" })).toMatch(
+      /did not confirm|forbidden/,
+    );
+    expect(attempted).toBe(true);
+    expect(pod.paths()).toContain(TASK);
+  });
+
+  it("does not mistake swapped values on two blank nodes for a confirmed write", async () => {
+    const target = url(TASK);
+    const withDetails = (swapped: boolean) => {
+      const stamp = new Date("2026-10-20T10:10:00Z");
+      const store = buildTask(target, {
+        title: "Milk",
+        state: "open",
+        created: stamp,
+        modified: stamp,
+      });
+      const task = new MemoryNode(`${target}#it`, store, DataFactory);
+      for (const [i, label] of ["first", "second"].entries()) {
+        const detail = DataFactory.blankNode();
+        task.terms("urn:example:details").add(detail);
+        new MemoryNode(detail, store, DataFactory)
+          .text("urn:example:label", label)
+          .text("urn:example:value", String(swapped ? 1 - i : i));
+      }
+      return store;
+    };
+    const before = {
+      url: target,
+      dataset: await parsed(TASK),
+      etag: (await pod.port.read(target)).etag,
+    };
+    const uncertain = {
+      ...pod.port,
+      async write() {
+        await pod.put(TASK, withDetails(true));
+        throw new Error("HTTP 502");
+      },
+    };
+    await expect(
+      replaceDocument(uncertain, before, withDetails(false), { listTool: "tasks_list" }),
+    ).rejects.toThrow(/did not confirm/);
   });
 
   it("a refused removal leaves both places as they were", async () => {

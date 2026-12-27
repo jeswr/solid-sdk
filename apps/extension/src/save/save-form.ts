@@ -350,7 +350,9 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           ? h('textarea', { id, rows: 3, value: held[name] })
           : h('input', { id, type, value: held[name], autocomplete: 'off' });
       if (hint) control.setAttribute('aria-describedby', `${id}-hint`);
-      control.addEventListener('input', () => {
+      control.addEventListener('input', (event) => {
+        if (held === values.bookmark && name === 'title')
+          bookmark.titleEdited(control.value, event);
         held[name] = control.value;
         edited = true;
         remember();

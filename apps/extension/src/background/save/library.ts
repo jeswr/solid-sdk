@@ -529,12 +529,17 @@ async function saveRecipe(
   // a bookmark nothing is made until the folder has been read again.
   if (solid) for (const folder of folders) pod.ahead?.(folder);
   const profile = pod.webId.split('#')[0];
+  const profileFolder = new URL('./', profile).href;
   const store = await openRecipeStore({
     // The Type Index is found through the profile; `registerSaved` does that after the save.
     fetch: async (input, init) => {
       const url = addressOf(input);
       const read = ['GET', 'HEAD', 'OPTIONS'].includes(methodOf(input, init));
-      if (solid && (read ? url === profile : !folders.some((folder) => url.startsWith(folder))))
+      // Skip the Type Index's fallback probe of the profile directory as well.
+      const forIndex =
+        url === profile ||
+        (url === profileFolder && url !== pod.storageUrl && !folders.includes(url));
+      if (solid && (read ? forIndex : !folders.some((folder) => url.startsWith(folder))))
         throw new TypeError('After the save');
       return pod.fetch(input, init);
     },

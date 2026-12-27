@@ -11,7 +11,7 @@ import { canonicalizeJeswrDataset } from "./canonical-vocab.js";
 import {
   IntegrationSyncError,
   PreconditionUnsupportedError,
-  type PrivateDestinationError,
+  PrivateDestinationError,
   SampleRefusedError,
 } from "./errors.js";
 import { copyDataset, mergeItems } from "./incremental.js";
@@ -242,7 +242,15 @@ export function createImportSession(
   ) {
     if (!privateImport) return operation;
     return (...args: Args) => {
-      const pending = operation(...args);
+      const pending = operation(...args).catch((error) => {
+        // A transport can also refuse during a retry, or while checking a lost PUT reply.
+        // Keep that refusal even if an adapter handles the failed item and moves on.
+        if (error instanceof PrivateDestinationError) {
+          privacyRefused ??= Promise.resolve(error);
+          if (error.phase === "after-write") afterWriteRefused ??= Promise.resolve(error);
+        }
+        throw error;
+      });
       pendingWrites.add(pending);
       const settled = () => pendingWrites.delete(pending);
       void pending.then(settled, settled);

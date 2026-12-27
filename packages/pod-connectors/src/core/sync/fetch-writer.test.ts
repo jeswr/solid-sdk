@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2
+// AUTHORED-BY Codex GPT-6
 import { NS } from "@jeswr/suite-vocab";
 import { LiteralFrom, NamedNodeAs, NamedNodeFrom, OptionalAs, SetFrom } from "@rdfjs/wrapper";
 import { Authorization, Container, Resource } from "@solid/object";
@@ -160,6 +161,11 @@ describe("fetch sync host security", () => {
     () => '<other.ttl>; rel="acl"',
     (url: string) => `<${url}.acl>; rel="acl", <${url}.acl>; rel="acl"`,
     (url: string) => `<${url}.acl#fragment>; rel="acl"`,
+    (url: string) => `<${url}.acl>; rel="acl"; anchor="other.ttl"`,
+    (url: string) => `<${url}.acl>; rel="acl"; rel="other"`,
+    (url: string) =>
+      `<${url}.acl>; rel="acl", <${url}.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl"`,
+    (url: string) => `<${url}.acl>; rel="acl http://www.w3.org/ns/solid/acp#accessControl"`,
   ])("refuses unsupported or malicious ACL discovery without writing", async (link) => {
     const f = fixture(link);
     await expect(f.writer.ensureOwnerOnly("account/links/00.ttl")).rejects.toThrow();
@@ -180,6 +186,11 @@ describe("fetch sync host security", () => {
     });
     await expect(writer.ensureOwnerOnly("account/links/00.ttl")).rejects.toThrow("cancelled");
     expect(transport).not.toHaveBeenCalled();
+  });
+  it.each(["?v=1", "#section"])("never appends an ACL suffix to %s", async (suffix) => {
+    const f = fixture();
+    await expect(f.writer.ensureOwnerOnly(`account/items/a.ttl${suffix}`)).rejects.toThrow();
+    expect(f.calls).toEqual([]);
   });
   it("blocks the ACL PUT when cancellation arrives during discovery HEAD", async () => {
     const controller = new AbortController();

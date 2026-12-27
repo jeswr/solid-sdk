@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * One bounded, read-only look at the documents the Suite's apps keep in a pod. Every document
  * goes through {@link PodOutput} (scope, memory, audit, health and profile exclusions) and the owner's
@@ -14,7 +15,7 @@ import { MemoryNode, status } from "../memory-context.js";
 import { PodOutput, podOutputError, withheldPlaces } from "../output.js";
 import { requireRegisteredReadAccess, type WithheldPlaces } from "../personal-data.js";
 import { POD_READ_TIMEOUT_MS, withPodDataAccess, withPodFetchLimits } from "../pod-operation.js";
-import { type PodPort, podSearchLimits } from "../pod-port.js";
+import { configurePodSearchLimits, type PodPort, podSearchLimits } from "../pod-port.js";
 import { SearchBudget, searchLimit } from "../search-budget.js";
 import { EverydayToolError } from "./error.js";
 import { quoted } from "./result.js";
@@ -323,18 +324,94 @@ export class AppReader {
   }
 }
 
+function readBudget(source: PodPort) {
+  const limits = podSearchLimits(source);
+  const timeout = searchLimit(limits?.maxTimeMs ?? POD_READ_TIMEOUT_MS, "maxTimeMs");
+  const budget = new SearchBudget(
+    searchLimit(limits?.maxResources ?? MAX_RESOURCES, "maxResources"),
+    timeout,
+  );
+  if (limits?.maxResources === 0 || limits?.maxTimeMs === 0)
+    throw new EverydayToolError("Reading is turned off by this server's search limits.");
+  return { budget, timeout };
+}
+
+function exhausted(budget: SearchBudget) {
+  return new EverydayToolError(
+    budget.full
+      ? `The pod holds more items than one call can read (${budget.most}). Try something narrower.`
+      : "The pod took too long to answer. Try again, or ask for a narrower range.",
+  );
+}
+
+/** A change may need several fresh reads, e.g. on a conflict or to find a
+ * previous completion. Keep one outer cap across those reads and the access
+ * checks made by the writer. Never let a late read start another mutation. */
+export function limitChange<Input, Result>(
+  source: PodPort,
+  listTool: string,
+  change: (pod: PodPort, input: Input) => Promise<Result>,
+) {
+  return async (input: Input): Promise<Result> => {
+    const { budget, timeout } = readBudget(source);
+    let mayHaveWritten = false;
+    const run = async <T>(url: string, action: () => Promise<T>, writing = false) => {
+      if (budget.spent || !budget.claim(url)) throw new ReadBudgetSpent();
+      const previous = mayHaveWritten;
+      if (writing) mayHaveWritten = true;
+      try {
+        return await withPodFetchLimits((fetcher) => budget.wrap(fetcher), action);
+      } catch (error) {
+        if (writing && status(error) === 412) mayHaveWritten = previous;
+        throw error;
+      }
+    };
+    const { head, audience } = source;
+    const pod: PodPort = {
+      root: source.root,
+      webId: source.webId,
+      read: (url, options) => run(url, () => source.read(url, options)),
+      list: (url) => run(url, () => source.list(url)),
+      write: (url, bytes, type, condition) =>
+        run(url, () => source.write(url, bytes, type, condition), true),
+      delete: (url, condition) => run(url, () => source.delete(url, condition), true),
+      ...(head ? { head: (url: string) => run(url, () => head.call(source, url)) } : {}),
+      ...(audience
+        ? {
+            audience: (url: string, owner: string) =>
+              run(url, () => audience.call(source, url, owner)),
+          }
+        : {}),
+    };
+    configurePodSearchLimits(pod, podSearchLimits(source));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        budget.stop();
+        reject(new ReadBudgetSpent());
+      }, timeout);
+    });
+    try {
+      return await Promise.race([change(pod, input), deadline]);
+    } catch (error) {
+      if (!budget.spent) throw error;
+      if (!mayHaveWritten) throw exhausted(budget);
+      throw new EverydayToolError(
+        `The pod did not confirm the whole change before the limit. It may already be saved. Check with ${listTool} and check sharing before trying again.`,
+      );
+    } finally {
+      clearTimeout(timer);
+      budget.stop();
+    }
+  };
+}
+
 /** Run one tool call's reads under a single deadline and resource limit. */
 export async function withAppReader<T>(
   source: PodPort,
   operation: (reader: AppReader) => Promise<T>,
 ): Promise<T> {
-  const limits = podSearchLimits(source);
-  const budget = new SearchBudget(
-    searchLimit(limits?.maxResources ?? MAX_RESOURCES, "maxResources"),
-    searchLimit(limits?.maxTimeMs ?? POD_READ_TIMEOUT_MS, "maxTimeMs"),
-  );
-  if (limits?.maxResources === 0 || limits?.maxTimeMs === 0)
-    throw new EverydayToolError("Reading is turned off by this server's search limits.");
+  const { budget, timeout } = readBudget(source);
   const claim = (url: string) => {
     if (!budget.claim(url)) throw new ReadBudgetSpent();
   };
@@ -374,7 +451,7 @@ export async function withAppReader<T>(
   const timer = setTimeout(() => {
     budget.stop();
     expire();
-  }, limits?.maxTimeMs ?? POD_READ_TIMEOUT_MS);
+  }, timeout);
   try {
     return await withPodFetchLimits(
       (fetcher) => budget.wrap(fetcher),
@@ -388,11 +465,7 @@ export async function withAppReader<T>(
     );
   } catch (error) {
     if (error instanceof ReadBudgetSpent || (budget.spent && isUnknown(error)))
-      throw new EverydayToolError(
-        budget.full
-          ? `The pod holds more items than one call can read (${budget.most}). Try something narrower.`
-          : "The pod took too long to answer. Try again, or ask for a narrower range.",
-      );
+      throw exhausted(budget);
     throw error;
   } finally {
     clearTimeout(timer);

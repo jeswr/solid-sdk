@@ -7,16 +7,17 @@ import { freshRdf } from "../pod/rdf-read.js";
 import { isCompletedPut, ResourceWriteError, writeResource } from "../pod/resource.js";
 import { ensureTypeRegistrations } from "../pod/type-index-write.js";
 import { abortableFetch } from "./abort.js";
-import { IntegrationSyncError } from "./errors.js";
+import { PrivateDestinationError } from "./errors.js";
 import {
   adapterContainer,
   cleanupPrivateResource,
   containerResolver,
   requirePrivateDestination,
   requiresPrivateDestination,
+  strongEtag,
   validateBinaryType,
 } from "./pod-writer-policy.js";
-import { createSteadyFetch } from "./steady-fetch.js";
+import { createSteadyFetch, WaitBudget } from "./steady-fetch.js";
 import type { BinaryDoc, MutationGuard, PodWriter, WrittenBinary } from "./types.js";
 import { VOCAB_PREFIXES } from "./vocab.js";
 
@@ -43,7 +44,10 @@ export interface FetchPodWriterOptions {
  * Pass the same `signal` as the run whenever the run is cancellable, or the requests inside a
  * port (Type Index and profile updates, the binary HEAD) are not guarded.
  */
-export function createFetchPodWriter(options: FetchPodWriterOptions): PodWriter {
+export function createFetchPodWriter(
+  options: FetchPodWriterOptions,
+  budget = new WaitBudget(),
+): PodWriter {
   const { adapterId, webId, podRoot } = options;
   const root = adapterContainer(adapterId, podRoot);
   const transport = createSteadyFetch(
@@ -51,20 +55,35 @@ export function createFetchPodWriter(options: FetchPodWriterOptions): PodWriter 
       ? abortableFetch(options.fetch, options.signal, requiresPrivateDestination(adapterId))
       : options.fetch,
     options.signal,
+    budget,
   );
   const scoped = (fetch: typeof globalThis.fetch) =>
     createPodScopedFetch(root, { fetch, allowRoot: false });
   const podFetch = scoped(transport);
-  const cleanupFetch = scoped(createSteadyFetch(options.fetch));
+  const cleanupFetch = scoped(createSteadyFetch(options.fetch, undefined, budget));
   const resolve = containerResolver(root, adapterId);
   /** For one document: after a wait for a busy pod, its destination is proven private again. */
-  const writeFetch = (url: string, guard?: MutationGuard) =>
+  const writeFetch = (url: string, guard?: MutationGuard, conditional = true) =>
     scoped(
-      transport.rechecking(async () => {
-        if (options.verifyPrivateDestination)
-          await requirePrivateDestination(adapterId, options, url, guard);
-        await guard?.();
-      }),
+      transport.rechecking(
+        async () => {
+          if (!conditional) throw new ResourceWriteError(url, 429);
+          if (options.verifyPrivateDestination)
+            await requirePrivateDestination(adapterId, options, url, guard);
+          await guard?.();
+        },
+        async () => {
+          if (!options.verifyPrivateDestination) return;
+          // The server can store a PUT and then lose the response. Preserve the original error
+          // only if privacy still holds. No observed version is authority to delete this file.
+          try {
+            if ((await options.confirmPrivateWrite?.(url, {})) === true) return;
+          } catch {
+            // A failed check must also surface the possible exposure.
+          }
+          throw new PrivateDestinationError(adapterId, { url, removed: false, uncertain: true });
+        },
+      ),
     );
   return {
     webId,
@@ -86,8 +105,9 @@ export function createFetchPodWriter(options: FetchPodWriterOptions): PodWriter 
     async write(doc, conditions = {}, guard) {
       const url = resolve(doc.slug);
       const createOnly = conditions.ifNoneMatch === "*";
+      if (conditions.ifMatch !== undefined) strongEtag(conditions.ifMatch, adapterId, url);
       const { etag, status } = await writeResource(url, doc.dataset, {
-        fetchImpl: writeFetch(url, guard),
+        fetchImpl: writeFetch(url, guard, createOnly || conditions.ifMatch !== undefined),
         etag: conditions.ifMatch,
         createOnly,
         prefixes: { ...VOCAB_PREFIXES },
@@ -119,12 +139,18 @@ export function createFetchPodWriter(options: FetchPodWriterOptions): PodWriter 
     async remove(slug, conditions = {}, guard) {
       const url = resolve(slug);
       const headers = new Headers();
-      if (conditions.ifMatch) headers.set("if-match", conditions.ifMatch);
+      if (conditions.ifMatch !== undefined)
+        headers.set("if-match", strongEtag(conditions.ifMatch, adapterId, url));
       const refused = guard?.();
       if (refused) return refused;
-      const send = scoped(transport.rechecking(() => guard?.()));
+      const send = scoped(
+        transport.rechecking(async () => {
+          await guard?.();
+          if (!headers.has("if-match")) throw new ResourceWriteError(url, 429);
+        }),
+      );
       const response = await send(url, { method: "DELETE", redirect: "error", headers });
-      if (!response.ok && response.status !== 404)
+      if (![200, 204, 404, 410].includes(response.status))
         throw new ResourceWriteError(url, response.status);
     },
     registerType: (registrations, guard) =>
@@ -155,11 +181,7 @@ async function writeBinaryResource(
     if (current.status === 404) headers.set("if-none-match", "*");
     else if (!current.ok) throw new ResourceWriteError(url, current.status);
     else {
-      const etag = current.headers.get("etag");
-      // Fail closed: never overwrite a resource the server gives no validator for.
-      if (!etag || etag.startsWith("W/"))
-        throw new IntegrationSyncError(adapterId, "Existing resource has no strong ETag.", { url });
-      headers.set("if-match", etag);
+      headers.set("if-match", strongEtag(current.headers.get("etag"), adapterId, url));
     }
   }
   const refused = guard?.();

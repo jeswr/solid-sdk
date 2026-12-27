@@ -17,6 +17,7 @@
  */
 
 import * as jose from 'jose';
+import { readBodyBounded } from '../shared/body-codec';
 import {
   CLIENT_ID_SCOPE,
   isPublishedClientIdReachable,
@@ -39,6 +40,16 @@ import {
 } from './sign-in-address';
 
 const SCOPE = CLIENT_ID_SCOPE;
+
+// Bound the amount parsed as well as the time spent reading a provider or profile.
+async function providerText(response: Response): Promise<string> {
+  const bytes = await readBodyBounded(response.body, 1_000_000, 'The provider reply is too large.');
+  return new TextDecoder().decode(bytes);
+}
+
+async function providerJson<T>(response: Response): Promise<T> {
+  return JSON.parse(await providerText(response));
+}
 
 interface OidcConfig {
   authorization_endpoint: string;
@@ -74,7 +85,7 @@ async function fetchOidcConfig(issuer: string): Promise<OidcConfig> {
     if (!response.ok) {
       throw new Error(`Failed to fetch OIDC configuration (${response.status}) from ${wellKnown}`);
     }
-    return (await response.json()) as OidcConfig;
+    return providerJson<OidcConfig>(response);
   });
   // OIDC Discovery §4.3: the returned issuer must equal the requested one.
   if (!sameIssuer(String(config.issuer), issuer)) {
@@ -98,7 +109,7 @@ async function fetchOidcConfig(issuer: string): Promise<OidcConfig> {
 async function fetchKeys(jwksUri: string): Promise<jose.JSONWebKeySet> {
   return boundedRequest(jwksUri, {}, async (response) => {
     if (!response.ok) throw new Error(`Failed to fetch the provider's keys (${response.status}).`);
-    return (await response.json()) as jose.JSONWebKeySet;
+    return providerJson<jose.JSONWebKeySet>(response);
   });
 }
 
@@ -115,7 +126,7 @@ async function fetchProfile(webId: string): Promise<string> {
     if (!response.ok) {
       throw new Error(`Failed to fetch WebID profile (${response.status}) from ${webId}`);
     }
-    return response.text();
+    return providerText(response);
   });
 }
 
@@ -141,7 +152,7 @@ async function dynamicClientRegistration(
     if (!response.ok) {
       throw new Error(`Dynamic client registration failed (${response.status})`);
     }
-    return ((await response.json()) as { client_id: string }).client_id;
+    return (await providerJson<{ client_id: string }>(response)).client_id;
   });
 }
 
@@ -274,6 +285,7 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
   // only the provider named has to be checked before the caller can store a session for it.
   const profile =
     account?.profile ?? (await verifyClaimedAccount(credentials.session.webId, config.issuer));
+  if (credentials.session.expiresAt <= Date.now()) throw new Error(UNUSABLE_TOKEN);
   return { ...credentials, name: profile.name, photoUrl: profile.photoUrl };
 }
 
@@ -298,19 +310,54 @@ async function openProvider(
   }).toString();
 
   if (signal?.aborted) throw new Error(CANCELLED);
-  const watch = watchProviderWindow(onWindow);
+  const watch = watchProviderWindow(onWindow, authUrl.href);
   return new Promise<string>((resolve, reject) => {
-    signal?.addEventListener('abort', () => {
+    const cancel = () => {
       watch.close();
       reject(new Error(CANCELLED));
-    });
-    chrome.identity.launchWebAuthFlow({ url: authUrl.href, interactive: true }, (url) => {
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      chrome.identity.launchWebAuthFlow({ url: authUrl.href, interactive: true }, (url) => {
+        watch.stop();
+        signal?.removeEventListener('abort', cancel);
+        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+        else if (!url) reject(new Error(CANCELLED));
+        else resolve(url);
+      });
+    } catch (error) {
       watch.stop();
-      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-      else if (!url) reject(new Error(CANCELLED));
-      else resolve(url);
-    });
+      signal?.removeEventListener('abort', cancel);
+      reject(error);
+    }
   });
+}
+
+type TokenReply = {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+  error?: unknown;
+};
+const UNUSABLE_TOKEN = 'The provider did not return a usable token.';
+
+/** Count the request and body read against the lifetime, including on nonce retry. */
+function tokenExpiry(tokens: TokenReply, requestedAt: number): number {
+  const lifetime = tokens?.expires_in === undefined ? 600 : tokens.expires_in;
+  if (!Number.isFinite(lifetime) || lifetime <= 0) return 0;
+  const expiresAt = requestedAt + lifetime * 1000;
+  if (
+    !tokens ||
+    tokens.error !== undefined ||
+    typeof tokens.access_token !== 'string' ||
+    !tokens.access_token.trim() ||
+    (tokens.refresh_token !== undefined &&
+      (typeof tokens.refresh_token !== 'string' || !tokens.refresh_token.trim())) ||
+    !Number.isFinite(expiresAt) ||
+    expiresAt <= Date.now()
+  )
+    return 0;
+  return expiresAt;
 }
 
 /** Exchange the authorization code for a DPoP-bound token set, for `webId` if one was requested. */
@@ -340,17 +387,19 @@ async function redeemCode(
       code_verifier: codeVerifier,
     }),
   };
-  const tokens = await boundedRequest(config.token_endpoint, init, async (response) => {
-    if (!response.ok) {
-      throw new Error(`Token exchange failed (${response.status}).`);
-    }
-    return (await response.json()) as {
-      access_token: string;
-      refresh_token?: string;
-      id_token: string;
-      expires_in?: number;
-    };
-  });
+  const requestedAt = Date.now();
+  const tokens = await boundedRequest(
+    config.token_endpoint,
+    { ...init, redirect: 'error' },
+    async (response) => {
+      if (!response.ok) {
+        throw new Error(`Token exchange failed (${response.status}).`);
+      }
+      return providerJson<TokenReply & { id_token: string }>(response);
+    },
+  );
+  const expiresAt = tokenExpiry(tokens, requestedAt);
+  if (!expiresAt) throw new Error(UNUSABLE_TOKEN);
 
   // When an account was requested, its profile named this provider, so the provider has to vouch
   // for exactly that account. Otherwise the caller checks the account named here.
@@ -371,7 +420,7 @@ async function redeemCode(
     issuer: config.issuer,
     tokenEndpoint: config.token_endpoint,
     clientId,
-    expiresAt: Date.now() + (tokens.expires_in ?? 600) * 1000,
+    expiresAt,
   };
 
   return { session, keyPair };
@@ -386,7 +435,7 @@ async function nonceChallenge(response: Response): Promise<boolean> {
   const error = /\berror\s*=\s*"?([^",\s]+)/i.exec(challenge)?.[1];
   if (error && error !== 'use_dpop_nonce') return false;
   try {
-    const body = (await response.text()).trim();
+    const body = (await providerText(response)).trim();
     // Some providers give the challenge in the headers alone.
     return !body || JSON.parse(body)?.error === 'use_dpop_nonce';
   } catch {
@@ -406,6 +455,7 @@ export async function refreshSession(
     throw new Error('Session does not match the profile DPoP key.');
   }
 
+  let requestedAt = 0;
   const grant = async (nonce?: string): Promise<Response | null> => {
     const proof = await createDpopProof({
       keyPair,
@@ -417,6 +467,7 @@ export async function refreshSession(
     // A toolbar refresh has no page request deadline. Bound the headers and body,
     // preserving cancellation when the last caller leaves.
     const timeout = AbortSignal.timeout(REQUEST_LIMIT_MS);
+    requestedAt = Date.now();
     return fetch(session.tokenEndpoint, {
       method: 'POST',
       redirect: 'error',
@@ -448,35 +499,19 @@ export async function refreshSession(
     throw new RefreshRefused(`Token refresh failed (${response?.status}).`);
   }
 
-  const tokens = (await response.json().catch((error) => {
+  const tokens = await providerJson<TokenReply>(response).catch((error) => {
     if (signal?.aborted && !(error instanceof SyntaxError)) throw error;
-    throw new RefreshRefused('The provider did not return a usable token.');
-  })) as {
-    access_token: string;
-    refresh_token?: string;
-    expires_in?: number;
-    error?: unknown;
-  } | null;
-  const lifetime = tokens?.expires_in === undefined ? 600 : tokens.expires_in;
-  if (
-    !tokens ||
-    tokens.error !== undefined ||
-    typeof tokens.access_token !== 'string' ||
-    !tokens.access_token.trim() ||
-    (tokens.refresh_token !== undefined &&
-      (typeof tokens.refresh_token !== 'string' || !tokens.refresh_token.trim())) ||
-    !Number.isFinite(lifetime) ||
-    lifetime <= 0 ||
-    !Number.isFinite(lifetime * 1000)
-  )
-    throw new RefreshRefused('The provider did not return a usable token.');
+    throw new RefreshRefused(UNUSABLE_TOKEN);
+  });
+  const expiresAt = tokenExpiry(tokens, requestedAt);
+  if (!expiresAt) throw new RefreshRefused(UNUSABLE_TOKEN);
   signal?.throwIfAborted();
 
   const updated: StoredSession = {
     ...session,
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token ?? session.refreshToken,
-    expiresAt: Date.now() + lifetime * 1000,
+    expiresAt,
   };
   return updated;
 }

@@ -4,6 +4,7 @@
  * A pod transport that waits when the server says it is busy (429 or 503) instead of failing the
  * import. It never sends more requests at a time than its caller does.
  */
+import { snapshotFetchInput } from "@jeswr/guarded-fetch";
 import { isStrongEtag } from "./pod-writer-policy.js";
 
 const TRIES = 5;
@@ -11,7 +12,7 @@ const TRIES = 5;
 const FIRST_WAIT_MS = 1_000;
 /** A server that wants longer than this gets it from the person, who can carry on later. */
 const LONGEST_WAIT_MS = 30_000;
-/** All waits of one transport together, within any `WINDOW_MS`: hosts can keep one for weeks. */
+/** All waits of one writer or set of checks, within any `WINDOW_MS`. */
 const MOST_WAITING_MS = 10 * 60_000;
 const WINDOW_MS = 60 * 60_000;
 
@@ -43,8 +44,43 @@ export type SteadyFetch = typeof fetch & {
    * The same transport, with `check` run after every wait and just before the request is sent
    * again. What was proven before the wait may no longer hold. A rejection is the answer.
    */
-  readonly rechecking: (check: () => Promise<unknown> | undefined) => typeof fetch;
+  readonly rechecking: (
+    check: () => Promise<unknown> | undefined,
+    /** A PUT may have reached the pod without a usable reply, including during cancellation. */
+    unconfirmedPut?: () => Promise<void>,
+  ) => typeof fetch;
 };
+
+/** Share the rolling limit even when cleanup needs an independent cancellation signal. */
+export class WaitBudget {
+  // Even with concurrent requests, at most 600 one-second waits fit in the rolling hour.
+  private waits: { at: number; ms: number }[] = [];
+
+  async pause(response: Response, attempt: number, stop: AbortSignal): Promise<boolean> {
+    const wait = Math.max(askedToWait(response), FIRST_WAIT_MS * 2 ** (attempt - 1));
+    const now = Date.now();
+    this.waits = this.waits.filter(({ at }) => now - at < WINDOW_MS);
+    const waited = this.waits.reduce((sum, { ms }) => sum + ms, 0);
+    if (wait > LONGEST_WAIT_MS || waited + wait > MOST_WAITING_MS) return false;
+    stop.throwIfAborted();
+    this.waits.push({ at: now, ms: wait });
+    await sleep(wait, stop);
+    return true;
+  }
+}
+
+async function recheck(check: () => Promise<unknown> | undefined, stop: AbortSignal) {
+  let leave!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    leave = () => reject(stop.reason);
+    stop.addEventListener("abort", leave, { once: true });
+  });
+  try {
+    await Promise.race([check(), cancelled]);
+  } finally {
+    stop.removeEventListener("abort", leave);
+  }
+}
 
 /**
  * Sends a request again, up to four times, when the server answers 429 or 503. A 429 was not
@@ -56,46 +92,55 @@ export type SteadyFetch = typeof fetch & {
  *
  * `signal` ends a wait, as does the request's own signal.
  */
-export function createSteadyFetch(transport: typeof fetch, signal?: AbortSignal): SteadyFetch {
-  // Even with concurrent requests, at most 600 one-second waits fit in the rolling hour.
-  let waits: { at: number; ms: number }[] = [];
-
-  /** Wait as long as this answer asks for, or not at all (false) when that is too long. */
-  async function pause(response: Response, attempt: number, stop: AbortSignal): Promise<boolean> {
-    const wait = Math.max(askedToWait(response), FIRST_WAIT_MS * 2 ** (attempt - 1));
-    const now = Date.now();
-    waits = waits.filter(({ at }) => now - at < WINDOW_MS);
-    const waited = waits.reduce((sum, { ms }) => sum + ms, 0);
-    if (wait > LONGEST_WAIT_MS || waited + wait > MOST_WAITING_MS) return false;
-    stop.throwIfAborted();
-    waits.push({ at: now, ms: wait });
-    await sleep(wait, stop);
-    return true;
-  }
-
+export function createSteadyFetch(
+  transport: typeof fetch,
+  signal?: AbortSignal,
+  budget = new WaitBudget(),
+): SteadyFetch {
   const sending =
-    (check?: () => Promise<unknown> | undefined): typeof fetch =>
-    async (input, init) => {
+    (
+      check?: () => Promise<unknown> | undefined,
+      unconfirmedPut?: () => Promise<void>,
+    ): typeof fetch =>
+    async (target, options) => {
+      const { input, init, url } = snapshotFetchInput(target, options, {
+        forward: true,
+        initSemantics: "direct",
+      });
       const request = input instanceof Request ? input : undefined;
       const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
       const reads = method === "GET" || method === "HEAD";
-      const own = init?.signal ?? request?.signal;
+      const own = init && "signal" in init ? init.signal : request?.signal;
       const stop = AbortSignal.any([...(own ? [own] : []), ...(signal ? [signal] : [])]);
       const headers = new Headers(init?.headers ?? request?.headers);
+      // The caller can reuse an init object or a buffer as soon as fetch starts. All attempts
+      // must still carry the bytes and preconditions used for the first one.
+      if (init?.headers) init.headers = Object.fromEntries(headers);
+      if (init) {
+        const body = init.body;
+        if (ArrayBuffer.isView(body))
+          init.body = new Uint8Array(body.buffer, body.byteOffset, body.byteLength).slice();
+        else if (body instanceof ArrayBuffer) init.body = body.slice(0);
+        else if (body instanceof URLSearchParams) init.body = new URLSearchParams(body);
+      }
       const expected = headers.get("if-match");
       const creates = headers.get("if-none-match") === "*";
       const conditionalPut = method === "PUT" && (creates || isStrongEtag(expected));
-      const repeatable = !request?.body && !(init?.body instanceof ReadableStream);
+      const repeatable =
+        !request?.body &&
+        !(init?.body instanceof ReadableStream) &&
+        !(init?.body instanceof FormData);
 
       /** Whether a PUT that was answered with 503 can only have left things as they were. */
       async function notCarriedOut(): Promise<boolean> {
-        const head = await steady(request?.url ?? String(input), {
+        const head = await steady(url, {
           method: "HEAD",
           redirect: "error",
           cache: "no-cache",
           signal: stop,
         });
         discard(head);
+        if (head.redirected || (head.url && head.url !== url)) return false;
         return creates
           ? head.status === 404 || head.status === 410
           : head.ok && head.headers.get("etag") === expected;
@@ -103,14 +148,18 @@ export function createSteadyFetch(transport: typeof fetch, signal?: AbortSignal)
 
       let unsure: Response | undefined;
       let pending: Response | undefined;
-      try {
+      let mayHaveStored = false;
+      async function send(): Promise<Response> {
         for (let attempt = 1; ; attempt++) {
+          stop.throwIfAborted();
+          mayHaveStored = method === "PUT";
           const response = await transport(input, init);
           if (unsure && response.status === 412) {
             discard(response);
             return unsure;
           }
           pending = response;
+          mayHaveStored &&= response.status >= 500 || response.status === 408;
           const busy = response.status === 429 || response.status === 503;
           const probe = response.status === 503 && !reads;
           if (
@@ -118,21 +167,24 @@ export function createSteadyFetch(transport: typeof fetch, signal?: AbortSignal)
             !repeatable ||
             attempt === TRIES ||
             (probe && !conditionalPut) ||
-            !(await pause(response, attempt, stop)) ||
+            !(await budget.pause(response, attempt, stop)) ||
             (probe && !(await notCarriedOut()))
           ) {
             discard(unsure);
             return response;
           }
+          mayHaveStored = false;
           if (probe) {
             discard(unsure);
             unsure = response;
           } else discard(response);
           pending = undefined;
           stop.throwIfAborted();
-          await check?.();
-          stop.throwIfAborted();
+          if (check) await recheck(check, stop);
         }
+      }
+      try {
+        return await send().finally(() => (mayHaveStored ? unconfirmedPut?.() : undefined));
       } catch (error) {
         // No response is going back to the caller after a failed probe, guard or retry.
         discard(pending);

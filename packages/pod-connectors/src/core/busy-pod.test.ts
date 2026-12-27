@@ -1,10 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** Imports into a pod that keeps saying it is busy. */
 import { ownerPolicy, writeWac } from "@jeswr/pod-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fileAdapterById } from "../file-adapters.js";
 import { ResourceWriteError } from "../pod/resource.js";
+import { IntegrationAuthError, UnreadableCredentialError } from "./errors.js";
 import { runFileImport } from "./file-import.js";
+import { createImportSession } from "./import-session.js";
 import { createFetchPodWriter } from "./pod-writer.js";
 import { createSessionPrivateDestinationChecks } from "./private-destination.js";
 import { createFetchSyncPodWriter } from "./sync/fetch-writer.js";
@@ -86,6 +89,19 @@ function importInto(podWriter: PodWriter) {
 const chats = (urls: readonly string[]) =>
   urls.filter((url) => url.startsWith(FOLDER) && url.endsWith(".ttl"));
 
+async function openFolder(pod: MemoryPod) {
+  const policy = ownerPolicy(TEST_WEBID, true);
+  const [owner] = policy.grants;
+  if (!owner) throw new Error("Expected an owner grant");
+  policy.grants.push({ ...owner, modes: new Set(["read"]), who: [[{ kind: "public" }]] });
+  const acl = `${FOLDER}.acl`;
+  await pod.fetch(acl, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: await writeWac(policy, FOLDER, acl),
+  });
+}
+
 describe("an import into a busy pod", () => {
   beforeEach(() => {
     vi.useFakeTimers({
@@ -150,22 +166,83 @@ describe("an import into a busy pod", () => {
     expect(chats(pod.urls())).toHaveLength(3);
   });
 
+  it.each([
+    "gateway",
+    "disconnect",
+    "probe failure",
+    "cancelled wait",
+  ])("warns about changed sharing when the pod stored the document but the reply was lost (%s)", async (failure) => {
+    const pod = createMemoryPod();
+    const stop = new AbortController();
+    let lost = "";
+    const { options, stored } = session(pod, async (request, send) => {
+      if (lost) {
+        if (failure === "probe failure" && request === `HEAD ${lost}`) throw new Error("offline");
+        return;
+      }
+      if (!request.startsWith(`PUT ${FOLDER}`) || !request.endsWith(".ttl")) return;
+      lost = request.slice("PUT ".length);
+      await send();
+      await openFolder(pod);
+      if (failure === "disconnect") throw new Error("disconnected");
+      if (failure === "cancelled wait") stop.abort(new Error("cancelled"));
+      return new Response("Gateway", { status: 503 });
+    });
+    const error = await importInto(createFetchPodWriter({ ...options, signal: stop.signal })).catch(
+      (e: unknown) => e,
+    );
+    expect(chats(stored)).toEqual([lost]);
+    expect(error).toMatchObject({
+      name: "PrivateDestinationError",
+      phase: "after-write",
+      url: lost,
+      removed: false,
+      message: expect.stringMatching(/may .*visible/i),
+    });
+    // A HEAD observed after a lost reply is no authority to remove any version.
+    expect(chats(pod.urls())).toEqual([lost]);
+  });
+
+  it.each([
+    "before-write",
+    "after-write",
+  ])("stops the whole run even if an adapter catches a %s retry refusal", async (phase) => {
+    const pod = createMemoryPod();
+    const { options, stored } = session(pod, async (request, send) => {
+      if (!request.startsWith("PUT ") || !request.endsWith("a.bin")) return;
+      if (phase === "before-write") return new Response("busy", { status: 429 });
+      await send();
+      return new Response("gateway", { status: 503 });
+    });
+    let checks = 0;
+    const writer = createFetchPodWriter({
+      ...options,
+      verifyPrivateDestination: async () => ++checks !== 2 || phase !== "before-write",
+      confirmPrivateWrite: async () => false,
+    });
+    const run = createImportSession(writer, adapterId, "urn:synthetic:export", {});
+    const binary = { contentType: "application/octet-stream", body: new Uint8Array([65]) };
+    try {
+      const first = await patiently(run.writeBinary({ ...binary, slug: "a.bin" })).catch(
+        (err: unknown) => err,
+      );
+      expect(first).toMatchObject({ name: "PrivateDestinationError", phase });
+      await expect(run.writeBinary({ ...binary, slug: "b.bin" })).rejects.toBe(first);
+      await expect(run.remove("b.bin")).rejects.toBe(first);
+      expect(stored).not.toContain(writer.resolve("b.bin"));
+      if (phase === "after-write") await expect(run.waitForPrivateWrites()).rejects.toBe(first);
+    } finally {
+      run.release();
+    }
+  });
+
   it("proves the folder private again after a wait, before the document is sent again", async () => {
     const pod = createMemoryPod();
-    const policy = ownerPolicy(TEST_WEBID, true);
-    const [owner] = policy.grants;
-    if (!owner) throw new Error("Expected an owner grant");
-    policy.grants.push({ ...owner, modes: new Set(["read"]), who: [[{ kind: "public" }]] });
-    const opened = await writeWac(policy, FOLDER, `${FOLDER}.acl`);
     let writes = 0;
     const { options, stored } = session(pod, async (request) => {
       if (!request.startsWith(`PUT ${FOLDER}`) || !request.endsWith(".ttl")) return;
       writes++;
-      await pod.fetch(`${FOLDER}.acl`, {
-        method: "PUT",
-        headers: { "content-type": "text/turtle" },
-        body: opened,
-      });
+      await openFolder(pod);
       return new Response("busy", { status: 429 });
     });
     await expect(importInto(createFetchPodWriter(options))).rejects.toMatchObject({
@@ -207,6 +284,77 @@ describe("an import into a busy pod", () => {
     expect(stored).toEqual([]);
   });
 
+  it("shares the ten-minute limit between file and sync requests on the same writer", async () => {
+    const pod = createMemoryPod();
+    let refused = 0;
+    const { options } = session(pod, (request) => {
+      if (request.startsWith("GET ") || request.startsWith("HEAD ")) {
+        refused++;
+        return new Response("busy", { status: 429, headers: { "Retry-After": "30" } });
+      }
+    });
+    const writer = createFetchSyncPodWriter(options);
+    for (let i = 0; i < 5; i++) {
+      await expect(patiently(writer.read("a.ttl"))).rejects.toMatchObject({ status: 429 });
+    }
+    expect(refused).toBe(25);
+    await expect(patiently(writer.ensureOwnerOnly("a.ttl") as Promise<unknown>)).rejects.toThrow();
+    expect(refused).toBe(26);
+  });
+
+  it("cannot delete a new file that appeared while an unversioned delete was waiting", async () => {
+    const pod = createMemoryPod();
+    let sent = 0;
+    const { options } = session(pod, async (request) => {
+      if (!request.startsWith("DELETE ") || ++sent !== 1) return;
+      await pod.fetch(request.slice("DELETE ".length), {
+        method: "PUT",
+        body: "other writer",
+        headers: { "content-type": "text/plain" },
+      });
+      return new Response("busy", { status: 429 });
+    });
+    const writer = createFetchPodWriter(options);
+    await expect(patiently(writer.remove?.("a.txt") as Promise<void>)).rejects.toThrow();
+    expect(sent).toBe(1);
+    expect(pod.get(writer.resolve("a.txt"))).toBe("other writer");
+  });
+
+  it("retries a versioned delete only against the same version", async () => {
+    const pod = createMemoryPod();
+    let attempts = 0;
+    const { options } = session(pod, async (request) => {
+      if (!request.startsWith("DELETE ") || ++attempts !== 1) return;
+      await pod.fetch(request.slice(7), { method: "PUT", body: "other writer" });
+      return new Response("busy", { status: 429 });
+    });
+    const writer = createFetchPodWriter(options);
+    const url = writer.resolve("a.txt");
+    await pod.fetch(url, { method: "PUT", body: "mine" });
+    await expect(
+      patiently(writer.remove?.("a.txt", { ifMatch: '"v1"' }) as Promise<void>),
+    ).rejects.toMatchObject({ status: 412 });
+    expect(attempts).toBe(2);
+    expect(pod.get(url)).toBe("other writer");
+  });
+
+  it.each([
+    new IntegrationAuthError(adapterId, "reauthorise"),
+    new UnreadableCredentialError(adapterId),
+  ])("preserves a host's own sign-in refusal without a private destination verifier ($name)", async (reason) => {
+    const { options } = session(createMemoryPod(), () => {
+      throw reason;
+    });
+    const writer = createFetchPodWriter({ ...options, verifyPrivateDestination: undefined });
+    await expect(
+      writer.writeBinary?.({
+        slug: "a.bin",
+        contentType: "application/octet-stream",
+        body: Uint8Array.of(1),
+      }),
+    ).rejects.toBe(reason);
+  });
+
   it("sends binary files and sync rules again too", async () => {
     const pod = createMemoryPod();
     const seen = new Set<string>();
@@ -229,5 +377,52 @@ describe("an import into a busy pod", () => {
     expect(pod.bytes(writer.resolve("mail/a.eml"))).toEqual(body);
     await patiently(writer.ensureOwnerOnly("mail/a.eml") as Promise<unknown>);
     expect(pod.get(`${writer.resolve("mail/a.eml")}.acl`)).toContain("Authorization");
+  });
+
+  it("rediscovers the ACL before retrying a sync rule", async () => {
+    const pod = createMemoryPod();
+    let attempts = 0;
+    const { options } = session(pod, (request) => {
+      if (request.startsWith("PUT ") && request.endsWith(".acl") && ++attempts === 1)
+        return new Response("busy", { status: 429 });
+      if (request.startsWith("HEAD "))
+        return new Response(null, {
+          status: 404,
+          headers: {
+            link: attempts
+              ? '<.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl"'
+              : '<a.bin.acl>; rel="acl"',
+          },
+        });
+    });
+    const writer = createFetchSyncPodWriter(options);
+    await expect(patiently(writer.ensureOwnerOnly("a.bin") as Promise<unknown>)).rejects.toThrow(
+      "advertised owner-controlled WAC ACL",
+    );
+    expect(attempts).toBe(1);
+    expect(pod.get(`${writer.resolve("a.bin")}.acl`)).toBeUndefined();
+  });
+
+  it("does not apply an unversioned PUT after another writer changed the document", async () => {
+    const pod = createMemoryPod();
+    let attempts = 0;
+    const { options } = session(pod, async (request) => {
+      if (!request.startsWith("PUT ") || ++attempts !== 1) return;
+      await pod.fetch(request.slice(4), { method: "PUT", body: "concurrent" });
+      return new Response("busy", { status: 429 });
+    });
+    const writer = createFetchPodWriter(options);
+    await expect(
+      patiently(
+        writer.write({
+          slug: "a.ttl",
+          category: "mail",
+          dataset: pod.dataset(writer.resolve("missing.ttl")),
+          forClass: "https://schema.org/Message",
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 429 });
+    expect(attempts).toBe(1);
+    expect(pod.get(writer.resolve("a.ttl"))).toBe("concurrent");
   });
 });

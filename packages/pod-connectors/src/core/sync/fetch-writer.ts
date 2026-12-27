@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2
+// AUTHORED-BY Codex GPT-6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { LinkHeaderOverflowError, parseLinkHeaders } from "@jeswr/storage-capabilities";
 import { NS } from "@jeswr/suite-vocab";
 import { LiteralAs, NamedNodeAs, NamedNodeFrom, OptionalFrom, SetFrom } from "@rdfjs/wrapper";
 import { Authorization, Container, Resource } from "@solid/object";
@@ -11,7 +13,7 @@ import { freshRdf } from "../../pod/rdf-read.js";
 import { ResourceWriteError, writeResource } from "../../pod/resource.js";
 import { abortableFetch } from "../abort.js";
 import { createFetchPodWriter, type FetchPodWriterOptions } from "../pod-writer.js";
-import { createSteadyFetch } from "../steady-fetch.js";
+import { createSteadyFetch, WaitBudget } from "../steady-fetch.js";
 import { datasetBytes } from "./hash.js";
 import type { SyncPodWriter } from "./types.js";
 
@@ -33,35 +35,47 @@ class ListedResource extends Resource {
 
 /** Fetch implementation of the sync host ports. Refuses absent/ambiguous WAC discovery. */
 export function createFetchSyncPodWriter(options: FetchPodWriterOptions): SyncPodWriter {
-  const base = createFetchPodWriter(options);
+  const budget = new WaitBudget();
+  const base = createFetchPodWriter(options, budget);
   const root = new URL(".", base.resolve("_provenance.ttl")).href;
   const transport = createSteadyFetch(
     options.signal ? abortableFetch(options.fetch, options.signal) : options.fetch,
     options.signal,
+    budget,
   );
   const scoped = createPodScopedFetch(root, { fetch: transport, allowRoot: false });
   return {
     ...base,
     async ensureOwnerOnly(slug) {
       const url = base.resolve(slug);
-      const head = await scoped(url, { method: "HEAD", redirect: "error" });
-      if (!head.ok && head.status !== 404) throw new Error("Cannot discover sync ACL.");
-      const header = head.headers.get("link") ?? "";
-      if (header.length > 8192) throw new Error("Sync ACL discovery cap exceeded.");
-      const links = [...header.matchAll(/<([^<>]+)>([^,]*)/g)].filter((link) => {
-        const rel = /;\s*rel\s*=\s*(?:"([^"]*)"|([^;\s]*))/.exec(link[2] as string);
-        return (rel?.[1] ?? rel?.[2] ?? "").split(/\s+/).includes("acl");
-      });
-      if (links.length !== 1)
-        throw new Error("Sync requires an advertised owner-controlled WAC ACL.");
-      const aclUrl = assertWithinPodScope(root, new URL(links[0]?.[1] as string, url).href, {
-        allowRoot: false,
-      });
+      const aclUrl = assertWithinPodScope(root, `${url}.acl`, { allowRoot: false });
+      async function discover() {
+        const head = await scoped(url, { method: "HEAD", redirect: "error", cache: "no-cache" });
+        if (!head.ok && head.status !== 404) throw new Error("Cannot discover sync ACL.");
+        const message = "Sync requires an advertised owner-controlled WAC ACL.";
+        let links: ReturnType<typeof parseLinkHeaders>;
+        try {
+          links = parseLinkHeaders(head.headers.get("link"), url, {
+            onOverflow: "throw",
+            onMalformed: "throw",
+          });
+        } catch (error) {
+          throw new Error(
+            error instanceof LinkHeaderOverflowError ? "Sync ACL discovery cap exceeded." : message,
+          );
+        }
+        const acl = links.filter(({ rel }) => rel.includes("acl"));
+        if (
+          acl.length !== 1 ||
+          acl[0]?.context !== url ||
+          acl[0].target !== aclUrl ||
+          links.some(({ rel }) => rel.includes("http://www.w3.org/ns/solid/acp#accesscontrol"))
+        )
+          throw new Error(message);
+      }
       const parsed = new URL(aclUrl);
-      // Auxiliary must belong to this exact resource; never let an advertised link rewrite
-      // another item's ACL or an ordinary data document. Unsupported layouts fail closed.
-      if (parsed.search || parsed.hash || aclUrl !== `${url}.acl`)
-        throw new Error("Invalid sync ACL target.");
+      if (parsed.search || parsed.hash) throw new Error("Invalid sync ACL target.");
+      await discover();
       const dataset = new Store();
       const rule = new OwnerAuthorization(
         DataFactory.namedNode(`${aclUrl}#owner`),
@@ -75,7 +89,11 @@ export function createFetchSyncPodWriter(options: FetchPodWriterOptions): SyncPo
       rule.canWrite = true;
       rule.canReadWriteAcl = true;
       try {
-        await writeResource(aclUrl, dataset, { fetchImpl: scoped, createOnly: true });
+        const send = createPodScopedFetch(root, {
+          fetch: transport.rechecking(discover),
+          allowRoot: false,
+        });
+        await writeResource(aclUrl, dataset, { fetchImpl: send, createOnly: true });
       } catch (error) {
         // A create-only PUT returns 412 when the resource already has its own ACL.
         if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;

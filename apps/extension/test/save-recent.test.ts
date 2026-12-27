@@ -319,6 +319,25 @@ describe.each(['bookmark', 'recipe'] as const)('a %s', (kind) => {
     expect(text()).not.toContain('Mine');
   });
 
+  it.each([
+    folder,
+    POD,
+  ])('reads access at %s again after reserving an empty file', async (target) => {
+    const initial = { ...ITEMS[kind], title: 'Before' } as SaveItem;
+    await saveItem(open(), initial, settings);
+    reads = new RecentReads();
+    pod.requests.length = 0;
+    pod.intercept = ({ method, url }) => {
+      if (method === 'POST' && url === folder) pod.share(target, EVERYONE);
+      return undefined;
+    };
+    await expect(saveItem(open(), ITEMS[kind], settings)).rejects.toThrow();
+    expect(written()).toBeGreaterThan(-1);
+    expect(sent().slice(written())).toContain(`GET ${target}.acl`);
+    expect(text()).not.toContain('Mine');
+    expect(pod.requests.slice(written()).some(({ method }) => method === 'PUT')).toBe(false);
+  });
+
   it('is not sent when the rules can no longer be read', async () => {
     await saveItem(open(), { ...ITEMS[kind], title: 'Before' } as SaveItem, settings);
     await prepareSave(open(), kind);
@@ -326,6 +345,24 @@ describe.each(['bookmark', 'recipe'] as const)('a %s', (kind) => {
     pod.intercept = ({ url }) =>
       url.endsWith('.acl') ? new Response(null, { status: 500 }) : undefined;
     await expect(saveItem(open(), ITEMS[kind], settings)).rejects.toThrow();
+    expect(text()).not.toContain('Mine');
+  });
+
+  it('rechecks a linked root policy outside the folder after reservation', async () => {
+    await saveItem(open(), { ...ITEMS[kind], title: 'Before' } as SaveItem, settings);
+    reads = new RecentReads();
+    const rules = `${POD}rules/unusual`;
+    const send: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url === rules) return pod.fetch(`${POD}.acl`);
+      const response = await pod.fetch(request);
+      if (request.url === POD) response.headers.set('link', `<${rules}>; rel="acl"`);
+      if (request.method === 'POST') pod.share(POD, EVERYONE);
+      return response;
+    };
+    await expect(
+      saveItem({ ...open(), ...reads.view(POD, send) }, ITEMS[kind], settings),
+    ).rejects.toThrow();
     expect(text()).not.toContain('Mine');
   });
 });

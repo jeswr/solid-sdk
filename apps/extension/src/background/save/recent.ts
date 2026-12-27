@@ -177,6 +177,7 @@ export class RecentReads {
    */
   view(root: string, send: typeof fetch, fresh = false): PodView {
     const began = this.order + 1;
+    let reservedAt = 0;
     const created = new Set<string>();
     const inside = (url: string) => url.startsWith(root) && safeTargetUrl(url)?.href === url;
     const ahead = (from: string, older = false) => {
@@ -184,7 +185,7 @@ export class RecentReads {
       // The actual policy link may differ from the guess. Apply the same boundary to
       // every subsequent read, including access documents at unexpected addresses.
       if (!older) fresh = true;
-      const since = fresh ? began : 0;
+      const since = reservedAt || (fresh ? began : 0);
       let url = from;
       for (let level = 0; level < MAX_FOLDERS; level++) {
         const at = url;
@@ -223,7 +224,10 @@ export class RecentReads {
         // An empty file or folder is checked next. For a populated document, wait
         // for a confirmation read. Most are the final write of a save.
         if (made && inside(made) && (method === 'PUT' || made.startsWith(url))) {
+          // The new resource may inherit from any ancestor. Even the root's policy
+          // or an unrelated-looking ACL link can have changed during creation.
           if (method === 'POST') {
+            reservedAt = this.order + 1;
             ahead(made);
             this.ask(send, 'GET', made, new Headers({ accept: 'text/turtle' }));
           } else if (made.endsWith('/')) ahead(made);
@@ -243,6 +247,16 @@ export class RecentReads {
       const known = this.recent(`${method} ${url}`, fresh ? began : 0);
       const held = known ?? this.ask(send, method, url, request.headers);
       const answer = await untilAborted(held.answer, request.signal);
+      if (reservedAt && method === 'HEAD' && held.order >= reservedAt && answer) {
+        // A policy need not follow the guessed suffix. Invalidate old linked
+        // answers only, leaving unrelated reads (e.g. other collections) alone.
+        for (const [, target] of (answer.headers.get('link') ?? '').matchAll(/<([^<>]*)>/g)) {
+          if (!URL.canParse(target, url)) continue;
+          const key = `GET ${addressOf(new URL(target, url))}`;
+          const linked = this.held.get(key);
+          if (linked && linked.order < reservedAt) this.drop(key);
+        }
+      }
       return answer && suits(answer, held.accept, accept) ? give(answer) : send(input, init);
     };
     return { fetch, ahead };

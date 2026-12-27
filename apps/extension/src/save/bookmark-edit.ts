@@ -31,6 +31,8 @@ export class BookmarkEdit {
   private readonly page: Values;
   /** What the form filled in last: the stored values, with any selected text in the note. */
   private filled: Values;
+  /** Source of edits that survive a conflicting read or a deletion on the pod. */
+  private readonly inherited = new Map<BookmarkField, string>();
   /** Fields the person changed that the pod's newest version changed too. */
   private clashes: BookmarkField[] = [];
 
@@ -50,17 +52,28 @@ export class BookmarkEdit {
 
   /** Moving an edited field can also move the private text it started with. */
   get carriesDetails(): boolean {
-    if (!this.saved) return false;
-    const stored = shown(this.saved);
     return this.differing(this.filled).some((field) => {
       const edit = this.held[field];
-      const original = stored[field];
-      if (!edit || !original || same(field, edit, this.page[field])) return false;
-      if (same(field, original, this.page[field])) return false;
-      // The page's title is often replaced outright. A title extended in place can bring
-      // the saved title along, just as an extra tag brings along the other tags.
-      return field !== 'title' || edit.includes(original);
+      return !!edit && this.inherited.has(field) && !same(field, edit, this.page[field]);
     });
+  }
+
+  /** A title typed from scratch replaces the stored title. A partial edit, including
+   * deleting part of a title, still belongs to the original account. */
+  titleEdited(value: string, event: Event): void {
+    const original = this.inherited.get('title');
+    if (!original) return;
+    if (!value) {
+      this.inherited.delete('title');
+      return;
+    }
+    // Native input identifies inserted text. For a value assigned as a whole, keep
+    // the warning if any part of the old title was carried over.
+    if (event instanceof InputEvent && event.data !== value) return;
+    if (original.includes(value) || value.includes(original)) return;
+    for (let i = 1; i < original.length; i++)
+      if (value.includes(original.slice(i - 1, i + 1))) return;
+    this.inherited.delete('title');
   }
 
   /** Fill in the stored bookmark. What the person typed stays, unless they asked to drop it. */
@@ -70,7 +83,13 @@ export class BookmarkEdit {
     const next = shown(saved);
     // Text selected on the page was chosen to be saved, so it joins the note already there.
     const quote = !replace && !typed.includes('note') ? this.page.note : '';
-    for (const field of FIELDS) if (!typed.includes(field)) this.held[field] = next[field];
+    for (const field of FIELDS) {
+      if (typed.includes(field)) continue;
+      this.held[field] = next[field];
+      if (next[field] && !same(field, next[field], this.page[field]))
+        this.inherited.set(field, next[field]);
+      else this.inherited.delete(field);
+    }
     if (quote && !next.note.includes(quote))
       this.held.note = next.note ? `${next.note}\n\n${quote}` : quote;
     this.clashes = before
@@ -89,7 +108,11 @@ export class BookmarkEdit {
   leave(): void {
     if (!this.saved) return;
     const typed = this.differing(this.filled);
-    for (const field of FIELDS) if (!typed.includes(field)) this.held[field] = this.page[field];
+    for (const field of FIELDS) {
+      if (typed.includes(field)) continue;
+      this.held[field] = this.page[field];
+      this.inherited.delete(field);
+    }
     this.filled = this.page;
     this.saved = undefined;
     this.clashes = [];

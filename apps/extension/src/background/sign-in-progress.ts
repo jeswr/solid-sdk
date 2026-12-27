@@ -149,6 +149,28 @@ export class SignInProgress {
     }
   }
 
+  /** Only discard the exact recovery copy that was being saved. A side panel can
+   * have another page or another account in the same document by the time it finishes. */
+  async saving<T extends ActionResult>(
+    documentId: string,
+    profileId: string,
+    save: () => Promise<T>,
+  ): Promise<T> {
+    let id: string | undefined;
+    await this.update((kept) => {
+      id = kept.drafts?.find((d) => d.documentId === documentId && d.profileId === profileId)?.id;
+      return kept;
+    }).catch(() => {});
+    const result = await save();
+    if (result.ok && id) {
+      await this.update((kept) => {
+        const drafts = kept.drafts?.filter((d) => d.id !== id);
+        return drafts?.length === kept.drafts?.length ? kept : { ...kept, drafts };
+      }).catch(() => {});
+    }
+    return result;
+  }
+
   /** Serialize handing a draft to a window with discarding it and signing out. */
   private async resume(id?: string): Promise<ActionResult> {
     let result: ActionResult = { error: NO_DRAFT };

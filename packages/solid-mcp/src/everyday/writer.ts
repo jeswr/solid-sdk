@@ -6,7 +6,7 @@
  * place whose readers were checked first.
  */
 import type { Term } from "@rdfjs/types";
-import { DataFactory, Store, termToId } from "n3";
+import { DataFactory, type Term as N3Term, Store, termToId } from "n3";
 import { serializeBoundedTurtle } from "../bounded-rdf.js";
 import { hasOwnAccess, ownerAudience, sameInheritedAccess } from "../context-access.js";
 import { strongWriteEtag, WRITE_CONFLICT, WRITE_ETAG_REQUIRED } from "../generic-mutation.js";
@@ -165,18 +165,25 @@ export async function createDocument(
   );
 }
 
-/** Whether two versions say the same, whatever their blank nodes are called. */
+/** Assign distinct, local labels in encounter order. Changed ordering can make
+ * a lost reply inconclusive, but two unrelated blank nodes can never collapse
+ * into one and falsely confirm a write. */
 function sameStatements(a: Store, b: Store): boolean {
-  const text = (store: Store) =>
-    store
+  const text = (store: Store) => {
+    const labels = new Map<string, number>();
+    const label = (term: N3Term) => {
+      if (term.termType !== "BlankNode") return termToId(term);
+      if (!labels.has(term.value)) labels.set(term.value, labels.size);
+      return labels.get(term.value);
+    };
+    return store
       .getQuads(null, null, null, null)
-      .map(({ subject, predicate, object }) =>
-        [subject, predicate, object]
-          .map((term) => (term.termType === "BlankNode" ? "_" : termToId(term)))
-          .join(" "),
+      .map(({ subject, predicate, object, graph }) =>
+        JSON.stringify([subject, predicate, object, graph].map(label)),
       )
       .sort()
       .join("\n");
+  };
   return a.size === b.size && text(a) === text(b);
 }
 
@@ -200,8 +207,7 @@ export async function replaceDocument(
     );
   };
   if (!source.etag || !strongWriteEtag(source.etag)) {
-    if (undone) await undone();
-    throw new Error(WRITE_ETAG_REQUIRED);
+    throw await nothing(WRITE_ETAG_REQUIRED);
   }
   const output = new PodOutput(pod);
   try {
@@ -221,13 +227,24 @@ export async function replaceDocument(
     let now: AppDocument | undefined;
     try {
       now = await withAppReader(pod, (reader) => reader.document(source.url));
+      // A non-RDF response, a container or a withheld document also looks
+      // absent to the app reader. Require independent evidence of deletion.
+      const code = status(error);
+      if (
+        !next &&
+        !now &&
+        (!code || code >= 500) &&
+        podOutputError(error).message === "Pod operation failed" &&
+        (await output.head(source.url)).exists === false
+      )
+        return;
     } catch {
       throw new EverydayToolError(
         `The pod did not confirm the change. Check with ${listTool} before trying again: it may have worked, or be half done.`,
       );
     }
-    if (next ? now && sameStatements(now.dataset, next) : !now) return;
-    if (now?.etag === source.etag) {
+    if (next && now?.url === source.url && sameStatements(now.dataset, next)) return;
+    if (now?.url === source.url && now.etag === source.etag) {
       const refused = podOutputError(error).message;
       throw await nothing(
         refused === "Pod operation failed"

@@ -427,7 +427,6 @@ function cancelProfileOperations(id: string, origin?: string): void {
 function withProfileLifecycle<T>(id: string, task: () => Promise<T>): Promise<T> {
   return withProfileTask(id, async () => {
     cancelProfileOperations(id);
-    refreshHandoffs.delete(id);
     return task();
   });
 }
@@ -441,9 +440,15 @@ const credentialChanges = new Map<string, symbol>();
 // A refused or deliberately ended session stays unusable if storage fails during sign-out.
 // A successful sign-out or a new login under the profile lock lifts this guard.
 const refusedSessions = new Set<string>();
+// An explicit refusal outlives its last waiter. Block this generation immediately,
+// including while the profile lock or the read of replacement credentials is pending.
+const checkingRefusals = new Set<string>();
+function sessionBlocked(id: string): boolean {
+  return refusedSessions.has(id) || checkingRefusals.has(id);
+}
 const offlineRefreshes = new Set<string>();
 function activeProfile(profile?: Profile): profile is Profile & { sessionState: 'active' } {
-  return profile?.sessionState === 'active' && !refusedSessions.has(profile.id);
+  return profile?.sessionState === 'active' && !sessionBlocked(profile.id);
 }
 
 function sameCredentials(a: StoredSession, b: StoredSession): boolean {
@@ -460,7 +465,7 @@ async function usableProfiles(store: Awaited<ReturnType<typeof getProfiles>>) {
   return {
     ...list,
     profiles: list.profiles.map((profile) =>
-      profile.sessionState === 'active' && refusedSessions.has(profile.id)
+      profile.sessionState === 'active' && sessionBlocked(profile.id)
         ? { ...profile, sessionState: 'signed-out' as const }
         : profile,
     ),
@@ -496,10 +501,10 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
         // A delayed reader can enter after the previous flight committed rotated tokens.
         // Only the credentials read INSIDE this flight may be redeemed or signed out.
         refreshSignal.throwIfAborted();
+        const generation = credentialChanges.get(id);
         const ctx = await cancellable(refreshSignal, () => store.session(id));
         refreshSignal.throwIfAborted();
-        if (!ctx) return null;
-        const generation = credentialChanges.get(id);
+        if (!ctx || sessionBlocked(id) || generation !== credentialChanges.get(id)) return null;
         if (ctx.session.expiresAt >= Date.now() + EXPIRY_BUFFER_MS) {
           refreshHandoffs.delete(id);
           return ctx.session;
@@ -521,6 +526,7 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
               ? rotated
               : await refreshSession(rotated ?? ctx.session, ctx.keyPair, refreshSignal);
           refreshSignal.throwIfAborted();
+          if (generation !== credentialChanges.get(id) || sessionBlocked(id)) return null;
           if (!updated) {
             offlineRefreshes.add(id);
             return null;
@@ -539,6 +545,8 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
             throw refreshSignal.reason;
           // A refusal has arrived. Losing the last waiter now must not cancel the
           // comparison or teardown. Both run under the same lock as a new login.
+          const block = generation === credentialChanges.get(id);
+          if (block) checkingRefusals.add(id);
           return withProfileTask(id, async () => {
             const current = await store.session(id).catch((lookupError) => {
               // Do not forget an explicit refusal when IndexedDB fails after the reply.
@@ -577,6 +585,8 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
               return current.session;
             }
             return null;
+          }).finally(() => {
+            if (block) checkingRefusals.delete(id);
           });
         }
       }),
@@ -591,6 +601,15 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
 
 type SessionContext = { profileId: string; session: StoredSession; keyPair: CryptoKeyPair };
 
+/** A grant can outlive the account session that was used to resolve it. */
+function sessionLive({ session, profileId }: SessionContext): boolean {
+  return (
+    Number.isFinite(session.expiresAt) &&
+    session.expiresAt > Date.now() &&
+    !sessionBlocked(profileId)
+  );
+}
+
 /** Recheck captured credentials after asynchronous work, including key replacement on re-login. */
 async function checkProfileSession(ctx: SessionContext, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
@@ -598,11 +617,11 @@ async function checkProfileSession(ctx: SessionContext, signal: AbortSignal): Pr
   const current = await cancellable(signal, () => store.session(ctx.profileId));
   signal.throwIfAborted();
   if (
-    refusedSessions.has(ctx.profileId) ||
-    ctx.session.expiresAt <= Date.now() ||
-    (current && current.session.expiresAt <= Date.now()) ||
-    current?.session.dpopJkt !== ctx.session.dpopJkt ||
-    current?.session.webId !== ctx.session.webId
+    !sessionLive(ctx) ||
+    !current ||
+    !sessionLive({ ...current, profileId: ctx.profileId }) ||
+    current.session.dpopJkt !== ctx.session.dpopJkt ||
+    current.session.webId !== ctx.session.webId
   )
     throw new Error('Profile session changed.');
 }
@@ -614,8 +633,7 @@ function stillGranted(
   current: OriginGrant | null,
 ): current is OriginGrant {
   return (
-    ctx.session.expiresAt > Date.now() &&
-    !refusedSessions.has(ctx.profileId) &&
+    sessionLive(ctx) &&
     current?.profileId === ctx.profileId &&
     current.createdAt === grant.createdAt
   );
@@ -642,19 +660,18 @@ async function ensureSession(
   const store = await cancellable(signal, () => getProfiles());
   const id = profileId ?? (await cancellable(signal, () => store.getDefault()))?.profile.id;
   signal.throwIfAborted();
-  if (!id || refusedSessions.has(id)) return null;
+  if (!id || sessionBlocked(id)) return null;
   let ctx = await cancellable(signal, () => store.session(id));
   signal.throwIfAborted();
-  if (!ctx) return null;
+  if (!ctx || sessionBlocked(id)) return null;
   if (ctx.session.expiresAt < Date.now() + EXPIRY_BUFFER_MS) {
     if (!(await refreshOnce(id, signal))) return null;
     signal.throwIfAborted();
     ctx = await cancellable(signal, () => store.session(id));
     signal.throwIfAborted();
   }
-  return ctx && !refusedSessions.has(id) && ctx.session.expiresAt > Date.now()
-    ? { ...ctx, profileId: id }
-    : null;
+  const bound = ctx && { ...ctx, profileId: id };
+  return bound && sessionLive(bound) ? bound : null;
 }
 
 /** Only the extension's own surfaces may continue to show the account offline. */
@@ -723,8 +740,13 @@ async function clearRefusal(id: string): Promise<void> {
 // Cleanup failures must never leave refused credentials in use. An automatic end keeps
 // unfinished saves, while a deliberate sign-out or removal forgets them.
 async function endSession(id: string, revoke: () => Promise<void>, webId?: string): Promise<void> {
+  // Toolbar and state requests can still be resolving a stored session when
+  // logout finishes and the short-lived refusal marker is removed.
+  credentialChanges.set(id, Symbol());
   offlineRefreshes.delete(id);
+  refreshHandoffs.delete(id);
   if (webId) {
+    for (const cancelled of pendingAccounts) cancelled.add(webId);
     refusedSessions.add(id);
     clearingSaves.set(webId, id);
     // A failed first database write must not leave a live session after a worker restart.
@@ -928,7 +950,7 @@ async function handleFetch(
     const result = await withProfileOperation(
       selected.profile.id,
       async (signal) => {
-        const ctx = await ensureSession(selected.profile.id);
+        const ctx = await ensureSession(selected.profile.id, signal);
         signal.throwIfAborted();
         return handleProfileFetch(message, sender, requestingOrigin, ctx, signal, () => {
           egressStarted = true;
@@ -991,6 +1013,7 @@ async function handleProfileFetch(
         ctx.profileId,
       );
       signal.throwIfAborted();
+      if (!sessionLive(ctx)) return { deny: denyResponse('Not authenticated') };
       return decision;
     };
     // Re-check every URL/method that supplied this operation's bytes before committing or
@@ -1410,13 +1433,22 @@ function handleLoginDecision(
  * as long as they like without holding up another sign-in.
  */
 let loginCommits: Promise<unknown> = Promise.resolve();
+// When signing in by provider address the WebID is only known at the end.
+// Keep departures only for the lifetime of attempts already in progress.
+const pendingAccounts = new Set<Set<string>>();
 function commitLogin(
   { session, keyPair, name, photoUrl }: Awaited<ReturnType<typeof initiateLogin>>,
   {
     makeDefault,
     byPage,
     signal,
-  }: { readonly makeDefault: boolean; readonly byPage: boolean; readonly signal?: AbortSignal },
+    cancelled,
+  }: {
+    readonly makeDefault: boolean;
+    readonly byPage: boolean;
+    readonly signal?: AbortSignal;
+    readonly cancelled: ReadonlySet<string>;
+  },
 ): Promise<void> {
   const { webId } = session;
   const run = loginCommits.then(async () => {
@@ -1425,13 +1457,21 @@ function commitLogin(
     const commit = async () => {
       // Signing out while the provider was open or while the account lock was held wins.
       signal?.throwIfAborted();
+      if (cancelled.has(webId)) throw new Error('Sign-in was cancelled.');
       if (existing && refusedSessions.has(existing.id)) {
         await endSession(existing.id, () => store.signOut(existing.id));
-        signal?.throwIfAborted();
       }
+      // A previous sign-out can commit in IndexedDB before Chrome storage is cleared.
+      // Never reactivate residual permissions, even if the worker was stopped there.
+      if (existing && (await store.get(existing.id)).profile.sessionState === 'signed-out') {
+        await formFill.revokeProfile(existing.id);
+        await originGrants.update((grants) => grants.filter((g) => g.profileId !== existing.id));
+      }
+      signal?.throwIfAborted();
       // The store applies the limit on accounts again, now that the provider has named this one.
       const profile = await store.login(session, keyPair, { webId, name, photoUrl }, byPage);
       credentialChanges.set(profile.id, Symbol());
+      refreshHandoffs.delete(profile.id);
       offlineRefreshes.delete(profile.id);
       if (makeDefault && !byPage) await store.setDefault(profile.id);
       // "Used before" lists the person's own choices, so an account a page added stays out of it.
@@ -1476,6 +1516,8 @@ async function handleLogin(
   // A page may ask to sign in, but only the person decides which account is theirs to use.
   const byPage = !isExtensionContext(sender);
   let attempt: Awaited<ReturnType<SignInProgress['begin']>> | undefined;
+  const cancelled = new Set<string>();
+  pendingAccounts.add(cancelled);
   try {
     // Finish any interrupted cleanup on wake before accepting a new draft.
     const store = await getProfiles();
@@ -1503,7 +1545,7 @@ async function handleLogin(
       ...(await loginRequest(message, sender)),
       ...(attempt ? { signal: attempt.signal, onWindow: attempt.opened } : {}),
     });
-    await commitLogin(signedIn, { makeDefault, byPage, signal: attempt?.signal });
+    await commitLogin(signedIn, { makeDefault, byPage, signal: attempt?.signal, cancelled });
     const { webId } = signedIn.session;
     await attempt?.succeeded(signedIn.name || new URL(webId).host, webId);
     await updateDefaultIconAndBroadcast();
@@ -1517,6 +1559,8 @@ async function handleLogin(
       return { error };
     }
     return { error: err instanceof Error ? err.message : 'Login failed' };
+  } finally {
+    pendingAccounts.delete(cancelled);
   }
 }
 
@@ -2070,6 +2114,7 @@ async function askForAccess(
               signal.throwIfAborted();
               // Initial consent needs no parent. An existing binding must remain live and unchanged.
               if (
+                !sessionLive(ctx) ||
                 latest?.profileId !== parent?.profileId ||
                 latest?.createdAt !== parent?.createdAt
               )
@@ -2109,6 +2154,7 @@ async function askForAccess(
             }
             operationSignal.throwIfAborted();
             if (
+              !sessionLive(ctx) ||
               revocationVersion !== originRevocationVersion(requestingOrigin) ||
               (parent?.expiresAt !== undefined && parent.expiresAt <= Date.now())
             )
@@ -2191,13 +2237,15 @@ async function askForAccess(
     return finish({ requestId, ok: false, error: CONSENT_EXPIRED, grants: [] });
   try {
     await withProfileLifecycle(ctx.profileId, async () => {
-      const current = await store.session(ctx.profileId);
-      if (current?.session.dpopJkt !== ctx.session.dpopJkt)
-        throw new Error('Profile session changed.');
+      await checkProfileSession(ctx, new AbortController().signal);
       const previous = await originGrantFor(requestingOrigin);
       if (previous) cancelProfileOperations(previous.profileId);
       await originGrants.update((all) => {
-        if (revocationVersion !== originRevocationVersion(requestingOrigin))
+        if (
+          !sessionLive(ctx) ||
+          spec.expiresAt <= Date.now() ||
+          revocationVersion !== originRevocationVersion(requestingOrigin)
+        )
           throw new Error(CONSENT_EXPIRED);
         const current = liveOriginGrant(all, requestingOrigin, Date.now());
         const nested =
@@ -2234,7 +2282,7 @@ async function askForAccess(
     });
     await updateDefaultIconAndBroadcast();
     const latest = await originGrantFor(requestingOrigin);
-    if (revocationVersion !== originRevocationVersion(requestingOrigin))
+    if (!sessionLive(ctx) || revocationVersion !== originRevocationVersion(requestingOrigin))
       return finish({ requestId, error: CONSENT_EXPIRED });
     if (latest?.profileId !== ctx.profileId) return finish({ requestId, ok: false, grants: [] });
     return finish({
@@ -2337,7 +2385,7 @@ async function handleListGrants(
     const result = await withProfileOperation(
       parent.profileId,
       async (signal) => {
-        const ctx = await ensureSession(parent.profileId);
+        const ctx = await ensureSession(parent.profileId, signal);
         signal.throwIfAborted();
         if (!ctx) return null;
         await pruneAndPurgeExpiredGrants(ctx.profileId, Date.now());
@@ -2692,18 +2740,17 @@ chrome.runtime.onMessage.addListener(
         // Finish recovery before acquiring a draft or queue writer lock.
         respond(
           isSaveSurface(sender)
-            ? getProfiles().then(async () => {
-                const result = await saves.handle(message, sender);
+            ? getProfiles().then(() => {
+                const save = () => saves.handle(message, sender);
                 // A successful save may finish after the window that started it closed.
                 if (
                   sender.documentId &&
-                  result.ok &&
-                  ['SOLID_SAVE_COMMIT', 'SOLID_SAVE_UPDATE', 'SOLID_SAVE_REMOVE'].includes(
-                    message.type,
-                  )
+                  (message.type === 'SOLID_SAVE_COMMIT' ||
+                    message.type === 'SOLID_SAVE_UPDATE' ||
+                    message.type === 'SOLID_SAVE_REMOVE')
                 )
-                  await signIns.remember(sender.documentId);
-                return result;
+                  return signIns.saving(sender.documentId, message.profileId, save);
+                return save();
               })
             : saves.handle(message, sender),
         );
@@ -2756,7 +2803,7 @@ const formFill = new FormFillWorker({
   profiles: async () => usableProfiles(await getProfiles()),
   load: async (profileId) => {
     const result = await withProfileOperation(profileId, async (signal) => {
-      const ctx = await ensureSession(profileId);
+      const ctx = await ensureSession(profileId, signal);
       if (!ctx) throw new Error('Please sign in to this profile.');
       const current = () => checkProfileSession(ctx, signal);
       const pods = await podOriginsFor(ctx.session, profileId);

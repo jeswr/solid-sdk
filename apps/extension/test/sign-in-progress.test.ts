@@ -601,6 +601,9 @@ describe('finding the provider’s window', () => {
     ['popup', tab(), true],
     ['normal', tab(), false],
     ['popup', tab({ openerTabId: 1 }), false],
+    ['popup', tab({ url: 'https://elsewhere.example/compose' }), false],
+    ['popup', tab({ url: 'https://pods.example/login?state=another-window' }), false],
+    ['popup', tab({ url: '', pendingUrl: 'https://pods.example/login' }), true],
     ['popup', tab({ url: 'chrome-extension://x/save/save.html' }), false],
   ])('%s %o', async (type, created, expected) => {
     let look!: (tab: unknown) => Promise<void>;
@@ -609,7 +612,7 @@ describe('finding the provider’s window', () => {
     });
     Object.assign(chrome.windows, { get: async () => ({ type }) });
     const found = vi.fn();
-    const watch = watchProviderWindow(found);
+    const watch = watchProviderWindow(found, 'https://pods.example/login');
     await look(created);
     expect(found.mock.calls).toEqual(expected ? [[3]] : []);
     watch.close();

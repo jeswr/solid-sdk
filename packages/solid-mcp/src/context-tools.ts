@@ -11,17 +11,24 @@ import {
   CARD_REDACTION as MEMORY_CARD_REDACTION,
   findCardNumbers as memoryFindCardNumbers,
   redactCardNumbers as memoryRedactCardNumbers,
+  removePrivateCopy,
 } from "@jeswr/pkg-memory";
 import { z } from "zod";
 import { SHARED_CONTEXT_PATH } from "./agent-layout.js";
 import { requirePodScopedUrl } from "./auth.js";
 import { MAX_CONTENT_BYTES } from "./content.js";
-import { confirmAcpPrivate, protectContextResource, verifyContextAcl } from "./context-access.js";
+import {
+  advertisesAcp,
+  confirmAcpPrivate,
+  protectContextResource,
+  verifyContextAcl,
+} from "./context-access.js";
 import {
   ContextDiscoveryError,
   type ContextDiscoveryReason,
   contextTypeIndex,
 } from "./context-discovery.js";
+import { strongWriteEtag } from "./generic-mutation.js";
 import { status } from "./memory-context.js";
 import { withPodReadLimits } from "./pod-operation.js";
 import type { PodPort, PodReadResult } from "./pod-port.js";
@@ -177,12 +184,117 @@ export type SharedContextSetupResult =
       setup?: string;
     };
 
+/** A conditional write can race with changes to a separate access document. Track
+ * unconfirmed writes outside the transport deadline so a timeout is reported too. */
+class ContextWrites {
+  private pending?: { url: string; created: boolean; sent: boolean; etag?: string };
+
+  constructor(private readonly pod: PodPort) {}
+
+  private async check(url: string) {
+    const raw = await this.pod.read(url, { redirect: "error" });
+    if (raw.isContainer || (raw.url && raw.url !== url)) throw new Error("acl_unverifiable");
+    await confirmAcpPrivate(this.pod, url, raw.wacAllow);
+    return raw;
+  }
+
+  private async fill(
+    url: string,
+    body: Uint8Array,
+    type: string,
+    ifMatch: string,
+    created: boolean,
+  ) {
+    this.pending = { url, created, sent: true };
+    let result: { etag?: string };
+    try {
+      result = await this.pod.write(url, body, type, { ifMatch });
+    } catch (error) {
+      if (status(error) !== 412) throw error;
+      this.pending = undefined;
+      // Losing a reservation is not an idempotent replay of a create.
+      if (created) throw new Error("Context reservation changed");
+      throw error;
+    }
+    this.pending.etag = result.etag;
+    const saved = await this.check(url);
+    if (type === "text/markdown" && !Buffer.from(body).equals(saved.body))
+      throw new Error("Context changed during setup");
+    this.pending = undefined;
+    return result;
+  }
+
+  async create(
+    url: string,
+    body: Uint8Array,
+    type: string,
+    container: boolean,
+  ): Promise<{ etag?: string; verified?: boolean }> {
+    const acp = await protectContextResource(this.pod, url, container);
+    if (!acp) return this.pod.write(url, body, type, { ifNoneMatch: "*" });
+    // Inheritance for a future child does not prove the permissions the server
+    // gives the actual file. Reserve it without any owner data first.
+    let made: { etag?: string };
+    try {
+      made = await this.pod.write(url, new Uint8Array(), type, { ifNoneMatch: "*" });
+    } catch (error) {
+      if (status(error) === 412) await confirmAcpPrivate(this.pod, url);
+      throw error;
+    }
+    if (container || body.byteLength === 0) {
+      await confirmAcpPrivate(this.pod, url);
+      return made;
+    }
+    this.pending = { url, created: true, sent: false, etag: made.etag };
+    const empty = await this.check(url);
+    if (
+      empty.body.byteLength ||
+      !empty.etag ||
+      !strongWriteEtag(empty.etag) ||
+      (made.etag !== undefined && made.etag !== empty.etag)
+    )
+      throw new Error("Context reservation changed");
+    return { ...(await this.fill(url, body, type, empty.etag, true)), verified: true };
+  }
+
+  async replacePointer(url: string, body: Uint8Array, ifMatch: string) {
+    const metadata = await this.pod.head?.(url);
+    if (!metadata || metadata.aclError || metadata.exists === false)
+      throw new ContextDiscoveryError("pointer_acl_untrusted");
+    if (!advertisesAcp(metadata)) return this.pod.write(url, body, "text/turtle", { ifMatch });
+    await confirmAcpPrivate(this.pod, url, metadata.wacAllow);
+    return this.fill(url, body, "text/turtle", ifMatch, false);
+  }
+
+  async cleanup(): Promise<string | undefined> {
+    if (!this.pending) return undefined;
+    const { url, created, sent, etag } = this.pending;
+    // Never delete an existing pointer, an unversioned write or a concurrent edit.
+    const removed =
+      created &&
+      etag &&
+      strongWriteEtag(etag) &&
+      (await withPodReadLimits(() => removePrivateCopy(this.pod, url, etag)).then(
+        () => true,
+        () => false,
+      ));
+    if (!sent) return undefined;
+    return (
+      "We couldn’t confirm private access after writing. Others may have read the document. " +
+      (removed
+        ? "The new copy was removed."
+        : "Check the document and its access rules in your pod.")
+    );
+  }
+}
+
 /** Create-only owner setup. Existing document bytes and existing registrations are preserved. */
 export async function setupSharedContext(
   pod: PodPort,
   options: { webId: string; initialText?: string },
 ): Promise<SharedContextSetupResult> {
   let finished = false;
+  let writes: ContextWrites | undefined;
   try {
     const owner = new URL(options.webId);
     if (
@@ -213,9 +325,9 @@ export async function setupSharedContext(
       audience: async (url, owner) => (await pod.audience?.(url, owner)) ?? "unverifiable",
     };
     const url = sharedContextUrl(port.root);
-    const protect = (target: string, inherit: boolean) =>
-      protectContextResource(port, target, inherit);
-    const index = contextTypeIndex(port, protect);
+    const setup = new ContextWrites(port);
+    writes = setup;
+    const index = contextTypeIndex(port, setup);
     // Setup is a fixed sequence of operations. Give each the same bounded transport
     // and deadline as a read, including all access checks for that operation. A slow
     // discovery or container creation must never start the next write after timeout.
@@ -244,22 +356,19 @@ export async function setupSharedContext(
         const target = new URL(path, port.root).href;
         await withPodReadLimits(async () => {
           if (await readIfPresent(target)) return;
-          const acp = await protect(target, true);
           try {
-            await port.write(target, new Uint8Array(), "text/turtle", { ifNoneMatch: "*" });
+            await setup.create(target, new Uint8Array(), "text/turtle", true);
           } catch (error) {
             if (status(error) !== 412) throw error;
           }
-          if (acp) await confirmAcpPrivate(port, target);
         });
       }
     }
     await withPodReadLimits(async () => {
-      let createdUnderAcp = false;
       if (bytes) {
-        createdUnderAcp = await protect(url, false);
         try {
-          await port.write(url, bytes, "text/markdown", { ifNoneMatch: "*" });
+          const created = await setup.create(url, bytes, "text/markdown", false);
+          if (created.verified) return;
         } catch (error) {
           if (status(error) !== 412) throw error;
           existing = await port.read(url, { redirect: "error" });
@@ -269,12 +378,14 @@ export async function setupSharedContext(
       const saved = await port.read(url, { redirect: "error" });
       if ((saved.url && saved.url !== url) || saved.isContainer)
         throw new Error("acl_unverifiable");
-      if (createdUnderAcp) await confirmAcpPrivate(port, url, saved.wacAllow);
-      else if (!(await verifyContextAcl(port, url, saved))) throw new Error("acl_unverifiable");
+      if (!(await verifyContextAcl(port, url, saved))) throw new Error("acl_unverifiable");
     });
     if (!registration) await withPodReadLimits(() => index.register(url));
     return { status: existing ? "already_exists" : "created", url, registered: true };
   } catch (error) {
+    finished = true;
+    const warning = await writes?.cleanup();
+    if (warning) return { status: "error", reason: "setup_failed", setup: warning };
     return {
       status: "error",
       reason: error instanceof ContextDiscoveryError ? error.reason : "setup_failed",
