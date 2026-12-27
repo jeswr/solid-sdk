@@ -83,11 +83,27 @@ function change(trip: Trip, op: Edit): Trip {
   const ref = { field, text, nth: items.slice(0, op.nth).filter((i) => i.field === field).length };
   return { ...trip, ...(op.kind === "tick" ? tickItem(trip, ref, done) : removeItem(trip, ref)) };
 }
+type Removal = Extract<Operation, { kind: "delete trip" | "take off" }>;
+export const restoring = (op: Operation): op is Removal & { restore: true } =>
+  (op.kind === "delete trip" || op.kind === "take off") && !!op.restore;
+
 /** The records with a change made. One that was made already changes nothing. */
 export function apply(records: Records, op: Operation): Records {
   const { trips, reservations } = records;
   const onTrip = (next: (trip: Trip) => Trip) =>
     trips.map((trip) => (trip.id === op.id ? next(trip) : trip));
+  if (restoring(op)) {
+    if (op.kind === "take off")
+      return apply(records, { kind: "put", id: op.id, item: op.item, create: false });
+    const current = byId(trips, op.id);
+    return {
+      trips: current ? trips : [...trips, op.trip],
+      reservations: [
+        ...reservations,
+        ...(op.bookings ?? []).filter((item) => !byId(reservations, item.id)),
+      ],
+    };
+  }
   switch (op.kind) {
     case "new trip":
       return byId(trips, op.id) ? records : { trips: [...trips, op.trip], reservations };
@@ -136,6 +152,7 @@ const samePlan = (a: Trip, b: Trip) =>
  */
 export function standing(op: Operation, latest: Records, owns?: TripsStore["owns"]) {
   const trip = byId(latest.trips, op.id);
+  if (restoring(op)) return op.kind === "take off" && !trip ? "gone" : "ready";
   switch (op.kind) {
     case "new trip":
       return trip ? "done" : "ready";
@@ -258,6 +275,7 @@ const targetOf = (op: Operation) =>
         : op,
   );
 const order = (op: Operation) => {
+  if (restoring(op)) return -1;
   switch (op.kind) {
     case "new trip":
       return 0;
@@ -319,6 +337,7 @@ function append(waiting: Operation[], next: Operation): Operation[] {
       const reservations = removal.bookings ?? [];
       return [
         ...rest,
+        ...(removal.sending ? [{ ...removal, restore: true as const }] : []),
         ...differences(
           { trips: [removal.trip], reservations },
           { trips: [next.trip], reservations },
@@ -357,12 +376,14 @@ function append(waiting: Operation[], next: Operation): Operation[] {
       remaining.push({ kind: "take off", id: next.id, item });
     return remaining;
   }
-  if (earlier.kind === "take off" && next.kind === "put") return others;
+  if (earlier.kind === "take off" && next.kind === "put")
+    return earlier.sending ? [...others, { ...earlier, restore: true }] : others;
   return waiting;
 }
 
 /** A response covers exactly the values that were sent. Rebase later typing on them. */
 function afterSave(sent: Operation, pending: Operation): Operation[] {
+  if (restoring(pending) && !restoring(sent)) return [pending];
   if (sent.kind === "field" && pending.kind === "field")
     return sent.to === pending.to ? [] : [{ ...pending, from: sent.to }];
   if (sent.kind === "booking" && pending.kind === "booking")
@@ -419,6 +440,27 @@ export function keptChanges(device: Device, key: string) {
     start(changes: OfflineChanges, trip: Trip) {
       const others = (changes.creating ?? []).filter((earlier) => earlier.id !== trip.id);
       return write({ ...changes, creating: [...others, trip] });
+    },
+    /** Another tab can undo a deletion while the request is on the wire. It must know
+     * that simply removing the edit can no longer cancel the request. */
+    sending(op: Removal, latest: Records) {
+      const kept = read();
+      const current = kept?.waiting.find((other) => keyOf(other) === keyOf(op));
+      if (!kept || !current || restoring(current)) return false;
+      const trip = byId(latest.trips, op.id);
+      const sent: Removal =
+        op.kind === "delete trip" && trip
+          ? {
+              ...op,
+              sending: true,
+              trip,
+              bookings: latest.reservations.filter((item) => trip.reservations.includes(item.id)),
+            }
+          : { ...op, sending: true };
+      return write({
+        ...kept,
+        waiting: kept.waiting.map((other) => (other === current ? sent : other)),
+      });
     },
     settle(op: Operation, decision: "sent" | "declined" = "sent") {
       const kept = read();
@@ -487,7 +529,7 @@ export function offlineStore(
   storageUrl: string,
   shown: Records,
   kept: (before: Records, after: Records) => boolean,
-): TripsStore {
+): TripsStore & { offline: true } {
   const store = savedStore(storageUrl);
   let held = plain(shown);
   /** The records at the last change handed over: a booking is new until its trip has it too. */
@@ -506,6 +548,7 @@ export function offlineStore(
     take({ ...held, reservations: held.reservations.filter((item) => item.id !== id) });
   return {
     ...store,
+    offline: true,
     load: async () => held,
     async saveTrip(trip) {
       const now = new Date().toISOString();
@@ -566,6 +609,7 @@ export type Target = Pick<
   | "owns"
   | "replaceBooking"
   | "removeTrip"
+  | "restore"
   | "removeBooking"
 >;
 const inputOf = ({ id: _id, etag: _etag, origin: _origin, ...input }: Reservation) => input;
@@ -582,14 +626,33 @@ export async function send(
   signal: AbortSignal,
   /** The person has chosen this over what was written somewhere else. */
   chosen = false,
+  kept?: KeptChanges,
 ) {
   const [op] = ops as [Operation];
   const trip = byId(state.getSnapshot().trips, op.id);
   let overtaken = false;
   let saved: Promise<boolean>;
   if (op.kind === "new trip") saved = state.add(op.trip);
-  else if (op.kind === "delete trip") saved = state.removeTrip(op.id).saved;
-  else if (op.kind === "booking") saved = state.editBooking(op.id, inputOf(op.to));
+  else if (restoring(op))
+    saved =
+      op.kind === "delete trip"
+        ? state.restore(op.id, op.bookings ?? [], op.trip)
+        : state.restore(op.id, [op.item]);
+  else if (op.kind === "delete trip" || op.kind === "take off") {
+    if (!kept?.sending(op, state.getSnapshot())) return false;
+    const undo =
+      op.kind === "delete trip"
+        ? state.removeTrip(op.id)
+        : state.removeBooking(op.item.id, op.id, true);
+    const removed = await undo.saved;
+    if (signal.aborted) return false;
+    const pending = kept.read()?.waiting.find((other) => keyOf(other) === keyOf(op));
+    if (!pending || !restoring(pending)) return removed;
+    // Use this request's actual before-image and the access it removed while available.
+    if (!(await undo()) || signal.aborted) return false;
+    kept.settle(pending);
+    return true;
+  } else if (op.kind === "booking") saved = state.editBooking(op.id, inputOf(op.to));
   else if (op.kind === "put") {
     if (op.replaces) saved = state.replaceBooking(op.id, op.item, op.replaces);
     else if (op.create) saved = state.put(op.id, [op.item], []);
@@ -598,8 +661,7 @@ export async function send(
       if (!item && state.owns(op.item)) return false;
       saved = state.put(op.id, [], [item ?? op.item]);
     }
-  } else if (op.kind === "take off") saved = state.removeBooking(op.item.id, op.id, true).saved;
-  else if (isWords(op))
+  } else if (isWords(op))
     saved = state.editWords(op.id, (now) =>
       (ops as readonly Edit[]).reduce(
         (words, each) => {
@@ -655,7 +717,7 @@ export const queued = (changes: OfflineChanges | undefined) => {
   return changes
     ? changes.waiting.map((op) => ({
         id: `trips ${keyOf(op)}`,
-        label: `${op.kind === "new trip" || (op.kind === "put" && op.create) ? "Add" : op.kind === "delete trip" ? "Delete" : op.kind === "take off" ? "Remove" : "Change"} ${aboutOf(op, { trips: [], reservations: [] }, names.get(op.id))}`,
+        label: `${restoring(op) ? "Restore" : op.kind === "new trip" || (op.kind === "put" && op.create) ? "Add" : op.kind === "delete trip" ? "Delete" : op.kind === "take off" ? "Remove" : "Change"} ${aboutOf(op, { trips: [], reservations: [] }, names.get(op.id))}`,
         where: "Trips",
         queuedAt: new Date(changes.at),
         state: "pending" as const,
@@ -763,7 +825,7 @@ export async function replay(
           .slice(1)
           .filter((other) => together(op, other) && standing(other, latest) === "ready"),
       ];
-      if (await send(batch, state, signal)) {
+      if (await send(batch, state, signal, false, kept)) {
         for (const each of batch) {
           passed.add(keyOf(each));
           kept.settle(each);
@@ -816,5 +878,12 @@ export function changeText(op: Operation): string {
     put: "Add booking",
     "take off": "Remove booking",
   };
-  return [headings[op.kind], ...details].join("\n");
+  return [
+    restoring(op)
+      ? op.kind === "delete trip"
+        ? "Restore trip"
+        : "Restore booking"
+      : headings[op.kind],
+    ...details,
+  ].join("\n");
 }

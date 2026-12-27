@@ -5,6 +5,7 @@ import {
   aboutOf,
   type KeptChanges,
   type Replayed,
+  restoring,
   send,
   type Target,
 } from "../lib/data/offline-changes";
@@ -50,9 +51,13 @@ export function tellReplayed(
         // The change stays on this device until the person has chosen.
         duration: Number.POSITIVE_INFINITY,
         action: {
-          label: op.kind === "delete trip" || op.kind === "take off" ? "Delete anyway" : "Use mine",
+          label: restoring(op)
+            ? "Restore"
+            : op.kind === "delete trip" || op.kind === "take off"
+              ? "Delete anyway"
+              : "Use mine",
           onClick: () =>
-            void send([op], state, signal, true).then((saved) => {
+            void send([op], state, signal, true, changes).then((saved) => {
               if (saved) settle("sent");
               else if (!signal.aborted) retry();
             }),

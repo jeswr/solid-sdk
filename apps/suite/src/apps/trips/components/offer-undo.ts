@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast } from "@jeswr/suite-ui";
@@ -10,7 +11,12 @@ export function offerUndo(done: string, name: string, undo: Undo) {
       label: "Undo",
       onClick: () =>
         undo(
-          () => toast.success(`'${name}' is back`),
+          (local) =>
+            toast.success(
+              local
+                ? `Undo for '${name}' is on this device. Trips will check your pod when online.`
+                : `'${name}' is back`,
+            ),
           () => offerUndo(done, name, undo),
         ),
     },

@@ -26,6 +26,8 @@ export const FIELDS: readonly Field[] = [
   "notes",
 ];
 export type Value = string | boolean | undefined;
+/** A removal that reached the send step can only be undone by confirmation from the pod. */
+type Removal = { sending?: true; restore?: true };
 export type Operation =
   | { kind: "new trip"; id: string; trip: Trip; known?: string[] }
   | { kind: "field"; id: string; field: Field; from: Value; to: Value }
@@ -41,8 +43,8 @@ export type Operation =
       known?: string[];
     }
   | { kind: "booking"; id: string; from: Reservation; to: Reservation }
-  | { kind: "take off"; id: string; item: Reservation }
-  | { kind: "delete trip"; id: string; trip: Trip; bookings?: Reservation[] };
+  | ({ kind: "take off"; id: string; item: Reservation } & Removal)
+  | ({ kind: "delete trip"; id: string; trip: Trip; bookings?: Reservation[] } & Removal);
 
 /** A change to a trip's details, notes or packing list. */
 export type Edit = Extract<Operation, { kind: "field" | "pack" | "unpack" | "tick" }>;

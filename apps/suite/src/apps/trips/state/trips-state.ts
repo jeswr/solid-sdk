@@ -67,7 +67,7 @@ type Pending = {
   onRefused?: Refused | undefined;
   /** Notes a failure for a later try, also once Trips has closed. */
   failed?(cause: unknown): void;
-  onSaved?: (() => void) | undefined;
+  onSaved?: ((local?: boolean) => void) | undefined;
   onFailed?: (() => void) | undefined;
   /** Takes the result of a try made once Trips has closed. */
   settle?(unsaved?: Unsaved): void;
@@ -76,7 +76,7 @@ type Queued = Pending & { complete(saved: boolean): void };
 /** Told why a form's changes were not saved, once the form has closed. */
 export type Refused = (message: string) => void;
 /** Puts back what was deleted. It can be called again after it fails, and adds nothing twice. */
-export type Undo = (onSaved?: () => void, onFailed?: () => void) => void;
+export type Undo = (onSaved?: (local: boolean) => void, onFailed?: () => void) => Promise<boolean>;
 type Removal = Undo & { saved: Promise<boolean> };
 /** What the undo of a deletion needs to know about it. */
 interface Deletion {
@@ -311,7 +311,7 @@ export function createTripsState(
         onBusy(false);
         for (const each of kept) {
           each.complete(false);
-          each.onSaved?.();
+          each.onSaved?.(true);
         }
         return;
       }
@@ -616,10 +616,10 @@ export function createTripsState(
     const what = whole && trip ? `trip ${trip.name}` : first ? bookingName(first) : "booking";
     return (onSaved, onFailed) => {
       deletion.undone = true;
-      enqueue({
+      return enqueue({
         of: { what, act: "put back" },
         restores: true,
-        onSaved,
+        onSaved: (local) => onSaved?.(!!local || "offline" in store),
         onFailed,
         failed: () => {
           deletion.unsure = true;
@@ -1077,6 +1077,12 @@ export function createTripsState(
     resolveId: actual,
     owns: store.owns,
     replaceBooking,
+    /** Resume an Undo after the tab that sent the removal closed. The current list has
+     * already been reloaded. Never infer sharing grants from a cached trip or booking. */
+    restore(tripId: string, bookings: readonly Reservation[], trip?: Trip) {
+      const before = { trips: trip ? [trip] : [], reservations: bookings };
+      return undoFor(tripId, bookings, !!trip, { before, unsure: false })();
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -1240,7 +1246,9 @@ export function createTripsState(
         },
       };
       const saved = enqueue(operation);
-      return Object.assign(shown ? undoFor(id, bookings, true, deletion) : () => {}, { saved });
+      return Object.assign(shown ? undoFor(id, bookings, true, deletion) : async () => false, {
+        saved,
+      });
     },
     move(reservationId: string, fromId: string, toId: string) {
       // One inside the trip's own document is copied into Trips first.
