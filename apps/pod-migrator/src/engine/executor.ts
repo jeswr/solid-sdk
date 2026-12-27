@@ -454,9 +454,12 @@ export async function executeMigration(
     // A server may change its advertisement once the new resource exists.
     async function rediscover(acl: string) {
       await assertSpecificAccess(url, acl, targetInventory);
-      const head = checkTargetHead(await state.target.http.head(url), url);
+      const head = await state.target.http.head(url);
       const advertised = aclLink(head, url, state.target.root);
+      // Even a refusal can reveal a shared rules document. Resolve that
+      // risk before treating a refusal as specific to this one file.
       if (advertised) await assertSpecificAccess(url, advertised, targetInventory);
+      checkTargetHead(head, url);
       if (advertised !== acl) throw new TypeError("Target access document changed before write");
       // A lock also changes access. A competing creation must keep its rules
       // even if the later conditional content upload would have failed.
