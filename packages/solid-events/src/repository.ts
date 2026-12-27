@@ -69,7 +69,6 @@ import {
   validateRsvp,
 } from "./model.js";
 import { buildEvent, parseEvent } from "./picture.js";
-import { repeatOf } from "./repeat.js";
 import type { Reply } from "./summary.js";
 
 const INVITATION_BYTES = 2 * 1024 * 1024;
@@ -1095,9 +1094,9 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   async function change(existing: Invitation, data: EventData): Promise<Invitation> {
     data = { ...data };
     existing = { ...existing };
-    // An unsupported rule can only come from this exact stored version. The caller's copy
-    // (even with the right ETag) is not evidence that the rule was already there.
-    if (data.repeats && !repeatOf(data)) existing = (await judged(existing, "edit")).stored;
+    // A legacy schedule can only come from this exact stored version. The caller's
+    // copy (even with the right ETag) is not evidence that it was already there.
+    if (data.repeats) existing = (await judged(existing, "edit")).stored;
     validateEvent(data, existing);
     assertWithinPodScope(base, existing.url);
     if (data.organizer !== owner || existing.organizer !== owner)
