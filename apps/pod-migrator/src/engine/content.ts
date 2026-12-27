@@ -4,10 +4,16 @@
 
 import { reasons } from "./places.js";
 import { requireOk, requireRepresentation } from "./rdf.js";
-import { download, readResourceBytes } from "./resource-body.js";
+import { contentHash, download, readResourceBytes } from "./resource-body.js";
 import { rewriteLinks } from "./rewrite.js";
 import type { PodSide } from "./types.js";
 
+/** Before rewriting, so a different choice of addresses cannot invalidate
+ * the comparison with the old file. A strong ETag stands in for the digest. */
+export interface SourceInput {
+  contentType: string;
+  hash?: string;
+}
 export interface MovedContent {
   source: PodSide;
   target: PodSide;
@@ -17,6 +23,7 @@ export interface MovedContent {
   places: Pick<ReadonlyMap<string, string>, "get">;
   signal?: AbortSignal;
   version?: string;
+  reviewed?: SourceInput;
   onGraphProofOnly: (reason: string) => void;
 }
 export const versionOf = (response: Response) =>
@@ -41,7 +48,7 @@ export async function movedContent(
   sourceUrl: string,
   targetUrl: string,
   options: MovedContent,
-): Promise<{ bytes: Uint8Array; contentType: string; oldLinks: boolean }> {
+): Promise<{ bytes: Uint8Array; contentType: string; oldLinks: boolean; input: SourceInput }> {
   const { source, target, rewriteIris, rewriteWebId, places, signal, onGraphProofOnly } = options;
   const rewrites = rewriteIris || rewriteWebId;
   const { response, bytes } = await download(async () => {
@@ -60,7 +67,16 @@ export async function movedContent(
     if (version !== options.version) throw new SourceChanged();
   }
   const contentType = response.headers.get("content-type") ?? "application/octet-stream";
-  if (!rewrites) return { bytes, contentType, oldLinks: false };
+  const input = {
+    contentType,
+    hash: strongTag(options.version) ? undefined : await contentHash(bytes),
+  };
+  if (
+    options.reviewed &&
+    (input.contentType !== options.reviewed.contentType || input.hash !== options.reviewed.hash)
+  )
+    throw new SourceChanged();
+  if (!rewrites) return { bytes, contentType, oldLinks: false, input };
   const rewritten = await rewriteLinks(bytes, contentType, sourceUrl, targetUrl, {
     sourceRoot: source.root,
     targetRoot: places.get(source.root) as string,
@@ -69,5 +85,5 @@ export async function movedContent(
     owner: source.ownerWebId,
     ...(rewriteWebId ? { webId: { from: source.ownerWebId, to: target.ownerWebId } } : {}),
   });
-  return { ...rewritten, contentType };
+  return { ...rewritten, contentType, input };
 }

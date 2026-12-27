@@ -148,6 +148,7 @@ export async function executeMigration(
     const { sourceUrl, targetUrl } = entry.state.resource;
     return movedContent(sourceUrl, targetUrl, {
       version: entry.state.sourceVersion,
+      reviewed: entry.state.reviewed,
       source: state.source,
       target: state.target,
       rewriteIris: state.rewriteIris,
@@ -662,7 +663,10 @@ export async function executeMigration(
       progress("read", index, files.length, sourceUrl);
       checkCancel();
       try {
+        if (entry.decision === "overwrite" && !entry.state.reviewed)
+          throw new SourceChanged(reasons.unreviewed);
         const moved = await readCopy(entry);
+        entry.state.reviewed = moved.input;
         if (moved.oldLinks) oldLinks.push(targetUrl);
         return moved;
       } catch (error) {

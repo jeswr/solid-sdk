@@ -8,7 +8,14 @@ import { DataFactory } from "n3";
 import { groupBy } from "../group-by.js";
 import { detectAccessSystem, isOwnerLock, readAccess, readPublicGroups } from "./access.js";
 import { PlanBlock } from "./blocked.js";
-import { type MovedContent, modified, movedContent, strongTag, versionOf } from "./content.js";
+import {
+  type MovedContent,
+  modified,
+  movedContent,
+  type SourceInput,
+  strongTag,
+  versionOf,
+} from "./content.js";
 import { checkCapacity, InventoryLimitError, MAX_ITEMS } from "./inventory-limit.js";
 import {
   isLeftOut,
@@ -64,6 +71,7 @@ export interface ResourceState {
   sourceMembers: EffectivePolicy;
   sourceDocument?: AccessDocument;
   sourceVersion?: string;
+  reviewed?: SourceInput;
   match?: { hash: string; contentType: string };
   unreadable: boolean;
   exists: boolean;
@@ -633,6 +641,7 @@ async function buildPlan(opts: {
   const planAt = new Map([...content.places].map(([from, to]) => [to, from]));
   const matches = new Map<string, { hash: string; contentType: string }>();
   const linked = new Map<string, Map<string, string>>();
+  const reviewed = new Map<string, SourceInput>();
   const unchangedCopies = new Set<string>();
   /** Whether the new pod's file is this very file, or an empty one an interrupted run left. */
   const compare = async (from: string, to: string): Promise<"same" | "empty" | "different"> => {
@@ -688,7 +697,9 @@ async function buildPlan(opts: {
         },
       };
       const optsForFile = { ...content, places, version: versions.get(from) };
-      const { bytes, contentType } = await movedContent(from, to, optsForFile);
+      const read = () => movedContent(from, to, { ...optsForFile, reviewed: reviewed.get(from) });
+      const { bytes, contentType, input } = await read();
+      reviewed.set(from, input);
       if (verified) {
         if (
           extractMediaType(verified.contentType) === extractMediaType(contentType) &&
@@ -724,7 +735,7 @@ async function buildPlan(opts: {
         if (item !== undefined && item !== from && !planAt.has(address)) changes.set(item, address);
       }
       used.clear();
-      const again = await movedContent(from, to, optsForFile);
+      const again = await read();
       const response = await target.http.get(to, { accept: contentType, signal: opts.signal });
       return (await holds(response, again.bytes, again.contentType)) ? "same" : "different";
     } catch (error) {
@@ -1142,6 +1153,7 @@ async function buildPlan(opts: {
       sourceMembers,
       sourceDocument,
       sourceVersion: versions.get(resource.sourceUrl),
+      reviewed: reviewed.get(resource.sourceUrl),
       match: matches.get(resource.sourceUrl),
       unreadable,
       exists,

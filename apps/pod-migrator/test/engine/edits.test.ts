@@ -281,6 +281,61 @@ it("uses strong version evidence to avoid comparing downloads but still reads th
   expect(target.requests.filter((r) => r.method === "GET" && r.url === to)).toHaveLength(1);
 });
 
+it.each([
+  "absent",
+  "same date",
+  "weak",
+  "strong",
+  "media type",
+  "read refused",
+  "unchanged",
+  "target",
+])("binds a replacement to the two reviewed versions (%s)", async (change) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}photo.jpg`,
+    to = `${target.root}photo.jpg`;
+  source.store(from, "reviewed", "image/jpeg");
+  source.store(`${source.root}other`, "healthy");
+  target.store(to, "mine", "image/jpeg");
+  const reader = source.side();
+  reader.http = { ...reader.http };
+  for (const method of ["get", "head"] as const) {
+    const read = reader.http[method];
+    reader.http[method] = async (url, init) => {
+      const response = await read(url, init);
+      if (url !== from || change === "strong") return response;
+      response.headers.delete("etag");
+      if (change === "same date")
+        response.headers.set("last-modified", "Sat, 26 Dec 2026 16:00:00 GMT");
+      if (change === "weak") response.headers.set("etag", 'W/"same"');
+      return response;
+    };
+  }
+  if (change === "read refused") source.denied.set(`GET ${from}`, 403);
+  const sides = { source: reader, target: target.side(), rewriteIris: true };
+  const plan = await planMigration(sides);
+  const chosen = finalizePlan(plan, resolve(plan, { "target-exists": "overwrite" }));
+  expect(source.requests.some((r) => r.method === "GET" && r.url === from)).toBe(true);
+  if (change === "read refused") source.denied.clear();
+  else if (change === "target") target.store(to, "edited", "image/jpeg");
+  else if (change === "media type") source.store(from, "reviewed", "image/png");
+  else if (change !== "unchanged") source.store(from, "unreviewed", "image/jpeg");
+  const before = target.data.get(to);
+  const result = await executeMigration(chosen, sides);
+  expect(result.copied).toContain(`${target.root}other`);
+  if (change === "unchanged") {
+    expect(result.copied).toContain(to);
+    expect(target.data.get(to)?.bytes).toEqual(source.data.get(from)?.bytes);
+  } else {
+    expect(target.data.get(to)).toBe(before);
+    expect(target.requests.filter((r) => r.url === to && r.method === "PUT")).toEqual([]);
+    expect(result.skipped).toContainEqual({
+      url: from,
+      reason: expect.stringMatching(/changed|check/),
+    });
+  }
+});
+
 it("checks a weak source tag by downloading that file again", async () => {
   const { source, target, from, to, rows, plan, question } = await scenario();
   const tag = 'W/"x"';
