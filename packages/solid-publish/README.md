@@ -168,6 +168,12 @@ words.
   older client with no support for this state will leave the source alone. The address released
   when the item went into Trash may already have new content, so this step leaves it alone.
   Callers can also delete an active item directly, which takes it off the public site first.
+- A private Turtle comment records fingerprints of each dependent file's address and strong
+  ETag in the same write that marks the deletion. A retry keeps that record. Publish finds
+  candidates within the site independently, compares each version with the record, then
+  deletes only with that version's ETag. It keeps new and replaced files and reports their
+  addresses. A legacy deletion or a server that strips comments leaves dependent files in
+  place. Empty folders can remain when deleting a child changes the folder's own version.
 
 Publish closes the site's public folder before removing the generated HTML, feed and pictures.
 It checks the saved sources are still private before listing the site in Trash. A change to
