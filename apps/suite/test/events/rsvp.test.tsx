@@ -1,8 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 
 import { EVENT_STATUS, type Invitation, RSVP_RESPONSE } from "@jeswr/solid-events";
+import { withJournalLock } from "@jeswr/solid-offline/journal";
 import { expect, it, vi } from "vitest";
 import { RsvpPanel } from "../../src/apps/events/components/rsvp-panel";
+import { readReceipt, receiptKey } from "../../src/apps/events/lib/invitations";
+import { forgetReplies } from "../../src/apps/events/lib/reply-session";
+import type { PodSession } from "../../src/lib/session/pod-session";
 import { act, deferred, h, mount } from "../drive-ui-dom";
 
 const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
@@ -38,7 +42,7 @@ it("shows closed and sign-in states without fetching replies", async () => {
   expect(view.host.textContent).toContain("Sign in with the account that was invited");
   expect(fetch).not.toHaveBeenCalled();
 });
-it("hydrates its scoped guest receipt, submits optimistically and rolls back on failure", async () => {
+it("keeps the confirmed reply visible while a new answer is pending or fails", async () => {
   localStorage.clear();
   localStorage.setItem(
     `events:reply:anonymous:${event.url}`,
@@ -58,8 +62,13 @@ it("hydrates its scoped guest receipt, submits optimistically and rolls back on 
   // Native FormData differs between jsdom and Node; use the browser's form implementation.
   const BrowserFormData = window.FormData;
   vi.stubGlobal("FormData", BrowserFormData);
+  const going = form.querySelector("button") as HTMLButtonElement;
+  expect(going.textContent).toBe("Going");
+  await act(() => going.click());
   await act(() => submit(form));
   expect(view.host.textContent).toContain("Sending…");
+  expect(view.host.textContent).toContain("You replied: Maybe");
+  expect(view.host.textContent).not.toContain("You replied: Going");
   await act(async () => {
     pending.resolve(new Response(null, { status: 403 }));
   });
@@ -108,6 +117,105 @@ const named = () =>
     `events:reply:anonymous:${event.url}`,
     JSON.stringify({ guestKey: "k", displayName: "Tavi" }),
   );
+
+it("warns when the host received the answer but the device has no space for it", async () => {
+  localStorage.clear();
+  named();
+  notices.warning.mockClear();
+  const onReply = vi.fn();
+  const fetch = vi.fn(async (input: RequestInfo | URL) => sent(input));
+  const view = await mount(h(RsvpPanel, { event, fetch, onReply }));
+  const blocked = vi
+    .spyOn(Object.getPrototypeOf(localStorage), "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+  try {
+    await act(async () => {
+      submit(view.host.querySelector("form") as HTMLFormElement);
+      await vi.waitFor(() => expect(onReply).toHaveBeenCalledOnce());
+    });
+    expect(notices.warning.mock.lastCall?.[0]).toContain("Your reply was sent");
+    expect(notices.warning.mock.lastCall?.[0]).toContain("this device");
+    expect(view.host.textContent).toContain("You replied: Going");
+    expect(readReceipt(undefined, event.url)?.response).toBe(RSVP_RESPONSE.yes);
+  } finally {
+    blocked.mockRestore();
+    localStorage.clear();
+  }
+});
+
+it.each([
+  "leave",
+  "leave the app",
+  "sign out",
+  "sign out on another page",
+  "leave and the host changes the time",
+  "leave and lose the connection",
+])("finishes the note during a slow refresh only in the same session when I %s", async (action) => {
+  localStorage.clear();
+  let active = true;
+  const session: PodSession = {
+    webId: "https://guest.example/me",
+    displayName: "Tavi",
+    storageUrl: "https://guest.example/",
+    mode: "demo",
+    active: () => active,
+    resume: () => action === "leave the app",
+    reset: vi.fn(),
+    subscribe: vi.fn(),
+    fetch: vi.fn(),
+  };
+  const slow = deferred<Invitation>();
+  const again = vi.fn(() => slow.promise);
+  const fetch = vi.fn(async (input: RequestInfo | URL) => sent(input));
+  const onReply = vi.fn();
+  const view = await mount(h(RsvpPanel, { event, session, fetch, again, onReply }));
+  const field = view.host.querySelector("textarea");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      "I'll bring cake",
+    );
+    field?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() => submit(view.host.querySelector("form") as HTMLFormElement));
+  await vi.waitFor(() => expect(again).toHaveBeenCalledOnce());
+  await view.unmount();
+  active = action !== "sign out" && action !== "leave the app";
+  if (action === "sign out on another page") forgetReplies(session.webId);
+  const changed = action === "leave and the host changes the time";
+  const failed = action === "leave and lose the connection";
+  if (failed) slow.reject(new Error("Offline"));
+  else
+    slow.resolve(changed ? { ...event, startDate: new Date(+event.startDate + 3600000) } : event);
+  await withJournalLock(receiptKey(session.webId, event.url), async () => {});
+  if (action.startsWith("sign out") || changed || failed) {
+    expect(fetch).not.toHaveBeenCalled();
+    expect(onReply).not.toHaveBeenCalled();
+    expect(readReceipt(session.webId, event.url)).toBeUndefined();
+    const fresh = await mount(h(RsvpPanel, { event, session, fetch, onReply }));
+    expect(fresh.host.querySelector("textarea")?.value).toBe(
+      changed || failed ? "I'll bring cake" : "",
+    );
+    if (changed || failed) {
+      expect(fresh.host.textContent).toContain("Unsent reply");
+      await act(async () => {
+        submit(fresh.host.querySelector("form") as HTMLFormElement);
+        await vi.waitFor(() => expect(onReply).toHaveBeenCalledOnce());
+      });
+      expect(fresh.host.textContent).not.toContain("Unsent reply");
+      expect(readReceipt(session.webId, event.url)?.comment).toBe("I'll bring cake");
+    }
+  } else {
+    expect(fetch).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(onReply).toHaveBeenCalledOnce());
+    expect(readReceipt(session.webId, event.url)).toMatchObject({
+      response: RSVP_RESPONSE.yes,
+      comment: "I'll bring cake",
+    });
+  }
+});
 it("says who will see the answer above the button that sends it", async () => {
   localStorage.clear();
   const shown = async (patch: Partial<Invitation>, props = {}) => {

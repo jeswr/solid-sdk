@@ -25,6 +25,7 @@ import { calendarEntry } from "../lib/calendar";
 import { hostOf } from "../lib/format";
 import { changeText, inOrganisersPod, type Receipt, readReceipt } from "../lib/invitations";
 import { calendarFileName } from "../lib/links";
+import { replySession } from "../lib/reply-session";
 import { useSeenList } from "../state/guest-list";
 import { invitedCalendar, type TimeReview } from "../state/own-calendar";
 import { useReplies } from "../state/replies";
@@ -64,6 +65,7 @@ export function GuestInvitation({
   focus?: boolean;
 }) {
   const fetch = useMemo(() => invitationFetch(session, url), [session, url]);
+  const device = useMemo(() => replySession(session?.webId), [session?.webId]);
   const [state, setState] = useState<State>({ step: "loading" });
   const read = useCallback(
     async () =>
@@ -75,10 +77,11 @@ export function GuestInvitation({
   );
   const show = useCallback(
     (event: Invitation) => {
+      if (device.ended) return;
       setState({ step: "ready", event });
       onOpened?.(event);
     },
-    [onOpened],
+    [onOpened, device],
   );
   /** The event as it is now, never a copy the browser kept. */
   const again = useCallback(async () => {

@@ -117,11 +117,18 @@ test("an email invitation offers a draft and the returning host can review a mov
   await expect(review(page)).toContainText("Anyone with the link");
   await expect(review(page)).toContainText("sam@example.org");
   await button(review(page), "Save and share by link").click();
-  await expect(entry(page, name)).toHaveCount(1);
-  const draft = page
-    .locator("[data-sonner-toast]")
-    .filter({ hasText: "Send the email invitation" });
+  const draft = page.getByRole("dialog", { name: "Event saved" });
+  await expect(draft).toContainText("Send the email invitation");
+  const addresses = draft.getByLabel("Email addresses", { exact: true });
+  await expect(addresses).toHaveValue("sam@example.org");
   await expect(button(draft, "Email invitation")).toBeVisible();
+  await addresses.fill("sam@example.org, pat@");
+  await button(draft, "Email invitation").click();
+  await expect(draft.getByRole("alert")).toContainText("Check the email addresses");
+  await page.keyboard.press("Escape");
+  await expect(addresses).toHaveValue("sam@example.org, pat@");
+  await button(draft, "Discard email").click();
+  await expect(entry(page, name)).toHaveCount(1);
   await saved(page);
 
   // Simulate the host's first visit from a different device. Keep everything on the pod.
@@ -174,6 +181,62 @@ test("Save stays visible with the phone keyboard open while choosing a guest", a
     await button(review(page), "Discard").click();
     await expect(eventEditor(page)).toHaveCount(0);
   }
+});
+
+test.describe(() => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 375, height: 812 } });
+
+  test("Save stays above a keyboard covering the page without resizing it", async ({ page }) => {
+    await page.goto(newEvent({ title: "Swimming" }));
+    await guests(page).fill(guest);
+    await expect(guests(page)).toBeFocused();
+    const layout = await page.evaluate(() => {
+      const height = window.innerHeight;
+      const view = window.visualViewport as VisualViewport;
+      Object.defineProperty(view, "height", { configurable: true, get: () => 380 });
+      view.dispatchEvent(new Event("resize"));
+      return height;
+    });
+    // The shell tracks keyboards only on touch devices. Its marker is a boolean attribute.
+    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+    await expect(guests(page)).toBeFocused();
+    await expect(save(page)).toBeVisible();
+    await expect(async () => {
+      const visible = await save(page).evaluate((button) => {
+        const view = window.visualViewport as VisualViewport;
+        const box = button.getBoundingClientRect();
+        return {
+          height: window.innerHeight,
+          covered: window.innerHeight - view.height,
+          above: box.top - view.offsetTop,
+          below: view.offsetTop + view.height - box.bottom,
+        };
+      });
+      expect(visible.height).toBe(layout);
+      expect(visible.covered).toBeGreaterThan(150);
+      expect(visible.above).toBeGreaterThanOrEqual(0);
+      expect(visible.below).toBeGreaterThanOrEqual(0);
+    }).toPass({ timeout: 5000 });
+    await save(page).click();
+    await expect(eventEditor(page).getByRole("alert")).toContainText("Add the guest");
+    await expect(guests(page)).toHaveValue(guest);
+  });
+});
+
+test("the invitation review scrolls from the keyboard", async ({ page }) => {
+  await page.goto(newEvent({ title: "Swimming", people: guest }));
+  await field(page, "Description").fill("Bring a towel and goggles.\n".repeat(150));
+  await save(page).click();
+  const summary = review(page).getByRole("region", { name: "Invitation details" });
+  await button(review(page), "Keep editing").focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(summary).toBeFocused();
+  await expect(summary).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("End");
+  await expect.poll(() => summary.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  await expect(summary.getByText(guest, { exact: true })).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(button(review(page), "Keep editing")).toBeFocused();
 });
 
 test("a second tab's edit survives an old offer to update the time", async ({ page, context }) => {

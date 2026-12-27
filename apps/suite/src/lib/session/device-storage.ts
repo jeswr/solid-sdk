@@ -15,6 +15,7 @@ import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
 import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
 import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
+import { forgetReplies } from "@/apps/events/lib/reply-session";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
 import { ENDINGS_PREFIX, FILES_PREFIX } from "@/apps/music/state/unfinished";
@@ -565,6 +566,7 @@ export function purgeDeviceKeys(
   listed: readonly Pick<DeviceAccount, "webId" | "storageUrl">[] = [],
   storages: readonly DeviceStorage[] = browserStorages(),
 ): void {
+  forgetReplies(account?.webId);
   const inUse = listed.some(({ webId }) => webId === account?.webId);
   for (const storage of storages) {
     eachKey(

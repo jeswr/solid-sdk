@@ -1,14 +1,22 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
-import { EVENT_STATUS, type Invitation, RSVP_RESPONSE, type RsvpData } from "@jeswr/solid-events";
+import {
+  createEventsRepository,
+  EVENT_STATUS,
+  type Invitation,
+  RSVP_RESPONSE,
+  type RsvpData,
+} from "@jeswr/solid-events";
 import { withJournalLock } from "@jeswr/solid-offline/journal";
-import { toast } from "@jeswr/suite-ui";
+import { NavigationLink, toast } from "@jeswr/suite-ui";
+import { createElement } from "react";
 import { type CalendarEvent, CalendarHttpError, calendarIO } from "@/apps/calendar/lib/model";
 import {
   type AddedEntry,
   addEntries,
   addedHref,
   type CalendarEntry,
+  type CalendarSeries,
   type EntryVersion,
   entryEvent,
   removeAdded,
@@ -21,11 +29,14 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { calendarEntry } from "../lib/calendar";
 import {
   hostOffered,
+  noteInvitation,
   readReceipt,
   receiptKey,
   rememberHostOffer,
+  usableVersion,
   writeOffered,
 } from "../lib/invitations";
+import { replySession } from "../lib/reply-session";
 
 const live = (event: Invitation | undefined) =>
   event?.publication === "published" && event.eventStatus !== EVENT_STATUS.cancelled;
@@ -37,6 +48,8 @@ const NO_ACCESS = "You don't have access to this calendar.";
 interface Version {
   event: Invitation;
   wanted: boolean;
+  device: ReturnType<typeof replySession>;
+  onRemoving?(): void;
 }
 interface Decision {
   addTo?: string;
@@ -44,7 +57,8 @@ interface Decision {
 }
 type Retry = (decision?: Decision) => void;
 
-function failed(error: unknown, { event, wanted }: Version, adding: boolean, retry: Retry) {
+function failed(error: unknown, { event, wanted, device }: Version, adding: boolean, retry: Retry) {
+  if (device.ended) return;
   toast.warning(
     denied(error)
       ? NO_ACCESS
@@ -63,20 +77,45 @@ async function ownCalendars(session: PodSession) {
   return calendars;
 }
 
+function openSeries(series: CalendarSeries) {
+  toast.info(`'${series.name}' repeats. Choose which dates to change in Calendar.`, {
+    action: createElement(NavigationLink, { href: addedHref([series]) }, "Open in Calendar"),
+  });
+}
+
+function checkSeries(entry: AddedEntry) {
+  if (entry.existing?.data.recurrence)
+    openSeries({ url: entry.url, start: entry.start, name: entry.existing.data.name });
+}
+
+function checkSession(device: Version["device"]) {
+  if (device.ended) throw new Error("You've signed out.");
+}
+
 /** The same operation for the host and a guest. Never look outside this person's calendars. */
 async function follow(
   session: PodSession,
-  { event, wanted }: Version,
+  { event, wanted, device, onRemoving }: Version,
   was: CalendarEntry | undefined,
   adding: boolean,
   retry: Retry,
   decision?: Decision,
 ): Promise<{ entry?: AddedEntry; removed?: boolean }> {
+  checkSession(device);
   const calendars = await ownCalendars(session);
+  checkSession(device);
   const next = calendarEntry(event);
   if (!wanted) {
-    const result = await removeEntry(session, calendars, next, was, decision?.remove);
+    const result = await removeEntry(session, calendars, next, was, decision?.remove, () => {
+      checkSession(device);
+      onRemoving?.();
+    });
+    checkSession(device);
     if (result === "none") return {};
+    if ("series" in result) {
+      openSeries(result.series);
+      return {};
+    }
     if ("changed" in result) {
       const why = was
         ? ", because you changed it there"
@@ -90,6 +129,7 @@ async function follow(
     }
     const { undo } = result.removed;
     const { deletionNote } = await import("@/apps/calendar/state/deletion");
+    checkSession(device);
     toast.success(`'${event.name}' is no longer in your calendar`, {
       description: deletionNote(result.removed),
       ...(undo && {
@@ -109,9 +149,11 @@ async function follow(
   const chosen = adding ? usualCalendar(session.webId, calendars) : undefined;
   const visible =
     chosen && decision?.addTo !== chosen.url && !(await isPrivateCalendar(session, chosen));
+  checkSession(device);
   const result = await addEntries(session, calendars, visible ? undefined : chosen, [
     { ...next, was: was ?? null },
   ]);
+  checkSession(device);
   if (result.denied) throw new CalendarHttpError(403, null);
   if (result.failed.length) throw new Error("Couldn't save the entry");
   const [entry] = result.entries;
@@ -123,6 +165,7 @@ async function follow(
       );
     return {};
   }
+  checkSeries(entry);
   if (entry.outcome === "added")
     toast.success(`'${event.name}' is in your ${entry.calendar.title} calendar`, {
       action: {
@@ -140,20 +183,42 @@ async function follow(
 
 /** Publishing adds an entry. An edit changes only the fields the person left alone. */
 export function ownCalendar(session: PodSession) {
+  const device = replySession(session.webId);
   const latest = new Map<string, Version>();
   // Keep the last successful offer through an interrupted save in this editor.
   const shown = new Map<string, CalendarEntry | undefined>();
   let queue: Promise<void> = Promise.resolve();
 
-  function run(url: string, adding: boolean, decision?: Decision) {
+  function run(url: string, adding: boolean, prompt?: Version, decision?: Decision) {
     queue = queue.then(async () => {
       const version = latest.get(url) as Version;
       const retry = (answer?: Decision) => {
-        if (latest.get(url) === version) void run(url, adding, answer);
+        if (latest.get(url) === version) void run(url, adding, version, answer);
       };
       try {
         await withJournalLock(receiptKey(session.webId, url), async () => {
+          checkSession(device);
+          if (prompt) {
+            // The other tab may have published the invitation again while this prompt was open.
+            const current = await createEventsRepository({
+              fetch: session.fetch,
+              storageRoot: session.storageUrl,
+              owner: session.webId,
+            }).read(url);
+            checkSession(device);
+            if (
+              latest.get(url) !== prompt ||
+              !usableVersion(current.etag) ||
+              current.etag !== prompt.event.etag ||
+              current.publication !== prompt.event.publication ||
+              current.eventStatus !== prompt.event.eventStatus
+            ) {
+              toast.info("The invitation has changed. Your calendar is unchanged.");
+              return;
+            }
+          }
           const { entry } = await follow(session, version, shown.get(url), adding, retry, decision);
+          checkSession(device);
           const offered = entry && !entry.existing ? calendarEntry(version.event) : undefined;
           shown.set(url, offered);
           rememberHostOffer(session, version.event, !!offered);
@@ -166,7 +231,8 @@ export function ownCalendar(session: PodSession) {
   }
 
   return (event: Invitation, before?: Invitation): Promise<void> => {
-    const version = { event, wanted: live(event) };
+    if (device.ended) return queue;
+    const version = { event, device, wanted: live(event) };
     const was = before && live(before) ? calendarEntry(before) : undefined;
     latest.set(event.url, version);
     if (!version.wanted && !live(before)) return queue;
@@ -238,18 +304,22 @@ export function hostedTime(
   return withJournalLock(key, async () => {
     if (hostOffered(session, event)) return;
     const calendars = await ownCalendars(session);
-    const { entries, denied } = await addEntries(session, calendars, undefined, [
+    const { entries, denied, failed } = await addEntries(session, calendars, undefined, [
       { ...calendarEntry(event), was: null },
     ]);
     if (denied) throw new CalendarHttpError(403, null);
-    if (entries[0])
+    if (failed.length) throw new Error("Couldn't check the calendar entry.");
+    if (entries[0]) {
+      checkSeries(entries[0]);
       return review(session, event, entries[0], readReceipt(session.webId, event.url)?.revision);
+    }
   });
 }
 
 /** Serialise the read, conditional change and receipt together across tabs, including a retry.
  * A missing receipt can prompt a comparison but never authorises a write or supplies an answer. */
 export function invitedCalendar(session: PodSession) {
+  const device = replySession(session.webId);
   function next(event: Invitation, response?: RsvpData["response"]) {
     const { webId, storageUrl } = session;
     const { url } = event;
@@ -257,6 +327,7 @@ export function invitedCalendar(session: PodSession) {
     const revision = readReceipt(webId, url)?.revision;
     const run = (decision?: Decision): Promise<TimeReview | undefined> =>
       withJournalLock(key, async () => {
+        if (device.ended) return;
         const receipt = readReceipt(webId, url);
         if (
           receipt?.revision !== revision ||
@@ -266,6 +337,27 @@ export function invitedCalendar(session: PodSession) {
         const samePod = !receipt?.calendar || receipt.calendar.storage === storageUrl;
         const progress = samePod ? receipt?.calendar : undefined;
         if (progress && progress.modified > event.modified) return;
+        const seen = {
+          storage: storageUrl,
+          modified: event.modified,
+          // Never let an unbounded version from a host crowd the reply out of its receipt.
+          version: JSON.stringify([
+            usableVersion(event.etag) ? event.etag : null,
+            event.eventStatus,
+            event.publication,
+          ]),
+        };
+        if (decision && progress && progress.version !== seen.version) return;
+        if (
+          samePod &&
+          receipt?.response &&
+          (!progress || +progress.modified !== +seen.modified || progress.version !== seen.version)
+        )
+          noteInvitation(webId, key, receipt, {
+            ...progress,
+            ...seen,
+            leftOut: progress?.leftOut ?? false,
+          });
         // An incomplete reply is never permission to take an entry out. A cancellation
         // that was already applied stays due until the event is on again.
         const was = samePod && receipt?.response ? receipt.offered : undefined;
@@ -277,30 +369,39 @@ export function invitedCalendar(session: PodSession) {
           (!live(event) || progress?.leftOut || receipt?.response === RSVP_RESPONSE.no)
         )
           return;
-        if (wanted && was && alike(calendarEntry(event), was)) {
+        if (wanted && was && !progress?.removing && alike(calendarEntry(event), was)) {
           writeOffered(webId, url, was, false, {
             revision,
-            calendar: { storage: storageUrl, modified: event.modified, leftOut: false },
+            calendar: { ...seen, leftOut: false },
           });
           return;
         }
-        const version = { event, wanted: checking || wanted };
-        const adding = !checking && !was && !progress?.leftOut;
-        const retry = (answer?: Decision) => void run(answer);
+        const version = {
+          event,
+          device,
+          wanted: checking || wanted,
+          onRemoving() {
+            const latest = readReceipt(webId, url);
+            if (!latest || latest.revision !== revision) throw new Error("The reply has changed.");
+            noteInvitation(webId, key, latest, { ...seen, leftOut: false, removing: true });
+          },
+        };
+        const adding = !checking && (!was || !!progress?.removing) && !progress?.leftOut;
+        const retry = (answer: Decision = {}) => void run(answer);
         try {
           const { entry, removed } = await follow(session, version, was, adding, retry, decision);
+          checkSession(device);
           if (!checking)
             writeOffered(
               webId,
               url,
               entry && !entry.existing ? calendarEntry(event) : undefined,
-              removed,
+              removed || (!wanted && progress?.removing),
               {
                 revision,
                 calendar: {
-                  storage: storageUrl,
-                  modified: event.modified,
-                  leftOut: wanted && !entry && !!(was || progress?.leftOut),
+                  ...seen,
+                  leftOut: wanted && !entry && !adding && !!(was || progress?.leftOut),
                 },
               },
             );

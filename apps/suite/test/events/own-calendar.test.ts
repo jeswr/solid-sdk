@@ -7,6 +7,7 @@ import {
   RSVP_RESPONSE,
   type RsvpData,
 } from "@jeswr/solid-events";
+import { withJournalLock } from "@jeswr/solid-offline/journal";
 import { toast } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { calendarIO } from "../../src/apps/calendar/lib/model";
@@ -18,11 +19,18 @@ import {
 import { discoverCalendars } from "../../src/apps/calendar/state/repository";
 import type { CalendarInfo } from "../../src/apps/calendar/state/view";
 import { calendarEntry } from "../../src/apps/events/lib/calendar";
-import { readReceipt, receiptKey, writeReceipt } from "../../src/apps/events/lib/invitations";
+import {
+  hostOffered,
+  readReceipt,
+  receiptKey,
+  writeReceipt,
+} from "../../src/apps/events/lib/invitations";
 import { EventsController } from "../../src/apps/events/state/controller";
 import { hostedTime, invitedCalendar, ownCalendar } from "../../src/apps/events/state/own-calendar";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
+import { purgeAccountRecords } from "../../src/lib/session/app-draft-cleanup";
+import { purgeDeviceKeys } from "../../src/lib/session/device-storage";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import "../drive-ui-dom";
 
@@ -301,6 +309,88 @@ const answer = async (event: Invitation, response: RsvpData["response"]) => {
 };
 const offered = () => readReceipt(DEMO_WEBID, invitation().url)?.offered;
 
+it("keeps the confirmed answer when the host sends an unusually long version", async () => {
+  const event = invitation({ etag: `"${"a".repeat(16_384)}"` });
+  await answer(event, RSVP_RESPONSE.yes);
+  expect(readReceipt(DEMO_WEBID, event.url)).toMatchObject({
+    response: RSVP_RESPONSE.yes,
+    offered: calendarEntry(event),
+  });
+  expect(await entries()).toHaveLength(1);
+});
+
+it("uses a confirmed Yes even when the old No is all that fits on disk", async () => {
+  const event = invitation();
+  const key = receiptKey(DEMO_WEBID, event.url);
+  await answer(event, RSVP_RESPONSE.no);
+  const previous = localStorage.getItem(key);
+  const blocked = vi
+    .spyOn(Object.getPrototypeOf(localStorage), "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+  try {
+    await answer(event, RSVP_RESPONSE.yes);
+    expect(localStorage.getItem(key)).toBe(previous);
+    expect(await entries()).toHaveLength(1);
+    expect(readReceipt(DEMO_WEBID, event.url)).toMatchObject({
+      response: RSVP_RESPONSE.yes,
+      offered: calendarEntry(event),
+    });
+    await invitedCalendar({ ...session }).opened(event);
+    expect(await entries()).toHaveLength(1);
+  } finally {
+    blocked.mockRestore();
+  }
+  // A subsequent reply made in a different tab is newer than this tab's saved answer.
+  localStorage.setItem(key, JSON.stringify({ revision: "new", response: RSVP_RESPONSE.maybe }));
+  expect(readReceipt(DEMO_WEBID, event.url)?.response).toBe(RSVP_RESPONSE.maybe);
+});
+
+it.each([
+  "sign out",
+  "remove elsewhere",
+  "all accounts",
+])("a pending host save cannot restore device records after %s", async (how) => {
+  const event = await controller.repository.create(data(), []);
+  const account = { id: "alice", kind: "solid" as const, webId: DEMO_WEBID, storageUrl: DEMO_ROOT };
+  let ended = false;
+  const delayed: PodSession = {
+    ...session,
+    fetch: async (input, init) => {
+      const response = await session.fetch(input, init);
+      if (response.ok && init?.method === "PUT" && isEntryDocument(String(input))) {
+        if (how === "sign out") purgeAccountRecords(localStorage, account);
+        purgeDeviceKeys(how === "all accounts" ? undefined : account, [], [localStorage]);
+        ended = true;
+      }
+      return response;
+    },
+  };
+  const old = ownCalendar(delayed);
+  await old(event);
+  expect(ended).toBe(true);
+  expect(hostOffered(session, event)).toBe(false);
+  expect(success).not.toHaveBeenCalled();
+  expect(Object.keys(localStorage).filter((key) => key.startsWith("events:reply:"))).toEqual([]);
+  // Signing in again must allow new saves but can't revive old callbacks.
+  const fresh = await controller.repository.create(data({ name: "A new appointment" }), []);
+  await ownCalendar(session)(fresh);
+  expect(hostOffered(session, fresh)).toBe(true);
+  await old(event);
+  expect(hostOffered(session, event)).toBe(false);
+});
+
+it("a sign-out between the calendar confirmation and its receipt leaves no host record", async () => {
+  success.mockImplementationOnce(() => {
+    purgeAccountRecords(localStorage, { ...session, kind: "demo" });
+    return "saved";
+  });
+  const event = await save(data(), nobody);
+  expect(success).toHaveBeenCalledOnce();
+  expect(hostOffered(session, event)).toBe(false);
+});
+
 it("puts someone else's event in the calendar on yes or maybe, and takes it out on no", async () => {
   await answer(invitation(), RSVP_RESPONSE.maybe);
   expect(await entries()).toEqual([[calendars[0]?.title, "Launch drinks"]]);
@@ -413,6 +503,46 @@ it("puts an event back when a second try at taking it out was under way at a new
   await yes;
   expect(await entries()).toHaveLength(1);
 });
+
+it.each([
+  "decline",
+  "cancellation",
+  "reopen cancellation",
+  "refusal",
+])("checks for an entry after losing the answer to a removal (%s)", async (caseName) => {
+  const event = invitation();
+  await answer(event, RSVP_RESPONSE.yes);
+  const fetch = session.fetch;
+  let lost = false;
+  session = {
+    ...session,
+    fetch: async (input, init) => {
+      if (!lost && init?.method === "DELETE" && isEntryDocument(String(input))) {
+        lost = true;
+        if (caseName === "refusal") return new Response(null, { status: 503 });
+        expect((await fetch(input, init)).ok).toBe(true);
+        throw new TypeError("Lost response");
+      }
+      return fetch(input, init);
+    },
+  };
+  const cancelled = { ...event, eventStatus: EVENT_STATUS.cancelled };
+  if (caseName.includes("cancellation")) await invitedCalendar(session).opened(cancelled);
+  else await answer(event, RSVP_RESPONSE.no);
+  expect(lost).toBe(true);
+  expect(warning).toHaveBeenCalled();
+  expect(readReceipt(DEMO_WEBID, event.url)?.calendar?.removing).toBe(true);
+  if (caseName === "refusal") await (await entry()).change({ name: "My own plan" });
+  else expect(await entries()).toEqual([]);
+  if (caseName === "reopen cancellation") await invitedCalendar({ ...session }).opened(cancelled);
+  if (!caseName.includes("cancellation")) await answer(event, RSVP_RESPONSE.yes);
+  await invitedCalendar({ ...session }).opened(event);
+  expect(await entries()).toEqual([
+    [calendars[0]?.title, caseName === "refusal" ? "My own plan" : event.name],
+  ]);
+  expect(readReceipt(DEMO_WEBID, event.url)?.due).toBeUndefined();
+  expect(readReceipt(DEMO_WEBID, event.url)?.calendar?.removing).toBeUndefined();
+});
 it("claims no change of the person's when it can't know of one, and never writes over it", async () => {
   await answer(invitation(), RSVP_RESPONSE.yes);
   localStorage.removeItem(receiptKey(DEMO_WEBID, invitation().url));
@@ -428,6 +558,127 @@ it("claims no change of the person's when it can't know of one, and never writes
 // AUTHORED-BY GPT-6.3 Astra
 const laterTime = () => invitation({ startDate: new Date("2027-01-01T20:00:00Z") });
 const forget = () => localStorage.removeItem(receiptKey(DEMO_WEBID, invitation().url));
+
+it("doesn't let a removal proceed when the reply changes while reading the calendar", async () => {
+  const event = invitation();
+  await answer(event, RSVP_RESPONSE.yes);
+  let changed = false;
+  refuse = (method, url) => {
+    if (!changed && method === "GET" && isEntryDocument(url)) {
+      changed = true;
+      writeReceipt(
+        DEMO_WEBID,
+        event.url,
+        {
+          event: event.url,
+          response: RSVP_RESPONSE.maybe,
+          additionalGuests: 0,
+          repliedAt: new Date(),
+        },
+        event,
+      );
+    }
+    return undefined;
+  };
+  await answer(event, RSVP_RESPONSE.no);
+  expect(changed).toBe(true);
+  expect(await entries()).toHaveLength(1);
+  expect(readReceipt(DEMO_WEBID, event.url)?.response).toBe(RSVP_RESPONSE.maybe);
+});
+
+it("a guest's old prompt cannot act on a fresh session after sign-out", async () => {
+  const event = invitation();
+  await answer(event, RSVP_RESPONSE.yes);
+  await (await entry()).change({ description: "Personal notes" });
+  const former = invitedCalendar(session);
+  await former.opened({ ...event, eventStatus: EVENT_STATUS.cancelled });
+  expect(info.mock.lastCall?.[1]?.action).toMatchObject({ label: "Take it out" });
+  purgeAccountRecords(localStorage, { ...session, kind: "demo" });
+  await answer(event, RSVP_RESPONSE.yes);
+  const before = asked.length;
+  press(info);
+  await afterAction(event.url);
+  await former.opened(laterTime());
+  expect(asked).toHaveLength(before);
+  expect((await entry()).said.description).toBe("Personal notes");
+  expect(readReceipt(DEMO_WEBID, event.url)?.response).toBe(RSVP_RESPONSE.yes);
+});
+
+it.each([
+  "move",
+  "decline",
+])("leaves every repeat alone on a %s and links to the person's series in Calendar", async (action) => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  const first = await entry();
+  const mine = {
+    name: "My Friday club",
+    recurrence: { frequency: "WEEKLY" as const, count: 5 },
+  };
+  await first.change(mine);
+  if (action === "move") await invitedCalendar(session).opened(laterTime());
+  else await answer(invitation(), RSVP_RESPONSE.no);
+  expect((await entry()).said).toMatchObject({ ...mine, start: first.said.start });
+  expect(info.mock.lastCall?.[0]).toContain("My Friday club");
+  expect(info.mock.lastCall?.[0]).toContain("repeats");
+  expect(info.mock.lastCall?.[1]?.action).toMatchObject({
+    props: {
+      href: expect.stringMatching(/^\/calendar\/week\?d=2027-01-01&event=/),
+      children: "Open in Calendar",
+    },
+  });
+});
+
+// A toast's click starts work in the background. Wait behind that exact invitation's lock.
+async function afterAction(url: string) {
+  await Promise.resolve();
+  await withJournalLock(receiptKey(DEMO_WEBID, url), async () => {});
+}
+
+it.each([
+  "Try again",
+  "Take it out",
+])("rechecks the host's invitation before an old '%s' after another tab republished", async (label) => {
+  const live = await save(data(), nobody);
+  if (label === "Take it out") await (await entry()).change({ description: "My note" });
+  else refuse = (method, url) => (method === "DELETE" && isEntryDocument(url) ? 503 : undefined);
+  await controller.unshare(live);
+  await settled;
+  refuse = () => undefined;
+  const notice = label === "Take it out" ? info : warning;
+  expect(notice.mock.lastCall?.[1]?.action).toMatchObject({ label });
+  const draft = controller.saved(live.url) as Invitation;
+  expect(draft.publication).toBe("draft");
+  const published = await controller.repository.update(draft, {
+    ...draft,
+    publication: "published",
+  });
+  await ownCalendar({ ...session })(published, draft);
+  const kept = (await entry()).said;
+  const before = asked.length;
+  press(notice);
+  await afterAction(live.url);
+  expect((await entry()).said).toEqual(kept);
+  expect(asked.slice(before)).toContain(live.url);
+});
+
+it.each([
+  1000, 2000,
+])("retires a guest's cancellation prompt when another tab sees the event back on at +%i ms", async (time) => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await (await entry()).change({ description: "My directions" });
+  const cancelled = invitation({
+    eventStatus: EVENT_STATUS.cancelled,
+    modified: new Date(NOW + 1000),
+  });
+  await invitedCalendar(session).opened(cancelled);
+  expect(info.mock.lastCall?.[1]?.action).toMatchObject({ label: "Take it out" });
+  const restored = invitation({ modified: new Date(NOW + time) });
+  await invitedCalendar({ ...session }).opened(restored);
+  press(info);
+  await afterAction(restored.url);
+  expect((await entry()).said.description).toBe("My directions");
+  expect(readReceipt(DEMO_WEBID, restored.url)?.calendar?.modified).toEqual(restored.modified);
+});
 
 it("offers the new time on a second device without inferring a reply or overwriting personal text", async () => {
   await answer(invitation(), RSVP_RESPONSE.yes);
@@ -815,4 +1066,28 @@ it("can open a host's invitation without an entry and reports refused access to 
   await addEntries(session, calendars, calendars[0], [calendarEntry(live)]);
   refuse = (method, url) => (method === "GET" && isEntryDocument(url) ? 403 : undefined);
   await expect(hostedTime(session, live)).rejects.toMatchObject({ status: 403 });
+});
+
+it("takes a returning host to Calendar to review a series with a different time", async () => {
+  const live = await save(data(), nobody);
+  await (await entry()).change({
+    name: "My five Fridays",
+    recurrence: { frequency: "WEEKLY", count: 5 },
+  });
+  localStorage.clear();
+  const moved = { ...live, startDate: laterTime().startDate };
+  expect(await hostedTime(session, moved)).toBeUndefined();
+  expect(info.mock.lastCall?.[0]).toContain("My five Fridays");
+  expect(info.mock.lastCall?.[1]?.action).toMatchObject({
+    props: { href: expect.stringMatching(/^\/calendar\/week\?d=2027-01-01&event=/) },
+  });
+  expect((await entry()).said.start).toEqual(live.startDate);
+});
+
+it("reports a failed appointment read when the host compares times", async () => {
+  const live = await controller.repository.create(data(), []);
+  await addEntries(session, calendars, calendars[0], [calendarEntry(live)]);
+  refuse = (method, url) => (method === "GET" && isEntryDocument(url) ? 503 : undefined);
+  await expect(hostedTime(session, live)).rejects.toThrow("Couldn't check");
+  expect((await controller.repository.read(live.url)).startDate).toEqual(live.startDate);
 });

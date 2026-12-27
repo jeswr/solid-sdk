@@ -22,6 +22,7 @@ import {
   readPlace,
 } from "../../src/apps/events/lib/links";
 import { replyOverview, tallyText } from "../../src/apps/events/lib/overview";
+import { forgetReplies } from "../../src/apps/events/lib/reply-session";
 import { invitationFetch, ownEventFetch } from "../../src/apps/events/state/transport";
 import type { PodSession } from "../../src/lib/session/pod-session";
 
@@ -417,4 +418,37 @@ it("remembers only the version of an invitation a host actually put in this cale
   vi.stubGlobal("localStorage", undefined);
   rememberHostOffer(host, event, true);
   expect(hostOffered(host, event)).toBe(false);
+});
+
+it("keeps confirmed answers during blocked storage only for the account's session", () => {
+  const reply = {
+    event: `${event.url}#it`,
+    response: RSVP_RESPONSE.yes,
+    additionalGuests: 0,
+    comment: "Looking forward to it",
+    repliedAt: new Date(),
+  };
+  vi.stubGlobal("localStorage", undefined);
+  for (const who of ["sam", "lee", undefined]) {
+    expect(writeReceipt(who, event.url, reply, event)).toBe(false);
+    expect(readReceipt(who, event.url)?.comment).toBe(reply.comment);
+  }
+  forgetReplies("sam");
+  expect(readReceipt("sam", event.url)).toBeUndefined();
+  expect(readReceipt("lee", event.url)?.comment).toBe(reply.comment);
+  forgetReplies();
+  expect(readReceipt("lee", event.url)).toBeUndefined();
+  expect(readReceipt(undefined, event.url)?.comment).toBe(reply.comment);
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, text: string) => kept.set(key, text),
+  });
+  expect(readReceipt(undefined, event.url)?.response).toBe(RSVP_RESPONSE.yes);
+  expect(writeReceipt(undefined, event.url, { ...reply, response: RSVP_RESPONSE.no }, event)).toBe(
+    true,
+  );
+  expect(readReceipt(undefined, event.url)?.response).toBe(RSVP_RESPONSE.no);
+  kept.clear();
+  expect(readReceipt(undefined, event.url)).toBeUndefined();
 });

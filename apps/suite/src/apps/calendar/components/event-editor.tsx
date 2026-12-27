@@ -75,7 +75,7 @@ import {
   withSourceCalendar,
 } from "../state/editing";
 import { FIRST_CALENDAR, FIRST_CHOICE, NOT_LOADED } from "../state/first-calendar";
-import type { GuestEvent, Hosting } from "../state/guest-event";
+import type { EmailDraft, GuestEvent, Hosting } from "../state/guest-event";
 import { hostedInvitation, invitationDocument } from "../state/invitation";
 import { inviteHref, inviteNote } from "../state/invite";
 import { type GuestList, suggestedGuests, suggestedText } from "../state/new-event";
@@ -100,7 +100,7 @@ import { useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
 import { DeleteSharedEvent, NO_UNDO } from "./delete-shared-event";
 import { useDeleteEvent } from "./event-actions";
-import { EventGuests, ReviewGuests } from "./event-guests";
+import { EmailInvitation, EventGuests, ReviewGuests } from "./event-guests";
 import { ReminderFields } from "./event-reminders";
 import { EventTimeZoneField } from "./event-time-zone";
 import { SeriesScopeDialog } from "./series-scope-dialog";
@@ -751,6 +751,7 @@ function EventEditor({
   const [guests, setGuests] = useState<GuestList>(suggested);
   const [query, setQuery] = useState("");
   const [review, setReview] = useState<CalendarEvent>();
+  const [email, setEmail] = useState<{ draft: EmailDraft; finish(): void }>();
   const host = hostedInvitation({ url: item.url, uid: initial.uid }, session.storageUrl);
   const invitations = useRef<GuestEvent>(undefined);
   const [hosting, setHosting] = useState<Hosting>();
@@ -790,6 +791,7 @@ function EventEditor({
   // A calendar the field picked by itself is not an edit (#616 F5).
   const autoCalendar = useRef<string | undefined>(undefined);
   const dirty =
+    Boolean(email) ||
     Boolean(query) ||
     (guests !== suggested && (inviting || suggested.people.length + suggested.emails.length > 0)) ||
     JSON.stringify({
@@ -893,9 +895,10 @@ function EventEditor({
     if (working.current) return;
     working.current = true;
     setBusy(true);
+    let source: StoredItem<CalendarEvent> | undefined;
     try {
       await invitations.current?.confirm();
-      const source = invitations.current?.stored ?? confirmed.current;
+      source = invitations.current?.stored ?? confirmed.current;
       if (action === "delete") {
         setScope(undefined);
         await remove(source, initial.start, mode);
@@ -907,12 +910,13 @@ function EventEditor({
       setError("");
       const target: CalendarInfo = calendar ?? (await createFirst());
       let created: string | undefined;
+      let draft: EmailDraft | undefined;
       if (shared) {
         const { GuestEvent } = await import("../state/guest-event").catch(() => {
           throw new Error("Couldn't load invitations. Your changes are still here. Try again.");
         });
         invitations.current ??= new GuestEvent(session);
-        await invitations.current.save({
+        draft = await invitations.current.save({
           source,
           target,
           edited,
@@ -940,12 +944,16 @@ function EventEditor({
           back: calendarHref("week", dateKey(edited.start)),
         });
       const note = inviteNote(edited);
-      setSavedEvent({
-        ...savedEventOf(edited, target.url),
-        ...(invite ? { invite } : {}),
-        ...(note ? { inviteNote: note } : {}),
-      });
-      close(placeOf(edited));
+      const finish = () => {
+        setSavedEvent({
+          ...savedEventOf(edited, target.url),
+          ...(invite ? { invite } : {}),
+          ...(note ? { inviteNote: note } : {}),
+        });
+        close(placeOf(edited));
+      };
+      if (draft) setEmail({ draft, finish });
+      else finish();
     } catch (failure) {
       working.current = false;
       let message =
@@ -960,7 +968,9 @@ function EventEditor({
           confirmed.current = stored;
           setOwn((current) => ({ ...current, uid: stored.data.uid }));
         }
-        message = (stored ? "The calendar entry was saved. " : "") + guestProblem(failure);
+        // An earlier attempt may have saved a different version of this appointment.
+        const saved = source && stored !== source && stored?.etag;
+        message = (saved ? "The calendar entry was saved. " : "") + guestProblem(failure);
       } else if (failure instanceof Error && "status" in failure && failure.status === 403) {
         message =
           failure instanceof SharedSaveError
@@ -1007,6 +1017,7 @@ function EventEditor({
     else if (action === "delete" && holder) setAsking(true);
     else void persist(action, "all");
   }
+  if (email) return <EmailInvitation {...email} />;
   const problem = (error || snapshot.error) && (
     <p role="alert" id={ERROR_ID}>
       {error || snapshot.error}
@@ -1107,14 +1118,14 @@ function EventEditor({
             onChange={(e) => setData({ ...data, location: e.target.value })}
           />
         </label>
-        <label className="cal-field" htmlFor="cal-event-description">
-          Description
+        <div className="cal-field">
+          <label htmlFor="cal-event-description">Description</label>
           <Textarea
             id="cal-event-description"
             value={data.description ?? ""}
             onChange={(e) => setOwn({ ...own, description: e.target.value })}
           />
-        </label>
+        </div>
         {suggested.omitted && (
           <p className="cal-muted" role="status">
             Some people couldn't be added. Check the guest list before saving.
