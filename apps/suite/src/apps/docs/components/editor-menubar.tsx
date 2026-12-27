@@ -517,9 +517,13 @@ export function EditorMenubar(props: EditorMenubarProps) {
                 return;
               }
               const run = pending.current;
-              // Without a command, Radix restores the trigger after a keyboard close and
-              // leaves focus where the person clicked or tabbed after an outside interaction.
-              if (!run) return;
+              // Escape normally returns to the trigger. The close animation can finish
+              // after typing has already resumed in the page, a footnote or the title.
+              if (!run) {
+                if (document.activeElement?.closest(".tiptap, input, textarea"))
+                  event.preventDefault();
+                return;
+              }
               event.preventDefault();
               pending.current = null;
               // Land on the durable trigger first: a dialog the command opens then

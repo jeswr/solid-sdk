@@ -341,6 +341,23 @@ it("leaves focus where the person clicked after dismissing a menu outside", asyn
   outside.remove();
 });
 
+it("keeps the caret in the document when typing resumes as a menu closes", async () => {
+  const editor = create();
+  render(h(EditorMenubar, props(editor)));
+  document.body.append(editor.view.dom);
+  try {
+    await openMenu("Edit");
+    key(document.activeElement as Element, "Escape");
+    // A writer can start typing before the menu has restored focus.
+    await act(() => editor.view.focus());
+    await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.activeElement).toBe(editor.view.dom);
+  } finally {
+    editor.view.dom.remove();
+  }
+});
+
 it("ignores a stale close from a menu the bar already switched away from", () => {
   expect(openMenuAfter(null, "File", true)).toBe("File");
   expect(openMenuAfter("File", "Edit", true)).toBe("Edit");
