@@ -25,6 +25,7 @@ import {
   newFootnoteId,
   readNote,
   SIGN,
+  SIGN_RUN,
   writeNote,
 } from "../lib/editor/footnotes";
 import { suggestionAction } from "../lib/editor/suggestions";
@@ -142,7 +143,9 @@ export function copiedText(part: Fragment, separator: string, document: Doc | nu
     if (!node.isText) text += node.type.spec.leafText?.(node) ?? "";
     else {
       const id = linkOf(node);
-      text += id ? node.text?.replace(SIGN, `[${numbers.get(id)}]`) : node.text;
+      text += id
+        ? node.text?.replace(SIGN_RUN, (run) => `[${numbers.get(id)}]`.repeat(run.length))
+        : node.text;
     }
   });
   for (const [id, content] of Object.entries(notes))
@@ -190,6 +193,9 @@ function repair(
       } else lost.push(place);
     }
   }
+  // References brought in together share one copy, even when a note
+  // with that name already belongs to this document.
+  const inserted = new Map<string, string>();
   for (const { id, from } of signs) {
     if (kept.has(from)) continue;
     const brought = Object.hasOwn(storage.pasted, id) ? storage.pasted[id] : undefined;
@@ -198,16 +204,16 @@ function repair(
       tr.removeMark(from, from + 1, type);
       continue;
     }
-    const known = document && readNote(document, id);
-    const differs = known && brought && JSON.stringify(known) !== JSON.stringify(brought);
-    let name = id;
-    if (used.has(id) || differs) {
-      name = newFootnoteId();
-      tr.addMark(from, from + 1, type.create({ href: footnoteHref(name) }));
+    let name = inserted.get(id);
+    if (!name) {
+      const known = document && readNote(document, id);
+      const differs = known && brought && JSON.stringify(known) !== JSON.stringify(brought);
+      name = used.has(id) || differs ? newFootnoteId() : id;
+      inserted.set(id, name);
+      if (document && (name !== id || !known))
+        writeNote(document, name, brought ?? known ?? EMPTY_NOTE);
     }
-    used.add(name);
-    if (document && (name !== id || !known))
-      writeNote(document, name, brought ?? known ?? EMPTY_NOTE);
+    if (name !== id) tr.addMark(from, from + 1, type.create({ href: footnoteHref(name) }));
   }
   // A code block holds no links, so it can hold no sign.
   for (const from of lost.sort((a, b) => b - a)) tr.delete(from, from + 1);

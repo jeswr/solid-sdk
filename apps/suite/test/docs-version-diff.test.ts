@@ -60,6 +60,11 @@ it("names an inserted footnote in a comparison and keeps its sign outside search
   expect(findMatches(after, "Start end")).toEqual([]);
   expect(findMatches(after, "end")).toEqual([{ from: 8, to: 11 }]);
 });
+it("keeps all adjoining references out of find and replace", () => {
+  const body = doc(`<p>A<a href="${footnoteHref("one")}">${SIGN}${SIGN}</a>B${SIGN}</p>`);
+  expect(findMatches(body, SIGN)).toEqual([{ from: 5, to: 6 }]);
+  expect(findMatches(body, "B")).toEqual([{ from: 4, to: 5 }]);
+});
 it("places whole-block insertions after the blocks they follow or replace", () => {
   const before = doc("<p>One</p><p>Two</p><p>Three</p>");
   expect(versionDiffMarks(before, json("<p>Zero</p><p>One</p><p>Two</p><p>Three</p>"))).toEqual([

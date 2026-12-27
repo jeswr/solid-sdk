@@ -4,6 +4,7 @@ import { chipIri } from "@jeswr/suite-sdk/chips/core";
 import type { JSONContent } from "@tiptap/react";
 import {
   AlignmentType,
+  Bookmark,
   BorderStyle,
   Document,
   ExternalHyperlink,
@@ -13,6 +14,7 @@ import {
   HeadingLevel,
   ImageRun,
   ImportedXmlComponent,
+  InternalHyperlink,
   type IParagraphOptions,
   type IParagraphStyleOptions,
   type IRunOptions,
@@ -22,6 +24,7 @@ import {
   PageOrientation,
   Paragraph,
   type ParagraphChild,
+  SimpleField,
   Tab,
   Table,
   TableCell,
@@ -204,6 +207,23 @@ function margins({ header, footer, numbers, total }: PageSetup, room: number) {
   };
 }
 
+const noteBookmark = (number: number) => `_Footnote${number}`;
+
+/** Word numbers each native reference. Later signs use its cross-reference
+ * field, with a linked number for readers that show only the saved result. */
+class NoteReference extends SimpleField {
+  constructor(number: number) {
+    const anchor = noteBookmark(number);
+    super(`NOTEREF ${anchor} \\f \\h`);
+    this.root.push(
+      new InternalHyperlink({
+        anchor,
+        children: [new TextRun({ text: String(number), superScript: true })],
+      }),
+    );
+  }
+}
+
 /** Convert PM JSON directly: no HTML, editor, pod writes or remote snapshot needed. */
 export async function toDocx(
   json: JSONContent,
@@ -211,11 +231,14 @@ export async function toDocx(
   page: PageSetup = {},
 ): Promise<Document> {
   const footnotes: Record<string, { children: Paragraph[] }> = {};
-  let notes = 0;
-  // Word has a note for each sign, so a second sign to one note gets a copy of it.
+  const numbers = new Map<string, number>();
   const footnote = (id: string) => {
+    const previous = numbers.get(id);
+    if (previous) return new NoteReference(previous);
+    const number = numbers.size + 1;
+    numbers.set(id, number);
     const paragraphs = noteIn(footnotesOf(json), id) ?? EMPTY_NOTE;
-    footnotes[++notes] = {
+    footnotes[number] = {
       children: paragraphs.map(
         (paragraph) =>
           new Paragraph({
@@ -224,7 +247,10 @@ export async function toDocx(
           }),
       ),
     };
-    return new FootnoteReferenceRun(notes);
+    return new Bookmark({
+      id: noteBookmark(number),
+      children: [new FootnoteReferenceRun(number)],
+    });
   };
   const sheet = wordPage(page);
   let listInstance = 0;

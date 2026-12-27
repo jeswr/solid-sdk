@@ -2,10 +2,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { getSchema, type JSONContent } from "@tiptap/react";
 import { Packer } from "docx";
+import { openArrayBuffer } from "mammoth/lib/zipfile";
 import { describe, expect, it } from "vitest";
 import { Doc } from "yjs";
 import { convertImport } from "../src/apps/docs/editor/import-document";
 import { toDocx } from "../src/apps/docs/lib/convert/docx-export";
+import { descendants, readXml } from "../src/apps/docs/lib/convert/docx-xml";
 import { exportMarkdown, importMarkdown } from "../src/apps/docs/lib/convert/markdown";
 import { importHtml, normaliseDestinations } from "../src/apps/docs/lib/convert/schema";
 import { thumbnailLines } from "../src/apps/docs/lib/convert/thumbnail";
@@ -88,6 +90,30 @@ describe("signs and notes", () => {
     ]);
     expect(jsonWords(withoutSigns(json))).toBe(`ab${SIGN}c${SIGN}`);
     expect(withoutSigns(p())).toEqual(p());
+  });
+  it("reads adjoining references with the same link as separate signs to one note", () => {
+    const joined = SIGN.repeat(2);
+    const source = doc([p(t("A"), t(joined, link(footnoteHref("x"))), t("B"))]);
+    const node = getSchema(noteExtensions).nodeFromJSON(source);
+    expect(footnoteSigns(node)).toEqual({
+      signs: [
+        { id: "x", from: 2 },
+        { id: "x", from: 3 },
+      ],
+      stray: [],
+    });
+    expect(wordsOf(node)).toBe("AB");
+    expect(jsonWords(source)).toBe("AB");
+    expect(jsonFootnotes(source)).toEqual(["x", "x"]);
+    expect(jsonFootnotes(t("Only words", link(footnoteHref("x"))))).toEqual([]);
+    expect(tidySigns(source)).toEqual(doc([p(t("A"), sign("x"), sign("x"), t("B"))]));
+    const html = embedFootnotes(`<p>A<a href="${footnoteHref("x")}">${joined}</a>B</p>`, {
+      x: [p(t("Extra"))],
+    });
+    expect(html.match(/role="doc-noteref"/g)).toHaveLength(2);
+    expect(html.match(/id="fnref-x"/g)).toHaveLength(1);
+    expect(html).not.toContain(SIGN);
+    expect(exportMarkdown(source)).toBe("A[^1][^1]B\n\n[^1]:");
   });
   it("detaches ordinary words left in a reference after the sign is removed", () => {
     const schema = getSchema(noteExtensions);
@@ -359,6 +385,55 @@ describe("Word", () => {
     const back = await convertImport(file, session, upload, () => {});
     expect(read(back.json)).toEqual(["DOCSFOOTNOTE{}"]);
   });
+  it("keeps repeated Word references on one editable note and numbers the next note once", async () => {
+    const { json } = importMarkdown(
+      "Fact[^a] again[^a]. More[^b].\n\n[^a]: Evidence\n\n[^b]: Evidence",
+      "facts.md",
+      "editable",
+    );
+    const bytes = await Packer.toArrayBuffer(await toDocx(json, upload as never));
+    const file = Object.assign(new File([bytes], "facts.docx"), { arrayBuffer: async () => bytes });
+    const back = await convertImport(file, session, upload, () => {});
+    const ids = jsonFootnotes(back.json);
+    const numbers = footnoteNumbers(ids);
+    expect(ids.map((id) => numbers.get(id))).toEqual([1, 1, 2]);
+    expect(Object.keys(footnotesOf(back.json))).toEqual([ids[0], ids[2]]);
+    const shared = new Doc();
+    writeFootnotes(shared, footnotesOf(back.json));
+    writeNote(shared, ids[0] as string, [p(t("Revised"))]);
+    expect(read(withFootnotes(back.json, shared))).toEqual([
+      "Fact{Revised} again{Revised}. More{Evidence}.",
+    ]);
+    expect(back.skipped.map(({ label }) => label)).toEqual([
+      "Some formatting may differ from the original",
+    ]);
+    const zip = await openArrayBuffer(bytes);
+    const main = readXml(await zip.read("word/document.xml", "utf-8"));
+    const notes = readXml(await zip.read("word/footnotes.xml", "utf-8"));
+    expect(descendants(notes, "footnote").filter((item) => Number(item.attrs.id) > 0)).toHaveLength(
+      2,
+    );
+    expect(descendants(main, "footnoteReference").map((ref) => ref.attrs.id)).toEqual(["1", "2"]);
+    const bookmark = descendants(main, "bookmarkStart")[0];
+    expect(bookmark?.attrs.name).toBeTruthy();
+    const [repeated] = descendants(main, "fldSimple");
+    if (!repeated) throw new Error("A repeated note needs a cross-reference");
+    expect(repeated.attrs.instr).toContain(`NOTEREF ${bookmark?.attrs.name}`);
+    expect(descendants(repeated, "t")[0]?.text).toBe("1");
+  });
+  it("keeps consecutive signs to a shared note beside the next number through Word", async () => {
+    const source = doc([p(t("Survey"), sign("a"), sign("a"), sign("b"))], {
+      a: [p(t("Response"))],
+      b: [p(t("Method"))],
+    });
+    const bytes = await Packer.toArrayBuffer(await toDocx(source, upload as never));
+    const file = Object.assign(new File([bytes], "survey.docx"), {
+      arrayBuffer: async () => bytes,
+    });
+    const result = await convertImport(file, session, upload, () => {});
+    expect(read(result.json)).toEqual(["Survey{Response}{Response}{Method}"]);
+    expect(result.html.match(/role="doc-noteref"/g)).toHaveLength(3);
+  });
   it("writes Word's own footnotes and reads them back", async () => {
     const blob = await Packer.toBlob(await toDocx(text, upload as never));
     const bytes = await blob.arrayBuffer();
@@ -376,6 +451,9 @@ describe("Word", () => {
     expect(new Set(marks)).toEqual(new Set(["bold", "link"]));
     expect(back.skipped.filter(({ kept }) => kept)).toEqual([]);
     expect(back.html).toContain('role="doc-endnotes"');
+    const ids = jsonFootnotes(back.json);
+    expect(ids[3]).toBe(ids[1]);
+    expect(new Set(ids).size).toBe(3);
   });
 });
 

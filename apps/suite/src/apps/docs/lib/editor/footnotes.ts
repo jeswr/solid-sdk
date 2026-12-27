@@ -17,6 +17,7 @@ import {
   jsonFootnotes,
   newFootnoteId,
   SIGN,
+  SIGN_RUN,
   signOf,
   tidySigns,
 } from "./footnote-signs";
@@ -110,7 +111,7 @@ export function normaliseNote(content: readonly JSONContent[] = []): JSONContent
     }
     if (node.text === undefined) return (node.content ?? []).flatMap(inline);
     // A note has no notes of its own.
-    const text = signOf(node.marks) ? node.text.replace(SIGN, "") : node.text;
+    const text = signOf(node.marks) ? node.text.replace(SIGN_RUN, "") : node.text;
     if (!text) return [];
     const marks = (node.marks ?? []).flatMap((mark) => {
       if (mark.type !== "link") return NOTE_MARKS.has(mark.type) ? [{ type: mark.type }] : [];
@@ -193,9 +194,12 @@ export function embedFootnotes(html: string, notes: Footnotes | Doc): string {
     if (!words.includes(SIGN)) return words;
     const known = numbers.has(id);
     if (!known) numbers.set(id, numbers.size + 1);
-    return words.replace(
-      SIGN,
-      `<sup><a${known ? "" : ` id="fnref-${id}"`} href="#fn-${id}" role="doc-noteref">${numbers.get(id)}</a></sup>`,
+    return words.replace(SIGN_RUN, (run) =>
+      Array.from(
+        run,
+        (_, index) =>
+          `<sup><a${known || index ? "" : ` id="fnref-${id}"`} href="#fn-${id}" role="doc-noteref">${numbers.get(id)}</a></sup>`,
+      ).join(""),
     );
   });
   const items = [...numbers.keys()].flatMap((id) => {
