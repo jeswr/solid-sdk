@@ -356,6 +356,23 @@ describe("what Drive's menu does to a document", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
+  it("offers to open Share on the new document without changing its access", async () => {
+    const { session } = await story();
+    const review = vi.fn();
+    toast.mockClear();
+    await placeNewDocument(session, encodeRef(at("drive/Harbour%20Map/")), BRIEF, review);
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        "2 other people can open Harbour Map",
+        expect.objectContaining({
+          description: expect.stringContaining("doesn't share the document"),
+          action: { label: "Share…", onClick: review },
+        }),
+      ),
+    );
+    expect(review).not.toHaveBeenCalled();
+  });
+
   it("puts a new document into the folder it was started in, and into no other place", async () => {
     const { client, session } = await story();
     await placeNewDocument(session, encodeRef(DRIVE), BRIEF);

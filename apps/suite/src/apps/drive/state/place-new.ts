@@ -14,6 +14,7 @@ export async function placeNewDocument(
   session: PodSession,
   folderRef: string,
   url: string,
+  openShare?: () => void,
 ): Promise<void> {
   try {
     const folder = decodeRef(folderRef);
@@ -33,7 +34,7 @@ export async function placeNewDocument(
       fetch: createPodScopedFetch(storageUrl, { fetch: session.fetch }),
     });
     const made = await placeDocument(client, folder, { url });
-    if (!made.already) void noteFolderSharing(session, folder, 1);
+    if (!made.already) void noteFolderSharing(session, folder, 1, openShare);
   } catch {
     toast.error("Your document is saved, but couldn't be added to the folder you started it in.");
   }

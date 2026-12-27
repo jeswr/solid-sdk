@@ -15,6 +15,7 @@ import {
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
 import { useDocument } from "../src/apps/docs/hooks/use-document";
+import * as placement from "../src/apps/drive/state/place-new";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { encodeRef } from "../src/lib/refs";
@@ -121,6 +122,43 @@ it("files a draft in its original Drive folder when Back comes before the first 
   await vi.waitFor(() => expect(filed).toHaveLength(1), { timeout: 5000 });
   expect(new URL(".", filed[0]).href).toBe(folder);
   expect(router.replace).not.toHaveBeenCalled();
+});
+
+it("the folder notice opens Share only on this editor and account, using their latest state", async () => {
+  const place = vi.spyOn(placement, "placeNewDocument").mockResolvedValueOnce();
+  try {
+    const create = await client();
+    const writer = create();
+    let active = true;
+    Object.assign(writer.session, { active: () => active });
+    const folder = encodeRef(`${DEMO_ROOT}drive/`);
+    await writer.open(undefined, false, folder);
+    const first = vi.fn();
+    writer.shareFromFolder = first;
+    append(writer, "Hello");
+    await writer.flush();
+    expect(place).toHaveBeenCalledWith(
+      writer.session,
+      folder,
+      writer.stored?.url,
+      expect.any(Function),
+    );
+    const show = place.mock.calls[0]?.[3];
+    expect(first).not.toHaveBeenCalled();
+    const current = vi.fn();
+    writer.shareFromFolder = current;
+    show?.();
+    expect(current).toHaveBeenCalledOnce();
+    active = false;
+    show?.();
+    active = true;
+    writer.release();
+    show?.();
+    expect(first).not.toHaveBeenCalled();
+    expect(current).toHaveBeenCalledOnce();
+  } finally {
+    place.mockRestore();
+  }
 });
 
 it("remembers the folder when reopening an offline draft from the Docs list", async () => {

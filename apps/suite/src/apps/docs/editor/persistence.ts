@@ -11,6 +11,7 @@ import {
   htmlChipRefs,
   notifySavedChips,
 } from "@jeswr/suite-sdk/chips";
+import { toast } from "@jeswr/suite-ui";
 import { type SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { generateHTML, getHTMLFromFragment, getSchema, type JSONContent } from "@tiptap/react";
@@ -233,6 +234,8 @@ export class DocumentPersistence {
   private bytes = 0;
   notify = () => {};
   onCreated: (url: string) => void = () => {};
+  /** Only the mounted editor knows whether it can open sharing. */
+  shareFromFolder: (() => void) | undefined;
   constructor(
     readonly session: PodSession,
     readonly draftId: string = crypto.randomUUID(),
@@ -1789,7 +1792,12 @@ export class DocumentPersistence {
           if (this.driveFolder && this.session.active?.() !== false) {
             try {
               const { placeNewDocument } = await import("../../drive/state/place-new");
-              await placeNewDocument(this.session, this.driveFolder, stored.url);
+              await placeNewDocument(
+                this.session,
+                this.driveFolder,
+                stored.url,
+                this.folderAction(stored.url),
+              );
             } catch (error) {
               toastFailure(error, "Your document is saved, but couldn't be added to the folder.");
             }
@@ -2103,10 +2111,20 @@ export class DocumentPersistence {
       this.asking = false;
     }
   }
+  private folderAction(url: string) {
+    if (!this.shareFromFolder) return undefined;
+    // Permissions and even the open document may change before the notice is clicked.
+    return () => {
+      if (this.session.active?.() === false) return;
+      if (this.stored?.url === url && this.shareFromFolder) this.shareFromFolder();
+      else toast("Open the document and choose Share.");
+    };
+  }
   /** Release the editor while pending writes retain their reconnect/retry owner. */
   release() {
     this.collaboration?.leave();
     this.onCreated = () => {};
+    this.shareFromFolder = undefined;
     this.notify = () => {
       if (
         !this.opened ||
@@ -2142,6 +2160,7 @@ export class DocumentPersistence {
     this.backgroundCleanup = undefined;
     this.notify = () => {};
     this.onCreated = () => {};
+    this.shareFromFolder = undefined;
     if (this.timer) clearTimeout(this.timer);
     this.destroyed = (async () => {
       // An incomplete open must never allocate resources after this teardown.

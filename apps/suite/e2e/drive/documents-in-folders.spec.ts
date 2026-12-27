@@ -107,6 +107,12 @@ test("a new document in a shared folder offers a choice and does not grant acces
   const notice = said(page, "2 other people can open Harbour Map");
   await expect(notice).toContainText("doesn't share the document");
   await expect(page.getByRole("button", { name: "Share", exact: true })).toBeEnabled();
+  await notice.getByRole("button", { name: "Share…" }).click({ timeout: 5000 });
+  const review = page.getByRole("dialog", { name: /Share The secret route/ });
+  await expect(review).toBeVisible();
+  await expect(review.getByText("Bob Meadow")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(review).toBeHidden();
   await openFolder(page, "Harbour Map");
   const document = row(page, "The secret route");
   await expect(document).toBeVisible();

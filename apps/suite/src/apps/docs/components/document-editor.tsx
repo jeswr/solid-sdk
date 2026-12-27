@@ -329,6 +329,15 @@ function HydratedEditor({
     runtime.readOnly,
     runtime.collaboration?.mode === "live",
   );
+  useEffect(() => {
+    runtime.shareFromFolder = () => {
+      if (sharing.disabledReason) toast(sharing.disabledReason);
+      else sharing.open();
+    };
+    return () => {
+      runtime.shareFromFolder = undefined;
+    };
+  }, [runtime, sharing]);
   // What the controls show. An unchanged value leaves them, and this component, alone.
   const [formatting, setFormatting] = useState("");
   const [mac, setMac] = useState(false);
