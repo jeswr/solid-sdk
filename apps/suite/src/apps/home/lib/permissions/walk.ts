@@ -19,7 +19,7 @@ import { primarySubject, readResource, subjectOf } from "../model/rdf";
 import type { RegisteredLocation } from "../model/type-index";
 import { addsUp, readAcpPolicy } from "./acp-rules";
 import { aggregateHoldings, classifyAgent } from "./aggregate";
-import { namedBy } from "./kept-items";
+import { classifyDriveEntry, namedBy } from "./kept-items";
 import { profileOf } from "./profile-place";
 import { readGrantRecords, recordsFrom } from "./records";
 import type { GrantRecordIndex, PermissionsSnapshot, WalkedAccess } from "./types";
@@ -228,7 +228,12 @@ export async function loadPermissions(
   const contents = new Map<string, ReturnType<typeof readResource>>();
   const readable = (visit: (typeof queue)[number], headers: Headers) =>
     visit.isContainer ||
-    SUPPORTED_RDF_MEDIA_TYPES.some((type) => type === headers.get("content-type")?.split(";")[0]);
+    // Wallet credentials may use remote contexts. To check who can read one,
+    // inspect the file's headers and its rules without opening the credential.
+    (!(visit.url.startsWith(`${storage}wallet/credentials/`) && visit.url.endsWith(".json")) &&
+      SUPPORTED_RDF_MEDIA_TYPES.some(
+        (type) => type === headers.get("content-type")?.split(";")[0],
+      ));
   const once = (known: typeof contents, url: string) => {
     let pending = known.get(url);
     if (!pending) {
@@ -421,6 +426,7 @@ export async function loadPermissions(
   }
   // First already-known child class supplies an otherwise unclassified folder's data type.
   for (const node of [...nodes].reverse()) {
+    classifyDriveEntry(node, storage, classes);
     if (node.isContainer && !classes.get(node.url)?.dataType) {
       const child = [...classes].find(
         ([url, cls]) => url !== node.url && parent(url, storage) === node.url && cls.dataType,

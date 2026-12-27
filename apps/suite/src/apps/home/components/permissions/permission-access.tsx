@@ -4,6 +4,8 @@
 // AUTHORED-BY Claude Fable 5.2
 "use client";
 
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
+import { resolveSuiteResource } from "@jeswr/suite-sdk/shared";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,6 +27,7 @@ import { Globe, Users } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { appItemPage } from "@/lib/app-item";
 import { encodeRef } from "@/lib/refs";
 import {
   type AgentRow,
@@ -165,6 +168,51 @@ function removalBlocked(line: PermissionLine): string {
   return line.resources.some(removalUnsupported) ? UNSUPPORTED : "";
 }
 
+/** Only route within this account, using the same addresses Home and Drive open. */
+function placeHref(url: string, storage: string) {
+  if (!isWithinPodScope(storage, url)) return undefined;
+  const page = appItemPage(url, storage);
+  if (page && page.href !== `/${page.app}`) return page.href;
+  return resolveSuiteResource({ url }, { storageUrl: storage, encodeRef }).href;
+}
+
+function Places({
+  line,
+  storage,
+  label,
+}: {
+  line: PermissionLine;
+  storage: string;
+  label: string;
+}) {
+  const link = (url: string, text: string) => {
+    const href = placeHref(url, storage);
+    return href ? (
+      <Link href={href} prefetch={false}>
+        {text}
+      </Link>
+    ) : (
+      text
+    );
+  };
+  const distinct = new Map(line.resources.map((resource) => [resource.url, resource]));
+  const target = line.item?.url ?? (distinct.size === 1 ? line.resources[0]?.url : undefined);
+  if (target) return <p className="hm-permission-places">{link(target, label)}</p>;
+  if (!distinct.size) return <p className="hm-permission-places">{label}</p>;
+  return (
+    <details className="hm-permission-places">
+      <summary>{label}</summary>
+      <ul>
+        {[...distinct.values()].map((resource) => (
+          <li key={resource.url}>
+            {link(resource.url, placesText([{ ...line, resources: [resource] }], storage))}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 /** Shared by the list and full-page detail, including the exact switch label. */
 export function PermissionLines({
   row,
@@ -220,7 +268,7 @@ export function PermissionLines({
                 </p>
                 <p className="hm-permission-muted">{lineRole(line)}</p>
                 {(scopeLabel || places) && (
-                  <p className="hm-permission-places">{scopeLabel || places}</p>
+                  <Places line={line} storage={storage} label={scopeLabel || places} />
                 )}
                 {!removed && leftOverText([line]) && (
                   <p className="hm-permission-muted">{leftOverText([line])}</p>

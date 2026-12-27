@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 import { describe, expect, it } from "vitest";
 import type { AgentRow, PermissionLine } from "../src/apps/home/lib/permissions";
+import { DEMO_APP_ROOT } from "../src/apps/home/lib/permissions/demo-app";
 import {
   accessLeft,
   accountLine,
@@ -114,6 +116,26 @@ describe("permission copy and navigation", () => {
         "Remove all public and signed-in access",
       );
     }
+  });
+  it("names the demo app and Wallet, without relabelling a folder in a different account", () => {
+    const demo = {
+      ...line,
+      resources: [{ ...resource, url: DEMO_APP_ROOT }],
+      folderScope: "members" as const,
+    };
+    expect(folderScopeLabel(demo, "https://alice.demo.pod/")).toBe("Everything in NoteNest");
+    const other = { ...demo, resources: [{ ...resource, url: `${root}apps/notenest/` }] };
+    expect(folderScopeLabel(other, root)).toBe("Everything in notenest");
+    expect(
+      dataTypeLabel(
+        {
+          ...line,
+          dataType: undefined,
+          resources: [{ ...resource, url: `${root}wallet/credentials/test.json` }],
+        },
+        root,
+      ),
+    ).toBe("Wallet");
   });
   // An expanded person used to say only "Other data", so nobody could judge "Revoke all".
   it("names the app and the items a line covers, and counts what has no readable name", () => {
