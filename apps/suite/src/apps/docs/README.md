@@ -41,8 +41,9 @@ width remembers its own choice on this device. Print layout and page numbering
 depend on browser support for paged media.
 
 Insert > Footnote or Ctrl+Alt+F creates a numbered reference. Add Shift to move
-between a reference and its note. Escape returns from the note. Notes appear
-together after the text on screen and in browser prints. Word export uses one
+between a reference and its note. Escape returns to the reference that
+opened the note, or another reference to the same note if that one has
+been removed. Notes appear together after the text on screen and in browser prints. Word export uses one
 native footnote per note and a cross-reference for each further sign. On
 reimport the signs share a number and editing the note updates them all.
 Markdown files import paired references and definitions as editable
