@@ -39,7 +39,7 @@ import { parseHtmlDocument } from "../editor/parse-html";
 import { normaliseHtmlTableSpans } from "../editor/table-spans";
 import { MAX_IMPORT_BYTES } from "./docx-import";
 import { normaliseImport } from "./schema";
-import { reportSkipped, type SkippedItem } from "./skipped";
+import { reportKept, reportSkipped, type SkippedItem } from "./skipped";
 
 // Decode source, never an already-unescaped token. A single pass gives escaped
 // punctuation priority over references: \&copy; stays &copy;, \\&copy; becomes \©,
@@ -943,6 +943,7 @@ const extensions = flattenExtensions(baseExtensions(globalThis.fetch))
   });
 // MarkdownManager parses synchronously; this report belongs to the current import.
 let mappingSkipped: SkippedItem[] = [];
+let readingNote = false;
 /** Our names for the footnotes of the current import, by the names they have in it. */
 let noteLabels: ReadonlyMap<string, string> = new Map();
 /** The Markdown of each note, as the containers around it were read. */
@@ -1013,7 +1014,10 @@ function parseHtml(token: MarkdownToken): JSONContent[] {
   for (const image of dom.body.querySelectorAll("img")) {
     const src = normaliseImageDestination(image.getAttribute("src") ?? "");
     if (src) image.setAttribute("src", src);
-    else reportSkipped(mappingSkipped, "Unsafe images");
+    else {
+      reportSkipped(mappingSkipped, "Unsafe images");
+      if (readingNote) image.replaceWith(image.alt || image.title);
+    }
   }
   normaliseHtmlTableSpans(dom.body, () => reportSkipped(mappingSkipped, "Invalid table spans"));
   normaliseHtmlLists(dom.body);
@@ -1453,7 +1457,8 @@ function splitInlineBlocks(node: JSONContent): JSONContent[] {
   };
   for (const child of node.content) {
     // Sanitizing an unsafe image also produces a block (an empty paragraph).
-    if (blockTypes.has(String(child.type))) {
+    // A picture becomes a link in a note, so it stays in the sentence.
+    if (blockTypes.has(String(child.type)) && !(readingNote && child.type === "image")) {
       flush();
       blocks.push(child);
     } else inline.push(child);
@@ -1488,8 +1493,8 @@ function clean(
     const src = normaliseImageDestination(String(result.attrs?.src));
     if (!src) {
       reportSkipped(skipped, "Unsafe images");
-      return { type: "paragraph" };
-    }
+      if (!readingNote) return { type: "paragraph" };
+    } else if (readingNote) reportKept(skipped, "Footnote pictures kept as links");
   }
   if (result.content)
     result.content = result.content.flatMap((child) =>
@@ -1687,6 +1692,14 @@ function frontMatterMapping(source: string): Map<string, unknown> | undefined {
 /** Each sign and its note, however far apart. What has only one of the two stays as text. */
 function parseWithFootnotes(source: string, mode: "text" | "editable") {
   const parse = (text: string) => clean(markdown.parse(text), false, mappingSkipped);
+  const parseNote = (text: string) => {
+    readingNote = true;
+    try {
+      return normaliseNote(parse(text).content);
+    } finally {
+      readingNote = false;
+    }
+  };
   const found = (pattern: string) =>
     Array.from(source.matchAll(new RegExp(pattern, "gm")), (match) => match[1] as string);
   const noted = new Set(mode === "editable" ? found(`${FOOTNOTE.source}:`) : []);
@@ -1708,10 +1721,7 @@ function parseWithFootnotes(source: string, mode: "text" | "editable") {
       ([label, id]) => used.has(id) && noteSources.get(label) !== undefined,
     );
     if (whole.length === labels.size) {
-      const notes = whole.map(([label, id]) => [
-        id,
-        normaliseNote(parse(noteSources.get(label) as string).content),
-      ]);
+      const notes = whole.map(([label, id]) => [id, parseNote(noteSources.get(label) as string)]);
       return {
         json,
         notes: whole.length ? (Object.fromEntries(notes) as Footnotes) : undefined,
