@@ -919,6 +919,18 @@ describe("a workbook as a print", () => {
     ).toBeUndefined();
   });
 
+  it("prints only charts whose settings this reader can draw", () => {
+    const latest = {
+      ...book,
+      charts: {
+        version: 1,
+        entries: [...book.charts.entries, { ...book.charts.entries[0], id: "later", scale: "log" }],
+      },
+    };
+    const result = printSource({ ...engine(), peek: () => latest as never }, measure);
+    expect(result.sheet("a")?.charts.map((chart) => chart.id)).toEqual(["placed", "loose"]);
+  });
+
   it("puts a chart that has no place beside its cells", () => {
     const [placed, loose] = printSource(engine(), measure).sheet("a")?.charts ?? [];
     expect(placed?.place).toMatchObject({ row: 0, column: 0 });

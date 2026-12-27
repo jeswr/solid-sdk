@@ -551,6 +551,39 @@ it("says what is under the pointer", async () => {
   await ui.unmount();
 });
 
+it("identifies each chart that needs a newer reader beside the ones it can draw", async () => {
+  const data = {
+    ...source(),
+    charts: {
+      version: 1,
+      entries: [
+        spec,
+        { ...spec, id: "a", title: "By region", type: "radar" },
+        { ...spec, id: "b", title: "Forecast", type: "line", trend: { kind: "curve" } },
+        { ...spec, id: "c", title: "Totals", series: "pivot" },
+        { ...spec, id: "d", title: "Overview", palette: ["blue"] },
+        { ...spec, id: "e", title: "", place: { anchor: "below" } },
+      ],
+    },
+  };
+  const f = fixture(data);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: data }));
+  for (const title of ["By region", "Forecast", "Totals", "Overview", "Untitled chart"]) {
+    const card = document.querySelector(`article[aria-label="${title}"]`);
+    expect(card?.textContent).toContain("This version of Sheets can’t draw this chart.");
+    expect(card?.querySelector("svg, button")).toBeNull();
+  }
+  expect(document.querySelector('article[aria-label="Revenue"] svg')).not.toBeNull();
+  await click(button("Edit chart"));
+  await fill("Chart title", "Income");
+  await submit();
+  expect(f.engine.snapshot().charts).toEqual({
+    version: 1,
+    entries: [{ ...spec, title: "Income" }, ...data.charts.entries.slice(1)],
+  });
+  await ui.unmount();
+});
+
 it("leaves a chart collection from a newer version untouched and explains it", async () => {
   const data = { ...source(), charts: { version: 2, content: [spec] } };
   const f = fixture(data);
@@ -572,6 +605,23 @@ it("checks the chart limit again before saving a draft", async () => {
   await submit();
   expect(f.engine.snapshot()).toEqual(full);
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("100");
+  await ui.unmount();
+});
+
+it("preserves newer settings received during a chart edit on apply and delete", async () => {
+  const initial = withCharts(source(), [spec]);
+  const f = fixture(initial);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "My draft");
+  const newer = { ...source(), charts: { version: 1, entries: [{ ...spec, axis: "log" }] } };
+  f.engine.load(newer);
+  await submit();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("can’t draw");
+  await click(button("Delete chart"));
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  expect(f.engine.snapshot()).toEqual(newer);
+  expect(field("Chart title").value).toBe("My draft");
   await ui.unmount();
 });
 

@@ -555,9 +555,11 @@ from undo history, after write access is lost.
 entries: [...] }`. Zod validates the collection and each entry on save/load; invalid entries
 (including unknown versions, duplicate IDs, and missing/out-of-bounds sources) are ignored
 and reported as content-free console warnings. Legacy snapshots need no migration.
-Saving known charts retains extra fields and unrecognised chart kinds in the same
-collection. A newer collection version is preserved as a whole. Its charts cannot be
-edited here. The editor checks for changes made elsewhere before it accepts a draft.
+Saving retains unfamiliar chart kinds and settings, including nested positioning details.
+The grid and chart list show the title and explain when this version cannot draw a chart.
+Printing and Excel export leave those charts out. Their original data stays in the workbook
+and its version history. A newer collection version is preserved as a whole. The editor
+checks for changes made elsewhere before it accepts a draft.
 Row/column mutations shift chart sources during forward edits, undo and redo, including charts
 created after a command. Deletions record the current source and its revision before each replay,
 including redo. Undo restores that range, and the chart's place if nobody has moved it since, only while the revision is unchanged; manual sheet or

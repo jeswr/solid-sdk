@@ -954,6 +954,12 @@ describe("charts", () => {
     );
   });
 
+  it("exports only charts whose settings this reader can draw", () => {
+    const source = withCharts({ ...spec("line"), trend: "curve" }, spec("column"));
+    const { book } = open(writeXlsx(source));
+    expect(book.charts?.entries.map((chart) => chart.type)).toEqual(["column"]);
+  });
+
   it("leaves out a chart with nothing to draw", () => {
     const files = partsOf(
       withCharts(

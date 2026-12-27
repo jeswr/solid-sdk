@@ -21,6 +21,7 @@ import { chartModel, suggestTitle } from "../lib/charts/model";
 import { freePlace, rectOf } from "../lib/charts/place";
 import { chartSheet, chartSource, shiftChartRanges, specValues } from "../lib/charts/range";
 import {
+  CHART_UNAVAILABLE,
   type ChartSpec,
   canStack,
   canTrend,
@@ -29,6 +30,8 @@ import {
   chartStored,
   chartTypeName,
   chartTypes,
+  chartViews,
+  drawableCharts,
   readCharts,
   withCharts,
 } from "../lib/charts/spec";
@@ -158,7 +161,7 @@ export function ChartWorkspace({
     // The suggested name goes with the first letter typed.
     title.current?.select();
   }, [draftId, open]);
-  const { charts } = useMemo(() => readCharts(current), [current]);
+  const charts = useMemo(() => chartViews(current), [current]);
   const count = charts.length;
   const room = chartRoom(current);
   const view = useMemo(() => engine?.view?.(), [engine]);
@@ -192,12 +195,16 @@ export function ChartWorkspace({
     if (stored) close();
     return stored;
   };
-  const remove = (spec: ChartSpec) => {
+  const remove = (spec: ChartSpec, revision?: string) => {
     const latest = latestBook();
     const previous = latest.charts;
     const all = readCharts(latest).charts;
-    const original = all.find(({ id }) => id === spec.id);
-    if (JSON.stringify(original) !== JSON.stringify(spec)) {
+    const original = chartViews(latest).find(({ id }) => id === spec.id);
+    const unchanged =
+      original && "unavailable" in original
+        ? revision === original.revision
+        : JSON.stringify(original) === JSON.stringify(spec);
+    if (!unchanged) {
       setCurrent(latest);
       const message = "This chart changed. Check it again before deleting it.";
       if (open) setError(message);
@@ -294,7 +301,7 @@ export function ChartWorkspace({
       onPlace={(expected, place) => {
         const book = latestBook();
         const all = readCharts(book).charts;
-        const current = all.find((chart) => chart.id === expected.id);
+        const current = drawableCharts(book).find((chart) => chart.id === expected.id);
         // A drag or Undo can span another person's move or resize. Unrelated
         // changes to the title, data or appearance stay on the live chart.
         if (
@@ -305,7 +312,7 @@ export function ChartWorkspace({
           toast.error("The chart changed. Check its position and try again.");
           return false;
         }
-        return store(all.map((chart) => (chart === current ? { ...chart, place } : chart)));
+        return store(all.map((chart) => (chart.id === current.id ? { ...chart, place } : chart)));
       }}
       onEdit={(spec) => {
         edit(spec);
@@ -360,6 +367,16 @@ export function ChartWorkspace({
                 const latest = engine?.snapshot() ?? current;
                 const latestCharts = readCharts(latest).charts;
                 const live = latestCharts.find((chart) => chart.id === draft.id);
+                if (
+                  !inserting &&
+                  chartViews(latest).some(
+                    (chart) => chart.id === draft.id && "unavailable" in chart,
+                  )
+                ) {
+                  setCurrent(latest);
+                  setError(CHART_UNAVAILABLE);
+                  return;
+                }
                 if (inserting && !chartRoom(latest)) {
                   setError("There's no room for another chart. A spreadsheet holds up to 100.");
                   return;
@@ -537,7 +554,18 @@ export function ChartWorkspace({
         {count > 0 && (
           <section className="sht-chart-strip" aria-label="Workbook charts">
             {charts.map((spec) =>
-              view ? (
+              "unavailable" in spec ? (
+                <article
+                  className="sht-chart-card"
+                  key={spec.id}
+                  aria-label={spec.title || "Untitled chart"}
+                >
+                  <div className="sht-chart-heading">
+                    <h2>{spec.title || "Untitled chart"}</h2>
+                  </div>
+                  <p>{CHART_UNAVAILABLE}</p>
+                </article>
+              ) : view ? (
                 <ChartRow
                   key={spec.id}
                   spec={spec}

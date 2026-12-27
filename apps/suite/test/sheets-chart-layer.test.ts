@@ -670,6 +670,22 @@ const lastUndo = () =>
   (mocks.toast.mock.lastCall as unknown as [string, { action: { onClick(): void } }])[1].action
     .onClick;
 
+it("marks charts with unfamiliar kinds or settings at their place on the sheet", async () => {
+  const o = await open([spec]);
+  for (const option of [
+    { type: "radar" },
+    { trend: "curve" },
+    { place: { ...spec.place, snap: true } },
+  ]) {
+    await act(() => o.engine.setCharts({ version: 1, entries: [{ ...spec, ...option }] }));
+    expect(o.box()?.textContent).toContain("This version of Sheets can’t draw this chart.");
+    expect(o.box().getAttribute("aria-label")).toBe("Chart: Rent");
+    expect(o.box().querySelector("svg, button")).toBeNull();
+    await press(o.box(), "Enter");
+    expect(o.onOpen).not.toHaveBeenCalled();
+  }
+});
+
 it("restores the full saved chart including extra options on Undo", async () => {
   const whole = {
     ...spec,

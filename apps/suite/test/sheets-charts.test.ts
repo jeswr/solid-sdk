@@ -23,6 +23,7 @@ import {
   chartStored,
   chartTypeName,
   chartTypes,
+  chartViews,
   readCharts,
   validateChartSnapshot,
   withCharts,
@@ -779,6 +780,19 @@ it("keeps newer chart options and chart kinds through a cell save and an edit to
   expect(withCharts(future, [])).toEqual(future);
 });
 
+it("keeps an unfamiliar chart position and its settings through validation and an unrelated chart edit", () => {
+  const future = {
+    ...spec,
+    id: "new",
+    place: { anchor: "below", offset: { x: 1, y: 2 } },
+    trend: { kind: "curve" },
+  };
+  const saved = { ...source(), charts: { version: 1, entries: [spec, future] } };
+  expect(validateChartSnapshot(saved)).toEqual(saved);
+  const rest = readCharts(saved).charts.filter((chart) => chart.id !== spec.id);
+  expect(withCharts(saved, rest).charts).toEqual({ version: 1, entries: [future] });
+});
+
 it("preserves chart data above the drawing limit without adding entries", () => {
   const entries = Array.from({ length: 101 }, (_, i) => ({ ...spec, id: String(i) }));
   const full = { ...source(), charts: { version: 1, entries } };
@@ -803,6 +817,13 @@ it("keeps unfamiliar trend and series options until the person changes them", ()
     version: 1,
     entries: [{ ...old, trend: true }, newer],
   });
+});
+
+it("shows at most one placeholder per chart and takes only safe labels and positions", () => {
+  const chart = { ...spec, type: "future", title: { text: "Title" }, place: -1 };
+  const book = { charts: { version: 1, entries: [null, chart, chart] } };
+  expect(chartViews(book)).toMatchObject([{ id: spec.id, title: "", unavailable: true }]);
+  expect(chartViews(book)[0]).not.toHaveProperty("place");
 });
 
 it("recognises a chart identity separately from the options it can draw", () => {

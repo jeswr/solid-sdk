@@ -56,6 +56,9 @@ export const chartSpecSchema = z.object({
   place: chartPlaceSchema.exactOptional(),
 });
 export type ChartSpec = z.infer<typeof chartSpecSchema>;
+const drawable = chartSpecSchema.strict().extend({
+  place: chartPlaceSchema.strict().exactOptional(),
+});
 export const chartCollectionSchema = z.object({
   version: z.literal(1),
   entries: z.array(z.unknown()).max(MAX_CHARTS),
@@ -84,7 +87,7 @@ export function readCharts(
     const parsed = readSpec(entry);
     try {
       if (!parsed.success || charts.some((chart) => chart.id === parsed.data.id)) throw new Error();
-      if (validateSource) {
+      if (validateSource && drawable.safeParse(entry).success) {
         if (parsed.data.range === null) chartSheet(snapshot, parsed.data.sheetId);
         else
           parsed.data.range = chartSource(
@@ -113,6 +116,53 @@ function unsupported(value: unknown) {
 }
 const identity = z.object({ id: chartSpecSchema.shape.id, type: z.string().min(1) });
 const object = z.record(z.string(), z.json());
+
+const placeholder = identity.extend({
+  title: chartSpecSchema.shape.title.catch(""),
+  sheetId: chartSpecSchema.shape.sheetId.catch(""),
+  range: chartSpecSchema.shape.range.catch(null),
+  place: chartPlaceSchema.nullable().catch(null),
+});
+export const CHART_UNAVAILABLE = "This version of Sheets can’t draw this chart.";
+export type ChartView =
+  | ChartSpec
+  | (Pick<ChartSpec, "id" | "title" | "sheetId" | "range" | "place"> & {
+      unavailable: true;
+      original: ChartSpec | undefined;
+      revision: string;
+    });
+
+/** Only draw settings we understand. Leave the original entry in the workbook. */
+export function chartViews(snapshot: Snapshot) {
+  const views = new Map<string, ChartView>();
+  const stored = chartCollectionSchema.safeParse(snapshot.charts);
+  if (!stored.success) return [];
+  for (const entry of stored.data.entries) {
+    const parsed = drawable.safeParse(entry);
+    if (parsed.success) {
+      views.set(parsed.data.id, parsed.data);
+      continue;
+    }
+    const summary = placeholder.safeParse(entry);
+    if (!summary.success || views.has(summary.data.id)) continue;
+    const { id, title, sheetId, range, place } = summary.data;
+    views.set(id, {
+      id,
+      title,
+      sheetId,
+      range,
+      ...(place && { place }),
+      unavailable: true,
+      original: readSpec(entry).data,
+      revision: JSON.stringify(entry),
+    });
+  }
+  return [...views.values()];
+}
+
+export function drawableCharts(snapshot: Snapshot) {
+  return chartViews(snapshot).filter((chart) => !("unavailable" in chart));
+}
 
 /** A chart restored elsewhere may use a kind this editor cannot display. */
 export function chartStored(snapshot: Snapshot, id: string) {
@@ -181,6 +231,9 @@ export function withCharts(
         old.trend !== true &&
         z.json().safeParse(old.trend).success && { trend: old.trend as JsonValue }),
       ...next,
+      ...(!next.place &&
+        !chartPlaceSchema.safeParse(old.place).success &&
+        z.json().safeParse(old.place).success && { place: old.place as JsonValue }),
       ...(next.place &&
         place.success && {
           place: { ...extensions(place.data, chartPlaceSchema.shape), ...next.place },
