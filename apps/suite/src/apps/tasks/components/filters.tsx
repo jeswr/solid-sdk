@@ -19,8 +19,9 @@ import {
 import { Ellipsis, Filter } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
+import { trackKeyboard } from "@/shell/phone/keyboard";
 import { ModelError } from "../lib/model/errors";
 import {
   type AnyFilter,
@@ -235,6 +236,15 @@ function FilterDialog({
   const query: FilterQuery = ticked?.query ?? (filter?.query.v === 1 ? filter.query : { v: 1 });
   const [written, setWritten] = useState(filter?.query.v === 2 ? filter.query.text : undefined);
   const form = useRef<HTMLFormElement>(null);
+  // PhoneChrome already runs this in the native app. Web dialogs need the
+  // same visual viewport inset while the keyboard covers the Save row.
+  useEffect(() => {
+    if (
+      process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
+      window.matchMedia("(pointer: coarse)").matches
+    )
+      return trackKeyboard();
+  }, []);
   // The dialog's portal can mount after its parent. Observe it when the form arrives.
   const attachForm = useCallback((element: HTMLFormElement | null) => {
     form.current = element;

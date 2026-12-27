@@ -231,6 +231,45 @@ test("Tasks keeps a deleted task and its comments private and restores them toge
   const me = await signedIn(browser, "Rowan");
   try {
     const page = await me.context.newPage();
+    // Keep the browser's real authenticated request and response. The live
+    // pod hostname resolves in Chromium, so hold the reply inside the page.
+    const release = { PUT: Promise.withResolvers<void>(), GET: Promise.withResolvers<void>() };
+    const held: { PUT?: string; GET?: string; needsRead?: boolean } = {};
+    await page.exposeFunction(
+      "holdTasksCopy",
+      async (method: "PUT" | "GET", url: string, needsRead: boolean) => {
+        held[method] = url;
+        if (method === "PUT") held.needsRead = needsRead;
+        await release[method].promise;
+      },
+    );
+    await page.addInitScript(() => {
+      const send = window.fetch.bind(window);
+      const bridge = window as Window &
+        typeof globalThis & {
+          holdTasksCopy: (method: string, url: string, verify: boolean) => Promise<void>;
+        };
+      let saved: string | undefined;
+      let verify = false;
+      window.fetch = async (input, init) => {
+        const response = await send(input, init);
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        if (
+          !saved &&
+          response.ok &&
+          method === "PUT" &&
+          /\/tasks\/\.trash\/[^/]+\.ttl$/.test(response.url)
+        ) {
+          saved = response.url;
+          verify = !response.headers.get("etag");
+          await bridge.holdTasksCopy("PUT", saved, verify);
+        } else if (verify && method === "GET" && response.ok && response.url === saved) {
+          verify = false;
+          await bridge.holdTasksCopy("GET", response.url, false);
+        }
+        return response;
+      };
+    });
     const title = "Collect the keys";
     const note = "Ask for the spare set too";
     await openInbox(page);
@@ -267,7 +306,21 @@ test("Tasks keeps a deleted task and its comments private and restores them toge
     await pane.getByRole("button", { name: "Task actions", exact: true }).click();
     await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
     await expect(page.getByText(`Deleted '${title}'`)).toBeVisible();
-    const [copy] = await Promise.all([copied, removed]);
+    const copy = await copied;
+    try {
+      await expect.poll(() => held.PUT).toBe(copy.url());
+      expect(requests).not.toContain(`DELETE ${original}`);
+      release.PUT.resolve();
+      // If the server omitted the validator, the subsequent GET is the confirmation.
+      if (held.needsRead) {
+        await expect.poll(() => held.GET).toBe(copy.url());
+        expect(requests).not.toContain(`DELETE ${original}`);
+      }
+    } finally {
+      release.PUT.resolve();
+      release.GET.resolve();
+    }
+    await removed;
     expect(await copy.request().headerValue("if-none-match")).toBe("*");
     const saved = requests.indexOf(`PUT ${copy.url()}`);
     const deleted = requests.indexOf(`DELETE ${original}`);

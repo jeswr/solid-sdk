@@ -66,7 +66,7 @@ function useTasksValue(session: PodSession) {
         storage: session.storageUrl,
         webId: session.webId,
         fetch: offline.fetch,
-        trashAttempts: trashAttempts(session.webId),
+        trashAttempts: trashAttempts(session.webId, session.active),
         ensurePrivateTasksAccess: (...target) => ensurePrivateTasksAccess(session, ...target),
         readTrashAudience: async (folder) => {
           if (session.mode === "demo")

@@ -15,7 +15,7 @@ import { ensurePrivateTasksAccess } from "./access";
 import { purgeStaleTasksCaches, type Saved, TASKS_REPLAY, TasksOffline } from "./offline";
 import { browserDatabases, SavedDocuments } from "./saved-documents";
 import type { TasksCache } from "./tasks-cache";
-import { notInTrash } from "./trash";
+import { heldForTrash } from "./trash";
 
 export function useTasksOffline(session: PodSession) {
   const connection = useConnectionState();
@@ -90,7 +90,7 @@ export function useTasksOffline(session: PodSession) {
             fetch: send,
             ensurePrivateTasksAccess: (...target) =>
               ensurePrivateTasksAccess({ ...session, fetch: send }, ...target),
-            onTrashSkipped: (title, status) => toast.warning(notInTrash(title, status)),
+            onTrashSkipped: (title, status) => toast.warning(heldForTrash(title, status)),
             online: () => true,
             outbox: () => shell.outbox,
             onConfirm: offline.confirm,

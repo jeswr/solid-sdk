@@ -140,3 +140,24 @@ describe("the contents of a copy", () => {
     }
   });
 });
+
+it.each([
+  "unknown",
+  "no destination",
+  "foreign destination",
+])("refuses a copy with an invalid operation (%s)", async (problem) => {
+  const dataset = await trashCopy(url, [main], details);
+  const copy = node(url, dataset);
+  copy.setText(`${NS.SCHEDULING}deletionState`, problem === "unknown" ? "invalid" : "restoring");
+  if (problem === "foreign destination")
+    copy.setText(`${NS.SCHEDULING}initializationOwner`, "https://elsewhere.test/x.ttl");
+  expect(await readTrashCopy(url, dataset, projects)).toBeUndefined();
+});
+
+it("can still read a confirmed copy saved before deletion progress was recorded", async () => {
+  const dataset = await trashCopy(url, [main], details);
+  node(url, dataset).clear(`${NS.SCHEDULING}deletionState`);
+  const saved = await readTrashCopy(url, dataset, projects);
+  expect(saved?.item).toMatchObject({ title: "One", original: task });
+  expect(saved?.item.phase).toBeUndefined();
+});

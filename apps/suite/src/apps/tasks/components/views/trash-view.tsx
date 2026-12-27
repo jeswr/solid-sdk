@@ -24,7 +24,7 @@ import {
 } from "@jeswr/suite-ui";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { setDocumentTitle } from "../../../../shell/lib/document-title";
@@ -46,6 +46,13 @@ const count = (number: number, word: string) => `${number} ${word}${number === 1
 const statusOf = (error: unknown) => (error as { status?: number } | undefined)?.status;
 const isGone = (error: unknown) => [404, 410].includes(statusOf(error) ?? 0);
 const titleOf = (project: StoredProject) => project.tracker.title || "Project";
+function canPurge(item: DeletedItem) {
+  return (
+    item.phase !== "deleting" &&
+    item.phase !== "restoring" &&
+    !(item.phase === "interrupted" && item.kind === "project")
+  );
+}
 function copyGone(item: DeletedItem, error: unknown) {
   const failed = (error as { url?: string } | undefined)?.url;
   return isGone(error) && (!failed || failed === item.url);
@@ -96,8 +103,8 @@ function ChooseProject({
   }, [error]);
   const connection = useNeedsConnection();
   // If the chosen project disappears, never silently switch to a different audience.
-  const project = projects.find(({ url }) => url === chosen);
-  const available = projects.length > 0;
+  const project = projects.find(({ url }) => url === (item.destination ?? chosen));
+  const available = item.destination ? !!project : projects.length > 0;
   const reason = `The project it was in is ${archived ? "archived" : "no longer there"}.`;
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onCancel()}>
@@ -105,17 +112,22 @@ function ChooseProject({
         <DialogHeader>
           <DialogTitle>Restore '{item.title}'</DialogTitle>
           <DialogDescription>
-            {reason}{" "}
-            {available
-              ? "Everyone who can see the project you choose will see the task."
-              : "Create a project first, then restore it."}
+            {item.destination
+              ? project
+                ? `Finish restoring this task in ${titleOf(project)}. Everyone who can see this project will see the task.`
+                : "The project you chose is unavailable. Check your projects before trying again."
+              : `${reason} ${
+                  available
+                    ? "Everyone who can see the project you choose will see the task."
+                    : "Create a project first, then restore it."
+                }`}
           </DialogDescription>
         </DialogHeader>
         {available && (
           <label className="tsk-project-parent">
             Project
             <select
-              disabled={busy}
+              disabled={busy || !!item.destination}
               value={project?.url ?? ""}
               onChange={(event) => setChosen(event.target.value)}
             >
@@ -162,6 +174,9 @@ export function TrashView() {
   const { disabled: offline } = useNeedsConnection();
   const router = useRouter();
   const [state, setState] = useState<State>({ status: "loading" });
+  const lastRead = useRef<State>(state);
+  const changing = useRef(false);
+  const id = useId();
   const [asking, setAsking] = useState<{ all: boolean; items: DeletedItem[] }>();
   const [homeless, setHomeless] = useState<DeletedItem>();
   const [chooseError, setChooseError] = useState<string>();
@@ -187,7 +202,10 @@ export function TrashView() {
       } catch (error) {
         found = { status: "error", error };
       }
-      if (turn === latest.current) setState(found);
+      if (turn === latest.current) {
+        lastRead.current = found;
+        setState(found);
+      }
     };
     reading.current = read();
     return reading.current;
@@ -199,15 +217,20 @@ export function TrashView() {
     },
     [],
   );
-  // A deletion made elsewhere in Tasks reaches Trash once it is saved.
-  const settled = tasks.saving.length === 0;
+  // Ordinary edits do not change Trash. Deletions and outbox deliveries
+  // explicitly notify the open view when its contents can have changed.
   useEffect(() => {
     if (offline) return;
-    if (settled || !reading.current) void load();
-    return cache.subscribeTrash(load);
-  }, [cache, load, offline, settled]);
+    void load();
+    return cache.subscribeTrash(() => {
+      // A change started here already refreshes the list once it settles.
+      if (!changing.current) void load();
+    });
+  }, [cache, load, offline]);
   const items = state.status === "ready" ? state.items : NONE;
   const some = items.length > 0;
+  const removable = items.filter(canPurge);
+  const someHeld = removable.length !== items.length;
   const incomplete = state.status === "ready" && state.incomplete;
   useEffect(() => {
     // An empty Trash may have no folder yet, and there is nothing in it to see.
@@ -245,17 +268,23 @@ export function TrashView() {
       to.focus();
       return;
     }
-    const rows = list.current?.children ?? [];
-    const row = rows[Math.min(to, rows.length - 1)];
-    (row?.querySelector<HTMLElement>("button") ?? heading.current)?.focus();
+    const rows = Array.from(list.current?.children ?? []);
+    const start = Math.max(0, to);
+    for (const row of [...rows.slice(start), ...rows.slice(0, start).reverse()]) {
+      const button = row.querySelector<HTMLButtonElement>("button:enabled");
+      if (button) return button.focus();
+    }
+    heading.current?.focus();
   }, [busy, asking, homeless]);
 
   /** Runs one change with everything else held back, then shows what is left. */
   async function change(index: number, run: () => Promise<void>) {
+    changing.current = true;
     setBusy(true);
     try {
       await run();
     } finally {
+      changing.current = false;
       // Another reading may have started since, and only the last one is shown.
       let last = load();
       await last;
@@ -269,36 +298,52 @@ export function TrashView() {
   }
   const putBack = (item: DeletedItem, target?: StoredProject) => {
     setChooseError(undefined);
-    void change(items.indexOf(item), async () => {
-      const project = await cache.restoreFromTrash(item, target);
-      setHomeless(undefined);
-      const view = {
-        action: {
-          label: "View",
-          onClick: () =>
-            router.push(
-              project.url === cache.inboxUrl
-                ? "/tasks/inbox"
-                : `/tasks/p/${encodeRef(project.url)}`,
-            ),
-        },
-      };
-      if (item.kind === "task")
-        toast.success(`Restored '${item.title}' to ${titleOf(project)}`, view);
-      else
-        toast.success(`Restored '${item.title}'`, {
-          ...view,
-          description: "Only you can see it now. Share it again if others should.",
-        });
-    }).catch((error: unknown) => {
+    void change(
+      items.findIndex((row) => row.url === item.url),
+      async () => {
+        const project = await cache.restoreFromTrash(item, target);
+        setHomeless(undefined);
+        const view = {
+          action: {
+            label: "View",
+            onClick: () =>
+              router.push(
+                project.url === cache.inboxUrl
+                  ? "/tasks/inbox"
+                  : `/tasks/p/${encodeRef(project.url)}`,
+              ),
+          },
+        };
+        if (item.kind === "task")
+          toast.success(`Restored '${item.title}' to ${titleOf(project)}`, view);
+        else
+          toast.success(`Restored '${item.title}'`, {
+            ...view,
+            description:
+              (project.keptNewerComments ? "We kept the newer comments. " : "") +
+              "Only you can see it now. Share it again if others should.",
+          });
+      },
+    ).catch((error: unknown) => {
       // A reply can be lost after the task was created. Keep the chosen project so that
       // pressing Restore again retries those same task and comment addresses.
-      if (target && !copyGone(item, error)) {
-        setChooseError(restoreFailure(item, error));
+      const fresh = lastRead.current;
+      const left = fresh.status === "ready" && fresh.items.find((row) => row.url === item.url);
+      // The final DELETE and the check that follows it can both lose their replies.
+      // Only promise another attempt when this copy is still listed.
+      const message =
+        left || copyGone(item, error)
+          ? restoreFailure(item, error)
+          : statusOf(error) === 403
+            ? "You don't have access"
+            : `Couldn't confirm the restore. Check the project for '${item.title}' before trying again.`;
+      if (target && left && !copyGone(item, error)) {
+        setHomeless(left);
+        setChooseError(message);
         return;
       }
       setHomeless(undefined);
-      toast.error(restoreFailure(item, error));
+      toast.error(message);
     });
   };
   const restore = (item: DeletedItem, button: HTMLElement) => {
@@ -315,7 +360,11 @@ export function TrashView() {
       return;
     }
     const unread = unreadProject(item);
-    if (home(item)) putBack(item);
+    if (item.destination && item.destination !== item.projectUrl) {
+      next.current = button;
+      setChooseError(undefined);
+      setHomeless(item);
+    } else if (home(item)) putBack(item);
     else if (unread && !isArchived(item))
       toast.error(
         statusOf(unread.error) === 403
@@ -333,13 +382,16 @@ export function TrashView() {
     setAsking({ all, items: chosen });
   };
   const remove = (chosen: DeletedItem[]) => {
-    void change(items.indexOf(chosen[0] as DeletedItem), async () => {
-      const remaining = await cache.deleteForever(chosen);
-      if (remaining)
-        toast.error(
-          `${count(remaining, "item")} couldn't be deleted. Check your connection and try again.`,
-        );
-    }).catch((error: unknown) => {
+    void change(
+      items.findIndex((row) => row.url === chosen[0]?.url),
+      async () => {
+        const remaining = await cache.deleteForever(chosen);
+        if (remaining)
+          toast.error(
+            `${count(remaining, "item")} couldn't be deleted. Check your connection and try again.`,
+          );
+      },
+    ).catch((error: unknown) => {
       toast.error(
         statusOf(error) === 403
           ? "You don't have access"
@@ -372,14 +424,18 @@ export function TrashView() {
           <h1 id="tsk-trash-title" ref={heading} tabIndex={-1}>
             Trash
           </h1>
-          {some && (
+          {removable.length > 0 && (
             <Button
               variant="outline"
               size="sm"
               disabled={busy || offline}
-              onClick={({ currentTarget }) => ask(true, items, currentTarget)}
+              onClick={({ currentTarget }) => ask(true, removable, currentTarget)}
             >
-              {incomplete ? "Delete listed items" : "Empty trash"}
+              {someHeld
+                ? "Delete available items"
+                : incomplete
+                  ? "Delete listed items"
+                  : "Empty trash"}
             </Button>
           )}
         </div>
@@ -427,21 +483,34 @@ export function TrashView() {
         ),
         children: some && (
           <ul ref={list} className="tsk-trash-list" aria-labelledby="tsk-trash-title">
-            {items.map((item) => (
+            {items.map((item, index) => (
               <li key={item.url}>
                 <div className="tsk-trash-item">
                   <h2>{item.title}</h2>
-                  <p>
+                  <p id={`${id}-about-${index}`}>
                     {about(item)}
                     {item.comments > 0 && ` · ${count(item.comments, "comment")}`}
                   </p>
-                  <p className="tsk-trash-deleted">Deleted {formatDay(item.deletedAt)}</p>
+                  <p id={`${id}-date-${index}`} className="tsk-trash-deleted">
+                    {item.phase === "deleting"
+                      ? "Moving to Trash…"
+                      : item.phase === "interrupted"
+                        ? "Deletion stopped"
+                        : `Deleted ${formatDay(item.deletedAt)}`}
+                  </p>
+                  {item.phase === "restoring" && <p>Choose Restore to finish.</p>}
+                  {item.phase === "interrupted" && item.kind === "project" && (
+                    <p>Restore to bring back the missing tasks.</p>
+                  )}
                 </div>
                 <div className="tsk-trash-actions">
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={busy || offline}
+                    aria-describedby={`${id}-about-${index} ${id}-date-${index}`}
+                    disabled={
+                      busy || offline || item.phase === "deleting" || item.phase === "purging"
+                    }
                     onClick={({ currentTarget }) => restore(item, currentTarget)}
                   >
                     <RotateCcw size={16} aria-hidden="true" />
@@ -450,7 +519,8 @@ export function TrashView() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={busy || offline}
+                    aria-describedby={`${id}-about-${index} ${id}-date-${index}`}
+                    disabled={busy || offline || !canPurge(item)}
                     onClick={({ currentTarget }) => ask(false, [item], currentTarget)}
                   >
                     Delete forever<span className="sr-only"> {item.title}</span>
@@ -466,7 +536,7 @@ export function TrashView() {
           item={homeless}
           archived={isArchived(homeless)}
           projects={own}
-          initial={cache.inboxUrl}
+          initial={homeless.destination ?? cache.inboxUrl}
           busy={busy}
           error={chooseError}
           onChoose={(project) => putBack(homeless, project)}
@@ -479,16 +549,20 @@ export function TrashView() {
             <AlertDialogHeader>
               <AlertDialogTitle>
                 {asking.all
-                  ? incomplete
-                    ? "Delete listed items?"
-                    : "Empty Trash?"
+                  ? someHeld
+                    ? "Delete available items?"
+                    : incomplete
+                      ? "Delete listed items?"
+                      : "Empty Trash?"
                   : `Delete '${asked.title}' forever?`}
               </AlertDialogTitle>
               <AlertDialogDescription>
+                {!asking.all && `${about(asked)}. Deleted ${formatDay(asked.deletedAt)}. `}
                 {asking.all
                   ? `${contents(asking.items)} will be deleted forever. `
                   : asked.tasks > 0 && `Its ${count(asked.tasks, "task")} will be deleted too. `}
                 This can't be undone.
+                {asking.all && someHeld && " Unfinished items will stay in Trash."}
                 {asking.all && incomplete && " Items that couldn't be read will stay in Trash."}
               </AlertDialogDescription>
             </AlertDialogHeader>
@@ -500,9 +574,11 @@ export function TrashView() {
                 onClick={() => remove(asking.items)}
               >
                 {asking.all
-                  ? incomplete
-                    ? "Delete listed items"
-                    : "Empty trash"
+                  ? someHeld
+                    ? "Delete available items"
+                    : incomplete
+                      ? "Delete listed items"
+                      : "Empty trash"
                   : "Delete forever"}
               </AlertDialogAction>
             </AlertDialogFooter>

@@ -12,7 +12,7 @@ import { IssuesTaskStore } from "../lib/issues/store";
 import { ModelError } from "../lib/model/errors";
 import { RdfIO, type Resource } from "../lib/model/io";
 import { DataFactory, NS, node, parse, SCHEMA, serialize } from "../lib/model/rdf";
-import { TaskStore } from "../lib/model/store";
+import { type StoredTask, TaskStore } from "../lib/model/store";
 import {
   createTask,
   type TaskDetails,
@@ -21,8 +21,14 @@ import {
   validateTask,
 } from "../lib/model/task";
 import { TaskTracker } from "../lib/model/tracker";
-import { documentIn, readTrashCopy, trashFolder } from "../lib/model/trash";
-import { confirmedCopy, noCopy, privateTrash } from "../lib/model/trash-store";
+import { documentIn, readTrashCopy, trashCopy, trashFolder } from "../lib/model/trash";
+import {
+  changeTrashState,
+  confirmedCopy,
+  noCopy,
+  privateTrash,
+  sameDocument,
+} from "../lib/model/trash-store";
 import type { PrivateIndexAccess } from "../lib/model/type-index";
 import { archiveJournalKey } from "./archive-journal";
 import { CACHE_PREFIX, cacheKey, purgeCacheKey, replayStateOnly } from "./offline-cache-key";
@@ -120,6 +126,8 @@ const intentSchema = z.object({
   /** Earlier changes in the same scope (a move) that must have applied, not only settled. */
   requires: z.array(z.string()).default([]),
   revision: z.string(),
+  /** The exact private copy the queued DELETE must re-read before it can proceed. */
+  trashUrl: z.url().optional(),
 });
 export type Saved = z.infer<typeof savedSchema>;
 /**
@@ -134,7 +142,8 @@ export class OfflineRefusal extends Error {
 }
 const refusals: Record<number, string> = {
   401: "Sign in again to save this",
-  403: "You don't have permission to do that",
+  403: "You don't have access",
+  413: "This is too large to save",
   404: "This was moved or deleted somewhere else",
   409: "This changed somewhere else. Try again.",
   410: "This was moved or deleted somewhere else",
@@ -209,12 +218,18 @@ export class TasksOffline {
   readonly ordered = () => {
     let scope: string[] = [];
     let deferCopy = false;
+    let trashUrl: string | undefined;
     return {
-      fetch: ((input, init) => this.send(input, init, scope, deferCopy)) as typeof globalThis.fetch,
+      bindTrash: (url: string) => {
+        trashUrl = url;
+      },
+      fetch: ((input, init) =>
+        this.send(input, init, scope, deferCopy, trashUrl)) as typeof globalThis.fetch,
       queued: () => scope.length > 0,
       start: (queueCopy = false) => {
         scope = [];
         deferCopy = queueCopy;
+        trashUrl = undefined;
       },
     };
   };
@@ -638,6 +653,7 @@ export class TasksOffline {
     init: Parameters<typeof fetch>[1],
     scope?: string[],
     deferCopy = false,
+    trashUrl?: string,
   ): Promise<Response> {
     if (this.cleared) throw new Error("The Tasks account is no longer active");
     const url = String(input);
@@ -773,15 +789,19 @@ export class TasksOffline {
       )
         throw new OfflineRefusal("Reconnect to change this project's nesting or saved views");
     }
+    // A preceding edit can merge changes made on another device. Wait for it
+    // before taking a copy, even when the copy itself has a different URL.
+    const source = copy && dataset ? node(url, dataset).iri(`${NS.PROV}wasDerivedFrom`) : url;
     const intent = {
       url,
+      ...(trashUrl && method === "DELETE" && { trashUrl }),
       revision: crypto.randomUUID(),
       before: creating ? null : (base?.body ?? null),
       after,
       etag: headers.get("If-Match"),
       dependsOn: outbox
         .pending()
-        .filter((item) => item.guard?.tag === TASKS_REPLAY && item.url === url)
+        .filter((item) => item.guard?.tag === TASKS_REPLAY && item.url === source)
         .slice(-1)
         .map((item) => item.id)
         .concat(scope ?? []),
@@ -921,13 +941,24 @@ export class TasksOffline {
         await privateTrash(this.io, folder, intent.url, async (target) => {
           if (!(await verify(target, this.options.webId))) throw new ModelError(403, target);
         });
-        confirmedCopy(await this.createOnce(intent.url, after, phase));
+        const current = await this.io.read(copy.main.url);
+        const task = new TaskItem(`${current.url}#it`, current.dataset, DataFactory);
+        if (!task.isTask) throw new Error("The task has changed");
+        const snapshot = await trashCopy(intent.url, [current, ...copy.rest], {
+          title: task.title || "Untitled",
+          project: copy.item.projectUrl,
+          projectTitle: copy.item.projectTitle,
+          deletedAt: copy.item.deletedAt,
+          deletedBy: this.options.webId,
+        });
+        confirmedCopy(await this.createOnce(intent.url, snapshot, phase));
       } catch (error) {
         if (phase.committed || (error instanceof ModelError && [409, 412].includes(error.status)))
           throw error;
-        // As online, only an explicit refusal releases the dependent delete without a copy.
+        // Even a definite refusal leaves the source and its dependent DELETE in place.
         const status = noCopy(error);
         this.options.onTrashSkipped?.(copy.item.title, status);
+        throw error;
       }
       return;
     }
@@ -969,6 +1000,47 @@ export class TasksOffline {
       const local = `"tasks-offline-${intent.revision}"`;
       this.confirm(intent.url, local, result.etag);
       this.options.onConfirm?.(intent.url, local, result.etag);
+      return;
+    }
+    if (intent.trashUrl) {
+      if (after || !documentIn(intent.trashUrl, folder)) throw new Error("Invalid Trash deletion");
+      let resource = confirmedCopy(await this.io.read(intent.trashUrl));
+      const saved = await readTrashCopy(resource.url, resource.dataset, this.projects);
+      if (saved?.item.kind !== "task" || saved.main.url !== intent.url)
+        throw new Error("Missing task in Trash");
+      const current = await this.io.optional(intent.url);
+      // A lost response to the last conditional update is safe to acknowledge only
+      // while the original is still absent. Never delete a restored task.
+      if (!current && !saved.item.phase) return;
+      if (
+        saved.item.phase === "interrupted" &&
+        delivery.purpose === "resolve-mine" &&
+        current &&
+        sameDocument(saved.main, current)
+      )
+        resource = await changeTrashState(this.io, resource, { phase: "deleting" });
+      else if (saved.item.phase !== "deleting") throw conflictError(intent.url);
+      if (current) {
+        try {
+          const base = (this.options.baseEtag ?? this.baseEtag)(intent.url, intent.etag);
+          if (
+            (delivery.purpose === "replay" && (!base || current.etag !== base)) ||
+            !sameDocument(saved.main, current)
+          )
+            throw new ModelError(412, intent.url, current.etag);
+          await this.io.remove(intent.url, current.etag);
+        } catch (error) {
+          if (error instanceof ModelError && error.status === 412) {
+            // The original survived a conflict. If the person keeps it, do
+            // not leave the backup permanently locked as a deletion in progress.
+            await changeTrashState(this.io, resource, { phase: "interrupted" }).catch(() => {});
+            this.options.onSettled?.(resource.url);
+          }
+          throw error;
+        }
+      }
+      await changeTrashState(this.io, resource, { phase: undefined, deletedAt: new Date() });
+      this.options.onSettled?.(resource.url);
       return;
     }
     let current: Resource;
@@ -1150,8 +1222,11 @@ export class OfflineTaskStore extends IssuesTaskStore {
   protected override ordered() {
     return this.inOrder?.() ?? super.ordered();
   }
-  protected override queueTrash() {
-    return !this.online();
+  protected override queueTrash(item: StoredTask) {
+    return !this.online() || !!item.etag?.startsWith('"tasks-offline-');
+  }
+  override invalidateTrash() {
+    this.connected.invalidateTrash();
   }
   override loadTrash() {
     return this.connected.loadTrash();

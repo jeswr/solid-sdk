@@ -533,3 +533,39 @@ it("says what the text leaves out, and goes back to the lists with every choice 
   await type("query", "p1 & today");
   expect(() => button("Back to the lists")).toThrow();
 });
+
+it("tracks an on-screen web keyboard for the life of the filter dialog", async () => {
+  const viewport = Object.assign(new window.EventTarget(), {
+    height: window.innerHeight,
+    offsetTop: 0,
+    scale: 1,
+  });
+  const previous = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  const root = document.documentElement;
+  const query = window.matchMedia;
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (media: string) => ({ ...query(media), matches: media === "(pointer: coarse)" }),
+  });
+  Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
+  try {
+    const { host } = await mount(h(TasksSidebar));
+    await click(button("New filter", host));
+    await click(button("Write it as text, with and, or and not"));
+    expect(document.activeElement).toBe(field("query"));
+    viewport.height = window.innerHeight - 310;
+    viewport.dispatchEvent(new window.Event("resize"));
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(true);
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe("310px");
+    expect(button("Save").closest("[data-form-actions]")).toBeTruthy();
+    viewport.height = window.innerHeight;
+    viewport.dispatchEvent(new window.Event("resize"));
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
+    await click(button("Cancel"));
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe("");
+  } finally {
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: query });
+    if (previous) Object.defineProperty(window, "visualViewport", previous);
+    else Reflect.deleteProperty(window, "visualViewport");
+  }
+});

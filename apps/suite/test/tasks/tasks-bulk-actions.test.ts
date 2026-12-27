@@ -259,32 +259,38 @@ describe("bulk writes", () => {
     expect(error).toHaveBeenCalledWith("Labelled @Bills on 0 of 1 — 1 failed", expect.anything());
   });
 
-  it("explains a refused delete and the tasks left out of Trash in one batch summary", async () => {
+  it("explains a refused delete and refused copies in one batch summary", async () => {
     const { cache, pod, views } = await seeded(["One", "Two", "Keep"]);
     const selected = views();
     const last = selected[2]?.url;
+    let copies = 0;
     pod.intercept = ({ method, url }) => {
-      if (method === "PUT" && url.includes("/.trash/")) return new Response(null, { status: 507 });
+      if (method === "PUT" && url.includes("/.trash/") && url.endsWith(".ttl") && ++copies < 3)
+        return new Response(null, { status: 507 });
       if (method === "DELETE" && url === last) return new Response(null, { status: 403 });
     };
     expect(deleteTasks(selected, context(cache))).toBe(3);
     lastOptions(success).onAutoClose?.();
     await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
     expect(error).toHaveBeenCalledWith(
-      "Deleted 2 of 3 — 1 failed",
+      "Deleted 0 of 3 — 3 failed",
       expect.objectContaining({
-        description:
-          "2 tasks aren't in Trash. Your storage is full. This can't be undone. You don't have access. Failed: Keep",
+        description: "Your storage is full. You don't have access. Failed: One, Two, Keep",
       }),
     );
-    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["Keep"]);
+    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["One", "Two", "Keep"]);
+    for (const task of selected) expect(pod.files.has(task.url)).toBe(true);
     pod.intercept = undefined;
     lastOptions(error).action?.onClick();
     await vi.waitFor(() => expect(cache.getSnapshot().views).toEqual([]));
-    expect((await cache.loadTrash()).items.map((item) => item.title)).toEqual(["Keep"]);
+    expect((await cache.loadTrash()).items.map((item) => item.title).sort()).toEqual([
+      "Keep",
+      "One",
+      "Two",
+    ]);
   });
 
-  it("says when neither task could be kept even though both deletions succeeded", async () => {
+  it("keeps both originals when the pod refuses large copies", async () => {
     const { cache, pod, views } = await seeded(["One", "Two"]);
     pod.intercept = ({ method, url }) =>
       method === "PUT" && url.includes("/.trash/")
@@ -293,14 +299,15 @@ describe("bulk writes", () => {
     expect(deleteTasks(views(), context(cache))).toBe(2);
     lastOptions(success).onAutoClose?.();
     await vi.waitFor(() =>
-      expect(success).toHaveBeenLastCalledWith(
-        "Deleted 2 tasks",
+      expect(error).toHaveBeenLastCalledWith(
+        "Deleted 0 of 2 — 2 failed",
         expect.objectContaining({
-          description: "2 tasks aren't in Trash. They're too large to keep. This can't be undone.",
+          description: "Some tasks are too large for Trash. Failed: One, Two",
         }),
       ),
     );
-    expect(cache.getSnapshot().views).toEqual([]);
+    expect(cache.getSnapshot().views.map((t) => t.title)).toEqual(["One", "Two"]);
+    expect(pod.mutations().some((r) => r.method === "DELETE")).toBe(false);
     expect((await cache.loadTrash()).items).toEqual([]);
   });
 

@@ -4,16 +4,18 @@ import { draftKey, readDraft, writeDraft } from "./session-draft";
 
 /** Bridge a reload between the copy PUT and the conditional write to the original.
  * No task or comment contents go into the tab's draft. Never take a URL from it. */
-export function trashAttempts(webId: string): TrashAttempts {
+export function trashAttempts(webId: string, active?: () => boolean): TrashAttempts {
   const key = (original: string) => draftKey(webId, `trash:${original}`);
   return {
     read(original) {
-      const { id, etag, at } = readDraft(key(original));
+      const { id, etag, at, removed } = readDraft(key(original));
       if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) || !etag || !at) return;
       const deletedAt = new Date(at);
-      if (Number.isFinite(+deletedAt)) return { id, etag, deletedAt };
+      if (Number.isFinite(+deletedAt))
+        return { id, etag, deletedAt, ...(removed === "yes" && { removed: true }) };
     },
     write(original, attempt) {
+      if (active?.() === false) return;
       writeDraft(
         key(original),
         attempt
@@ -21,6 +23,7 @@ export function trashAttempts(webId: string): TrashAttempts {
               id: attempt.id,
               etag: attempt.etag,
               at: attempt.deletedAt.toISOString(),
+              ...(attempt.removed && { removed: "yes" }),
             }
           : {},
       );
@@ -28,7 +31,19 @@ export function trashAttempts(webId: string): TrashAttempts {
   };
 }
 
-/** Used both immediately after a delete and when a queued copy cannot be kept. */
+export function heldForTrash(title: string, status: number): string {
+  const reason =
+    status === 403
+      ? "You don't have access"
+      : status === 507
+        ? "Your storage is full"
+        : status === 413
+          ? "The copy is too large"
+          : "Couldn't save a copy in Trash";
+  return `${reason}. '${title}' hasn't been deleted.`;
+}
+
+/** A task on a different pod can't be put in this account's Trash. */
 export function notInTrash(title: string | number, status: number): string {
   const reason =
     status === 403
