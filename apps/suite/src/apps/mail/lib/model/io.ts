@@ -269,6 +269,13 @@ export class MailStore {
       return { mailbox: await parseMailbox(spare, url), url, etag: null, exists: true };
     }
   }
+  /** A file's own validator before removal. Undefined means gone, null means unversioned. */
+  async fileVersion(url: string): Promise<string | null | undefined> {
+    const response = await this.writeFetch(url, { method: "HEAD", cache: "no-store" });
+    if (response.status === 404) return undefined;
+    if (!response.ok) throw failure(response.status);
+    return response.headers.get("etag");
+  }
   async write(
     url: string,
     body: BodyInit,

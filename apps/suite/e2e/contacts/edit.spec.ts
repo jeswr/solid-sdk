@@ -6,6 +6,8 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import { parseVCards } from "../../src/apps/contacts/lib/vcard";
+import { journalPrefix } from "../../src/apps/contacts/state/journal";
+import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { keyboardOverlay } from "../touch";
 import { accessible, cardAction, openSidebar, searchContacts, test } from "./helpers";
 
@@ -70,6 +72,40 @@ test("create two emails and a phone, edit, and export a parseable address book",
   const cards = parseVCards(await readFile(path as string, "utf8"));
   expect(cards).toHaveLength(41);
   expect(cards.find((card) => card.fn === "Lane Contact Edited")?.emails).toHaveLength(2);
+});
+
+test("unticking a new label during a slow save leaves it off the contact and out of the book", async ({
+  page,
+}) => {
+  await page.goto("/contacts/new");
+  await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Nina Bell");
+  const lock = journalPrefix(DEMO_WEBID, `${DEMO_ROOT}contacts/book.ttl`);
+  await page.evaluate((name) => new Promise<void>((entered) => {
+    void navigator.locks.request(name, () => new Promise<void>((release) => {
+      window.addEventListener("save-contact", () => release(), { once: true });
+      entered();
+    }));
+  }), lock);
+  const wanted = "Saturday choir";
+  const newLabel = page.getByRole("textbox", { name: "New label", exact: true });
+  await newLabel.fill(wanted);
+  await page.getByRole("button", { name: "Save contact", exact: true }).click();
+  await expect.poll(() => page.evaluate(async (name) =>
+    (await navigator.locks.query()).pending?.some((entry) => entry.name === name), lock)).toBe(true);
+  const label = page.getByRole("checkbox", { name: wanted, exact: true });
+  await expect(label).toBeChecked();
+  await label.click();
+  await expect(label).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("save-contact")));
+  const detail = page.getByRole("region", { name: "Contact details", exact: true });
+  const saved = detail.getByRole("heading", { name: "Nina Bell", exact: true });
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(saved).toBeVisible();
+  await expect(detail).not.toContainText(wanted);
+  await detail.getByRole("link", { name: "Edit", exact: true }).click();
+  await expect(newLabel).toBeVisible();
+  await expect(label).toHaveCount(0);
 });
 
 test.describe("On a touch screen", () => {

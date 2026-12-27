@@ -436,6 +436,7 @@ export function attachmentStore(root: string): string {
 }
 export const MAX_DRAFT_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_DRAFT_ATTACHMENTS = 20;
+const MEDIA_OBJECT = `${SCHEMA}MediaObject`;
 export interface DraftAttachmentInput {
   name: string;
   contentType: string;
@@ -474,6 +475,8 @@ export async function attachToDraft(
   for (let index = 0; ; index++) {
     url = attachmentUrl(storage, account, id, index);
     if (existing.has(url)) continue;
+    // A detached file still marked as media has a DELETE that may arrive late.
+    if (new Attachment(url, loaded.mailbox, DataFactory).types.has(MEDIA_OBJECT)) continue;
     try {
       uploaded = await store.write(url, file.data, contentType, null, false);
       break;
@@ -488,7 +491,7 @@ export async function attachToDraft(
   }
   message.attachments.add(url);
   const metadata = new Attachment(url, loaded.mailbox, DataFactory);
-  metadata.types.add(`${SCHEMA}MediaObject`);
+  metadata.types.add(MEDIA_OBJECT);
   metadata.name = name;
   metadata.contentType = contentType;
   metadata.size = file.data.size;
@@ -513,11 +516,21 @@ export async function attachToDraft(
   }
   return { iri: draft.iri, etag: loaded.etag, url };
 }
+/** A lost reply can leave an editable draft. Only an acknowledged write authorises a DELETE. */
+async function saveRemoval(store: MailStore, loaded: LoadedMail): Promise<boolean> {
+  try {
+    await store.saveVersion(loaded);
+    return true;
+  } catch (error) {
+    const stored = await store.load(loaded.url).catch(() => undefined);
+    if (!stored || !sameTriples(stored.mailbox, loaded.mailbox)) throw error;
+    loaded.etag = stored.etag;
+    return false;
+  }
+}
 /**
- * Takes a file off the draft (under the caller's ETag), then deletes the stored file, trying
- * twice. Once the draft is saved the file is no longer part of it: a failed delete only leaves
- * the file behind (`leftover`), and the new version is still returned. A later attach skips a
- * leftover name.
+ * Read the file version while it is still listed. Once the draft is saved, a failed
+ * clean-up can leave a file behind, but the draft stays editable without it.
  */
 export async function detachFromDraft(
   store: MailStore,
@@ -525,25 +538,47 @@ export async function detachFromDraft(
   draft: SavedDraft,
   url: string,
   remove: (url: string, etag: string | null) => Promise<void>,
-): Promise<SavedDraft & { leftover: boolean }> {
+): Promise<SavedDraft & { leftover: boolean; cause?: unknown }> {
   const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
   if (!message.attachments.has(url)) throw new MailError("not-found", 404);
+  const prefix = draftAttachmentPrefix(root, draft.iri);
+  const own = url.startsWith(prefix) && /^\d+$/.test(url.slice(prefix.length));
+  let problem: unknown;
+  const version = own
+    ? await store.fileVersion(url).catch((error: unknown) => {
+        problem = error;
+        return null;
+      })
+    : undefined;
   message.attachments.delete(url);
   const metadata = new Attachment(url, loaded.mailbox, DataFactory);
-  metadata.types.delete(`${SCHEMA}MediaObject`);
+  metadata.types.delete(MEDIA_OBJECT);
   metadata.name = undefined;
   metadata.contentType = undefined;
   metadata.size = undefined;
-  await store.saveVersion(loaded);
-  const saved = { iri: draft.iri, etag: loaded.etag };
-  if (!url.startsWith(draftAttachmentPrefix(root, draft.iri))) return { ...saved, leftover: false };
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      await remove(url, null);
-      return { ...saved, leftover: false };
-    } catch {
-      // Try once more; the draft itself is already saved without the file.
-    }
+  const confirmed = await saveRemoval(store, loaded);
+  const result = (leftover: boolean, cause?: unknown) => ({
+    iri: draft.iri, etag: loaded.etag, leftover, cause,
+  });
+  if (version === undefined) return result(false);
+  if (!confirmed || !strongVersion(version)) return result(true, problem);
+  try {
+    await remove(url, version);
+    return result(false);
+  } catch (error) {
+    if (error instanceof MailError && error.code !== "http") return result(true, error);
   }
-  return { ...saved, leftover: true };
+  try {
+    const current = await store.fileVersion(url);
+    if (current !== version) return result(current !== undefined);
+    // One DELETE cannot free the name and still be pending. Two can. Before retrying,
+    // reserve the address in this exact draft version, even across tabs and reloads.
+    // Identical bytes might get the same ETag. Never re-link the file or keep its name.
+    metadata.types.add(MEDIA_OBJECT);
+    if (!(await saveRemoval(store, loaded))) return result(true);
+    await remove(url, version);
+    return result(false);
+  } catch (error) {
+    return result(true, error);
+  }
 }

@@ -186,6 +186,58 @@ it("brings each whole answer into view when focus moves inside a shortened phone
   }
 });
 
+it("does not start a poll send after signing out while the draft is waiting", async () => {
+  let active = true;
+  mocks.session = { ...(mocks.session as ChatSession), active: () => active };
+  await mount(app());
+  await settle();
+  await writePoll();
+  const save = deferred<string>();
+  vi.spyOn(ChatLocalState.prototype, "savePollDraft").mockReturnValueOnce(save.promise);
+  const send = vi.spyOn(ChatClient.prototype, "send");
+  await submit();
+  active = false;
+  await act(() => save.resolve("earlier"));
+  await settle();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each(["vote", "close"])("does not show a late poll %s error to another account", async (action) => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const alerts = vi.spyOn(toast, "error");
+  let active = true;
+  mocks.session = { ...(mocks.session as ChatSession), active: () => active };
+  const message = await ask();
+  const refreshThread = vi.fn();
+  const pending = deferred<void>();
+  const request = vi.spyOn(ChatClient.prototype, action === "vote" ? "vote" : "closePoll")
+    .mockReturnValueOnce(pending.promise);
+  await mount(h(ChatApp, null, h(PollCard, {
+    url: room.url, message, poll: message.poll, own: true, refreshThread,
+  })));
+  await click(button(action === "vote" ? /^Pizza/ : "Close poll"));
+  expect(request).toHaveBeenCalledOnce();
+  active = false;
+  await act(() => pending.reject({ status: 403 }));
+  expect(alerts).not.toHaveBeenCalled();
+  expect(refreshThread).not.toHaveBeenCalled();
+});
+
+it("stops a queued change of vote when the account switches", async () => {
+  let active = true;
+  mocks.session = { ...(mocks.session as ChatSession), active: () => active };
+  await ask();
+  await mount(app());
+  await settle();
+  const save = deferred<void>();
+  const vote = vi.spyOn(ChatClient.prototype, "vote").mockReturnValueOnce(save.promise);
+  await click(button(/^Pizza/));
+  await click(button(/^Soup/));
+  active = false;
+  await act(() => save.resolve());
+  expect(vote).toHaveBeenCalledOnce();
+});
+
 it("keeps a second tab's newer question when the first tab finishes sending", async () => {
   await mount(app());
   await settle();

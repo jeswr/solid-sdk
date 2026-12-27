@@ -628,10 +628,7 @@ export class MailClient {
     }
     return { draft: next, carried, skipped };
   }
-  async detachFromDraft(
-    draft: SavedDraft,
-    url: string,
-  ): Promise<SavedDraft & { leftover: boolean }> {
+  detachFromDraft(draft: SavedDraft, url: string) {
     return detachFromDraft(this.store, this.rootOf(draft.iri), draft, url, this.remove);
   }
   /** A name for a label that no other folder of the account has. */

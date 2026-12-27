@@ -60,7 +60,7 @@ function useOwnVote(url: string, message: Message, refreshThread?: () => void) {
   const next = useRef<readonly string[]>(undefined);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (!choice || saving) return;
+    if (!choice || saving || session.active?.() === false) return;
     const saved = message.votes?.find(({ voter }) => voter === webId)?.answers ?? [];
     const counted = same(saved, choice.answers);
     if (closed) {
@@ -77,19 +77,20 @@ function useOwnVote(url: string, message: Message, refreshThread?: () => void) {
       const timer = setTimeout(() => setChoice({ ...choice, status: "timed-out" }), SETTLES_MS);
       return () => clearTimeout(timer);
     }
-  }, [message.votes, webId, choice, saving, closed]);
+  }, [message.votes, webId, choice, saving, closed, session]);
   const choose = async (answers: readonly string[]) => {
     setChoice({ answers, status: "pending" });
     next.current = answers;
     if (saving) return;
     setSaving(true);
     try {
-      while (next.current) {
+      while (next.current && session.active?.() !== false) {
         const sending = next.current;
         next.current = undefined;
         try {
           await actions.vote(url, message.id, sending);
         } catch (error) {
+          if (session.active?.() === false) return;
           const forbidden = classifyChatError(error) === "forbidden";
           const ended = error instanceof ChatModelError && error.code === "closed";
           // A later tap is a complete choice in its own right, even if this write failed.
@@ -106,8 +107,10 @@ function useOwnVote(url: string, message: Message, refreshThread?: () => void) {
         }
       }
     } finally {
-      setSaving(false);
-      refreshThread?.();
+      if (session.active?.() !== false) {
+        setSaving(false);
+        refreshThread?.();
+      }
     }
   };
   const votes = message.votes ?? [];
@@ -137,6 +140,7 @@ export function PollCard({
   refreshThread?: (() => void) | undefined;
 }) {
   const heading = useId();
+  const { session } = useChat();
   const actions = useChatActions();
   const offline = useNeedsConnection();
   const { own, all, choose, saving } = useOwnVote(url, message, refreshThread);
@@ -151,9 +155,11 @@ export function PollCard({
     setClosing(true);
     try {
       await actions.closePoll(url, message.id);
+      if (session.active?.() === false) return;
       setClosedHere(true);
       refreshThread?.();
     } catch (error) {
+      if (session.active?.() === false) return;
       toast.error(
         classifyChatError(error) === "forbidden"
           ? "You don't have access"
@@ -352,7 +358,7 @@ export function PollButton({
   const id = useId();
   const [open, setOpen] = useState(false);
   const key = pollDraftKey(room);
-  const { local } = useChat();
+  const { local, session } = useChat();
   const [stored, setStored] = useDraft(key);
   const draft = pollDraft(stored);
   const { question, rows, multiple, attempt } = draft;
@@ -414,10 +420,13 @@ export function PollButton({
       const sending = attempt ?? { id: crypto.randomUUID(), at: new Date().toISOString() };
       const snapshot = JSON.stringify({ question, rows, multiple, attempt: sending });
       const revision = await local.savePollDraft(key, snapshot, true);
+      if (session.active?.() === false) return;
       await onCreate(poll, { id: sending.id, at: new Date(sending.at) });
       await local.clearSentPoll(key, revision);
+      if (session.active?.() === false) return;
       setOpen(false);
     } catch (error) {
+      if (session.active?.() === false) return;
       setProblem({
         text:
           classifyChatError(error) === "forbidden"

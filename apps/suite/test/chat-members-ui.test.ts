@@ -138,6 +138,24 @@ it("keeps the room marked for an access check when removal can't be confirmed", 
   await act(() => undefined);
 });
 
+it("keeps a late member removal notice out of another account", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Team", members: [BOB] });
+  let active = true;
+  mocks.session = { ...(mocks.session as ChatSession), active: () => active };
+  const { toast } = await import("@jeswr/suite-ui");
+  const error = vi.spyOn(toast, "error");
+  const response = Promise.withResolvers<never>();
+  const remove = vi.spyOn(ChatClient.prototype, "removeMembers").mockReturnValueOnce(response.promise);
+  const { pane } = await details(room.url);
+  await click(buttons(pane(), "Remove")[0] as Element);
+  await click(buttons(dialog() as HTMLElement, "Remove")[0] as Element);
+  expect(remove).toHaveBeenCalledOnce();
+  active = false;
+  await act(() => response.reject({ status: 403 }));
+  expect(error).not.toHaveBeenCalled();
+});
+
 it("says where to look when a folder's sharing still lets in someone removed", async () => {
   const client = setup();
   const room = await client.createRoom({ name: "Team", members: [BOB] });

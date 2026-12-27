@@ -364,6 +364,196 @@ describe("draft attachments", () => {
 });
 
 describe("draft attachment clean-up", () => {
+  it.each(["missing", "offline", "unavailable"])(
+    "does not try a DELETE when the file is %s",
+    async (state) => {
+      const { pod, client, saved } = await setup();
+      const first = await client.attachToDraft(saved, file("plans.txt"));
+      const url = (await client.draft(first.iri)).attachments[0]?.url as string;
+      if (state === "missing") await pod.fetch(url, { method: "DELETE" });
+      const methods: string[] = [];
+      const tab = new MailClient(async (target, init) => {
+        if (String(target) === url) {
+          methods.push(init?.method ?? "GET");
+          expect(init?.cache).toBe("no-store");
+          if (state === "offline") throw new TypeError("Offline");
+          if (state === "unavailable") return new Response(null, { status: 503 });
+        }
+        return pod.fetch(target, init);
+      }, root);
+      const removed = await tab.detachFromDraft(first, url);
+      expect(methods).toEqual(["HEAD"]);
+      expect(removed.leftover).toBe(state !== "missing");
+      expect((await client.draft(first.iri)).attachments).toEqual([]);
+    },
+  );
+
+  it("stops when the first DELETE succeeded without a reply", async () => {
+    const { pod, client, saved } = await setup();
+    const first = await client.attachToDraft(saved, file("plans.txt"));
+    const url = (await client.draft(first.iri)).attachments[0]?.url as string;
+    let deletes = 0;
+    const tab = new MailClient(async (target, init) => {
+      const response = await pod.fetch(target, init);
+      if (String(target) === url && init?.method === "DELETE") {
+        deletes++;
+        throw new TypeError("Lost reply");
+      }
+      return response;
+    }, root);
+    const removed = await tab.detachFromDraft(first, url);
+    expect(deletes).toBe(1);
+    expect(removed.leftover).toBe(false);
+    expect((await pod.fetch(url)).status).toBe(404);
+  });
+
+  it("does not retry against a replacement with the original file's version", async () => {
+    const { pod, client, saved } = await setup();
+    const first = await client.attachToDraft(saved, file("plans.txt"));
+    const url = (await client.draft(first.iri)).attachments[0]?.url as string;
+    let deletes = 0;
+    const tab = new MailClient(async (target, init) => {
+      if (String(target) === url && init?.method === "HEAD")
+        return new Response(null, { headers: { etag: '"identical"' } });
+      if (String(target) === url && init?.method === "DELETE") {
+        deletes++;
+        await pod.fetch(target, { method: "DELETE" });
+        if (deletes === 1) {
+          await client.attachToDraft(await client.draft(first.iri), file("new plans.txt"));
+          throw new TypeError("Lost reply");
+        }
+        return new Response(null, { status: 204 });
+      }
+      return pod.fetch(target, init);
+    }, root);
+    await tab.detachFromDraft(first, url);
+    expect(deletes).toBe(1);
+    expect((await client.draft(first.iri)).attachments[0]?.name).toBe("new plans.txt");
+    expect(await (await pod.fetch(url)).text()).toBe("hello");
+  });
+
+  it.each([1, 2])("keeps the draft editable if removal loses draft reply %i", async (lost) => {
+    const { pod, client, saved } = await setup();
+    const first = await client.attachToDraft(saved, file("plans.txt"));
+    const url = (await client.draft(first.iri)).attachments[0]?.url as string;
+    let writes = 0;
+    let deletes = 0;
+    const tab = new MailClient(async (target, init) => {
+      if (String(target) === url && init?.method === "DELETE" && ++deletes === 1)
+        throw new TypeError("Timeout");
+      const response = await pod.fetch(target, init);
+      if (String(target) === documentOf(first.iri) && init?.method === "PUT" && ++writes === lost)
+        throw new TypeError("Lost reply");
+      return response;
+    }, root);
+    const removed = await tab.detachFromDraft(first, url);
+    expect(removed.etag).toBe((await client.draft(first.iri)).etag);
+    await tab.saveDraft(account, { ...input, text: "Edit after removal" }, removed);
+    expect((await client.draft(first.iri)).text).toBe("Edit after removal");
+  });
+
+  it("keeps another tab's replacement when the first file was deleted but the reply was lost", async () => {
+    const { pod, client, saved } = await setup();
+    const first = await client.attachToDraft(saved, file("plans.txt", "Original"));
+    const url = (await client.draft(first.iri)).attachments[0]?.url as string;
+    const version = (await pod.fetch(url)).headers.get("etag");
+    const deletes: (string | null)[] = [];
+    const tab = new MailClient(async (target, init) => {
+      const response = await pod.fetch(target, init);
+      if (String(target) === url && init?.method === "DELETE") {
+        deletes.push(new Headers(init.headers).get("if-match"));
+        if (deletes.length === 1 && response.ok) {
+          await client.attachToDraft(await client.draft(first.iri), file("plans.txt", "Updated"));
+          throw new TypeError("Lost reply");
+        }
+      }
+      return response;
+    }, root);
+    await tab.detachFromDraft(first, url);
+    const current = await client.draft(first.iri);
+    expect(current.attachments).toHaveLength(1);
+    expect(await (await pod.fetch(current.attachments[0]?.url as string)).text()).toBe("Updated");
+    expect(deletes).toEqual([version]);
+  });
+
+  it("keeps identical bytes safe from a timed-out DELETE that arrives after the retry", async () => {
+    const { pod, client, saved } = await setup();
+    const first = await client.attachToDraft(saved, file("plans.txt"));
+    const url = (await client.draft(first.iri)).attachments[0]?.url as string;
+    const version = (await pod.fetch(url)).headers.get("etag") as string;
+    let delayed: RequestInit | undefined;
+    const tab = new MailClient(async (target, init) => {
+      if (String(target) === url && init?.method === "DELETE" && !delayed) {
+        delayed = init;
+        return new Response(null, { status: 504 });
+      }
+      return pod.fetch(target, init);
+    }, root);
+    const removed = await tab.detachFromDraft(first, url);
+    expect(delayed).toBeDefined();
+    expect(removed.leftover).toBe(false);
+    expect((await pod.fetch(url)).status).toBe(404);
+    // Reopen in a fresh tab on a pod that gives identical bytes the same validator.
+    const next = new MailClient(pod.fetch, root);
+    await next.attachToDraft(await next.draft(first.iri), file("plans.txt"));
+    const snapshot = pod.snapshot();
+    const contentBased = createDemoPod({
+      root,
+      snapshot: {
+        ...snapshot,
+        resources: snapshot.resources.map(([key, value]) => [
+          key,
+          key === url ? { ...value, etag: version } : value,
+        ]),
+      },
+    });
+    await contentBased.fetch(url, delayed);
+    const current = await new MailClient(contentBased.fetch, root).draft(first.iri);
+    expect(current.attachments).toHaveLength(1);
+    expect(await (await contentBased.fetch(current.attachments[0]?.url as string)).text()).toBe(
+      "hello",
+    );
+  });
+
+  it("never deletes a different version of the binary, even before the first attempt", async () => {
+    const { pod, client, saved } = await setup();
+    const first = await client.attachToDraft(saved, file("plans.txt"));
+    const url = (await client.draft(first.iri)).attachments[0]?.url as string;
+    const version = (await pod.fetch(url)).headers.get("etag");
+    const deletes: (string | null)[] = [];
+    const tab = new MailClient(async (target, init) => {
+      if (String(target) === url && init?.method === "DELETE") {
+        deletes.push(new Headers(init.headers).get("if-match"));
+        await pod.fetch(url, { method: "PUT", body: "Changed" });
+      }
+      return pod.fetch(target, init);
+    }, root);
+    const result = await tab.detachFromDraft(first, url);
+    expect(result.leftover).toBe(true);
+    expect(await (await pod.fetch(url)).text()).toBe("Changed");
+    expect(deletes).toEqual([version]);
+    expect((await client.draft(first.iri)).attachments).toEqual([]);
+  });
+
+  it.each([
+    null,
+    'W/"weak"',
+    "*",
+  ])("leaves the file alone without a strong version (%s)", async (etag) => {
+    const { pod, client, saved } = await setup();
+    const first = await client.attachToDraft(saved, file("plans.txt"));
+    const url = (await client.draft(first.iri)).attachments[0]?.url as string;
+    const tab = new MailClient(async (target, init) => {
+      if (String(target) === url && init?.method === "HEAD")
+        return new Response(null, { headers: etag ? { etag } : {} });
+      return pod.fetch(target, init);
+    }, root);
+    const removed = await tab.detachFromDraft(first, url);
+    expect(removed.leftover).toBe(true);
+    expect(await (await pod.fetch(url)).text()).toBe("hello");
+    expect((await client.draft(first.iri)).attachments).toEqual([]);
+  });
+
   it("recovers the version and keeps the bytes if the pod saves the draft but the reply is lost", async () => {
     const { pod, client, saved } = await setup();
     const url = documentOf(saved.iri);

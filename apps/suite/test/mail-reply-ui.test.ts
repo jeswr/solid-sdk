@@ -671,6 +671,24 @@ it("explains a reply that couldn't load and notes a file left behind on removal"
   await edit.unmount();
 });
 
+it.each(["HEAD", "DELETE"])("explains denied access to a removed attachment (%s)", async (method) => {
+  const pod = createDemoPod({ root });
+  client = new MailClient(async (target, init) =>
+    String(target).includes("/attachments/") && init?.method === method
+      ? new Response(null, { status: 403 })
+      : pod.fetch(target, init), root);
+  const saved = await client.saveDraft("personal", { to: [], cc: [], subject: "Files", text: "" });
+  const withFile = await client.attachToDraft(saved, new File(["a"], "a.txt"));
+  mocks.params = new URLSearchParams({ draft: encodeRef(withFile.iri) });
+  const edit = await mount(h(ComposePage));
+  await settle();
+  await click(edit.host.querySelector('[aria-label="Remove a.txt"]')!);
+  await settle();
+  expect(mocks.toast).toHaveBeenCalledWith("Removed from the draft. You don't have access to delete the stored copy.");
+  expect((await client.draft(saved.iri)).attachments).toEqual([]);
+  await edit.unmount();
+});
+
 it("does not accept a suggestion while the field is read-only", async () => {
   const people = {
     contacts: [{ email: "ann@example.org", name: "Ann" }],

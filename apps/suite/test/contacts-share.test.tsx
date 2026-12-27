@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const env = vi.hoisted(() => ({
-  session: { webId: "https://me.example/card#me", displayName: "Me Myself" },
+  session: { webId: "https://me.example/card#me", displayName: "Me Myself", active: vi.fn(() => true) },
   readProfile: vi.fn(),
   saveBlob: vi.fn(),
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
@@ -243,6 +243,7 @@ describe("the share dialog", () => {
   const share = vi.fn();
   beforeEach(() => {
     vi.clearAllMocks();
+    env.session.active.mockReturnValue(true);
     env.saveBlob.mockResolvedValue(true);
     share.mockResolvedValue(undefined);
     Object.assign(navigator, { canShare: () => true, share });
@@ -367,6 +368,19 @@ describe("the share dialog", () => {
     expect(dialog().querySelector("[role=status]")?.textContent).toBe("");
   });
 
+  it.each(["Share", "Save file"])("keeps late %s notices out of the next account", async (action) => {
+    const pending = deferred<boolean>();
+    const start = action === "Share" ? share : env.saveBlob;
+    start.mockReturnValueOnce(pending.promise);
+    await mount(h(ContactShare, { data: { name: "Bo" }, onClose: vi.fn() }));
+    await click(button(action));
+    expect(start).toHaveBeenCalledOnce();
+    env.session.active.mockReturnValue(false);
+    await act(() => action === "Share" ? pending.reject(new Error("no")) : pending.resolve(true));
+    expect(env.toast.error).not.toHaveBeenCalled();
+    expect(env.toast).not.toHaveBeenCalled();
+  });
+
   it("offers no Share where the device can't, and says when sharing or saving failed", async () => {
     share.mockRejectedValueOnce(new Error("no"));
     env.saveBlob.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("no"));
@@ -460,6 +474,15 @@ describe("the share dialog", () => {
     await view.render(mine([]));
     expect(drawn()).toBe(reviewed);
     expect(env.readProfile).not.toHaveBeenCalled();
+  });
+  it("does not offer a QR code for an account that has just signed out", async () => {
+    const profile = deferred<{ dataset: Store }>();
+    env.readProfile.mockReturnValueOnce(profile.promise);
+    await mount(mine([]));
+    expect(env.readProfile).toHaveBeenCalledOnce();
+    env.session.active.mockReturnValue(false);
+    await act(() => profile.resolve({ dataset: new Store() }));
+    expect(drawn()).toBeUndefined();
   });
   it("shows the person's profile when they aren't in their address book", async () => {
     const dataset = new Store();

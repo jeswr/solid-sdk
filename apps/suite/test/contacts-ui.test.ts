@@ -1170,6 +1170,28 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(toast.error).not.toHaveBeenCalled();
     await view.unmount();
   });
+  it("keeps the result of a move out of the next account", async () => {
+    const view = await setup();
+    const fetch = view.fetch.getMockImplementation() as typeof globalThis.fetch;
+    let active = true;
+    Object.assign((env.state as { session: object }).session, { active: () => active });
+    view.fetch.mockImplementation(async (input, init) => {
+      if (init?.method === "DELETE") {
+        active = false;
+        return new Response(null, { status: 403 });
+      }
+      return fetch(input, init);
+    });
+    const move = button(view.host.querySelector(".con-migration") as Element, "Move them here");
+    await click(move);
+    await settle(() => {
+      expect(active).toBe(false);
+      expect(move.disabled).toBe(false);
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(vi.mocked(toast).mock.calls.flat().join(" ")).not.toContain("moved");
+    await view.unmount();
+  });
   it("makes no promise about originals when a move cannot be confirmed", async () => {
     const view = await setup();
     const fetch = view.fetch.getMockImplementation() as typeof globalThis.fetch;

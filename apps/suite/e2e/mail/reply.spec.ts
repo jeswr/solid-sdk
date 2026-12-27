@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY GPT-6.3 Astra
+import { messageSlug } from "@jeswr/pod-connectors/mail";
+import { parseMailbox, serialiseToTurtle } from "@jeswr/solid-mail";
 import { expect, type Page, test } from "@playwright/test";
+import { editSavedPod, savedPod } from "../demo-storage";
 import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
 
 // Reply and forward from an imported message (sst-usc2).
@@ -16,6 +19,38 @@ const answer = (page: Page, action: string) =>
     .getByRole("link", { name: action, exact: true });
 
 const invoice = "Bicycle service invoice 2026-031";
+
+test("Reply and Reply all use the saved reply address when the original file is missing", async ({
+  page,
+}) => {
+  const pod = await savedPod(page);
+  const url = new URL(messageSlug("imported", "<dinner@example.org>"), pod.root).href;
+  const response = await pod.fetch(url);
+  const mailbox = await parseMailbox(await response.text(), url);
+  const message = mailbox.message(`${url}#it`);
+  expect(message.subjectLine).toBe("Dinner on Friday?");
+  message.replyTo.add("mailto:desk@example.org");
+  message.cc.add("mailto:noel@example.org");
+  const saved = await pod.fetch(url, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle", "if-match": response.headers.get("etag") as string },
+    body: serialiseToTurtle(mailbox),
+  });
+  expect(saved.ok).toBe(true);
+  expect((await pod.fetch(message.encoding as string, { method: "DELETE" })).ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.reload();
+  await openThread(page, "Dinner on Friday?");
+  const conversation = page.url();
+  await answer(page, "Reply").click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("desk@example.org");
+  await page.goto(conversation);
+  await answer(page, "Reply all").click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue(
+    "desk@example.org, mira@example.org",
+  );
+  await expect(page.getByLabel("Cc", { exact: true })).toHaveValue("noel@example.org");
+});
 
 test("Reply opens a draft to the sender with the subject prefixed and the original quoted", async ({
   page,

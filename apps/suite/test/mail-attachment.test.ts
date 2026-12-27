@@ -171,6 +171,20 @@ it("checks the draft again before publishing any preview or download of a reused
   await view.unmount();
 });
 
+it("does not offer a preview or download after the reading session ends", async () => {
+  const pending = deferred<Response>();
+  const active = vi.spyOn(session, "active");
+  const publish = vi.spyOn(URL, "createObjectURL");
+  client.binaryFetch.mockReturnValueOnce(pending.promise);
+  const view = await mount(h(MailAttachment, { attachment: file("letter.txt") }));
+  await click(view.host.querySelector("button") as Element);
+  expect(client.binaryFetch).toHaveBeenCalledOnce();
+  active.mockReturnValue(false);
+  await act(() => pending.resolve(new Response("Private letter")));
+  expect(publish).not.toHaveBeenCalled();
+  expect(document.querySelector("a[download]")).toBeNull();
+});
+
 it("shares the pending thumbnail request with the opened picture", async () => {
   const pending = deferred<Response>();
   let near = () => {};

@@ -290,6 +290,7 @@ function ContactDraft({
   );
   // Labels named here are made when the contact is saved.
   const [newLabels, setNewLabels] = useState<readonly string[]>(initialLabels.fresh);
+  const [creatingLabel, setCreatingLabel] = useState<string>();
   const latestNew = useRef(newLabels);
   const changeNewLabels = (names: readonly string[]) => {
     latestNew.current = names;
@@ -425,6 +426,9 @@ function ContactDraft({
       }
       problem = "The contact is saved, but its labels aren't. Try again.";
       for (const name of creatingLabels) {
+        // The person can untick a name until its own request starts.
+        if (!latestNew.current.includes(name)) continue;
+        setCreatingLabel(name);
         const label = await mutations.createLabel(name);
         labels.push(label);
         const unchanged = JSON.stringify(form.getValues()) === typed;
@@ -460,6 +464,7 @@ function ContactDraft({
           : "You don't have access to save these changes. Your edits are still here.";
       else problem ||= "Your changes aren't saved yet. They are still here, so you can try again.";
     } finally {
+      setCreatingLabel(undefined);
       submitting.current = false;
       if (!mounted.current) tidyPhotos();
     }
@@ -892,6 +897,8 @@ function ContactDraft({
             {(state.data.groups.length > 0 || newLabels.length > 0) && (
               <div className="con-label-options">
                 {state.data.groups.map((group) => {
+                  // The book shows the proposed label before the request finishes.
+                  if (newLabels.includes(group.data.name)) return null;
                   const label = `${group.url}#this`;
                   return (
                     <label key={label} className="con-label-option">
@@ -915,6 +922,7 @@ function ContactDraft({
                     <input
                       type="checkbox"
                       checked
+                      disabled={creatingLabel === name}
                       onChange={() => changeNewLabels(newLabels.filter((item) => item !== name))}
                     />
                     {name}
