@@ -433,6 +433,22 @@ it("keeps page setup actions in the phone keyboard area handled by the shell", (
   expect(actions?.contains(screen.getByRole("button", { name: "Cancel" }))).toBe(true);
   expect(actions?.contains(screen.getByLabelText("Footer"))).toBe(false);
 });
+it("fits page setup above the touch browser keyboard until the dialog closes", () => {
+  const viewport = Object.assign(new EventTarget(), { height: 640, offsetTop: 0 });
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  vi.stubGlobal("innerHeight", 640);
+  vi.stubGlobal("visualViewport", viewport);
+  dialog({});
+  screen.getByLabelText("Footer").focus();
+  viewport.height = 360;
+  viewport.dispatchEvent(new Event("resize"));
+  const root = document.documentElement;
+  expect(root.hasAttribute("data-phone-keyboard")).toBe(true);
+  expect(root.style.getPropertyValue("--keyboard-inset")).toBe("280px");
+  cleanup();
+  expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
+  expect(root.style.getPropertyValue("--keyboard-inset")).toBe("");
+});
 it("saves nothing about paper for an older document until somebody changes it", () => {
   const { doc } = dialog({});
   expect(screen.getByRole("combobox", { name: "Paper size" }).textContent).toBe(

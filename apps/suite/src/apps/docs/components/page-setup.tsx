@@ -19,6 +19,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Doc } from "yjs";
+import { trackKeyboard } from "@/shell/phone/keyboard";
 import {
   MAX_MARGIN_MM,
   MAX_MARGIN_TEXT,
@@ -248,6 +249,15 @@ export function PageSetupDialog({
 }) {
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
+  // The native shell already tracks this. In a touch browser, page setup
+  // uses the same inset to leave room for both the field and the buttons.
+  useLayoutEffect(() => {
+    if (
+      process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
+      window.matchMedia?.("(pointer: coarse)").matches
+    )
+      return trackKeyboard();
+  }, []);
   // The keyboard can arrive after the browser has scrolled to the field.
   useLayoutEffect(() => {
     const body = panel.current;
