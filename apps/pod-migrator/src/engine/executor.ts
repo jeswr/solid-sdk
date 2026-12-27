@@ -576,7 +576,7 @@ export async function executeMigration(
       current = entry.state.resource.targetUrl;
       if (
         entry.state.exists
-          ? !head.ok || head.headers.get("etag") !== entry.state.targetEtag
+          ? !head.ok || (head.headers.get("etag") ?? undefined) !== entry.state.targetEtag
           : head.status !== 404
       ) {
         if (head.status === 401) requireOk(head);

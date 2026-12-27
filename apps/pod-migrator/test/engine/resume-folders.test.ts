@@ -590,6 +590,42 @@ it.each([
   await check();
 });
 
+it.each([
+  "absent",
+  "weak",
+  "strong",
+  "edited lock",
+])("checks a resumed folder and keeps moving siblings with %s folder version", async (mode) => {
+  const { source, target, sides, previous, run, stop } = await example();
+  const folder = `${target.root}public/`;
+  sides.target.http = createPodHttp({
+    root: target.root,
+    fetch: async (input, init) => {
+      const response = await target.fetch(input, init);
+      if (input === folder && mode !== "strong") {
+        response.headers.delete("etag");
+        if (mode === "weak") response.headers.set("etag", 'W/"weak"');
+      }
+      return response;
+    },
+  });
+  await stop();
+  expect(previous.get(`${source.root}public/`)?.aclEtag).toBe(
+    target.access.get(target.acl(folder))?.etag,
+  );
+  if (mode === "edited lock") target.setAcl(folder, await acl(target, folder));
+  const intended = target.access.get(target.acl(folder));
+  source.store(`${source.root}sibling`, "hello");
+  const sibling = `${target.root}sibling`;
+  expect(await run()).toMatchObject({ verified: true, copied: [sibling], failed: [] });
+  expect(new TextDecoder().decode(target.data.get(sibling)?.bytes)).toBe("hello");
+  expect(await run()).toMatchObject({ verified: true, copied: [], failed: [] });
+  expect(await target.permissions(folder)).toEqual(
+    mode === "edited lock" ? new Set() : new Set(["read"]),
+  );
+  if (mode === "edited lock") expect(target.access.get(target.acl(folder))).toBe(intended);
+});
+
 it("finishes the folders also for a stopped run that supplied only pending paths", async () => {
   const { sides, stop, check } = await example();
   const first = await stop();
