@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -1009,9 +1010,11 @@ export function TrashView() {
             {chosen.length > 0 ? (
               <>
                 <span className="drv-selection-count">{chosen.length} selected</span>
-                <Button size="sm" variant="outline" onClick={() => void restoreEntries(chosen)}>
-                  Restore
-                </Button>
+                {chosen.every((entry) => entry.status !== "deleting") ? (
+                  <Button size="sm" variant="outline" onClick={() => void restoreEntries(chosen)}>
+                    Restore
+                  </Button>
+                ) : null}
                 <OnlineGate online={online}>
                   <Button size="sm" variant="outline" onClick={() => confirmDelete(chosen)}>
                     Delete for ever
@@ -1149,7 +1152,16 @@ export function TrashView() {
                           }}
                           size={24}
                         />
-                        <span className="drv-name">{entry.name}</span>
+                        {entry.status === "deleting" ? (
+                          <span className="drv-name-text">
+                            <span className="drv-name">{entry.name}</span>
+                            <span role="note" className="drv-deleting">
+                              Deletion incomplete. Choose Delete for ever to finish.
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="drv-name">{entry.name}</span>
+                        )}
                         {entry.app ? (
                           <span className="sr-only">, {documentNoun(entry.app)}</span>
                         ) : null}
@@ -1178,6 +1190,7 @@ export function TrashView() {
                     </td>
                     <td className="drv-cell-menu">
                       {menu.map((action) => {
+                        if (action.id === "restore" && entry.status === "deleting") return null;
                         const button = (
                           <IconButton
                             key={action.id}

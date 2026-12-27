@@ -727,6 +727,9 @@ it("can finish removing a board after interruption while removing comments", asy
   expect(await status(folder)).toBe(200);
   refusing.when = () => false;
   const pending = await trash();
+  expect(pending).toMatchObject([{ status: "deleting" }]);
+  expect(trashRows(pending, DEMO_ROOT)).toMatchObject([{ status: "deleting" }]);
+  expect(await boards.inTrash?.(board.id)).toBeUndefined();
   expect((await restoreItems(client, DRIVE, pending)).failed).toHaveLength(1);
   expect(await status(board.descriptor)).toBe(404);
   expect((await deleteForever(client, DRIVE, pending)).failed).toEqual([]);
