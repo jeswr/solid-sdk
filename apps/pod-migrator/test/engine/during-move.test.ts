@@ -8,6 +8,52 @@ import type { MoveRow } from "../../src/engine/record.js";
 import { acl, grant, pods, policy, resolve, stranger } from "./helpers.js";
 import { RdfNode } from "./rdf-node.js";
 
+it("does not create a folder whose only child was left out in preflight", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const folder = `${source.root}folder/`,
+    file = `${folder}file`;
+  source.store(folder, "", "text/turtle");
+  source.store(file, "old");
+  source.setAcl(file, await acl(source, file, policy(grant())));
+  source.store(`${source.root}other`, "new");
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  source.setAcl(file, await acl(source, file));
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result.skipped).toContainEqual({ url: file, reason: reasons.ruleChanged });
+  expect(result.copied).toEqual([`${target.root}other`]);
+  expect(result.folders).toEqual([]);
+  expect(target.requests.filter((r) => r.method === "PUT" && r.url.includes("folder"))).toEqual([]);
+});
+
+it.each([
+  false,
+  true,
+])("checks HEAD against the upload if GET omits the version (replaced %s)", async (replace) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}file`,
+    to = `${target.root}file`;
+  source.store(from, "readable");
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  const sides = { source: source.side(), target: target.side() };
+  const get = sides.target.http.get;
+  sides.target.http = {
+    ...sides.target.http,
+    get: async (url, init) => {
+      const response = await get(url, init);
+      if (url === to) {
+        response.headers.delete("etag");
+        if (replace) target.store(to, "readable");
+      }
+      return response;
+    },
+  };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result.verified).toBe(!replace);
+  expect(await target.permissions(to)).toEqual(new Set(replace ? [] : ["read"]));
+});
+
 it.each([
   401,
   403,

@@ -229,7 +229,13 @@ export async function executeMigration(
       if (!finalFileType(response.headers.get("content-type"), copy.contentType))
         throw new TypeError("Content type verification failed");
       await readResourceBytes(response, url, { expectedHash: copy.hash });
-      return response.headers.get("etag") ?? undefined;
+      // Some servers expose the version only on HEAD. The caller must
+      // still compare it with the version recorded before verification.
+      return (
+        response.headers.get("etag") ??
+        requireOk(await state.target.http.head(url, { signal: opts.signal })).headers.get("etag") ??
+        undefined
+      );
     }, opts.signal);
   }
   const written = new Map<string, EffectivePolicy>();
@@ -720,7 +726,7 @@ export async function executeMigration(
     // A folder containing only unreadable files must not leave a trail of empty
     // containers behind. Truly empty source folders still move.
     const hasChildren = new Set(
-      active.map((e) => parent(e.state.resource.targetUrl, state.target.root)),
+      [...bySource.values()].map((e) => parent(e.state.resource.targetUrl, state.target.root)),
     );
     const containers = active.filter((e) => e.state.resource.kind === "container");
     const pending = new Map(containers.map((e) => [e.state.resource.targetUrl, e]));
