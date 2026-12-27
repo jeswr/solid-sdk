@@ -149,13 +149,19 @@ export interface ScheduledDose {
 /** How far a time can be moved and still be the same dose, when the schedule changed as well. */
 const CLOSE = 2 * 3_600_000;
 const second = (at: Date) => Math.floor(at.getTime() / 1000) * 1000;
-function dueTimes(record: ClinicalRecord, start: Date, end: Date): Date[] {
+function dueTimes(
+  record: ClinicalRecord,
+  start: Date,
+  end: Date,
+  scope: "window" | "schedule-days",
+): Date[] {
   if (!record.date) return record.reminders.filter((at) => at >= start && at < end);
   try {
     return generateDueDoses(
       scheduleFor(record.iri, record),
       { start: second(start), end: second(end) },
       record.timeZone,
+      scope,
     ).map((dose) => new Date(dose.scheduledAt));
   } catch {
     // Only a record another app wrote with a zone or date nobody can follow gets here. Its screens
@@ -181,7 +187,9 @@ export function scheduledDoses(
   const exact = new Map(own.map((dose) => [dose.scheduledAt?.getTime(), dose]));
   const today = shift(now, 0);
   const since = record.scheduleChanged;
-  const due = dueTimes(record, start, end).filter(
+  // A reader's midnight can split a day of the prescription. Match every slot on
+  // that day first, or a morning log outside the window can answer the evening too.
+  const due = dueTimes(record, start, end, "schedule-days").filter(
     (at) => !since || at >= since || at >= today || exact.has(at.getTime()),
   );
   const times = new Set(due.map((at) => at.getTime()));
@@ -211,18 +219,20 @@ export function scheduledDoses(
       answers.set(at, dose);
       used.add(dose);
     }
-  return due.map((scheduledAt) => {
-    const at = scheduledAt.getTime();
-    const dose = exact.get(at) ?? answers.get(at) ?? null;
-    const state = dose
-      ? dose.outcome
-      : scheduledAt > now
-        ? "later"
-        : scheduledAt < today
-          ? "missed"
-          : "due";
-    return { record, scheduledAt, dose, state };
-  });
+  return due
+    .filter((at) => at >= start && at < end)
+    .map((scheduledAt) => {
+      const at = scheduledAt.getTime();
+      const dose = exact.get(at) ?? answers.get(at) ?? null;
+      const state = dose
+        ? dose.outcome
+        : scheduledAt > now
+          ? "later"
+          : scheduledAt < today
+            ? "missed"
+            : "due";
+      return { record, scheduledAt, dose, state };
+    });
 }
 /**
  * What a medication's page lists: every dose that was due, and every other scheduled dose that was
@@ -355,6 +365,6 @@ export const isCurrent = (record: ClinicalRecord, now: Date) =>
 export function stopDay(record: ClinicalRecord, now: Date): string | null {
   if (!isRecordDate(record.date) || !followsSchedule(record)) return null;
   const today = shift(now, 0);
-  const day = scheduleDay(record, dueTimes(record, today, shift(now, 1)).at(-1) ?? today);
+  const day = scheduleDay(record, dueTimes(record, today, shift(now, 1), "window").at(-1) ?? today);
   return day >= record.date ? day : null;
 }
