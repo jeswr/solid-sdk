@@ -320,6 +320,61 @@ it.each([
   }
 });
 
+it.each([
+  "daily",
+  "none",
+] as const)("flags the saved 5 mg dose for review if the medicine changed during sync (%s)", async (frequency) => {
+  let change: (() => Promise<void>) | undefined;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (change && init?.method === "PUT" && /\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))) {
+      await change();
+      change = undefined;
+    }
+    return next(input, init);
+  });
+  await add("medications", "pill", { frequency, dose: "5 mg" });
+  const [before] = await loadRecords(store, "medications");
+  if (!before?.etag) throw new Error("Missing prescription");
+  const entry = {
+    type: "dose" as const,
+    id: `dose-${crypto.randomUUID()}`,
+    statement: before.iri,
+    name: before.name,
+    etag: before.etag,
+    outcome: "taken" as const,
+    at: NOW.toISOString(),
+    scheduledAt: frequency === "daily" ? shift(NOW, 0).toISOString() : null,
+  };
+  keepEntry(session, entry);
+  change = async () => {
+    await saveRecord(
+      store,
+      OWNER,
+      "medications",
+      "pill",
+      { ...before, dose: "10 mg" },
+      { etag: entry.etag },
+      NOW,
+    );
+  };
+  const screen = () => mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  try {
+    const view = await screen();
+    await eventually(() => expect(waiting(session).entries).toEqual([]));
+    await eventually(() => expect(view.host.textContent).toContain("10 mg"));
+    expect(await loadDoses(store, doseRange(NOW))).toHaveLength(1);
+    await view.unmount();
+    const reloaded = await screen();
+    await eventually(() => expect(reloaded.host.textContent).toContain("10 mg"));
+    expect(reloaded.host.textContent).not.toContain("Last taken");
+    expect(reloaded.host.textContent).not.toContain("All done for today");
+    expect(reloaded.host.textContent).toContain("5 mg");
+    expect(reloaded.host.textContent).toContain("Review");
+  } finally {
+    localStorage.clear();
+  }
+});
+
 it("abandons a queued Undo if its device copy disappears during a write conflict", async () => {
   let writes = 0;
   const { session, store, add } = await setup(async (input, init, next) => {

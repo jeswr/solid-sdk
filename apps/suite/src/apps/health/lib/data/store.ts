@@ -18,8 +18,8 @@ async function createOrConfirm(
     new Headers(init?.headers).get("if-none-match") !== "*" ||
     typeof init?.body !== "string" ||
     url.endsWith("/") ||
-    // These callers distinguish reuse from creation for Undo. A matching
-    // resource can belong to another import. Let them handle the real 412.
+    // Verify identical GPX files before reuse. The year writer retries on a
+    // real conflict so Undo only tracks its own confirmed changes.
     url.endsWith("/route.gpx") ||
     /\/workouts\/apple-\d{4}\.ttl$/.test(url)
   )

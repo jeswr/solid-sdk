@@ -9,8 +9,10 @@ import {
   doseIri,
   logDoses,
   medicationOf,
+  regimenOf,
   removeDose,
   sameAnswer,
+  sameRegimen,
 } from "../lib/data/doses";
 import { loadDosesFor } from "../lib/data/opening";
 import type { ClinicalRecord } from "../lib/data/records";
@@ -53,28 +55,47 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
   const state = useHealthResource(loader, never);
   const [edits, setEdits] = useState<Edit[]>([]);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const prescriptions = useMemo(
+    () =>
+      new Map(
+        "data" in medicines
+          ? medicines.data.map(
+              (record) => [record.iri, { etag: record.etag, regimen: regimenOf(record) }] as const,
+            )
+          : [],
+      ),
+    [medicines],
+  );
+  const { current, review } = useMemo(() => {
+    const current: DoseRecord[] = [];
+    const review: DoseRecord[] = [];
+    for (const dose of loaded?.records ?? []) {
+      const prescription = prescriptions.get(dose.statement);
+      if (prescription && sameRegimen(dose.regimen, prescription.regimen)) current.push(dose);
+      else if (dose.regimen) review.push(dose);
+    }
+    return { current, review };
+  }, [loaded, prescriptions]);
   // A lost reply or a failed storage removal can leave a local copy of an
   // answer that is already on the pod. Its Undo must reach the pod too.
   const local = useMemo(() => {
     if (!copies.size) return copies;
-    const versions = new Map(
-      "data" in medicines ? medicines.data.map(({ iri, etag }) => [iri, etag]) : [],
-    );
     const waiting = new Map(copies);
     // Only credit the prescription that was open when the person logged this dose.
     // Keep every copy in the review queue, including conflicts found before a refresh.
     for (const [iri, { entry }] of waiting)
       if (
         !entry.etag ||
-        versions.get(entry.statement) !== entry.etag ||
+        prescriptions.get(entry.statement)?.etag !== entry.etag ||
         failures.get(entry.id) instanceof LogConflict
       )
         waiting.delete(iri);
     if (!loaded) return waiting;
     for (const dose of loaded.records) waiting.delete(dose.iri);
-    if (sentDoses !== loaded.sentDoses) for (const dose of sentDoses) waiting.delete(dose.iri);
+    if (sentDoses !== loaded.sentDoses)
+      for (const entry of sentDoses) waiting.delete(pendingDose(store, entry).iri);
     return waiting;
-  }, [copies, loaded, sentDoses, medicines, failures]);
+  }, [copies, loaded, sentDoses, prescriptions, store, failures]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a fresh read retires finished edits
   useEffect(() => {
     setEdits((current) =>
@@ -83,10 +104,15 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
   }, [loaded]);
   const doses = useMemo(() => {
     if (!loaded) return null;
-    const byKey = new Map(loaded.records.map((dose) => [keyOf(dose), dose]));
+    const byKey = new Map(current.map((dose) => [keyOf(dose), dose]));
     // After reconnecting, the device copy goes away before the next read
     // finishes. Keep the confirmed dose visible until that read catches up.
-    if (sentDoses !== loaded.sentDoses) for (const dose of sentDoses) byKey.set(keyOf(dose), dose);
+    if (sentDoses !== loaded.sentDoses)
+      for (const entry of sentDoses) {
+        if (prescriptions.get(entry.statement)?.etag !== entry.etag) continue;
+        const dose = pendingDose(store, entry);
+        byKey.set(keyOf(dose), dose);
+      }
     // A more recent choice on another device takes precedence. The unsent copy can still
     // be reviewed without making it look like the stored outcome.
     for (const { dose } of local.values())
@@ -95,7 +121,7 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
       if (dose) byKey.set(key, dose);
       else byKey.delete(key);
     return [...byKey.values()];
-  }, [loaded, edits, local, sentDoses]);
+  }, [loaded, current, prescriptions, edits, local, store, sentDoses]);
   const apply = useCallback(
     async (key: string, dose: DoseRecord | null, write: () => Promise<unknown>) => {
       const edit: Edit = { key, dose, done: false };
@@ -122,6 +148,7 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
       const input = {
         id: `dose-${crypto.randomUUID()}`,
         statement: record.iri,
+        regimen: regimenOf(record),
         outcome,
         scheduledAt,
         at,
@@ -153,12 +180,11 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
       const pending = copies.get(dose.iri);
       if (pending && sameAnswer(pending.dose, dose)) {
         const write = prepareUndo(pending.entry, local.has(dose.iri));
-        if (write) await apply(keyOf(dose), null, write);
-        return;
+        return apply(keyOf(dose), null, write);
       }
       return apply(keyOf(dose), null, () => removeDose(store, dose));
     },
     [store, apply, copies, local, prepareUndo],
   );
-  return { status: state.status, doses, log, undo, local };
+  return { status: state.status, doses, review, log, undo, local };
 }

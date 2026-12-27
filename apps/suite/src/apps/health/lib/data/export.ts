@@ -21,7 +21,7 @@ import type { Measurement, Range, WorkoutSummary } from "../model";
 import { type DoseRecord, loadDoses } from "./doses";
 import type { HealthStore } from "./metrics";
 import { isUntimed, loadMeasurements, startsAsleep } from "./metrics";
-import { type ClinicalRecord, isRecordDate, loadRecords } from "./records";
+import { type ClinicalRecord, isRecordDate, loadRecords, schedule } from "./records";
 import { metresOf, secondsOf, workoutKind } from "./workout-stats";
 
 /** Why readings or records were left out of an export. */
@@ -59,17 +59,8 @@ export const SIMPLE = {
   height: { metric: "height", unit: "cm" },
 } as const;
 
-export function schedule(
-  record: Pick<ClinicalRecord, "frequency" | "times" | "timeZone" | "repeat">,
-) {
-  const zone = record.timeZone.trim();
-  const times = new Intl.ListFormat("en-GB").format(record.times);
-  const at = zone ? `${times} (${zone})` : times;
-  if (record.frequency === "daily") return `Daily at ${at}`;
-  if (record.frequency === "weekly") return `Weekly at ${at}`;
-  if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;
-  return "As needed";
-}
+export { schedule };
+
 /** The moment of a reading, or its day alone when that is all that was recorded. */
 const effectiveOf = (entry: Measurement) =>
   isUntimed(entry) ? diaryDay(entry.at) : entry.at.toISOString();
@@ -264,7 +255,7 @@ export function toFhirRecords(
     const taken = dose.outcome === "taken";
     administrations.push({
       id: `dose-${administrations.length + 1}`,
-      name,
+      name: dose.regimen?.name ?? name,
       taken,
       effective: (taken ? dose.at : (dose.scheduledAt ?? dose.at)).toISOString(),
     });

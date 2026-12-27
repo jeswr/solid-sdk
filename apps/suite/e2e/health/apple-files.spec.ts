@@ -118,12 +118,13 @@ test("Cancel while attaching four routes keeps every link available to Undo afte
   await expect(page.getByText(/Nothing was saved/)).toHaveCount(0);
   await page.getByRole("button", { name: "Undo the workouts" }).press("Enter");
   await expect(page.getByText("Undid the workout changes from this import.")).toBeFocused();
-  await expect.poll(() => routeCount(page)).toBe(0);
+  await expect(page.getByText(/Route files stay on your pod/)).toBeVisible();
+  await expect.poll(() => routeCount(page)).toBe(4);
   await ready(page, "/health/workouts", "Workouts");
   await expect(page.getByRole("link", { name: "Stair climbing", exact: true })).toHaveCount(4);
 });
 
-test("routes require a choice, and follow both import Undo and workout deletion", async ({
+test("routes require consent, stay after import Undo and follow explicit workout deletion", async ({
   page,
 }) => {
   const zip = Buffer.from(
@@ -141,9 +142,7 @@ test("routes require a choice, and follow both import Undo and workout deletion"
   await openClimb(page);
   await expect(
     page.getByRole("button", { name: "Delete", exact: true }),
-  ).toHaveAccessibleDescription(
-    "Deleting this workout also removes any route file left by an interrupted import.",
-  );
+  ).toHaveAccessibleDescription("Unlinked route files stay on your pod.");
   await page.getByRole("link", { name: "Import an Apple Health ZIP" }).click();
   const withRoute = async () => {
     await choose(page, zip, "export.zip");
@@ -151,6 +150,7 @@ test("routes require a choice, and follow both import Undo and workout deletion"
     await expect(routes).toBeVisible();
     await expect(routes).not.toBeChecked();
     await expect(routes).toHaveAccessibleDescription(/1 route .*A route can show where you live/);
+    await expect(routes).toHaveAccessibleDescription(/Undo leaves the GPX files on your pod/);
     await routes.press("Space");
     await page
       .getByRole("button", { name: "Import 1 measurement, 3 workouts and 1 route" })
@@ -161,7 +161,8 @@ test("routes require a choice, and follow both import Undo and workout deletion"
   await withRoute();
   await page.getByRole("button", { name: "Undo the workouts" }).click();
   await expect(page.getByText("Undid the workout changes from this import.")).toBeVisible();
-  await expect.poll(() => routeCount(page)).toBe(0);
+  await expect(page.getByText(/Route files stay on your pod/)).toBeVisible();
+  await expect.poll(() => routeCount(page)).toBe(1);
   await withRoute();
   await openClimb(page);
   const map = page.getByRole("img", { name: /^Workout route with 4 points/ });

@@ -25,6 +25,10 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   The target weight is a single `schema:value` in kilograms.
 - `addRecord`, `records`, `Reminder`: health records, conditions, medications and immunisations,
   with names/notes and `sched:Reminder` timestamps. Reminder delivery belongs to HLT-01.
+- Each new Health dose keeps its medicine name and prescribed directions on the action with
+  `Details.name` and `Details.note`. A later prescription at the same address can differ.
+  Show earlier instructions for review and keep their answers separate from the new schedule.
+  Doses without these details still use the statement link and the recorded due time.
 - `gpxToWorkout`, `workouts`: ordered route points and segment-aware distance; also read
   `schema:ExerciseAction` connector documents. See root `QUESTIONS.md` for the vocabulary choice.
   A workout added by hand is one document, `workouts/<id>.ttl`, of the same shape without points
@@ -43,13 +47,12 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   `workouts/apple-<fingerprint>/route.gpx`. These folders have no per-workout index.
   The summary keeps Apple's distance and duration. Routes never contribute to the identity.
   The reader checks the track, byte count and checksum before uploading. An interrupted upload
-  can resume from an identical file. Deletion takes the route with the workout, including a
-  validated GPX at Health's exact address left by an interrupted update before linking.
-  Undo restores both as they were. Import Undo tracks the link and the file separately. It
-  removes a new link to an existing file and leaves the file in place. Only a matching upload
-  can be deleted, using its current strong ETag. A refused year write leaves receipts only for
-  files the import may have uploaded. If cancelled, a retry finishes the links for the entire
-  batch already sent.
+  can resume from an identical file. Only confirmed year writes contribute to import Undo.
+  A lost reply can leave a workout or a file in the pod. A retry recognises it without claiming
+  it for Undo. Import Undo can remove the link. It always leaves the GPX file in place because
+  another record may already link it. Explicitly deleting a workout with an attached route
+  removes that file using a strong ETag. Undo restores both. Deleting an unlinked workout leaves
+  any separate file alone. If cancelled, a retry finishes the links for the entire batch already sent.
 - `importAppleHealth(chunks, iriFor, onWorkout?)`: an async generator over extracted XML string chunks,
   yielding canonical measurements. `onWorkout` is told of each workout (`appleWorkout`), or
   undefined for one without a usable time. It normalizes Apple dates/units, skips unsupported types and
@@ -135,8 +138,8 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   existing route is verified, before writing its index. The data layer uses it to report partial
   imports; retrying with the same ID resumes that route without creating another resource.
   `saveRoute(id, xml)` writes only the file after the caller initialises Health. The destination
-  checks run before upload and the private write is confirmed afterwards. It returns `"created"`
-  for a new file and `"reused"` for an identical existing file. `readRoute(id)` returns
+  checks run before upload and the private write is confirmed afterwards. An identical private
+  file can be reused. `readRoute(id)` returns
   bounded text and a version for conditional deletion, or null if the file is missing.
   `migrate` rewrites vocabulary in an explicitly supplied existing resource once; repeat calls
   perform no PUT. Discovery of resources to migrate stays with the caller.

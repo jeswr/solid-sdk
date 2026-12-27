@@ -18,14 +18,16 @@ import {
   monthKeys,
   putDose,
   type Range,
+  type Regimen,
 } from "../model";
-import { changeShard, type HealthStore, readShard } from "./metrics";
+import { changeShard, type HealthStore, readShard, type WriteChecks } from "./metrics";
 import {
   type ClinicalRecord,
   canDelete,
   deleteRecord,
   followsSchedule,
   isRecordDate,
+  schedule,
   scheduleFor,
 } from "./records";
 
@@ -59,6 +61,7 @@ export interface DoseLogInput {
   /** Kept for a retry, so a lost response never logs the same dose twice. */
   id: string;
   statement: string;
+  regimen?: Regimen;
   medication?: string | undefined;
   outcome: DoseOutcome;
   scheduledAt: Date | null;
@@ -67,8 +70,36 @@ export interface DoseLogInput {
 export function doseIri(store: Pick<HealthStore, "base">, input: DoseLogInput): string {
   return `${store.base}${pathOf(input)}#${input.id}`;
 }
-const sameDose = (dose: DoseRecord, input: Pick<DoseRecord, "statement" | "scheduledAt">) =>
+/** A statement can change between the last read and the write to the dose month.
+ * Save the human-readable prescription with the answer, so a later read can tell. */
+export const regimenOf = (record: ClinicalRecord): Regimen => ({
+  name: record.name,
+  directions: [
+    record.dose.trim(),
+    schedule(record),
+    record.date && `From ${record.date}`,
+    record.endDate && `Until ${record.endDate}`,
+  ]
+    .filter(Boolean)
+    .join(" · "),
+});
+
+export const sameRegimen = (a?: Regimen, b?: Regimen) =>
+  !a || !b || (a.name === b.name && a.directions === b.directions);
+
+export const answersFor = (record: ClinicalRecord, logged: readonly DoseRecord[]) => {
+  const current = regimenOf(record);
+  return logged.filter(
+    (dose) => dose.statement === record.iri && sameRegimen(dose.regimen, current),
+  );
+};
+
+export const sameDose = (
+  dose: DoseRecord,
+  input: Pick<DoseRecord, "statement" | "scheduledAt" | "regimen">,
+) =>
   dose.statement === input.statement &&
+  sameRegimen(dose.regimen, input.regimen) &&
   input.scheduledAt !== null &&
   dose.scheduledAt?.getTime() === input.scheduledAt.getTime();
 /** Saves several doses of one month in one write. */
@@ -100,6 +131,7 @@ export async function logDoses(
 }
 export const sameAnswer = (a: DoseRecord, b: DoseRecord) =>
   a.statement === b.statement &&
+  sameRegimen(a.regimen, b.regimen) &&
   a.outcome === b.outcome &&
   a.at.getTime() === b.at.getTime() &&
   a.scheduledAt?.getTime() === b.scheduledAt?.getTime();
@@ -107,7 +139,7 @@ export const sameAnswer = (a: DoseRecord, b: DoseRecord) =>
 export async function removeDose(
   store: HealthStore,
   dose: DoseRecord,
-  stillQueued?: () => void,
+  queued?: WriteChecks & { requireMatch?: boolean },
 ): Promise<void> {
   await changeShard(
     store,
@@ -116,13 +148,13 @@ export async function removeDose(
       // Only an online tap can be saved under an existing address. The offline
       // sender always creates its own ID. Check the answer on every attempt.
       const match = doses(document).find(
-        (other) => other.iri === dose.iri || (!stillQueued && sameDose(other, dose)),
+        (other) => other.iri === dose.iri || (!queued && sameDose(other, dose)),
       );
-      if (!match) return false;
-      if (!sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
+      if (!match && !queued?.requireMatch) return false;
+      if (!match || !sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
       return dropDose(document, match.iri);
     },
-    { folder: "doses/", onAttempt: stillQueued },
+    { folder: "doses/", ...queued },
   );
 }
 /**
@@ -194,7 +226,7 @@ export function scheduledDoses(
   end: Date,
   now: Date,
 ): ScheduledDose[] {
-  const own = logged.filter((dose) => dose.statement === record.iri);
+  const own = answersFor(record, logged);
   const exact = new Map(own.map((dose) => [dose.scheduledAt?.getTime(), dose]));
   const today = shift(now, 0);
   const since = record.scheduleChanged;
@@ -258,13 +290,9 @@ export function doseHistory(
 ): ScheduledDose[] {
   const due = scheduledDoses(record, logged, start, end, now);
   const shown = new Set(due.map(({ dose }) => dose?.iri));
-  const others = logged.flatMap((dose): ScheduledDose[] => {
+  const others = answersFor(record, logged).flatMap((dose): ScheduledDose[] => {
     const { scheduledAt, outcome: state } = dose;
-    return dose.statement === record.iri &&
-      scheduledAt &&
-      scheduledAt >= start &&
-      scheduledAt < end &&
-      !shown.has(dose.iri)
+    return scheduledAt && scheduledAt >= start && scheduledAt < end && !shown.has(dose.iri)
       ? [{ record, scheduledAt, dose, state }]
       : [];
   });
@@ -329,9 +357,7 @@ export function adherence(
   now: Date,
   days = 7,
 ): Adherence | null {
-  const first = logged
-    .filter((dose) => dose.statement === record.iri)
-    .map((dose) => (dose.scheduledAt ?? dose.at).getTime());
+  const first = answersFor(record, logged).map((dose) => (dose.scheduledAt ?? dose.at).getTime());
   if (!first.length) return null;
   const began = shift(new Date(Math.min(...first)), 0);
   const changed = record.scheduleChanged ? shift(record.scheduleChanged, 0) : began;
@@ -353,8 +379,8 @@ export function adherence(
 }
 /** Doses taken as needed, newest first. */
 export function asNeededDoses(record: ClinicalRecord, logged: readonly DoseRecord[]) {
-  return logged
-    .filter((dose) => dose.statement === record.iri && dose.scheduledAt === null)
+  return answersFor(record, logged)
+    .filter((dose) => dose.scheduledAt === null)
     .sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 /** The day `at` falls on in a medication's schedule, which counts days in its own time zone. */

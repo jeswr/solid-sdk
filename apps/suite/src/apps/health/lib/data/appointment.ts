@@ -1,9 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { diaryDay, shift } from "../diary-time";
 import type { Measurement, MetricKind, Range } from "../model";
 import type { DiaryEntry } from "./diary";
-import { type DoseRecord, isCurrent, loadDoses, scheduledDoses } from "./doses";
+import { answersFor, type DoseRecord, isCurrent, loadDoses, scheduledDoses } from "./doses";
 import { type PressurePair, pairBloodPressure } from "./export";
 import {
   type HealthStore,
@@ -88,7 +89,7 @@ export function dosesTaken(
   now: Date,
 ): DoseCount | null {
   const when = (dose: DoseRecord) => dose.scheduledAt ?? dose.at;
-  const own = logged.filter((dose) => dose.statement === record.iri);
+  const own = answersFor(record, logged);
   const inside = own.filter((dose) => when(dose) >= range.start && when(dose) < range.end);
   const outcomes = (doses: readonly DoseRecord[]) => {
     const taken = doses.filter(({ outcome }) => outcome === "taken").length;

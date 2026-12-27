@@ -26,6 +26,7 @@ import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { containerExists } from "@/lib/existing-container";
 import { mapConcurrent } from "@/lib/parallel";
+import { completedPut, PutCompletedAfterSignOut } from "@/lib/session/account-fetch";
 import { gpxToWorkout } from "./gpx.js";
 import {
   addMeasurement,
@@ -53,8 +54,8 @@ export interface WriteOptions {
   readonly confirm?: boolean;
   /** Last synchronous check after serialization and privacy checks, just before the PUT. */
   readonly onAttempt?: (() => void) | undefined;
-  /** Only a PUT that might have landed despite the error needs an Undo receipt. */
-  readonly onUnconfirmed?: (() => void) | undefined;
+  /** The pod acknowledged this PUT, even if the original session now rejects its reply. */
+  readonly onAccepted?: () => void;
 }
 export class HealthIoError extends Error {
   constructor(
@@ -229,14 +230,12 @@ export function createHealthStore(
         }),
         "write",
       );
+      if (!completedPut(written)) throw new HealthIoError(written.status, "write");
+      options.onAccepted?.();
       if (options.confirm !== false) await confirm(url, written);
       return written;
     } catch (error) {
-      if (
-        !(error instanceof HealthIoError && error.status < 500) &&
-        !(error instanceof HealthPrivacyError && error.removed)
-      )
-        options.onUnconfirmed?.();
+      if (error instanceof PutCompletedAfterSignOut) options.onAccepted?.();
       throw error;
     }
   }
@@ -483,26 +482,18 @@ export function createHealthStore(
     };
   }
   /** The caller initialises Health once for its batch. Check every route's own folder and file. */
-  async function saveRoute(key: string, xml: string, onUnconfirmed?: () => void) {
+  async function saveRoute(key: string, xml: string) {
     const path = `workouts/${id(key)}/`;
     await verifyDestination(resolve(path));
     await createContainer(path);
     try {
-      await put(
-        `${path}route.gpx`,
-        xml,
-        "application/gpx+xml",
-        { create: true },
-        { onUnconfirmed },
-      );
-      return "created" as const;
+      await put(`${path}route.gpx`, xml, "application/gpx+xml", { create: true });
     } catch (error) {
       if (!(error instanceof HealthIoError && error.operation === "write" && error.status === 412))
         throw error;
       // Resume only an identical upload, with the same privacy check as a new one.
       if ((await readRoute(key))?.xml !== xml) throw error;
       await confirm(resolve(`${path}route.gpx`), undefined);
-      return "reused" as const;
     }
   }
   /** Saves a route and its entry, which is made from the route unless there is one to put back. */

@@ -10,6 +10,7 @@ import {
   editReading,
   emptyHealthDocument,
   firstAppleIdentity,
+  type HealthDocument,
   HealthIoError,
   importAppleHealth,
   type Measurement,
@@ -68,10 +69,10 @@ export interface WorkoutProgress {
   known: number;
   leftOut: number;
   tooMany: number;
-  /** Those this import saved, or may have saved when an answer was lost. Undo needs them. */
+  /** Only confirmed changes can be undone. */
   saved: readonly SavedWorkout[];
   routes: RouteCounts;
-  /** Confirmed updates, and fields to undo including any whose reply was lost. */
+  /** Confirmed updates and the fields they changed. */
   updated: number;
   filled: readonly WorkoutFill[];
 }
@@ -96,11 +97,16 @@ export class PartialImportError extends Error {
       ...(workouts.updated ? [some(workouts.updated, "workout update")] : []),
     ].join(" and ");
     const denied = cause instanceof HealthIoError && cause.status === 403;
-    super(
-      denied
-        ? `Import stopped. ${samplesWritten || workouts.written || workouts.updated ? `${saved} saved. ` : ""}Your pod refused the change. Check your write access before trying again.`
-        : `Import stopped. ${saved} saved. What was saved is kept. You can safely import the whole file again: nothing is saved twice.`,
-    );
+    const totals =
+      samplesWritten || workouts.written || workouts.updated || (!denied && !workouts.read)
+        ? `${saved} saved. `
+        : "";
+    const reason = denied
+      ? "Your pod refused the change. Check your write access before trying again."
+      : workouts.read
+        ? "Health couldn't confirm the last save. Check your pod before trying again. Undo covers only confirmed workout changes."
+        : "Check your pod before trying again. You can import the same file again without making duplicates.";
+    super(`Import stopped. ${totals}${reason}`);
   }
 }
 type FromFile = Measurement | AppleReading;
@@ -124,11 +130,13 @@ const nameOf = (iri: string) => iri.slice(iri.indexOf("#") + 1);
 /**
  * The readings by the month they are kept in. A spreadsheet's times are the reader's own, so near
  * the end of a month the same row can fall in another one when the file is imported in another
- * time zone. A row that is known in the month next door stays there.
+ * time zone. A row that is known in the month next door stays there. Restore
+ * can inspect the same boundary reads for matches with different addresses.
  */
 export async function byKnownMonth<T extends FromFile>(
   store: HealthStore,
   samples: readonly T[],
+  inspect?: (month: string, document: HealthDocument) => void,
 ): Promise<Map<string, T[]>> {
   const groups = byMonth(samples);
   const names = new Map<string, Set<string>>();
@@ -137,7 +145,10 @@ export async function byKnownMonth<T extends FromFile>(
     if (found) return found;
     const shard = await readShard(store, pathOf(month));
     const all = new Set<string>();
-    if (shard) for (const { subject } of shard.document) all.add(nameOf(subject.value));
+    if (shard) {
+      inspect?.(month, shard.document);
+      for (const { subject } of shard.document) all.add(nameOf(subject.value));
+    }
     names.set(month, all);
     return all;
   };
@@ -509,11 +520,6 @@ export async function importHealth(
         count.tooMany += tooMany;
         report();
         signal?.throwIfAborted();
-      },
-      ({ added, filled }) => {
-        // Receipts for Undo only. Don't include uncertain edits in saved totals.
-        count.saved = [...count.saved, ...added];
-        count.filled = [...count.filled, ...filled];
       },
       options.routes ? { files: options.routes, signal, onRoutes: options.onRoutes } : { signal },
     );

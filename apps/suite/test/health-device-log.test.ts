@@ -9,17 +9,24 @@ import {
   type PendingEntry,
   type PendingReading,
   pendingDose,
+  prepareDoseUndo,
   sendEntry,
   stillWaiting,
-  undoEntry,
   waiting,
   writeManual,
 } from "../src/apps/health/lib/browser/pending";
-import { doseRange, loadDoses, logDoses, removeDose } from "../src/apps/health/lib/data/doses";
+import {
+  doseRange,
+  loadDoses,
+  logDoses,
+  removeDose,
+  scheduledDoses,
+} from "../src/apps/health/lib/data/doses";
 import type { HealthStore } from "../src/apps/health/lib/data/metrics";
 import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { HealthIoError } from "../src/apps/health/lib/model";
+import { HealthPrivacyError } from "../src/apps/health/lib/model/privacy";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import {
   allowDeviceWrites,
@@ -28,10 +35,14 @@ import {
 } from "../src/lib/session/device-storage";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { countKeptChanges, keptChangesPhrase } from "../src/shell/lib/settings-offline";
+import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { eventually } from "./health-ui-harness";
 
 const { useDeviceLog } = await import("../src/apps/health/state/device-log");
+const { ShellPodSessionProvider, usePodSessionState } = await import(
+  "../src/lib/session/shell-pod-session"
+);
 
 const root = "https://device.test/";
 const owner = `${root}profile#me`;
@@ -70,13 +81,136 @@ async function tab(store: HealthStore, active = () => true) {
       finished();
     }
   }
+  let device!: ReturnType<typeof useDeviceLog>;
   function Sender() {
-    const device = useDeviceLog(session, store, true, write);
+    device = useDeviceLog(session, store, true, write);
     return h("p", null, device.sentDoses.length);
   }
   const view = await mount(h(Sender));
-  return { ...view, finished };
+  return {
+    ...view,
+    finished,
+    get device() {
+      return device;
+    },
+  };
 }
+
+it("retains the reading when the privacy check removed it before sign-out", async () => {
+  const store = createHealthDataStore(createDemoPod({ root }).fetch, root, owner);
+  let active = true;
+  keepEntry(account, reading);
+  vi.spyOn(store, "write").mockImplementationOnce(async (_path, _document, _condition, checks) => {
+    checks?.onAccepted?.();
+    active = false;
+    throw new HealthPrivacyError(true);
+  });
+  await expect(sendEntry(store, { ...account, active: () => active }, reading)).rejects.toThrow(
+    HealthPrivacyError,
+  );
+  expect(waiting(account).entries).toEqual([reading]);
+});
+
+it.each([
+  "accepted",
+  "updated",
+  "checking",
+  "replacement",
+  "refused",
+  "pending",
+  "folder",
+  "read",
+  "lost",
+] as const)("settles only the original reading when the shell ends the session during a PUT (%s)", async (result) => {
+  const pod = createDemoPod({ root });
+  const user = {
+    id: "demo",
+    kind: "demo",
+    name: "Example",
+    webId: owner,
+    storageUrl: root,
+  } as const;
+  const path = "observations/2026-11.ttl";
+  if (result === "updated") {
+    const before = createHealthDataStore(pod.fetch, root, owner);
+    await writeManual(
+      before,
+      owner,
+      manualReadings(before, { ...reading, id: crypto.randomUUID() }),
+    );
+  }
+  let active = true;
+  let accepted = false;
+  let session!: PodSession;
+  function Capture() {
+    const state = usePodSessionState();
+    if (state.status === "ready") session = state.session;
+    return null;
+  }
+  const changed = { ...reading, note: "Replacement" };
+  const accounts: AccountsContextValue = {
+    active: user,
+    accounts: [user],
+    status: "ready",
+    isActiveAccount: () => active,
+    fetchFor: () => accounts.fetch,
+    fetch: async (input, init) => {
+      if (accepted) active = false; // Sign out as the post-write privacy check starts.
+      if (result === "read" && !init?.method) active = false;
+      const put = init?.method === "PUT";
+      if (put && String(input).endsWith(path)) {
+        if (result === "refused" || result === "pending") {
+          active = false;
+          return new Response(null, { status: result === "refused" ? 403 : 202 });
+        }
+        const reply = await pod.fetch(input, init);
+        expect(reply.ok).toBe(true);
+        if (result === "updated") expect(reply.status).toBe(205);
+        if (result === "lost") {
+          active = false;
+          throw new TypeError("Failed to fetch");
+        }
+        accepted = true;
+        if (result === "replacement") {
+          localStorage.removeItem(localStorage.key(0) as string);
+          keepEntry(account, changed);
+        }
+        if (result !== "checking") active = false;
+        return reply;
+      }
+      const reply = await pod.fetch(input, init);
+      if (put && result === "folder" && reply.ok) active = false;
+      return reply;
+    },
+    signIn: vi.fn(),
+    signInDemo: vi.fn(),
+    signInWith: vi.fn(),
+    add: vi.fn(),
+    switchTo: vi.fn(),
+    signOut: vi.fn(),
+    signOutAll: vi.fn(),
+    reauth: vi.fn(),
+  };
+  await mount(h(ShellPodSessionProvider, { accounts, children: h(Capture) }));
+  const store = createHealthDataStore(session.fetch, root, owner);
+  keepEntry(session, reading);
+  const other = { ...account, webId: `${root}other#me` };
+  keepEntry(other, reading);
+  await expect(sendEntry(store, session, reading)).rejects.toThrow();
+  expect(active).toBe(false);
+  await expect(session.fetch(store.base + path)).rejects.toThrow("Sign in to continue");
+  expect(waiting(other).entries).toEqual([reading]);
+  expect(waiting(account).entries).toEqual(
+    result === "replacement" ? [changed] : accepted ? [] : [reading],
+  );
+  if (result === "accepted" || result === "updated") {
+    const next = createHealthDataStore(pod.fetch, root, owner);
+    const saved = await next.read(path);
+    await next.remove(path, saved.etag as string);
+    expect(await sendEntry(next, account, reading)).toBe(false);
+    await expect(next.read(path)).rejects.toMatchObject({ status: 404 });
+  }
+});
 
 it.each([
   "same",
@@ -161,6 +295,94 @@ it("serializes different entries when two tabs read the queue in different order
   expect(waiting(account).entries).toEqual([]);
   const { document } = await read("observations/2026-11.ttl");
   expect([...document.observations]).toHaveLength(4);
+});
+
+it.each([
+  "saved",
+  "corrected",
+  "replaced",
+] as const)("honours Undo in a second tab while the first sends a dose (%s)", async (result) => {
+  const { store, entry, logged } = await medicine();
+  keepEntry(account, entry);
+  const write = store.write;
+  const hold = deferred<void>();
+  const writes = vi.spyOn(store, "write").mockImplementationOnce(async (...args) => {
+    await hold.promise;
+    const reply = await write(...args);
+    if (result === "corrected")
+      await logDoses({ ...store, write }, owner, [
+        { ...pendingDose(store, entry), id: entry.id, outcome: "skipped" },
+      ]);
+    if (result === "replaced") {
+      localStorage.clear();
+      keepEntry(account, { ...entry, outcome: "skipped" });
+    }
+    return reply;
+  });
+  try {
+    const a = await tab(store);
+    await eventually(() => expect(writes).toHaveBeenCalledOnce());
+    const b = await tab(store);
+    await eventually(() => expect(b.device.sending).toBe(true));
+    const [copy] = b.device.entries;
+    if (copy?.type !== "dose") throw new Error("Missing dose in the second tab");
+    const undo = b.device.prepareUndo(copy, true);
+    expect(undo).toBeTypeOf("function");
+    await act(async () => hold.resolve());
+    await eventually(() => expect(a.finished).toHaveBeenCalledOnce());
+    await eventually(() => expect(b.finished).toHaveBeenCalledOnce());
+    if (result === "saved") {
+      await act(async () => {
+        await undo?.();
+      });
+      expect(await logged()).toEqual([]);
+      expect(writes).toHaveBeenCalledTimes(2);
+    } else {
+      await act(async () => {
+        await expect(undo?.()).rejects.toMatchObject({ status: 412 });
+      });
+      expect(await logged()).toMatchObject([
+        { outcome: result === "corrected" ? "skipped" : "taken" },
+      ]);
+      expect(writes).toHaveBeenCalledOnce();
+    }
+    expect(waiting(account).entries).toEqual(
+      result === "replaced" ? [{ ...entry, outcome: "skipped" }] : [],
+    );
+  } finally {
+    hold.resolve();
+  }
+});
+
+it("only reconciles an Undo tapped while queued, and only against the exact saved ID", async () => {
+  const { store, entry, logged } = await medicine();
+  const stale = prepareDoseUndo(store, account, entry, true);
+  keepEntry(account, entry);
+  const undo = prepareDoseUndo(store, account, entry, true);
+  await sendEntry(store, account, entry);
+  await expect(stale()).rejects.toMatchObject({ status: 412 });
+  const [saved] = await logged();
+  if (!saved) throw new Error("Missing dose");
+  await removeDose(store, saved);
+  await logDoses(store, owner, [{ ...saved, id: "other" }]);
+  await expect(undo()).rejects.toMatchObject({ status: 412 });
+  expect(await logged()).toMatchObject([{ iri: expect.stringMatching(/#other$/) }]);
+});
+
+it("rechecks the device copy on a retry of an Undo after a send in another tab", async () => {
+  const { store, entry, logged } = await medicine();
+  keepEntry(account, entry);
+  const undo = prepareDoseUndo(store, account, entry, true);
+  await sendEntry(store, account, entry);
+  const replacement = { ...entry, outcome: "skipped" as const };
+  const writes = vi.spyOn(store, "write").mockImplementationOnce(async () => {
+    keepEntry(account, replacement);
+    throw new HealthIoError(412, "write");
+  });
+  await expect(undo()).rejects.toMatchObject({ status: 412 });
+  expect(writes).toHaveBeenCalledOnce();
+  expect(waiting(account).entries).toEqual([replacement]);
+  expect(await logged()).toMatchObject([{ outcome: "taken" }]);
 });
 
 it.each([true, false])("lets only one tab send an as-needed dose (Web Locks %s)", async (locks) => {
@@ -398,7 +620,7 @@ it("does not split a paired reading when there is one space in the month", async
   await expect(writeManual(store, owner, manualReadings(store, reading))).rejects.toThrow("10,000");
   expect(write).not.toHaveBeenCalled();
 });
-async function medicine() {
+async function medicine(dose = "") {
   const { fetch } = createDemoPod({ root });
   const reads: string[] = [];
   const store = createHealthDataStore(
@@ -411,7 +633,7 @@ async function medicine() {
   );
   const draft = {
     name: "Example",
-    dose: "",
+    dose,
     note: "",
     date: "2026-10-01",
     frequency: "daily",
@@ -442,6 +664,50 @@ async function medicine() {
   reads.length = 0;
   return { store, record, entry, reads, logged: () => loadDoses(store, doseRange(new Date(at))) };
 }
+it("does not credit a different regimen installed between the last prescription read and PUT", async () => {
+  const { store, entry, record, logged } = await medicine("5 mg");
+  keepEntry(account, entry);
+  const write = store.write;
+  vi.spyOn(store, "write").mockImplementationOnce(async (...args) => {
+    await saveRecord(
+      store,
+      owner,
+      "medications",
+      "example",
+      { ...record, dose: "10 mg" },
+      { etag: entry.etag as string },
+      new Date(at),
+    );
+    return write(...args);
+  });
+  await sendEntry(store, account, entry);
+  const [current] = await loadRecords(store, "medications");
+  if (!current) throw new Error("Missing prescription");
+  const answers = await logged();
+  const window = doseRange(new Date(at));
+  const state = (prescription: typeof record) =>
+    scheduledDoses(prescription, answers, window.start, window.end, new Date(at)).find(
+      ({ scheduledAt }) => scheduledAt.toISOString() === entry.scheduledAt,
+    );
+  expect(current.dose).toBe("10 mg");
+  expect(state(current)?.dose).toBeNull();
+  expect(state(record)?.state).toBe("taken");
+  expect(answers).toHaveLength(1);
+  // Answering the new prescription keeps the original available for review.
+  await keepAndSend(store, { ...entry, id: `dose-${crypto.randomUUID()}`, etag: current.etag });
+  const both = await logged();
+  expect(both).toHaveLength(2);
+  expect(both.map(({ regimen }) => regimen?.directions.split(" · ")[0]).sort()).toEqual([
+    "10 mg",
+    "5 mg",
+  ]);
+  if (!answers[0]) throw new Error("Lost the original dose");
+  await removeDose(store, answers[0]);
+  expect(await logged()).toMatchObject([
+    { regimen: { directions: expect.stringContaining("10 mg") } },
+  ]);
+});
+
 it("rechecks both the medicine and the scheduled dose before sending, including across months", async () => {
   const { store, entry, logged, record } = await medicine();
   await keepAndSend(store, entry);
@@ -493,7 +759,8 @@ it("does not undo a different dose recorded at the same instant while a copy is 
   keepEntry(account, entry);
   const answer = pendingDose(store, entry);
   await logDoses(store, owner, [{ ...answer, id: "different" }]);
-  await undoEntry(store, account, entry);
+  const undo = prepareDoseUndo(store, account, entry, false);
+  await undo();
   expect(await logged()).toMatchObject([{ iri: expect.stringMatching(/#different$/) }]);
   expect(waiting(account).entries).toEqual([]);
 });

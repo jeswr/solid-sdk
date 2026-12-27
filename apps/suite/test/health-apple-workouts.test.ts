@@ -438,29 +438,35 @@ it("undoes calories added to an older workout without undoing the owner's later 
   expect(puts).toEqual([YEAR]);
 });
 
-it("keeps a replacement calorie value or a deletion when undoing an interrupted update", async () => {
+it.each([
+  true,
+  false,
+])("keeps a replacement calorie value or deletion after an update (lost reply: %s)", async (interrupted) => {
   let lost = false;
   const { run, all, store, fetch } = setup((url, method) =>
     lost && method === "PUT" && url === YEAR ? "lose" : undefined,
   );
   await run();
-  lost = true;
-  const stopped = await run({ xml: WITH_CALORIES }).then(
-    () => expect.fail("The response was lost"),
-    (error: PartialImportError) => error.progress.workouts,
-  );
+  lost = interrupted;
+  const stopped = interrupted
+    ? await run({ xml: WITH_CALORIES }).then(
+        () => expect.fail("The response was lost"),
+        (error: PartialImportError) => error.progress.workouts,
+      )
+    : (await run({ xml: WITH_CALORIES })).workouts;
   lost = false;
   const watch = (await all())[1] as WorkoutSummary;
-  expect(stopped.filled).toEqual([{ iri: watch.iri, calories: 312.5 }]);
-  expect(stopped.updated).toBe(0);
+  expect(watch.calories).toBe(312.5);
+  expect(stopped.filled).toEqual(interrupted ? [] : [{ iri: watch.iri, calories: 312.5 }]);
+  expect(stopped.updated).toBe(interrupted ? 0 : 1);
   const { document, etag } = await store.read(YEAR);
   new WorkoutEnergy(watch.iri, document, DataFactory).kilocalories = 99;
   await store.write(YEAR, document, { etag: etag as string });
   const undo = () => undoAppleWorkouts(store, stopped.saved, stopped.filled);
-  expect(await undo()).toBe(1);
+  expect(await undo()).toBe(interrupted ? 0 : 1);
   expect((await all())[1]?.calories).toBe(99);
   await deleteWorkout(store, watch, fetch);
-  expect(await undo()).toBe(1);
+  expect(await undo()).toBe(interrupted ? 0 : 1);
   expect(await all()).toHaveLength(2);
 });
 
@@ -492,10 +498,13 @@ it("keeps what it may have saved when the answer is lost, and says what was", as
   expect(stopped.message).toContain("1 measurement and 1 workout saved.");
   const { workouts } = stopped.progress;
   expect(workouts).toMatchObject({ written: 1 });
-  expect(workouts.saved).toHaveLength(4);
+  expect(workouts.saved).toHaveLength(1);
+  expect(workouts.saved[0]?.start?.getUTCFullYear()).toBe(2024);
+  const unconfirmed = (await all()).filter((w) => w.start?.getUTCFullYear() === 2026);
+  expect(unconfirmed).toHaveLength(3);
   failing = false;
   expect(await undoAppleWorkouts(store, workouts.saved)).toBe(0);
-  expect(await all()).toEqual([]);
+  expect(await all()).toEqual(unconfirmed);
 });
 
 const many = (count: number): AppleWorkout[] =>

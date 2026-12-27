@@ -94,7 +94,93 @@ function interrupted(value: unknown) {
 }
 
 describe("linking Apple routes to their original workouts", () => {
-  it("reports a lost year reply even without a listener for incomplete imports", async () => {
+  it("leaves a pre-existing GPX untouched if its create conflict reply is lost", async () => {
+    const url = await expected();
+    let dropped = false;
+    const { store, run, pod, calls } = setup((inner) => async (input, init) => {
+      const response = await inner(input, init);
+      if (String(input) === url && init?.method === "PUT" && response.status === 412) {
+        dropped = true;
+        throw new TypeError("Connection lost before receiving the conflict");
+      }
+      return response;
+    });
+    await store.initialize();
+    await store.saveRoute(`apple-${await fingerprint(hike().identity)}`, xml);
+    const failed = interrupted(await run(files()).catch((error) => error));
+    expect(dropped).toBe(true);
+    await undoAppleWorkouts(store, failed.saved, failed.filled);
+    expect(pod.has(url)).toBe(true);
+    expect(await (await pod.fetch(url)).text()).toBe(xml);
+    expect(calls.filter((call) => call.url === url && call.method === "DELETE")).toEqual([]);
+    expect(failed.saved).toEqual([]);
+    expect(failed.filled).toEqual([]);
+  });
+
+  it.each([
+    503,
+    202,
+    "lost",
+  ] as const)("does not let an uncertain year update undo a later import of the same calories (%s)", async (reply) => {
+    let fail = false;
+    const { run, store, first } = setup((inner) => async (input, init) => {
+      if (fail && String(input) === year && init?.method === "PUT") {
+        if (reply === "lost") {
+          await inner(input, init);
+          throw new TypeError("Lost reply");
+        }
+        return new Response(null, { status: reply });
+      }
+      return inner(input, init);
+    });
+    await run(undefined, [{ ...hike(), calories: undefined }]);
+    fail = true;
+    const failed = interrupted(await run().catch((error) => error));
+    fail = false;
+    const retry = await run();
+    expect(retry.workouts.updated).toBe(reply === "lost" ? 0 : 1);
+    await undoAppleWorkouts(store, failed.saved, failed.filled);
+    expect((await first()).calories).toBe(hike().calories);
+    expect(failed.updated).toBe(0);
+    expect(failed.saved).toEqual([]);
+    expect(failed.filled).toEqual([]);
+  });
+
+  it("leaves an upload in place even when another tab links it after Undo reads the year", async () => {
+    const { run, store, first, pod, calls } = setup();
+    await run();
+    vi.spyOn(store, "write").mockRejectedValueOnce(new HealthIoError(403, "write"));
+    const failed = interrupted(await run(files()).catch((error) => error));
+    const url = await expected();
+    expect(pod.has(url)).toBe(true);
+    const read = store.read;
+    const link = async () => expect((await run(files())).workouts.routes.linked).toBe(1);
+    const reads = vi.spyOn(store, "read").mockImplementationOnce(async (...args) => {
+      const before = await read(...args);
+      await link();
+      return before;
+    });
+    await undoAppleWorkouts(store, failed.saved, failed.filled);
+    const checked = reads.mock.calls.length;
+    reads.mockRestore();
+    if (!checked) await link();
+    expect((await first()).gpx).toBe(url);
+    expect(pod.has(url)).toBe(true);
+    expect(calls.filter((call) => call.url === url && call.method === "DELETE")).toEqual([]);
+  });
+
+  it("keeps a confirmed route file when undoing the new workout and its link", async () => {
+    const { run, store, all, pod, calls } = setup();
+    const { workouts } = await run(files());
+    const url = await expected();
+    expect(workouts.routes.linked).toBe(1);
+    expect(await undoAppleWorkouts(store, workouts.saved)).toBe(0);
+    expect(await all()).toEqual([]);
+    expect(pod.has(url)).toBe(true);
+    expect(calls.filter((call) => call.url === url && call.method === "DELETE")).toEqual([]);
+  });
+
+  it("reports a lost year reply without any confirmation", async () => {
     const { store } = setup((inner) => async (input, init) => {
       const response = await inner(input, init);
       if (String(input) === year && init?.method === "PUT") throw new Error("Lost reply");
@@ -153,7 +239,8 @@ describe("linking Apple routes to their original workouts", () => {
     expect((await all()).filter((entry) => entry.gpx)).toHaveLength(4);
     expect(await undoAppleWorkouts(store, [], result.workouts.filled)).toBe(0);
     expect(await all()).toHaveLength(found.length);
-    for (const { url } of putFiles()) expect(pod.has(url)).toBe(false);
+    expect((await all()).filter((entry) => entry.gpx)).toEqual([]);
+    for (const { url } of putFiles()) expect(pod.has(url)).toBe(true);
   });
   it.each([
     false,
@@ -185,7 +272,7 @@ describe("linking Apple routes to their original workouts", () => {
     expect((await first()).calories).toBe(hike().calories);
     expect(failed.filled).toEqual([]);
   });
-  it("keeps only the four file receipts when the year cannot be read again after a conflict", async () => {
+  it("keeps four files and no Undo receipts after a conflict followed by a failed read", async () => {
     const { run, store, pod, putFiles, all } = setup();
     const found = [hike(), hike(1), hike(2), hike(3)];
     const controller = new AbortController();
@@ -198,14 +285,14 @@ describe("linking Apple routes to their original workouts", () => {
       await run(files(), found, controller.signal).catch((error) => error),
     );
     expect(failed.saved).toEqual([]);
-    expect(failed.filled).toHaveLength(4);
+    expect(failed.filled).toEqual([]);
     expect(failed.updated).toBe(0);
     expect(putFiles()).toHaveLength(4);
     expect(await undoAppleWorkouts(store, failed.saved, failed.filled)).toBe(0);
-    for (const { url } of putFiles()) expect(pod.has(url)).toBe(false);
+    for (const { url } of putFiles()) expect(pod.has(url)).toBe(true);
     expect(await all()).toHaveLength(0);
   });
-  it("can remove an uploaded file after a refusal without undoing a later energy update", async () => {
+  it("keeps an uploaded file and a later energy update after a refusal", async () => {
     const { run, store, pod, first } = setup();
     await run(undefined, [{ ...hike(), calories: undefined }]);
     vi.spyOn(store, "write").mockRejectedValueOnce(new HealthIoError(403, "write"));
@@ -214,7 +301,8 @@ describe("linking Apple routes to their original workouts", () => {
     expect(pod.has(await expected())).toBe(true);
     await run();
     expect(await undoAppleWorkouts(store, failed.saved, failed.filled)).toBe(0);
-    expect(pod.has(await expected())).toBe(false);
+    expect(failed.filled).toEqual([]);
+    expect(pod.has(await expected())).toBe(true);
     expect((await first()).calories).toBe(hike().calories);
   });
   it("does not own a concurrent create of the same year, even when the bytes match", async () => {
@@ -234,7 +322,8 @@ describe("linking Apple routes to their original workouts", () => {
     vi.spyOn(store, "write").mockRejectedValueOnce(new HealthIoError(403, "write"));
     const refused = interrupted(await run(files()).catch((error) => error));
     await run(files());
-    expect(await undoAppleWorkouts(store, refused.saved, refused.filled)).toBe(1);
+    expect(refused.filled).toEqual([]);
+    expect(await undoAppleWorkouts(store, refused.saved, refused.filled)).toBe(0);
     expect((await first()).gpx).toBe(await expected());
     expect(pod.has(await expected())).toBe(true);
   });
@@ -302,8 +391,8 @@ describe("linking Apple routes to their original workouts", () => {
     expect(await all()).toEqual([]);
     expect(await (await pod.fetch(await expected())).text()).toBe("different");
   });
-  it("cleans up a new file if another device deletes the workout before the link lands", async () => {
-    const { run, store, first, fetch, pod, all } = setup();
+  it("leaves the upload if another device deletes the workout before the link lands", async () => {
+    const { run, store, first, fetch, pod, all, calls } = setup();
     await run();
     const old = await first();
     vi.spyOn(store, "write").mockImplementationOnce(async () => {
@@ -312,7 +401,8 @@ describe("linking Apple routes to their original workouts", () => {
     });
     const result = await run(files());
     expect(result.workouts.leftOut).toBe(1);
-    expect(pod.has(await expected())).toBe(false);
+    expect(pod.has(await expected())).toBe(true);
+    expect(calls.filter((item) => item.method === "DELETE")).toEqual([]);
     expect(await all()).toHaveLength(0);
   });
   it("reuses the same upload after an ETag race and preserves a concurrent edit", async () => {
@@ -370,14 +460,14 @@ describe("linking Apple routes to their original workouts", () => {
       undoAppleWorkouts(store, [], [{ iri: "https://another.test/file#it", calories: 10 }]),
     ).rejects.toThrow("Not an Apple workout");
   });
-  it("undoes a new workout and the route a resumed import filled in on it together", async () => {
+  it("undoes a new workout and the route link filled in on a retry together", async () => {
     const { run, store, all, pod } = setup();
     const added = (await run()).workouts.saved;
     const filled = (await run(files())).workouts.filled;
     expect(filled).toHaveLength(1);
     expect(await undoAppleWorkouts(store, added, filled)).toBe(0);
     expect(await all()).toEqual([]);
-    expect(pod.has(await expected())).toBe(false);
+    expect(pod.has(await expected())).toBe(true);
   });
   it("keeps a later attachment if the import being undone never supplied its route", async () => {
     const { run, store, first, pod } = setup();
@@ -387,7 +477,7 @@ describe("linking Apple routes to their original workouts", () => {
     expect((await first()).gpx).toBe(await expected());
     expect(pod.has(await expected())).toBe(true);
   });
-  it("retains the receipt of an already uploaded route if consent is withdrawn on a retry", async () => {
+  it("leaves an already uploaded route alone if consent is withdrawn on a retry", async () => {
     let refused = true;
     const { run, store, all, pod } = setup(
       (inner) => async (input, init) =>
@@ -400,13 +490,15 @@ describe("linking Apple routes to their original workouts", () => {
     const added = (await run()).workouts.saved;
     expect(added[0]?.gpx).toBeUndefined();
     expect(pod.has(await expected())).toBe(true);
-    // The import view merges saved workouts by address, retaining the first upload's digest.
+    // Retrying must not grant removal rights over the earlier upload.
+    expect(attempted.saved).toEqual([]);
+    expect(attempted.filled).toEqual([]);
     const retried = added.map((workout) => ({
       ...attempted.saved.find((previous) => previous.iri === workout.iri),
       ...workout,
     }));
     expect(await undoAppleWorkouts(store, retried)).toBe(0);
-    expect(pod.has(await expected())).toBe(false);
+    expect(pod.has(await expected())).toBe(true);
     expect(await all()).toEqual([]);
   });
   it("does not touch files without consent, then fills just the route and calories, once, and undoes both", async () => {
@@ -458,7 +550,8 @@ describe("linking Apple routes to their original workouts", () => {
     });
     expect(await undoAppleWorkouts(store, workouts.saved, workouts.filled)).toBe(0);
     expect(await first()).toEqual({ ...old, name: "Sunnier", note: "Mine" });
-    expect(pod.has(route)).toBe(false);
+    expect(pod.has(route)).toBe(true);
+    expect(calls.some(({ method }) => method === "DELETE")).toBe(false);
     expect(
       new WorkoutFile(old.iri, (await store.read(year)).document, DataFactory).format,
     ).toBeUndefined();
@@ -482,8 +575,9 @@ describe("linking Apple routes to their original workouts", () => {
     expect(calls.some((c) => c.url.endsWith("/index.ttl") || c.url.endsWith(".gpx"))).toBe(false);
     expect(await undoAppleWorkouts(store, workouts.saved)).toBe(0);
     expect(await all()).toHaveLength(0);
-    expect(pod.has(await expected())).toBe(false);
-    expect(pod.has(await expected(1))).toBe(false);
+    expect(pod.has(await expected())).toBe(true);
+    expect(pod.has(await expected(1))).toBe(true);
+    expect(calls.some(({ method }) => method === "DELETE")).toBe(false);
     expect((await run(files())).workouts.written).toBe(1);
   });
   it("counts a matching hand-imported GPX once even though each file opens independently", async () => {
@@ -584,11 +678,11 @@ describe("linking Apple routes to their original workouts", () => {
     const retry = (await run(files())).workouts;
     expect(await all()).toHaveLength(1);
     expect((await all())[0]?.gpx).toBe(await expected());
-    if (where === "route") {
-      // The first attempt only sent the file. A link needs its own receipt.
-      expect(await undoAppleWorkouts(store, partial.saved, partial.filled)).toBe(1);
-      expect(pod.has(await expected())).toBe(true);
-    }
+    expect(partial.saved).toEqual([]);
+    expect(partial.filled).toEqual([]);
+    expect(await undoAppleWorkouts(store, partial.saved, partial.filled)).toBe(0);
+    expect(pod.has(await expected())).toBe(true);
+    expect(retry.saved).toHaveLength(where === "year" ? 0 : 1);
     expect(
       await undoAppleWorkouts(
         store,
@@ -596,10 +690,11 @@ describe("linking Apple routes to their original workouts", () => {
         [...partial.filled, ...retry.filled],
       ),
     ).toBe(0);
-    expect(pod.has(await expected())).toBe(false);
-    expect(await all()).toHaveLength(0);
+    expect(pod.has(await expected())).toBe(true);
+    expect(await all()).toHaveLength(where === "year" ? 1 : 0);
+    if (where === "year") expect((await all())[0]?.gpx).toBe(await expected());
   });
-  it("can undo an orphaned file before retrying the year's write", async () => {
+  it("keeps an unlinked file after an uncertain year write", async () => {
     const { run, store, pod, all } = setup(
       (inner) => async (input, init) =>
         init?.method === "PUT" && String(input) === year
@@ -609,10 +704,12 @@ describe("linking Apple routes to their original workouts", () => {
     const progress = interrupted(await run(files()).catch((e) => e));
     expect(pod.has(await expected())).toBe(true);
     expect(await undoAppleWorkouts(store, progress.saved, progress.filled)).toBe(0);
-    expect(pod.has(await expected())).toBe(false);
+    expect(progress.saved).toEqual([]);
+    expect(progress.filled).toEqual([]);
+    expect(pod.has(await expected())).toBe(true);
     expect(await all()).toEqual([]);
   });
-  it("retains edited labels but removes the imported track, and respects a replaced GPX", async () => {
+  it("retains edited labels, unlinks the imported track and respects a replaced GPX", async () => {
     const { run, first, pod, store } = setup();
     const { workouts } = await run(files());
     const watch = await first();
@@ -623,7 +720,7 @@ describe("linking Apple routes to their original workouts", () => {
     });
     expect(await undoAppleWorkouts(store, workouts.saved)).toBe(1);
     expect(await first()).toMatchObject({ name: "North", note: "Edited", gpx: undefined });
-    expect(pod.has(await expected())).toBe(false);
+    expect(pod.has(await expected())).toBe(true);
     const next = await run(files());
     const path = await expected();
     await pod.fetch(path, { method: "PUT", body: "replacement" });
@@ -671,7 +768,7 @@ describe("deleting and restoring an Apple workout with a route", () => {
     expect(pod.has(await expected())).toBe(false);
   });
 
-  it("removes an interrupted upload on deleting an older workout, even before its link was saved", async () => {
+  it("leaves an interrupted upload when deleting and restoring an older unlinked workout", async () => {
     const { run, store, first, fetch, pod, calls } = setup();
     await run();
     const old = await first();
@@ -681,11 +778,9 @@ describe("deleting and restoring an Apple workout with a route", () => {
     const route = await expected();
     expect(pod.has(route)).toBe(true);
     const gone = await deleteWorkout(store, old, fetch);
-    expect(pod.has(route)).toBe(false);
-    expect(gone.xml).toBe(xml);
-    expect(
-      calls.find((c) => c.method === "DELETE" && c.url === route)?.headers.get("if-match"),
-    ).toMatch(/^"/);
+    expect(pod.has(route)).toBe(true);
+    expect(gone.xml).toBe("");
+    expect(calls.filter((c) => c.method === "DELETE" && c.url === route)).toEqual([]);
     await restoreWorkout(store, gone.id, gone.xml as string, gone.index);
     expect(await first()).toEqual(old);
     expect(await (await pod.fetch(route)).text()).toBe(xml);
@@ -696,10 +791,14 @@ describe("deleting and restoring an Apple workout with a route", () => {
     await run();
     const old = await first();
     await store.saveRoute(old.iri.split("#")[1] as string, "some other file");
-    await expect(deleteWorkout(store, old, fetch)).rejects.toThrow();
+    const gone = await deleteWorkout(store, old, fetch);
+    expect(gone.xml).toBe("");
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    expect(await first()).toBeUndefined();
+    await restoreWorkout(store, gone.id, "", gone.index);
     expect(await first()).toEqual(old);
     expect(pod.has(await expected())).toBe(true);
+    expect(await (await pod.fetch(await expected())).text()).toBe("some other file");
   });
   it("does not try to delete or restore an unversioned file", async () => {
     const { run, store, fetch, first, putFiles, calls } = setup();

@@ -112,8 +112,7 @@ const cancelledText = ({ samplesWritten, workouts: { written, updated } }: Impor
   const one = samplesWritten + written + updated === 1;
   return `Import cancelled. ${saved} ${one ? "was" : "were"} saved and ${one ? "is" : "are"} kept. You can import the file again to add the rest: nothing is saved twice.`;
 };
-const removedText = (removed: number | undefined) => {
-  if (removed === undefined) return "Removed the workouts from this import.";
+const removedText = (removed: number) => {
   return removed ? `Removed ${plural(removed, "workout")}.` : "No workouts removed.";
 };
 const undoneText = ({ removed, kept, updates }: Undone) =>
@@ -123,8 +122,7 @@ const undoneText = ({ removed, kept, updates }: Undone) =>
       : ""
   }`;
 interface Undone {
-  /** Undefined when an answer was lost, so that nobody knows how many had been saved. */
-  removed: number | undefined;
+  removed: number;
   kept: number;
   updates: boolean;
 }
@@ -149,8 +147,7 @@ function AppleImport() {
   // From every try with this file: one that finishes an import that stopped is undone with it.
   const [saved, setSaved] = useState<readonly SavedWorkout[]>([]);
   const [filled, setFilled] = useState<readonly WorkoutFill[]>([]);
-  // Whether some of them may never have been saved.
-  const [unsure, setUnsure] = useState(false);
+  const [triedRoutes, setTriedRoutes] = useState(false);
   const [undo, setUndo] = useState<"no" | "undoing" | "failed" | Undone>("no");
   const generation = useRef(0);
   useEffect(
@@ -196,7 +193,7 @@ function AppleImport() {
     if (phase === "done" || !file || !sameFile(next, file)) {
       setSaved([]);
       setFilled([]);
-      setUnsure(false);
+      setTriedRoutes(false);
     }
     setUndo("no");
     if (!/\.(?:xml|zip)$/i.test(next.name)) {
@@ -243,6 +240,7 @@ function AppleImport() {
     setPhase("importing");
     setProgress(null);
     setUndo("no");
+    if (routes) setTriedRoutes(true);
     const { onRead, signal } = open(
       withReadings ? preview.samplesRead : 0,
       routes ? tracks.count + tracks.missing : 0,
@@ -286,14 +284,10 @@ function AppleImport() {
         setProgress(stopped);
         setSaved((before) => together(before, stopped.workouts.saved));
         setFilled((before) => together(before, stopped.workouts.filled));
-        if (stopped.workouts.saved.length > stopped.workouts.written) setUnsure(true);
-        const unfinished =
-          routes &&
-          [...stopped.workouts.saved, ...stopped.workouts.filled].some((item) => item.routeDigest);
         setError(
           cause.message +
-            (unfinished
-              ? " Route files may already be in your pod. Retry with routes selected or undo the workouts to remove them."
+            (routes
+              ? " Route files may already be in your pod. Retry with routes selected to attach them."
               : ""),
         );
       } else
@@ -308,13 +302,12 @@ function AppleImport() {
     try {
       const kept = await mutate(() => undoAppleWorkouts(store, saved, filled));
       setUndo({
-        removed: unsure ? undefined : saved.length - kept,
+        removed: saved.length - kept,
         kept,
         updates: filled.length > 0,
       });
       setSaved([]);
       setFilled([]);
-      setUnsure(false);
       // They say how many workouts were saved, which is no longer so.
       setError("");
       setCancelled("");
@@ -330,8 +323,6 @@ function AppleImport() {
   // Once it is done, what was left unticked is no part of it.
   const shown = (chosen: boolean) => chosen || phase !== "done";
   const ready = !!preview && (phase === "preview" || phase === "cancelled");
-  const sentRoutes =
-    saved.some((item) => item.routeDigest) || filled.some((item) => item.routeDigest);
   return (
     <section className="hlt-panel hlt-import-card">
       <div className="hlt-import-icon">
@@ -467,7 +458,7 @@ function AppleImport() {
                         {plural(tracks.count, "route")} · {tracks.amount}
                       </strong>
                       <br />A route can show where you live. The GPX files will be saved in your
-                      private Health folder.
+                      private Health folder. Undo leaves the GPX files on your pod.
                     </p>
                   </>
                 )}
@@ -529,10 +520,10 @@ function AppleImport() {
             Retry preview
           </Button>
         )}
-      {sentRoutes && !withRoutes && (ready || phase === "done") && (
+      {triedRoutes && !busy && (
         <p>
-          An earlier attempt may have saved route files. Choose “Undo the workouts” to remove its
-          changes too.
+          {!withRoutes && "An earlier attempt may have saved route files. "}
+          Route files stay on your pod. Undo removes only the workout changes and links.
         </p>
       )}
       {saved.length + filled.length > 0 &&
@@ -547,8 +538,8 @@ function AppleImport() {
         )}
       {undo === "failed" && (
         <p role="alert">
-          Undo didn't finish. {sentRoutes && "Some route files or links may remain. "}Check your
-          connection and try again.
+          Undo didn't finish. {triedRoutes && "Some links may remain. "}Check your connection and
+          try again.
         </p>
       )}
       {undone && <Outcome>{undoneText(undone)}</Outcome>}

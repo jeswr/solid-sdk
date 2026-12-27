@@ -11,7 +11,7 @@ import { shift } from "../lib/diary-time";
 import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
 import { AsNeededRow, active, asNeeded } from "./as-needed";
-import { DoseRow } from "./dose-row";
+import { DoseReview, DoseRow } from "./dose-row";
 import { scheduleText, UNKNOWN_TIME } from "./medication-detail";
 
 function summary(states: readonly string[]) {
@@ -61,6 +61,7 @@ export function MedicationToday() {
           {records.status === "empty" ? "Add a medicine" : "All medicines"}
         </Link>
       </div>
+      {!failed && !loading && <DoseReview entries={doses.review} now={clock} />}
       {failed ? (
         <ErrorState error="unreachable" actions={{ retry: invalidate }}>
           <p>Couldn't load medicines.</p>
