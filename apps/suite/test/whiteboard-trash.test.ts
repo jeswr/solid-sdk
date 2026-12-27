@@ -252,9 +252,77 @@ it("leaves a board that has changed since, and says that it has", async () => {
   }
   expect((await boards.read(board.id)).title).toBe("Yearly plan");
   expect(await trash()).toEqual([]);
-  // Nothing is known here of the drawing's version, so there is nothing to compare.
+  // A missing version can be confirmed against the exact bytes that were read.
   await boards.remove({ ...renamed, etag: null });
   expect(await trash()).toHaveLength(1);
+});
+
+it.each([
+  "new drawing",
+  "same bytes",
+  "no version",
+  "read refused",
+  "no HEAD version",
+])("binds a board listed without a drawing version to the bytes that were seen (%s)", async (change) => {
+  let omit = false;
+  let listedOnce = false;
+  const { boards, board, trash, status } = await setup((url, method, response) => {
+    if (listedOnce && url.endsWith("/plan.excalidraw")) {
+      if (change === "read refused" && method === "GET") return new Response(null, { status: 403 });
+      if (change === "no HEAD version" && method === "HEAD") response.headers.delete("etag");
+    }
+    if (omit && method === "GET" && url.endsWith("/plan.excalidraw"))
+      response.headers.delete("etag");
+    return response;
+  });
+  omit = true;
+  const listed = (await boards.list()).find(({ id }) => id === board.id);
+  if (!listed) throw new Error("Expected the board");
+  expect(listed.etag).toBeNull();
+  listedOnce = true;
+  omit = change === "no version";
+  if (change === "same bytes") {
+    await boards.remove(listed);
+    expect(await trash()).toHaveLength(1);
+    return;
+  }
+  const current = change === "new drawing" ? await boards.save(board, drawing("later")) : board;
+  await expect(boards.remove(listed)).rejects.toMatchObject({ code: "precondition-failed" });
+  listedOnce = false;
+  expect((await boards.read(board.id)).scene).toEqual(current.scene);
+  expect(await status(board.descriptor)).toBe(200);
+  expect(await trash()).toEqual([]);
+});
+
+it("records a missing drawing only while its address stays empty", async () => {
+  let publish: (() => Promise<unknown>) | undefined;
+  const { boards, board, pod, status } = await setup(async (url, method, response) => {
+    if (publish && method === "PUT" && url.includes("/.trash/") && url.endsWith("/plan.ttl")) {
+      await publish();
+      publish = undefined;
+    }
+    if (url.endsWith("/plan.excalidraw") && method === "HEAD") response.headers.delete("etag");
+    return response;
+  });
+  await pod.fetch(board.blob, { method: "DELETE" });
+  publish = () => pod.fetch(board.blob, { method: "PUT", body: JSON.stringify(drawing("new")) });
+  await expect(boards.remove(board)).rejects.toMatchObject({ code: "precondition-failed" });
+  expect(await status(board.id)).toBe(200);
+  expect(await status(board.blob)).toBe(200);
+});
+
+it.each([
+  'W/"v1"',
+  "*",
+])("requires a single strong drawing version before moving a board (%s)", async (etag) => {
+  const { boards, board, trash } = await setup((url, method, response) => {
+    if (method === "HEAD" && url.endsWith("/plan.excalidraw")) response.headers.set("etag", etag);
+    return response;
+  });
+  await expect(boards.remove({ ...board, etag })).rejects.toMatchObject({
+    code: "precondition-failed",
+  });
+  expect(await trash()).toEqual([]);
 });
 
 it("says that a board has changed when that happens as it moves, and loses none of it", async () => {

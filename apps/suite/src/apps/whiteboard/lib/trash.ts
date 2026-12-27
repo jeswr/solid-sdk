@@ -6,6 +6,7 @@
  * comments. So a restored board is whole again, and Drive removes them with a board that is
  * deleted forever. Meanwhile only their owner can open them.
  */
+import { serializeScene } from "@jeswr/excalidraw-scene";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { checkOwnerOnlyAuto } from "@jeswr/pod-access";
 import { serializeTurtle } from "@jeswr/solid-docs";
@@ -21,7 +22,7 @@ import { createSolidDriveClient, DriveError } from "../../drive/lib/client/clien
 import { slotOf, trashFolderOf, trashItems } from "../../drive/lib/operations/operations";
 import { trashEntries, trashIndexFrom } from "../../drive/lib/operations/trash-index";
 import { drawingDemoTransport } from "../demo/transport";
-import type { Board } from "./drawing-io";
+import { type Board, boundedText } from "./drawing-io";
 import { remarksOf } from "./remarks";
 import type { WhiteboardRepository } from "./repository";
 import { canvasOf } from "./sharing";
@@ -216,7 +217,7 @@ function asStorageError(error: unknown, url: string): unknown {
  */
 export async function trashBoard(
   session: PodSession,
-  board: Pick<Board, "title" | "descriptor" | "blob" | "etag">,
+  board: Pick<Board, "title" | "descriptor" | "blob" | "etag" | "scene">,
   version: string,
   stillOpen: StillOpen,
   prepared?: () => void,
@@ -232,8 +233,30 @@ export async function trashBoard(
         throw error;
       });
     const [item, drawing] = await Promise.all([client.stat(descriptor), canvas()]);
-    if (item.etag !== version || (drawing && etag && drawing.etag !== etag))
+    if (item.etag !== version || (drawing && !/^"[^"]*"$/.test(drawing.etag ?? "")))
       throw new DriveError("conflict", 412, descriptor);
+    if (drawing && !etag) {
+      // A HEAD alone cannot tell whether this is the drawing the owner saw.
+      // Accept a version only alongside those exact bytes, as for saving.
+      const fetch = createPodScopedFetch(session.storageUrl, { fetch: session.fetch });
+      const read = await fetch(blob, {
+        cache: "no-store",
+        headers: { accept: "application/json" },
+      });
+      if (
+        !read.ok ||
+        read.headers.get("etag") !== drawing.etag ||
+        (await boundedText(read.body, blob)) !== serializeScene(board.scene)
+      )
+        throw new DriveError("conflict", 412, descriptor);
+    } else if (drawing && drawing.etag !== etag) {
+      throw new DriveError("conflict", 412, descriptor);
+    }
+    const confirmDrawing = async () => {
+      const current = await canvas();
+      if (drawing ? current?.etag !== drawing.etag : current !== undefined)
+        throw new DriveError("conflict", 412, descriptor);
+    };
     const { done, failed } = await trashItems(
       client,
       new URL("drive/", session.storageUrl).href,
@@ -245,15 +268,13 @@ export async function trashBoard(
           size: (item.size ?? 0) + (drawing?.size ?? 0),
           drawing: { url: blob, etag: drawing?.etag ?? null },
           beforeDelete: async () => {
-            if ((await canvas())?.etag !== drawing?.etag)
-              throw new DriveError("conflict", 412, descriptor);
+            await confirmDrawing();
             // Drive checks again at commit. Recheck the drawing each time, but walk the
             // history and close the comments only once for this move.
             if (privateParts !== undefined) return;
             // Close before the last DELETE so even a lost acknowledgement leaves the parts private.
             privateParts = await closed(session, descriptor, blob).catch(() => false);
-            if ((await canvas())?.etag !== drawing?.etag)
-              throw new DriveError("conflict", 412, descriptor);
+            await confirmDrawing();
             // An identical restore can have the same ETags. Never replay the final DELETE.
             prepared?.();
           },
