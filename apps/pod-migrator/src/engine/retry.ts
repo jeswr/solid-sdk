@@ -5,6 +5,7 @@ export class PauseError extends Error {
   constructor(
     readonly reason: PauseReason,
     message: string,
+    readonly resourceUrl?: string,
   ) {
     super(message);
   }
@@ -76,6 +77,7 @@ export function backoff(attempt: number, signal?: AbortSignal | null, response?:
  * precondition still holds may return undefined and permit another write.
  */
 export async function withRetries(
+  url: string,
   request: () => Promise<Response>,
   signal?: AbortSignal | null,
   probe?: (lostReply: boolean) => Promise<Response | undefined>,
@@ -105,8 +107,11 @@ export async function withRetries(
     }
     if (last) {
       if (lost) throw lost;
-      if (response?.status === 429) throw busy();
-      return response as Response;
+      // A particular file can keep causing a 500. A gateway timeout,
+      // rate limit or unavailable service calls for one pause instead.
+      const reply = response as Response;
+      if (reply.status === 500) return reply;
+      throw new PauseError("busy", `Pod request failed (${reply.status})`, url);
     }
     await beforeRetry?.();
   }

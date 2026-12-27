@@ -40,7 +40,7 @@ export function createPodHttp(opts: {
       transport(target, { ...init, method, credentials: "omit", cache: "no-store" });
     try {
       return read || probe
-        ? await withRetries(request, init.signal, probe, beforeRetry)
+        ? await withRetries(target, request, init.signal, probe, beforeRetry)
         : await request();
     } catch (error) {
       init.signal?.throwIfAborted();

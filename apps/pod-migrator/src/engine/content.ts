@@ -39,8 +39,11 @@ export function modified(response: Response) {
 }
 
 export class SourceChanged extends Error {
-  constructor(readonly reason: string = reasons.changed) {
-    super(reason);
+  constructor(
+    readonly reason: string = reasons.changed,
+    detail = reason,
+  ) {
+    super(detail);
   }
 }
 

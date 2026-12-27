@@ -230,11 +230,19 @@ it.each([
   const url = `${pod.root}nested/`;
   pod.store(url, "", "text/turtle");
   pod.responses.set(`HEAD ${url}`, () => new Response(null, { status: 503 }));
+  await expect(
+    planMigration({ source: source.side(), target: target.side() }),
+  ).rejects.toMatchObject({
+    reason: "busy",
+    resourceUrl: url,
+    message: "Pod request failed (503)",
+  });
+  pod.responses.set(`HEAD ${url}`, () => new Response(null, { status: 500 }));
   const plan = await planMigration({ source: source.side(), target: target.side() });
   expect(plan.report).toContainEqual(
     expect.objectContaining({
       resourceUrl: url,
-      explanation: "Pod request failed (503)",
+      explanation: "Pod request failed (500)",
       options: [expect.objectContaining({ id: "abort" })],
     }),
   );

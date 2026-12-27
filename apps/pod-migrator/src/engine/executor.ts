@@ -264,7 +264,7 @@ export async function executeMigration(
       // Isolate a file only if leaving the existing rules in place is safe.
       // A folder may already pass on wider grants to every descendant.
       assertNotWider(source, entry.state.targetEffective, context);
-      throw new SourceChanged(reasons.ruleChanged);
+      throw new SourceChanged(reasons.ruleChanged, (error as Error).message);
     }
   }
   /** Created in the step that is running, so still empty. */
@@ -886,7 +886,7 @@ export async function executeMigration(
             }
             if (
               error instanceof PodResponseError &&
-              [400, 403, 404, 409, 410, 412, 415, 422].includes(error.status)
+              [400, 403, 404, 409, 410, 412, 415, 422, 500].includes(error.status)
             ) {
               if (filling) await takeBack();
               filling = false;

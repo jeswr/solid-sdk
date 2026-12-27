@@ -27,6 +27,7 @@ export const reasons = {
 export function refusedFile(status: number): string | undefined {
   if (status === 404 || status === 410) return reasons.missing;
   if (status === 403) return reasons.refused;
+  if (status === 500) return reasons.invalid;
   return undefined;
 }
 /** Reasons that mean the run ended first. */

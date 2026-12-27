@@ -371,6 +371,67 @@ it.each([
   expect(target.data.has(`${target.root}b`)).toBe(false);
 });
 
+it.each([
+  408, 429, 502, 503, 504, 500,
+])("handles repeated HTTP %i after a healthy file", async (status) => {
+  const { source, target } = await pods("acp", "wac");
+  for (const name of ["a", "b", "c"]) source.store(source.root + name, name);
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  const b = `${source.root}b`,
+    c = `${source.root}c`;
+  const response = () => new Response(null, { status, headers: { "retry-after": "0" } });
+  source.responses.set(`GET ${b}`, response);
+  if (status !== 500) source.responses.set(`GET ${c}`, response);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(source.requests.filter((r) => r.method === "GET" && r.url === b)).toHaveLength(3);
+  if (status === 500) {
+    expect(result).toMatchObject({
+      verified: true,
+      failed: [],
+      copied: [`${target.root}a`, `${target.root}c`],
+    });
+    expect(result.skipped).toContainEqual({ url: b, reason: reasons.invalid });
+  } else {
+    expect(result).toMatchObject({ paused: "busy", verified: false, copied: [`${target.root}a`] });
+    expect(result.skipped.filter((item) => !item.url.endsWith("/"))).toEqual([]);
+    expect(source.requests.some((r) => r.method === "GET" && r.url === c)).toBe(false);
+    source.responses.clear();
+    const next = await planMigration(sides);
+    expect(await executeMigration(finalizePlan(next, resolve(next)), sides)).toMatchObject({
+      verified: true,
+      copied: [`${target.root}b`, `${target.root}c`],
+    });
+  }
+});
+
+it.each([
+  "inventory",
+  "preflight",
+  "fill",
+])("leaves out an isolated 500 during %s", async (phase) => {
+  const { source, target } = await pods();
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "unavailable");
+  source.store(`${source.root}z`, "healthy");
+  const sides = { source: source.side(), target: target.side() };
+  if (phase === "inventory") source.denied.set(`HEAD ${from}`, 500);
+  const plan = await planMigration(sides);
+  if (phase === "preflight") source.denied.set(`HEAD ${from}`, 500);
+  if (phase === "fill")
+    target.afterWrite = (url) => {
+      if (url === target.acl(to)) target.denied.set(`PUT ${to}`, 500);
+    };
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result).toMatchObject({ verified: true, failed: [], copied: [`${target.root}z`] });
+  expect(result.skipped).toContainEqual({
+    url: from,
+    reason: phase === "fill" ? reasons.rejected : reasons.invalid,
+  });
+  expect(target.data.has(to)).toBe(false);
+});
+
 it("treats 507 while filling as full and takes back only its own empty placeholder with If-Match", async () => {
   const { source, target } = await pods();
   source.store(`${source.root}a`, "a");
