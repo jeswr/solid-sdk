@@ -173,7 +173,12 @@ test("a writer can copy the current footnote after a second tab removes its refe
   await expect(copy).toHaveValue("Departs at ten on weekdays");
   await expect(copy).toBeFocused();
   await expect(peer.getByRole("dialog", { name: "Footnote removed" })).toHaveCount(0);
-  await page.screenshot({ path: `e2e/screenshots/docs-removed-footnote-${info.project.name}.png` });
+  await page.bringToFront();
+  await expect(dialog).toBeVisible();
+  await page.screenshot({
+    animations: "disabled",
+    path: `e2e/screenshots/docs-removed-footnote-${info.project.name}.png`,
+  });
   expect(seriousViolations(await new AxeBuilder({ page }).analyze())).toEqual([]);
   const printed = pdfPages(await page.pdf({ preferCSSPageSize: true })).join(" ");
   expect(printed).not.toContain("Departs at ten");

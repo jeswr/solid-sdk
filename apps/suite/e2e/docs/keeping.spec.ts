@@ -318,7 +318,10 @@ test("keeps a picture replacement and caption through a tab closing mid-upload",
   });
   await details.getByLabel(/Describe this image/).fill("The hill in the evening");
   await details.getByLabel("Caption (optional)").fill("After the walk");
-  await page.screenshot({ path: `e2e/screenshots/docs-picture-replace-${info.project.name}.png` });
+  await page.screenshot({
+    animations: "disabled",
+    path: `e2e/screenshots/docs-picture-replace-${info.project.name}.png`,
+  });
   await details.getByRole("button", { name: "Replace image", exact: true }).click();
   await expect(details).toBeHidden();
   await expect(body).toContainText("After the walk");

@@ -131,48 +131,54 @@ test("viewing a blank sheet and cancelling page setup keeps the document a draft
   await expect(page).toHaveURL(/\/docs\/new/);
 });
 
-test("page setup keeps Cancel and Save within reach when entering custom margins", async ({
-  page,
-}, info) => {
-  await page.setViewportSize({ width: page.viewportSize()?.width ?? 375, height: 640 });
-  await setup(page);
-  const dialog = layout(page);
-  await choose(page, dialog.getByRole("combobox", { name: "Margins" }), "Your own");
-  await choose(page, dialog.getByRole("combobox", { name: "Page numbers" }), "Bottom centre");
-  const save = dialog.getByRole("button", { name: "Save", exact: true });
-  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
-  for (const label of ["Header", "Footer"]) {
-    await dialog.getByLabel(label, { exact: true }).fill("A line for this page");
+test.describe("On a touch screen", () => {
+  test.use({ hasTouch: true });
+  test("page setup keeps Cancel and Save within reach when entering custom margins", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: page.viewportSize()?.width ?? 375, height: 640 });
+    await setup(page);
+    const dialog = layout(page);
+    await choose(page, dialog.getByRole("combobox", { name: "Margins" }), "Your own");
+    await choose(page, dialog.getByRole("combobox", { name: "Page numbers" }), "Bottom centre");
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+    for (const label of ["Header", "Footer"]) {
+      await dialog.getByLabel(label, { exact: true }).fill("A line for this page");
+      await expect(save).toBeInViewport({ ratio: 1, timeout: 1200 });
+      await expect(cancel).toBeInViewport({ ratio: 1, timeout: 1200 });
+    }
+    if ((page.viewportSize()?.width ?? 0) < 768) {
+      expect(await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches)).toBe(true);
+      // Some browsers put the keyboard over the bottom of a full-height page.
+      await page.evaluate(() => {
+        const viewport = window.visualViewport as VisualViewport;
+        Object.defineProperty(viewport, "height", { configurable: true, value: 360 });
+        viewport.dispatchEvent(new Event("resize"));
+      });
+      await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+      const footer = dialog.getByLabel("Footer", { exact: true });
+      for (const item of [footer, cancel, save]) {
+        await expect
+          .poll(() => item.evaluate((el) => el.getBoundingClientRect().bottom))
+          .toBeLessThanOrEqual(360);
+      }
+      await expect(footer).toBeInViewport({ ratio: 1 });
+      await page.screenshot({
+        path: `e2e/screenshots/docs-paper-keyboard-${info.project.name}.png`,
+      });
+      await page.evaluate(() => {
+        const viewport = window.visualViewport as VisualViewport;
+        Reflect.deleteProperty(viewport, "height");
+        viewport.dispatchEvent(new Event("resize"));
+      });
+    }
+    await dialog.getByRole("combobox", { name: "Paper size" }).focus();
     await expect(save).toBeInViewport({ ratio: 1, timeout: 1200 });
     await expect(cancel).toBeInViewport({ ratio: 1, timeout: 1200 });
-  }
-  if ((page.viewportSize()?.width ?? 0) < 768) {
-    // Some browsers put the keyboard over the bottom of a full-height page.
-    await page.evaluate(() => {
-      const viewport = window.visualViewport as VisualViewport;
-      Object.defineProperty(viewport, "height", { configurable: true, value: 360 });
-      viewport.dispatchEvent(new Event("resize"));
-    });
-    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
-    const footer = dialog.getByLabel("Footer", { exact: true });
-    for (const item of [footer, cancel, save]) {
-      await expect
-        .poll(() => item.evaluate((el) => el.getBoundingClientRect().bottom))
-        .toBeLessThanOrEqual(360);
-    }
-    await expect(footer).toBeInViewport({ ratio: 1 });
-    await page.screenshot({ path: `e2e/screenshots/docs-paper-keyboard-${info.project.name}.png` });
-    await page.evaluate(() => {
-      const viewport = window.visualViewport as VisualViewport;
-      Reflect.deleteProperty(viewport, "height");
-      viewport.dispatchEvent(new Event("resize"));
-    });
-  }
-  await dialog.getByRole("combobox", { name: "Paper size" }).focus();
-  await expect(save).toBeInViewport({ ratio: 1, timeout: 1200 });
-  await expect(cancel).toBeInViewport({ ratio: 1, timeout: 1200 });
-  await cancel.click();
-  await expect(body(page)).toBeFocused();
+    await cancel.click();
+    await expect(body(page)).toBeFocused();
+  });
 });
 
 test("flows text and a footnote across sheets without adding manual breaks", async ({
