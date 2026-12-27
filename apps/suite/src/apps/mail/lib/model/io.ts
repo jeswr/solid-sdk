@@ -65,8 +65,11 @@ function failure(status: number): MailError {
   );
 }
 /** Whether two versions of a message say the same. Its triples have no blank nodes to match up. */
-function sameTriples(one: DatasetCore, other: DatasetCore): boolean {
+export function sameTriples(one: DatasetCore, other: DatasetCore): boolean {
   return one.size === other.size && [...one].every((triple) => other.has(triple));
+}
+export function strongVersion(etag: string | null): etag is string {
+  return !!etag && !etag.startsWith("W/") && etag !== "*";
 }
 /** Says that the storage can't be reached, instead of the browser's own "Failed to fetch". */
 export function reportingLostConnection(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
@@ -159,10 +162,11 @@ export class MailStore {
     return { mailbox, url, etag: document.etag, exists: true };
   }
   /** The triples of a document, for joining many of them into one dataset. */
-  async quads(url: string): Promise<Iterable<Quad>> {
-    if (!this.kept) return (await this.load(url)).mailbox;
-    const found = await this.recalled(url, false);
-    return Array.isArray(found) ? found[0].quads : found.mailbox;
+  async quads(url: string, versions?: Map<string, string | null>): Promise<Iterable<Quad>> {
+    const found = this.kept ? await this.recalled(url, false) : await this.load(url);
+    const document = Array.isArray(found) ? found[0] : found;
+    versions?.set(url, document.etag);
+    return "quads" in document ? document.quads : document.mailbox;
   }
   /** The kept document, or a fresh one that can't be kept: absent, or stored under another name. */
   private async recalled(url: string, create: boolean): Promise<LoadedMail | [KeptDocument]> {
@@ -247,7 +251,9 @@ export class MailStore {
   private async read(url: string): Promise<LoadedMail> {
     try {
       const result = await fetchRdf(url, {
-        fetch: this.fetch,
+        // A load may be checking the version after a file read or a lost write response.
+        // Leave reuse to recall(), which explicitly chooses when a kept document is safe.
+        fetch: (input, init) => this.fetch(input, { ...init, cache: "no-store" }),
         maxTermLength: MAIL_MAX_TERM_LENGTH,
       });
       return {
@@ -270,7 +276,7 @@ export class MailStore {
     etag: string | null,
     exists: boolean,
   ): Promise<string | null> {
-    if (exists && (!etag || etag.startsWith("W/") || etag === "*"))
+    if (exists && !strongVersion(etag))
       throw new MailError(this.spare?.offline() ? "http" : "no-validator", 0);
     const headers = new Headers({ "content-type": contentType });
     headers.set(exists ? "if-match" : "if-none-match", exists ? String(etag) : "*");

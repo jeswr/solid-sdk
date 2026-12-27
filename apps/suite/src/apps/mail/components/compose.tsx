@@ -32,12 +32,12 @@ import {
   replyPrefill,
 } from "../lib/client";
 import {
+  type Draft,
   type DraftAttachment,
   type DraftCreation,
   isDraftAddress,
   MAX_DRAFT_ATTACHMENT_BYTES,
   MailError,
-  mailHttpError,
   type SavedDraft,
 } from "../lib/model";
 import { useMail } from "../state/mail-context";
@@ -190,7 +190,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const people = usePeople(account, wantPeople);
   const [saving, setSaving] = useState<{ state: "saving" | "saved" | "failed"; note?: string }>();
   const [confirming, setConfirming] = useState(false);
-  const [handing, setHanding] = useState(false);
+  const [handing, setHanding] = useState<Draft>();
   const [busy, setBusy] = useState(false);
   const [askedBcc, setAskedBcc] = useState(false);
   const sending = useRef(false);
@@ -567,7 +567,11 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     try {
       const next = await upToDate();
       if (session.mode !== "demo") {
-        setHanding(true);
+        // A previous refresh of the file list may have failed. Use one checked version for
+        // the addresses, text and files, including when an empty draft has gained a file.
+        const draft = await client.draft(next.iri, next.etag);
+        setFiles(draft.attachments);
+        setHanding(draft);
         return;
       }
       const sent = await client.sendDemo(next.iri, next.etag);
@@ -590,11 +594,11 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   };
   /** The person's email app has sent it: the draft becomes the copy in Sent. */
   const markSent = async () => {
-    setHanding(false);
+    if (!handing) return;
+    setHanding(undefined);
     setBusy(true);
     try {
-      const next = await upToDate();
-      const sent = await client.fileInSent(next.iri, next.etag);
+      const sent = await client.fileInSent(handing.iri, handing.etag);
       finished.current = true;
       toast("Moved to Sent");
       router.push(answer.current ? `/mail/t/${encodeRef(sent.thread)}` : "/mail/sent");
@@ -607,20 +611,30 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   };
   /** Attaching saves a new message as a draft first: files live with a saved draft. */
   const attach = async (list: File[]) => {
-    if (busy || sending.current || list.length === 0) return;
+    if (!list.length) return;
+    if (busy || sending.current) {
+      toast("Wait until the last change is saved, then try again.");
+      return;
+    }
     setBusy(true);
     setError("");
-    let next: SavedDraft | null = null;
     try {
       // All in one turn of the queue: a save in between would change the version being attached to.
       await enqueue(async () => {
         let current = latest.current.saved ?? (await persist(true));
-        next = current;
-        for (const file of list) {
-          current = await client.attachToDraft(current, file);
-          next = current;
-          latest.current.saved = current;
-          setSaved(current);
+        try {
+          for (const file of list) {
+            current = await client.attachToDraft(current, file);
+            latest.current.saved = current;
+            setSaved(current);
+          }
+        } finally {
+          try {
+            setFiles((await client.draft(current.iri, current.etag)).attachments);
+          } catch (failure) {
+            setError(`Couldn't check the attached files. ${mailErrorMessage(failure)}`);
+          }
+          invalidate();
         }
       });
       toast(list.length === 1 ? "File attached" : `${list.length} files attached`);
@@ -629,24 +643,13 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       if (!mounted.current)
         toast.error(`Not every file was attached to your draft. ${mailErrorMessage(failure)}`);
     } finally {
-      if (next) {
-        await client.draft((next as SavedDraft).iri).then(
-          (draft) => setFiles(draft.attachments),
-          () => undefined,
-        );
-        invalidate();
-      }
       setBusy(false);
     }
   };
-  const readFiles = () =>
-    Promise.all(
-      files.map(async ({ url, name, contentType }) => {
-        const response = await client.binaryFetch(url);
-        if (!response.ok) throw mailHttpError(response.status);
-        return new File([await response.arrayBuffer()], name, { type: contentType });
-      }),
-    );
+  const handoffChanged = useCallback((failure: MailError) => {
+    setHanding(undefined);
+    setError(mailErrorMessage(failure));
+  }, []);
   /** Files dropped on the page or pasted into it. */
   const [dropping, setDropping] = useState(false);
   const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
@@ -660,8 +663,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       .filter((item) => !folders.includes(item))
       .flatMap((item) => item.getAsFile() ?? []);
     if (folders.length) toast("A folder can't be attached. Attach the files in it.");
-    if (busy && chosen.length) toast("Wait until the last change is saved, then try again.");
-    else void attach(chosen);
+    void attach(chosen);
   };
   const paste = (event: ClipboardEvent) => {
     const chosen = [...event.clipboardData.files];
@@ -965,17 +967,10 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       )}
       {handing && (
         <Handoff
-          message={{
-            to: parseRecipients(fields.to),
-            cc: parseRecipients(fields.cc),
-            bcc: parseRecipients(fields.bcc),
-            subject: fields.subject,
-            text: fields.text,
-          }}
-          files={files.map((file) => file.name)}
-          load={readFiles}
+          message={handing}
+          onChanged={handoffChanged}
           onSent={() => void markSent()}
-          onClose={() => setHanding(false)}
+          onClose={() => setHanding(undefined)}
         />
       )}
     </div>

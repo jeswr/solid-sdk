@@ -20,8 +20,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { type AttachmentView, isForbidden, mailErrorMessage } from "../lib/client";
+import { MailError } from "../lib/model";
 import { attachmentBlob, saveToDrive } from "../state/files";
-import { useMail } from "../state/mail-context";
+import { useFileAction } from "./file-action";
 
 /** Pictures up to this size show themselves beside their name. */
 const THUMBNAIL_BYTES = 5 * 1024 * 1024;
@@ -29,12 +30,10 @@ const hasThumbnail = ({ contentType, size }: AttachmentView) =>
   size <= THUMBNAIL_BYTES && /^image\/(png|jpeg|gif|webp|avif)\s*(;|$)/i.test(contentType);
 
 export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
-  const { client, session } = useMail();
+  const { client, session, run, progress, setProgress, pending } = useFileAction();
   const [open, setOpen] = useState(false);
   const [blob, setBlob] = useState<Blob>();
-  const [error, setError] = useState<"forbidden" | "unreachable">();
-  const [attempt, setAttempt] = useState(0);
-  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<"forbidden" | "unreachable" | MailError>();
   const [download, setDownload] = useState<string>();
   const button = useRef<HTMLButtonElement>(null);
   /** The button came near the screen, so its picture is worth loading. */
@@ -66,45 +65,48 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
     setThumbnail(url);
     return () => URL.revokeObjectURL(url);
   }, [pictured, blob]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries attachment I/O
+  const wanted = open || near;
   useEffect(() => {
     // The picture beside the name may have brought the file already.
-    if (!(open || near) || blob) return;
-    let live = true;
-    setError(undefined);
-    attachmentBlob(client, attachment).then(
+    if (!wanted || blob || error) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    attachmentBlob(client, attachment, signal).then(
       (value) => {
-        if (live) setBlob(value);
+        if (!signal.aborted) setBlob(value);
       },
       (failure: unknown) => {
-        if (live) setError(isForbidden(failure) ? "forbidden" : "unreachable");
+        if (signal.aborted) return;
+        if (
+          failure instanceof MailError &&
+          ["conflict", "no-validator", "not-found"].includes(failure.code)
+        )
+          setError(failure);
+        else setError(isForbidden(failure) ? "forbidden" : "unreachable");
       },
     );
-    return () => {
-      live = false;
-    };
-  }, [attachment.url, client, open, near, blob, attempt]);
+    return () => controller.abort();
+  }, [attachment, client, wanted, blob, error]);
   useEffect(() => {
     if (!blob) return;
     const url = downloadBlobUrl(blob);
     setDownload(url);
     return () => URL.revokeObjectURL(url);
   }, [blob]);
-  const save = async () => {
-    if (!blob) return;
-    setSaving(true);
-    try {
-      const { folder, failed } = await saveToDrive(session, [attachment], async () => blob);
+  const save = () =>
+    run(async (signal, check) => {
+      if (!blob) return;
+      setProgress("Saving…");
+      const { folder, failed } = await saveToDrive(session, [attachment], async () => blob, {
+        signal,
+        pending,
+      });
+      check();
       if (failed[0]) throw failed[0].error;
       toast.success("Attachment saved", {
         action: <Link href={`/drive/f/${encodeRef(folder)}`}>Open in Drive</Link>,
       });
-    } catch (error) {
-      toast.error(mailErrorMessage(error));
-    } finally {
-      setSaving(false);
-    }
-  };
+    });
   // PreviewPane handles images as images, PDF in its isolated viewer, and text
   // as text. HTML attachments must never become active same-origin documents.
   const previewType = attachment.contentType.split(";")[0]?.toLowerCase() ?? "";
@@ -120,7 +122,7 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
         className="mail-attachment"
         onClick={() => {
           // A picture that failed to load gets another try.
-          if (error) setAttempt((n) => n + 1);
+          setError(undefined);
           setOpen(true);
         }}
       >
@@ -145,8 +147,10 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
           <DialogDescription>
             {formatBytes(attachment.size)} · {attachment.contentType}
           </DialogDescription>
-          {error ? (
-            <ErrorState error={error} actions={{ retry: () => setAttempt((n) => n + 1) }}>
+          {error instanceof MailError ? (
+            <p role="alert">{mailErrorMessage(error)}</p>
+          ) : error ? (
+            <ErrorState error={error} actions={{ retry: () => setError(undefined) }}>
               {error === "unreachable" && <p>Couldn't load the attachment.</p>}
             </ErrorState>
           ) : !blob ? (
@@ -164,8 +168,8 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
                 Download
               </a>
             )}
-            <Button disabled={!blob || saving} onClick={() => void save()}>
-              {saving ? "Saving…" : "Save to Drive"}
+            <Button disabled={!blob || !!progress} onClick={() => void save()}>
+              {progress || "Save to Drive"}
             </Button>
           </div>
         </DialogContent>

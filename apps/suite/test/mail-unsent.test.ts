@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** The file that hands a message with its files to a desktop email app. */
 import PostalMime from "postal-mime";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { unsentMessage } from "../src/apps/mail/lib/client";
 
 const draft = {
@@ -39,4 +40,54 @@ it("keeps everything, and leaves out what only the sender's app can say", async 
 });
 it("gives no file for an address that can't be written in one", async () => {
   expect(await unsentMessage({ ...draft, to: ["bøb@example.org"] }, [])).toBeUndefined();
+});
+
+it("keeps distinct names and extensions after cleaning and shortening to 180 UTF-8 bytes", async () => {
+  const long = "a".repeat(220);
+  const names = [
+    `${long}-first.pdf`,
+    `${long}-next.pdf`,
+    `${"🍎".repeat(55)}.png`,
+    "a/b.csv",
+    "A:B.csv",
+    "report-with-a-fairly-long-name-that-fits-the-header-without-any-shortening.txt",
+  ];
+  const whole = await unsentMessage(
+    draft,
+    names.map((name, index) => new File([String(index)], name)),
+  );
+  expect(whole).toBeDefined();
+  const parsed = await PostalMime.parse(await (whole as File).text());
+  const saved = parsed.attachments.map((file) => file.filename as string);
+  expect(saved).toHaveLength(names.length);
+  expect(new Set(saved.map((name) => name.toLowerCase())).size).toBe(names.length);
+  expect(saved.map((name) => name.split(".").at(-1))).toEqual([
+    "pdf",
+    "pdf",
+    "png",
+    "csv",
+    "csv",
+    "txt",
+  ]);
+  expect(saved[2]).toBe(`${"🍎".repeat(44)}.png`);
+  expect(saved[5]).toBe(names[5]);
+  for (const name of saved) expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(180);
+  expect(
+    parsed.attachments.map((file) => new TextDecoder().decode(file.content as ArrayBuffer)),
+  ).toEqual(["0", "1", "2", "3", "4", "5"]);
+});
+
+it("declines a combined export over 25 MB before buffering even one file", async () => {
+  const first = new File(["x"], "first");
+  Object.defineProperty(first, "size", { value: 25 * 1024 * 1024 });
+  const read = vi.spyOn(first, "arrayBuffer");
+  expect(await unsentMessage(draft, [first, new File(["y"], "another")])).toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("preserves bytes across encoding chunks and a final partial line", async () => {
+  const bytes = Uint8Array.from({ length: 8192 * 3 + 17 }, (_, index) => index % 256);
+  const whole = await unsentMessage(draft, [new File([bytes], "measurements.bin")]);
+  const parsed = await PostalMime.parse(await (whole as File).text());
+  expect(new Uint8Array(parsed.attachments[0]?.content as ArrayBuffer)).toEqual(bytes);
 });

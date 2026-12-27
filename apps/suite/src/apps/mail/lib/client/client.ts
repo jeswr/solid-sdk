@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
@@ -88,7 +89,7 @@ import type {
  * A response body of at most `limit` bytes, or undefined when it is larger. A declared length
  * over the limit is refused before any of the body is read; otherwise reading stops at the limit.
  */
-async function cappedBlob(response: Response, limit: number): Promise<Blob | undefined> {
+export async function cappedBlob(response: Response, limit: number): Promise<Blob | undefined> {
   const body = response.body;
   if (!body) return new Blob([]);
   if (Number(response.headers.get("content-length")) > limit) {
@@ -380,14 +381,26 @@ export class MailClient {
     return recentMail(this.store, this.root(account), since, limit);
   }
   async thread(threadIri: string): Promise<ThreadView> {
+    const versions = new Map<string, string | null>();
     const [own, messages] = await Promise.all([
       this.own(this.rootOf(threadIri)),
-      loadThread(this.store, threadIri),
+      loadThread(this.store, threadIri, versions),
     ]);
     const views: MessageView[] = [];
     for (const message of messages) {
       const text = message.body ?? "";
       const body = quotedBody(text);
+      const draft =
+        isAppDraft(this.rootOf(message.value), message.value) &&
+        [...message.folderIris].some((f) => folderKey(f) === "drafts");
+      const attachments: MessageView["attachments"] = attachmentViews(message);
+      if (draft) {
+        const version = {
+          iri: message.value,
+          etag: versions.get(documentOf(message.value)) ?? null,
+        };
+        for (const file of attachments) file.draft = version;
+      }
       views.push({
         iri: message.value,
         from: message.sender ? headerAddress(message, message.sender, own) : "Unknown sender",
@@ -407,14 +420,12 @@ export class MailClient {
         ...(message.encoding === undefined ? {} : { originalUrl: message.encoding }),
         read: message.isRead,
         starred: [...message.folderIris].some((f) => folderKey(f) === "starred"),
-        draft:
-          isAppDraft(this.rootOf(message.value), message.value) &&
-          [...message.folderIris].some((f) => folderKey(f) === "drafts"),
+        draft,
         demoSent:
           isAppDraft(this.rootOf(message.value), message.value) &&
           message.folderIris.has(folderIriFromKey(this.rootOf(message.value), "sent")),
         labels: [...message.folderIris],
-        attachments: attachmentViews(message),
+        attachments,
       });
     }
     return { iri: threadIri, subject: views[0]?.subject ?? "(No subject)", messages: views };
@@ -522,8 +533,9 @@ export class MailClient {
       throw new TypeError("Drafts must belong to the same account");
     return updateDraft(this.store, root, draft, input, new Date());
   }
-  async draft(iri: string): Promise<Draft> {
-    return readDraft(this.store, this.rootOf(iri), iri);
+  /** Re-read from storage. With an expected version, refuse a draft that changed elsewhere. */
+  async draft(iri: string, expected?: string | null): Promise<Draft> {
+    return readDraft(this.store, this.rootOf(iri), iri, expected);
   }
   /** Files in Sent inside the demo pod; never delivers mail to a recipient. */
   async sendDemo(draftIri: string, etag: string | null): Promise<SentDemoDraft> {

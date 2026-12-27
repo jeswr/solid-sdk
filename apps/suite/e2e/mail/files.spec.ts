@@ -23,36 +23,38 @@ const part = (name: string, type: string, body: string) => [
 ];
 /** One message with a picture and two text files, open. */
 async function openMessageWithFiles(page: Page) {
+  const original = Buffer.from(
+    [
+      "Message-ID: <files@example.org>",
+      "From: Noel Hart <noel@example.org>",
+      "To: Mira Vale <mira@example.org>",
+      "Date: Tue, 10 Mar 2026 09:00:00 +0000",
+      "Subject: Three files",
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="files"',
+      "",
+      "--files",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "All three are attached.",
+      ...part("river.png", "image/png", PNG),
+      ...part("notes.txt", "text/plain", base64("Notes")),
+      ...part("plan.txt", "text/plain", base64("Plan")),
+      "--files--",
+      "",
+    ].join("\r\n"),
+  );
+  const separator = Buffer.from("From x@example.org Tue Mar 10 09:00:00 2026\r\n");
   await page.goto("/mail/import");
   await page.getByLabel("Mailbox file", { exact: true }).setInputFiles({
     name: "mail.mbox",
     mimeType: "application/mbox",
-    buffer: Buffer.from(
-      [
-        "From x@example.org Tue Mar 10 09:00:00 2026",
-        "Message-ID: <files@example.org>",
-        "From: Noel Hart <noel@example.org>",
-        "To: Mira Vale <mira@example.org>",
-        "Date: Tue, 10 Mar 2026 09:00:00 +0000",
-        "Subject: Three files",
-        "MIME-Version: 1.0",
-        'Content-Type: multipart/mixed; boundary="files"',
-        "",
-        "--files",
-        "Content-Type: text/plain; charset=utf-8",
-        "",
-        "All three are attached.",
-        ...part("river.png", "image/png", PNG),
-        ...part("notes.txt", "text/plain", base64("Notes")),
-        ...part("plan.txt", "text/plain", base64("Plan")),
-        "--files--",
-        "",
-      ].join("\r\n"),
-    ),
+    buffer: Buffer.concat([separator, original]),
   });
   await page.getByRole("button", { name: "Import mailbox", exact: true }).click();
   await page.getByRole("link", { name: "Open Inbox", exact: true }).click();
   await openThread(page, "Three files");
+  return original;
 }
 
 test("a reply keeps its words and quote when files are dropped and pasted", async ({ page }) => {
@@ -124,13 +126,48 @@ test("a message's files are saved or downloaded together, and its picture shows 
 });
 
 test("a message downloads as it arrived", async ({ page }) => {
-  await openMessageWithFiles(page);
+  const original = await openMessageWithFiles(page);
   await page.getByRole("button", { name: "More about this message", exact: true }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Download message", exact: true }).click();
   const message = await download;
   expect(message.suggestedFilename()).toMatch(/\.eml$/);
-  expect(await readFile(await message.path(), "utf8")).toContain("Subject: Three files");
+  expect(await readFile(await message.path())).toEqual(original);
+});
+
+test("printing leaves a private reply and its Bcc off the page", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => document.documentElement.setAttribute("data-printed", "");
+  });
+  await importSampleMailbox(page);
+  await openThread(page, "Dinner on Friday?");
+  const conversation = page.url();
+  await page.getByRole("link", { name: "Reply", exact: true }).click();
+  await page.getByRole("button", { name: "Add Bcc", exact: true }).click();
+  await page.getByLabel("Bcc", { exact: true }).fill("private@example.org");
+  await page.getByLabel("Message", { exact: true }).fill("Keep this part private");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await page.goto(conversation);
+  const draft = page.locator(".mail-message[data-draft]");
+  await expect(draft).toContainText("Keep this part private");
+  await expect(draft).toContainText("private@example.org");
+  await page.emulateMedia({ media: "print" });
+  await expect(draft).toBeHidden();
+  await page.emulateMedia({ media: "screen" });
+  await draft.locator(".mail-message-header").click();
+  await expect(draft.locator(".mail-message-content")).toHaveCount(0);
+  const first = page.locator(".mail-message").first().locator(".mail-message-header");
+  if ((await first.getAttribute("aria-expanded")) === "false") await first.click();
+  await page.getByRole("button", { name: "More about this message", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Print conversation", exact: true }).click();
+  await expect(page.locator("html[data-printed]")).toBeAttached();
+  await expect(page.locator(".mail-thread")).toContainText("I am making mushroom pie on Friday");
+  await expect(page.locator(".mail-thread")).not.toContainText(
+    /Keep this part private|private@example.org/,
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(draft.locator(".mail-message-header")).toHaveAttribute("aria-expanded", "false");
 });
 
 test("a conversation prints as its messages, without the app around them", async ({ page }) => {

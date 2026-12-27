@@ -167,6 +167,9 @@
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
+.mail-grid[data-drafts] .mail-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .mail-row[data-unread="true"] {
   background: var(--background);
 }
@@ -815,6 +818,17 @@
 .mail-handoff-files :is(p, ul) {
   margin: 0 0 var(--space-2);
 }
+.mail-handoff-files,
+.mail-handoff {
+  min-width: 0;
+}
+.mail-handoff-files [data-slot="button"] {
+  max-width: 100%;
+  min-height: var(--control-h-sm);
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .mail-handoff-files ul {
   max-height: 10rem;
   padding-inline-start: var(--space-4);
@@ -934,6 +948,7 @@
   .mail-thread
     :is(
       .mail-actions,
+      .mail-message[data-draft],
       .mail-chips,
       .mail-expand,
       .mail-reply-actions,

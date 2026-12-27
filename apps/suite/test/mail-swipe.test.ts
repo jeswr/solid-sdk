@@ -5,7 +5,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ThreadRow } from "../src/apps/mail/lib/client";
 import { ShortcutsProvider } from "../src/shell/shortcuts/provider";
-import { act, click, h, mount } from "./drive-ui-dom";
+import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -218,4 +218,22 @@ it("offers archived mail its way back to the Inbox", async () => {
   expect(button(host, "Move to Inbox: A")).not.toBeNull();
   await swipe(rowOf(host, "A"), 200);
   expect(mocks.actions.move).toHaveBeenLastCalledWith([rows[0]], "inbox", "archive");
+});
+
+it("leaves Drafts to the editor, including swipes, row actions and filing keys", async () => {
+  const { host } = await mount(list("drafts", "Drafts"));
+  const row = rowOf(host, "A");
+  await act(() => row.focus());
+  for (const command of ["x", "#", "Delete", "e", "!", "s", "I", "U"])
+    await key(row, command, command === "I" || command === "U");
+  expect(await swipe(row, 150)).toBe(true);
+  expect(await swipe(row, -150)).toBe(true);
+  expect(mocks.actions.move).not.toHaveBeenCalled();
+  expect(mocks.actions.forRows).not.toHaveBeenCalled();
+  expect(host.querySelector(".mail-row-quick, input, .mail-row-star button")).toBeNull();
+  expect(button(host, "Delete")).toBeNull();
+  await key(row, "j");
+  expect(document.activeElement).toBe(rowOf(host, "B"));
+  await key(rowOf(host, "B"), "Enter");
+  expect(mocks.push).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("/mail/t/"));
 });
