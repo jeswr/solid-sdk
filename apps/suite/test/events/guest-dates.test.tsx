@@ -36,6 +36,8 @@ import {
   setHidden,
 } from "../../src/apps/events/lib/invitations";
 import { changeEmail, invitationEmail } from "../../src/apps/events/lib/links";
+import { readReplyDrafts, replyDraftKey } from "../../src/apps/events/lib/reply-drafts";
+import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { act, click, deferred, h, mount } from "../drive-ui-dom";
 
 vi.mock("@jeswr/solid-events", async (original) => ({
@@ -461,6 +463,104 @@ const typeNote = (host: HTMLElement, value: string) =>
     );
     field.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
+const demoReplies = () =>
+  createDemoPod({
+    root: "https://host.example/",
+    seed: [{ path: "events/e/rsvps/", body: "", contentType: "text/turtle" }],
+  });
+async function hostAnswers(fetch: typeof globalThis.fetch, day: string) {
+  const real = await vi.importActual<typeof import("@jeswr/solid-events")>("@jeswr/solid-events");
+  const { replies } = await real.readReplies(fetch, event.url);
+  expect(replies).toHaveLength(2);
+  return summariseRsvps(repliesOn(replies, day), event).unverified.map((one) => one.response);
+}
+
+it.each([
+  true,
+  false,
+])("agrees with the demo host when an earlier click reaches the pod last (server time %s)", async (stamped) => {
+  const day = "2027-01-21";
+  const pod = demoReplies();
+  const transport: typeof fetch = async (input, init) => {
+    const response = await pod.fetch(input, init);
+    if (!stamped) response.headers.delete("last-modified");
+    return response;
+  };
+  const pending = deferred<void>();
+  const slow = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    await pending.promise;
+    return transport(input, init);
+  });
+  const onReply = vi.fn();
+  store(yes);
+  const one = await mount(h(RsvpPanel, { event, day, fetch: slow, onReply }));
+  const all = await mount(h(RsvpPanel, { event, day, fetch: transport, onReply }));
+  await click(radio(one.host, "one"));
+  await submit(one.host);
+  await vi.waitFor(() => expect(slow).toHaveBeenCalledOnce());
+  vi.setSystemTime(+now + 2_000);
+  await press(all.host, "Can't go");
+  await submit(all.host);
+  await act(() => vi.waitFor(() => expect(onReply).toHaveBeenCalledOnce()));
+  vi.setSystemTime(+now + 4_000);
+  await act(() => pending.resolve());
+  await act(() => vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(2)));
+  const expected = stamped ? yes : no;
+  expect(await hostAnswers(transport, day)).toEqual([expected]);
+  expect(answerOn(readAnswers(undefined, event.url), day)?.response).toBe(expected);
+  expect(text(one)).toContain(stamped ? "You replied: Going" : "You replied: Can't go");
+});
+
+it.each([
+  "storage",
+  "submit",
+  "preflight",
+])("uses the confirmed anonymous key in a tab opened before the first answer (%s)", async (when) => {
+  const day = "2027-01-21";
+  const pod = demoReplies();
+  const onReply = vi.fn<(response: Reply) => void>();
+  localStorage.setItem(receiptKey(undefined, event.url), JSON.stringify({ displayName: "Tavi" }));
+  const first = await mount(h(RsvpPanel, { event, day, fetch: pod.fetch, onReply }));
+  const wait = deferred<Invitation>();
+  const second = await mount(
+    h(RsvpPanel, {
+      event,
+      day,
+      fetch: pod.fetch,
+      onReply,
+      again: () => wait.promise,
+    }),
+  );
+  await typeNote(second.host, "See you next week");
+  await press(second.host, "Can't go");
+  if (when === "preflight") await submit(second.host);
+  await submit(first.host);
+  await act(() => vi.waitFor(() => expect(onReply).toHaveBeenCalledOnce()));
+  const confirmed = readAnswers(undefined, event.url).all;
+  if (when === "storage") {
+    await act(() => {
+      window.dispatchEvent(
+        new window.StorageEvent("storage", { key: receiptKey(undefined, event.url) }),
+      );
+    });
+    expect(text(second)).toContain("Update reply");
+    expect(noteOf(second.host).value).toBe("See you next week");
+    expect(readReplyDrafts(replyDraftKey(undefined, event.url))?.guestKey).toBe(
+      confirmed?.guestKey,
+    );
+  }
+  vi.setSystemTime(+now + 2_000);
+  if (when !== "preflight") await submit(second.host);
+  await act(() => wait.resolve(event));
+  await act(() => vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(2)));
+  expect(await hostAnswers(pod.fetch, day)).toEqual([no]);
+  expect(onReply.mock.lastCall?.[0].guestKey).toBe(onReply.mock.calls[0]?.[0].guestKey);
+  expect(readAnswers(undefined, event.url).all).toMatchObject({
+    guestKey: confirmed?.guestKey,
+    comment: "See you next week",
+  });
+});
+
 it("uses the response time and URL of a delayed reply and keeps the guest's original key", async () => {
   const day = "2027-01-21";
   const pending = deferred<Response>();

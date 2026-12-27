@@ -483,6 +483,34 @@ test("a removed 101st date leaves the guest's note unsent and available if resto
   ]);
 });
 
+test("anonymous drafts opened before the first reply update one guest", async ({
+  page,
+  context,
+}) => {
+  const host = await walk(page, "2030-01-08T09:00Z", "FREQ=WEEKLY;COUNT=4");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  for (const tab of [page, other])
+    await tab.getByLabel("Your name", { exact: true }).fill("Lou Lake");
+  const note = other.getByLabel("Note for the host (optional)");
+  await note.fill("See you next week");
+  await button(page, "Send reply").press("Enter");
+  await expect(other.getByRole("heading", { name: "You replied: Going" })).toBeVisible();
+  await expect(note).toHaveValue("See you next week");
+  await button(other, "Can't go").press("Enter");
+  await button(other, "Update reply").press("Enter");
+  await expect(page.getByRole("heading", { name: "You replied: Can't go" })).toBeVisible();
+  expect(host.replies[0]?.guestKey).toBeTruthy();
+  expect(host.replies).toMatchObject([
+    { response: RSVP_RESPONSE.yes },
+    {
+      response: RSVP_RESPONSE.no,
+      guestKey: host.replies[0]?.guestKey,
+      comment: "See you next week",
+    },
+  ]);
+});
+
 test("two tabs show the answer the host received last for each date", async ({ page, context }) => {
   const received = Date.now();
   const waiting = Promise.withResolvers<void>();

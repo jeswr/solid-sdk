@@ -199,6 +199,43 @@ const carrots = "2026-12-21 carrots|2";
 const onion = "2026-12-21 onion|1";
 const addition = [amount(meal, 2), tick(carrots), tick(onion)];
 
+it.each(["empty", "refused"])("keeps a saved Undo when another tab's earlier read finishes %s", async (late) => {
+  const { store, now } = pod();
+  const [one, two] = [start(store), start(store)];
+  const read = Promise.withResolvers<ShoppingListData>();
+  store.readShoppingList.mockImplementationOnce(() => read.promise);
+  two.open();
+  expect(store.readShoppingList).toHaveBeenCalledOnce();
+  const undo = one.addRecipe(addition);
+  await rest();
+  expect(now().amounts[meal]).toBe(2);
+  if (late === "empty") read.resolve(EMPTY_SHOPPING_LIST);
+  else read.reject(new StorageError("forbidden", { method: "GET", url: session.storageUrl }));
+  await rest(0);
+  expect(undo?.()).toBe(true);
+  await rest();
+  expect(now()).toEqual(EMPTY_SHOPPING_LIST);
+  expect(two.getSnapshot().list).toEqual(EMPTY_SHOPPING_LIST);
+});
+
+it.each(["each", "together", "device"])("undoes two saved servings edits newest first (%s)", async (when) => {
+  const { store } = pod();
+  if (when === "device") delete store.shoppingListUrl;
+  const state = start(store);
+  const undoTwo = state.addRecipe(addition);
+  await rest();
+  const undoThree = state.addRecipe([amount(meal, 3)]);
+  await rest();
+  expect(state.getSnapshot().list.amounts[meal]).toBe(3);
+  expect(undoThree?.()).toBe(true);
+  if (when === "each") await rest();
+  expect(state.getSnapshot().list.amounts[meal]).toBe(2);
+  expect(undoTwo?.()).toBe(true);
+  await rest();
+  expect(state.getSnapshot().list).toEqual(EMPTY_SHOPPING_LIST);
+  if (when !== "device") expect(await store.readShoppingList()).toEqual(EMPTY_SHOPPING_LIST);
+});
+
 it("cancels the unsent recipe alone, even after an offline attempt", async () => {
   const { store, now } = pod({ ...EMPTY_SHOPPING_LIST, got: [carrots] });
   const state = start(store);

@@ -448,6 +448,41 @@ it.each([
     "2099-02-05",
   ]);
 });
+it("repairs a public PUT that arrived after the other tab restored the first date", async () => {
+  const real = await vi.importActual<typeof import("@jeswr/solid-events")>("@jeswr/solid-events");
+  vi.mocked(readReplies).mockImplementation(real.readReplies);
+  const root = "https://host.example/";
+  const pod = createDemoPod({ root });
+  const options = {
+    fetch: pod.fetch, storageRoot: root, owner: event.organizer, demo: true, factory: DataFactory,
+  };
+  const other = createEventsRepository(options);
+  const { url: _url, etag: _etag, ...details } = event;
+  const all = await other.create({ ...details, repeats: "FREQ=DAILY;COUNT=5", timeZone: "UTC" }, [], "e");
+  vi.setSystemTime(Date.now() + 60_000);
+  await real.appendRsvp(pod.fetch, all, { ...reply("Bo"), repliedAt: new Date() }, "one");
+  const state = loaded(await real.readReplies(pod.fetch, all.url));
+  const guests = ({ since }: GuestList) => real.listedGuests(state.replies, all, since);
+  const original = await other.updateGuestList(all, guests);
+  expect(original?.guests.map(({day}) => day)).toEqual([
+    "2099-02-01", "2099-02-02", "2099-02-03", "2099-02-04",
+  ]);
+  const skipped = await other.update(all, { ...all, skippedDates: [dayDate("2099-02-01")] });
+  let writes = 0;
+  const fetch: typeof pod.fetch = async (input, init) => {
+    if (init?.method === "PUT" && String(input).endsWith("/guest-list.ttl") && ++writes === 1) {
+      const restored = await other.update(skipped, { ...skipped, skippedDates: [] });
+      // The current list already says Feb 1–4. Restoring the date doesn't change its version.
+      expect(await other.updateGuestList(restored, guests)).toEqual(original);
+    }
+    return pod.fetch(input, init);
+  };
+  const repository = createEventsRepository({ ...options, fetch });
+  const result = await bringUpToDate({ repository } as never, fetch, skipped, state);
+  expect(result.status).toBe("shown");
+  expect((await real.readGuestList(pod.fetch, all.url, DataFactory))?.guests).toEqual(original?.guests);
+  expect(writes).toBe(2);
+});
 it("stops a refresh when reloading the invitation shows the host hid the list", async () => {
   const updateGuestList = vi.fn().mockRejectedValue(
     new StorageError("precondition-failed", {
