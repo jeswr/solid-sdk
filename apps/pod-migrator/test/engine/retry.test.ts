@@ -331,6 +331,55 @@ it.each([
   expect(target.data.get(`${target.root}b`)?.type).toBe("text/plain");
 });
 
+it.each([
+  "lost",
+  "429",
+  "owner content",
+  "other marker",
+])("checks an ambiguous creation after the server drops the empty file’s mark (%s)", async (reply) => {
+  const { source, target } = await pods("acp", "wac");
+  target.writeEtags = false;
+  const from = fileAt(source);
+  const to = fileAt(target);
+  source.store(from, "first");
+  source.store(`${source.root}b`, "second");
+  const http = createPodHttp({
+    root: target.root,
+    fetch: async (url, init) => {
+      if (url !== to || init?.method !== "PUT") return target.fetch(url, init);
+      const headers = new Headers(init.headers);
+      expect(headers.get("if-none-match")).toBe("*");
+      headers.set("content-type", "application/octet-stream");
+      await target.fetch(url, { ...init, headers });
+      if (reply === "owner content") target.store(to, "my edit", "application/octet-stream");
+      if (reply === "other marker") target.store(to, "", "application/octet-stream; move=other");
+      if (reply === "lost") throw new TypeError("Failed to fetch");
+      return new Response(null, { status: 429 });
+    },
+  });
+  const sides = { source: source.side(), target: { ...target.side(), http } };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(target.requests.filter((r) => r.url === to && r.method === "PUT")).toHaveLength(1);
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(target.requests.every((r) => r.method !== "DELETE")).toBe(true);
+  if (reply === "owner content" || reply === "other marker") {
+    expect(result.skipped).toContainEqual({ url: from, reason: reasons.targetChanged });
+    expect(result.copied).toEqual([`${target.root}b`]);
+    expect(result.cleanup).toBeUndefined();
+    return;
+  }
+  expect(result).toMatchObject({
+    copied: [],
+    verified: false,
+    stopped: "unconfirmed",
+    failed: [{ url: to, error: reasons.unconfirmed }],
+    cleanup: [to],
+  });
+  expect(target.data.get(to)?.bytes).toHaveLength(0);
+  expect(target.data.has(`${target.root}b`)).toBe(false);
+});
+
 it("preserves a concurrent edit after a lost connection and never repeats an unconditional write", async () => {
   const fetch = vi
     .fn<typeof globalThis.fetch>()

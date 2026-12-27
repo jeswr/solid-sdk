@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
-import { strongTag } from "./content.js";
+import { finalFileType, strongTag } from "./content.js";
+import { reasons } from "./places.js";
 import type { AccessDocument, PodHttp } from "./types.js";
 
 /** A receipt describes a write or an intent. Never persist bodies, permissions or sessions. */
@@ -43,6 +44,20 @@ export const pendingMoves = new WeakMap<
 // Folder creation uses an empty RDF listing. Never disclose a file's type.
 export const placeholderType = (url: string, marker: string) =>
   `${url.endsWith("/") ? "text/turtle" : "application/octet-stream"}; move=${marker}`;
+
+// This shape is only a reason to stop. It never proves ownership. A
+// different type, marker or non-empty file suggests an intervening edit.
+export function couldBeUnmarkedPlaceholder(response: Response): boolean {
+  const type = response.headers.get("content-type");
+  const length = response.headers.get("content-length");
+  return (!length || length === "0") && (!type || finalFileType(type, "application/octet-stream"));
+}
+export class UnconfirmedCreation extends Error {
+  constructor() {
+    super(reasons.unconfirmed);
+  }
+}
+
 export const lockPrefix = (url: string, marker: string) => `${url}?migration=${marker}`;
 
 export function hasRuleMarker(document: AccessDocument, marker: string) {

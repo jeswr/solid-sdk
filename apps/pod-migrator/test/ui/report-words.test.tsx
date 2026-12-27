@@ -116,6 +116,28 @@ it("distinguishes finishing an empty creation from keeping an existing folder’
   expect(onChange).toHaveBeenCalledWith({ [first.id]: "per-resource" });
 });
 
+it("shows how to continue an unfinished folder while suggesting that an uncertain one be left alone", () => {
+  const item = reportItem(
+    "target-exists",
+    `${sourceRoot}photos/`,
+    "Empty.",
+    ["skip", "per-resource", "abort"],
+    "finish",
+  );
+  const onChange = show([{ ...item, kind: "finish" }]);
+  const skip = screen.getByRole("radio", { name: /^Leave it as it is/ });
+  expect(skip).toHaveAccessibleName(/Suggested.*inside this folder stays behind/);
+  fireEvent.click(screen.getByRole("button", { name: "Use all suggestions" }));
+  expect(onChange).toHaveBeenLastCalledWith({ [item.id]: "skip" });
+  expect(
+    screen.getByText(/If you’re sure.*choose “Finish the move here” to continue/),
+  ).toBeVisible();
+  const finish = screen.getByRole("radio", { name: /^Finish the move here/ });
+  expect(finish).toHaveAccessibleName(/Copy.*sharing you choose/);
+  fireEvent.click(finish);
+  expect(onChange).toHaveBeenLastCalledWith({ [item.id]: "per-resource" });
+});
+
 it("asks once whether copies that only the person can open are shared again", () => {
   const onChange = show([
     {

@@ -414,6 +414,39 @@ describe("choosing what to move", () => {
     expect(screen.getByText("Files that were left out (1)")).toBeVisible();
   });
 
+  it("explains the missing mark and offers Continue to review the saved move before any more writes", async () => {
+    const url = `${fresh}photos/me.jpg`;
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [],
+      verified: false,
+      failed: [{ url, error: reasons.unconfirmed }],
+      skipped: [{ url: `${old}notes.txt`, reason: reasons.unfinished }],
+      stopped: "unconfirmed",
+      cleanup: [url],
+    });
+    await review();
+    await run();
+    expect(screen.getByText(/our mark is missing/)).toBeVisible();
+    expect(screen.getByText(/An empty file may still be here/)).toBeVisible();
+    expect(screen.getByText(/1 file was not tried/)).toBeVisible();
+    expect(screen.queryByText(/Make a new plan to go on/)).toBeNull();
+    expect(screen.getByRole("region", { name: "What stopped the move" })).toHaveTextContent(
+      "photos/me.jpg",
+    );
+    const resume = screen.getByRole("button", { name: "Continue" });
+    expect(resume).toBeEnabled();
+    expect(screen.getByText(/Continue to review the saved move/)).toHaveTextContent(
+      /leave it out/i,
+    );
+    expect(screen.queryByRole("button", { name: "Remove move record" })).toBeNull();
+    fireEvent.click(resume);
+    expect(await screen.findByRole("button", { name: "Start the move" })).toBeDisabled();
+    expect(planMigration).toHaveBeenCalledTimes(2);
+    expect(executeMigration).toHaveBeenCalledTimes(1);
+    expect(addRegistrations).not.toHaveBeenCalled();
+  });
+
   it("explains a full pod and what can be done", async () => {
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,
@@ -495,6 +528,54 @@ describe("choosing what to move", () => {
     const big = within(screen.getByRole("region", { name: "Files that did not fit" }));
     expect(big.getByText(/1 file is too big for the room/)).toBeVisible();
     expect(big.getByText(/ask its service for more room/)).toBeVisible();
+  });
+
+  it.each([
+    "file",
+    "folder",
+  ])("shows how to share a folder kept private by a left-out %s", async (kind) => {
+    const folder = `${fresh}photos/`;
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [`${fresh}notes.txt`],
+      skipped: [
+        {
+          url: old + (kind === "file" ? "photos/me.jpg" : "photos/trip/"),
+          reason: reasons.leftOut,
+        },
+      ],
+      stillPrivate: [folder],
+      foldersWithKeptItems: [folder],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "Some folders stayed private" })).toBeVisible();
+    expect(screen.getByText("Still private in your new pod (1)")).toBeVisible();
+    expect(screen.getByText(/Sharing this folder could reveal/).closest("li")).toHaveTextContent(
+      "photos/",
+    );
+    expect(screen.getByText(/Keep the move record/)).toHaveTextContent(/include.*again.*share/i);
+    expect(screen.queryByText(/stayed only in your old pod/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove move record" })).toBeVisible();
+  });
+
+  it("names held folders first even when hundreds of files also stayed private", async () => {
+    const folder = `${fresh}photos/`;
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      stillPrivate: [...Array.from({ length: 201 }, (_, i) => `${fresh}notes/${i}.txt`), folder],
+      foldersWithKeptItems: [folder],
+    });
+    await review();
+    await run();
+    const summary = screen.getByText("Still private in your new pod (202)");
+    const list = within(summary.closest("details") as HTMLElement);
+    expect(list.getAllByRole("listitem")[0]).toHaveTextContent(/photos\/.*Sharing this folder/);
+    expect(list.queryByText("notes/200.txt")).toBeNull();
+    fireEvent.click(list.getByRole("button", { name: "Show more (2 left)" }));
+    expect(list.getByText("notes/200.txt")).toBeVisible();
+    expect(list.getAllByRole("listitem")).toHaveLength(202);
   });
 
   it("ends a resumed move that found everything there like any other", async () => {

@@ -470,6 +470,227 @@ it("uses the actual rules when a folder has no tag and the last access read omit
   expect(await target.permissions(to)).toEqual(new Set(["read"]));
 });
 
+for (const system of ["wac", "acp"] as const)
+  it.each([
+    "unchanged",
+    "during child checks",
+    "during ancestor checks",
+    "member rules only",
+    "tighter rule just after 429",
+    "on retry",
+    "unchanged on retry",
+  ])(`reads the old folder rule last before a ${system} grant (%s)`, async (when) => {
+    const { source, target } = await pods("acp", system);
+    const from = `${source.root}folder/`,
+      to = `${target.root}folder/`;
+    source.store(from, "", "text/turtle");
+    source.setAcl(from, await acl(source, from, policy(grant(undefined, { appliesTo: "both" }))));
+    // Children stay public on their own. Only the folder's listing or default changes.
+    for (const name of ["a", "b"]) {
+      source.store(from + name, name);
+      source.setAcl(from + name, await acl(source, from + name, policy(grant())));
+    }
+    const tighter = await acl(
+      source,
+      from,
+      when === "member rules only" ? policy(grant()) : policy(),
+    );
+    const unchanged = when.startsWith("unchanged");
+    const retry = when.endsWith("retry") || when === "tighter rule just after 429";
+    const after429: string[] = [];
+    const editDuring =
+      when === "tighter rule just after 429"
+        ? target.acl(to) // First check of whether the refused grant arrived.
+        : when === "during ancestor checks"
+          ? source.acl(source.root)
+          : target.acl(`${to}b`);
+    let checking = false;
+    let edited = false;
+    let previous = "";
+    const beforeGrant: string[] = [];
+    const wrap = (pod: typeof target) => ({
+      ...pod.side(),
+      http: createPodHttp({
+        root: pod.root,
+        fetch: async (url, init) => {
+          if (
+            url === target.acl(to) &&
+            init?.method === "PUT" &&
+            new Headers(init.headers).has("if-match")
+          ) {
+            beforeGrant.push(previous);
+            if (retry && beforeGrant.length === 1) return new Response(null, { status: 429 });
+          }
+          const response = await pod.fetch(url, init);
+          previous = `${init?.method} ${url}`;
+          if (retry && beforeGrant.length === 1) after429.push(previous);
+          if (
+            checking &&
+            !unchanged &&
+            !edited &&
+            beforeGrant.length === Number(retry) &&
+            init?.method === "GET" &&
+            url === editDuring
+          ) {
+            edited = true;
+            source.setAcl(from, tighter);
+          }
+          return response;
+        },
+      }),
+    });
+    const sides = { source: wrap(source), target: wrap(target), leaving: true };
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+      ...sides,
+      onProgress({ phase, done }) {
+        if (phase === "grant" && done === 2) checking = true;
+      },
+    });
+    expect(checking).toBe(true);
+    expect(edited).toBe(!unchanged);
+    expect(beforeGrant).toEqual(
+      Array(Number(unchanged) + Number(retry)).fill(`GET ${source.acl(from)}`),
+    );
+    if (retry) {
+      expect(after429[0]).toBe(`GET ${target.acl(to)}`);
+      expect(after429).toContain(`GET ${to}`);
+      for (const name of ["a", "b"]) expect(after429).toContain(`GET ${target.acl(to + name)}`);
+      expect(after429.at(-1)).toBe(`GET ${source.acl(from)}`);
+    }
+    expect(await target.permissions(to)).toEqual(new Set(unchanged ? ["read"] : []));
+    expect(result.verified).toBe(unchanged);
+    if (!unchanged) expect(result.failed[0]?.url).toBe(to);
+  });
+
+for (const system of ["wac", "acp"] as const)
+  it.each([
+    "unchanged",
+    "new content",
+    "same bytes on resume",
+    "new type",
+    "missing version",
+    "during old download",
+    "tighter old rule",
+    "tighter old rule on retry",
+    "on retry",
+    "unchanged on retry",
+  ])(`checks the file version last before a ${system} grant without another download (%s)`, async (when) => {
+    const { source, target } = await pods("acp", system);
+    target.writeEtags = false;
+    const from = `${source.root}file`;
+    const to = `${target.root}file`;
+    source.store(from, "original");
+    source.setAcl(from, await acl(source, from, policy(grant())));
+    const tighter = await acl(source, from);
+    const unchanged = when.startsWith("unchanged");
+    const retry = when.endsWith("retry");
+    const weak = retry || when === "during old download" || when === "tighter old rule";
+    const rows = new Map<string, MoveRow>();
+    let sharing = false;
+    const journal = {
+      previous: rows,
+      async put(row: MoveRow) {
+        rows.set(row.sourceUrl, structuredClone(row));
+        sharing = row.stage === "sharing";
+      },
+    };
+    if (when === "same bytes on resume") {
+      const sides = { source: source.side(), target: target.side(), leaving: true, journal };
+      const plan = await planMigration(sides);
+      const stop = new AbortController();
+      const first = await executeMigration(finalizePlan(plan, resolve(plan)), {
+        ...sides,
+        signal: stop.signal,
+        onProgress({ phase }) {
+          if (phase === "copy") stop.abort();
+        },
+      });
+      expect(first).toMatchObject({ copied: [to], cancelled: true });
+    }
+    let edited = false;
+    let previous = "";
+    const grants: string[] = [];
+    let oldDownloads = 0;
+    let newDownloads = 0;
+    const wrap = (pod: typeof source) => ({
+      ...pod.side(),
+      http: createPodHttp({
+        root: pod.root,
+        fetch: async (url, init) => {
+          if (sharing && url === target.acl(to) && init?.method === "PUT") {
+            grants.push(previous);
+            if (retry && grants.length === 1) return new Response(null, { status: 429 });
+          }
+          const response = await pod.fetch(url, init);
+          if (weak && url === from) response.headers.delete("etag");
+          if (!sharing) return response;
+          previous = `${init?.method} ${url}`;
+          if (previous === `GET ${from}`) oldDownloads++;
+          if (previous === `GET ${to}`) newDownloads++;
+          if (when === "missing version" && newDownloads && previous === `HEAD ${to}`) {
+            response.headers.delete("etag");
+            edited = true;
+          } else if (
+            !unchanged &&
+            !edited &&
+            when !== "missing version" &&
+            grants.length === Number(retry) &&
+            previous === `GET ${weak ? from : to}`
+          ) {
+            edited = true;
+            if (when.startsWith("tighter old rule")) source.setAcl(from, tighter);
+            else if (when === "new type") {
+              const file = target.data.get(to);
+              if (file) file.type = "image/png";
+            } else target.store(to, when === "same bytes on resume" ? "original" : "owner edit");
+          }
+          return response;
+        },
+      }),
+    });
+    const sides = { source: wrap(source), target: wrap(target), leaving: true, journal };
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(edited).toBe(!unchanged);
+    expect(grants).toEqual(Array(Number(unchanged) + Number(retry)).fill(`HEAD ${to}`));
+    expect(newDownloads).toBe(1 + Number(retry));
+    expect(oldDownloads).toBe(weak ? 1 + Number(retry) : 0);
+    expect(await target.permissions(to)).toEqual(new Set(unchanged ? ["read"] : []));
+    expect(result.verified).toBe(unchanged);
+    if (!unchanged) {
+      expect(result.copied).toEqual([]);
+      expect(result.skipped).toContainEqual({
+        url: from,
+        reason: when.startsWith("tighter old rule") ? reasons.ruleChanged : reasons.targetChanged,
+      });
+      expect(rows.get(from)?.stage).not.toBe("verified");
+    }
+  });
+
+it("keeps an ACP folder locked if a child becomes unreadable during the final proof", async () => {
+  const { source, target } = await pods("acp", "acp");
+  const from = `${source.root}folder/`;
+  const to = `${target.root}folder/`;
+  source.store(from, "", "text/turtle");
+  source.setAcl(from, await acl(source, from, policy(grant(undefined, { appliesTo: "both" }))));
+  source.store(`${from}a`, "a");
+  const sides = { source: source.side(), target: target.side(), leaving: true };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+    ...sides,
+    onProgress({ phase, current }) {
+      if (phase === "grant" && current === `${to}a`) source.denied.set(`HEAD ${from}a`, 403);
+    },
+  });
+  expect(result.verified).toBe(false);
+  expect(result.failed).toEqual([{ url: to, error: reasons.refused }]);
+  expect(await target.permissions(to)).toEqual(new Set());
+  expect(
+    target.requests.filter((r) => r.method === "PUT" && r.url === target.acl(to)),
+  ).toHaveLength(1);
+});
+
 it("rechecks the contents of a folder during a delayed sharing request", async () => {
   const { target, to, review, sides } = await shared("folder/");
   let attempts = 0;
