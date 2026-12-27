@@ -318,6 +318,80 @@ it.each([
     );
 });
 
+it.each([
+  "missing",
+  "weak",
+  "weak with mark",
+])("requires a comparable version after creation when the next HEAD is %s", async (version) => {
+  const { source, target, to, run } = await move(false);
+  target.writeEtags = true;
+  source.store(`${source.root}other`, "also");
+  target.afterWrite = (url) => {
+    if (url !== to) return;
+    if (version !== "weak with mark") target.store(to, "", "application/octet-stream");
+    const file = target.data.get(to);
+    if (file) file.etag = version === "missing" ? "" : 'W/"later"';
+  };
+  const { result } = await run();
+  expect(result.cleanup).toEqual([to]);
+  expect(result.verified).toBe(false);
+  expect(target.data.get(to)?.bytes).toHaveLength(0);
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(
+    target.requests.filter((r) => r.url === to && ["PUT", "DELETE"].includes(r.method)),
+  ).toHaveLength(1);
+  if (version === "weak with mark") {
+    expect(result.stopped).toBeUndefined();
+    expect(result.copied).toEqual([`${target.root}other`]);
+  } else {
+    expect(result.stopped).toBe("unconfirmed");
+    expect(result.copied).toEqual([]);
+    expect(target.data.has(`${target.root}other`)).toBe(false);
+  }
+});
+
+it("leaves a newer empty file untouched even after the person approved finishing the previous version", async () => {
+  const { source, target, from, to, rows, run } = await move(false);
+  target.afterWrite = (url) => {
+    if (url === to) target.store(to, "", "application/octet-stream");
+  };
+  expect((await run()).result.stopped).toBe("unconfirmed");
+  target.afterWrite = undefined;
+  source.store(`${source.root}other`, "also");
+  let edit: string | undefined;
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous: rows,
+      async put(row: MoveRow) {
+        if (row.sourceUrl === from && row.stage === "locking") {
+          target.store(to, "", "application/octet-stream");
+          edit = target.data.get(to)?.etag;
+        }
+      },
+    },
+  };
+  const plan = await planMigration(sides);
+  expect(plan.report.find((q) => q.kind === "finish")?.recommended).toBe("skip");
+  const result = await executeMigration(
+    finalizePlan(plan, resolve(plan, { finish: "per-resource" })),
+    sides,
+  );
+  expect(edit).toBeTruthy();
+  expect(result.skipped).toContainEqual({ url: from, reason: reasons.targetChanged });
+  expect(result.copied).toEqual([`${target.root}other`]);
+  expect(result.cleanup).toBeUndefined();
+  expect(target.data.get(to)?.etag).toBe(edit);
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(
+    target.requests.filter(
+      (r) => (r.url === to || r.url === target.acl(to)) && ["PUT", "DELETE"].includes(r.method),
+    ),
+  ).toHaveLength(1);
+});
+
 it("leaves an unmarked folder alone if a different one appeared before a failed lock", async () => {
   const { target, to, run } = await move(true);
   target.afterWrite = (url) => {

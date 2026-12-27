@@ -770,8 +770,9 @@ documents. Recover an empty file's ETag by HEAD only with zero length and the ex
 neutral type and random identifier saved before creation. If the pod also strips the
 identifier from the neutral empty file, stop at the first unconfirmed creation. Apply
 the same rule if the result check after a lost reply or a 429 finds those empty bytes.
-An unmarked empty octet-stream file from another writer looks identical. Add its
-address to `cleanup`, leave it untouched and offer Continue for a fresh review.
+An unmarked empty octet-stream file from another writer looks identical. This also
+applies if the creation had a strong version but the following HEAD lacks one.
+Add its address to `cleanup`, leave it untouched and offer Continue for a fresh review.
 A different strong version before locking, a different type, another identifier or
 new bytes indicate a possible intervening edit to one file. Leave it alone and
 continue with its siblings. The locked fill uses the original content type, even

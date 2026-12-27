@@ -477,10 +477,12 @@ export async function executeMigration(
     // even if the later conditional content upload would have failed.
     const version = head.headers.get("etag");
     if (locking?.etag && version !== locking.etag) {
-      // A different strong version before the lock is someone else's
-      // item. There is no placeholder of ours to clean up at this name.
-      if (strongTag(version) && created?.entry.state.resource.targetUrl === url)
-        created = undefined;
+      if (created?.entry.state.resource.targetUrl === url) {
+        // Two different strong versions identify a replacement. Without
+        // a version to compare, a missing mark is still ambiguous.
+        if (strongTag(version)) created = undefined;
+        else if (couldBeUnmarkedPlaceholder(head)) throw new UnconfirmedCreation();
+      }
       throw new SourceChanged(reasons.targetChanged);
     }
     if (
