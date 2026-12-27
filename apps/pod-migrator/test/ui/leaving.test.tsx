@@ -560,6 +560,24 @@ describe("choosing what to move", () => {
     expect(screen.getByRole("button", { name: "Remove move record" })).toBeVisible();
   });
 
+  it("names held folders first even when hundreds of files also stayed private", async () => {
+    const folder = `${fresh}photos/`;
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      stillPrivate: [...Array.from({ length: 201 }, (_, i) => `${fresh}notes/${i}.txt`), folder],
+      foldersWithKeptItems: [folder],
+    });
+    await review();
+    await run();
+    const summary = screen.getByText("Still private in your new pod (202)");
+    const list = within(summary.closest("details") as HTMLElement);
+    expect(list.getAllByRole("listitem")[0]).toHaveTextContent(/photos\/.*Sharing this folder/);
+    expect(list.queryByText("notes/200.txt")).toBeNull();
+    fireEvent.click(list.getByRole("button", { name: "Show more (2 left)" }));
+    expect(list.getByText("notes/200.txt")).toBeVisible();
+    expect(list.getAllByRole("listitem")).toHaveLength(202);
+  });
+
   it("ends a resumed move that found everything there like any other", async () => {
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,

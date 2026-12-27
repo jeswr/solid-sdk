@@ -134,7 +134,13 @@ export function StillPrivate({
   root: string;
   foldersWithKeptItems?: readonly string[] | undefined;
 }) {
+  const [limit, setLimit] = useState(200);
   const held = new Set(foldersWithKeptItems);
+  // Keep the names that explain the result on the first page. Only
+  // display addresses from the final check of who can open them.
+  const items = held.size
+    ? [...urls.filter((url) => held.has(url)), ...urls.filter((url) => !held.has(url))]
+    : urls;
   return (
     <details open>
       <summary>Still private in your new pod ({urls.length.toLocaleString()})</summary>
@@ -143,12 +149,12 @@ export function StillPrivate({
       </p>
       {held.size > 0 && (
         <p>
-          Keep the move record. Include those items again in a later plan to share their folders.
+          Keep the move record. Include the items again in a later plan to share their folders.
           We’ll check the files and rules first.
         </p>
       )}
       <ul>
-        {urls.slice(0, 200).map((url) => (
+        {items.slice(0, limit).map((url) => (
           <li key={url} className="report-path">
             {podPath(url, root)}
             {held.has(url) && (
@@ -157,6 +163,11 @@ export function StillPrivate({
           </li>
         ))}
       </ul>
+      {items.length > limit && (
+        <button type="button" className="text-button" onClick={() => setLimit(limit + 200)}>
+          Show more ({(items.length - limit).toLocaleString()} left)
+        </button>
+      )}
       {urls.length > 200 && <p className="muted">All of them are in the report you can save.</p>}
     </details>
   );
