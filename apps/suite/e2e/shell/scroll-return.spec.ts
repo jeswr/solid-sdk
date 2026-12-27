@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // A list opens where it was left. Only a real browser lays the page out and scrolls it.
 import { expect, type Page, test } from "@playwright/test";
@@ -68,6 +69,42 @@ test("a message's own way back returns to the place in the list too", async ({ p
     .click();
   await expect(page).toHaveURL(/\/mail\/inbox$/);
   await expect.poll(() => top(page)).toBe(left);
+});
+
+test.describe("Notes with touch", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test("Back from a partly visible note keeps the exact scroll position", async ({ page }) => {
+    await page.goto("/notes");
+    const selector = "button.notes-card-body";
+    await scrollTo(page, selector);
+    for (const position of [600, 900]) {
+      await main(page).evaluate((scroller, y) => {
+        scroller.scrollTop = y;
+      }, position);
+      await expect.poll(() => top(page)).toBe(position);
+      // Tap the portion actually in view. Locator.tap() would scroll first.
+      const point = await main(page).evaluate((scroller, selector) => {
+        const { top, bottom } = scroller.getBoundingClientRect();
+        for (const [index, card] of [...scroller.querySelectorAll(selector)].entries()) {
+          const box = card.getBoundingClientRect();
+          const y = Math.max(box.top, top) + 12;
+          const x = box.left + box.width / 2;
+          if (y < Math.min(box.bottom, bottom) && card.contains(document.elementFromPoint(x, y)))
+            return { x, y, index };
+        }
+        throw new Error("No visible note");
+      }, selector);
+      await page.touchscreen.tap(point.x, point.y);
+      await expect(page.getByRole("dialog", { name: "Edit note" })).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(/\/notes$/);
+      await expect(page.getByRole("dialog", { name: "Edit note" })).toHaveCount(0);
+      await expect.poll(() => top(page)).toBe(position);
+      await page.waitForTimeout(1500);
+      expect(await top(page)).toBe(position);
+      await expect(main(page).locator(selector).nth(point.index)).toBeFocused();
+    }
+  });
 });
 
 test("the bell and the account stay in reach on a phone held sideways", async ({ page }, info) => {

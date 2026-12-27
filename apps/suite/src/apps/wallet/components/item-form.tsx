@@ -1010,7 +1010,7 @@ function CredentialForm({
       {error && <p role="alert">{error}</p>}
       <div className="wallet-row wallet-form-foot">
         <Button variant="outline" onClick={() => !busy && back()} disabled={busy}>
-          <ChevronLeft aria-hidden="true" /> Back
+          <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" /> Back
         </Button>
         <Button type="submit" disabled={!online || busy || reading}>
           {busy ? "Saving…" : "Add to wallet"}

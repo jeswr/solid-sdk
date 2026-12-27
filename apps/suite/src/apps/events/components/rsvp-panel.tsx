@@ -350,6 +350,7 @@ export function RsvpPanel({
           <div>
             <Label htmlFor={`${id}-name`}>Your name</Label>
             <Input
+              dir="auto"
               id={`${id}-name`}
               value={name}
               readOnly={own && sending}
@@ -381,6 +382,7 @@ export function RsvpPanel({
               {own ? "Note (optional)" : "Note for the host (optional)"}
             </Label>
             <Textarea
+              dir="auto"
               ref={note}
               id={`${id}-comment`}
               maxLength={2000}

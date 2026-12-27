@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import Link from "next/link";
 import { useRoutePathname } from "@/lib/route-params";
@@ -26,6 +27,7 @@ export function LabelFilterBar({ projectUrl }: { projectUrl?: string | undefined
               <li key={key}>
                 <Link
                   className="tsk-chip tsk-label-chip"
+                  dir="auto"
                   href={href}
                   aria-current={path === href ? "page" : undefined}
                 >

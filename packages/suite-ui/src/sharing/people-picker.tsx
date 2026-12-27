@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -191,6 +192,8 @@ export interface PeoplePickerProps {
     people: readonly SharingPerson[];
     /** Contacts without an account: found by name or email, with the reason they can't be added. */
     withoutAccount?: readonly PersonWithoutAccount[];
+    /** There may be other matching names outside the list, e.g. in a book still loading. */
+    requireChoice?: boolean;
     state: SharingState;
     onRetry?: () => void;
   };
@@ -199,6 +202,8 @@ export interface PeoplePickerProps {
   value: readonly SharingPerson[];
   onChange: (people: SharingPerson[]) => void;
   query: string;
+  /** An error for the current entry from the form's own submit button. */
+  queryError?: string | undefined;
   onQueryChange: (query: string) => void;
   useProfile: UseSharingProfile;
 }
@@ -215,6 +220,7 @@ export function PeoplePicker({
   value,
   onChange,
   query,
+  queryError,
   onQueryChange,
   useProfile,
 }: PeoplePickerProps) {
@@ -222,9 +228,22 @@ export function PeoplePicker({
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const chosenRef = useRef<HTMLUListElement>(null);
+  const chosenCount = useRef(value.length);
+  // The list of chosen people scrolls once it is long: keep whoever was just added in view.
+  useLayoutEffect(() => {
+    const list = chosenRef.current;
+    if (list && value.length > chosenCount.current) list.scrollTop = list.scrollHeight;
+    chosenCount.current = value.length;
+  }, [value.length]);
   const [open, setOpen] = useState(false);
+  // Until the list is first opened, or something is typed, it holds nobody and looks nobody up:
+  // opening a dialog must not read every contact's profile.
+  const [used, setUsed] = useState(false);
+  if (!used && (open || query)) setUsed(true);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [error, setError] = useState<EntryError>();
+  const problem = queryError || (error && t(`sharing.${error}`));
   const [chosen, setChosen] = useState<PersonWithoutAccount>();
   const [announcement, setAnnouncement] = useState<{
     key: "sharing.added" | "sharing.removed";
@@ -352,8 +371,22 @@ export function PeoplePicker({
       !!result.person.emails &&
       unable.some(({ emails }) => emails?.some((email) => email.toLowerCase() === sought));
     if (result.valid && !shared) return add(result.person);
-    const only = options.length === 1 ? options[0]?.without : undefined;
-    if (only) return explain(only);
+    const only = options.length === 1 ? options[0] : undefined;
+    if (only?.without) return explain(only.without);
+    // Enter can accept a sole name shown in the open list. Never substitute
+    // a new match for a highlighted result that has since disappeared.
+    if (
+      only?.person &&
+      expanded &&
+      activeKey === null &&
+      !contacts.requireChoice &&
+      !result.valid &&
+      result.code === "noContact" &&
+      [only.person.displayName, profiles[only.person.webId]?.displayName].some((name) =>
+        name?.toLowerCase().includes(sought),
+      )
+    )
+      return add(only.person);
     const code = result.valid ? "choosePerson" : result.code;
     const several = code === "chooseContact" || options.length > 0;
     const listed = code === "noContact" || code === "noEmail";
@@ -366,7 +399,7 @@ export function PeoplePicker({
   return (
     <div className="su-people-picker su-stack">
       {/* Keep profile lookups mounted while contacts are filtered out. */}
-      {candidates.map((person) => (
+      {(used ? candidates : []).map((person) => (
         <ContactProfile
           key={person.webId}
           webId={person.webId}
@@ -378,7 +411,7 @@ export function PeoplePicker({
         {label ?? t("sharing.addPeople")}
       </label>
       {value.length > 0 && (
-        <ul className="su-stack" aria-label={t("sharing.selected")}>
+        <ul ref={chosenRef} className="su-stack su-chosen" aria-label={t("sharing.selected")}>
           {value.map((person) => (
             <li className="su-person-chip" key={person.webId}>
               <SelectedPersonLabel person={person} useProfile={useProfile} />
@@ -415,8 +448,8 @@ export function PeoplePicker({
           aria-expanded={expanded}
           aria-controls={`${id}-list`}
           aria-activedescendant={expanded && activeOption ? `${id}-option-${active}` : undefined}
-          aria-invalid={!!error}
-          aria-describedby={`${id}-help${expanded && prompt ? ` ${id}-prompt` : ""}${error ? ` ${id}-error` : ""}`}
+          aria-invalid={!!problem}
+          aria-describedby={`${id}-help${expanded && prompt ? ` ${id}-prompt` : ""}${problem ? ` ${id}-error` : ""}`}
           onFocus={() => openOnFocus && setOpen(true)}
           onClick={() => setOpen(true)}
           onBlur={() => {
@@ -449,6 +482,7 @@ export function PeoplePicker({
             }
             if (event.key === "Enter") {
               event.preventDefault();
+              if (event.repeat) return;
               if (open && activeOption) choose(activeOption);
               else addEntry();
             }
@@ -463,9 +497,9 @@ export function PeoplePicker({
       <p className="su-muted" id={`${id}-help`}>
         {offline ? t("sharing.reconnect") : (help ?? t("sharing.lookup"))}
       </p>
-      {error && (
+      {problem && (
         <p className="su-error" role="alert" id={`${id}-error`}>
-          {t(`sharing.${error}`)}
+          {problem}
         </p>
       )}
       {chosen && (
@@ -498,7 +532,7 @@ export function PeoplePicker({
             {t("sharing.noMore")}
           </div>
         )}
-        {options.map((option, index) => (
+        {(used ? options : []).map((option, index) => (
           <div
             role="option"
             tabIndex={-1}

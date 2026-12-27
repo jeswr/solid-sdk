@@ -95,7 +95,7 @@ export function Presenter({
               aria-disabled={place === 0}
               onClick={() => step(-1)}
             >
-              <ChevronLeft size={20} aria-hidden="true" />
+              <ChevronLeft className="suite-rtl-mirror" size={20} aria-hidden="true" />
             </IconButton>
           )}
           <span role="status">
@@ -109,7 +109,7 @@ export function Presenter({
               aria-disabled={place === pages.length - 1}
               onClick={() => step(1)}
             >
-              <ChevronRight size={20} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={20} aria-hidden="true" />
             </IconButton>
           )}
           <IconButton label="Stop showing" variant="ghost" onClick={onClose}>

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -663,10 +664,14 @@ export function AccountsProvider({
    * and count the others. `everyone` also deletes the saved copies of accounts not named here.
    */
   const settleDocuments = useCallback(
-    (accounts: readonly SuiteAccount[], everyone = false): Promise<CopiesResult> => {
+    (
+      accounts: readonly SuiteAccount[],
+      everyone = false,
+      closing?: Promise<void>,
+    ): Promise<CopiesResult> => {
       let unsaved: UnsavedCopies = { documents: 0, spreadsheets: 0, queued: 0 };
       const work = async () => {
-        await Promise.all(accounts.map(({ webId }) => closeOpenCopies(webId)));
+        await (closing ?? Promise.all(accounts.map(({ webId }) => closeOpenCopies(webId))));
         const back = ({ webId }: ChatAccount) => onDevice().some((item) => item.webId === webId);
         const owners = onePerWebId(accounts).filter((account) => !back(account));
         const result = await settleCopies(owners, {
@@ -734,11 +739,14 @@ export function AccountsProvider({
         // The other tab counts what is unsaved and offers to discard it, but it cannot see edits
         // in a document that is open here.
         const open = hasOpenCopies(account.webId);
+        // Close the copies that belong to this session now. By the time the
+        // signing-out tab releases its lock a new session may be using others.
+        const closing = closeOpenCopies(account.webId);
         void afterSignOut(account, async () => {
           // Signed in again meanwhile: what this device keeps is in use.
           if (onDevice().some(({ id }) => id === account.id)) return;
           void Promise.allSettled(cleanDevice(account));
-          const documents = settleDocuments([account]);
+          const documents = settleDocuments([account], false, closing);
           if (open) await noticeNotes([account], [], documents);
         }).catch(reportNoticeFailure);
       }

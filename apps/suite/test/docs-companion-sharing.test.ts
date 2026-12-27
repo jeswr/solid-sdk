@@ -1,7 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2-Astra
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { addGrant } from "@jeswr/pod-access/roles";
+import { addGrant, readAccessModes } from "@jeswr/pod-access/roles";
 // AUTHORED-BY Claude Opus 5.5
 import { serialize } from "@jeswr/rdf-serialize";
 import { AclResource } from "@solid/object";
@@ -118,6 +119,131 @@ const select = (state: SharingSelection, role: SharingRole = "viewer"): SharingS
   ...state,
   people: [...state.people, { webId: BOB, role }],
 });
+
+async function modesForBob(session: SharingSession, url: string) {
+  const access = await readAccessModes(url, { fetch: session.fetch, root: ROOT, kind: "resource" });
+  return access.resource
+    .find(({ agent }) => agent.type === "webid" && agent.id === BOB)
+    ?.modes.slice()
+    .sort();
+}
+
+for (const model of ["wac", "acp"] as const) {
+  it(`leaves an inherited document role locked when the folder could grant Append on ${model}`, async () => {
+    const env = await setup(model);
+    await env.access(`${ROOT}docs/`, [[BOB, ["Read"]]]);
+    await env.pod.fetch(DOC + env.suffix, { method: "DELETE" });
+    await env.access(layout.container, [[BOB, ["Read"]]]);
+    const before = await env.load();
+    expect(before.state.people.find((p) => p.webId === BOB)).toMatchObject({
+      inherited: true,
+      role: "viewer",
+    });
+    const desired = {
+      ...before.state,
+      people: before.state.people.map((p) =>
+        p.webId === BOB ? { ...p, role: "commenter" as const } : p,
+      ),
+    };
+    env.fetch.mockClear();
+    await expect(applyDocumentSharing(env.session, before, desired)).rejects.toThrow(
+      "Inherited access",
+    );
+    expect(env.writes()).toEqual([]);
+    expect(await modesForBob(env.session, layout.comments)).toEqual(["read"]);
+  });
+  it.each([
+    "own",
+    "inherited",
+    "missing",
+  ])(`only a Commenter can add to the comments folder without editing the document (${model}, %s)`, async (policy) => {
+    const env = await setup(model, policy === "own");
+    if (policy === "missing") await env.pod.fetch(layout.comments, { method: "DELETE" });
+    const before = await env.load();
+    expect(before.needsSave).toBeUndefined();
+    const choice = select(before.state, "commenter");
+    const shared = await applyDocumentSharing(env.session, before, choice);
+    expect(shared.notice).toBeUndefined();
+    const reopened = await env.load();
+    expect(reopened.state.people).toContainEqual(
+      expect.objectContaining({ webId: BOB, role: "commenter" }),
+    );
+    const comment = layout.comments + "first.ttl";
+    const update = layout.updateLog + "next.ttl";
+    for (const url of [comment, update]) await env.pod.fetch(url, { method: "PUT", body: "" });
+    for (const url of [DOC, ...parts, comment, update])
+      expect(await modesForBob(env.session, url), url).toEqual(
+        url === layout.comments ? ["append", "read"] : ["read"],
+      );
+    // Keep his role across an unrelated edit, then downgrade, elevate and remove him entirely.
+    const extra = {
+      ...choice,
+      people: [...choice.people, { webId: CAROL, role: "viewer" as const }],
+    };
+    const added = await applyDocumentSharing(env.session, reopened, extra);
+    expect(await modesForBob(env.session, layout.comments)).toEqual(["append", "read"]);
+    const reader = await applyDocumentSharing(env.session, added, select(before.state));
+    expect(await modesForBob(env.session, layout.comments)).toEqual(["read"]);
+    const editor = await applyDocumentSharing(env.session, reader, select(before.state, "editor"));
+    expect(await modesForBob(env.session, DOC)).toContain("write");
+    const reduced = await applyDocumentSharing(env.session, editor, choice);
+    expect(await modesForBob(env.session, DOC)).toEqual(["read"]);
+    expect(await modesForBob(env.session, layout.comments)).toEqual(["append", "read"]);
+    expect(await modesForBob(env.session, comment)).toEqual(["read"]);
+    await applyDocumentSharing(env.session, reduced, before.state);
+    for (const url of [DOC, ...parts, comment, update])
+      expect(await modesForBob(env.session, url), url).toBeUndefined();
+  });
+
+  it(`refuses a comments folder granting Append on the comments themselves on ${model}`, async () => {
+    const env = await setup(model);
+    await env.access(layout.comments, [[BOB, ["Read", "Append"]]]);
+    env.fetch.mockClear();
+    await expect(env.load()).rejects.toThrow();
+    expect(env.writes()).toEqual([]);
+  });
+
+  it(`does not grant access to a comments folder replaced since the dialog opened on ${model}`, async () => {
+    const env = await setup(model);
+    const before = await env.load();
+    await env.access(layout.comments, [[CAROL, ["Read"]]]);
+    env.fetch.mockClear();
+    await expect(
+      applyDocumentSharing(env.session, before, select(before.state, "commenter")),
+    ).rejects.toThrow(SharingRefreshError);
+    expect(env.writes()).not.toContain(layout.comments + env.suffix);
+    expect(env.writes()).not.toContain(DOC + env.suffix);
+    for (const url of [DOC, ...parts])
+      expect(await modesForBob(env.session, url), url).toBeUndefined();
+  });
+
+  it(`refuses a new comment folder if the document points to another part on ${model}`, async () => {
+    const env = await setup(model);
+    await env.writeDocument({ ...layout, comments: layout.updateLog });
+    env.fetch.mockClear();
+    await expect(env.load()).rejects.toThrow(NOT_A_COMPANION);
+    expect(env.writes()).toEqual([]);
+  });
+
+  it(`takes back the comment grant if the entry point refuses the save on ${model}`, async () => {
+    const env = await setup(model);
+    const before = await env.load();
+    let refused = false;
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      if (url === DOC + env.suffix && init?.method === "PUT") {
+        refused = true;
+        return new Response(null, { status: 403 });
+      }
+      return env.session.fetch(url, init);
+    };
+    await expect(
+      applyDocumentSharing({ ...env.session, fetch }, before, select(before.state, "commenter")),
+    ).rejects.toThrow(SharingRefreshError);
+    expect(refused).toBe(true);
+    for (const url of [DOC, ...parts])
+      expect(await modesForBob(env.session, url), url).toBeUndefined();
+  });
+}
 
 it.each([
   "wac",

@@ -146,6 +146,23 @@ it("starts on the value when the measure was chosen, and on the measure when it 
   await eventually(() => expect(document.activeElement?.id).toBe("hlt-metric"));
 });
 
+it("lets a phone user type a value straight after Add without hiding the metric", async () => {
+  const { session } = await setup();
+  const media = window.matchMedia.bind(window);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...media(query),
+    matches: query === "(max-width: 767px)",
+  }));
+  await mount(
+    h(HealthProvider, {
+      session,
+      children: h(MeasurementSheet, { metric: "weight", chosen: false, onClose: () => {} }),
+    }),
+  );
+  await eventually(() => expect(document.activeElement?.id).toBe("hlt-value"));
+  expect(dialog().querySelector<HTMLSelectElement>("#hlt-metric")?.value).toBe("weight");
+});
+
 it("starts a meal on the food and a symptom on the symptom, with the time last", async () => {
   const { session } = await setup();
   for (const [kind, first] of [

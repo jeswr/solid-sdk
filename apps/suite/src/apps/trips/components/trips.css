@@ -166,7 +166,7 @@
   position: relative;
   flex: none;
   max-width: 100%;
-  margin-right: auto;
+  margin-inline-end: auto;
   padding: 2px 10px;
   border-radius: 8px;
   background: var(--surface);
@@ -214,7 +214,7 @@
 }
 .tr-trip-next > span,
 .tr-next {
-  margin-right: 8px;
+  margin-inline-end: 8px;
   color: var(--primary);
   font-weight: 650;
 }
@@ -279,6 +279,9 @@
   border: solid currentcolor;
   border-width: 0 2px 2px 0;
   transform: rotate(-45deg);
+}
+[dir="rtl"] .tr-packing:not([open]) summary::before {
+  transform: rotate(135deg);
 }
 .tr-packing[open] summary::before {
   transform: translateY(-2px) rotate(45deg);
@@ -436,7 +439,7 @@
 }
 .tr-day-head > [data-slot="button"],
 .tr-day-head > button {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--foreground-muted);
 }
 .tr-day-head .tr-muted {
@@ -459,7 +462,8 @@
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr) auto;
   gap: 0 16px;
-  padding: 16px 12px 16px 20px;
+  padding-block: 16px;
+  padding-inline: 20px 12px;
   border: 1px solid var(--border);
   background: var(--surface);
   border-radius: 12px;
@@ -471,6 +475,9 @@
 .tr-booking[data-next] {
   border-color: var(--primary);
   box-shadow: inset 4px 0 0 var(--primary);
+}
+[dir="rtl"] .tr-booking[data-next] {
+  box-shadow: inset -4px 0 0 var(--primary);
 }
 .tr-when {
   display: flex;
@@ -499,6 +506,9 @@
   color: var(--foreground);
   font-weight: 550;
 }
+.tr-route > .suite-rtl-mirror {
+  display: inline-block;
+}
 .tr-booking h3 {
   margin: 0;
   color: var(--foreground);
@@ -514,7 +524,7 @@
   font-size: 13px;
 }
 .tr-next {
-  margin-right: 0;
+  margin-inline-end: 0;
 }
 .tr-booking-menu {
   margin-top: -6px;
@@ -906,7 +916,8 @@ span.tr-unverified {
   .tr-booking {
     grid-template-columns: 48px minmax(0, 1fr) auto;
     gap: 0 12px;
-    padding: 12px 4px 12px 14px;
+    padding-block: 12px;
+    padding-inline: 14px 4px;
   }
   .tr-when time {
     font-size: 16px;

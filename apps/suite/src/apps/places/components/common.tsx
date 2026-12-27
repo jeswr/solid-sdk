@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -43,6 +44,7 @@ import {
   Utensils,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useWeekStart } from "@/shell/settings/preferences";
 import { capital, dayDate, dayTitle, fullDate } from "../lib/format";
 import type { PlaceMarker } from "./place-map";
 
@@ -150,6 +152,7 @@ export function DayPicker({
 }) {
   const [open, setOpen] = useState(false);
   const days = useMemo(() => new Set(marked), [marked]);
+  const first = useWeekStart();
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -167,7 +170,7 @@ export function DayPicker({
         <Calendar
           className="pl-calendar"
           mode="single"
-          weekStartsOn={1}
+          weekStartsOn={first ?? 1}
           autoFocus
           selected={dayDate(day)}
           defaultMonth={dayDate(day)}

@@ -235,9 +235,19 @@ export function TransactionList({
                       disabled={locked}
                       onClick={() => setEdit(row)}
                     >
-                      <span className="mon-tx-title">{title}</span>
-                      {account && <span className="mon-tx-meta mon-tx-account">{account}</span>}
-                      {meta.length > 0 && <span className="mon-tx-meta">{meta.join(" · ")}</span>}
+                      <span dir="auto" className="mon-tx-title">
+                        {title}
+                      </span>
+                      {account && (
+                        <span dir="auto" className="mon-tx-meta mon-tx-account">
+                          {account}
+                        </span>
+                      )}
+                      {meta.length > 0 && (
+                        <span dir="auto" className="mon-tx-meta">
+                          {meta.join(" · ")}
+                        </span>
+                      )}
                     </button>
                     <span className="mon-tx-category">
                       {transfer || unnamed ? (

@@ -84,7 +84,10 @@ const entrySchema = (
           path: ["description"],
           message: input.kind === "out" ? "Enter who you paid" : "Enter who it came from",
         });
-    });
+    })
+    .transform((input) =>
+      input.kind === "out" && !input.description ? { ...input, description: "Expense" } : input,
+    );
 type Entry = z.infer<ReturnType<typeof entrySchema>>;
 
 /** An edit starts with the amount as it is stored, which is not in doubt however it looks. */
@@ -120,6 +123,7 @@ export function TransactionDialog({
   onOpenChange: (open: boolean) => void;
   transaction?: Transaction | undefined;
   kind?: EntryKind;
+  /** Opened directly by a shortcut, including Home’s Expense action. */
 }) {
   const money = useMoney();
   const optionalPayee = !transaction || unnamedExpense(transaction);

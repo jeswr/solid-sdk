@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -58,6 +59,29 @@ it("needs no choice when there is one provider", async () => {
   expect(host.textContent).toContain("a.example looks after it for you.");
   await click(button(host, "Sign in with A") as Element);
   expect(signInAt).toHaveBeenCalledWith("https://a.example/", expect.any(AbortSignal));
+});
+
+it("keeps the chosen provider but translates its error if the language changes", async () => {
+  const app = (locale: string) =>
+    h(I18nProvider, {
+      locale,
+      children: h(ChooseProvider, { choices, signInAt, onSignedIn }),
+    });
+  const view = await mount(app("es"));
+  const { host } = view;
+  expect(host.querySelector("h1")?.textContent).toBe("Consigue tu pod");
+  await visit(host, "https://start.b.example/");
+  signInAt.mockRejectedValueOnce(new SignInError("no-storage"));
+  await click(button(host, "Iniciar sesión con B") as Element);
+  expect(host.querySelector("[role=alert]")?.textContent).toContain(
+    "b.example aún no tiene un pod",
+  );
+  await view.render(app("fr"));
+  expect(host.querySelector("[role=alert]")?.textContent).toContain(
+    "b.example n’a pas encore de pod",
+  );
+  expect(button(host, "Se connecter avec B")).toBeDefined();
+  expect(signInAt).toHaveBeenCalledTimes(1);
 });
 
 it("says what is missing when the new account has no pod yet", async () => {

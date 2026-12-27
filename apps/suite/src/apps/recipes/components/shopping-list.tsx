@@ -232,7 +232,7 @@ function Lines({ rows, several, onTick, menu, editing }: Parameters<typeof Shelv
                 />
                 <Label htmlFor={`buy-${row.id}`}>
                   <span>
-                    {row.name}
+                    <bdi>{row.name}</bdi>
                     {note && <small>{note}</small>}
                   </span>
                   <span className="recipes-amount">{row.amount}</span>
@@ -304,7 +304,7 @@ export function RecipeShoppingList({
   return (
     <>
       <RouteLink className="recipes-back" route={route} to={{ view: "box" }} go={go}>
-        <ArrowLeft aria-hidden="true" />
+        <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" />
         {only.data.name}
       </RouteLink>
       <header className="recipes-header">
@@ -333,7 +333,7 @@ export function RecipeShoppingList({
           <h2 id="shopping-for">For</h2>
           <ul>
             <li>
-              <strong>{only.data.name}</strong>
+              <strong dir="auto">{only.data.name}</strong>
               <Servings
                 recipe={only.data}
                 factor={factor}
@@ -430,6 +430,7 @@ function AddItem({
       }}
     >
       <Input
+        dir="auto"
         aria-label="Add an item"
         placeholder="Add an item"
         autoComplete="off"
@@ -487,6 +488,7 @@ function EditItem({
       }}
     >
       <Input
+        dir="auto"
         aria-label={`Change ${text}`}
         autoFocus
         maxLength={SHOPPING_LIST_LIMITS.itemLength}

@@ -234,6 +234,7 @@ export function TripEditor({
           <Field label="Destination">
             {(id) => (
               <Input
+                dir="auto"
                 id={id}
                 {...field("destination")}
                 value={destination}
@@ -244,6 +245,7 @@ export function TripEditor({
           <Field label="Trip name">
             {(id) => (
               <Input
+                dir="auto"
                 id={id}
                 {...field("name")}
                 value={name}
@@ -284,6 +286,7 @@ export function TripEditor({
             {(id) => (
               <>
                 <Textarea
+                  dir="auto"
                   id={id}
                   value={notes}
                   rows={4}
@@ -629,6 +632,7 @@ export function BookingForm({
         <Field label="Notes">
           {(id) => (
             <Textarea
+              dir="auto"
               id={id}
               value={draft.notes}
               rows={3}

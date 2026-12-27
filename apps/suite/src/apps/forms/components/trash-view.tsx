@@ -73,7 +73,9 @@ export function TrashView() {
             const { url, model, answers } = form;
             return (
               <li key={url} className="fm-card fm-form-card">
-                <h2 className="fm-trash-name">{nameOf(form)}</h2>
+                <h2 dir="auto" className="fm-trash-name">
+                  {nameOf(form)}
+                </h2>
                 <p className="fm-muted">
                   {answers === undefined
                     ? ""

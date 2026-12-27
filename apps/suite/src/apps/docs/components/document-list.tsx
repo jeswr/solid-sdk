@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Badge,
@@ -28,6 +29,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TemplateLauncher } from "@/components/templates/template-picker";
+import { toastFailure } from "@/lib/load-failure";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
@@ -35,10 +37,7 @@ import { useOnline } from "@/shell/lib/use-online";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
-import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
-import { downloadDocument, rowExport } from "../editor/export-document";
-import { importDocument } from "../editor/import-document";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
 import { useListPlace } from "../hooks/use-list-place";
@@ -208,8 +207,8 @@ export function DocumentList({ session }: { session: PodSession }) {
     setBusy(true);
     try {
       await task();
-    } catch {
-      toast.error("We couldn't complete that action. Please try again.");
+    } catch (cause) {
+      toastFailure(cause, "We couldn't complete that action. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -274,6 +273,7 @@ export function DocumentList({ session }: { session: PodSession }) {
             disabled={busy}
             onSelect={() =>
               void act(async () => {
+                const { copyDocument } = await import("../editor/copy");
                 const source = await store.read(entry.url);
                 if (!source) throw new Error("Missing document");
                 const copy = await copyDocument(store, source, session);
@@ -286,6 +286,7 @@ export function DocumentList({ session }: { session: PodSession }) {
           <DownloadMenu
             download={(format) =>
               void act(async () => {
+                const { downloadDocument, rowExport } = await import("../editor/export-document");
                 const { json, page } = await rowExport(entry.url, session);
                 toast.success(
                   await downloadDocument(
@@ -394,6 +395,7 @@ export function DocumentList({ session }: { session: PodSession }) {
           <ImportDialog
             close={() => setImporting(false)}
             run={async (file, progress) => {
+              const { importDocument } = await import("../editor/import-document");
               const result = await importDocument(file, session, progress);
               return {
                 skipped: result.skipped,
@@ -535,7 +537,7 @@ export function DocumentList({ session }: { session: PodSession }) {
                         size={24}
                         decorative
                       />
-                      <span>{entry.title || "Untitled document"}</span>
+                      <span dir="auto">{entry.title || "Untitled document"}</span>
                       {starred.includes(entry.url) && <Star size={14} aria-label="Starred" />}
                       {entry.legacy && <Badge>Older location</Badge>}
                     </Link>
@@ -580,6 +582,7 @@ export function DocumentList({ session }: { session: PodSession }) {
             >
               <label htmlFor="rename-title">Document title</label>
               <Input
+                dir="auto"
                 id="rename-title"
                 maxLength={200}
                 value={renaming?.title ?? ""}

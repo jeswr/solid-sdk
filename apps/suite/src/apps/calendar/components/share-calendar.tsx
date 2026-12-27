@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useMemo } from "react";
@@ -42,7 +43,7 @@ export function ShareCalendar({
           </p>
           <p>
             Editors can also add, change and delete events. An event you shared separately keeps its
-            own access. Nobody is told, so send them the link.
+            own access.
           </p>
         </>
       }

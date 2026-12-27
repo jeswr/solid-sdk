@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** The menus themselves: a bar of them on a wide screen, one button that holds them all on a phone. */
@@ -165,7 +166,18 @@ function Menu({
   bar?: InBar;
   children: (choose: Choose) => ReactNode;
 }) {
-  const chosen = useRef<NonNullable<MenuEntry>>(undefined);
+  const [compactOpen, setCompactOpen] = useState(false);
+  const open = bar?.open ?? compactOpen;
+  const chosen = useRef<NonNullable<MenuEntry> | "ran">(undefined);
+  // The menu has released focus at this commit. Waiting for its later auto-focus
+  // timer would drop a keystroke sent straight to the cells (e.g. Space to tick).
+  useEffect(() => {
+    const entry = chosen.current;
+    if (open || !entry || entry === "ran" || !entry.inGrid) return;
+    chosen.current = "ran";
+    engine?.focus?.();
+    void entry.run?.();
+  }, [open, engine]);
   const inBar: Partial<ComponentProps<typeof DropdownMenuContent>> = bar
     ? {
         // The buttons decide for themselves what a press on them does.
@@ -186,7 +198,7 @@ function Menu({
     : {};
   return (
     // A modal menu makes the rest of the page inert, and with it the menus beside this one.
-    <DropdownMenu modal={!bar} {...(bar && { open: bar.open, onOpenChange: bar.onOpenChange })}>
+    <DropdownMenu modal={!bar} open={open} onOpenChange={bar?.onOpenChange ?? setCompactOpen}>
       <DropdownMenuTrigger asChild {...bar?.trigger}>
         {trigger}
       </DropdownMenuTrigger>
@@ -202,8 +214,7 @@ function Menu({
             return;
           }
           event.preventDefault();
-          if (entry.inGrid) engine?.focus?.();
-          void entry.run?.();
+          if (entry !== "ran") void entry.run?.();
         }}
       >
         {children((entry) => {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   Button,
@@ -60,6 +61,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { afterBlock, changeColumns, columnsHere, insertColumns } from "../lib/body/columns";
 import { insertPictures as insertInto, writeBelowPicture } from "../lib/body/insert";
 import { typedLink } from "../lib/body/links";
@@ -357,6 +359,8 @@ function EditorTools({
   insertPictures: (files: readonly File[]) => Promise<void>;
 }) {
   const file = useRef<HTMLInputElement>(null);
+  const [styleOpen, setStyleOpen] = useState(false);
+  const styleChosen = useRef(false);
   const state = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -417,7 +421,7 @@ function EditorTools({
           aria-label="Formatting"
           onKeyDown={move}
         >
-          <DropdownMenu>
+          <DropdownMenu open={styleOpen} onOpenChange={setStyleOpen}>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="sm" className="pub-style">
                 <span className="sr-only">Text style: </span>
@@ -425,16 +429,25 @@ function EditorTools({
                 <ChevronDown size={14} aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+            <DropdownMenuContent
+              align="start"
+              onCloseAutoFocus={(event) => {
+                if (styleChosen.current) event.preventDefault();
+                styleChosen.current = false;
+              }}
+            >
               {STYLES.map(([name, level]) => (
                 <DropdownMenuItem
                   key={name}
-                  onSelect={() =>
-                    // After the menu has given focus back.
-                    setTimeout(() =>
-                      level ? run().setHeading({ level }).run() : run().setParagraph().run(),
-                    )
-                  }
+                  onSelect={() => {
+                    styleChosen.current = true;
+                    // The page is inert until the menu portal unmounts. Close it completely
+                    // before returning the selection, in the same turn as the choice.
+                    flushSync(() => setStyleOpen(false));
+                    if (level) editor.commands.setHeading({ level });
+                    else editor.commands.setParagraph();
+                    editor.view.focus();
+                  }}
                 >
                   <span className="pub-style-name" data-level={level}>
                     {name}

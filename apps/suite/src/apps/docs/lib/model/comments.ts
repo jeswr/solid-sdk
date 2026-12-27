@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
@@ -47,6 +48,7 @@ export class DocumentCommentStore {
   }
   async list(
     position: (comment: DocumentComment) => number | undefined = () => undefined,
+    reportAccess?: (canPost: boolean | undefined) => void,
   ): Promise<CommentThread[]> {
     let listing: Awaited<ReturnType<typeof readRdf>>;
     try {
@@ -54,6 +56,14 @@ export class DocumentCommentStore {
     } catch (error) {
       if (error instanceof RdfFetchError && error.status === 404) return [];
       throw error;
+    }
+    if (reportAccess) {
+      // CSS with ACP sends no WAC-Allow. A successful read without a header
+      // lets someone try to post. It never proves a grant. Don't probe a
+      // folder with a write: that could leave a stray comment behind.
+      const { headers } = listing.response;
+      const allow = wacAllowOf(headers);
+      reportAccess(headers.has("wac-allow") ? !!(allow?.append || allow?.write) : undefined);
     }
     const entries: DocumentComment[] = [];
     for (const child of new Container(this.container, listing.dataset, DataFactory).contains) {

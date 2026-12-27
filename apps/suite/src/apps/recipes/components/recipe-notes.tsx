@@ -200,7 +200,9 @@ export function RecipeNotes({
           onClose={close}
         />
       ) : note ? (
-        <p className="recipes-note">{note}</p>
+        <p dir="auto" className="recipes-note">
+          {note}
+        </p>
       ) : (
         <Button
           ref={button}
@@ -237,6 +239,7 @@ function NoteEditor({
   return (
     <div className="recipes-note-editor recipes-no-print">
       <Textarea
+        dir="auto"
         aria-labelledby="recipe-notes-heading"
         rows={4}
         autoFocus={begun}
@@ -302,6 +305,7 @@ export function CookNote({
     <div className="recipes-cook-note">
       <label htmlFor="cook-note">Anything to remember for next time?</label>
       <Textarea
+        dir="auto"
         id="cook-note"
         rows={3}
         maxLength={MAX_NOTE_LENGTH}

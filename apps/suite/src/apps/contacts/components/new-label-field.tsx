@@ -24,6 +24,7 @@ export function NewLabelField({ onAdd }: { onAdd(name: string): void }) {
       <label htmlFor="con-new-label">New label</label>
       <div className="con-point-row">
         <Input
+          dir="auto"
           id="con-new-label"
           ref={input}
           value={name}

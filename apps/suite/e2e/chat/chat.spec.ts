@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -52,6 +53,19 @@ async function newConversation(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) < 1024) await expect(navigation).toBeHidden();
   await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeVisible();
 }
+test("only one New conversation link is visible when the list fills the page", async ({ page }) => {
+  await page.goto("/chat");
+  const action = page
+    .getByRole("main")
+    .getByRole("link", { name: "New conversation", exact: true });
+  for (const width of [767, 768, 1023]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(action).toHaveCount(1);
+    await expect(action).toBeInViewport();
+    await expect(action).toHaveClass(width < 768 ? /create-button-phone/ : /chat-new-room-page/);
+  }
+});
+
 test("empty state and the new room dialog are accessible", async ({ page }, info) => {
   await page.goto("/chat");
   await expect(

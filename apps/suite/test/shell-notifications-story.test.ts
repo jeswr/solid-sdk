@@ -1,15 +1,45 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { listRequests } from "@jeswr/pod-access/requests-solid";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { dateLocale, setDateLocale } from "../src/lib/dates";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { buildDemoStory } from "../src/lib/demo-pod/story";
 import { PEOPLE } from "../src/lib/demo-pod/story/facts";
 import { decodeRef } from "../src/lib/refs";
+import { createDemoNotificationSource } from "../src/shell/notifications/demo-source";
 import { storyNotifications } from "../src/shell/notifications/demo-story";
+
+it("shows the chosen clock on an existing reminder without making it unread", async () => {
+  const before = dateLocale();
+  const demo = createDemoNotificationSource(new Date(2026, 11, 24), true, storyNotifications);
+  const changed = vi.fn();
+  const stop = demo.subscribe?.(changed);
+  try {
+    const read = async () =>
+      (await demo.list(new AbortController().signal)).find((item) => item.id === "demo-task");
+    setDateLocale("en-GB-u-hc-h23");
+    expect((await read())?.body).toBe("Due 24 Dec 2026 at 18:00");
+    await demo.markRead?.(["demo-task"]);
+    changed.mockClear();
+    setDateLocale("en-GB-u-hc-h12");
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(await read()).toMatchObject({
+      read: true,
+      body: expect.stringMatching(/^Due 24 Dec 2026 at 6:00\spm$/u),
+    });
+    stop?.();
+    setDateLocale("en-GB");
+    expect(changed).toHaveBeenCalledTimes(1);
+  } finally {
+    stop?.();
+    setDateLocale(before);
+  }
+});
 
 it("only notifies the demo about things that are in its pod, and links to each of them", async () => {
   const now = Date.now();

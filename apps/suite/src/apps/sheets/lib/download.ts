@@ -6,11 +6,14 @@ import type { Snapshot } from "./contract";
 export const saveFile = (name: string, parts: BlobPart[], type: string) =>
   saveBlob(new Blob(parts, { type }), name.replace(/[\\/]/g, "-"), type);
 
-export async function downloadAsExcel(title: string, snapshot: Snapshot) {
+const EXCEL_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+async function excelBytes(snapshot: Snapshot) {
   const { writeXlsx } = await import("./xlsx");
-  await saveFile(
-    `${title}.xlsx`,
-    [new Uint8Array(writeXlsx(snapshot))],
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  );
+  return new Uint8Array(writeXlsx(snapshot));
+}
+export const makeXlsx = async (snapshot: Snapshot) =>
+  new Blob([await excelBytes(snapshot)], { type: EXCEL_TYPE });
+
+export async function downloadAsExcel(title: string, snapshot: Snapshot) {
+  await saveFile(`${title}.xlsx`, [await excelBytes(snapshot)], EXCEL_TYPE);
 }

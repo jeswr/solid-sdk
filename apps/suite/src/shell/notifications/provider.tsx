@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 "use client";
@@ -23,7 +24,7 @@ import type { Preferences } from "../lib/settings-preferences";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useOptionalPreferences } from "../settings/preferences";
-import { accessRequestsOn } from "../share/requests-on";
+import { accessRequestsOn, REQUEST_NOTIFICATIONS } from "../share/requests-on";
 import { useOptionalUndo } from "../undo/provider";
 import { createBlockedSenders } from "./blocked-senders";
 import { createNotificationsController, type NotificationsController } from "./controller";
@@ -59,8 +60,7 @@ function accessRequestSource(
 ): NotificationSource {
   let source: NotificationSource | undefined;
   return {
-    id: "pod-access-requests",
-    optional: true,
+    ...REQUEST_NOTIFICATIONS,
     older: () => source?.older?.(),
     showOlder: () => source?.showOlder?.(),
     async list(signal) {

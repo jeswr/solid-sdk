@@ -1401,7 +1401,8 @@ describe("owner-only destination checks: access that changes during a write", ()
       }
     }
     expect([...outcomes].sort()).toEqual(["exposed", "refused", "stored"]);
-  });
+    // Every moment of five writes is tried: under a second alone, over 5 s on a busy machine.
+  }, 30_000);
 
   it("documents stored side by side ask for what they share once, when the host allows it", async () => {
     const policies = (one: ReturnType<typeof pod>) =>

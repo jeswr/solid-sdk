@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { PeoplePicker, type PeoplePickerProps } from "@jeswr/suite-ui";
@@ -70,7 +71,17 @@ export function ContactPicker({
     <>
       <PeoplePicker
         {...picker}
-        contacts={{ people, state: { kind: loading ? "loading" : "ready" } }}
+        contacts={{
+          people,
+          state: { kind: loading ? "loading" : "ready" },
+          requireChoice:
+            (!!session && current?.status !== "ready") ||
+            unreachable.length > 0 ||
+            known.some(
+              ({ webId, displayName }) =>
+                !!webId && except.includes(webId) && displayName?.toLowerCase().includes(query),
+            ),
+        }}
       />
       {names.length > 0 && names.length <= MAX_NAMED && (
         <p role="status" className="text-sm text-muted-foreground">

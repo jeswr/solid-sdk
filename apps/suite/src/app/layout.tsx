@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 
 // First, so that every component's own styles come after these and win. Next may put a component's
 // styles in one file with others, and that file loads where the first of them is imported.
@@ -11,7 +12,7 @@ import type { Metadata, Viewport } from "next";
 import { NativeStartupGate } from "@/components/native-startup-gate";
 import { SkipLink } from "@/shell/i18n";
 import { suiteEnv } from "@/shell/lib/env";
-import { FIRST_VISIT_BOOT_SCRIPT } from "@/shell/lib/first-visit-boot";
+import { APP_VISIT_BOOT_SCRIPT, FIRST_VISIT_BOOT_SCRIPT } from "@/shell/lib/first-visit-boot";
 import { LOCALE_BOOT_SCRIPT } from "@/shell/lib/locale-boot";
 import { Providers } from "./providers";
 import "@/shell/phone/phone.css";
@@ -59,7 +60,7 @@ const LOCALE_BOOT = { __html: LOCALE_BOOT_SCRIPT };
 const INSTALL_PROMPT_BOOT = { __html: INSTALL_PROMPT_BOOT_SCRIPT };
 /** Web only: the phone app opens on its own start screen. */
 // biome-ignore lint/style/useNamingConvention: React's raw-HTML prop shape.
-const FIRST_VISIT_BOOT = { __html: FIRST_VISIT_BOOT_SCRIPT };
+const FIRST_VISIT_BOOT = { __html: `${FIRST_VISIT_BOOT_SCRIPT};${APP_VISIT_BOOT_SCRIPT}` };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const app = (
     <Providers environment={suiteEnv()}>

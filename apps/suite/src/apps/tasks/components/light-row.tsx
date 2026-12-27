@@ -46,6 +46,7 @@ export const LightRow = memo(function LightRow({
       </td>
       <td className="tsk-row-body">
         <TaskLink
+          dir="auto"
           className="tsk-task-title"
           tabIndex={-1}
           prefetch={false}

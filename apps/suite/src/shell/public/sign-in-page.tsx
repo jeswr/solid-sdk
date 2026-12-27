@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import type { en } from "@jeswr/suite-i18n";
 import { useT } from "@jeswr/suite-i18n/react";
@@ -85,18 +86,19 @@ function SignIn({ params }: { params: Pick<URLSearchParams, "get"> }) {
     // the submit handler has gone away. Session readiness owns the transition.
     if (status === "ready" && active && !adding) finishSignIn(active.id);
   }, [status, active, adding, finishSignIn]);
+  const [pending, setPending] = useState<Pending>(null);
   useEffect(() => {
-    // Keep the callback transition responsive while the provider owns the popup.
+    // Wait until the provider owns the popup before downloading a whole app.
+    if (!pending) return;
     router.prefetch(safeNext(next));
     void preloadAppFrame().catch(() => {
       /* Navigation can retry a failed preload. */
     });
-  }, [next, router]);
+  }, [next, router, pending]);
   const registration = useRegistration();
   const noSignUp = registration.ready && !registration.available;
   const [recent, setRecent] = useState<string[]>([]);
   const [error, setError] = useState<Failure | null>(null);
-  const [pending, setPending] = useState<Pending>(null);
   const attempt = useRef<AbortController | null>(null);
   useEffect(() => () => attempt.current?.abort(), []);
   useEffect(() => {

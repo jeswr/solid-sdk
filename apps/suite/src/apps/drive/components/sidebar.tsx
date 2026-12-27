@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -321,6 +322,7 @@ export function DriveSidebar({
                 {usagePartial ? "More than " : ""}
                 <strong>{formatFileSize(Math.max(0, Math.round(usage)))}</strong> in My Drive
               </p>
+              {session.mode === "demo" && <p>Sample files don't use storage.</p>}
               <Link href="/settings/storage">See all your storage</Link>
             </>
           )}

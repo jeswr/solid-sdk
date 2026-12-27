@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * The way in and out of the grid by keyboard. Tab moves between cells, as in any spreadsheet, so
  * Escape first turns the next Tab into the page's own. The canvas is the grid's place in the
  * page's Tab order; the engine passes focus on from there to the element that takes the typing.
  */
-import { CELL_EDITOR } from "./names";
+import { type Caret, caretText } from "./caret";
+import { BAR_EDITOR, CELL_EDITOR } from "./names";
 import { LEAVE } from "./speech";
 
 /** The engine takes focus back from these, so Tab could never get past the first of them. */
@@ -15,6 +17,7 @@ export function gridKeyboard(
   container: HTMLElement,
   grid: {
     editing(): boolean;
+    caret(): Caret | undefined;
     say(text: string): void;
     heading(axis: "column" | "row"): string;
     /** Focus came to the grid or left it. */
@@ -27,6 +30,7 @@ export function gridKeyboard(
   let keyed = false;
   let leaving = false;
   let passing = false;
+  let pending: ReturnType<typeof setTimeout> | undefined;
   const inCells = (target: EventTarget | null) =>
     target instanceof HTMLElement && target.id === CELL_EDITOR;
   const leave = (value: boolean) => {
@@ -35,11 +39,32 @@ export function gridKeyboard(
   };
   const keydown = (event: KeyboardEvent) => {
     keyed = true;
-    if (event.isComposing || !inCells(event.target)) return;
-    const { key, code, ctrlKey, metaKey, altKey, shiftKey } = event;
+    clearTimeout(pending);
+    const { target, key, code, ctrlKey, metaKey, altKey, shiftKey } = event;
+    if (event.isComposing || !(target instanceof HTMLElement)) return;
+    if (!inCells(target) && target.id !== BAR_EDITOR) return;
     if (["Shift", "Control", "Alt", "Meta"].includes(key)) return;
     const ready = leaving;
     leave(false);
+    if (grid.editing()) {
+      // Let typing echo normally. Read the result of a move once the editor has acted on it.
+      if (
+        key.startsWith("Arrow") ||
+        ["Home", "End", "Backspace", "Delete"].includes(key) ||
+        ((ctrlKey || metaKey) && /^[ax]$/i.test(key))
+      ) {
+        const before = grid.caret();
+        if (!before) return;
+        pending = setTimeout(() => {
+          if (!grid.editing() || !target.matches(":focus")) return;
+          const after = grid.caret();
+          const text = after && caretText(before, after, key);
+          if (text) grid.say(text);
+        }, 80);
+      }
+      return;
+    }
+    if (!inCells(target)) return;
     if (key === "Tab" && ready && !ctrlKey && !metaKey && !altKey) {
       const canvas = container.querySelector<HTMLElement>(CANVAS);
       if (!canvas) return;
@@ -50,7 +75,6 @@ export function gridKeyboard(
       passing = false;
       return;
     }
-    if (grid.editing()) return;
     if (key === "Escape") {
       leave(true);
       container.toggleAttribute("data-keyboard", true);
@@ -62,6 +86,7 @@ export function gridKeyboard(
     }
   };
   const pointerdown = () => {
+    clearTimeout(pending);
     keyed = false;
     leave(false);
     container.removeAttribute("data-keyboard");
@@ -78,6 +103,7 @@ export function gridKeyboard(
   };
   const focusout = (event: FocusEvent) => {
     if (!inCells(event.target)) return;
+    clearTimeout(pending);
     leave(false);
     container.removeAttribute("data-keyboard");
     // Someone reading through the page should not find an old instruction or cell.
@@ -91,6 +117,7 @@ export function gridKeyboard(
   container.addEventListener("focusout", focusout);
   return {
     dispose() {
+      clearTimeout(pending);
       window.removeEventListener("keydown", keydown, true);
       window.removeEventListener("pointerdown", pointerdown, true);
       container.removeEventListener("focusin", focusin);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 /** Things in an order that the person gives them: by dragging, from a menu, or with the keyboard. */
 import {
@@ -11,6 +12,7 @@ import {
 } from "@jeswr/suite-ui";
 import { GripVertical, MoreHorizontal } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { useReorder } from "@/lib/reorder";
 
 export interface Arranged {
@@ -40,6 +42,7 @@ export function Arrange({
   className?: string;
 }) {
   const list = useRef<HTMLOListElement>(null);
+  const horizontal = useHorizontalStep();
   const [said, setSaid] = useState("");
   const focus = useRef<{ index: number; on: "handle" | "menu" }>(undefined);
   /** A menu that moved its row leaves the focus to where the row went. */
@@ -82,17 +85,15 @@ export function Arrange({
                 disabled={disabled}
                 onPointerDown={(event) => start(event, index)}
                 onKeyDown={(event) => {
-                  const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[
-                    event.key
-                  ];
+                  const step = { ArrowUp: -1, ArrowDown: 1 }[event.key] ?? horizontal(event.key);
                   const to =
                     event.key === "Home"
                       ? 0
                       : event.key === "End"
                         ? last
-                        : step === undefined
-                          ? undefined
-                          : index + step;
+                        : step
+                          ? index + step
+                          : undefined;
                   if (to === undefined) return;
                   event.preventDefault();
                   place(index, to, "handle");

@@ -267,7 +267,7 @@ function ServiceCard({
           <ShellLink className="hm-connect-card-link" href={`/connect/${entry.id}`}>
             <span className="hm-connect-action-label">{action}</span>
             <span className="hm-connect-sr-only"> — {entry.name}</span>
-            <ChevronRight aria-hidden="true" size={18} />
+            <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </ShellLink>
         ) : (
           <button type="button" className="hm-connect-card-link" disabled>

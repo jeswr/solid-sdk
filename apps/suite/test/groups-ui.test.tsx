@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 
 import { readGrants, removeGrant } from "@jeswr/pod-access/roles";
@@ -641,6 +642,21 @@ it("lists group names and member counts in the recipient picker", async () => {
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "Family" } });
   expect(await screen.findByRole("option", { name: /Family · 1 member/ })).toBeTruthy();
+});
+
+it("uses the dialog's complete group check once, then checks both parts after a change", async () => {
+  const directory = setup();
+  const url = `${root}calendar/one.ttl`;
+  const targets = [url, `${root}calendar/one/`];
+  render(<GroupSharingHost session={session} url={url} targets={targets} noGroupGrants />);
+  await pickFamily();
+  expect(directory.list).toHaveBeenCalledOnce();
+  expect(readGrants).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  await waitFor(() => expect(directory.share).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(vi.mocked(readGrants).mock.calls.map(([target]) => target)).toEqual(targets),
+  );
 });
 
 it("shares a multi-resource item through one library operation", async () => {

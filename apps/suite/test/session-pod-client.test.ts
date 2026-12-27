@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
 import {
@@ -44,6 +45,26 @@ it("asks the pod to describe itself once for checks that start together", async 
   const before = asked.length;
   await openPodClient(session);
   expect(asked).toHaveLength(before);
+});
+
+it("shares the signed-in account's discovery with Home and Permissions", async () => {
+  const { discoverCaps } = await import("../src/apps/home/state/caps");
+  const { fetch, asked } = pod();
+  vi.stubGlobal("navigator", { onLine: true });
+  try {
+    await openPodClient({ fetch, storageUrl });
+    const before = [...asked];
+    const caps = await discoverCaps({
+      fetch,
+      storageUrl,
+      webId: `${storageUrl}profile/card#me`,
+      mode: "solid",
+    });
+    expect(caps?.storage.features.accessControl.detail.model).toBe("wac");
+    expect(asked).toEqual(before);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("shares the answer between the apps of one account, and with nobody else", async () => {

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
@@ -7,19 +8,22 @@ import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
 import { readComment } from "@jeswr/solid-docs/comments";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { Container } from "@solid/object";
-import { DataFactory } from "n3";
+import { DataFactory, Store } from "n3";
 import { createConcurrentMapper } from "../../../../lib/parallel";
 import { accessControl } from "../../../drive/lib/client/access";
 import {
+  applyScopedSharing,
   applySharing,
+  loadScopedSharing,
   loadSharing,
+  type ScopedSharingSnapshot,
   SharingRefreshError,
   type SharingSession,
   type SharingSnapshot,
   toGrants,
 } from "../../../drive/lib/sharing/adapter";
 import { SharingError } from "../../../drive/lib/sharing/rdf";
-import type { SharingRole, SharingSelection } from "../../../drive/lib/sharing/types";
+import type { SharingRole, SharingSelection, SharingState } from "../../../drive/lib/sharing/types";
 import {
   CHANGED_WHILE_SAVING,
   pinFetch,
@@ -29,7 +33,7 @@ import {
 import { sharedSnapshotLabel } from "../../../drive/lib/view/sharing-summary";
 import { parseDocument } from "../model/document";
 import { docContainerUrls } from "../model/layout";
-import { DOCUMENT_BUDGET } from "../model/rdf-io";
+import { DOCUMENT_BUDGET, writeRdf } from "../model/rdf-io";
 
 export const DOCUMENT_PARTS_DIFFER =
   "Some parts of this document are shared differently. Saving will make them match.";
@@ -39,9 +43,13 @@ export const REPAIR_FIRST =
   "Some parts of this document have their own sharing. Save to make them match before changing who has access.";
 export const NOT_A_COMPANION =
   "This document's folder of updates, images and comments couldn't be confirmed, so it can't be shared here. Share it from Drive instead.";
+interface DocumentPart extends SharingSnapshot {
+  /** The comments folder is the only part allowed a distinct folder and member role. */
+  readonly comments?: ScopedSharingSnapshot;
+}
 export interface DocumentSharingSnapshot extends SharingSnapshot {
   readonly annotationAuthors?: ReadonlyMap<string, string>;
-  readonly companions: readonly SharingSnapshot[];
+  readonly companions: readonly DocumentPart[];
   readonly pins: ReadonlyMap<string, string>;
   /** A part with its own, different access exists; only the repair Save may proceed. */
   readonly repairFirst?: boolean;
@@ -53,16 +61,27 @@ const rank: Record<SharingRole | "none", number> = {
   editor: 3,
   owner: 4,
 };
+/** The entry point, edits, versions, pictures and comment bodies are read-only to a commenter. */
+function reading(selection: SharingState): SharingState;
+function reading(selection: SharingSelection): SharingSelection;
+function reading(selection: SharingSelection): SharingSelection {
+  return {
+    ...selection,
+    people: selection.people.map((person) =>
+      person.role === "commenter" ? { ...person, role: "viewer" } : person,
+    ),
+  };
+}
 /** Never turn document editors into editors of other people's annotations.
  * Authorship alone cannot grant Write. Only retain a verified existing writer,
  * while still removing their ACL row if the document selection drops them. */
 function partSelection(
-  part: SharingSnapshot,
+  part: DocumentPart,
   selection: SharingSelection,
   authors?: ReadonlyMap<string, string>,
 ): SharingSelection {
   const author = authors?.get(part.resource);
-  if (!author) return selection;
+  if (!author) return part.comments ? selection : reading(selection);
   const writer = part.state.people.some(
     (person) => person.webId === author && person.role === "editor" && person.explicit,
   );
@@ -226,10 +245,42 @@ export async function checkCompanionLinks(
     throw new SharingError(`Couldn't check document part ${resource}. Try again.`, { cause });
   }
   if (
-    links.some((link) => link !== undefined && (!link.startsWith(container) || link === container))
+    links.some(
+      (link) => link !== undefined && (!link.startsWith(container) || link === container),
+    ) ||
+    (links[2] !== undefined && links[2] !== docContainerUrls(resource).comments)
   )
     throw new SharingError(NOT_A_COMPANION);
   return links.some((link) => link !== undefined);
+}
+
+function scopePart(scopes: ScopedSharingSnapshot, scope: "folder" | "contents"): SharingSnapshot {
+  return {
+    resource: scopes.resource,
+    state: scopes[scope],
+    grants: { url: scopes.resource, version: scopes.grants.version, grants: scopes.grants[scope] },
+    canManage: scopes.canManage && scopes.ownsContents,
+    contentsDiffer: false,
+  };
+}
+/** The only supported difference is Append for individual people on the folder itself. */
+async function loadPart(
+  session: SharingSession,
+  url: string,
+  commentFolder?: string,
+): Promise<DocumentPart> {
+  if (url !== commentFolder) return loadSharing(session, url);
+  const comments = await loadScopedSharing(session, url, commentFolder);
+  const folder = scopePart(comments, "folder");
+  const contents = scopePart(comments, "contents");
+  if (
+    signature(reading(folder.state)) !== signature(contents.state) ||
+    groupSignature(folder) !== groupSignature(contents)
+  )
+    throw new SharingError(
+      "The comments folder and its contents have different access. Check them in Drive.",
+    );
+  return { ...folder, comments };
 }
 
 /** The main resource drives the controls; every existing part is independently verified. */
@@ -243,7 +294,7 @@ export async function loadDocumentSharing(
   const pins = new Map<string, string>();
   const load = async (url: string) => {
     const recorder = recordAccess(session.fetch);
-    const part = await loadSharing({ ...session, fetch: recorder.fetch }, url);
+    const part = await loadPart({ ...session, fetch: recorder.fetch }, url, layout.comments);
     for (const [url, validator] of recorder.validators()) {
       if (pins.has(url) && pins.get(url) !== validator)
         throw new SharingError(CHANGED_WHILE_SAVING);
@@ -277,9 +328,22 @@ export async function loadDocumentSharing(
       throw new SharingError(NOT_A_COMPANION);
     annotationAuthors.set(part.resource, comment.creator);
   });
+  const posters = new Set(
+    companions
+      .find((part) => part.comments)
+      ?.state.people.filter((person) => person.role === "commenter")
+      .map((person) => person.webId),
+  );
+  const state: SharingState = {
+    ...main.state,
+    people: main.state.people.map((person) =>
+      person.role === "viewer" && posters.has(person.webId)
+        ? { ...person, role: "commenter" }
+        : person,
+    ),
+  };
   const differing = companions.filter(
-    (part) =>
-      signature(part.state) !== signature(partSelection(part, main.state, annotationAuthors)),
+    (part) => signature(part.state) !== signature(partSelection(part, state, annotationAuthors)),
   );
   const groupsDiffer = companions.filter((part) => groupSignature(part) !== groupSignature(main));
   const unmanaged = companions.find((part) => !part.canManage);
@@ -295,6 +359,7 @@ export async function loadDocumentSharing(
   ].join(" ");
   return {
     ...main,
+    state,
     companions,
     annotationAuthors,
     pins,
@@ -379,6 +444,29 @@ function restricted(main: SharingSnapshot, selection: SharingSelection): Sharing
   return { people, link, public: link === "none" ? "none" : "viewer" };
 }
 
+async function savePart(
+  session: SharingSession,
+  part: DocumentPart,
+  sources: ReadonlySet<string>,
+  selection: SharingSelection,
+) {
+  if (part.comments) {
+    // Changing the root can change the inherited members before the direct
+    // Append is removed. Verify both scopes against the pinned policies. The
+    // final load again requires that the only difference is a person's Append.
+    const current = await loadScopedSharing(session, part.resource, part.comments.resource);
+    const scoped = {
+      ...current,
+      folder: managedPart(scopePart(current, "folder"), sources).state,
+      contents: managedPart(scopePart(current, "contents"), sources).state,
+    };
+    await applyScopedSharing(session, scoped, { folder: selection, contents: reading(selection) });
+    return;
+  }
+  const current = await loadSharing(session, part.resource);
+  await applySharing(session, managedPart(current, sources), selection);
+}
+
 /**
  * Best effort, after a failed plan: bring companion parts that may already hold the new
  * selection back to the document's reduced access, deepest first, so nobody keeps the
@@ -387,7 +475,7 @@ function restricted(main: SharingSnapshot, selection: SharingSelection): Sharing
  */
 async function revert(
   session: SharingSession,
-  widened: readonly SharingSnapshot[],
+  widened: readonly DocumentPart[],
   root: string,
   sources: ReadonlySet<string>,
   restriction: SharingSelection,
@@ -396,12 +484,10 @@ async function revert(
   const failed: string[] = [];
   for (const part of [...widened].reverse()) {
     try {
-      const current = await loadSharing(session, part.resource);
-      await applySharing(
-        session,
-        part.resource === root ? current : managedPart(current, sources),
-        partSelection(part, restriction, authors),
-      );
+      const selection = partSelection(part, restriction, authors);
+      if (part.resource === root)
+        await applySharing(session, await loadSharing(session, root), selection);
+      else await savePart(session, part, sources, selection);
     } catch {
       failed.push(part.resource);
     }
@@ -429,21 +515,47 @@ export async function applyDocumentSharing(
     throw new SharingError(REPAIR_FIRST);
   const [container, ...children] = document.companions;
   const root = container as SharingSnapshot;
-  const targets = children.filter(hasOwnGrants);
+  const commenting = selection.people.some((person) => person.role === "commenter");
+  const targets = children.filter((part) => hasOwnGrants(part) || (part.comments && commenting));
+  const entry = { ...document, state: reading(document.state) };
+  const selected = reading(selection);
   const sources = new Set(
     root.grants.grants.filter((grant) => !grant.inherited).map((grant) => grant.source),
   );
   const restriction = restricted(document, selection);
   // Validate the entire plan before the first write, including immutable owner/inherited rows.
-  toGrants(session, document, restriction);
+  // A change from Viewer to Commenter is still a role change on a locked row,
+  // even though it leaves the entry point's raw Read permission unchanged.
   toGrants(session, document, selection);
-  toGrants(session, root, selection);
-  for (const target of targets)
+  toGrants(session, entry, reading(restriction));
+  toGrants(session, entry, selected);
+  toGrants(session, root, selected);
+  for (const target of targets) {
     toGrants(
       session,
       managedPart(target, sources),
       partSelection(target, selection, document.annotationAuthors),
     );
+    if (target.comments)
+      toGrants(session, managedPart(scopePart(target.comments, "contents"), sources), selected);
+  }
+  if (commenting && !children.some((part) => part.comments)) {
+    // Old documents create this folder on the first comment. Only the owner can
+    // do that. Do not adopt a concurrent folder, or rebase over changed access.
+    const url = docContainerUrls(document.resource).comments;
+    assertWithinPodScope(session.storageUrl, url);
+    await writeRdf(url, new Store(), {
+      fetchImpl: refuseRedirects(session.fetch),
+      createOnly: true,
+    });
+    const fresh = await loadDocumentSharing(session, document.resource);
+    if (
+      !fresh.companions.some((part) => part.comments) ||
+      [...document.pins].some(([key, tag]) => fresh.pins.get(key) !== tag)
+    )
+      throw new SharingError(CHANGED_WHILE_SAVING);
+    return applyDocumentSharing(session, fresh, selection);
+  }
   // Refreshing a descendant after our parent write must not rebase over somebody else's
   // edits. Pin every access-document GET; only our accepted conditional PUTs advance pins.
   const pins = new Map(document.pins);
@@ -473,36 +585,36 @@ export async function applyDocumentSharing(
     return response;
   };
   const applying = { ...session, fetch };
-  let main: SharingSnapshot = document;
+  let main: SharingSnapshot = entry;
   const confirmed: string[] = [];
   let active = document.resource;
   // Companion parts written with the selection before the document itself was. If the
   // document write then fails, these would grant more than the document does.
-  const widened: SharingSnapshot[] = [];
+  const widened: DocumentPart[] = [];
   let documentShared = false;
   try {
-    if (toGrants(session, main, restriction)) {
-      main = await applySharing(applying, main, restriction);
+    if (toGrants(session, main, reading(restriction))) {
+      main = await applySharing(applying, main, reading(restriction));
       confirmed.push(`document access reduced (${main.resource})`);
     }
     active = root.resource;
     widened.push(root);
-    const sharedRoot = await applySharing(applying, root, selection);
+    const sharedRoot = await applySharing(applying, root, selected);
     for (const grant of sharedRoot.grants.grants) if (!grant.inherited) sources.add(grant.source);
     confirmed.push(`companion access matches the selection (${root.resource})`);
     for (const target of targets) {
       active = target.resource;
-      const current = await loadSharing(applying, target.resource);
       widened.push(target);
-      await applySharing(
+      await savePart(
         applying,
-        managedPart(current, sources),
+        target,
+        sources,
         partSelection(target, selection, document.annotationAuthors),
       );
       confirmed.push(`companion access matches the selection (${target.resource})`);
     }
     active = main.resource;
-    await applySharing(applying, main, selection);
+    await applySharing(applying, main, selected);
     documentShared = true;
     confirmed.push(`document access matches the selection (${main.resource})`);
     active = "final verification of all document parts";

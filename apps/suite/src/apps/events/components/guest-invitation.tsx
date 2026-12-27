@@ -216,7 +216,7 @@ function ReadyInvitation({
       {notice}
       {changed && event.eventStatus === EVENT_STATUS.scheduled && (
         <div className="ev-notice ev-changed" role="status">
-          <strong>{changed.title}</strong>
+          <strong dir="auto">{changed.title}</strong>
           <span>
             {changed.before && `${changed.before} `}Update your reply if your answer is different
             now.
@@ -250,7 +250,9 @@ function ReadyInvitation({
         <div className="ev-column">
           {event.description && (
             <section className="ev-panel" aria-label="About this event">
-              <p className="ev-description">{event.description}</p>
+              <p dir="auto" className="ev-description">
+                {event.description}
+              </p>
             </section>
           )}
           {day && <EventDates event={event} day={day} onPick={setPicked} />}

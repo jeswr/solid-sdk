@@ -437,6 +437,7 @@ export function EventForm({
             <div>
               <Label htmlFor="ev-name">Name</Label>
               <Input
+                dir="auto"
                 id="ev-name"
                 name="name"
                 required
@@ -494,6 +495,7 @@ export function EventForm({
               <div className="ev-row">
                 <Label htmlFor="ev-location">Place</Label>
                 <Input
+                  dir="auto"
                   id="ev-location"
                   name="location"
                   maxLength={500}
@@ -504,6 +506,7 @@ export function EventForm({
               <div className="ev-row">
                 <Label htmlFor="ev-address">Address</Label>
                 <Input
+                  dir="auto"
                   id="ev-address"
                   name="address"
                   maxLength={1000}
@@ -681,6 +684,7 @@ export function EventForm({
             <div>
               <Label htmlFor="ev-description">Description (optional)</Label>
               <Textarea
+                dir="auto"
                 id="ev-description"
                 name="description"
                 rows={2}

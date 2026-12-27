@@ -1,9 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // A film and a book from the list to the diary, a yearly goal, a list, and an order for what is
 // next, in an empty pod on a real server.
 
 import type { Page } from "@playwright/test";
-import { expect, settled, test } from "./people";
+import { expect, PHONE, settled, test } from "./people";
 
 test("Media logs a film that was on the list, moves a book on, and keeps a goal", async ({
   page,
@@ -148,12 +149,19 @@ test("Media keeps what is next in order, and starting takes it out until it is u
   const main = page.getByRole("main");
   await shelve(page, ["Hollow Keep", "Red Kite", "Paper Boats"], "game");
   await page.goto("/media?kind=game");
-  const next = main.getByRole("region", { name: "Up next" });
+  const strip = main.getByRole("region", { name: "Up next" });
+  // On a phone the strip scrolls under a finger. Its link opens the same ordering controls.
+  const next = PHONE ? main.getByRole("list", { name: "Up next, in your order" }) : strip;
+  const openOrder = async (first: string) => {
+    await expect(strip.getByRole("listitem").first().getByRole("link")).toHaveAccessibleName(first);
+    if (PHONE) await strip.getByRole("link", { name: "Change order" }).tap();
+  };
   const at = (title: string, position: number, of: number) =>
     expect(
       next.getByRole("button", { name: `Move ${title}, position ${position} of ${of}` }),
     ).toBeVisible();
   // What was added last comes first until there is an order.
+  await openOrder("Paper Boats");
   await at("Paper Boats", 1, 3);
   await next.getByRole("button", { name: /^Move Hollow Keep/ }).focus();
   await page.keyboard.press("Home");
@@ -169,6 +177,7 @@ test("Media keeps what is next in order, and starting takes it out until it is u
   await expect(main.getByRole("radio", { name: "Want to play" })).toBeChecked();
   await settled(page);
   await page.goto("/media?kind=game");
+  await openOrder("Hollow Keep");
   await at("Hollow Keep", 1, 3);
   await at("Paper Boats", 2, 3);
 });

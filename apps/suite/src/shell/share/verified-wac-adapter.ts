@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
 import type { AgentRef } from "@jeswr/pod-access/roles";
@@ -22,7 +23,10 @@ class VerifiedSharingError extends ShareError {
   }
 }
 
-/** Check every discovery/read, including the superclass's fresh ACL read. */
+/** Only a missing resource, never a missing or unreadable access document. */
+export class MissingSharedResource extends VerifiedSharingError {}
+
+/** Check every discovery and read, including readback after a conditional write. */
 export function wacOnlyFetch(transport: typeof fetch): typeof fetch {
   const http = refuseRedirects(transport);
   const endpoints = new Map<string, string>();
@@ -84,30 +88,49 @@ export class VerifiedWacSharingAdapter extends WacSharingAdapter {
     // A failed safety check also revokes any previous snapshot's write permission.
     this.loaded.delete(container);
     assertWithinPodScope(this.session.storageUrl, container);
-    const fetch = this.http;
-    const head = await fetch(container, { method: "HEAD", signal });
+    const state = await super.load(container, signal);
+    this.loaded.add(container);
+    return state;
+  }
+
+  protected override async openAccess(container: string, signal: AbortSignal) {
+    const existing = await this.prepareAccess(container, signal);
+    if (!existing) return this.readAccess(container, signal);
+    // For a standalone resource verify that discovery still points to the document we read.
+    await this.discover(container, signal);
+    return existing;
+  }
+
+  private async discover(container: string, signal: AbortSignal) {
+    const head = await this.http(container, { method: "HEAD", signal });
+    if (head.status === 404) throw new MissingSharedResource();
     // Bootstrap only the conventional own ACL, never an arbitrary auxiliary URL.
     const links = [...(head.headers.get("link") ?? "").matchAll(/<([^>]+)>\s*;\s*rel="acl"/g)];
     if (!head.ok || links.length !== 1 || links[0]?.[1] !== `${container}.acl`)
       throw new VerifiedSharingError();
-    const existing = await fetch(`${container}.acl`, { signal });
-    if (existing.status === 404) {
-      // Creating an ACL must not silently revoke inherited collaborators. Only a
-      // verified owner-only policy (or the isolated demo backend) can be narrowed here.
-      if (!(await this.ownerOnly(container))) throw new VerifiedSharingError();
-      signal.throwIfAborted();
-      const response = await fetch(`${container}.acl`, {
-        method: "PUT",
-        signal,
-        headers: { "content-type": "text/turtle", "if-none-match": "*" },
-        body: await serializeTurtle(privateAcl(container, this.session.webId)),
-      });
-      if (!response.ok && response.status !== 412)
-        throw new ShareError(response.status === 403 ? "forbidden" : "network");
-    }
-    const state = await super.load(container, signal);
-    this.loaded.add(container);
-    return state;
+    return head;
+  }
+
+  /** Returns an existing access document. After creation the caller must discover and read it. */
+  protected async prepareAccess(container: string, signal: AbortSignal) {
+    const head = await this.discover(container, signal);
+    // Interpret the same response we checked, including its validator. Nothing carries
+    // over to the next check, even between planning a change and saving it.
+    const existing = await this.readAccess(container, signal, head);
+    if (existing.response.status !== 404) return existing;
+    // Creating an ACL must not silently revoke inherited collaborators. Only a
+    // verified owner-only policy (or the isolated demo backend) can be narrowed here.
+    if (!(await this.ownerOnly(container))) throw new VerifiedSharingError();
+    signal.throwIfAborted();
+    const response = await this.http(existing.source, {
+      method: "PUT",
+      signal,
+      headers: { "content-type": "text/turtle", "if-none-match": "*" },
+      body: await serializeTurtle(privateAcl(container, this.session.webId)),
+    });
+    if (!response.ok && response.status !== 412)
+      throw new ShareError(response.status === 403 ? "forbidden" : "network");
+    return undefined;
   }
 
   /**

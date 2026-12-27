@@ -359,7 +359,7 @@ export function Presenter({
           disabled={index === 0}
           onClick={() => press("ArrowLeft")}
         >
-          <ArrowLeft aria-hidden="true" size={20} />
+          <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" size={20} />
         </IconButton>
         <span role="status" className="sr-only">
           {black && "Screen is black. "}
@@ -372,7 +372,7 @@ export function Presenter({
           disabled={index >= slides.length - 1}
           onClick={() => press("ArrowRight")}
         >
-          <ArrowRight aria-hidden="true" size={20} />
+          <ArrowRight className="suite-rtl-mirror" aria-hidden="true" size={20} />
         </IconButton>
         <IconButton
           label="Black screen (B)"
@@ -579,7 +579,7 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
         </div>
         <footer>
           <Button variant="outline" disabled={!shown.index} onClick={() => send("ArrowLeft")}>
-            <ArrowLeft aria-hidden="true" size={18} />
+            <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" size={18} />
             Previous
           </Button>
           <span role="status" className="sr-only">
@@ -588,7 +588,7 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
           <SlidePicker slides={slides} index={shown.index} onChoose={send} />
           <Button disabled={!next} onClick={() => send("ArrowRight")}>
             Next
-            <ArrowRight aria-hidden="true" size={18} />
+            <ArrowRight className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </Button>
           <Button variant="outline" aria-pressed={shown.black} onClick={() => send("b")}>
             <Moon aria-hidden="true" size={18} />

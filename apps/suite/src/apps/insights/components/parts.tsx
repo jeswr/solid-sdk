@@ -80,7 +80,7 @@ export function Starters({ sources }: { sources: readonly Source[] }) {
           <Link href={APPS[id]?.start as string}>
             <strong>{label}</strong>
             <span>{APPS[id]?.task}</span>
-            <ArrowRight size={16} aria-hidden="true" />
+            <ArrowRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
           </Link>
         </li>
       ))}
@@ -180,7 +180,7 @@ export function ChosenDay({
         {[...links].map(([href, text]) => (
           <Link key={href} href={href}>
             {text}
-            <ArrowRight size={14} aria-hidden="true" />
+            <ArrowRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
           </Link>
         ))}
       </p>

@@ -4,7 +4,7 @@
 
 import { type Page, test } from "@playwright/test";
 import { BROWSER_ARGS, LIVE_BROWSER } from "./origins";
-import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import { expect, pageErrors, type SignedIn, setConnected, settled, signedIn } from "./people";
 
 // Only Chromium knows these: the others keep what the configuration says.
 if (LIVE_BROWSER === "chromium")
@@ -47,10 +47,12 @@ test("a trip reopens with no connection and sends the new booking on reconnect",
   // Opened once more while connected, so that the page itself is on this device too.
   await page.reload();
   await expect(flight).toContainText("WALK01");
-  await page.evaluate(async () => void (await navigator.serviceWorker.ready));
+  // In WebKit the worker has no part in this (see `setConnected`), and once it was never ready.
+  if (LIVE_BROWSER !== "webkit")
+    await page.evaluate(async () => void (await navigator.serviceWorker.ready));
   await settled(page);
 
-  await ana.context.setOffline(true);
+  await setConnected(page, false);
   await page.reload();
   await expect(
     page.getByText(/^We couldn't reach your pod, so these are your trips/),
@@ -69,7 +71,7 @@ test("a trip reopens with no connection and sends the new booking on reconnect",
   await page.reload();
   await expect(onward).toContainText("WALK02");
 
-  await ana.context.setOffline(false);
+  await setConnected(page, true);
   await expect(page.getByText(/^We couldn't reach your pod/)).toHaveCount(0);
   await expect(flight).toContainText("WALK01");
   await expect(page.getByRole("button", { name: "Add bookings", exact: true })).toBeEnabled();

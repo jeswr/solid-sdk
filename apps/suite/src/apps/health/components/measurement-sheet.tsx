@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
@@ -324,10 +325,11 @@ export function openedBy(): HTMLElement | null {
   const opener = menu ? document.getElementById(menu) : active;
   return opener instanceof HTMLElement && opener !== document.body ? opener : null;
 }
+const phoneSheet = () => matchMedia("(max-width: 767px)");
 export function useSheetSide() {
   const [side, setSide] = useState<"bottom" | "right">("right");
   useEffect(() => {
-    const media = matchMedia("(max-width: 767px)");
+    const media = phoneSheet();
     const update = () => setSide(media.matches ? "bottom" : "right");
     update();
     media.addEventListener("change", update);
@@ -469,7 +471,9 @@ export function MeasurementSheet({
         side={side}
         onOpenAutoFocus={(event) => {
           trigger.current = openedBy();
-          if (!chosen) return;
+          // The phone keyboard can open on the number straight away, including
+          // when the sheet first mounts before useSheetSide's effect.
+          if (!chosen && !phoneSheet().matches) return;
           event.preventDefault();
           document.getElementById("hlt-value")?.focus();
         }}

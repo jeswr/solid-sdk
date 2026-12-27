@@ -11,7 +11,8 @@ import {
   ROOMS_SLUG,
   toSlug,
 } from "./store.js";
-import { mockFetch, normaliseHeaders, ownerOnlyRoles } from "./test-helpers.js";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { mockFetch, normaliseHeaders, ownerOnlyRoles, roomsListing } from "./test-helpers.js";
 import { CHAT_ROOM_CLASS } from "./vocab.js";
 
 const WEBID = "https://alice.pod/profile/card#me";
@@ -26,7 +27,10 @@ const BOB = "https://bob.pod/profile/card#me";
 const roles = vi.hoisted(() => ({ ensurePrivateContainerAccess: vi.fn() }));
 vi.mock("@jeswr/pod-access/roles", () => roles);
 const access = vi.hoisted(() => ({ checkOwnerOnlyAuto: vi.fn() }));
-vi.mock("@jeswr/pod-access", () => access);
+vi.mock("@jeswr/pod-access", async (original) => ({
+  ...(await original<typeof import("@jeswr/pod-access")>()),
+  ...access,
+}));
 const storageClient = vi.hoisted(() => ({ createPodClient: vi.fn() }));
 vi.mock("@jeswr/storage-client", () => storageClient);
 const STORAGE = { id: "storage-client" };
@@ -483,6 +487,12 @@ describe("removeMessage", () => {
 });
 
 describe("listRooms / listMessages", () => {
+  it("lists only rooms belonging to the requested folder", async () => {
+    const body = roomsListing(ROOMS, ROOM, `${ROOMS}other.ttl`);
+    const { fetch } = mockFetch({ [`GET ${ROOMS}`]: { body } });
+    expect((await store(fetch).listRooms()).map((item) => item.url)).toEqual([ROOM]);
+  });
+
   const containerTtl = (container: string) => `
     @prefix ldp: <http://www.w3.org/ns/ldp#> .
     @prefix dct: <http://purl.org/dc/terms/> .

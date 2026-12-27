@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Documents from Docs, Sheets and Slides, handled in Drive like any other file: in folders, with
 // the everyday actions, and as one thing in Trash.
@@ -44,6 +45,99 @@ async function rename(page: Page, from: string, to: string) {
   await field.fill(to);
   await field.press("Enter");
 }
+
+test("Back during the first save still puts the document in the folder it came from", async ({
+  page,
+}) => {
+  // Hold the pod's reply until the editor has closed. Drive must file the saved
+  // document without sending the person back to the editor.
+  await page.addInitScript(() => {
+    let pod: typeof window.__suiteDemoPod;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      get: () => pod,
+      set(next: NonNullable<typeof pod>) {
+        if (next === pod) return;
+        const send = next.fetch;
+        const asked: typeof fetch = async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (init?.method === "PUT" && url.includes("/docs/") && sessionStorage.hold) {
+            sessionStorage.saving = "1";
+            await new Promise<void>((resolve) =>
+              addEventListener("releaseWrite", () => resolve(), { once: true }),
+            );
+          }
+          const response = await send(input, init);
+          if (init?.method === "PUT" && url.endsWith(".shortcut.ttl") && response.ok)
+            sessionStorage.filed = "1";
+          return response;
+        };
+        pod = Object.assign(next, { fetch: asked });
+      },
+    });
+  });
+  await openFolder(page, "Lisbon");
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Document", exact: true }).click();
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await expect(body).toBeVisible({ timeout: 60_000 });
+  await page.evaluate(() => sessionStorage.setItem("hold", "1"));
+  await body.fill("The Lisbon diary");
+  await page.waitForFunction(() => sessionStorage.saving === "1");
+  await page.getByRole("link", { name: "Back to documents" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+  await page.evaluate(() => {
+    sessionStorage.removeItem("hold");
+    dispatchEvent(new Event("releaseWrite"));
+  });
+  await expect.poll(() => page.evaluate(() => sessionStorage.filed)).toBe("1");
+  await expect(page).toHaveURL(/\/docs$/);
+  await openFolder(page, "Lisbon");
+  await expect(row(page, "The Lisbon diary")).toBeVisible();
+});
+
+async function onlyOwner(share: Locator) {
+  await expect(share.getByText("Only you", { exact: true })).toBeVisible();
+  const access = share.getByRole("region", { name: "People with access" });
+  await expect(access.getByRole("listitem")).toHaveCount(1);
+  await expect(access.getByRole("listitem", { name: "Alice Wilder (you)" })).toContainText("Owner");
+}
+
+test("a new document in a shared folder offers a choice and does not grant access", async ({
+  page,
+}) => {
+  await openFolder(page, "Harbour Map");
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Document", exact: true }).click();
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await expect(body).toBeVisible({ timeout: 60_000 });
+  await body.fill("The secret route");
+  const notice = said(page, "2 other people can open Harbour Map");
+  await expect(notice).toContainText("doesn't share the document");
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeEnabled();
+  await notice.getByRole("button", { name: "Share…" }).click({ timeout: 5000 });
+  const review = page.getByRole("dialog", { name: /Share The secret route/ });
+  await expect(review).toBeVisible();
+  await onlyOwner(review);
+  await expect(review.getByText("Bob Meadow")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(review).toBeHidden();
+  await openFolder(page, "Harbour Map");
+  const document = row(page, "The secret route");
+  await expect(document).toBeVisible();
+  if (!phone(page)) await expect(document).toContainText("Not shared");
+  await choose(page, "The secret route", /^Share/);
+  const share = page.getByRole("dialog", { name: /Share The secret route/ });
+  await expect(share).toBeVisible();
+  await onlyOwner(share);
+  await expect(share.getByText("Bob Meadow")).toHaveCount(0);
+  const picker = share.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill("bob");
+  await expect(share.getByRole("option")).toHaveCount(1);
+  await picker.press("Enter");
+  await expect(share.getByRole("list", { name: "Selected people" })).toContainText("Bob Meadow");
+  await expect(share.getByRole("alert")).toHaveCount(0);
+  await onlyOwner(share);
+});
 
 test("a document is filed in a folder, renamed there, and taken out again", async ({ page }) => {
   await addTo(page, "Harbour Map brief", "Lisbon");

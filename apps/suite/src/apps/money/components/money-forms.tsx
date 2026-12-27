@@ -596,7 +596,7 @@ export function Amount({
 }) {
   const positive = signed && !amount.startsWith("-") && /[1-9]/.test(amount);
   return (
-    <span className={`mon-amount ${positive ? "mon-positive" : ""}`}>
+    <span dir="ltr" className={`mon-amount ${positive ? "mon-positive" : ""}`}>
       {positive ? "+" : ""}
       {amountText(amount, currency)}
     </span>
