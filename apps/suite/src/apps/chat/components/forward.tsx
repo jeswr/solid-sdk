@@ -40,7 +40,7 @@ export const canForward = (message: Pick<Message, "deleted"> & { status?: unknow
 export function ForwardedMark() {
   return (
     <p className="chat-forwarded">
-      <Forward size={14} aria-hidden="true" />
+      <Forward className="suite-rtl-mirror" size={14} aria-hidden="true" />
       Forwarded
     </p>
   );
@@ -222,7 +222,9 @@ export function ForwardDialog({
             if (chosen.length && !sending && !stuck) void forward();
           }}
         >
-          <p className="chat-forward-preview">{preview.text}</p>
+          <p dir="auto" className="chat-forward-preview">
+            {preview.text}
+          </p>
           <Input
             ref={search}
             type="search"
@@ -287,6 +289,7 @@ export function ForwardDialog({
           </p>
           <Label htmlFor={`${id}-comment`}>Add a message (optional)</Label>
           <Input
+            dir="auto"
             id={`${id}-comment`}
             autoComplete="off"
             value={comment}

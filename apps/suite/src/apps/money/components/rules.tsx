@@ -214,8 +214,10 @@ export function RulesScreen() {
             {money.rules.map((rule, index) => (
               <li key={rule.id} className="mon-rule">
                 <span className="mon-rule-text">
-                  {describe(rule)}
-                  <span aria-hidden="true"> → </span>
+                  {describe(rule)}{" "}
+                  <span className="suite-rtl-mirror" aria-hidden="true">
+                    →
+                  </span>{" "}
                   <span className="sr-only">, file under </span>
                   <strong>{label(rule.category) ?? "Deleted category (rule is skipped)"}</strong>
                 </span>

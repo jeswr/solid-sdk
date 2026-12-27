@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
@@ -5,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { useState } from "react";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AppLauncher,
@@ -96,6 +98,27 @@ afterEach(() => {
 });
 
 describe("AppLauncher", () => {
+  it("takes its first Tab only once it can show its tooltip and handle Enter", async () => {
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(<Harness />);
+    document.body.append(container);
+    const trigger = within(container).getByRole("button", { name: "Apps", hidden: true });
+    try {
+      expect(trigger.hasAttribute("inert")).toBe(true);
+      render(<Harness />, { container, hydrate: true });
+      expect(trigger.hasAttribute("inert")).toBe(false);
+      const user = userEvent.setup();
+      await user.tab();
+      expect(document.activeElement).toBe(trigger);
+      expect((await screen.findByRole("tooltip")).textContent).toBe("Apps");
+      await user.keyboard("{Enter}");
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(screen.getByRole("searchbox"));
+    } finally {
+      container.remove();
+    }
+  });
+
   it.each([
     "brand",
     "more",

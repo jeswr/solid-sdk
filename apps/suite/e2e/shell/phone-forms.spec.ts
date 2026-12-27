@@ -175,13 +175,13 @@ test("Mail folds a quote while typing, saves the whole reply and restores a dele
   await expect(button(page, "Send")).toBeInViewport();
   await expect(page.locator(".suite-bottom-tabs:visible")).toHaveCount(0);
   await height(page, 844);
-  await button(page, "Show quoted message").tap();
+  await button(page, "Show quoted text").tap();
   await expect(message).toHaveValue(
     /^Can I bring dessert\?\n\nOn .*wrote:\n> I am making mushroom pie/,
   );
   await message.press("ControlOrMeta+Home");
   await page.keyboard.type("Thanks! ");
-  await button(page, "Hide quoted message").tap();
+  await button(page, "Hide quoted text").tap();
   await expect(message).toHaveValue("Thanks! Can I bring dessert?");
   await audit(page, "Reply with folded quote");
   await button(page, "Send").tap();

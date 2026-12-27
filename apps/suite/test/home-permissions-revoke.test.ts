@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/noNonNullAssertion: Explicit fixtures and cardinality assertions establish these entries.
@@ -18,6 +19,7 @@ import {
   RestoreConflictError,
   type RevokeChange,
   type RevokePlan,
+  UncheckedAccessError,
   UnsupportedAccessError,
 } from "../src/apps/home/lib/permissions";
 import { recordsFrom } from "../src/apps/home/lib/permissions/records";
@@ -264,6 +266,22 @@ describe("pure revoke planning", () => {
   });
 });
 describe("WAC revocation and inverse plans", () => {
+  it.each([
+    "revoke",
+    "undo",
+  ])("only confirms a WAC %s after reading the changed document", async (operation) => {
+    const pod = fixture();
+    const plan = { changes: [change()] };
+    const attempt = operation === "undo" ? (await pod.apply(plan)).undo : plan;
+    await expect(
+      applyRevoke(attempt, {
+        storage: ROOT,
+        webId: OWNER,
+        fetch: async (input, init) =>
+          init?.method === "PUT" ? new Response(null, { status: 205 }) : pod.fetch(input, init),
+      }),
+    ).rejects.toBeInstanceOf(AclConflictError);
+  });
   it.each([
     "combined",
     "separate",
@@ -1288,6 +1306,28 @@ describe("WAC revocation and inverse plans", () => {
       ],
     });
     await same(await pod.graph(), body(`${shared} ${foreign}`));
+  });
+  it("keeps the way back when a saved change can't be read back", async () => {
+    const pod = fixture();
+    let saved = false;
+    const error = await applyRevoke(
+      { changes: [change()] },
+      {
+        storage: ROOT,
+        webId: OWNER,
+        fetch: async (input, init) => {
+          if (saved) throw new TypeError("offline");
+          const response = await pod.fetch(input, init);
+          if (init?.method === "PUT") saved = response.ok;
+          return response;
+        },
+      },
+    ).catch((caught: unknown) => caught);
+    expect(saved).toBe(true);
+    expect(error).toBeInstanceOf(PartialRevokeError);
+    expect((error as PartialRevokeError).cause).toBeInstanceOf(UncheckedAccessError);
+    await pod.apply((error as PartialRevokeError).undo);
+    await same(await pod.graph(), body());
   });
   it("returns undo for completed documents if a later document fails", async () => {
     const pod = fixture();

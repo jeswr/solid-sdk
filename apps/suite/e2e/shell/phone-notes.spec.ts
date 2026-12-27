@@ -25,7 +25,7 @@ test("a tap opens the device's pictures in a new note and an existing one", asyn
   await page.getByLabel("Note title", { exact: true }).fill(title);
   const words = page.getByLabel("Note text", { exact: true });
   await words.fill("Plant the bulbs");
-  const library = "Add from Photos or Drive";
+  const library = "Photos or Drive";
   await button(page, library).tap();
   const picker = page.getByRole("dialog", { name: "Add pictures", exact: true });
   await expect(picker.getByRole("tab", { name: "Drive" })).toBeVisible();

@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
@@ -178,9 +179,11 @@ can leave some public files updated and others unchanged. The error explicitly r
 that the source may have been saved; reload and repeat the operation to converge.
 Concurrent changes after a final version check remain a protocol limitation.
 
-The first cut supports WAC Solid storage only. ACP and LWS fail closed: inherited ACP
-rules require a richer proof of owner-only source access, and LWS may assign opaque paths.
-Unusual WAC policies or folder/member scope mismatches are refused by pod-access.
+Publish supports Solid storage with WAC or Community Solid Server's ACP dialect.
+ACP checks include inherited rules up to the storage root. Unsupported policies,
+folder/member scope mismatches and LWS storage with opaque paths are refused.
+Only first publication and explicit reopening make a site public. Refreshing public
+files preserves the site's access rules, even if the owner closes it during the refresh.
 
 Generator constraints encountered: `language` is a reserved accessor name, so the field
 is `inLanguage`; the slug pattern is `\S` in SHACL with its stricter grammar in the facade.

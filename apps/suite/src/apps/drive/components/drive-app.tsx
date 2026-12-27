@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
@@ -14,7 +15,9 @@ import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Info } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { sampleUrls } from "@/lib/demo-pod/assets";
 import { DEMO_ROOT } from "@/lib/demo-pod/constants";
+import { getDemoPod } from "@/lib/demo-pod/open";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
@@ -123,17 +126,19 @@ function DriveChrome({ children }: { children: ReactNode }) {
     let live = true;
     let generation = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const surveyDrive = async () => {
+      const reading = listingsOf(client).reading(client);
+      if (session.mode !== "demo" || session.storageUrl !== DEMO_ROOT)
+        return surveyTree(reading, driveRoot);
+      // Use the very same markers as Settings, on every measurement. Replacing
+      // a sample keeps its name but its new contents now use space.
+      const samples = sampleUrls((await getDemoPod()).snapshot().resources);
+      return surveyTree(reading, driveRoot, { samples });
+    };
     const measure = () => {
       const request = ++generation;
       // Reads every folder, so this is also what makes them all there to look around offline.
-      const walk = surveyTree(listingsOf(client).reading(client), driveRoot);
-      const measurement = demo
-        ? walk.then(async (found) => {
-            const { demoDriveUsage } = await import("../demo/usage");
-            return { ...found, bytes: await demoDriveUsage(driveRoot) };
-          })
-        : walk;
-      void measurement.then(
+      void surveyDrive().then(
         (found) => {
           if (!live || request !== generation) return;
           setSurvey(found);
@@ -158,7 +163,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [client, driveRoot, changes, usageAttempt, demo]);
+  }, [client, driveRoot, changes, usageAttempt, session.mode, session.storageUrl]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

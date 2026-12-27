@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it } from "vitest";
 import { type KnownPerson, loadSharingContacts, readContacts } from "../src/shell/share/contacts";
@@ -51,6 +52,26 @@ it("finds a book registered in the type index that the profile names", async () 
 it("offers nobody when there is no address book, without calling it a failure", async () => {
   await expect(all(new MemoryPod())).resolves.toEqual([]);
 });
+it("does not treat names as unique when a single card couldn't be read", async () => {
+  const { pod, model, book } = await setup();
+  await model.createContact(book, { name: "Bo Lind", webId: BO });
+  const other = await model.createContact(book, {
+    name: "Bo Lane",
+    webId: "https://other.example/#me",
+  });
+  pod.fail = (url) =>
+    url === other.split("#")[0] ? new Response(null, { status: 503 }) : undefined;
+  const found = await loadSharingContacts({ fetch: pod.fetch, storageUrl: ROOT, webId: ME });
+  expect(found.people).toEqual([
+    {
+      displayName: "Alice",
+      emails: ["alice@example.org"],
+      webId: "https://alice.example/profile#me",
+    },
+    { displayName: "Bo Lind", webId: BO },
+  ]);
+  expect(found.incomplete).toBe(true);
+});
 it("gives the contacts it could read before it reports a failure", async () => {
   const pod = await bookWith({ name: "Bo Lind", webId: BO });
   pod.fail = (url) =>
@@ -76,6 +97,7 @@ it("keeps who it found when a book can't be read, and rejects when it found nobo
   expect((await loadSharingContacts(session)).people).toEqual([
     { displayName: "Bo Lind", webId: BO },
   ]);
+  expect((await loadSharingContacts(session)).incomplete).toBe(true);
   pod.fail = () => new Response(null, { status: 500 });
   await expect(loadSharingContacts(session)).rejects.toThrow();
 });

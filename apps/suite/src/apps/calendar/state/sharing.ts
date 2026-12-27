@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { type AgentRef, readGrants } from "@jeswr/pod-access/roles";
 import { wacView } from "@/lib/wac-view";
 import { shareRoleRank } from "../../../shell/lib/share-options";
@@ -11,7 +12,10 @@ import {
   type SharingAdapter,
   type SharingState,
 } from "../../../shell/share/types";
-import { VerifiedWacSharingAdapter } from "../../../shell/share/verified-wac-adapter";
+import {
+  MissingSharedResource,
+  VerifiedWacSharingAdapter,
+} from "../../../shell/share/verified-wac-adapter";
 import type { SharingSession } from "../../drive/lib/sharing/adapter";
 import type { CalendarAccount } from "./repository";
 import type { CalendarInfo } from "./view";
@@ -57,8 +61,18 @@ async function change(
   }
 }
 
+/** A calendar is checked in two passes. The plan reads both parts, then setPerson or setGeneral
+ * rediscovers each part immediately before its conditional write. Both use the same pinned
+ * addresses. Reading each part twice within either pass would repeat the entire policy lookup. */
+class CalendarPartAccess extends VerifiedWacSharingAdapter {
+  protected override async openAccess(url: string, signal: AbortSignal) {
+    return (await this.prepareAccess(url, signal)) ?? this.readAccess(url, signal);
+  }
+}
+
 /** Shares a calendar as a whole: its document, and the folder with every event in it. */
 export class CalendarSharingAdapter implements SharingAdapter {
+  readonly listsAllGroups = true;
   readonly supportsCommenter = false;
   readonly supportsGeneralCommenter = false;
   private readonly parts: VerifiedWacSharingAdapter;
@@ -68,7 +82,7 @@ export class CalendarSharingAdapter implements SharingAdapter {
     /** The folder with the events, where access removed later is also looked for. */
     readonly contents: string,
   ) {
-    this.parts = new VerifiedWacSharingAdapter(session);
+    this.parts = new CalendarPartAccess(session);
   }
   private inTurn<T>(run: () => Promise<T>): Promise<T> {
     const task = this.tail.then(run);
@@ -78,8 +92,11 @@ export class CalendarSharingAdapter implements SharingAdapter {
   private async read(url: string, signal: AbortSignal) {
     const document = await this.parts.load(url, signal);
     // Every calendar is created with its folder; one made elsewhere may only get it now.
-    const { status } = await this.session.fetch(this.contents, { method: "HEAD", signal });
-    if (status === 404) {
+    try {
+      return { document, folder: await this.parts.load(this.contents, signal) };
+    } catch (error) {
+      if (!(error instanceof MissingSharedResource)) throw error;
+      signal.throwIfAborted();
       const made = await this.session.fetch(this.contents, {
         method: "PUT",
         signal,

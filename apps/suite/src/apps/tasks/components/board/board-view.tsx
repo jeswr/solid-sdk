@@ -121,7 +121,7 @@ const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: Bo
           </button>
         )}
         <TaskCheck task={task} pending={pending} completing={completing} tabIndex={0} />
-        <TaskLink className="tsk-card-title" href={href} draggable={false}>
+        <TaskLink dir="auto" className="tsk-card-title" href={href} draggable={false}>
           {task.title}
         </TaskLink>
         <DropdownMenu>
@@ -292,6 +292,7 @@ function AddColumn({ project }: { project: StoredProject }) {
           }}
         >
           <Input
+            dir="auto"
             ref={field}
             aria-label="Section name"
             placeholder="Section name"
@@ -454,7 +455,7 @@ export function BoardView({ projectUrl: address }: { projectUrl: string }) {
                   key={`${lane?.group}:${lane?.value}`}
                   aria-label={name}
                 >
-                  <h2>{name}</h2>
+                  <h2 dir="auto">{name}</h2>
                   <div className="tsk-board-columns">
                     {columns.map(({ section, rows, openCount }) => (
                       <BoardColumn

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { asDate, validateEvent } from "@jeswr/solid-scheduling/events";
@@ -305,6 +306,7 @@ export async function removeReplacement(
 /**
  * Persist a `planSeriesEdit` plan (shared by the editor and drag-and-drop): any replacement
  * is confirmed before the original changes, and compound saves require confirmed prerequisites.
+ * Return the address of the edited event, which may be new for a move or split.
  */
 export async function applySeriesPlan({
   plan,
@@ -322,7 +324,8 @@ export async function applySeriesPlan({
   mutations: SeriesMutations;
   replacement: SeriesReplacement;
   newId?: () => string;
-}): Promise<void> {
+}): Promise<string> {
+  let written = source.url;
   // Finish a failed compensation before retrying, so a retry cannot duplicate replacements.
   await removeReplacement(mutations, replacement);
   // A document split off a stored series keeps the series' Place or IRI location (sst-j7vy).
@@ -342,6 +345,7 @@ export async function applySeriesPlan({
   const newUid = () => (added ? source.data.uid : newId());
   const create = async (event: CalendarEvent, compound: boolean) => {
     const url = createUrl();
+    written = url;
     await mutations.create(url, { ...event, uid: newUid(), ...retained }, compound);
     if (compound) {
       replacement.current = { url, etag: null };
@@ -364,10 +368,11 @@ export async function applySeriesPlan({
   const createdData = moving ? plan.original : plan.created;
   if (createdData && source.url && mutations.compound) {
     try {
+      const url = createUrl();
       const handled = await mutations.compound(
         {
           kind: "create",
-          url: createUrl(),
+          url,
           data: { ...createdData, uid: newUid(), ...retained },
         },
         plan.original && !moving
@@ -378,7 +383,7 @@ export async function applySeriesPlan({
       );
       if (handled) {
         release?.();
-        return;
+        return url;
       }
     } catch (error) {
       release?.();
@@ -402,6 +407,7 @@ export async function applySeriesPlan({
     release?.();
   }
   replacement.current = undefined;
+  return written;
 }
 /**
  * The latest local intent for an event: its item, null while its deletion is under way, undefined

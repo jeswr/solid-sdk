@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -35,6 +36,7 @@ import {
   PartialRevokeError,
   ProfileNotKeptError,
   RestoreConflictError,
+  UncheckedAccessError,
 } from "../src/apps/home/lib/permissions";
 import { type PermissionsBinding, usePermissions } from "../src/apps/home/state/permissions";
 
@@ -174,6 +176,33 @@ it("optimistically revokes a line, retains it through refresh, and invokes its e
   expect(binding.busy).toBe(false);
 });
 
+it("stops a removal before its next write if the active account changed", async () => {
+  const view = await mount(h(Probe));
+  const read = deferred<void>();
+  const save = vi.fn<typeof fetch>(async () => new Response());
+  const url = `${ROOT}drive/Work/.acl`;
+  vi.mocked(mocks.session.fetch).mockImplementation(save);
+  mocks.apply.mockImplementationOnce(async (_plan, { fetch }) => {
+    await read.promise;
+    await fetch(url, { method: "PUT" });
+    return { undo: { changes: [], restore: [] } };
+  });
+  let writing!: Promise<void>;
+  await act(() => {
+    writing = binding.revoke(bob);
+  });
+  mocks.session = { ...mocks.session, webId: `${ROOT}other#me` };
+  await view.render(h(Probe));
+  await act(async () => {
+    read.resolve();
+    await writing;
+  });
+  expect(save).not.toHaveBeenCalledWith(url, expect.objectContaining({ method: "PUT" }));
+  expect(mocks.success).not.toHaveBeenCalled();
+  expect(mocks.error).toHaveBeenCalledWith("Your account changed. Check access again.");
+  expect(binding.busy).toBe(false);
+});
+
 it("clears completed removal markers after an external regrant so Revoke all includes it", async () => {
   await mount(h(Probe));
   mocks.load.mockResolvedValue({ ...snapshot, rows: [] });
@@ -189,6 +218,36 @@ it("clears completed removal markers after an external regrant so Revoke all inc
     expect.objectContaining({ subject: { kind: "agent", webId: bob.id } }),
   ]);
   expect(binding.rows).toEqual([]);
+});
+
+it.each([
+  "extension",
+  "solid",
+] as const)("passes the owner's choice about sign-in on %s", async (mode) => {
+  const root: AgentRow = {
+    key: "public",
+    id: "public",
+    kind: "public",
+    lines: bob.lines.map((line) => ({
+      ...line,
+      resources: line.resources.map((resource) => ({
+        ...resource,
+        url: ROOT,
+        source: `${ROOT}.acl`,
+        subject: { kind: "public" },
+      })),
+    })),
+  };
+  const account = { ...mocks.session, webId: `${ROOT}profile/card#me`, publicFetch: fetch };
+  mocks.session =
+    mode === "solid" ? { ...account, mode } : { ...account, mode, disconnect: async () => {} };
+  mocks.load.mockResolvedValue({ ...snapshot, rows: [root] });
+  await mount(h(Probe));
+  await act(() => binding.revoke("makePrivate", true));
+  expect(mocks.apply.mock.calls[0]?.[1]).toMatchObject({
+    protectSignIn: true,
+    webId: account.webId,
+  });
 });
 
 it("makePrivate revokes both pseudo-agent grants and preserves named people", async () => {
@@ -448,6 +507,28 @@ it("rolls failed writes back and offers a persistent Undo when only part of a wr
       duration: Infinity,
       action: expect.objectContaining({ label: "Undo" }),
     }),
+  );
+});
+
+it("says so when a change was saved but couldn't be checked, both ways", async () => {
+  await mount(h(Probe));
+  const delta = { source: `${ROOT}drive/Work/.acl`, remove: [], add: ["rule"] };
+  const unchecked = () =>
+    new PartialRevokeError(
+      { changes: [], restore: [delta] },
+      new UncheckedAccessError(new TypeError("offline")),
+    );
+  mocks.apply.mockRejectedValueOnce(unchecked());
+  await act(() => binding.revoke(bob));
+  expect(mocks.error).toHaveBeenLastCalledWith(
+    "Changed access for bob.test, but couldn't check the result",
+    expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
+  );
+  const undo = mocks.error.mock.lastCall?.[1]?.action.onClick as () => void;
+  mocks.apply.mockRejectedValueOnce(unchecked());
+  await act(async () => undo());
+  expect(mocks.error.mock.lastCall?.[0]).toMatch(
+    /^Access restored for .+\. We couldn't check the last change\. Refresh to see who has access\.$/,
   );
 });
 

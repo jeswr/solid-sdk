@@ -73,7 +73,7 @@ export const BookmarkRow = memo(function BookmarkRow({
       </div>
       <div className="bkm-content">
         <h2 data-read={read || undefined}>
-          <a href={data.url} target="_blank" rel="noopener noreferrer">
+          <a dir="auto" href={data.url} target="_blank" rel="noopener noreferrer">
             <Highlight text={title} terms={terms} />
           </a>
         </h2>
@@ -115,12 +115,12 @@ export const BookmarkRow = memo(function BookmarkRow({
           ))}
         </div>
         {data.description && (
-          <p className="bkm-description">
+          <p className="bkm-description" dir="auto">
             <Highlight text={data.description} terms={terms} />
           </p>
         )}
         {data.notes && (
-          <p className="bkm-notes">
+          <p className="bkm-notes" dir="auto">
             <Highlight text={data.notes} terms={terms} />
           </p>
         )}

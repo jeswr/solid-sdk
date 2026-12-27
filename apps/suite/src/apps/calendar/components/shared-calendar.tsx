@@ -138,7 +138,9 @@ function SharedCalendar({ url }: { url: string }) {
   return (
     <div className="cal-shared-page">
       <header>
-        <h1 className="cal-page-title">{calendar.title}</h1>
+        <h1 dir="auto" className="cal-page-title">
+          {calendar.title}
+        </h1>
         <p className="cal-muted">
           From {whose}. {canEdit ? "You can view and change it." : "You can view it."}
         </p>

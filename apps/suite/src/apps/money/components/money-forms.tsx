@@ -1,5 +1,7 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -244,6 +246,7 @@ export function Modal({
   initialFocus,
   unsaved = false,
   saving,
+  backLayer,
   discard = "Discard your changes?",
   returnFocus,
   children,
@@ -258,6 +261,7 @@ export function Modal({
   unsaved?: boolean;
   /** Freeze the submitted values until the pod accepts or refuses them. */
   saving?: boolean;
+  backLayer?: boolean | undefined;
   /** The question it asks. */
   discard?: string;
   /** Where to go on closing when what opened it is gone. */
@@ -271,9 +275,9 @@ export function Modal({
   return (
     <Dialog
       open={open}
-      // A page opened from Home has its own history entry. As soon as there
-      // is work to lose, Back must go through this form's discard question.
-      backLayer={losing || undefined}
+      // When Home opened an empty form, Back goes straight home. Once there
+      // is something to lose the dialog must get Back first to ask about it.
+      backLayer={losing || backLayer}
       onOpenChange={(next) => {
         if (!saving) next ? onOpenChange(true) : close();
       }}
@@ -568,7 +572,7 @@ export function Amount({
 }) {
   const positive = signed && !amount.startsWith("-") && /[1-9]/.test(amount);
   return (
-    <span className={`mon-amount ${positive ? "mon-positive" : ""}`}>
+    <span dir="ltr" className={`mon-amount ${positive ? "mon-positive" : ""}`}>
       {positive ? "+" : ""}
       {amountText(amount, currency)}
     </span>

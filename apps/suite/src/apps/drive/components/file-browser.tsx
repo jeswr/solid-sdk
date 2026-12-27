@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 /**
@@ -63,6 +64,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { changeQuery } from "@/lib/change-query";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { AskForAccess } from "@/shell/share/ask-for-access";
@@ -292,13 +295,7 @@ function useFilters() {
       }
       const query = search.toString();
       const href = query ? `${pathname}?${query}` : pathname;
-      // On a parameterised route a router navigation can reload the entire folder.
-      // Filters only change the current listing. Let Next's history integration and Back
-      // update useSearchParams without fetching a new page.
-      if (pathname.startsWith("/drive/f/")) {
-        if (href !== window.location.pathname + window.location.search)
-          window.history.pushState(null, "", href + window.location.hash);
-      } else router.replace(href, { scroll: false });
+      if (!changeQuery(href, "push", params)) router.replace(href, { scroll: false });
     },
     [params, pathname, router, types, modified, range],
   );
@@ -362,6 +359,7 @@ function NextRows({ count, onNear }: { count: number; onNear: () => void }) {
 }
 
 export function FileBrowser(props: FileBrowserProps) {
+  const horizontal = useHorizontalStep();
   const { title, error, onRetry, folder, columns, empty, fixedOrder, refreshing } = props;
   const { prefs, updatePrefs, uploads, driveRoot, session, client } = useDrive();
   const items = useStaying(client, props.items);
@@ -799,9 +797,8 @@ export function FileBrowser(props: FileBrowserProps) {
       case event.key === "ArrowUp" && !event.altKey:
         return rowStep(-1);
       case event.key === "ArrowRight" && view === "grid":
-        return step(1);
       case event.key === "ArrowLeft" && view === "grid":
-        return step(-1);
+        return step(horizontal(event.key));
       case event.key === "Home":
         return step(-visible.length);
       case event.key === "End":
@@ -1564,7 +1561,9 @@ export function FileBrowser(props: FileBrowserProps) {
               {columns.includes("size") ? (
                 <td className="drv-col-size">{formatSize(item)}</td>
               ) : null}
-              {columns.includes("shared") ? <SharedCell url={item.target ?? item.url} /> : null}
+              {columns.includes("shared") ? (
+                <SharedCell url={item.target ?? item.url} shortcut={!!item.target} />
+              ) : null}
               <td className="drv-cell-menu">{menuButton}</td>
             </tr>
           )}
@@ -1808,7 +1807,7 @@ export function FileBrowser(props: FileBrowserProps) {
 }
 
 /** The "Shared" cell: read once the row is on screen (04-drive §5.5). */
-function SharedCell({ url }: { url: string }) {
+function SharedCell({ url, shortcut }: { url: string; shortcut: boolean }) {
   const { session } = useDrive();
   const cell = useRef<HTMLTableCellElement>(null);
   const [seen, setSeen] = useState(false);
@@ -1829,7 +1828,7 @@ function SharedCell({ url }: { url: string }) {
   const label = useSharedLabel(url, seen && own);
   return (
     <td ref={cell} className="drv-col-shared" aria-busy={own && seen && label === undefined}>
-      {own ? (label ?? "") : "—"}
+      {own ? (shortcut && label === "—" ? "Not shared" : (label ?? "")) : "—"}
     </td>
   );
 }

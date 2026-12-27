@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** Documents in Drive's folders, and what is left of them in Trash, against the demo pod. */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
@@ -59,8 +60,9 @@ import { DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/seed";
 import { buildDemoStory } from "@/lib/demo-pod/story";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { closePlacement, currentPlacement } from "../src/apps/drive/state/placement-offers";
 
-const toast = vi.hoisted(() => ({ error: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast,
@@ -305,6 +307,21 @@ describe("what Drive's menu does to a document", () => {
     return withTitles(client, found)[0]?.name;
   };
 
+  it("reads the current title after a rename when a fresh listing gives no versions", async () => {
+    const { client, session } = await story();
+    const { items } = await listDocuments(client);
+    const deck = items.find((item) => item.app === "slides") as DriveItem;
+    const { etag: _etag, modified: _modified, size: _size, ...listed } = deck;
+    await loadTitles(client, [listed]);
+    const first = withTitles(client, [listed])[0]?.name;
+    expect(first).toBeTruthy();
+    await renameDocument(session, "slides", listed.url, "Seed swap");
+    const restored = { ...listed };
+    await loadTitles(client, [restored]);
+    expect(withTitles(client, [restored])[0]?.name).toBe("Seed swap");
+    expect(withTitles(client, [listed])[0]?.name).toBe(first);
+  });
+
   it("renames and copies one of each app, and leaves the original alone", async () => {
     const { client, session } = await story();
     const { items } = await listDocuments(client);
@@ -334,6 +351,20 @@ describe("what Drive's menu does to a document", () => {
     expect(appOfDocument(sheet, DEMO_ROOT)).toBe("sheets");
     expect(await titleOf(client, sheet)).toBe("Untitled spreadsheet");
     expect(appOfDocument(await createDocument(session, "slides"), DEMO_ROOT)).toBe("slides");
+  });
+
+  it("offers the two people with folder access the new document, once, sharing nothing itself", async () => {
+    const { session } = await story();
+    const folder = at("drive/Harbour%20Map/");
+    await placeNewDocument(session, encodeRef(folder), BRIEF, "Harbour map brief");
+    const offer = currentPlacement(session);
+    expect(offer).toMatchObject({ folder, documents: [{ url: BRIEF, name: "Harbour map brief" }] });
+    expect(offer?.audience?.people).toHaveLength(2);
+    expect(offer?.retry).toBeUndefined();
+    if (offer) closePlacement(offer);
+    // Reopening or retrying the same link does not ask twice.
+    await placeNewDocument(session, encodeRef(folder), BRIEF, "Harbour map brief");
+    expect(currentPlacement(session)).toBeUndefined();
   });
 
   it("puts a new document into the folder it was started in, and into no other place", async () => {

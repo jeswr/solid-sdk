@@ -1,5 +1,7 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { createElement, type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -582,6 +584,38 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
   it.each([
+    false,
+    true,
+  ])("returns to the same contact after a late virtual row, unless focus moved (%s)", async (moved) => {
+    env.width = 375;
+    const view = await setup();
+    const amir = findRow(view.host, "Amir Vale");
+    await click(amir.querySelector(".con-name") as Element);
+    await settle(() => expect(view.host.querySelector(".con-detail")).not.toBeNull());
+    // A narrow screen hides the virtual list until the card closes. Only its
+    // first row has been laid out when the list becomes visible again.
+    const parent = amir.parentElement as Element;
+    const next = amir.nextSibling;
+    amir.remove();
+    try {
+      await click(button(view.host.querySelector(".con-detail") as Element, "Back to contacts"));
+      await settle(() => expect(env.href).toBe("/contacts"));
+      const ada = findRow(view.host, "Ada Fern");
+      await act(async () => {
+        for (let frame = 0; frame < 5; frame++) {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
+      });
+      const star = ada.querySelector<HTMLButtonElement>('[aria-label="Star Ada Fern"]');
+      if (moved) star?.focus();
+      parent.insertBefore(amir, next);
+      await settle(() => expect(document.activeElement).toBe(moved ? star : amir));
+    } finally {
+      if (!amir.isConnected) parent.insertBefore(amir, next);
+      await view.unmount();
+    }
+  });
+  it.each([
     375, 1280,
   ])("restores focus to the empty-state action after unstarring the only rendered contact at %spx", async (width) => {
     env.width = width;
@@ -619,6 +653,9 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await click(button(form(), "Add email"));
     await fill(field("emails.1.value"), "lane.work@example.org");
     await fill(field("phones.0.value"), "+1 (202) 555-0193");
+    expect(field("phones.0.value").dir).toBe("ltr");
+    expect(field("emails.0.value").dir).toBe("ltr");
+    expect(field("name").dir).toBe("auto");
     await act(async () => {
       form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
@@ -630,6 +667,9 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       view.host.querySelector('.con-point a[href="/mail/compose?to=lane.work%40example.org"]'),
     ).not.toBeNull();
     expect(view.host.querySelector('.con-point a[href="tel:+12025550193"]')).not.toBeNull();
+    expect(
+      view.host.querySelector('a[href="tel:+12025550193"] .con-point-text')?.getAttribute("dir"),
+    ).toBe("ltr");
     await click(view.host.querySelector('.con-detail a[href$="/edit"]') as Element);
     await fill(field("name"), "Edited Lane Person");
     await act(async () => {
@@ -970,6 +1010,54 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(view.host.textContent).toContain("No matches"));
     await view.unmount();
   });
+  it.each([
+    ["ada", ""],
+    ["", "ada"],
+  ])("writes a search changed back to '%s' before the router renders", async (initial, other) => {
+    // The standalone frame normally uses a submit-only search box. Use the app's
+    // own search here so every keystroke reaches the list, as in the signed-in shell.
+    const frame = await import("@/components/interim-shell/suite-frame");
+    const { AppSearch } = await import("../src/shell/search/app-search");
+    const Frame = frame.SuiteFrame;
+    const rendered = vi
+      .spyOn(frame, "SuiteFrame")
+      .mockImplementation(({ search, ...props }) =>
+        createElement(
+          Frame,
+          props,
+          search && createElement(AppSearch, { app: props.app, search }),
+          props.children,
+        ),
+      );
+    const view = await setup();
+    const previous = window.location.href;
+    try {
+      const start = initial ? `/contacts?q=${initial}` : "/contacts";
+      await act(async () => env.push(start));
+      // History updates synchronously. Hold the route snapshot at the earlier render.
+      vi.mocked(window.history.pushState).mockRestore();
+      vi.mocked(window.history.replaceState).mockRestore();
+      window.history.replaceState(null, "", start);
+      const box = view.host.querySelector<HTMLInputElement>(
+        "[data-global-search]",
+      ) as HTMLInputElement;
+      expect(box.value).toBe(initial);
+      for (const text of [other, initial]) {
+        await fill(box, text);
+        expect(box.value).toBe(text);
+        await click(document.body);
+        expect(
+          new URLSearchParams(window.location.search).get("q"),
+          `writing ${text} from ${initial}`,
+        ).toBe(text || null);
+        expect(box.value).toBe(text);
+      }
+    } finally {
+      rendered.mockRestore();
+      window.history.replaceState(null, "", previous);
+      await view.unmount();
+    }
+  });
   it("lists the best match first, without letters, and opens it with Enter", async () => {
     // Used to sort the matches A to Z again, so a name one letter away came first.
     const view = await setup();
@@ -1002,6 +1090,10 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       expect(view.host.querySelector(".con-match")?.textContent).toBe("Label: Family"),
     );
     expect(view.host.querySelector(".con-match mark")?.textContent).toBe("Family");
+    await act(async () => env.push("/contacts?q=555"));
+    await settle(() =>
+      expect(view.host.querySelector('.con-match bdi[dir="ltr"] mark')?.textContent).toBe("555"),
+    );
     await act(async () => env.push("/contacts?q=amir"));
     await settle(() => expect(view.host.querySelector(".con-name mark")).not.toBeNull());
     expect(findRow(view.host, "Amir Vale").querySelector(".con-match")).toBeNull();
@@ -1664,6 +1756,10 @@ describe("Contacts for someone new", () => {
       await click(target() as Element);
     };
     const phone = displayPhone(withPhone.phones?.[0] as string);
+    const row = findRow(view.host, withPhone.name);
+    expect([...row.querySelectorAll('[dir="ltr"]')].map((item) => item.textContent)).toContain(
+      phone,
+    );
     await copy(withPhone.name, phone);
     expect(writeText).toHaveBeenLastCalledWith(phone);
     // Nobody in the demo address book has a postal address.

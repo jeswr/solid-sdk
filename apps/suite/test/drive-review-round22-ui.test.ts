@@ -329,7 +329,7 @@ it("counts stored Drive files the same way as Settings while showing a sample's 
     await act(async () => {});
     expect(usage?.textContent).toContain("1.3 KB in My Drive");
   });
-  expect(usage?.textContent).toContain("Sample files don’t use storage.");
+  expect(usage?.textContent).toContain("Sample files don't use storage.");
   const largest = largestItems(DEMO_ROOT);
   const report = demoUsage(pod.snapshot().resources, largest.add);
   expect(report).toEqual({ status: "known", used: 1700 });

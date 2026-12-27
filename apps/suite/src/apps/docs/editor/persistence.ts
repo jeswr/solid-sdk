@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -10,6 +11,7 @@ import {
   htmlChipRefs,
   notifySavedChips,
 } from "@jeswr/suite-sdk/chips";
+import { toast } from "@jeswr/suite-ui";
 import { type SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { generateHTML, getHTMLFromFragment, getSchema, type JSONContent } from "@tiptap/react";
@@ -17,7 +19,8 @@ import { prosemirrorJSONToYDoc, updateYFragment, yDocToProsemirrorJSON } from "@
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
 import { appFolderFetch } from "@/lib/app-folder";
-import { registerOpenCopy } from "@/lib/session/open-copies";
+import { toastFailure } from "@/lib/load-failure";
+import { registerOpenCopy, signedOutHere } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
 import { chipPeople } from "../lib/editor/chip-people";
@@ -296,6 +299,14 @@ export class DocumentPersistence {
         return destroy();
       };
     }
+    // Test doubles of the copy may have no database.
+    void mirror._db?.then(
+      (database) =>
+        database?.addEventListener("versionchange", ({ newVersion }) => {
+          if (newVersion === null) this.copyDeleted();
+        }),
+      () => {},
+    );
     const save = mirror._storeUpdate;
     this.doc.off("update", save);
     mirror._storeUpdate = (update, origin: unknown) => {
@@ -318,6 +329,15 @@ export class DocumentPersistence {
     };
     this.doc.on("update", mirror._storeUpdate);
     return mirror;
+  }
+  /**
+   * A copy deleted while its account is signed in is made again (`restartMirror`), so nothing
+   * unsaved is lost. After signing out, "Discard" is what deletes a copy with unsaved words: this
+   * page may still have the document in memory, and must not put them back.
+   */
+  private copyDeleted() {
+    if (this.session.active?.() !== false || !signedOutHere(this.session.webId)) return;
+    void this.destroy().catch(() => {});
   }
   private restartMirror(mirror: IndexeddbPersistence) {
     if (mirror !== this.local) return Promise.resolve();

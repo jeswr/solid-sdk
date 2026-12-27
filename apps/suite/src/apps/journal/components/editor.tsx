@@ -409,6 +409,7 @@ export function Editor({
               )}
             </div>
             <input
+              dir="auto"
               className="jn-title"
               aria-label="Title (optional)"
               placeholder="Title"
@@ -448,6 +449,7 @@ export function Editor({
               </section>
             ) : (
               <Textarea
+                dir="auto"
                 ref={words}
                 className="jn-words"
                 aria-label="Your words"
@@ -591,6 +593,7 @@ export function Editor({
                 <div className="jn-with-icon">
                   <MapPin size={16} aria-hidden="true" />
                   <Input
+                    dir="auto"
                     aria-label="Place (optional)"
                     placeholder="Place"
                     list="journal-places"
@@ -606,6 +609,7 @@ export function Editor({
                 <div className="jn-with-icon">
                   <CloudSun size={16} aria-hidden="true" />
                   <Input
+                    dir="auto"
                     aria-label="Weather (optional)"
                     placeholder="Weather"
                     value={fields.weather}

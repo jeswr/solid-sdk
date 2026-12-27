@@ -2,11 +2,13 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { type Category, type CategoryNode, categoryTree } from "@jeswr/solid-money";
 import { Button, EditableText, EmptyState, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronRight, FolderInput, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import {
   assertIncomeKept,
   incomeCategoryIds,
@@ -26,6 +28,7 @@ import { useTakeCategory } from "./take-category";
 const READY = "ready";
 
 export function CategoriesScreen() {
+  const horizontal = useHorizontalStep();
   const money = useMoney();
   const { addStarter } = useNewCategories();
   const take = useTakeCategory();
@@ -167,6 +170,7 @@ export function CategoriesScreen() {
             tree.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [],
           ).filter((item) => !item.closest("[hidden]"));
           const at = visible.indexOf(event.currentTarget);
+          const step = horizontal(event.key);
           const toggle = (close: boolean) =>
             setCollapsed((current) => {
               const next = new Set(current);
@@ -182,11 +186,11 @@ export function CategoriesScreen() {
           } else if (event.key === "Home" || event.key === "End") {
             event.preventDefault();
             visible[event.key === "Home" ? 0 : visible.length - 1]?.focus();
-          } else if (event.key === "ArrowRight") {
+          } else if (step === 1) {
             event.preventDefault();
             if (collapsed.has(node.id)) toggle(false);
             else if (node.children[0]) focus(node.children[0].id);
-          } else if (event.key === "ArrowLeft") {
+          } else if (step === -1) {
             event.preventDefault();
             if (node.children.length && !collapsed.has(node.id)) toggle(true);
             else if (node.parent) focus(node.parent);
@@ -211,7 +215,7 @@ export function CategoriesScreen() {
               }
             >
               {collapsed.has(node.id) ? (
-                <ChevronRight aria-hidden="true" size={16} />
+                <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={16} />
               ) : (
                 <ChevronDown aria-hidden="true" size={16} />
               )}

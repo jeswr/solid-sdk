@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Fable 5.2
 "use client";
@@ -117,7 +118,8 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     next.onCreated = (url) => {
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
     };
-    void next.open(resource, recovering && request.repair).then(
+    const repair = recovering && request.repair;
+    void next.open(resource, repair).then(
       () => {
         if (current.current === next) {
           next.online = next.online && navigator.onLine;

@@ -180,11 +180,12 @@ export function TitleField({
       </label>
       <div className="tsk-title-box">
         {/* In flow, so the field grows with the text; the textarea lies exactly over it. */}
-        <div className="tsk-title-highlight" aria-hidden="true">
+        <div className="tsk-title-highlight" dir="auto" aria-hidden="true">
           {text ? <Highlights text={text} chips={chips} /> : placeholder}
           {"\u200b"}
         </div>
         <textarea
+          dir="auto"
           id={id}
           ref={field}
           rows={1}

@@ -134,6 +134,7 @@ export function LabelPicker({
           }}
         >
           <Input
+            dir="auto"
             disabled={disabled}
             aria-label="New label"
             placeholder="Create a label"

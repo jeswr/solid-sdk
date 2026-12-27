@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AppIcon,
@@ -26,11 +28,12 @@ import { ArrowLeft, ImagePlus, Star, TableOfContents, Trash2 } from "lucide-reac
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
+import { ChipEditorTools, suiteChipExtension } from "@/components/chip-editor";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
+import { toastFailure } from "@/lib/load-failure";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
@@ -44,11 +47,10 @@ import { CLEAR_OF_BAR } from "../editor/bar-cover";
 import { copyDocument } from "../editor/copy";
 import { documentImageConsent, documentScopedFetch } from "../editor/document-fetch";
 import { UnassignedDraftError } from "../editor/drafts";
-import { type DownloadFormat, downloadDocument } from "../editor/export-document";
+import type { DownloadFormat } from "../editor/export-document";
 import { editorExtensions } from "../editor/extensions";
 import { focusDocument } from "../editor/focus";
 import { imageTransfer, type RichImageTransfer } from "../editor/image-transfer";
-import { convertImport, uploadImportImage } from "../editor/import-document";
 import { insertPictures, type UndescribedPicture } from "../editor/insert-pictures";
 import { pasteMarkdown } from "../editor/paste-text";
 import type { DocumentPersistence } from "../editor/persistence";
@@ -115,6 +117,14 @@ function offerFormatting({ view, element }: { view: EditorView; element: HTMLEle
   if (!view.hasFocus() && !element.contains(document.activeElement)) return false;
   if (to - from === 1 && $from.nodeAfter?.type.name === "chip") return false;
   return !(selection instanceof TextSelection) || doc.textBetween(from, to).length > 0;
+}
+/** A reader allowed to comment gets one action on selected text. */
+function offerComment({ view, element }: { view: EditorView; element: HTMLElement }) {
+  const { from, to } = view.state.selection;
+  return (
+    (view.hasFocus() || element.contains(document.activeElement)) &&
+    !!view.state.doc.textBetween(from, to).trim()
+  );
 }
 /** Page-level shortcuts stand down for handled keys and keys typed in a dialog or menu. */
 export function behindOverlay(event: KeyboardEvent): boolean {
@@ -696,8 +706,8 @@ function HydratedEditor({
     setBusy(true);
     try {
       await task();
-    } catch {
-      toast.error("We couldn't complete that action. Please try again.");
+    } catch (cause) {
+      toastFailure(cause, "We couldn't complete that action. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -720,14 +730,19 @@ function HydratedEditor({
     download: (format: DownloadFormat) =>
       void act(async () => {
         if (!editor) return;
+        const contents = editor.getJSON();
+        const page = readPageSetup(runtime.doc);
+        const images = documentImageConsent(runtime);
+        const resource = runtime.stored?.url;
+        const { downloadDocument } = await import("../editor/export-document");
         const message = await downloadDocument(
-          editor.getJSON(),
+          contents,
           title,
           format,
           runtime.session,
-          runtime.stored?.url,
-          documentImageConsent(runtime),
-          readPageSetup(runtime.doc),
+          resource,
+          images,
+          page,
         );
         toast.success(message);
       }),
@@ -930,7 +945,7 @@ function HydratedEditor({
               aria-label="Back to documents"
               onClick={returnToList}
             >
-              <ArrowLeft aria-hidden="true" size={20} />
+              <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" size={20} />
             </Link>
             <span className="docs-title-icon">
               <AppIcon app="docs" size={32} decorative />
@@ -1009,6 +1024,9 @@ function HydratedEditor({
             replace
             close={() => setImporting(false)}
             run={async (file, progress) => {
+              const { convertImport, uploadImportImage } = await import(
+                "../editor/import-document"
+              );
               const imported = await convertImport(
                 file,
                 runtime.session,
@@ -1057,9 +1075,13 @@ function HydratedEditor({
             <p>
               {openWithAccount
                 ? "View only. If its owner made you an editor, open it with your account to edit."
-                : runtime.stored?.url.startsWith(runtime.session.storageUrl)
-                  ? "View only. This document was made in an older version of Docs. Make a copy to edit it."
-                  : "View only. You can read, copy and download it. Ask its owner if you need to edit."}
+                : comments.canPost
+                  ? "You can comment. Select some text to add a comment."
+                  : comments.offerPost
+                    ? "You can read this document. Select text to try adding a comment."
+                    : runtime.stored?.url.startsWith(runtime.session.storageUrl)
+                      ? "View only. This document was made in an older version of Docs. Make a copy to edit it."
+                      : "View only. You can read, copy and download it. Ask its owner if you need to edit."}
             </p>
             {openWithAccount && (
               <Button size="sm" onClick={() => setAskingAccount(true)}>
@@ -1141,16 +1163,18 @@ function HydratedEditor({
           )}
           {!history && comments.sidebar}
         </div>
-        {editor && !runtime.readOnly && !history && (
+        {editor && (!runtime.readOnly || comments.offerPost) && !history && (
           <BubbleMenu
             editor={editor}
             updateDelay={160}
             className="docs-bubble"
-            shouldShow={offerFormatting}
+            shouldShow={runtime.readOnly ? offerComment : offerFormatting}
             options={smallScreen() ? BUBBLE_BELOW : BUBBLE_ABOVE}
           >
             <div role="toolbar" aria-label="Selection formatting">
-              {editor.isActive("image") ? (
+              {runtime.readOnly ? (
+                <CommentButton label="Comment" run={controls.comment} reason={comments.reason} />
+              ) : editor.isActive("image") ? (
                 <>
                   {["Align left", "Align centre", "Align right"].map(selectionTool)}
                   {selectionTool("Link")}

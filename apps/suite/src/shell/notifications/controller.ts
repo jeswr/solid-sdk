@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { OLD_NOTIFICATION_DAYS } from "@jeswr/pod-access/notify";
@@ -63,8 +64,8 @@ async function listWithin(
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       const reason = new DOMException("Notifications took too long to load", "TimeoutError");
-      own.abort(reason);
       reject(reason);
+      own.abort(reason);
     }, SOURCE_DEADLINE_MS);
   });
   try {
@@ -194,20 +195,27 @@ export function createNotificationsController(
     publish(true, null);
     let failed = false;
     // Each source shows as soon as it answers; one that hangs holds up only itself.
-    await Promise.all(
-      sources.map(async (source) => {
-        try {
-          const items = await listWithin(source, controller.signal);
-          if (controller.signal.aborted) return;
-          accept(source, items);
-          publish(true, null);
-          announce(source, items);
-        } catch {
-          // The last good items stay. Only a core source's failure is worth reporting.
-          if (!source.optional) failed = true;
-        }
-      }),
-    );
+    const list = async (source: NotificationSource, retry = source.retryOnTimeout) => {
+      try {
+        const items = await listWithin(source, controller.signal);
+        if (controller.signal.aborted) return;
+        accept(source, items);
+        publish(snapshot.loading, snapshot.error);
+        announce(source, items);
+      } catch (error) {
+        // Keep the last good items. A cold request listing can time out while its
+        // code loads. Retry just that source, still bound to this account and refresh.
+        if (!source.optional) failed = true;
+        else if (
+          retry &&
+          !controller.signal.aborted &&
+          error instanceof DOMException &&
+          error.name === "TimeoutError"
+        )
+          void list(source, false);
+      }
+    };
+    await Promise.all(sources.map((source) => list(source)));
     if (controller.signal.aborted || current !== revision) return false;
     coreReady = !failed;
     publish(false, failed ? "Couldn't load all notifications. Try again." : null);

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Reviewing a request for one file or folder: the owner's own name for it, what to allow, and
 // what else approving shares.
@@ -533,8 +534,13 @@ it("lists the request by name, and offers to turn requests on when nobody can se
   await settle();
   expect(view.host.textContent).toContain("Bob would like to edit Trip plan");
   expect(view.host.textContent).toContain(REQUESTS_OFF);
+  expect(view.host.textContent).toContain(
+    "Your profile will show your storage and inbox addresses.",
+  );
+  expect(mocks.inboxState).toHaveBeenCalledWith(mocks.session, "requests");
   expect(mocks.setUpInbox).not.toHaveBeenCalled();
   await click(button(view.host, "Turn on requests"));
+  expect(mocks.setUpInbox).toHaveBeenCalledWith(mocks.session, "requests");
   await settle();
   expect(view.host.textContent).toContain("That didn't work. Try again.");
   await click(button(view.host, "Turn on requests"));

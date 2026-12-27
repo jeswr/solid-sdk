@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -176,6 +177,22 @@ test("RecurrenceEditor: keyboard mode changes and invalid states", async ({ page
   await first.getByLabel(/Repeat every/).fill("");
   await capture(page, info, "recurrence-editor-invalid-interval");
   await reflow(page);
+});
+
+test("a narrow date picker keeps 44px targets even with a mouse connected", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto("/dev/components/date-picker-popover");
+  await page.getByRole("button", { name: /Due date Choose/ }).click();
+  const picker = page.getByRole("dialog");
+  await expect(picker).toBeVisible();
+  const sizes = await picker.locator("button, input").evaluateAll((controls) =>
+    controls.map((control) => {
+      const { width, height } = control.getBoundingClientRect();
+      return Math.min(width, height);
+    }),
+  );
+  expect(sizes.length).toBeGreaterThan(28);
+  expect(Math.min(...sizes)).toBeGreaterThanOrEqual(44);
 });
 
 test("DatePickerPopover: touch targets and narrow calendar", async ({ browser }, info) => {

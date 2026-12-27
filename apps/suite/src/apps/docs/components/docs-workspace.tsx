@@ -1,26 +1,40 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { Toaster, TooltipProvider } from "@jeswr/suite-ui";
+import { Button, Toaster, TooltipProvider } from "@jeswr/suite-ui";
 import Link from "next/link";
+import { Suspense } from "react";
+import { lazyEditor } from "@/components/lazy-editor";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { PlacementOffers } from "../../drive/components/placement-offers";
 import { DocsError, DocumentSkeleton } from "./common";
-import { DocumentEditor } from "./document-editor";
 import { DocumentList } from "./document-list";
+
+const opening = (
+  <main id="main-content">
+    <DocumentSkeleton />
+  </main>
+);
+const DocumentEditor = lazyEditor(
+  async () => (await import("./document-editor")).DocumentEditor,
+  ({ title }) => (
+    <main id="main-content">
+      <DocsError title={title}>
+        <Button onClick={() => location.reload()}>Reload</Button>
+      </DocsError>
+    </main>
+  ),
+);
+
 export function DocsWorkspace() {
   const state = usePodSessionState();
   // The native export uses trailing-slash URLs.
   const pathname = useRoutePathname();
-  if (state.status === "loading")
-    return (
-      <main id="main-content">
-        <DocumentSkeleton />
-      </main>
-    );
+  if (state.status === "loading") return opening;
   // Native builds start signed out until native sign-in lands.
   if (state.status === "signed-out")
     return (
@@ -55,7 +69,9 @@ export function DocsWorkspace() {
       {pathname === "/docs" ? (
         <DocumentList session={state.session} />
       ) : (
-        <DocumentEditor session={state.session} resource={resource} historyRoute={historyRoute} />
+        <Suspense fallback={opening}>
+          <DocumentEditor session={state.session} resource={resource} historyRoute={historyRoute} />
+        </Suspense>
       )}
     </TooltipProvider>
   );

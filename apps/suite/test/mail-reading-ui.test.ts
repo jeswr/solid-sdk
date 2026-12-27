@@ -1,4 +1,6 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // biome-ignore-all lint/style/noNonNullAssertion: DOM assertions establish the controls before use.
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -146,6 +148,75 @@ beforeEach(() => {
   messages = [message()];
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("opens, steps through and closes the reading pane without reloading the folder", async () => {
+  const original = window.location.href;
+  const media = window.matchMedia;
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...media(query),
+    matches: query === "(min-width: 1024px)",
+  }));
+  window.history.replaceState(null, "", "/mail/inbox?account=imported");
+  mocks.params = new URLSearchParams(window.location.search);
+  const view = await mount(page());
+  const read = async () => {
+    expect(window.location.pathname).toBe("/mail/inbox");
+    mocks.params = new URLSearchParams(window.location.search);
+    expect(mocks.params.get("account")).toBe("imported");
+    await view.render(page());
+  };
+  try {
+    const before = window.history.length;
+    await click(view.host.querySelector(`tr[data-thread="${thread("B")}"] a`)!);
+    expect(window.history.length).toBe(before + 1);
+    await read();
+    expect(openIri()).toBe(thread("B"));
+    await key(document.activeElement!, "j");
+    await read();
+    expect(openIri()).toBe(thread("C"));
+    expect(window.history.length).toBe(before + 1);
+    await key(document.activeElement!, "Escape");
+    await read();
+    expect(mocks.params.has("t")).toBe(false);
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(mocks.router.replace).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+    window.history.replaceState(null, "", original);
+  }
+});
+it("opens, steps through and closes the reading pane without fetching the list again", async () => {
+  const initial = window.location.href;
+  const media = window.matchMedia;
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (query: string) => ({ ...media(query), matches: query.includes("min-width") }),
+  });
+  try {
+    window.history.replaceState(null, "", mocks.pathname);
+    const view = await mount(page());
+    const update = async () => {
+      mocks.params = new URLSearchParams(window.location.search);
+      await view.render(page());
+    };
+    const length = window.history.length;
+    await key(view.host.querySelector("tr[data-thread]")!, "Enter");
+    await update();
+    expect(window.history.length).toBe(length + 1);
+    expect(openIri()).toBe(thread("A"));
+    await key(document.body, "j");
+    await update();
+    expect(openIri()).toBe(thread("B"));
+    expect(window.history.length).toBe(length + 1);
+    await key(document.body, "Escape");
+    expect(window.location.pathname + window.location.search).toBe("/mail/inbox");
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(mocks.router.replace).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: media });
+    window.history.replaceState(null, "", initial);
+  }
+});
 
 it("lets every key act on the open conversation, wherever the list's focus is", async () => {
   // Pressing j twice used to move only the list's focus, and # then deleted another conversation.

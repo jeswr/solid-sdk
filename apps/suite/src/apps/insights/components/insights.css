@@ -1,5 +1,6 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .ins-page {
   max-width: 1200px;
   min-width: 0;
@@ -120,6 +121,9 @@
   border-color: var(--border-strong, var(--foreground-muted));
 }
 .ins-value {
+  /* The unit follows the number, even on a page that reads right to left. */
+  direction: ltr;
+  text-align: match-parent;
   font-size: var(--text-xl);
   font-weight: 650;
 }
@@ -146,7 +150,8 @@
 .ins-weeks {
   display: flex;
   flex-wrap: wrap;
-  margin: 0 0 0 auto;
+  margin-block: 0;
+  margin-inline: auto 0;
   padding: 0;
   border: 0;
 }

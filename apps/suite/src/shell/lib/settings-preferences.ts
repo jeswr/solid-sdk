@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -7,6 +8,8 @@ import { START_PAGE } from "./next";
 import { parseRailPreferences } from "./preferences";
 import { PREFERENCES_KEY_PREFIX } from "./storage-keys";
 
+/** In Date.getDay order. A missing choice keeps the earlier per-app preferences. */
+export const weekDays = [0, 1, 2, 3, 4, 5, 6] as const;
 export const preferencesSchema = z.object({
   /** "" = never chosen (the device choice applies); "auto" = explicitly follow the browser. */
   locale: z.enum(["", "auto", ...locales]).catch(""),
@@ -15,6 +18,7 @@ export const preferencesSchema = z.object({
   fontScale: z.enum(["90", "100", "110"]).catch("100"),
   /** "system" = the clock that is usual for the date locale. */
   timeFormat: z.enum(["system", "12", "24"]).catch("system"),
+  weekStart: z.literal(weekDays).nullable().catch(null),
   motion: z.enum(["system", "reduce"]).catch("system"),
   appColours: z.boolean().catch(true),
   startPage: z.enum(["/home", "/drive", "/docs", "/tasks", "/permissions"]).catch(START_PAGE),
@@ -154,6 +158,7 @@ export const POD_SYNCED_KEYS = [
   "density",
   "fontScale",
   "timeFormat",
+  "weekStart",
   "motion",
   "appColours",
   "startPage",

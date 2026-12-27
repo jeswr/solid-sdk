@@ -476,6 +476,7 @@ export function TaskRow({
           </div>
         ) : (
           <TaskLink
+            dir="auto"
             className="tsk-task-title"
             tabIndex={-1}
             href={href}

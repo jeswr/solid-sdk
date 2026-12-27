@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -5,6 +6,7 @@ import { countQueuedContactChanges } from "@/apps/contacts/state/offline-cache";
 import { countQueuedNotesFor } from "@/apps/notes/lib/offline/keys";
 import { KEPT_DATABASES, settleCopies, type UnsavedCopies } from "@/lib/session/device-databases";
 import { clearCopiedKeys, countUnsavedKeys } from "@/lib/session/device-storage";
+import { forgetPendingPages } from "../sync/service-worker";
 import { clearRecentItems } from "./recent-items-storage";
 
 export interface KeptChanges {
@@ -149,6 +151,7 @@ export async function clearSavedCopies({
     clearCopiedKeys(webIds, storage);
   }
   if (cacheStorage) {
+    await forgetPendingPages();
     const names = await cacheStorage.keys();
     await Promise.all(
       names.filter((name) => name.startsWith("suite-")).map((name) => cacheStorage.delete(name)),

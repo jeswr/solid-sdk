@@ -2,10 +2,12 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, Dialog, DialogContent, DialogTitle, LoadingSkeleton } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { lazyEditor } from "@/components/lazy-editor";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
@@ -20,15 +22,42 @@ import { noteHref, noteLink } from "../lib/shared-note";
 import { focusCapture } from "../state/focus-capture";
 import { NotesBehind, NotesProvider, useNotesContext } from "../state/notes-context";
 import { useNoteReminders } from "../state/reminders";
-import { NoteDialog } from "./note-dialog";
 import { NoteFailures } from "./note-failures";
 import { NotesGrid } from "./notes-grid";
 import { NotesDeviceStatus, NotesLoadError, NotesMissingState, NotesUnread } from "./notes-states";
-import { SharedNote } from "./shared-note";
 import { SharedNotes } from "./shared-notes";
 import { NotesSidebar } from "./sidebar";
 import { WaitingElsewhere } from "./waiting-elsewhere";
 
+function OpeningNote({ title }: { title?: string }) {
+  const { closeNote } = useNotesContext();
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) closeNote();
+      }}
+    >
+      <DialogContent aria-describedby={undefined}>
+        <DialogTitle>{title ?? "Opening note…"}</DialogTitle>
+        {title && <Button onClick={() => location.reload()}>Reload</Button>}
+        <Button variant="outline" onClick={closeNote}>
+          Back to Notes
+        </Button>
+      </DialogContent>
+    </Dialog>
+  );
+}
+const NoteDialog = lazyEditor(async () => (await import("./note-dialog")).NoteDialog, OpeningNote);
+const SharedNote = lazyEditor(
+  async () => (await import("./shared-note")).SharedNote,
+  ({ title }) => (
+    <div className="notes-workspace" role="alert">
+      <h1>{title}</h1>
+      <Button onClick={() => location.reload()}>Reload</Button>
+    </div>
+  ),
+);
 const purged = new Set<string>();
 function NotesRoutes() {
   const pathname = useRoutePathname();
@@ -108,7 +137,11 @@ function NotesRoutes() {
           filters={filters}
         />
       </NotesBehind>
-      {reference && selected && !invalid && <NoteDialog key={reference} note={selected} />}
+      {reference && selected && !invalid && (
+        <Suspense fallback={<OpeningNote />}>
+          <NoteDialog key={reference} note={selected} />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -209,19 +242,21 @@ function SessionGate({ children }: { children: ReactNode }) {
       if (link.foreign)
         return (
           <AppFrame app="notes" flush sidebar={null}>
-            <SharedNote
-              reference={reference}
-              podRoot={root}
-              {...(state.session.mode === "solid" &&
-                state.session.grantResource && {
-                  account: {
-                    id: state.session.accountId ?? state.session.webId,
-                    fetch: state.session.fetch,
-                    grant: state.session.grantResource,
-                    session: state.session,
-                  },
-                })}
-            />
+            <Suspense fallback={<LoadingSkeleton label="Opening note…" preset="document" />}>
+              <SharedNote
+                reference={reference}
+                podRoot={root}
+                {...(state.session.mode === "solid" &&
+                  state.session.grantResource && {
+                    account: {
+                      id: state.session.accountId ?? state.session.webId,
+                      fetch: state.session.fetch,
+                      grant: state.session.grantResource,
+                      session: state.session,
+                    },
+                  })}
+              />
+            </Suspense>
           </AppFrame>
         );
     } catch (error) {

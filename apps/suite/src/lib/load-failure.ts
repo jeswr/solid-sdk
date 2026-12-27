@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { toast } from "@jeswr/suite-ui";
 
 /** Whether part of the suite's own code could not be loaded. */
-function codeMissing(error: unknown): boolean {
+export function codeMissing(error: unknown): boolean {
   return (
     error instanceof Error &&
     (error.name === "ChunkLoadError" ||

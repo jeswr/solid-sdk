@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import type { Account, ActionProposal } from "@jeswr/agent-model";
 import { proposalSentence, readablePreview } from "./approval-details";
@@ -172,9 +173,11 @@ export function withDays(
 ): { entry: AuditEntry; day?: string }[] {
   let previous: string | undefined;
   return entries.map((entry) => {
-    const day = formatDay(entry.at, now);
-    const opens = day !== previous;
-    previous = day;
-    return opens ? { entry, day } : { entry };
+    // The date in a timestamp is UTC. Compare local days, and only translate
+    // the heading when it will be shown.
+    const local = new Date(entry.at).toDateString();
+    if (local === previous) return { entry };
+    previous = local;
+    return { entry, day: formatDay(entry.at, now) };
   });
 }

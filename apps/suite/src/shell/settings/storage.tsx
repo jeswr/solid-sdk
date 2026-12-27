@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -159,6 +160,7 @@ export function StorageSettings() {
             Up to 10 visible files with a known size
             {report?.status === "partial" ? " from the folders we could check" : ""}.
           </p>
+          {active?.kind === "demo" && <p>Sample files don't use storage, so they're left out.</p>}
           {usage.largest.length ? (
             <ol>
               {usage.largest.map(({ url, size }) => (

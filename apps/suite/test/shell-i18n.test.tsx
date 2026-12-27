@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -7,6 +8,8 @@ import { useLocale, useT } from "@jeswr/suite-i18n/react";
 import { useDirection } from "@jeswr/suite-ui";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { startOfWeek } from "../src/apps/tasks/lib/views/days";
+import { useTasksPreferences } from "../src/apps/tasks/state/preferences";
 import { useDateFormat } from "../src/lib/use-date-format";
 import {
   LanguagePicker,
@@ -463,6 +466,36 @@ it("ignores an invalid stored pick and blocked storage", () => {
   view.rerender(<SignedOut />);
   expect(document.documentElement.lang).toBe("en");
 });
+it("applies the account's week start to Tasks without changing another account", () => {
+  function FirstDay() {
+    const { preferences } = useTasksPreferences();
+    return <output>{startOfWeek(new Date(2026, 10, 4), preferences.weekStart).getDay()}</output>;
+  }
+  const ui = () => (
+    <PreferencesProvider>
+      <SuiteI18nProvider>
+        <AppearanceSettings />
+        <FirstDay />
+      </SuiteI18nProvider>
+    </PreferencesProvider>
+  );
+  const view = render(ui());
+  const choose = () => screen.getByRole("combobox", { name: "Week starts on" });
+  for (const day of [0, 1, 6]) {
+    fireEvent.change(choose(), { target: { value: String(day) } });
+    expect(view.container.querySelector("output")?.textContent).toBe(String(day));
+    expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).weekStart).toBe(day);
+  }
+  account.id = "second";
+  view.rerender(ui());
+  expect(choose()).toHaveProperty("value", "");
+  account.id = "first";
+  view.rerender(ui());
+  expect(choose()).toHaveProperty("value", "6");
+  fireEvent.change(choose(), { target: { value: "" } });
+  expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).weekStart).toBeNull();
+});
+
 it("formats dates and times in the chosen language and clock, everywhere at once", () => {
   vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-GB"]);
   const at = new Date(2026, 11, 24, 14, 5);

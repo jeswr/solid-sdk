@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -33,6 +34,7 @@ import {
   Table2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import type { EditorAction } from "../editor/actions";
 import { focusDocument } from "../editor/focus";
 import { indentDocument } from "../editor/formatting";
@@ -218,6 +220,7 @@ export function EditorToolbar({
   const active = useRef<HTMLElement | null>(null);
   const pending = useRef<(() => void) | null>(null);
   const [width, setWidth] = useState(0);
+  const horizontal = useHorizontalStep();
   const compact = width < 600;
   const [touch, setTouch] = useState(false);
   useEffect(() => setTouch(!!window.matchMedia?.("(pointer: coarse)").matches), []);
@@ -602,8 +605,7 @@ export function EditorToolbar({
             ? 0
             : event.key === "End"
               ? available.length - 1
-              : (index + (event.key === "ArrowRight" ? 1 : -1) + available.length) %
-                available.length;
+              : (index + horizontal(event.key) + available.length) % available.length;
         const target = available[next];
         if (target) {
           rove(target);

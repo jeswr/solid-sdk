@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -62,6 +63,16 @@ function draftRef(ref: string | null): string | null {
   } catch {
     return null;
   }
+}
+/** Only fold the original message Mail puts at the end of a reply.
+ * In particular, never hide an answer written in or after the quote. */
+function replyQuote(text: string) {
+  const split = text.lastIndexOf("\n\n");
+  if (split < 0) return "";
+  const [by, ...lines] = text.slice(split + 2).split("\n");
+  return by?.endsWith(" wrote:") && lines.length && lines.every((line) => line.startsWith("> "))
+    ? text.slice(split)
+    : "";
 }
 interface Fields {
   to: string;
@@ -154,12 +165,11 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   });
   /** What the pod has, or for a message not saved yet, what the form opened with. */
   const [savedFields, setSavedFields] = useState<Fields>(fields);
-  // Fold only the exact quotation supplied for this reply. Drafts, attachments and Send
-  // always see the whole message. Editing the quote makes it ordinary, visible text.
+  // Keep the full text in the draft, including for autosave and sending.
   const [quote, setQuote] = useState("");
   const [expanded, setExpanded] = useState(false);
-  const hasQuote = quote.length > 0 && fields.text.endsWith(quote);
-  const folded = hasQuote && !expanded;
+  const canFold = Boolean(quote && fields.text.endsWith(quote));
+  const folded = canFold && !expanded ? quote : "";
   const [files, setFiles] = useState<DraftAttachment[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const [loadError, setLoadError] = useState("");
@@ -224,6 +234,17 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   };
   /** Where the writing starts: in the message, or for a new one with whom it is for. */
   const box = useRef<HTMLTextAreaElement>(null);
+  const caret = useRef<number | null>(null);
+  // Changing the textarea value moves its cursor to the end. Restore the
+  // writing position after it has changed, including for keyboard users.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: after showing or hiding the quote
+  useEffect(() => {
+    const field = box.current;
+    if (!field || caret.current === null) return;
+    field.focus();
+    field.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [expanded]);
   const ready = status === "ready";
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the form opens
   useEffect(() => {
@@ -273,7 +294,6 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         });
         if (prefill.carries) setCarry({ from: answering, count: prefill.carries });
         const text = prefill.text.replace(/\r\n/g, "\n");
-        if (mode !== "forward" && window.matchMedia?.("(pointer: coarse)").matches) setQuote(text);
         const next = {
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
@@ -281,6 +301,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           subject: prefill.subject,
           text: signed(signature, text),
         };
+        if (mode !== "forward") setQuote(text);
         setFields(next);
         setSavedFields(next);
         setStatus("ready");
@@ -313,6 +334,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         setSaved({ iri: draft.iri, etag: draft.etag });
         setFiles(draft.attachments);
         answer.current = draft.inReplyTo !== undefined;
+        if (answer.current) setQuote(replyQuote(draft.text));
         const next = {
           to: draft.to.join(", "),
           cc: draft.cc.join(", "),
@@ -817,6 +839,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           )}
           <Label htmlFor={ids.subject}>Subject</Label>
           <Input
+            dir="auto"
             id={ids.subject}
             readOnly={busy}
             value={fields.subject}
@@ -824,29 +847,30 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           />
           <Label htmlFor={ids.text}>Message</Label>
           <Textarea
+            dir="auto"
             ref={box}
             id={ids.text}
             readOnly={busy}
             rows={12}
-            value={folded ? fields.text.slice(0, -quote.length) : fields.text}
-            onChange={(event) => change("text")(event.target.value + (folded ? quote : ""))}
+            value={folded ? fields.text.slice(0, -folded.length) : fields.text}
+            onChange={(event) => change("text")(event.target.value + folded)}
           />
-          {hasQuote && (
+          {canFold && (
             <Button
               type="button"
+              size="sm"
               variant="outline"
               aria-controls={ids.text}
               aria-expanded={expanded}
               onClick={() => {
-                const at = fields.text.length - quote.length;
+                caret.current = Math.min(
+                  box.current?.selectionStart ?? 0,
+                  fields.text.length - quote.length,
+                );
                 setExpanded(!expanded);
-                requestAnimationFrame(() => {
-                  box.current?.focus();
-                  box.current?.setSelectionRange(at, at);
-                });
               }}
             >
-              {expanded ? "Hide quoted message" : "Show quoted message"}
+              {expanded ? "Hide quoted text" : "Show quoted text"}
             </Button>
           )}
           <section className="mail-compose-files" aria-label="Attachments">

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -58,6 +59,7 @@ vi.mock("../src/shell/lib/connectivity", async (original) => ({
 
 import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import { createLocalOutbox, type Outbox } from "../src/shell/lib/outbox";
+import { clearRecentItems } from "../src/shell/lib/recent-items-storage";
 import {
   localOutboxFactory,
   OfflineProvider,
@@ -112,6 +114,44 @@ const connection = async (state: typeof fixture.state) => {
     for (const listener of fixture.listeners) listener();
   });
 };
+
+it("a late title cannot refill the recent list after clearing saved copies", async () => {
+  const view = render(h(OfflineProvider, { children: h(Snapshot) }));
+  clearRecentItems(localStorage);
+  document.title = "Late title · Drive · Solid Suite";
+  await tick();
+  expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
+  fixture.pathname = "/docs";
+  view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  expect(localStorage.getItem("suite.recent.v1.one")).toContain("/docs");
+});
+
+it.each([
+  "suite.recent.v1.one",
+  null,
+])("a tab with an open page respects a clear of %s in another tab", async (cleared) => {
+  const view = render(h(OfflineProvider, { children: h(Snapshot) }));
+  const key = "suite.recent.v1.one";
+  window.dispatchEvent(new window.StorageEvent("storage", { key: "suite.recent.v1.two" }));
+  window.dispatchEvent(new window.StorageEvent("storage", { key, newValue: "[]" }));
+  await tick();
+  const oldValue = localStorage.getItem(key);
+  expect(oldValue).toContain("/drive/my");
+  localStorage.removeItem(key);
+  await reactAct(async () => {
+    window.dispatchEvent(
+      new window.StorageEvent("storage", { key: cleared, oldValue, newValue: null }),
+    );
+  });
+  document.title = "Late title · Drive · Solid Suite";
+  await tick();
+  expect(localStorage.getItem(key)).toBeNull();
+  fixture.pathname = "/docs";
+  view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  expect(localStorage.getItem(key)).toContain("/docs");
+});
 
 it("honours opt-out before recording, clears history when disabled and leaves other accounts", async () => {
   localStorage.setItem("suite.recent.v1.two", "[]");

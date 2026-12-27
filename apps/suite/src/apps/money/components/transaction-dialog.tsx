@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -116,6 +117,7 @@ export function TransactionDialog({
   onOpenChange: (open: boolean) => void;
   transaction?: Transaction | undefined;
   kind?: EntryKind;
+  /** Opened directly by a shortcut, including Home’s Expense action. */
   quick?: boolean;
 }) {
   const money = useMoney();
@@ -377,6 +379,8 @@ export function TransactionDialog({
       onOpenChange={onOpenChange}
       unsaved={unsaved}
       saving={saving}
+      // Opened by the page address, there is no layer for Back until typing starts.
+      backLayer={quick && unsaved ? true : undefined}
       discard={transaction ? "Discard your changes?" : "Discard this transaction?"}
       title={transaction ? "Edit transaction" : "Add transaction"}
       description={

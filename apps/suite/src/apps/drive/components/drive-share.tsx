@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
@@ -47,6 +48,7 @@ export interface DriveShareDialogProps {
   /** The app link to copy, relative to this page. */
   link: string;
   kind?: ShareKind;
+  supportsCommenter?: boolean;
   collabNote?: string;
   onClose: () => void;
   onSaved: () => void;
@@ -106,6 +108,7 @@ function ItemSharing(props: DriveShareDialogProps) {
   const adapter = useMemo(() => {
     let last: SharingSnapshot | undefined;
     const created: DriveSharingAdapter = new DriveSharingAdapter(session, {
+      supportsCommenter: props.supportsCommenter === true,
       ...(load ? { load } : {}),
       ...(apply ? { apply } : {}),
       ...(scopes ? { partialScopeMessage: SCOPES_DIFFER } : {}),
@@ -142,7 +145,7 @@ function ItemSharing(props: DriveShareDialogProps) {
       blocked: () => latest.current.disabledReason,
     });
     return created;
-  }, [session, load, apply, item.url, scopes, revision]);
+  }, [session, load, apply, item.url, scopes, revision, props.supportsCommenter]);
   useEffect(() => {
     active.current = adapter;
     return () => {

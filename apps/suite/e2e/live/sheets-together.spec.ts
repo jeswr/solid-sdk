@@ -50,7 +50,11 @@ async function type(on: Page, cell: string, text: string) {
   await on.keyboard.type(text);
   await on.keyboard.press("Enter");
 }
-const undo = (on: Page) => on.keyboard.press("Control+z");
+/** With the key of the computer the browser says it is on: WebKit names a Mac wherever it runs. */
+const undo = async (on: Page) =>
+  on.keyboard.press(
+    (await on.evaluate(() => /Mac/.test(navigator.appVersion))) ? "Meta+z" : "Control+z",
+  );
 /** A cell that was emptied leaves a comma behind, which says nothing. */
 const said = (csv: string) => csv.replace(/,+(?=\r\n|$)/g, "").trim();
 /** What the open sheet holds, without reloading it. */

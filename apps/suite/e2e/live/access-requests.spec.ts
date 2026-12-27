@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Asking for something you were sent a link to but can't open: the owner is told who wants which
 // file, answers, and it opens (or stays shut) for the person who asked.
@@ -6,6 +7,7 @@ import { encodeRef } from "../../src/lib/refs";
 import { markKnownGap } from "./known-gaps";
 import {
   bell,
+  describePage,
   expect,
   pageErrors,
   quickAdd,
@@ -95,7 +97,13 @@ test.describe("asking for access", () => {
     await page.goto("/home");
     await bell(page).click();
     // The page looks for new notices once it is open.
-    await page.getByRole("link", { name: title }).first().click({ timeout: 45_000 });
+    try {
+      await page.getByRole("link", { name: title }).first().click({ timeout: 45_000 });
+    } catch (error) {
+      // These two people use their own pages, outside the fixture which records failed reads.
+      await describePage(page);
+      throw error;
+    }
   }
   /** Alice opens the request from its notice. */
   async function review(title: string): Promise<Page> {

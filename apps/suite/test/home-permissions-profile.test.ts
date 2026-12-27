@@ -1,12 +1,16 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // "Make private" in Permissions also took the public Read off the account's own profile. Apps and
 // servers read it without signing in, so its owner could be locked out of everything.
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { readWac } from "@jeswr/pod-access";
+import { NS } from "@jeswr/suite-vocab";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyScopedSharing, loadScopedSharing } from "../src/apps/drive/lib/sharing/adapter";
 import { DriveSharingAdapter } from "../src/apps/drive/lib/sharing/share-adapter";
+import { subjectOf } from "../src/apps/home/lib/model/rdf";
 import {
+  AclConflictError,
   type AgentRow,
   applyRevoke,
   isProfileLine,
@@ -117,6 +121,87 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("taking away all public access leaves the profile readable", () => {
+  const withoutStorage = () =>
+    server({
+      [`${ROOT}.acl`]: acl(owner(all(ROOT)), rule(EVERYONE, own(ROOT), "acl:Read")),
+      ...cardRules(rule(EVERYONE, own(CARD), "acl:Read")),
+    });
+  const removeListing = async (
+    pod: ReturnType<typeof server>,
+    claimsRoot = true,
+    ignoreWrite = false,
+    protectSignIn = true,
+  ) => {
+    const plan = planRevoke(await pod.load(), "make-private", ROOT, ME);
+    return applyRevoke(plan, {
+      ...pod.options,
+      protectSignIn,
+      fetch: async (input, init) => {
+        if (ignoreWrite && String(input) === CARD && init?.method === "PUT")
+          return new Response(null, { status: 205 });
+        const response = await pod.options.fetch(input, init);
+        if (String(input) === ROOT && claimsRoot)
+          response.headers.append("link", `<${NS.PIM}Storage>; rel="type"`);
+        return response;
+      },
+    });
+  };
+  it("keeps the storage discoverable before closing the listing on a server without a profile link", async () => {
+    const pod = withoutStorage();
+    const { undo } = await removeListing(pod);
+    expect(pod.writes).toEqual([CARD, `${ROOT}.acl`]);
+    const dataset = await parseRdf(pod.docs.get(CARD) as string, "text/turtle", { baseIRI: CARD });
+    const actor = subjectOf(dataset, ME);
+    expect(actor.iris(`${NS.PIM}storage`)).toEqual([ROOT]);
+    expect(actor.texts(`${NS.FOAF}name`)).toEqual(["Alice"]);
+    expect(await pod.everyone(ROOT)).toEqual([]);
+    expect(await pod.everyone(CARD)).toEqual(["read"]);
+    await applyRevoke(undo, pod.options);
+    await removeListing(pod);
+    expect(pod.writes.filter((url) => url === CARD)).toHaveLength(1);
+  });
+  it.each([
+    "unknown",
+    "weak",
+    "conflict",
+    "unconfirmed",
+    "not-agreed",
+  ])("stops before closing the listing if sign-in might break (%s)", async (reason) => {
+    const pod = withoutStorage();
+    if (reason === "weak") pod.answers.weak = true;
+    if (reason === "conflict") pod.answers.refuse = 1;
+    await expect(
+      removeListing(pod, reason !== "unknown", reason === "unconfirmed", reason !== "not-agreed"),
+    ).rejects.toBeInstanceOf(ProfileNotKeptError);
+    expect(pod.writes).toEqual([]);
+    expect(await pod.everyone(ROOT)).toEqual(["read"]);
+  });
+  it("shows the signed-in account's profile as Identity even without an explicit person type", async () => {
+    const pod = server({ ...shared, ...cardRules(rule(EVERYONE, own(CARD), "acl:Read")) });
+    const row = publicRow((await pod.load()).rows);
+    expect(profileLines(row, ME).map((line) => line.dataType?.label)).toEqual(["Identity"]);
+    expect(row.lines).toHaveLength(2);
+  });
+  it.each([
+    "*",
+    '"other", "older"',
+  ])("never writes a WAC rule against an ambiguous version %s", async (tag) => {
+    const pod = server({ ...shared, ...cardRules(rule(EVERYONE, own(CARD), "acl:Read")) });
+    const plan = planRevoke(await pod.load(), "make-private", ROOT, ME);
+    const writes: string[] = [];
+    await expect(
+      applyRevoke(plan, {
+        ...pod.options,
+        fetch: async (input, init) => {
+          if (init?.method === "PUT") writes.push(String(input));
+          const response = await pod.options.fetch(input, init);
+          response.headers.set("etag", tag);
+          return response;
+        },
+      }),
+    ).rejects.toBeInstanceOf(AclConflictError);
+    expect(writes).toEqual([]);
+  });
   it("never writes a rule that only lets people read it", async () => {
     const pod = server({ ...shared, ...cardRules(rule(EVERYONE, own(CARD), "acl:Read")) });
     const { undo } = await makePrivate(pod);
@@ -226,6 +311,21 @@ describe("when the profile can't be kept", () => {
   const open = {
     [`${FOLDER}.acl`]: acl(owner(all(FOLDER)), rule(EVERYONE, all(FOLDER), "acl:Read")),
   };
+  it("keeps the parent WAC grant when a successful profile write had no effect", async () => {
+    const pod = server(open);
+    const plan = planRevoke(await pod.load(), "make-private", ROOT, ME);
+    await expect(
+      applyRevoke(plan, {
+        ...pod.options,
+        fetch: async (input, init) =>
+          String(input) === `${CARD}.acl` && init?.method === "PUT"
+            ? new Response(null, { status: 205 })
+            : pod.options.fetch(input, init),
+      }),
+    ).rejects.toBeInstanceOf(ProfileNotKeptError);
+    expect(pod.writes).toEqual([]);
+    expect(await pod.everyone(CARD)).toContain("read");
+  });
   it("tries again when the rules changed, and then changes nothing at all", async () => {
     const pod = server(open);
     const plan = planRevoke(await pod.load(), "make-private", ROOT, ME);
@@ -295,7 +395,15 @@ describe("a profile that was closed", () => {
     expect(await profileReadable(at, answer(403))).toBe(false);
     const ok = answer(200);
     expect(await profileReadable(at, ok)).toBe(true);
-    expect(ok).toHaveBeenCalledWith(CARD, expect.objectContaining({ credentials: "omit" }));
+    expect(ok).toHaveBeenCalledWith(
+      CARD,
+      expect.objectContaining({ credentials: "omit", redirect: "error" }),
+    );
+    const redirected = Object.defineProperty(new Response(""), "redirected", { value: true });
+    expect(await profileReadable(at, async () => redirected)).toBeUndefined();
+    const escaped = { ...at, webId: `${ROOT}../other/profile/card#me` };
+    expect(await profileReadable(escaped, ok)).toBeUndefined();
+    expect(ok).toHaveBeenCalledTimes(1);
     for (const status of [404, 500])
       expect(await profileReadable(at, answer(status))).toBe(undefined);
     const offline = vi.fn(async () => Promise.reject(new TypeError("Failed to fetch")));
@@ -358,6 +466,63 @@ describe("on a pod with ACP", () => {
       "fetch",
       vi.fn(async (url: string) => new Response(null, { status: url === CARD ? status : 401 })),
     );
+  it("will not add a profile rule without one exact version, under either access model", async () => {
+    strangers(200);
+    const wac = server(cardRules(rule(EVERYONE, own(CARD), "acl:Read, acl:Write")));
+    const acp = pod(acr(CARD, [mine]));
+    for (const session of [wac.session, acp.session]) {
+      await expect(
+        keepProfileReadable({
+          ...session,
+          fetch: async (input, init) => {
+            const response = await session.fetch(input, init);
+            response.headers.set("etag", "*");
+            return response;
+          },
+        }),
+      ).rejects.toBeInstanceOf(ProfileNotKeptError);
+    }
+    expect(wac.writes).toEqual([]);
+    expect(acp.puts()).toBe(0);
+  });
+  it("stops when the new ACP profile read is missing after a successful write", async () => {
+    strangers(200);
+    const { session } = pod(acr(CARD, [mine]));
+    await expect(
+      keepProfileReadable({
+        ...session,
+        fetch: async (input, init) =>
+          init?.method === "PUT" ? new Response(null, { status: 205 }) : session.fetch(input, init),
+      }),
+    ).rejects.toBeInstanceOf(ProfileNotKeptError);
+  });
+  it("never creates the profile's public rule at a sibling's address", async () => {
+    strangers(200);
+    for (const session of [
+      pod().session,
+      server({
+        [`${FOLDER}.acl`]: acl(owner(all(FOLDER)), rule(EVERYONE, all(FOLDER), "acl:Read")),
+      }).session,
+    ]) {
+      const writes: string[] = [];
+      await expect(
+        keepProfileReadable({
+          ...session,
+          fetch: async (input, init) => {
+            if (init?.method === "PUT") writes.push(String(input));
+            const response = await session.fetch(input, init);
+            if (String(input) === CARD)
+              response.headers.set(
+                "link",
+                `<${NOTE}${response.headers.get("link")?.includes(".acr") ? ".acr" : ".acl"}>; rel=acl`,
+              );
+            return response;
+          },
+        }),
+      ).rejects.toBeInstanceOf(ProfileNotKeptError);
+      expect(writes).toEqual([]);
+    }
+  });
   it("gives it a rule of its own beside those it has", async () => {
     strangers(200);
     const bob = control(`<${BOB}>`, "acl:Read");

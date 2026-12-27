@@ -55,12 +55,12 @@
 .con-import-table table {
   width: 100%;
   border-collapse: collapse;
-  text-align: left;
+  text-align: start;
   font-size: 14px;
 }
 .con-import-table caption {
   padding-block: 8px;
-  text-align: left;
+  text-align: start;
   font-weight: 600;
 }
 .con-import-table td,

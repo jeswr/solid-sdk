@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /**
@@ -9,9 +10,11 @@ import { useT } from "@jeswr/suite-i18n/react";
 import { Button } from "@jeswr/suite-ui";
 import { ExternalLink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { usePageText } from "@/lib/page-text";
 import type { SignUpChoice } from "../lib/registration-provider";
 import { DemoButton } from "../public/demo-button";
 import { SignInError } from "../session/types";
+import { messages } from "./messages";
 import styles from "./registration.module.css";
 import type { Registration } from "./use-registration";
 
@@ -24,10 +27,13 @@ export function ChooseProvider({
   signInAt: Registration["signInAt"];
   onSignedIn: () => void;
 }) {
-  const t = useT();
+  const suite = useT();
+  const t = usePageText(messages);
   const [visited, setVisited] = useState<SignUpChoice | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ code: SignInError["code"] | null; host: string } | null>(
+    null,
+  );
   const attempt = useRef<AbortController | null>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const signInButton = useRef<HTMLButtonElement>(null);
@@ -43,13 +49,7 @@ export function ChooseProvider({
       await signInAt(choice.issuer, controller.signal);
       onSignedIn();
     } catch (cause) {
-      setFailure(
-        cause instanceof SignInError
-          ? cause.code === "no-storage"
-            ? `Your account at ${choice.host} has no pod yet. Create one there, then sign in again.`
-            : t(`signin.errors.${cause.code}`)
-          : t("signin.failed"),
-      );
+      setFailure({ code: cause instanceof SignInError ? cause.code : null, host: choice.host });
     } finally {
       attempt.current = null;
       // Cancel goes away: keep the keyboard's place if it was there.
@@ -57,21 +57,18 @@ export function ChooseProvider({
       setSigningIn(false);
     }
   };
+  const selected = visited ?? only;
   return (
     <>
-      <h1 className={styles.title}>Get your pod</h1>
+      <h1 className={styles.title}>{t("getPod")}</h1>
       <p className={styles.lead}>
-        A pod is your own space online. What you make here is kept in it, and you decide who sees
-        it.{" "}
-        {only
-          ? `${only.host} looks after it for you.`
-          : "A provider looks after it for you, much as one does for your email."}
+        {t("explanation")} {only ? t("onlyHost", { host: only.host }) : t("manyHosts")}
       </p>
       <ol className={styles.guide}>
         <li>
-          <h2>{only ? "Create an account" : "Choose a provider and create an account"}</h2>
-          <p>The sign-up page opens in a new tab. If it asks, create a pod there too.</p>
-          <ul className={styles.providers} aria-label="Providers">
+          <h2>{t(only ? "create" : "chooseHost")}</h2>
+          <p>{t("tabHint")}</p>
+          <ul className={styles.providers} aria-label={t("providers")}>
             {choices.map((choice) => (
               <li key={choice.issuer}>
                 <a
@@ -85,9 +82,17 @@ export function ChooseProvider({
                   }}
                 >
                   <span>
-                    <strong>{choice.name}</strong>
-                    {choice.description && <span>{choice.description}</span>}
-                    <span className="suite-sr-only"> (opens in a new tab)</span>
+                    <strong dir="auto">{choice.name}</strong>
+                    {choice.description && (
+                      <span dir="auto">
+                        {choice.description === messages.english.community
+                          ? t("community")
+                          : choice.description === messages.english.inrupt
+                            ? t("inrupt")
+                            : choice.description}
+                      </span>
+                    )}
+                    <span className="suite-sr-only"> {t("linkTab")}</span>
                   </span>
                   <ExternalLink aria-hidden="true" size={18} />
                 </a>
@@ -96,32 +101,34 @@ export function ChooseProvider({
           </ul>
         </li>
         <li>
-          <h2>Come back and sign in</h2>
-          {visited || only ? (
+          <h2>{t("return")}</h2>
+          {selected ? (
             <div className={styles.actions}>
               <Button
                 ref={signInButton}
                 // Not `disabled`: that would drop the keyboard's place while the window is open.
                 aria-disabled={signingIn}
                 variant={visited ? "default" : "outline"}
-                onClick={() => void signIn((visited ?? only) as SignUpChoice)}
+                onClick={() => void signIn(selected)}
               >
-                {signingIn
-                  ? "Waiting for the sign-in window…"
-                  : `Sign in with ${(visited ?? only)?.name}`}
+                {signingIn ? t("waiting") : t("signInWith", { name: selected.name })}
               </Button>
               {signingIn && (
                 <Button ref={cancelButton} variant="ghost" onClick={() => attempt.current?.abort()}>
-                  Cancel
+                  {suite("signin.cancel")}
                 </Button>
               )}
             </div>
           ) : (
-            <p>We'll keep this page ready for you.</p>
+            <p>{t("ready")}</p>
           )}
           {failure && (
             <p role="alert" className={styles.error}>
-              {failure}
+              {failure.code === "no-storage"
+                ? t("noPod", { host: failure.host })
+                : failure.code
+                  ? suite(`signin.errors.${failure.code}`)
+                  : suite("signin.failed")}
             </p>
           )}
         </li>
@@ -129,7 +136,7 @@ export function ChooseProvider({
       <div className="shell-public-actions">
         <DemoButton />
         <p className="shell-public-footer">
-          Already have a pod? <a href="/signin">Sign in</a>
+          {t("havePod")} <a href="/signin">{suite("signin.signIn")}</a>
         </p>
       </div>
     </>

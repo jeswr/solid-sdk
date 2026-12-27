@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { encodeRef } from "@/lib/refs";
@@ -35,6 +36,7 @@ export function ShareDocument({
       {...props}
       item={{ url, name: title || "Untitled document" }}
       kind="document"
+      supportsCommenter
       collabNote={[collabNote, SHARE_HISTORY_NOTICE].filter(Boolean).join(" ")}
       link={`/docs/d/${encodeRef(url)}`}
       load={loadDocumentSharing}

@@ -127,6 +127,7 @@ export function NotesSelectionToolbar({
                 }}
               >
                 <Input
+                  dir="auto"
                   aria-label="Label name"
                   list="notes-bulk-labels"
                   value={label}

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
@@ -75,6 +76,7 @@ interface FetchEventLike extends ExtendableEventLike {
 }
 interface MessageEventLike extends ExtendableEventLike {
   data: unknown;
+  ports?: readonly MessagePort[];
 }
 interface CacheLike {
   match(request: Request | string): Promise<Response | undefined>;
@@ -87,6 +89,7 @@ export interface WorkerScope {
   navigator: { onLine: boolean };
   caches: {
     open(name: string): Promise<CacheLike>;
+    match(request: string, options: { cacheName: string }): Promise<Response | undefined>;
     keys(): Promise<string[]>;
     delete(name: string): Promise<boolean>;
   };
@@ -146,6 +149,14 @@ export function installServiceWorker(
   const pendingMedia = new Set<() => void>();
   const pageNames = async () =>
     (await sw.caches.keys()).filter((name) => name.startsWith("suite-pages-"));
+  // Even open() creates a cache. Order opens and deletion, never waiting on a network
+  // request. A failed operation must not prevent the next clear.
+  let pageWork: Promise<unknown> = Promise.resolve();
+  function ordered<T>(work: () => Promise<T>): Promise<T> {
+    const result = pageWork.then(work, work);
+    pageWork = result;
+    return result;
+  }
 
   /**
    * Fetch pages, store them, then fetch each distinct asset they load once. Resolves to one
@@ -163,9 +174,13 @@ export function installServiceWorker(
           const response = await sw.fetch(absolute(path));
           if (!isPage(response)) return false;
           const html = await response.clone().text();
-          const cache = await sw.caches.open(cacheName);
-          if (gen !== undefined && gen !== generation) return false;
-          await cache.put(absolute(path), response);
+          const save = async () => {
+            if (gen !== undefined && gen !== generation) return false;
+            const cache = await sw.caches.open(cacheName);
+            await cache.put(absolute(path), response);
+            return true;
+          };
+          if (!(await (gen === undefined ? save() : ordered(save)))) return false;
           for (const found of assetsIn(html)) wanted.add(found);
           return true;
         } catch {
@@ -214,7 +229,7 @@ export function installServiceWorker(
       return await sw.fetch(event.request);
     } catch {
       for (const name of [pagesName, shellName]) {
-        const hit = await (await sw.caches.open(name)).match(absolute(path));
+        const hit = await sw.caches.match(absolute(path), { cacheName: name });
         if (hit) return hit;
       }
       const fallback = await (await sw.caches.open(shellName)).match(absolute("/offline"));
@@ -359,12 +374,14 @@ export function installServiceWorker(
   async function remember(path: string): Promise<void> {
     const gen = generation;
     if (!(await storePages(pagesName, [path], gen))[0]) return;
-    if (gen !== generation) return;
-    const pages = await sw.caches.open(pagesName);
-    const keys = await pages.keys();
-    await Promise.all(
-      keys.slice(0, Math.max(0, keys.length - pagesLimit)).map((key) => pages.delete(key)),
-    );
+    await ordered(async () => {
+      if (gen !== generation) return;
+      const pages = await sw.caches.open(pagesName);
+      const keys = await pages.keys();
+      await Promise.all(
+        keys.slice(0, Math.max(0, keys.length - pagesLimit)).map((key) => pages.delete(key)),
+      );
+    });
   }
   /** Paths remembered by earlier builds, oldest first, validated and de-duplicated. */
   async function rememberedPaths(): Promise<string[]> {
@@ -420,7 +437,7 @@ export function installServiceWorker(
         // Warm remembered pages while the previous worker still serves; activate never waits on
         // the network, and the old caches stay until these exist.
         try {
-          await storePages(pagesName, await rememberedPaths(), gen);
+          await storePages(pagesName, await ordered(rememberedPaths), gen);
         } catch {
           /* Best effort: those pages are visited again. */
         }
@@ -478,9 +495,11 @@ export function installServiceWorker(
       generation += 1;
       for (const stop of pendingMedia) stop();
       event.waitUntil(
-        pageNames()
-          .then((names) => Promise.all(names.map((name) => sw.caches.delete(name))))
-          .then(() => {}),
+        ordered(async () => {
+          const names = await pageNames();
+          await Promise.all(names.map((name) => sw.caches.delete(name)));
+          event.ports?.[0]?.postMessage("forgotten");
+        }),
       );
       return;
     }

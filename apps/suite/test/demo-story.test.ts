@@ -1,4 +1,6 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
+import { createPodClient } from "@jeswr/storage-client";
 import { textChips } from "@jeswr/suite-sdk/chips";
 import { expect, it, vi } from "vitest";
 import { calendarIO } from "../src/apps/calendar/lib/model";
@@ -25,6 +27,30 @@ function chips(stored: string): string[] {
   );
   return [...textChips(value).map(({ ref }) => ref.iri), ...anchors];
 }
+
+it("builds the whole story without queuing behind a first search waiting for that story", async () => {
+  const waiting = Promise.withResolvers<void>();
+  const made = Promise.withResolvers<ReturnType<typeof createDemoPod>>();
+  const reader = createPodClient({
+    storage: DEMO_ROOT,
+    fetch: async (...args) => {
+      waiting.resolve();
+      return (await made.promise).fetch(...args);
+    },
+  });
+  await waiting.promise;
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  try {
+    made.resolve(createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(Date.now()) }));
+    // The two-second discovery queue timeout would conceal a circular wait.
+    // Check which delays were scheduled, independent of machine speed.
+    expect(timers.mock.calls.map(([, delay]) => delay)).not.toContain(2_000);
+  } finally {
+    timers.mockRestore();
+    made.resolve(createDemoPod({ root: DEMO_ROOT }));
+    await reader;
+  }
+}, 30_000);
 
 it("links only to items that exist, and links them both ways across the apps", async () => {
   const snapshot = await buildDemoStory(Date.now());

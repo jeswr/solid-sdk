@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, expect, it, vi } from "vitest";
 import { PodUnreachableError } from "../src/apps/notes/lib/offline/snapshot";
@@ -93,6 +94,33 @@ beforeEach(() => {
     session: { fetch: vi.fn(), webId: "https://pod.example/#me" },
     prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
   };
+});
+
+it("opens this phone's pictures first and still offers Drive and Photos while writing a note", async () => {
+  const previous = globalThis.matchMedia;
+  const media = window.matchMedia.bind(window);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...media(query),
+    matches: query.includes("pointer: coarse"),
+  }));
+  const host = vi.fn();
+  const release = setPickerHost(host);
+  try {
+    await mount(h(CaptureBar));
+    await act(() => field("Take a note").click());
+    const input = field<HTMLInputElement>("Choose images");
+    const opened = vi.spyOn(input, "click");
+    await click(button("Add image"));
+    expect(opened).toHaveBeenCalledOnce();
+    expect(host).not.toHaveBeenCalled();
+    await click(button("Photos or Drive"));
+    expect(host).toHaveBeenCalledWith(
+      expect.objectContaining({ multiple: true, give: "files", maxBytes: 20 * 1024 * 1024 }),
+    );
+  } finally {
+    release();
+    vi.stubGlobal("matchMedia", previous);
+  }
 });
 
 // Every press in the picker counted as one outside the box, which saved the note without its picture.

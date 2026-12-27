@@ -152,7 +152,7 @@ export function SeenGuests({ list }: { list: SeenList & { reload(): void } }) {
                       <li key={`${index} ${name}`}>
                         <Avatar name={name} />
                         <span>
-                          <strong>{name}</strong>
+                          <strong dir="auto">{name}</strong>
                         </span>
                       </li>
                     ))}

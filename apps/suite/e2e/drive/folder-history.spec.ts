@@ -99,7 +99,7 @@ test("My Drive usage fits inside the total and Settings explains the sample file
       .first()
       .click();
   const meter = page.locator(".drv-usage");
-  await expect(meter.getByText("Sample files don’t use storage.")).toBeVisible();
+  await expect(meter.getByText("Sample files don't use storage.")).toBeVisible();
   function bytes(label: string) {
     const match = /([\d.,]+) (B|KB|MB|GB)\b/.exec(label);
     if (!match) throw new Error(`No measurement in ${label}`);

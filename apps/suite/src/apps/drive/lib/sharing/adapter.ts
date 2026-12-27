@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -520,6 +521,7 @@ export function groupAccess(grants: readonly RoleGrant[]): GroupAccess[] {
 
 /** A folder's access shown separately for the folder itself and for the items inside it. */
 export interface ScopedSharingSnapshot {
+  readonly commentFolder?: string;
   readonly resource: string;
   readonly grants: ScopedGrantSnapshot;
   readonly folder: SharingState;
@@ -559,8 +561,11 @@ export class ScopedSharingIncompleteError extends Error {
 export async function loadScopedSharing(
   session: SharingSession,
   resource: string,
+  commentFolder?: string,
 ): Promise<ScopedSharingSnapshot> {
-  const { recorder, grants } = await recorded(session, resource, readScopedGrants);
+  const { recorder, grants } = await recorded(session, resource, (url, options) =>
+    readScopedGrants(url, commentFolder ? { ...options, commentFolder } : options),
+  );
   const folder = toSharingState(grants.folder);
   const contents = toSharingState(grants.contents);
   await verifyScopedAccess(
@@ -568,12 +573,14 @@ export async function loadScopedSharing(
     () => recorder.documents(resource),
     grants.folder,
     grants.contents,
+    commentFolder,
   );
   const owns = (state: SharingState) =>
     state.people.some((p) => p.webId === session.webId && p.role === "owner");
   return {
     resource,
     grants,
+    ...(commentFolder ? { commentFolder } : {}),
     folder,
     contents,
     groups: { folder: groupAccess(grants.folder), contents: groupAccess(grants.contents) },
@@ -692,6 +699,7 @@ export async function applyScopedSharing(
       { folder, contents },
       {
         ...options({ ...session, fetch }, snapshot.resource),
+        ...(snapshot.commentFolder ? { commentFolder: snapshot.commentFolder } : {}),
         webId: session.webId,
         expected: snapshot.grants,
       },
@@ -710,7 +718,7 @@ export async function applyScopedSharing(
   if (!writing) return { snapshot, changed: false };
   let fresh: ScopedSharingSnapshot;
   try {
-    fresh = await loadScopedSharing(session, snapshot.resource);
+    fresh = await loadScopedSharing(session, snapshot.resource, snapshot.commentFolder);
   } catch (cause) {
     throw new SharingRefreshError(cause);
   }

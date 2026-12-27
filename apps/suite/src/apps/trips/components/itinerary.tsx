@@ -67,7 +67,11 @@ export function Itinerary({
   const { totals, priced, counted } = tripCost(all);
   const extras = (
     <>
-      {text && <p className="tr-notes">{plainTextLinks(text)}</p>}
+      {text && (
+        <p dir="auto" className="tr-notes">
+          {plainTextLinks(text)}
+        </p>
+      )}
       {priced > 0 && (
         <p className="tr-cost">
           <span>Cost so far</span>{" "}

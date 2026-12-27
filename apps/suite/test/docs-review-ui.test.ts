@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex
-import { TooltipProvider } from "@jeswr/suite-ui";
+// AUTHORED-BY GPT-6.3 Astra
+import { TooltipProvider, toast } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { Bold, Italic, Undo } from "lucide-react";
 import { act, createElement, useState } from "react";
@@ -228,6 +229,43 @@ describe("Docs keyboard review regressions", () => {
     }
     await vi.waitFor(() => expect(document.activeElement).toBe(upload));
   });
+});
+
+it("keeps the upload open and explains how to get a missing converter", async () => {
+  const error = vi.spyOn(toast, "error");
+  const close = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ImportDialog, {
+          close,
+          replace: true,
+          run: async () => {
+            throw Object.assign(new Error("Loading chunk 123 failed."), { name: "ChunkLoadError" });
+          },
+        }),
+      ),
+    );
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, "files", { value: [new File(["test"], "report.docx")] });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    await act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((button) => button.textContent === "Replace contents")
+        ?.click(),
+    );
+    expect(close).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+      "couldn't",
+    );
+    expect(document.body.textContent).not.toContain("Loading chunk");
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Reload"),
+      expect.objectContaining({ action: expect.objectContaining({ label: "Reload" }) }),
+    );
+  } finally {
+    error.mockRestore();
+  }
 });
 
 it.each([

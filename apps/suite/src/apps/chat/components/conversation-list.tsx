@@ -336,7 +336,7 @@ function Conversations({ page }: { page: boolean }) {
       {archived.length > 0 && (
         <details className="chat-archived">
           <summary>
-            <ChevronRight size={16} aria-hidden="true" />
+            <ChevronRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
             Archived ({archived.length})
           </summary>
           <ul>{archived.map(row)}</ul>

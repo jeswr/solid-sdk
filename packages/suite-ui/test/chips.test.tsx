@@ -5,7 +5,7 @@
 import type { ChipRef, ResolvedChip } from "@jeswr/suite-sdk/chips/core";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Chip,
   ChipEditorTools,
@@ -450,6 +450,10 @@ it("renders structured text through the default chip and optional application ad
 });
 
 describe("where the mention list opens", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
   const open = (words: DOMRect | undefined) => {
     let listener = () => {};
     render(
@@ -486,7 +490,89 @@ describe("where the mention list opens", () => {
     ]);
     size.mockRestore();
   });
-  it("stays in the corner when the editor can't say where the words are", () => {
+  /** Gives the measured copy of a field, and everything else, a size: jsdom draws nothing. */
+  const drawn = (rects: (node: HTMLElement) => DOMRect | undefined) => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return rects(this) ?? new DOMRect(0, 0, 300, 200);
+    });
+    // The mark stands at the "@": 10px a character along, 20px a line down.
+    const text = (mark: HTMLElement) => (mark.parentElement?.textContent ?? "").slice(0, -1);
+    vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return (text(this).split("\n").at(-1)?.length ?? 0) * 10;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return (text(this).split("\n").length - 1) * 20;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(20);
+  };
+  const anchor = () => document.querySelector(".suite-chip-picker-anchor") as HTMLElement;
+  it("sits under the @ of a plain text field, over it above a phone's keyboard", () => {
+    let field = new DOMRect(50, 100, 300, 200);
+    drawn((node) => (node instanceof HTMLTextAreaElement ? field : undefined));
+    const view = Object.assign(new EventTarget(), {
+      offsetTop: 0,
+      offsetLeft: 0,
+      width: 1000,
+      height: 800,
+    });
+    vi.stubGlobal("visualViewport", view);
+    function Field() {
+      const [value, setValue] = useState("");
+      return (
+        <ChipTextarea
+          aria-label="Text"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          search={async () => [bob]}
+        />
+      );
+    }
+    render(<Field />);
+    const node = screen.getByLabelText("Text");
+    fireEvent.change(node, { target: { value: "one\nto @", selectionStart: 8 } });
+    // Second line, fourth character.
+    expect([anchor().style.left, anchor().style.top]).toEqual(["80px", "144px"]);
+    // The keyboard opens: the rest of the screen is 400px, and the text is near its end.
+    field = new DOMRect(50, 320, 300, 60);
+    Object.assign(view, { width: 390, height: 400 });
+    act(() => void view.dispatchEvent(new Event("resize")));
+    expect([anchor().style.left, anchor().style.top]).toEqual(["80px", "136px"]);
+    expect(anchor().style.maxHeight).toBe("328px");
+    // The "@" is scrolled out of its field: the list stays at the field's edge.
+    node.scrollTop = 200;
+    fireEvent.scroll(node);
+    expect(anchor().style.top).toBe("116px");
+  });
+  it("opens at the cursor of editable text when the editor can't say where the words are", () => {
+    drawn(() => undefined);
+    const text = document.createElement("div");
+    text.contentEditable = "true";
+    text.setAttribute("contenteditable", "true");
+    text.tabIndex = 0;
+    text.textContent = "Hi @";
+    document.body.append(text);
+    text.focus();
+    document.getSelection()?.collapse(text.firstChild, 4);
+    const rects = Range.prototype.getClientRects;
+    let line: DOMRect[] = [new DOMRect(120, 60, 0, 20)];
+    Range.prototype.getClientRects = () => line as unknown as DOMRectList;
+    expect([open(undefined).style.left, anchor().style.top]).toEqual(["120px", "84px"]);
+    // Nothing is drawn at the cursor of an empty line: the line itself is used.
+    line = [];
+    fireEvent(window, new Event("resize"));
+    expect(anchor().style.top).toBe("204px");
+    text.remove();
+    fireEvent(window, new Event("resize"));
+    expect(anchor().style.top).toBe("204px");
+    Range.prototype.getClientRects = rects;
+  });
+  it("stays in the corner when there is no text cursor at all", () => {
     expect(open(undefined).style.top).toBe("");
   });
 });

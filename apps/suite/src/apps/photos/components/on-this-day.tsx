@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import Link from "next/link";
 import { useMemo } from "react";
@@ -42,8 +43,8 @@ export function OnThisDay({ photos }: { photos: readonly LibraryPhoto[] }) {
                   name=""
                 />
                 <span aria-hidden="true">
-                  <strong>{when}</strong>
-                  {items.length > 1 ? `${items.length} photos` : cover.name}
+                  <strong dir="auto">{when}</strong>
+                  <bdi>{items.length > 1 ? `${items.length} photos` : cover.name}</bdi>
                 </span>
               </Link>
             </li>

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import "./drive-ui-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -153,6 +154,18 @@ describe("taking a suggested function", () => {
     sheet.write("=su(A1)", 3, "doc.command.delete-left");
     sheet.press(9);
     expect(sheet.now()).toEqual(["=SUM(A1)", 4]);
+  });
+
+  it("uses the focused editor when Backspace gives no editor ID", () => {
+    const sheet = setUp();
+    sheet.write("=su", 3, "doc.command.other");
+    sheet.tell({ id: "doc.command.delete-left" });
+    sheet.tell({ id: LIST });
+    expect(sheet.press(9)).toBe(true);
+    expect(sheet.now()).toEqual(["=SUM(", 5]);
+    sheet.blur();
+    sheet.tell({ id: "doc.command.delete-left" });
+    expect(sheet.press(9)).toBe(false);
   });
 
   it("takes the one that is highlighted, unless the list is still that of fewer letters", () => {

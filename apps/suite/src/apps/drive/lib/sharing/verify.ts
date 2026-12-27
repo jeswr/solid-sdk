@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // Independent re-read of the access documents the SDK role layer just fetched. The SDK's
@@ -204,6 +205,7 @@ function assertRoles(
   rows: ReadonlyMap<string, Set<Mode>>,
   kind: ResourceKind,
   grants: readonly RoleGrant[],
+  allowComments = false,
 ): void {
   const roles = new Map(
     grants.map((grant) => [
@@ -217,7 +219,15 @@ function assertRoles(
   );
   if (
     rows.size !== roles.size ||
-    [...rows].some(([id, modes]) => roles.get(id) !== (modesToRole(modes, kind) ?? null))
+    [...rows].some(([id, modes]) => {
+      if (
+        allowComments &&
+        normalized(modes) === "append read" &&
+        grants.some(({ agent }) => agent.type === "webid" && agent.id === id)
+      )
+        return roles.get(id) !== "commenter";
+      return roles.get(id) !== (modesToRole(modes, kind) ?? null);
+    })
   )
     throw new SharingError(UNMAPPED);
 }
@@ -266,10 +276,16 @@ export async function verifyScopedAccess(
   documents: () => Promise<readonly AccessCapture[]>,
   folder: readonly RoleGrant[],
   contents: readonly RoleGrant[],
+  commentFolder?: string,
 ): Promise<void> {
   try {
     const captured = await documents();
-    assertRoles(effective(target, captured, "resource"), "folder", folder);
+    assertRoles(
+      effective(target, captured, "resource"),
+      "folder",
+      folder,
+      target === commentFolder,
+    );
     assertRoles(effective(target, captured, "members"), "folder", contents);
   } catch (error) {
     throw error instanceof SharingError ? error : new SharingError(UNMAPPED, { cause: error });

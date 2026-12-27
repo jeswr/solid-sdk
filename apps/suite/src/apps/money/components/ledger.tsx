@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import type { Transaction } from "@jeswr/solid-money";
 import {
@@ -768,7 +769,7 @@ function LedgerView({
         )}
         {start > end && <p role="alert">End date must be after the start date.</p>}
         <div className="mon-ledger-bar">
-          <p role="status">
+          <p role="status" dir="auto">
             {rows.length === 1 ? "1 transaction" : `${rows.length.toLocaleString()} transactions`}
             {totals.map(([currency, total]) => (
               <span key={currency}>
@@ -780,7 +781,7 @@ function LedgerView({
           </p>
           {unfiled > 0 && category !== "uncategorised" && (
             <Button variant="ghost" size="sm" onClick={() => setCategory("uncategorised")}>
-              {unfiled} without a category
+              <bdi>{unfiled} without a category</bdi>
             </Button>
           )}
           {past && (

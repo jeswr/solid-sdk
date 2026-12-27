@@ -85,6 +85,7 @@ function LabelRow({ label }: { label: string }) {
       >
         <Tag size={16} aria-hidden="true" />
         <Input
+          dir="auto"
           disabled={busy || merging}
           aria-label={`Rename ${label}`}
           value={name}
@@ -156,7 +157,7 @@ export function NotesSidebar() {
       }
     >
       <Icon size={19} aria-hidden="true" />
-      <span>{label}</span>
+      <span dir="auto">{label}</span>
     </Link>
   );
   return (
@@ -236,6 +237,7 @@ export function NotesSidebar() {
             }}
           >
             <Input
+              dir="auto"
               aria-label="Create label"
               placeholder="New label"
               value={name}

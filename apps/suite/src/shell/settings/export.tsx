@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { Button, Checkbox, Progress } from "@jeswr/suite-ui";
@@ -46,9 +47,9 @@ export function ExportSettings() {
   ]);
   return (
     <>
+      <MoveSettings />
       <AccountExportSettings key={key} />
       <ReadableExports />
-      <MoveSettings />
     </>
   );
 }
@@ -227,9 +228,8 @@ function AccountExportSettings() {
     <section aria-labelledby="export-heading">
       <h2 id="export-heading">Download your data</h2>
       <p>
-        This saves a complete copy of your pod as a ZIP, for moving to another provider or keeping
-        safe. Most of its files are made for apps to read, not for you to open. Your pod stays as it
-        is.
+        Keep a copy of your files in a ZIP. Files you can't read are left out. You can't restore
+        this ZIP in Solid Suite. To move your files to another pod, use Pod Migrator above.
       </p>
       {demo && (
         <p>

@@ -19,12 +19,15 @@ import {
   driveChoice,
   linkOf,
   matches,
+  officeChoice,
   onlyPictures,
   photoChoice,
   readChoice,
+  takesOffice,
   takesPhotos,
 } from "../src/shell/pickers/choices";
 import { moveFocus, useOneStop } from "../src/shell/pickers/list-keys";
+import { officeFile } from "../src/shell/pickers/office-file";
 import { chooseFiles, openPicker, setPickerHost } from "../src/shell/pickers/pick";
 import { PickerHost } from "../src/shell/pickers/picker-host";
 import { allDriveFiles, allPhotos, folderView } from "../src/shell/pickers/sources";
@@ -36,6 +39,27 @@ const photos = vi.hoisted(() => ({ sample: vi.fn(), storage: vi.fn(), library: v
 vi.mock("../src/apps/photos/demo/sample", () => ({ ensureSample: photos.sample }));
 vi.mock("../src/apps/photos/lib/data/storage", () => ({ photoDataStorage: photos.storage }));
 vi.mock("../src/apps/photos/lib/data/library", () => ({ listLibrary: photos.library }));
+
+const made = vi.hoisted(() => ({
+  docx: vi.fn(),
+  json: vi.fn(async () => ({ json: {}, page: {} })),
+  workbook: vi.fn(),
+  xlsx: vi.fn(),
+  deck: vi.fn(),
+  pptx: vi.fn(),
+}));
+vi.mock("../src/apps/docs/editor/export-document", () => ({
+  makeDocx: made.docx,
+  rowExport: made.json,
+}));
+vi.mock("../src/apps/drive/state/document-work", () => ({
+  sheetsService: async () => ({ open: made.workbook }),
+}));
+vi.mock("../src/apps/sheets/lib/download", () => ({ makeXlsx: made.xlsx }));
+vi.mock("../src/apps/slides/lib/data/connect", () => ({
+  connectSlides: async () => ({ read: made.deck }),
+}));
+vi.mock("../src/apps/slides/lib/export", () => ({ makePptx: made.pptx }));
 
 const ROOT = "https://alice.example/";
 afterEach(() => {
@@ -134,6 +158,64 @@ it("lists a folder by name, with other apps' documents only for a caller that wa
   ]);
   const unknown = driveChoice({ url: `${ROOT}drive/x`, name: "x", kind: "file" });
   expect(linkOf(unknown)).toEqual({ url: `${ROOT}drive/x`, title: "x", kind: "file" });
+});
+
+it("offers documents as Office files to a caller that takes those, and never notes", () => {
+  expect(["", "*/*", ".docx,.pdf"].every(takesOffice)).toBe(true);
+  expect(["image/*", ".pdf,text/csv"].some(takesOffice)).toBe(false);
+  const item = (url: string, name: string, size = 5): DriveItem => ({
+    url: `${ROOT}${url}`,
+    name,
+    kind: "file",
+    size,
+  });
+  const items = [
+    item("docs/plan.ttl", "plan.ttl"),
+    item("notes/idea.ttl", "idea.ttl"),
+    item("slides/party.ttl", "party.ttl"),
+    { url: `${ROOT}sheets/budget/`, name: "Costs: a/b", kind: "folder", workbook: true } as const,
+  ];
+  const { files } = folderView(items, ROOT, "office");
+  expect(files.map(({ choice }) => [choice.name, choice.app, choice.size])).toEqual([
+    ["Costs a b.xlsx", "sheets", undefined],
+    ["Party.pptx", "slides", undefined],
+    ["Plan.docx", "docs", undefined],
+  ]);
+  expect(files.every(({ choice }) => accepts(".xlsx,.docx,.pptx", choice.name, "x/y"))).toBe(true);
+  expect(officeChoice(item("drive/a.txt", "a.txt"))).toBeUndefined();
+});
+
+it("makes each kind of document into its Office file, named by its title", async () => {
+  const session = { storageUrl: ROOT } as PodSession;
+  const client = {
+    readRdf: async () => undefined,
+  } as unknown as DriveClient;
+  const make = (app: Choice["app"], limit = 10, signal = new AbortController().signal) =>
+    officeFile(
+      client,
+      session,
+      { url: `${ROOT}x`, name: "Shown.end", kind: "document", type: "a/b", ...(app && { app }) },
+      { limit, signal },
+    );
+  made.docx.mockResolvedValue({ blob: new Blob(["word"]), leftOut: 1 });
+  made.deck.mockResolvedValue({ deck: { name: "Party / plans" } });
+  made.pptx.mockResolvedValue({ blob: new Blob(["point"]), warning: undefined });
+  made.workbook.mockResolvedValue({ metadata: { title: "Budget" }, snapshot: { sheets: {} } });
+  made.xlsx.mockResolvedValue(new Blob(["excel"]));
+
+  const slides = await make("slides");
+  expect([slides.file.name, slides.file.type, await slides.file.text()]).toEqual([
+    "Party plans.pptx",
+    "a/b",
+    "point",
+  ]);
+  expect(slides.incomplete).toBe(false);
+  // No title could be read, so it keeps the name it was listed under.
+  expect(await make("docs")).toMatchObject({ file: { name: "Shown.end" }, incomplete: true });
+  expect((await make("sheets")).file.name).toBe("Budget.xlsx");
+  await expect(make("sheets", 3)).rejects.toMatchObject({ reason: "large" });
+  await expect(make("notes")).rejects.toMatchObject({ reason: "type" });
+  await expect(make("slides", 10, AbortSignal.abort())).rejects.toThrow();
 });
 
 it("shows a shortcut as the document it stands for", () => {

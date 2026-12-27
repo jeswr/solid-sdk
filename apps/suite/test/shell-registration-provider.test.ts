@@ -1,4 +1,6 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
+import { createI18n } from "@jeswr/suite-i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   accountApiUrl,
@@ -22,6 +24,7 @@ import {
   passwordProblem,
   usernameStatus,
 } from "../src/shell/lib/registration-rules";
+import { messages } from "../src/shell/registration/messages";
 import {
   activeProviderRun,
   forgetProviderRuns,
@@ -30,6 +33,31 @@ import {
   providerRegistrationFor,
 } from "../src/shell/registration/provider-run";
 import type { SuiteAccount } from "../src/shell/session/types";
+
+it("keeps provider recovery choices across languages, even for an unknown sign-in code", () => {
+  const t = createI18n({ ...messages, locale: "es" }).t;
+  const input = {
+    code: "registration-failed",
+    step: "sign-in",
+    host: "pods.example",
+    username: "sam",
+    created: { webId: "https://sam.example/#me" },
+  } as const;
+  const denied = providerFailure({ ...input, signInCode: "cancelled" }, t);
+  expect(denied.message).toContain("Se canceló");
+  expect(denied.recovery).toEqual(["sign-in"]);
+  const fallback = providerFailure({ ...input, signInCode: "constructor" }, t);
+  expect(fallback.message).toContain("identificador de cuenta");
+  expect(signInPrompt({ host: input.host, loginId: "sam@example.com" }, t)).toContain(
+    "Entra con sam@example.com",
+  );
+  const taken = providerFailure(
+    { ...input, code: "username-taken", step: "pod", created: { password: true } },
+    t,
+  );
+  expect(taken.message).toContain("Usa el mismo correo");
+  expect(taken.recovery).toEqual(["change-details"]);
+});
 
 describe("provider URL validation", () => {
   const strict = { allowLoopbackHttp: false };
@@ -483,6 +511,10 @@ describe("provider registration run", () => {
       message: SIGN_IN_FAILURES["popup-blocked"],
       recovery: ["sign-in"],
     });
+    const { t } = createI18n({ ...messages, locale: "fr" });
+    expect(run.getSnapshot().failure?.messageFor(t)).toContain("Votre navigateur a bloqué");
+    expect(f.signIn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(run.getSnapshot())).not.toContain(request.password);
     await run.retrySignIn();
     expect(run.getSnapshot().phase).toBe("done");
     expect(f.signIn).toHaveBeenLastCalledWith({ webId });

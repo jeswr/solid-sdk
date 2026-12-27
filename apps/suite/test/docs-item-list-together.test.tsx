@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // The list that "@" and "Link to an item" open, while somebody else writes in the same document.
 import type { ChipRef } from "@jeswr/suite-sdk/chips";
@@ -11,7 +12,7 @@ import {
   render,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { editorExtensions } from "../src/apps/docs/editor/extensions";
-import { ChipEditorTools, pickItem } from "../src/components/chips";
+import { ChipEditorTools, pickItem } from "../src/components/chip-editor";
 import { linkPastedItems } from "../src/components/paste-item";
 import type { PodSession } from "../src/lib/session/pod-session";
 

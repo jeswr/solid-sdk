@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Real titles for the documents in a listing, read a few at a time and kept for the session. */
@@ -17,12 +18,26 @@ import { asPlaced, findPlaced, foreignPlaced, shortcutName } from "../lib/docume
 import { isShortcut, nameOf } from "../lib/files/paths";
 import { useDrive } from "./drive-context";
 
-const caches = new WeakMap<DriveClient, Map<string, DocumentText>>();
+const caches = new WeakMap<DriveClient, ReturnType<typeof titleCache>>();
 const readTitles = createConcurrentMapper(6);
 const keyOf = (item: DriveItem) =>
   JSON.stringify([item.url, item.etag ?? null, item.size, item.modified?.getTime()]);
+function titleCache() {
+  const versions = new Map<string, DocumentText>();
+  // CSS 8 may give just the name. Reuse the title within this listing, never
+  // for a later file at the same address (including one restored from Trash).
+  const listed = new WeakMap<DriveItem, DocumentText>();
+  return {
+    get: (item: DriveItem) =>
+      item.etag || item.modified ? versions.get(keyOf(item)) : listed.get(item),
+    set(item: DriveItem, text: DocumentText) {
+      if (item.etag || item.modified) versions.set(keyOf(item), text);
+      else listed.set(item, text);
+    },
+  };
+}
 const cacheFor = (client: DriveClient) => {
-  const cache = caches.get(client) ?? new Map<string, DocumentText>();
+  const cache = caches.get(client) ?? titleCache();
   caches.set(client, cache);
   return cache;
 };
@@ -45,24 +60,24 @@ export async function loadTitles(
 ): Promise<number> {
   const cache = cacheFor(client);
   const documents = items.filter(isTitled);
-  const missing = documents.filter((item) => !cache.has(keyOf(item))).sort(newestFirst);
+  const missing = documents.filter((item) => !cache.get(item)).sort(newestFirst);
   for (let start = 0; start < missing.length && isLive(); start += TITLE_BATCH) {
     await readTitles(missing.slice(start, start + TITLE_BATCH), async (item) => {
-      if (!isLive() || cache.has(keyOf(item))) return;
+      if (!isLive() || cache.get(item)) return;
       // An unreadable document keeps its readable file name, and is asked for again next time.
       const text = await readDocumentText(client, item).catch(() => undefined);
-      if (text) cache.set(keyOf(item), text);
+      if (text) cache.set(item, text);
     });
     if (isLive()) onProgress?.();
   }
-  return documents.filter((item) => !cache.has(keyOf(item)) || isTooLargeToRead(item)).length;
+  return documents.filter((item) => !cache.get(item) || isTooLargeToRead(item)).length;
 }
 
 /** Items with their documents' titles filled in, as far as they are known. */
 export function withTitles<T extends DriveItem>(client: DriveClient, items: readonly T[]): T[] {
   const cache = cacheFor(client);
   return items.map((item) => {
-    const text = isTitled(item) ? cache.get(keyOf(item)) : undefined;
+    const text = isTitled(item) ? cache.get(item) : undefined;
     if (!text) return item;
     return {
       ...item,

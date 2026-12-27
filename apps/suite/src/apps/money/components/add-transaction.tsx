@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
@@ -43,8 +44,8 @@ export function AddTransactionProvider({ children }: { children: ReactNode }) {
           if (!value) setStart(undefined);
         }}
         account={start?.account}
-        kind={start?.kind ?? "out"}
         quick={start?.quick ?? false}
+        kind={start?.kind ?? "out"}
       />
       <AccountDialog open={first} onOpenChange={setFirst} />
     </Context>
