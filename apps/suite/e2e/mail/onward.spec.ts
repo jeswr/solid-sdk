@@ -34,6 +34,13 @@ test("answers without a click into the message, and returns to the conversation"
   const send = page.getByRole("button", { name: "Send", exact: true });
   if (width < 640) {
     // A phone with its keyboard open.
+    await page.setViewportSize({ width, height: 400 });
+    const tabs = page.locator(".suite-bottom-tabs");
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 400 });
+    await expect(tabs).toBeHidden();
+    await expect(send).toBeInViewport({ ratio: 1 });
     const height = 420;
     await page.setViewportSize({ width, height });
     await expect(send).toBeInViewport({ ratio: 1 });
