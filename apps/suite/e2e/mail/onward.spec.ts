@@ -121,8 +121,10 @@ test("fills in a new task or event from a message, with the way back to it", asy
       "The east gate will be open from half past nine. Bring gloves if you have them; I have spare trowels and a flask of coffee.";
     const text = `${excerpt}\n\nOpen the email: ${back}`;
     const params = new URL(page.url()).searchParams;
-    expect(params.getAll("people")).toEqual(["noel@example.org"]);
-    expect(params.get("text")).toBe(text);
+    expect(params.get("description")).toBe(`Open the email: ${back}`);
+    expect(params.has("people")).toBe(false);
+    expect(params.has("text")).toBe(false);
+    expect([...params.values()].join(" ")).not.toMatch(/noel@example.org|east gate|trowels/);
     await expect(title).toHaveValue("Saturday at the garden");
     await expect(description).toHaveValue(text);
     const invitations = page.getByRole("list", { name: "Email invitations" });

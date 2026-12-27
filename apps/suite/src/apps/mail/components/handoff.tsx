@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -8,10 +9,19 @@ import {
   DialogTitle,
   toast,
 } from "@jeswr/suite-ui";
-import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
-import { useEffect, useRef, useState } from "react";
-import { emailAppLink, type HandoffPart, mailErrorMessage, unsentMessage } from "../lib/client";
-import type { DraftInput } from "../lib/model";
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { saveBlob } from "@/lib/native/save-file";
+import {
+  cappedBlob,
+  emailAppLink,
+  type HandoffPart,
+  MAX_HANDOFF_BYTES,
+  type MailClient,
+  mailErrorMessage,
+  unsentMessage,
+} from "../lib/client";
+import { type Draft, type DraftAttachment, MailError, mailHttpError } from "../lib/model";
+import { useMail } from "../state/mail-context";
 
 const TOO_LONG: Record<HandoffPart, string> = {
   text: "The text is too long to hand over. Copy it, then paste it into the new email.",
@@ -36,104 +46,171 @@ function CopyButton({ name, value }: { name: string; value: string }) {
   );
 }
 
-/** One file to save; its address lives as long as the link. */
-function SaveLink({ file, children }: { file: File; children: string }) {
-  const [href, setHref] = useState<string>();
-  useEffect(() => {
-    const url = downloadBlobUrl(file);
-    setHref(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-  return (
-    <a className="mail-action-link" href={href} download={file.name}>
-      {children}
-    </a>
-  );
+class FilesTooLarge extends Error {}
+
+/** Read at most one handover's worth of bytes, even if the sizes in the draft are wrong. */
+async function readFiles(
+  client: MailClient,
+  draft: Draft,
+  selection: readonly DraftAttachment[],
+  signal: AbortSignal,
+) {
+  let remaining = MAX_HANDOFF_BYTES;
+  const files: File[] = [];
+  for (const { url, name, contentType } of selection) {
+    signal.throwIfAborted();
+    const response = await client.binaryFetch(url, { cache: "no-store", signal });
+    if (!response.ok) throw mailHttpError(response.status);
+    const blob = await cappedBlob(response, remaining);
+    if (!blob) throw new FilesTooLarge();
+    remaining -= blob.size;
+    files.push(new File([blob], name, { type: contentType }));
+  }
+  // Another tab can reuse a removed file's address during any read, including a retry.
+  signal.throwIfAborted();
+  await client.draft(draft.iri, draft.etag);
+  return files;
 }
 
-/**
- * A link can't carry files to an email app. A phone's share sheet can, and so can a message saved
- * as a file; the files themselves are there for every other app.
- */
+/** Keep the warning beside the link even if the files are still loading or can't be read. */
 function HandoffFiles({
   message,
-  load,
+  warningId,
+  onChanged,
   onOpened,
+  copies,
 }: {
-  message: DraftInput;
-  load: () => Promise<File[]>;
+  message: Draft;
+  warningId: string;
+  onChanged: (failure: MailError) => void;
   onOpened: () => void;
+  copies: ReactNode;
 }) {
-  const [ready, setReady] = useState<{ files: File[]; whole: File | undefined }>();
+  const { client } = useMail();
+  const [ready, setReady] = useState<File[]>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const latest = useRef({ message, load });
-  latest.current = { message, load };
-  useEffect(() => {
-    // `attempt` reads them again after Try again.
+  const [separate, setSeparate] = useState(
+    () => message.attachments.reduce((total, file) => total + file.size, 0) > MAX_HANDOFF_BYTES,
+  );
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const current = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    // A retry reads the entire selection again and checks its version.
     void attempt;
-    let live = true;
+    const controller = new AbortController();
+    current.current = controller;
+    const { signal } = controller;
     setError("");
-    const { message, load } = latest.current;
-    load()
-      .then(async (files) => ({ files, whole: await unsentMessage(message, files) }))
-      .then(
-        (found) => live && setReady(found),
-        (failure: unknown) => live && setError(mailErrorMessage(failure)),
+    if (!separate) {
+      void readFiles(client, message, message.attachments, signal).then(
+        (files) => {
+          if (!signal.aborted) setReady(files);
+        },
+        (failure: unknown) => {
+          if (signal.aborted) return;
+          if (failure instanceof FilesTooLarge) setSeparate(true);
+          else if (failure instanceof MailError && failure.code === "conflict") onChanged(failure);
+          else setError(mailErrorMessage(failure));
+        },
       );
-    return () => {
-      live = false;
-    };
-  }, [attempt]);
-  if (error)
-    return (
-      <p role="alert">
-        The attached files couldn't be read. {error}{" "}
-        <Button variant="outline" size="sm" onClick={() => setAttempt((count) => count + 1)}>
-          Try again
-        </Button>
-      </p>
-    );
-  if (!ready) return <p role="status">Getting the attached files…</p>;
-  const { files, whole } = ready;
-  const shared = { files, title: message.subject, text: message.text };
-  const share = async () => {
+    }
+    return () => controller.abort();
+  }, [client, message, onChanged, attempt, separate]);
+
+  const save = async (attachment?: DraftAttachment, index = 0) => {
+    const signal = current.current?.signal;
+    if (!signal || signal.aborted || saving) return;
+    setSaving(true);
+    setSaveError("");
     try {
-      await navigator.share(shared);
-      onOpened();
+      const file = attachment
+        ? (ready?.[index] ?? (await readFiles(client, message, [attachment], signal))[0])
+        : await unsentMessage(message, ready ?? []);
+      signal.throwIfAborted();
+      if (!file) {
+        setSaveError("Couldn't make an email file. Save the attached files separately.");
+        return;
+      }
+      await saveBlob(file, file.name, file.type);
     } catch (failure) {
-      // Closing the share sheet is not a failure.
-      if (!(failure instanceof DOMException && failure.name === "AbortError"))
+      if (signal.aborted) return;
+      if (failure instanceof MailError && failure.code === "conflict") onChanged(failure);
+      else if (failure instanceof FilesTooLarge) setSaveError("This file is larger than 25 MB.");
+      else setSaveError(mailErrorMessage(failure));
+    } finally {
+      if (!signal.aborted) setSaving(false);
+    }
+  };
+
+  const shared = ready && { files: ready, title: message.subject, text: message.text };
+  const share = async (data: ShareData) => {
+    const signal = current.current?.signal;
+    try {
+      await navigator.share(data);
+      if (!signal?.aborted) onOpened();
+    } catch (failure) {
+      if (!signal?.aborted && !(failure instanceof DOMException && failure.name === "AbortError"))
         toast.error("Couldn't share the files. Save them here, then add them in your email app.");
     }
   };
+  const loading = !ready && !separate && !error;
   return (
     <section className="mail-handoff-files" aria-label="Attached files">
-      <p>Your email app opens without the attached files. Save them, then add them there:</p>
-      <ul>
-        {files.map((file, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: two files can have one name
-          <li key={index}>
-            <SaveLink file={file}>{file.name}</SaveLink>
+      <p id={warningId}>
+        Your email app opens without the attached files. Save them here and add them there.
+      </p>
+      {loading && <p role="status">Getting the attached files…</p>}
+      {separate && <p>These files add up to more than 25 MB. Save them one at a time.</p>}
+      {error && (
+        <p role="alert">
+          The attached files couldn't be read. {error}{" "}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={saving}
+            onClick={() => setAttempt((count) => count + 1)}
+          >
+            Try again
+          </Button>
+        </p>
+      )}
+      <ul id={`${warningId}-names`}>
+        {message.attachments.map((attachment, index) => (
+          <li key={attachment.url}>
+            <Button
+              variant="link"
+              size="sm"
+              disabled={loading || saving}
+              aria-label={`Save ${attachment.name}`}
+              onClick={() => void save(attachment, index)}
+            >
+              {attachment.name}
+            </Button>
           </li>
         ))}
       </ul>
-      {navigator.canShare?.(shared) && (
-        <p>
-          Or{" "}
-          <Button variant="outline" size="sm" onClick={() => void share()}>
+      {shared && navigator.canShare?.(shared) && (
+        <>
+          <Button variant="outline" size="sm" onClick={() => void share(shared)}>
             Share the message with its files
-          </Button>{" "}
-          and choose your email app. Add the addresses there:{" "}
-          <CopyButton name="To addresses" value={message.to.join(", ")} />
-        </p>
+          </Button>
+          <p>Sharing leaves out the addresses. Add them in your email app.</p>
+          <div className="mail-handoff">{copies}</div>
+        </>
       )}
-      {whole && (
+      {ready && (
         <p>
-          Or <SaveLink file={whole}>save the whole message as a file</SaveLink>. Some desktop email
-          apps, such as Outlook for Windows, open it ready to send.
+          You can also{" "}
+          <Button variant="link" size="sm" disabled={saving} onClick={() => void save()}>
+            save the whole message as a file
+          </Button>
+          . Some desktop email apps open it ready to send.
         </p>
       )}
+      {saving && <p role="status">Saving…</p>}
+      {saveError && <p role="alert">{saveError}</p>}
     </section>
   );
 }
@@ -144,15 +221,12 @@ function HandoffFiles({
  */
 export function Handoff({
   message,
-  files,
-  load,
+  onChanged,
   onSent,
   onClose,
 }: {
-  message: DraftInput;
-  files: readonly string[];
-  /** Reads the attached files. */
-  load: () => Promise<File[]>;
+  message: Draft;
+  onChanged: (failure: MailError) => void;
   onSent: () => void;
   onClose: () => void;
 }) {
@@ -167,6 +241,11 @@ export function Handoff({
     subject: [["subject", message.subject]],
   };
   const [opened, setOpened] = useState(false);
+  const warningId = useId();
+  const copy = (part: HandoffPart) =>
+    copies[part].map(
+      ([name, value]) => value && <CopyButton key={name} name={name} value={value} />,
+    );
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
@@ -177,18 +256,27 @@ export function Handoff({
         </DialogDescription>
         {paste.map((part) => (
           <p key={part}>
-            {TOO_LONG[part]}{" "}
-            {copies[part].map(
-              ([name, value]) => value && <CopyButton key={name} name={name} value={value} />,
-            )}
+            {TOO_LONG[part]} {copy(part)}
           </p>
         ))}
-        {files.length > 0 && (
-          <HandoffFiles message={message} load={load} onOpened={() => setOpened(true)} />
+        {message.attachments.length > 0 && (
+          <HandoffFiles
+            message={message}
+            warningId={warningId}
+            onChanged={onChanged}
+            onOpened={() => setOpened(true)}
+            copies={!paste.includes("addresses") && copy("addresses")}
+          />
         )}
         <div className="mail-handoff">
           <Button asChild variant={opened ? "outline" : "default"}>
-            <a href={href} onClick={() => setOpened(true)}>
+            <a
+              href={href}
+              onClick={() => setOpened(true)}
+              aria-describedby={
+                message.attachments.length ? `${warningId} ${warningId}-names` : undefined
+              }
+            >
               Open email app
             </a>
           </Button>

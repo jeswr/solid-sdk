@@ -29,6 +29,7 @@ import { downloadMessage } from "../state/files";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
 import { MailAsync } from "./async";
 import { MailAttachments } from "./attachments";
+import { useFileAction } from "./file-action";
 import { ConfirmDeleteForever, FilingButtons } from "./filing";
 import {
   comingNext,
@@ -53,19 +54,18 @@ const isInvitation = ({ contentType, name, size }: AttachmentView) =>
   size <= 1024 * 1024 && (/^text\/calendar\b/i.test(contentType) || /\.ics$/i.test(name));
 
 function OriginalDownload({ url }: { url: string }) {
-  const { client } = useMail();
-  const [busy, setBusy] = useState(false);
+  const { client, run, progress, setProgress } = useFileAction();
   return (
     <button
       type="button"
       className="mail-action-link"
-      disabled={busy}
-      onClick={() => {
-        setBusy(true);
-        void downloadMessage(client, url)
-          .catch((error: unknown) => toast.error(mailErrorMessage(error)))
-          .finally(() => setBusy(false));
-      }}
+      disabled={!!progress}
+      onClick={() =>
+        void run(async (_signal, check) => {
+          setProgress("Saving…");
+          await downloadMessage(client, url, check);
+        })
+      }
     >
       Download the original message
     </button>
@@ -112,6 +112,7 @@ function MessageCard({
   useEffect(() => {
     if (expandAll !== undefined) setOpen(expandAll);
   }, [expandAll]);
+  if (printing && message.draft) return null;
   const visible = printing || open;
   const said = message.quoted.segments
     .filter((s) => s.kind === "body" || s.kind === "signature")
@@ -126,7 +127,7 @@ function MessageCard({
     .join("")
     .toUpperCase();
   return (
-    <article className="mail-message">
+    <article className="mail-message" data-draft={message.draft || undefined}>
       <button
         type="button"
         className="mail-message-header"
@@ -330,17 +331,18 @@ export function ThreadView({
     nowReading(iri);
   }, [iri]);
   // Drafts is a list of messages to go on writing. One with several drafts shows them first.
-  const drafts = folder === "drafts" ? (state.data?.messages.filter((m) => m.draft) ?? []) : [];
+  const inDrafts = folder === "drafts";
+  const drafts = inDrafts ? (state.data?.messages.filter((m) => m.draft) ?? []) : [];
   const editing = drafts.length === 1 ? drafts[0]?.iri : undefined;
   useEffect(() => {
     if (editing) router.replace(`/mail/compose?draft=${encodeRef(editing)}`);
   }, [editing, router]);
   useEffect(() => {
     // Offline nothing can be saved, so it waits for the connection.
-    if (!state.data || editing || !online || markedRead.current === iri) return;
+    if (!state.data || inDrafts || !online || markedRead.current === iri) return;
     markedRead.current = iri;
     if (unread?.length) void markRead(unread, true, iri);
-  }, [iri, state.data, unread, markRead, editing, online]);
+  }, [iri, state.data, unread, markRead, inDrafts, online]);
   useEffect(() => {
     if (!state.data || editing || opened.current === iri) return;
     opened.current = iri;
@@ -383,7 +385,7 @@ export function ThreadView({
   };
   return (
     <section className="mail-thread" aria-label="Conversation" ref={section}>
-      {!state.data?.messages.some((m) => !m.draft) && (
+      {(inDrafts || !state.data?.messages.some((m) => !m.draft)) && (
         <ThreadShortcuts next={() => step(1)} previous={() => step(-1)} close={close} />
       )}
       {beside && (
@@ -396,7 +398,7 @@ export function ThreadView({
           if (editing) return <p className="mail-muted">Opening your draft…</p>;
           // Thread actions leave reply drafts alone: a draft stays only in Drafts, and its
           // version stays the one an open Compose holds.
-          const sent = thread.messages.filter((m) => !m.draft);
+          const sent = inDrafts ? [] : thread.messages.filter((m) => !m.draft);
           const iris = sent.map((m) => m.iri);
           const starred = sent.some((m) => m.starred);
           const labels = [...new Set(thread.messages.flatMap((m) => m.labels))];
@@ -437,27 +439,29 @@ export function ThreadView({
                   Back
                 </Link>
                 {sent.length > 0 && (
-                  <FilingButtons
-                    from={from}
-                    onMove={move}
-                    onDeleteForever={() => setDeleting(true)}
-                  />
+                  <>
+                    <FilingButtons
+                      from={from}
+                      onMove={move}
+                      onDeleteForever={() => setDeleting(true)}
+                    />
+                    <IconButton
+                      label="Mark unread"
+                      variant="ghost"
+                      onClick={() => void actions.markRead(iris, false, iri)}
+                    >
+                      <MailOpen size={18} aria-hidden="true" />
+                    </IconButton>
+                    <IconButton
+                      label={starred ? "Unstar thread" : "Star thread"}
+                      variant="ghost"
+                      aria-pressed={starred}
+                      onClick={() => void actions.star(iris, !starred, iri)}
+                    >
+                      <Star size={18} fill={starred ? "currentColor" : "none"} aria-hidden="true" />
+                    </IconButton>
+                  </>
                 )}
-                <IconButton
-                  label="Mark unread"
-                  variant="ghost"
-                  onClick={() => void actions.markRead(iris, false, iri)}
-                >
-                  <MailOpen size={18} aria-hidden="true" />
-                </IconButton>
-                <IconButton
-                  label={starred ? "Unstar thread" : "Star thread"}
-                  variant="ghost"
-                  aria-pressed={starred}
-                  onClick={() => void actions.star(iris, !starred, iri)}
-                >
-                  <Star size={18} fill={starred ? "currentColor" : "none"} aria-hidden="true" />
-                </IconButton>
               </div>
               {latest && (
                 <ThreadShortcuts
@@ -489,58 +493,62 @@ export function ThreadView({
                 />
               )}
               <AppHeading level={beside ? 2 : 1} tabIndex={-1}>
-                {thread.subject}
+                {thread.messages[0]?.draft
+                  ? (thread.messages.find((m) => !m.draft)?.subject ?? thread.subject)
+                  : thread.subject}
               </AppHeading>
-              <div className="mail-chips">
-                {labels.map((iri) => {
-                  const folder = folders.data?.find((f) => f.iri === iri);
-                  const draftOnly = !!folder && !folder.system && !sentLabels.has(iri);
-                  return (
-                    folder && (
-                      <Badge
-                        variant="secondary"
-                        className="mail-chip"
-                        key={iri}
-                        {...(draftOnly ? { title: DRAFT_LABEL_NOTE } : {})}
-                      >
-                        {folder.title}
-                        {draftOnly && (
-                          <span className="sr-only">{`, ${DRAFT_LABEL_NOTE.toLowerCase()}`}</span>
-                        )}
-                        {!folder.system && sentLabels.has(iri) && (
-                          <IconButton
-                            size="icon-sm"
-                            label={`Remove ${folder.title} label`}
-                            variant="ghost"
-                            onClick={(event) => {
-                              focusBeside(event.currentTarget);
-                              void label(iri, false);
-                            }}
-                          >
-                            <X size={14} aria-hidden="true" />
-                          </IconButton>
-                        )}
-                      </Badge>
-                    )
-                  );
-                })}
-                {folders.data?.some((f) => !f.system && !sentLabels.has(f.iri)) && (
-                  <Select value="" onValueChange={(value) => void label(value, true)}>
-                    <SelectTrigger aria-label="Add label">
-                      <SelectValue placeholder="Add label" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {folders.data
-                        .filter((f) => !f.system && !sentLabels.has(f.iri))
-                        .map((f) => (
-                          <SelectItem key={f.iri} value={f.iri}>
-                            {f.title}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
+              {!inDrafts && (
+                <div className="mail-chips">
+                  {labels.map((iri) => {
+                    const folder = folders.data?.find((f) => f.iri === iri);
+                    const draftOnly = !!folder && !folder.system && !sentLabels.has(iri);
+                    return (
+                      folder && (
+                        <Badge
+                          variant="secondary"
+                          className="mail-chip"
+                          key={iri}
+                          {...(draftOnly ? { title: DRAFT_LABEL_NOTE } : {})}
+                        >
+                          {folder.title}
+                          {draftOnly && (
+                            <span className="sr-only">{`, ${DRAFT_LABEL_NOTE.toLowerCase()}`}</span>
+                          )}
+                          {!folder.system && sentLabels.has(iri) && (
+                            <IconButton
+                              size="icon-sm"
+                              label={`Remove ${folder.title} label`}
+                              variant="ghost"
+                              onClick={(event) => {
+                                focusBeside(event.currentTarget);
+                                void label(iri, false);
+                              }}
+                            >
+                              <X size={14} aria-hidden="true" />
+                            </IconButton>
+                          )}
+                        </Badge>
+                      )
+                    );
+                  })}
+                  {folders.data?.some((f) => !f.system && !sentLabels.has(f.iri)) && (
+                    <Select value="" onValueChange={(value) => void label(value, true)}>
+                      <SelectTrigger aria-label="Add label">
+                        <SelectValue placeholder="Add label" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {folders.data
+                          .filter((f) => !f.system && !sentLabels.has(f.iri))
+                          .map((f) => (
+                            <SelectItem key={f.iri} value={f.iri}>
+                              {f.title}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+              )}
               {thread.messages.length > 1 && (
                 <Button
                   className="mail-expand"

@@ -1,12 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it, vi } from "vitest";
 import { MailClient } from "../src/apps/mail/lib/client";
 import {
   attachToDraft,
+  documentOf,
   MAX_DRAFT_ATTACHMENTS,
   MailError,
   type SavedDraft,
+  sameTriples,
 } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
@@ -23,6 +26,73 @@ const file = (name: string, body = "hello", type = "text/plain") =>
   new File([body], name, { type });
 
 describe("draft attachments", () => {
+  it("invalidates the old version on pods that derive it from the draft contents, even for identical file details", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { client, pod, saved } = await setup();
+      const sparse = await client.store.load(documentOf(saved.iri));
+      sparse.mailbox.message(saved.iri).dateSent = undefined;
+      await client.store.save(sparse);
+      const first = await client.attachToDraft(
+        { iri: saved.iri, etag: sparse.etag },
+        file("plans.txt", "first"),
+      );
+      const before = await client.draft(first.iri);
+      expect(before.updated.getTime()).toBe(Date.now());
+      const snapshot = await client.store.load(documentOf(first.iri));
+      const reader = new MailClient(pod.fetch, root);
+      // A pod may legitimately return the previous validator for identical RDF.
+      vi.spyOn(reader.store, "load").mockImplementation(async (...args) => {
+        const current = await client.store.load(...args);
+        if (sameTriples(current.mailbox, snapshot.mailbox)) current.etag = snapshot.etag;
+        return current;
+      });
+      const empty = await client.detachFromDraft(first, before.attachments[0]?.url as string);
+      const next = await client.attachToDraft(empty, file("plans.txt", "later"));
+      expect((await reader.draft(next.iri)).attachments).toEqual(before.attachments);
+      await expect(reader.draft(first.iri, first.etag)).rejects.toMatchObject({ code: "conflict" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not accept a cached version after a different tab has replaced the file", async () => {
+    const { client, pod, saved } = await setup();
+    const first = await client.attachToDraft(saved, file("agenda.txt"));
+    const original = await client.draft(first.iri);
+    const url = documentOf(first.iri);
+    const previous = await pod.fetch(url);
+    const reader = new MailClient(async (target, init) => {
+      if (String(target) === url && init?.cache !== "no-store") return previous.clone();
+      return pod.fetch(target, init);
+    }, root);
+    const empty = await client.detachFromDraft(first, original.attachments[0]?.url as string);
+    await client.attachToDraft(empty, file("payroll.txt", "other"));
+    await expect(reader.draft(first.iri, first.etag)).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("uses the exact document version for each preview and refuses weak versions for export", async () => {
+    const { client, saved } = await setup();
+    const next = await client.attachToDraft(saved, file("notes.txt"));
+    const url = documentOf(saved.iri);
+    const load = client.store.load.bind(client.store);
+    const original = await client.draft(saved.iri);
+    for (const iri of [saved.iri, original.thread]) {
+      const { messages } = await client.thread(iri);
+      expect(messages[0]?.attachments[0]?.draft).toEqual(next);
+    }
+    let tag: string | null = 'W/"weak"';
+    vi.spyOn(client.store, "load").mockImplementation(async (...args) => {
+      const loaded = await load(...args);
+      return loaded.url === url ? { ...loaded, etag: tag } : loaded;
+    });
+    await expect(client.draft(next.iri, tag)).rejects.toMatchObject({ code: "no-validator" });
+    tag = null;
+    const preview = (await client.thread(original.thread)).messages[0]?.attachments[0];
+    expect(preview?.draft).toEqual({ iri: next.iri, etag: null });
+    await expect(client.draft(next.iri, null)).rejects.toMatchObject({ code: "conflict" });
+  });
+
   it("attaches, lists, shows in the conversation, removes and discards files", async () => {
     const { client, pod, saved } = await setup();
     let next = await client.attachToDraft(saved, file("notes.txt"));
@@ -294,6 +364,83 @@ describe("draft attachments", () => {
 });
 
 describe("draft attachment clean-up", () => {
+  it("recovers the version and keeps the bytes if the pod saves the draft but the reply is lost", async () => {
+    const { pod, client, saved } = await setup();
+    const url = documentOf(saved.iri);
+    let lost = false;
+    const tab = new MailClient(async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (!lost && String(input) === url && init?.method === "PUT" && response.ok) {
+        lost = true;
+        throw new TypeError("Lost reply");
+      }
+      return response;
+    }, root);
+    const next = await tab.attachToDraft(saved, file("plans.txt", "My plans"));
+    expect(lost).toBe(true);
+    const stored = await client.draft(saved.iri);
+    expect(stored.attachments).toHaveLength(1);
+    expect(next.etag).toBe(stored.etag);
+    expect(next.etag).not.toBe(saved.etag);
+    expect(await (await pod.fetch(stored.attachments[0]?.url as string)).text()).toBe("My plans");
+    await tab.saveDraft(account, { ...input, text: "More words" }, next);
+    expect((await client.draft(saved.iri)).text).toBe("More words");
+  });
+
+  it.each([
+    "unreachable",
+    "edited",
+    "still pending",
+  ])("keeps an uncertain upload when the draft is %s", async (state) => {
+    const { pod, client, saved } = await setup();
+    const url = documentOf(saved.iri);
+    let request: RequestInit | undefined;
+    const tab = new MailClient(async (target, init) => {
+      if (String(target) === url) {
+        if (request && state === "unreachable") return new Response(null, { status: 503 });
+        if (init?.method === "PUT") {
+          request = init;
+          if (state !== "still pending") await pod.fetch(target, init);
+          if (state === "edited")
+            await client.saveDraft(
+              account,
+              { ...input, text: "Later edit" },
+              await client.draft(saved.iri),
+            );
+          throw new TypeError("Lost reply");
+        }
+      }
+      return pod.fetch(target, init);
+    }, root);
+    await expect(tab.attachToDraft(saved, file("plans.txt", "Kept"))).rejects.toThrow(MailError);
+    expect(request).toBeDefined();
+    if (state === "still pending") expect((await pod.fetch(url, request)).ok).toBe(true);
+    const stored = await client.draft(saved.iri);
+    expect(stored.text).toBe(state === "edited" ? "Later edit" : input.text);
+    expect(await (await pod.fetch(stored.attachments[0]?.url as string)).text()).toBe("Kept");
+  });
+
+  it("only cleans up a refused upload under its own file version", async () => {
+    const { client, saved } = await setup();
+    const remove = vi.fn(async () => undefined);
+    vi.spyOn(client.store, "save").mockRejectedValueOnce(new MailError("conflict", 412));
+    await expect(
+      attachToDraft(
+        client.store,
+        client.root(account),
+        root,
+        account,
+        saved,
+        { name: "a.txt", contentType: "text/plain", data: file("a.txt") },
+        remove,
+      ),
+    ).rejects.toMatchObject({ code: "conflict" });
+    expect(remove).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("attachments/"),
+      expect.any(String),
+    );
+  });
+
   it("keeps the new version when deleting a removed file fails, retrying once", async () => {
     const { client, pod, saved } = await setup();
     const next = await client.attachToDraft(saved, file("a.txt"));

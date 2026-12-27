@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -696,10 +697,11 @@ export function useMailActions() {
    * back to the Inbox.
    */
   const move = async (conversations: readonly Conversation[], place: Place, from?: string) => {
+    if (from === "drafts") return false;
     const threads = conversations.map(({ iri }) => iri);
     const shown = new Map(threads.map((iri) => [iri, rows.get(iri)]));
     const changes = threads.map((iri) => change(iri, { place }));
-    const before = new Map<string, Placement>();
+    const before = new Map<string, Map<string, MessageChange>>();
     const id = `mail-move-${crypto.randomUUID()}`;
     let offered = false;
     let taken = false;
@@ -708,10 +710,7 @@ export function useMailActions() {
       taken = true;
       const back = await run(
         changes.map((change) => undone(change, shown.get(change.thread))),
-        () =>
-          save(before.keys(), (thread) =>
-            (before.get(thread) as Placement).map(({ iri, places }) => [iri, { places }]),
-          ),
+        () => save(before.keys(), (thread) => before.get(thread) as Map<string, MessageChange>),
         "put back",
       );
       if (back.size) throw new Error("Some mail couldn't be moved back");
@@ -729,15 +728,14 @@ export function useMailActions() {
           threads,
           (thread, messages) => {
             const moves = placement(messages, place, from);
-            const moving = new Set(moves.filter(({ placed }) => !placed).map(({ iri }) => iri));
+            const original = new Map(messages.map(({ iri, labels }) => [iri, placesOf(labels)]));
+            const undo = new Map<string, MessageChange>();
+            for (const { iri, placed, places } of moves) {
+              if (!placed)
+                undo.set(iri, { places: original.get(iri) as Place[], ifPlaces: places });
+            }
             // Kept even when the move fails part way, so Undo can repair either outcome.
-            if (moving.size)
-              before.set(
-                thread,
-                messages
-                  .filter(({ iri }) => moving.has(iri))
-                  .map(({ iri, labels }) => ({ iri, places: placesOf(labels) })),
-              );
+            if (undo.size) before.set(thread, undo);
             return moves.map(({ iri, places }) => [iri, { places }]);
           },
           () => {

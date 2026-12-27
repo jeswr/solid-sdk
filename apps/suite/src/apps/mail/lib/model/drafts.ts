@@ -1,12 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import { mailtos } from "@jeswr/pod-connectors/mail";
 import { DataFactory } from "n3";
 import { Attachment } from "./attachment.js";
 import { attachmentViews } from "./client-support.js";
 import { hasStoredValue } from "./helpers.js";
-import { type LoadedMail, MailError, type MailStore } from "./io.js";
+import { type LoadedMail, MailError, type MailStore, sameTriples, strongVersion } from "./io.js";
 import type { Message } from "./message.js";
 import { attachmentUrl, documentOf, mailDocument, systemFolderDocument } from "./paths.js";
 import { Predicates, SCHEMA } from "./vocab.js";
@@ -257,8 +258,14 @@ async function loadDraft(store: MailStore, root: string, iri: string, etag?: str
   if (etag !== undefined && !unchanged(store, loaded, etag)) throw new MailError("conflict", 412);
   return { loaded, message };
 }
-export async function readDraft(store: MailStore, root: string, iri: string): Promise<Draft> {
-  const { loaded, message } = await loadDraft(store, root, iri);
+export async function readDraft(
+  store: MailStore,
+  root: string,
+  iri: string,
+  expected?: string | null,
+): Promise<Draft> {
+  const { loaded, message } = await loadDraft(store, root, iri, expected);
+  if (expected !== undefined && !strongVersion(loaded.etag)) throw new MailError("no-validator", 0);
   return {
     iri,
     thread: message.partOfThread ?? iri,
@@ -436,8 +443,8 @@ export interface DraftAttachmentInput {
 }
 /**
  * Stores a file and lists it on the draft, under the caller's ETag. The binary is written first
- * (If-None-Match); if the draft changed meanwhile, the binary is removed again and the save fails
- * with `conflict`, so a draft never lists a file that isn't there.
+ * (If-None-Match). A lost reply may mean the file is already listed, or the save is still
+ * on its way. Only clean up a refused save, and only under the version of our own upload.
  */
 export async function attachToDraft(
   store: MailStore,
@@ -463,11 +470,12 @@ export async function attachToDraft(
     throw new TypeError(`A draft can have at most ${MAX_DRAFT_ATTACHMENTS} attachments`);
   const id = draft.iri.slice(`${root}messages/`.length, -".ttl#it".length);
   let url = "";
+  let uploaded: string | null;
   for (let index = 0; ; index++) {
     url = attachmentUrl(storage, account, id, index);
     if (existing.has(url)) continue;
     try {
-      await store.write(url, file.data, contentType, null, false);
+      uploaded = await store.write(url, file.data, contentType, null, false);
       break;
     } catch (error) {
       // An earlier failed attach can leave a file behind; use the next free name.
@@ -484,10 +492,23 @@ export async function attachToDraft(
   metadata.name = name;
   metadata.contentType = contentType;
   metadata.size = file.data.size;
+  // A replacement can reuse the address, name, type and size. Advance the draft's edit
+  // time even within one clock tick so content-based validators see a different document.
+  message.dateSent = new Date(Math.max(Date.now(), (message.dateSent?.getTime() ?? 0) + 1));
   try {
     await store.saveVersion(loaded);
   } catch (error) {
-    await remove(url, null).catch(() => undefined);
+    const stored = await store.load(loaded.url).catch(() => undefined);
+    // A later edit may also list this file. Never adopt that edit's version unseen.
+    if (stored && sameTriples(stored.mailbox, loaded.mailbox))
+      return { iri: draft.iri, etag: stored.etag, url };
+    if (
+      error instanceof MailError &&
+      (error.code === "conflict" || error.code === "forbidden") &&
+      strongVersion(uploaded) &&
+      stored?.mailbox.findMessage(draft.iri)?.attachments.has(url) === false
+    )
+      await remove(url, uploaded).catch(() => undefined);
     throw error;
   }
   return { iri: draft.iri, etag: loaded.etag, url };

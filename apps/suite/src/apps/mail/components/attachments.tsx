@@ -3,13 +3,14 @@
 "use client";
 import { Button, toast } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
 import { encodeRef } from "@/lib/refs";
 import { type AttachmentView, isForbidden, mailErrorMessage } from "../lib/client";
 import { attachmentBlob, saveToDrive } from "../state/files";
 import { useMail } from "../state/mail-context";
 import { MailAttachment } from "./attachment";
+import { useFileAction } from "./file-action";
 
 /** The files that are missing, by name while there are few of them. */
 function missing(names: readonly string[], what: string, denied: boolean): string {
@@ -18,46 +19,45 @@ function missing(names: readonly string[], what: string, denied: boolean): strin
   return `${subject} couldn't be ${what}.${denied ? " You don't have access." : ""}`;
 }
 
-/** A message's files, and what can be done with all of them at once. */
-export function MailAttachments({
-  attachments,
-  subject,
-}: {
+interface Files {
   attachments: readonly AttachmentView[];
   /** Names the archive that holds them all. */
   subject: string;
-}) {
-  const { client, session } = useMail();
-  const [progress, setProgress] = useState("");
-  /** Set at once: a second press can come before the page shows the first one. */
-  const busy = useRef(false);
+}
+
+/** A draft can reuse an address even for another file with the same name and size. */
+export function MailAttachments(props: Files) {
+  const { session, account } = useMail();
+  const key = JSON.stringify([session.webId, session.storageUrl, account, props.attachments]);
+  return <MessageFiles key={key} {...props} />;
+}
+
+function MessageFiles({ attachments, subject }: Files) {
+  const { client, session, run, progress, setProgress, pending } = useFileAction();
   /** What an earlier try couldn't save, so that trying again doesn't copy the others twice. */
   const [left, setLeft] = useState<readonly AttachmentView[]>();
-  const run = async (work: () => Promise<void>) => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      await work();
-    } catch (error) {
-      toast.error(mailErrorMessage(error));
-    } finally {
-      busy.current = false;
-      setProgress("");
-    }
-  };
   const save = () =>
-    run(async () => {
+    run(async (signal, check) => {
       const files = left ?? attachments;
       setProgress(`Saving 1 of ${files.length}…`);
       const { folder, failed } = await saveToDrive(
         session,
         files,
-        (file) => attachmentBlob(client, file),
+        (file) => attachmentBlob(client, file, signal),
+        { signal, pending },
         (index) => setProgress(`Saving ${index + 1} of ${files.length}…`),
       );
+      check();
       const names = failed.map(({ file }) => file.name);
       const denied = failed.find(({ error }) => isForbidden(error));
       const saved = files.length - failed.length;
+      if (pending.size) {
+        setLeft(failed.map(({ file }) => file));
+        toast.error(
+          `${saved ? `Saved ${saved} of ${files.length} files. ` : ""}Couldn't check whether Drive saved ${names.map((name) => `“${name}”`).join(", ")}.${denied ? " You don't have access." : ""} Try again.`,
+        );
+        return;
+      }
       if (!saved) {
         toast.error(`No files were saved. ${mailErrorMessage((denied ?? failed[0])?.error)}`);
         return;
@@ -74,12 +74,13 @@ export function MailAttachments({
       else toast.success(saved === 1 ? "1 file saved" : `${saved} files saved`, { action });
     });
   const download = () =>
-    run(async () => {
+    run(async (signal, check) => {
       setProgress(`Preparing 1 of ${attachments.length}…`);
       const { buildZip, uniqueZipName, ZipLimitError } = await import(
         "@/apps/drive/lib/download/zip"
       );
       const taken = new Set<string>();
+      const byUrl = new Map(attachments.map((file) => [file.url, file]));
       const entries = attachments.map((file) => ({
         url: file.url,
         path: uniqueZipName(file.name, "file", taken),
@@ -90,8 +91,9 @@ export function MailAttachments({
       // The archive reports the names of skipped files. Keep the reason here for the reader.
       let denied = false;
       const read = async (url: string) => {
+        check();
         try {
-          return await attachmentBlob(client, { url });
+          return await attachmentBlob(client, byUrl.get(url) as AttachmentView, signal);
         } catch (error) {
           if (isForbidden(error)) denied = true;
           throw error;
@@ -99,10 +101,12 @@ export function MailAttachments({
       };
       try {
         archive = await buildZip({ read }, entries, {
+          signal,
           onProgress: ({ done }) =>
             setProgress(`Preparing ${Math.min(done + 1, total)} of ${total}…`),
         });
       } catch (error) {
+        check();
         toast.error(
           error instanceof ZipLimitError
             ? "These files are too large to download together. Download them one at a time."
@@ -113,7 +117,9 @@ export function MailAttachments({
         return;
       }
       const name = `${uniqueZipName(subject, "folder", new Set())}.zip`;
+      check();
       const finished = await saveBlob(archive.blob, name, "application/zip");
+      check();
       const { failed } = archive;
       if (finished && failed.length)
         toast.error(

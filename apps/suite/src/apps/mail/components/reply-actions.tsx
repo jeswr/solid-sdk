@@ -9,18 +9,18 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   IconButton,
-  toast,
 } from "@jeswr/suite-ui";
 import { Ellipsis, Forward, Reply, ReplyAll } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { CREATE_PARAM } from "@/shell/lib/registry";
-import { mailErrorMessage, type ReplyMode } from "../lib/client";
+import type { ReplyMode } from "../lib/client";
+import { eventFromMail } from "../state/calendar";
 import { downloadMessage } from "../state/files";
-import { useMail } from "../state/mail-context";
 import { useContactPage } from "../state/people";
+import { useFileAction } from "./file-action";
 
 /** Where a reply, reply-all or forward of a message is composed. */
 export function replyHref(iri: string, mode: ReplyMode): string {
@@ -88,19 +88,8 @@ export function ReplyActions({
   onPrint?: (() => void) | undefined;
 }) {
   const router = useRouter();
-  const { client } = useMail();
-  const downloading = useRef(false);
-  const download = async (url: string) => {
-    if (downloading.current) return;
-    downloading.current = true;
-    try {
-      await downloadMessage(client, url);
-    } catch (error) {
-      toast.error(mailErrorMessage(error));
-    } finally {
-      downloading.current = false;
-    }
-  };
+  const { client, session, run } = useFileAction();
+  const download = (url: string) => run((_signal, check) => downloadMessage(client, url, check));
   const [shown, setShown] = useState(false);
   const email = sender?.address ?? sender?.name;
   const known = email?.includes("@") ? email : undefined;
@@ -120,13 +109,15 @@ export function ReplyActions({
       .replace(/\s+/g, " ")
       .trim()
       .replace(/^(?:re\s*:\s*)+/i, "");
-    const people = eventGuest(email);
-    const params = new URLSearchParams({
-      name: Array.from(name).slice(0, 500).join(""),
-      ...(people ? { people } : {}),
-      text: [excerpt(text), `Open the email: ${conversation(thread)}`].filter(Boolean).join("\n\n"),
-    });
-    router.push(`/calendar/e/new?${params}`);
+    router.push(
+      eventFromMail(
+        session,
+        Array.from(name).slice(0, 500).join(""),
+        `Open the email: ${conversation(thread)}`,
+        excerpt(text),
+        eventGuest(email),
+      ),
+    );
   };
   return (
     <>
