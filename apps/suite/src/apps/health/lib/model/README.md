@@ -25,6 +25,10 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   The target weight is a single `schema:value` in kilograms.
 - `addRecord`, `records`, `Reminder`: health records, conditions, medications and immunisations,
   with names/notes and `sched:Reminder` timestamps. Reminder delivery belongs to HLT-01.
+- Each new Health dose keeps its medicine name and prescribed directions on the action with
+  `Details.name` and `Details.note`. A later prescription at the same address can differ.
+  Show earlier instructions for review and keep their answers separate from the new schedule.
+  Doses without these details still use the statement link and the recorded due time.
 - `gpxToWorkout`, `workouts`: ordered route points and segment-aware distance; also read
   `schema:ExerciseAction` connector documents. See root `QUESTIONS.md` for the vocabulary choice.
   A workout added by hand is one document, `workouts/<id>.ttl`, of the same shape without points

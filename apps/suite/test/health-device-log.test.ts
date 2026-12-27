@@ -15,7 +15,13 @@ import {
   waiting,
   writeManual,
 } from "../src/apps/health/lib/browser/pending";
-import { doseRange, loadDoses, logDoses, removeDose } from "../src/apps/health/lib/data/doses";
+import {
+  doseRange,
+  loadDoses,
+  logDoses,
+  removeDose,
+  scheduledDoses,
+} from "../src/apps/health/lib/data/doses";
 import type { HealthStore } from "../src/apps/health/lib/data/metrics";
 import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
@@ -509,7 +515,7 @@ it("does not split a paired reading when there is one space in the month", async
   await expect(writeManual(store, owner, manualReadings(store, reading))).rejects.toThrow("10,000");
   expect(write).not.toHaveBeenCalled();
 });
-async function medicine() {
+async function medicine(dose = "") {
   const { fetch } = createDemoPod({ root });
   const reads: string[] = [];
   const store = createHealthDataStore(
@@ -522,7 +528,7 @@ async function medicine() {
   );
   const draft = {
     name: "Example",
-    dose: "",
+    dose,
     note: "",
     date: "2026-10-01",
     frequency: "daily",
@@ -553,6 +559,50 @@ async function medicine() {
   reads.length = 0;
   return { store, record, entry, reads, logged: () => loadDoses(store, doseRange(new Date(at))) };
 }
+it("does not credit a different regimen installed between the last prescription read and PUT", async () => {
+  const { store, entry, record, logged } = await medicine("5 mg");
+  keepEntry(account, entry);
+  const write = store.write;
+  vi.spyOn(store, "write").mockImplementationOnce(async (...args) => {
+    await saveRecord(
+      store,
+      owner,
+      "medications",
+      "example",
+      { ...record, dose: "10 mg" },
+      { etag: entry.etag as string },
+      new Date(at),
+    );
+    return write(...args);
+  });
+  await sendEntry(store, account, entry);
+  const [current] = await loadRecords(store, "medications");
+  if (!current) throw new Error("Missing prescription");
+  const answers = await logged();
+  const window = doseRange(new Date(at));
+  const state = (prescription: typeof record) =>
+    scheduledDoses(prescription, answers, window.start, window.end, new Date(at)).find(
+      ({ scheduledAt }) => scheduledAt.toISOString() === entry.scheduledAt,
+    );
+  expect(current.dose).toBe("10 mg");
+  expect(state(current)?.dose).toBeNull();
+  expect(state(record)?.state).toBe("taken");
+  expect(answers).toHaveLength(1);
+  // Answering the new prescription keeps the original available for review.
+  await keepAndSend(store, { ...entry, id: `dose-${crypto.randomUUID()}`, etag: current.etag });
+  const both = await logged();
+  expect(both).toHaveLength(2);
+  expect(both.map(({ regimen }) => regimen?.directions.split(" · ")[0]).sort()).toEqual([
+    "10 mg",
+    "5 mg",
+  ]);
+  if (!answers[0]) throw new Error("Lost the original dose");
+  await removeDose(store, answers[0]);
+  expect(await logged()).toMatchObject([
+    { regimen: { directions: expect.stringContaining("10 mg") } },
+  ]);
+});
+
 it("rechecks both the medicine and the scheduled dose before sending, including across months", async () => {
   const { store, entry, logged, record } = await medicine();
   await keepAndSend(store, entry);

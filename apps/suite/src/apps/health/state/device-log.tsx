@@ -22,14 +22,12 @@ import {
   LogConflict,
   type PendingDose,
   type PendingEntry,
-  pendingDose,
   sendEntry,
   stillWaiting,
   undoEntry,
   waiting,
 } from "../lib/browser/pending";
 import { HEALTH_PENDING_PREFIX } from "../lib/browser/pending-key";
-import type { DoseRecord } from "../lib/data/doses";
 import { CATALOGUE, type HealthStore } from "../lib/data/metrics";
 import { momentLabel, readingText } from "../lib/format";
 import { HealthPrivacyError } from "../lib/model/privacy";
@@ -65,7 +63,7 @@ export function useDeviceLog(
   const [problem, setProblem] = useState("");
   const [list, setList] = useState(none);
   const [sending, setSending] = useState(false);
-  const [sentDoses, setSentDoses] = useState<DoseRecord[]>([]);
+  const [sentDoses, setSentDoses] = useState<PendingDose[]>([]);
   const [failures, setFailures] = useState(new Map<string, Error>());
   const busy = useRef(false);
   const transfer = useRef<{
@@ -174,7 +172,7 @@ export function useDeviceLog(
       busy.current = true;
       setSending(true);
       const errors = new Map<string, Error>();
-      const sent: DoseRecord[] = [];
+      const sent: PendingDose[] = [];
       try {
         await mutate(
           async () => {
@@ -191,8 +189,7 @@ export function useDeviceLog(
                 );
                 const current = { entry, done, undo: false };
                 transfer.current = current;
-                if ((await done) && !current.undo && entry.type === "dose")
-                  sent.push(pendingDose(store, entry));
+                if ((await done) && !current.undo && entry.type === "dose") sent.push(entry);
               } catch (error) {
                 errors.set(
                   entry.id,

@@ -4,10 +4,29 @@
 import { Button } from "@jeswr/suite-ui";
 import { Check, Clock, Pill, SkipForward, Undo2 } from "lucide-react";
 import { type MouseEvent, useCallback, useEffect, useRef } from "react";
-import type { ScheduledDose } from "../lib/data/doses";
+import type { DoseRecord, ScheduledDose } from "../lib/data/doses";
 import { shift } from "../lib/diary-time";
 import { momentLabel, timeLabel } from "../lib/format";
 import type { useDoses } from "../state/doses";
+
+export function DoseReview({ entries, now }: { entries: DoseRecord[]; now: Date }) {
+  if (!entries.length) return null;
+  return (
+    <details className="hlt-info-note">
+      <summary>
+        Review {entries.length} {entries.length === 1 ? "dose" : "doses"} under earlier instructions
+      </summary>
+      <p>These entries are separate from the current schedule.</p>
+      <ul>
+        {entries.map(({ iri, regimen, outcome, at }) => (
+          <li key={iri}>
+            {regimen?.name} · {regimen?.directions} · {outcome} · {momentLabel(at, now)}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 const ICONS = { taken: Check, skipped: SkipForward, due: Pill, later: Clock, missed: Clock };
 function stateText({ state, scheduledAt, dose }: ScheduledDose, now: Date) {

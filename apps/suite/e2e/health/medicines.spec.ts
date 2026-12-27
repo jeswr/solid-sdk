@@ -1,5 +1,5 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { HEALTH_QUEUE_LOCK } from "../../src/apps/health/lib/browser/entry-lock";
 import { HEALTH_PENDING_PREFIX } from "../../src/apps/health/lib/browser/pending-key";
 import { serialiseFhirBundle } from "../../src/apps/health/lib/fhir";
@@ -11,6 +11,65 @@ test.beforeEach(async ({ page }) => {
   await resetHealthDemo(page);
   await seedDemoSession(page);
   await ready(page, "/health", "Summary");
+});
+
+/** Pause the real demo write after the medicine has been read. */
+async function holdDosePut(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__suiteDemoPod", {
+      configurable: true,
+      set(pod: { fetch: typeof fetch }) {
+        const send = pod.fetch;
+        let first = true;
+        pod.fetch = async (input, init) => {
+          if (first && init?.method === "PUT" && /\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))) {
+            first = false;
+            document.documentElement.dataset.sendingDose = "yes";
+            await new Promise<void>((resolve) =>
+              window.addEventListener("sendDose", () => resolve(), { once: true }),
+            );
+          }
+          return send(input, init);
+        };
+        Object.defineProperty(window, "__suiteDemoPod", { configurable: true, value: pod });
+      },
+    });
+  });
+  await ready(page, "/health", "Summary");
+  return () => page.evaluate(() => window.dispatchEvent(new Event("sendDose")));
+}
+
+test("a dose saved during a prescription change stays under its earlier instructions", async ({
+  page,
+  context,
+}) => {
+  const editor = await context.newPage();
+  await editor.clock.setFixedTime(new Date("2026-11-01T12:00:00Z"));
+  await ready(editor, "/health/medications", "Medicines");
+  await editor.getByRole("button", { name: "Vitamin D", exact: true }).click();
+  await editor.getByRole("button", { name: "Edit medicine", exact: true }).click();
+  const edit = editor.getByRole("dialog", { name: "Edit medicine" });
+  await edit.getByLabel("Dose", { exact: true }).fill("2 tablets");
+
+  const release = await holdDosePut(page);
+  const taken = page.getByRole("button", { name: "Taken Vitamin D", exact: true });
+  try {
+    await taken.press("Enter");
+    await expect(page.locator("html")).toHaveAttribute("data-sending-dose", "yes");
+    await edit.getByRole("button", { name: "Save record" }).press("Enter");
+    await expect(edit).toBeHidden();
+    await expect(editor.getByText("Saving to your pod…")).toHaveCount(0);
+  } finally {
+    await release();
+  }
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  await ready(page, "/health", "Summary");
+  const medicines = page.getByRole("region", { name: "Medicines", exact: true });
+  await expect(medicines).toContainText("2 tablets");
+  await expect(taken).toBeVisible();
+  await medicines.getByText(/Review 1 dose under earlier instructions/).press("Enter");
+  await expect(medicines.getByText(/Vitamin D · 1 tablet · Daily/)).toBeVisible();
+  await accessible(page);
 });
 
 test("answering last night's Iron still leaves tonight's dose to come", async ({ page }) => {

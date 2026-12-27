@@ -18,7 +18,7 @@ import { clockLabel, dateText, momentLabel, shortDay, timeLabel } from "../lib/f
 import type { useDoses } from "../state/doses";
 import { useHealth } from "../state/health-context";
 import { active, lastTaken, takenText } from "./as-needed";
-import { usePress } from "./dose-row";
+import { DoseReview, usePress } from "./dose-row";
 import { HealthSheet } from "./health-sheet";
 import { zoneName } from "./record-sheet";
 
@@ -138,6 +138,10 @@ export function MedicationDetail({
           </div>
         )}
       </dl>
+      <DoseReview
+        entries={doses.review.filter((dose) => dose.statement === record.iri)}
+        now={clock}
+      />
       {untimed && <p className="hlt-info-note">{UNKNOWN_TIME}</p>}
       {unscheduled && doses.doses && (
         <p className="hlt-muted" role="status">

@@ -2,7 +2,14 @@
 import { z } from "zod";
 import { deviceWritesEnded } from "@/lib/session/device-storage";
 import type { PodSession } from "@/lib/session/pod-session";
-import { type DoseRecord, doseIri, removeDose, sameAnswer } from "../data/doses";
+import {
+  type DoseRecord,
+  doseIri,
+  regimenOf,
+  removeDose,
+  sameAnswer,
+  sameDose,
+} from "../data/doses";
 import { MOST_IN_A_MONTH } from "../data/import";
 import {
   changeShard,
@@ -11,6 +18,7 @@ import {
   readShard,
   type WriteChecks,
 } from "../data/metrics";
+import { clinicalRecord } from "../data/records";
 import {
   addMeasurement,
   doses,
@@ -273,21 +281,14 @@ async function writeEntry(
         throw new LogConflict(
           "The medicine changed. Check the medicine and its doses before discarding the copy here.",
         );
+      dose.regimen = regimenOf(clinicalRecord(entry.statement, source.document, "medications"));
       const stored = doses(document);
       const known = stored.find(({ iri }) => iri === dose.iri);
       if (known && sameAnswer(known, dose)) {
         await store.confirm(url, undefined);
         return false;
       }
-      if (
-        mentions(document, dose.iri) ||
-        (dose.scheduledAt &&
-          stored.some(
-            (previous) =>
-              previous.statement === dose.statement &&
-              previous.scheduledAt?.getTime() === dose.scheduledAt?.getTime(),
-          ))
-      )
+      if (mentions(document, dose.iri) || stored.some((previous) => sameDose(previous, dose)))
         throw changed();
       putDose(document, { ...dose, medication: statement.medication, patient: owner });
       return true;
