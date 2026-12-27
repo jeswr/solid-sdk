@@ -6,6 +6,7 @@ To report a vulnerability, email [security@jeswr.org](mailto:security@jeswr.org)
 "Vulnerability report: solid-mcp".
 
 <!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 ## What this server protects
 
@@ -30,6 +31,13 @@ text in the pod, which other people may have written.
   in an existing event, task, note, contact or link get the same check from every update tool. A
   change of date, time, length, repeat, priority or archive state, and ticking a task or list item,
   do not: whoever can read the item already sees the change, without being asked about.
+- **Shared context.** On ACP, `context_read` and owner setup require a private audience
+  for the context, its private Type Index and any preferences file. Even another reader
+  rules it out. The same limits on checking grants above a Community Solid Server pod
+  apply here. Setup checks access before and after creation and never writes an ACR.
+  On WAC only the owner may write, append or control access. A port that exposes no
+  access controls or private pointers can return the conventional file with
+  `aclVerified:false`. Treat that text as unverified.
 - **Personal data** (`private/pkg/`, `agent/memory/` including health, `agent/context/`,
   `agent/accounts/` and the owner's profile) is reachable only through the purpose-limited tools,
   under the owner's policy, with an audit entry for sensitive reads. The generic and everyday tools
@@ -66,7 +74,8 @@ text in the pod, which other people may have written.
   detail in a note, a calendar entry or an imported message. The Type Index and each connector's
   import record still show that health data exists, and their addresses can give its kind and date.
 - Access checks and writes are separate requests. Someone who controls the access rules can change
-  them in between; the check after saving narrows that gap but does not close it.
+  them in between. If shared context setup detects that change after creating a file,
+  it stops before linking the file. The file may still be there and accessible to others.
 - Everything a tool returns goes to the assistant's provider. Contacts, notes and calendar entries
   and Money files can themselves hold sensitive details, and reading them is not audited: only
   sensitive facts in assistant memory are.

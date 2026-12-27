@@ -8,6 +8,7 @@ import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { discoveryScopedFetch } from "@jeswr/storage-client/helpers";
 import { SIDE_BY_SIDE } from "../side-by-side.js";
 import { abortableFetch } from "./abort.js";
+import { createSteadyFetch } from "./steady-fetch.js";
 import { createWacImportStorage } from "./storage-pod-writer.js";
 import type { PodWriter } from "./types.js";
 
@@ -34,7 +35,10 @@ export function createSessionPrivateDestinationChecks(
   const { storageUrl, webId, signal } = options;
   const root = normalizePodBase(storageUrl);
   async function openStorage(signal?: AbortSignal): Promise<StorageClient> {
-    const transport = signal ? abortableFetch(options.fetch, signal, true) : options.fetch;
+    const transport = createSteadyFetch(
+      signal ? abortableFetch(options.fetch, signal, true) : options.fetch,
+      signal,
+    );
     const scopedFetch = createPodScopedFetch(root, { fetch: transport });
     const scope = discoveryScopedFetch(root, transport);
     let discovered: StorageClient;

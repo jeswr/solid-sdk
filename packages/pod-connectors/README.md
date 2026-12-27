@@ -120,6 +120,26 @@ several at once, would let more than one document land after sharing opens, so n
 price is about 25 requests a document, and about 45 for one that needs a folder of its own. That is
 why a Takeout with thousands of messages or hundreds of contacts takes long.
 
+**When the pod is busy.** `createFetchPodWriter`, `createFetchSyncPodWriter` and
+`createSessionPrivateDestinationChecks` wait when the pod answers 429 or 503 and then send the
+request again, up to four times (`src/core/steady-fetch.ts`). They wait 1, 2, 4, then 8 seconds, or
+as long as `Retry-After` asks if that is longer. A server that asks for more than 30 seconds, or
+that has made one writer or one set of checks wait for ten minutes in all within an hour, is not
+waited for: the import then ends with its answer as `ResourceWriteError` or `RdfFetchError`, and
+adding the file again carries on. Cancelling the run ends a wait for the writer; the 30 seconds for
+confirming a document and the 10 for removing one go on during it.
+
+- A 429 was not carried out, so any request is sent again.
+- A 503 can come from a gateway after the pod has carried the request out. Of the writes only a PUT
+  with `If-None-Match: *` or a strong `If-Match` is sent again, after a HEAD shows the document
+  still missing or still at that version. A 412 after that is reported as the 503, never as "it was
+  there already", because the stored document may be this import's own.
+- Before a document is sent again its destination is proven private again, and the session is asked
+  again whether it has refused further writes: sharing can change during the wait.
+
+`createStoragePodWriter` takes a finished storage client and sends each request once, and so does
+the command line, whose `--watch` runs again by itself.
+
 Type Index registration retains the existing public-index fallback, which is tracked separately.
 Another app may set up the same profile while an import registers its documents: a 412 there is read
 again and retried, never overwritten.

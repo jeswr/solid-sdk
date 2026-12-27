@@ -12,9 +12,11 @@ import {
   adapterContainer,
   cleanupPrivateResource,
   containerResolver,
+  requirePrivateDestination,
   requiresPrivateDestination,
   validateBinaryType,
 } from "./pod-writer-policy.js";
+import { createSteadyFetch } from "./steady-fetch.js";
 import type { BinaryDoc, MutationGuard, PodWriter, WrittenBinary } from "./types.js";
 import { VOCAB_PREFIXES } from "./vocab.js";
 
@@ -44,12 +46,26 @@ export interface FetchPodWriterOptions {
 export function createFetchPodWriter(options: FetchPodWriterOptions): PodWriter {
   const { adapterId, webId, podRoot } = options;
   const root = adapterContainer(adapterId, podRoot);
-  const transport = options.signal
-    ? abortableFetch(options.fetch, options.signal, requiresPrivateDestination(adapterId))
-    : options.fetch;
-  const podFetch = createPodScopedFetch(root, { fetch: transport, allowRoot: false });
-  const cleanupFetch = createPodScopedFetch(root, { fetch: options.fetch, allowRoot: false });
+  const transport = createSteadyFetch(
+    options.signal
+      ? abortableFetch(options.fetch, options.signal, requiresPrivateDestination(adapterId))
+      : options.fetch,
+    options.signal,
+  );
+  const scoped = (fetch: typeof globalThis.fetch) =>
+    createPodScopedFetch(root, { fetch, allowRoot: false });
+  const podFetch = scoped(transport);
+  const cleanupFetch = scoped(createSteadyFetch(options.fetch));
   const resolve = containerResolver(root, adapterId);
+  /** For one document: after a wait for a busy pod, its destination is proven private again. */
+  const writeFetch = (url: string, guard?: MutationGuard) =>
+    scoped(
+      transport.rechecking(async () => {
+        if (options.verifyPrivateDestination)
+          await requirePrivateDestination(adapterId, options, url, guard);
+        await guard?.();
+      }),
+    );
   return {
     webId,
     resolve,
@@ -71,7 +87,7 @@ export function createFetchPodWriter(options: FetchPodWriterOptions): PodWriter 
       const url = resolve(doc.slug);
       const createOnly = conditions.ifNoneMatch === "*";
       const { etag, status } = await writeResource(url, doc.dataset, {
-        fetchImpl: podFetch,
+        fetchImpl: writeFetch(url, guard),
         etag: conditions.ifMatch,
         createOnly,
         prefixes: { ...VOCAB_PREFIXES },
@@ -89,22 +105,25 @@ export function createFetchPodWriter(options: FetchPodWriterOptions): PodWriter 
         skipRegistration: doc.skipRegistration,
       };
     },
-    writeBinary: async (doc, guard) =>
-      writeBinaryResource(
+    async writeBinary(doc, guard) {
+      const url = resolve(doc.slug);
+      return writeBinaryResource(
         adapterId,
-        resolve(doc.slug),
+        url,
         doc,
-        podFetch,
+        writeFetch(url, guard),
         !!options.verifyPrivateDestination,
         guard,
-      ),
+      );
+    },
     async remove(slug, conditions = {}, guard) {
       const url = resolve(slug);
       const headers = new Headers();
       if (conditions.ifMatch) headers.set("if-match", conditions.ifMatch);
       const refused = guard?.();
       if (refused) return refused;
-      const response = await podFetch(url, { method: "DELETE", redirect: "error", headers });
+      const send = scoped(transport.rechecking(() => guard?.()));
+      const response = await send(url, { method: "DELETE", redirect: "error", headers });
       if (!response.ok && response.status !== 404)
         throw new ResourceWriteError(url, response.status);
     },
@@ -114,7 +133,7 @@ export function createFetchPodWriter(options: FetchPodWriterOptions): PodWriter 
         profileDocumentUrl: options.profileDocumentUrl,
         podRoot,
         registrations: [...registrations],
-        fetchImpl: transport,
+        fetchImpl: transport.rechecking(() => guard?.()),
         guard,
       }),
   };

@@ -72,8 +72,8 @@ export function ImportDialog({
         <DialogHeader>
           <DialogTitle>Import bookmarks</DialogTitle>
           <DialogDescription>
-            Choose the file that your browser, Raindrop, Pocket or Instapaper exports. Folders
-            become tags. The file is read in this browser, and no site is contacted.
+            Choose a bookmarks file exported from a browser, Raindrop, Pocket or Instapaper. Folders
+            become tags. The file is read on this device without visiting the saved sites.
           </DialogDescription>
         </DialogHeader>
         <Label htmlFor="bkm-import">HTML, CSV or ZIP file</Label>

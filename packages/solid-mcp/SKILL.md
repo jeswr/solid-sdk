@@ -87,7 +87,10 @@ context read without requesting their targets. Redact with pkg-memory's shared U
 card detector; retain original UTF-16 spans and the exported CARD_REDACTION marker.
 Before returning text reject public Write/Append/Control in WAC-Allow and verify the
 advertised effective WAC ACL using pkg-memory's validators. Follow absent own ACLs to
-ancestor default/defaultForNew rules. Other agents, public/authenticated classes, groups,
+ancestor default/defaultForNew rules. On ACP use `requireAcpPrivate` for the exact
+target and owner. Require `PodPort.audience` to return `"private"` and reject any
+public grant in either GET or HEAD evidence, including Read. Apply this to private
+pointers too. An ancestor's ACP proof cannot verify a WAC document. Other agents, public/authenticated classes, groups,
 origin rules, malformed ACLs and unreadable evidence yield `{status:"untrusted",url,reason}`
 with no text. `aclVerified:true` means owner-only mutation authority was proven. A port
 with neither private pointers nor an exposed ACL capability may return conventional-path text
@@ -98,11 +101,15 @@ inherited default/defaultForNew evidence. Untrusted or unavailable pointer ACL e
 returns `{status:"error",reason:"pointer_acl_untrusted"}` with no context text. Keep the
 public-profile exception. Reuse storage-capabilities' `parseWacAllow` for header checks.
 `setupSharedContext(pod,{webId,initialText?})` and `solid-mcp context-init
-[--initial-text TEXT]` are owner-facing setup only, never MCP tools. Create private ACLs
-before content, use only advertised WAC URLs, preserve dedicated ACLs with strong ETags,
-and write the document with If-None-Match:*. Never replace an existing document or a
+[--initial-text TEXT]` are owner-facing setup only, never MCP tools. On WAC create private
+ACLs before content, use only advertised URLs and preserve dedicated ACLs with strong ETags.
+On ACP prove the destination private before and after creation. Never write an ACR.
+Grants accumulate, so an item's own rules cannot narrow inherited access.
+Write the document with If-None-Match:*. Never replace an existing document or a
 different registration. Register through pod-type-index, provisioning private bootstrap
-destinations before mutation; index bootstrap requires observed root Write+Control.
+destinations before mutation. Index bootstrap requires observed root Write+Control.
+Only when ACP is advertised and WAC-Allow is absent may a private root audience
+stand in for that evidence. The server still authorizes each write.
 Preserve public profile pointers and unrelated RDF. A successful rerun performs no writes.
 Never modify ACLs of existing private indexes/preferences; verify them during discovery
 and again before conditional updates. Refuse unsafe evidence with `pointer_acl_untrusted`
@@ -312,7 +319,7 @@ do not publish, submit, upload, deploy or enable anything as part of this work.
 Generic mutations re-read private context discovery on each operation. They refuse the
 registered context, its ancestors and advertised ACL, and private index/preferences
 pointers and their advertised auxiliaries. When discovery fails (for example an unreadable
-pointer, or a pointer ACL that cannot be proven owner-only, as on any ACP pod), they still
+pointer, or an ACP pointer whose audience cannot be verified), they still
 refuse every pointer read so far, the in-pod profile and the conventional context path with
 their advertised auxiliaries, and let unrelated targets proceed; `context_read` already
 refuses on failed discovery, so such writes cannot steer the context. Setup uses its separate
@@ -324,5 +331,6 @@ create-only agent/account identifiers. Read/ACL-check races remain a documented 
 
 The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
 a port that returns instead sets `PodHeadResult.aclError`. Shared-context trust checks
-treat either, and any advertised ACP `acr`, as unverifiable and deny rather than
-returning unverified text.
+deny on either error. Route `acr` and `rel="acl"` links ending in `.acr` or using
+`?ext=acr` through the ACP check. Missing, throwing or inconclusive audience checks
+must never yield unverified text.

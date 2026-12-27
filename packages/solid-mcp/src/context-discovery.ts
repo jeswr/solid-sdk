@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -9,7 +10,12 @@ import { SHARED_CONTEXT_PATH } from "./agent-layout.js";
 import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { MAX_CONTENT_BYTES, mediaType } from "./content.js";
-import { verifyContextAcl } from "./context-access.js";
+import {
+  advertisesAcp,
+  confirmAcpPrivate,
+  requireAcpPrivate,
+  verifyContextAcl,
+} from "./context-access.js";
 import { MemoryNode, status } from "./memory-context.js";
 import {
   connectorHealthArea,
@@ -57,7 +63,8 @@ const documentUrl = (value: string) => {
  */
 export function contextTypeIndex(
   pod: PodPort,
-  protect?: (url: string, inherit: boolean) => Promise<void>,
+  /** Resolves to true where ACP rules were only checked, so that they are checked again after. */
+  protect?: (url: string, inherit: boolean) => Promise<boolean>,
 ) {
   const profileUrl = documentUrl(pod.webId);
   const profileReadUrl =
@@ -272,7 +279,7 @@ export function contextTypeIndex(
         new URL(encodeURIComponent(opts.name), parent).href +
           (opts.kind === "container" ? "/" : ""),
       );
-      await protect(url, opts.kind === "container");
+      const again = await protect(url, opts.kind === "container");
       const bytes =
         body === null
           ? new Uint8Array()
@@ -284,6 +291,8 @@ export function contextTypeIndex(
       const result = await pod.write(url, bytes, opts.contentType ?? "text/turtle", {
         ifNoneMatch: "*",
       });
+      // Nothing gets linked from here if someone else was let in meanwhile.
+      if (again) await confirmAcpPrivate(pod, url);
       return { url, etag: result.etag ?? null, created: true };
     },
     async head(url) {
@@ -291,6 +300,7 @@ export function contextTypeIndex(
       // pod-type-index inspects every mutation destination's Link evidence for auxiliary
       // resources, so expose the port's governing associations as storage-client links.
       const metadata = target === pod.root || pod.head ? await pod.head?.(target) : undefined;
+      if (metadata?.aclError) throw new Error("acl_unverifiable");
       const links = new Map<string, { target: string; params: Record<string, string> }[]>();
       const add = (rel: string, value: string) =>
         links.set(rel, [...(links.get(rel) ?? []), { target: value, params: {} }]);
@@ -306,9 +316,16 @@ export function contextTypeIndex(
       if (target === pod.root) {
         // Bootstrap must retain the Type Index client's root Write+Control precondition.
         const user = parseWacAllow(metadata?.wacAllow ?? "")?.user ?? [];
+        // Servers with ACP may send no such header. There the rules must give the root to the
+        // owner alone; whether this session may write to it, the server decides.
+        const proven = !!metadata && metadata.wacAllow === undefined && advertisesAcp(metadata);
+        if (proven) await requireAcpPrivate(pod, target);
         return {
           ...observed,
-          allow: { write: user.includes("write"), control: user.includes("control") },
+          allow: {
+            write: proven || user.includes("write"),
+            control: proven || user.includes("control"),
+          },
         } as unknown as Awaited<ReturnType<StorageClient["head"]>>;
       }
       try {
