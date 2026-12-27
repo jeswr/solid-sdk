@@ -398,11 +398,22 @@ it("makes a form when asked to by the palette or the launcher, once", async () =
   expect((await store.list()).forms).toHaveLength(2);
 });
 
-it("keeps only ticks for unchanged answers when returning to the table", async () => {
+it.each([
+  "strong",
+  "weak",
+])("keeps only ticks for unchanged answers after refresh with a %s validator", async (validator) => {
   const { session, access, form, answer, store, pod } = await setup();
   await access.open(form.model.shape, { kind: "anyone" });
   await answer("first", "Original");
   await answer("second", "Unchanged");
+  if (validator === "weak") {
+    const fetch = pod.fetch;
+    vi.spyOn(pod, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).endsWith("/first.ttl")) response.headers.set("etag", 'W/"same"');
+      return response;
+    });
+  }
   at.query = `form=${formParam(form.url, store.formsFolder)}&view=answers&show=table`;
   show(session);
   const selectAll = await screen.findByRole("checkbox", {

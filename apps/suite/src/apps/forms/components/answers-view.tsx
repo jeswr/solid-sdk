@@ -41,7 +41,7 @@ import {
   summarise,
 } from "../lib/answers";
 import { answersCsv, csvName } from "../lib/csv";
-import { type ReceivedAnswers, TooManyAnswersError } from "../lib/data/store";
+import { type ReceivedAnswers, strongVersion, TooManyAnswersError } from "../lib/data/store";
 import { answersFolder } from "../lib/form-url";
 import { asked, cellsOf, type FormModel, rightAnswers } from "../lib/questions";
 import { type Scores, score, scores } from "../lib/quiz";
@@ -718,11 +718,11 @@ function AnswersTable({
   const fields = asked(form).flatMap(cellsOf);
   const marks = answers.map(({ values }) => score(form, values));
   const nameOf = useContactNames(answers.some(({ sender }) => sender));
-  // A tick covers the exact versions of all copies. Without a version
-  // it belongs only to the row from this read.
+  // A tick covers the exact versions of all copies. Without a strong
+  // version for each, it belongs only to the row from this read.
   const tickId = (answer: Answer) => {
-    const tags = answer.urls.map((url) => versions?.get(url));
-    return tags.every(Boolean) ? JSON.stringify([answer.urls, tags]) : answer;
+    const tags = answer.urls.map((url) => versions?.get(url) ?? null);
+    return tags.every(strongVersion) ? JSON.stringify([answer.urls, tags]) : answer;
   };
   const [ticked, setTicked] = useState<ReadonlySet<string | Answer>>(new Set());
   const chosen = answers.filter((answer) => ticked.has(tickId(answer)));

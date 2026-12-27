@@ -155,7 +155,8 @@ function fittingReceipt(turtle: string, receipt: string) {
   return receipt.length <= room ? receipt : EMPTY_RECEIPT;
 }
 
-const strongVersion = (etag: string | null): etag is string => !!etag && /^"[^"\r\n]*"$/.test(etag);
+export const strongVersion = (etag: string | null): etag is string =>
+  !!etag && /^"[^"\r\n]*"$/.test(etag);
 async function fileStamp(form: string, url: string, etag: string) {
   const bytes = new TextEncoder().encode(JSON.stringify([form, url, etag]));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
