@@ -202,7 +202,7 @@ it("keeps exactly what was typed through Back and never submits a draft", async 
 });
 
 it("doesn't replace an older draft when the first read of it fails", async () => {
-  history.replaceState(null, "", "/bookmarks#add=example.org&note=Words");
+  history.replaceState(null, "", "/bookmarks#note=Words&add=example.org");
   await render();
   await type(field("Notes"), "Only here");
   const read = Storage.prototype.getItem;
@@ -322,7 +322,7 @@ it("keeps edits to a returned link as a draft instead of sending the old address
 });
 
 it("keeps typed details when Show it opens an older bookmark for the same page", async () => {
-  history.replaceState(null, "", "/bookmarks#add=example.org&note=Words");
+  history.replaceState(null, "", "/bookmarks#note=Words&add=example.org");
   await render();
   await type(field("Notes"), "My unfinished note");
   await click(button("Save"));
@@ -334,7 +334,7 @@ it("keeps typed details when Show it opens an older bookmark for the same page",
 });
 
 it("retries Save again after a failed save even when an older bookmark has the same URL", async () => {
-  history.replaceState(null, "", "/bookmarks#add=example.org&title=First&note=Words");
+  history.replaceState(null, "", "/bookmarks#title=First&note=Words&add=example.org");
   await render();
   await type(field("Notes"), "Only on this device");
   await click(button("Save"));
@@ -350,7 +350,7 @@ it("retries Save again after a failed save even when an older bookmark has the s
 it("keeps both drafts if there is no room for a pending link and the pod refuses it", async () => {
   await render();
   await type(field("Link to save"), "example.com/half");
-  history.replaceState(null, "", "/bookmarks#add=example.org%2Fnew&note=Words");
+  history.replaceState(null, "", "/bookmarks#note=Words&add=example.org%2Fnew");
   await reopen();
   await type(field("Notes"), "Can't lose this");
   const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
