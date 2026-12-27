@@ -128,6 +128,8 @@ export class WorkbookCollaboration {
   private failure: Error | undefined;
   // A fresh open can recheck access. Polls, focus changes and teardown cannot grant it.
   private writeRefusal: Error | undefined;
+  /** Not even reading is allowed any more, so there is nothing left to look for. */
+  private readRefusal: Error | undefined;
   private readonly refusedListeners = new Set<() => void>();
   private listRefusal: SolidStoreError | undefined;
   private failureVersion = 0;
@@ -375,7 +377,7 @@ export class WorkbookCollaboration {
           this.presence.abort();
           if (error.status === 403) {
             this.listRefusal = error;
-            if (!this.readOnly) this.refuse(error);
+            if (!this.readOnly) this.refuse(error, true);
           }
           if (this.readOnly) return [];
         }
@@ -410,12 +412,16 @@ export class WorkbookCollaboration {
     for (const listener of this.skipListeners) listener(this.skippedUpdates);
   }
 
-  private refuse(error: Error) {
+  /** Somebody who may still read goes on seeing what others write. */
+  private refuse(error: Error, reading = false) {
+    if (reading) {
+      this.readRefusal = error;
+      this.unwatch?.();
+      this.unwatch = undefined;
+    }
     if (this.writeRefusal) return;
     this.writeRefusal = error;
     this.presence.abort();
-    this.unwatch?.();
-    this.unwatch = undefined;
     for (const listener of this.refusedListeners) listener();
   }
 
@@ -425,6 +431,7 @@ export class WorkbookCollaboration {
     if (this.stopped || (!this.writeRefusal && !this.listRefusal)) return;
     this.readOnly = false;
     this.writeRefusal = undefined;
+    this.readRefusal = undefined;
     this.listRefusal = undefined;
     this.currentUntil = 0;
     this.rewatch?.();
@@ -911,12 +918,12 @@ export class WorkbookCollaboration {
 
   private async checkUploads() {
     if (this.retired) throw this.retired;
-    if (this.writeRefusal) throw this.writeRefusal;
+    if (this.readRefusal) throw this.readRefusal;
     // Checks can overlap. Each successful answer covers exactly the appends
     // that finished before its request, even if another check finished first.
     const uploaded = [...this.unverified];
     const currency = await this.instance?.currency().catch((error: unknown) => {
-      if (error instanceof SheetStorageError && error.status === 403) this.refuse(error);
+      if (error instanceof SheetStorageError && error.status === 403) this.refuse(error, true);
       throw error;
     });
     // Another check (an append beside a sync) may have retired the log meanwhile: retire
@@ -977,12 +984,13 @@ export class WorkbookCollaboration {
         // elsewhere before reading from, or flushing into, the retired log.
         await this.checkCurrent();
         if (this.stopped) return;
-        if (this.writeRefusal) throw this.writeRefusal;
+        if (this.readRefusal) throw this.readRefusal;
         await this.pull();
         await this.rereadIfVanished();
         // A prior native replay may have failed after Yjs accepted its update.
         // Reconcile that live state again even when the log has no new members.
         this.doc.transact(() => {}, this.provider);
+        if (this.writeRefusal) throw this.writeRefusal;
         if (this.readOnly) return;
         await this.flush();
         await this.compactOpen();
@@ -1001,7 +1009,7 @@ export class WorkbookCollaboration {
     try {
       // Charts, widths and new sheets are in workbook.json, which this looks at.
       await this.checkCurrent();
-      if (this.stopped || this.writeRefusal) return;
+      if (this.stopped || this.readRefusal) return;
       const listed = await this.provider.store.listUpdateUrls({ revalidate: true });
       this.listingWait = listed === this.listing ? 0 : listed.length * GLANCE_MS_PER_FILE;
       this.listing = listed;

@@ -1435,6 +1435,42 @@ it("stops writing a refused log and keeps the edits for a copy", async () => {
   expect(writes).toBe(1);
 });
 
+it("goes on showing others' changes to somebody who may no longer write", async () => {
+  // Refusing a write used to end the reading too, so the grid stood still until it was reopened.
+  const t = transport();
+  const currency = vi.fn(async () => "current" as const);
+  const refused = new SolidStoreError("Write refused", {
+    operation: "appendUpdate",
+    reason: "status",
+    url: container,
+    status: 403,
+  });
+  class Refusing extends t.FakeStore {
+    override async appendUpdate(_update: Uint8Array): Promise<{ url: string }> {
+      throw refused;
+    }
+  }
+  const runtime = new WorkbookCollaboration(container, t.fetch, false, new Refusing(), undefined, {
+    workbook: container,
+    currency,
+  });
+  await runtime.open(snapshot);
+  const unwatched = vi.fn();
+  runtime.watch(() => unwatched);
+  edit(runtime, "Too late");
+  await expect(runtime.flush()).rejects.toBe(refused);
+  expect(unwatched).not.toHaveBeenCalled();
+  const other = new Y.Doc();
+  Y.applyUpdate(other, Y.encodeStateAsUpdate(runtime.doc));
+  other.getMap("elsewhere").set("said", "For readers");
+  t.updates.set(`${container}theirs`, Y.encodeStateAsUpdate(other));
+  await expect(runtime.sync()).rejects.toBe(refused);
+  expect(runtime.doc.getMap("elsewhere").get("said")).toBe("For readers");
+  expect(JSON.stringify(runtime.doc.toJSON())).toContain("Too late");
+  await expect(runtime.destroy()).rejects.toBe(refused);
+  expect(unwatched).toHaveBeenCalled();
+});
+
 it("reports the running count of skipped changes once per new file while open", async () => {
   const t = transport();
   const { runtime } = await t.open();
