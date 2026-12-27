@@ -306,6 +306,7 @@ describe("the playback limit for large videos (sst-cs81 F5)", () => {
             value: () => ({
               read: async () => ({ done: false, value: { byteLength: VIDEO_PLAYBACK_LIMIT + 1 } }),
               cancel,
+              releaseLock() {},
             }),
           });
         return response;

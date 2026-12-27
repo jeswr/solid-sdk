@@ -56,6 +56,7 @@ async function readCapped(
     return new Blob(chunks, { type });
   } finally {
     signal.removeEventListener("abort", cancel);
+    reader.releaseLock();
   }
 }
 
