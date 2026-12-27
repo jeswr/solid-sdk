@@ -163,5 +163,7 @@ test("two writers keep the same footnotes in reading order after reopening", asy
   };
   await Promise.all([togetherAgain(page), togetherAgain(theirs)]);
   await Promise.all([page.reload(), theirs.reload()]);
+  // Somebody else's document asks again before it is opened with his sign-in.
+  await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
   await Promise.all([togetherAgain(page), togetherAgain(theirs)]);
 });

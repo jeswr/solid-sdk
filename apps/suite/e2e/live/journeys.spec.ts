@@ -575,7 +575,7 @@ test.describe("two people", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator(".wb-save")).toHaveText("Saved");
     await kept;
-    // What Alice draws next replaces a version that is kept beside the board, and a deleted board takes both folders along.
+    // What Alice draws next replaces a version that is kept beside the board, and a board deleted for ever takes both folders along.
     await page.getByRole("button", { name: "Board menu", exact: true }).click();
     await page.getByRole("menuitem", { name: "Version history…" }).click();
     const history = page.getByRole("dialog", { name: "Version history" });
@@ -587,11 +587,26 @@ test.describe("two people", () => {
         (answer) => answer.request().method() === "DELETE" && answer.url().endsWith(name),
         { timeout: 45_000 },
       );
-    const gone = Promise.all([folderGone(".versions/"), folderGone(".comments/")]);
     await page.getByRole("button", { name: "All boards", exact: true }).click();
     await page.getByRole("button", { name: "Actions for Shed plan" }).click();
     await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("“Shed plan” moved to Trash")).toBeVisible();
+    // It goes to Trash once it can no longer be undone here.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            Object.keys(localStorage).some((key) => key.startsWith("whiteboard.deleting")),
+          ),
+        { timeout: 45_000 },
+      )
+      .toBe(false);
+    await page.goto("/drive/trash");
+    await page.getByRole("button", { name: "Delete for ever: Shed plan" }).click();
+    const gone = Promise.all([folderGone(".versions/"), folderGone(".comments/")]);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete for ever" }).click();
     for (const answer of await gone) expect(answer.ok()).toBe(true);
+    await expect(page.getByRole("button", { name: "Delete for ever: Shed plan" })).toHaveCount(0);
     await page.close();
   });
 
