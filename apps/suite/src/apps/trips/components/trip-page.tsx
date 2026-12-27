@@ -77,12 +77,14 @@ export function TripPage({
   return (
     <div className="tr-trip-page">
       <Link className="tr-back" href={viewHref(back)}>
-        <ArrowLeft size={16} aria-hidden="true" />
+        <ArrowLeft className="suite-rtl-mirror" size={16} aria-hidden="true" />
         {viewLabels[back]}
       </Link>
       <header className="tr-head">
         <div>
-          <AppHeading>{trip.name}</AppHeading>
+          <AppHeading>
+            <span dir="auto">{trip.name}</span>
+          </AppHeading>
           <p className="tr-muted">
             {[formatDays(trip.startDate, trip.endDate), trip.destination]
               .filter(Boolean)

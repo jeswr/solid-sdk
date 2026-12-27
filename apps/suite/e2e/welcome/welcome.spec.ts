@@ -1,8 +1,28 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { appRegistry } from "../../src/shell/registry";
 import { companionApps } from "../../src/welcome/apps";
+
+test("the guide and the video list follow the visitor's language", async ({ page }) => {
+  await page.goto("/welcome");
+  await page.locator(".shell-language select").selectOption("fr");
+  await expect(page.getByLabel("Choisir une fonction")).toHaveValue("notes");
+  await expect(page.locator("#clip-title")).toHaveText("Prendre une note");
+  await expect(page.getByTestId("clip-video").locator("track[kind=captions]")).toHaveAttribute(
+    "srclang",
+    "en",
+  );
+  await page.getByRole("link", { name: "Commencer la visite guidée" }).click();
+  await expect(page.locator("h1")).toHaveText("Visite guidée");
+  await page.locator("#step-docs input").check();
+  await page.locator(".shell-language select").selectOption("ar");
+  await expect(page.locator("#step-docs input")).toBeChecked();
+  await expect(page.locator("#step-docs")).toContainText("المستندات");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
 
 test("welcome shows the directory, captioned tour, pending media and feedback steps", async ({
   page,

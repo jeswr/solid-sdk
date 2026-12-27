@@ -37,7 +37,7 @@ export function WaitingElsewhere({ waiting = [] }: { waiting?: readonly WaitingI
         {waiting.map((item) => (
           <li key={item.id}>
             <span>
-              <strong>{named(item)}</strong>{" "}
+              <strong dir="auto">{named(item)}</strong>{" "}
               <small>
                 {what[item.kind]}
                 {item.storage && `, for ${item.storage}`}

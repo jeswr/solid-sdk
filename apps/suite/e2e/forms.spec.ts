@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
@@ -109,6 +110,28 @@ test("words typed just before leaving are kept", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: "Typed and left", exact: true }).last(),
   ).toBeVisible();
+});
+
+test("Enter chooses the one match for Only people I name, without opening the form yet", async ({
+  page,
+}) => {
+  await start(page, /^Sign-up sheet/);
+  await page.getByLabel("Form title", { exact: true }).fill("Garden jobs");
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: /Only people I name/ }).click();
+  const open = dialog.getByRole("button", { name: "Open for answers", exact: true });
+  await expect(open).toBeDisabled();
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill("bob");
+  await expect(dialog.getByRole("option")).toHaveCount(1);
+  await picker.press("Enter");
+  await expect(dialog.getByRole("list", { name: "Selected people" })).toContainText("Bob Meadow");
+  await expect(picker).toBeFocused();
+  await expect(picker).toHaveValue("");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(open).toBeEnabled();
+  await expect(dialog.getByLabel("Link to send people")).toBeHidden();
 });
 
 test("open a form, answer it, read the answers, and close it again", async ({ page }) => {

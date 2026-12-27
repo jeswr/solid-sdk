@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** What Drive does to a document in a folder before it has looked up which document that is. */
 import "./drive-ui-dom";
@@ -99,6 +100,42 @@ afterEach(async () => {
   refused = undefined;
   vi.clearAllMocks();
   localStorage.clear();
+});
+
+it("offers Share for the document itself when filing it in a shared folder, and waits for a choice", async () => {
+  await act(async () => {
+    await actions.place(
+      [{ url: BRIEF, name: "Harbour Map brief", kind: "file", app: "docs" }],
+      `${DRIVE}Lisbon/`,
+    );
+  });
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      "2 other people can open Lisbon",
+      expect.objectContaining({ action: expect.objectContaining({ label: "Share…" }) }),
+    ),
+  );
+  expect(ui.dialog).toBeUndefined();
+  const action = vi
+    .mocked(toast)
+    .mock.calls.find(([text]) => text === "2 other people can open Lisbon")?.[1]
+    ?.action as unknown as {
+    onClick: () => void;
+  };
+  await act(async () => action.onClick());
+  expect(ui.dialog).toMatchObject({ kind: "share", item: { url: BRIEF } });
+});
+
+it("also warns when a new spreadsheet opens straight from the folder", async () => {
+  await act(async () => {
+    await actions.createDocument("sheets", `${DRIVE}Work/`);
+  });
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      "1 other person can open Work",
+      expect.objectContaining({ description: expect.stringContaining("Share") }),
+    ),
+  );
 });
 
 // These used to reach the file: a rename took its ending away, and with it the document's place.

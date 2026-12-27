@@ -299,7 +299,7 @@ export function CalendarTrash() {
               return (
                 <li key={url}>
                   <div>
-                    <h2>{event.name}</h2>
+                    <h2 dir="auto">{event.name}</h2>
                     <p>
                       {eventDateRange(event)}
                       {event.recurrence && ` · ${recurrenceSummary(event.recurrence)}`}

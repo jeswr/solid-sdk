@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 /**
  * In-memory registration for the demo: fictional example.org hosts, a few
@@ -9,6 +10,7 @@
 
 import type { RegistrationStepId } from "../lib/registration-steps";
 import { stepFailureMessage } from "../lib/registration-steps";
+import { english } from "./english";
 import {
   type RegistrationBackend,
   RegistrationError,
@@ -28,8 +30,7 @@ export const DEMO_RESERVED_USERNAMES: readonly string[] = [
   "demo",
   "support",
 ];
-export const DEMO_REGISTRATION_NOTICE =
-  "This is a preview: no real account is created. You'll explore with a demo pod kept in this browser.";
+export const DEMO_REGISTRATION_NOTICE = english.demo;
 
 export interface DemoRegistrationOptions {
   /** Steps whose first attempt fails (test fixtures only). */
@@ -90,10 +91,7 @@ export class DemoRegistrationBackend implements RegistrationBackend {
     const existing = this.pods.get(request.username);
     if (existing) return { podUrl: existing };
     if (DEMO_RESERVED_USERNAMES.includes(request.username))
-      throw new RegistrationError(
-        "pod",
-        "That username was taken a moment ago. Change your details and choose another.",
-      );
+      throw new RegistrationError("pod", english.justTaken);
     const { pod } = this.previewUrls(request.username);
     this.pods.set(request.username, pod);
     return { podUrl: pod };

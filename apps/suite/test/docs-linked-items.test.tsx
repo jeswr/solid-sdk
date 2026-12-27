@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { TooltipProvider } from "@jeswr/suite-ui";
@@ -14,7 +15,8 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { FindBar } from "../src/apps/docs/components/find-bar";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
-import { ChipText, suiteChipExtension } from "../src/components/chips";
+import { suiteChipExtension } from "../src/components/chip-editor";
+import { ChipText } from "../src/components/chips";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 
 const chip = (label: string) =>

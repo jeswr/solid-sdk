@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 import {
@@ -26,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useDirection } from "../components/direction.js";
 import {
   CollectionPlaceholder,
   CollectionStatus,
@@ -215,6 +217,8 @@ export function DataTable<T>({
     return visibility;
   }, [columns, columnVisibility, metrics.width]);
   const selectionWidth = showSelectionCheckboxes ? 44 : 0;
+  const direction = useDirection();
+  const widen = direction === "rtl" ? "ArrowLeft" : "ArrowRight";
   const headerHeight = metrics.headerHeight;
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>({});
   const visibleDefinitions = columns.filter((column) => effectiveVisibility[column.id]);
@@ -273,6 +277,7 @@ export function DataTable<T>({
     getSortedRowModel: getSortedRowModel(),
     getRowId: getKey,
     columnResizeMode: "onChange",
+    columnResizeDirection: direction,
   });
   const rows = table.getRowModel().rows;
   const keys = useMemo(() => rows.map((row) => row.id), [rows]);
@@ -432,7 +437,7 @@ export function DataTable<T>({
                             header.column.columnDef.minSize ?? 100,
                             Math.min(
                               header.column.columnDef.maxSize ?? 640,
-                              header.column.getSize() + (event.key === "ArrowRight" ? 16 : -16),
+                              header.column.getSize() + (event.key === widen ? 16 : -16),
                             ),
                           );
                           table.setColumnSizing((previous) => ({

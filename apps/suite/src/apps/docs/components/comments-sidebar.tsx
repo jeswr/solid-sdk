@@ -129,9 +129,10 @@ export function CommentComposer({
         }
       }}
     >
-      {quote && <blockquote>{quote}</blockquote>}
+      {quote && <blockquote dir="auto">{quote}</blockquote>}
       <label htmlFor={id}>{label}</label>
       <textarea
+        dir="auto"
         id={id}
         ref={input}
         value={text}
@@ -271,7 +272,7 @@ function CommentMessage({
           cancel={closeEdit}
         />
       ) : (
-        <p>{comment.text}</p>
+        <p dir="auto">{comment.text}</p>
       )}
       {comment.mentions?.map((webId) => (
         <span className="docs-mention" key={webId} title={webId} aria-description={webId}>

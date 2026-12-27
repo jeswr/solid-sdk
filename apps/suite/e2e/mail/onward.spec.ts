@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
@@ -33,6 +34,13 @@ test("answers without a click into the message, and returns to the conversation"
   const send = page.getByRole("button", { name: "Send", exact: true });
   if (width < 640) {
     // A phone with its keyboard open.
+    await page.setViewportSize({ width, height: 400 });
+    const tabs = page.locator(".suite-bottom-tabs");
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 400 });
+    await expect(tabs).toBeHidden();
+    await expect(send).toBeInViewport({ ratio: 1 });
     const height = 420;
     await page.setViewportSize({ width, height });
     await expect(send).toBeInViewport({ ratio: 1 });
@@ -58,6 +66,15 @@ test("fills in a new task or event from a message, with the way back to it", asy
     await expect(page).toHaveURL((url) => url.pathname === path);
     const title = page.getByRole("textbox", { name: /^(?:Task title|Title)/ }).first();
     await expect(title).toHaveValue(/aturday at the garden/);
+    if (item === "Create event") {
+      await expect(title).toHaveValue("Saturday at the garden");
+      const email = page.getByRole("link", { name: "Open the email", exact: true });
+      await expect(email).toHaveAttribute("href", back);
+      await expect(page.getByLabel("Email text", { exact: true })).toHaveValue(/The east gate/);
+      await expect(page.getByLabel("Guests", { exact: true })).toHaveValue("noel@example.org");
+      expect(decodeURIComponent(page.url())).not.toMatch(/noel@example|The east gate/i);
+      await page.getByText("Edit email link", { exact: true }).click();
+    }
     await expect(page.getByRole("textbox", { name: /^Description/ })).toHaveValue(
       `From this email: ${back}`,
     );

@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { changeQuery } from "@/lib/change-query";
 import { dateLocale, formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { fileChunks, leavesFolder, mailErrorMessage, type ThreadRow } from "../lib/client";
@@ -347,11 +348,8 @@ export function ThreadList({
       event?.preventDefault();
       const query = new URLSearchParams(params);
       query.set("t", encodeRef(row.iri));
-      // A reading pane changes only this folder's query. Asking the router for the
-      // dynamic folder route in a static build can reload the entire mailbox.
-      const pane = `${pathname}?${query}`;
-      if (window.location.pathname === pathname) window.history.pushState(null, "", pane);
-      else router.push(pane, { scroll: false });
+      const reading = `${pathname}?${query}`;
+      if (!changeQuery(reading, "push")) router.push(reading, { scroll: false });
     } else {
       leaveList(row.iri);
       if (!event) router.push(href(row));
@@ -595,9 +593,13 @@ export function ThreadList({
                   href={href(row)}
                   onClick={(event) => open(row, event)}
                 >
-                  <span className="mail-row-subject">{row.subject}</span>
+                  <span dir="auto" className="mail-row-subject">
+                    {row.subject}
+                  </span>
                   <span className="mail-row-dash">{" — "}</span>
-                  <span className="mail-row-snippet">{row.snippet}</span>
+                  <span dir="auto" className="mail-row-snippet">
+                    {row.snippet}
+                  </span>
                 </Link>
               </td>
               <td className="mail-row-meta">

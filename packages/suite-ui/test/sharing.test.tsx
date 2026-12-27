@@ -193,6 +193,34 @@ describe("people validation", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
   });
+  it("takes the sole visible name on Enter without first needing an arrow", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "bram" } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain(
+      contact.webId,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect((input as HTMLInputElement).value).toBe("");
+  });
+  it.each([
+    "",
+    "bram@",
+    "https://",
+    "bram",
+  ])("does not guess when a name is empty, looks like an address or the list was closed (%s)", (value) => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    if (value) fireEvent.change(input, { target: { value } });
+    if (value === "bram") fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.getByRole("alert")).toBeDefined();
+  });
   it("selects a contact using keyboard and renders the supplied profile and Account ID", () => {
     render(<Picker />);
     const input = screen.getByRole("combobox");

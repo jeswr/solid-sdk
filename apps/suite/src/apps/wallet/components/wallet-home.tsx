@@ -381,7 +381,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
                     <b>{item.name}</b>{" "}
                     {expiryLine(item, now)?.replace(/^\p{Lu}/u, (letter) => letter.toLowerCase())}
                   </span>
-                  <ChevronRight size={18} aria-hidden="true" />
+                  <ChevronRight className="suite-rtl-mirror" size={18} aria-hidden="true" />
                 </button>
               </li>
             ))}

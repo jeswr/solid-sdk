@@ -1,13 +1,48 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { readFileSync } from "node:fs";
 import { Editor, type JSONContent } from "@tiptap/react";
-import { describe, expect, it } from "vitest";
-import "./drive-ui-dom";
+import { describe, expect, it, vi } from "vitest";
 import { notesExtensions } from "../src/apps/notes/editor/extensions";
 import { NoteColour } from "../src/apps/notes/lib/model/prefs";
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
 import { toggleChecklistItem } from "../src/apps/notes/lib/ui/checklist";
+import { act, h, key, mount } from "./drive-ui-dom";
+
+it.each([
+  "rtl",
+  "ltr",
+] as const)("follows the toolbar in %s, including its last button", async (dir) => {
+  const { DirectionProvider } = await import("@jeswr/suite-ui");
+  const { NoteToolbar } = await import("../src/apps/notes/components/note-toolbar");
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: notesExtensions(),
+  });
+  const view = await mount(
+    h(DirectionProvider, { dir }, h(NoteToolbar, { editor, onLink: vi.fn(), announce: vi.fn() })),
+  );
+  try {
+    const buttons = view.host.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button');
+    const first = buttons.item(0);
+    const second = buttons.item(1);
+    const last = buttons.item(buttons.length - 1);
+    await act(() => first.focus());
+    const forward = dir === "rtl" ? "ArrowLeft" : "ArrowRight";
+    await key(first, forward);
+    expect(document.activeElement).toBe(second);
+    await key(second, "End");
+    expect(document.activeElement).toBe(last);
+    await key(last, forward);
+    expect(document.activeElement).toBe(first);
+    await key(first, dir === "rtl" ? "ArrowRight" : "ArrowLeft");
+    expect(document.activeElement).toBe(last);
+  } finally {
+    await view.unmount();
+    editor.destroy();
+  }
+});
 
 it("loads capture HTML and card checkbox edits into the Notes editor profile", () => {
   const html = taskListHtml([

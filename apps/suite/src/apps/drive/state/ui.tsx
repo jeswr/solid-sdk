@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -93,6 +94,7 @@ import { accessSummary } from "./access";
 import { copyDriveItems } from "./clipboard";
 import { isUnplaced, noteTitle, placedRows } from "./documents";
 import { useDrive } from "./drive-context";
+import { noteFolderSharing } from "./folder-sharing";
 import { hold, leavingOf } from "./leaving";
 import { claimNativeSave, releaseNativeSave } from "./native-save";
 import { useOfferUndo } from "./offer-undo";
@@ -1265,20 +1267,16 @@ export function useDriveActions() {
             ? `Added ${first.name} to ${label}`
             : `Added ${placed.length} documents to ${label}`,
         );
-      // The folder's own people see that it is there, which is easily taken for sharing it.
       if (placed.length > 0)
-        void loadSharing(session, folder)
-          .then(({ state, contentsDiffer }) => {
-            if (contentsDiffer || !isPrivate(state, session.webId))
-              toast(`${label} is shared`, {
-                description: `People who can open the folder see ${placed.length === 1 ? "the title" : "the titles"}. Adding ${placed.length === 1 ? "a document" : "documents"} here doesn't share ${placed.length === 1 ? "the document itself" : "the documents themselves"}.`,
-                duration: 8000,
-              });
-          })
-          .catch(() => undefined);
+        void noteFolderSharing(
+          session,
+          folder,
+          placed.length,
+          items.length === 1 && rules.canShare(first) ? () => share(first) : undefined,
+        );
       return placed;
     },
-    [client, rules, driveRoot, invalidate, session],
+    [client, rules, driveRoot, invalidate, session, share],
   );
 
   /** A new spreadsheet or presentation, in this folder when there is one. Answers its page. */
@@ -1290,10 +1288,16 @@ export function useDriveActions() {
         const work = await import("./document-work");
         const url = await work.createDocument(session, app);
         invalidate(url);
-        if (folder)
-          await place([{ url, name: `Untitled ${what}`, kind: "file", app }], folder, {
-            quiet: true,
-          });
+        if (folder) {
+          const added = await place(
+            [{ url, name: `Untitled ${what}`, kind: "file", app }],
+            folder,
+            {
+              quiet: true,
+            },
+          );
+          if (added?.length) void noteFolderSharing(session, folder, 1);
+        }
         if (mayLeavePreview()) router.push(documentHref(app, url));
       } catch (error) {
         toast.error(errorMessage(error, `Couldn't create this ${what}`));

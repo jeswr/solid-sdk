@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import {
@@ -187,7 +188,7 @@ const ProjectRow = memo(function ProjectRow({
             onClick={() => dispatch({ type: "collapseProject", url: project.url })}
           >
             {collapsed ? (
-              <ChevronRight size={14} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
             ) : (
               <ChevronDown size={14} aria-hidden="true" />
             )}
@@ -212,7 +213,7 @@ const ProjectRow = memo(function ProjectRow({
         </div>
       ) : (
         <Link href={href} aria-current={path === href ? "page" : undefined}>
-          <span>{name}</span>
+          <span dir="auto">{name}</span>
           {count > 0 && (
             <span
               role="img"
@@ -619,7 +620,7 @@ export function TasksSidebar() {
             {preferences.sidebar.labelsOpen ? (
               <ChevronDown size={14} aria-hidden="true" />
             ) : (
-              <ChevronRight size={14} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
             )}
             Labels
           </button>
@@ -636,7 +637,7 @@ export function TasksSidebar() {
                     <li key={name} className="tsk-project-row">
                       <Link href={href} aria-current={path === href ? "page" : undefined}>
                         <LabelDot colour={labelColour(name, tasks.projects)} />
-                        <span>@{categories[0]?.name}</span>
+                        <span dir="auto">@{categories[0]?.name}</span>
                         {count > 0 && (
                           <span
                             role="img"
@@ -675,7 +676,7 @@ export function TasksSidebar() {
         {preferences.sidebar.projectsOpen ? (
           <ChevronDown size={14} aria-hidden="true" />
         ) : (
-          <ChevronRight size={14} aria-hidden="true" />
+          <ChevronRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
         )}
         Projects
       </button>
@@ -793,6 +794,7 @@ export function TasksSidebar() {
             }}
           >
             <Input
+              dir="auto"
               ref={field}
               aria-label="New project name"
               placeholder="Project name"

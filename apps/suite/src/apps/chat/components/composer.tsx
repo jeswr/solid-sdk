@@ -367,7 +367,7 @@ export function Composer({
           aria-label={editing ? "Save edit" : "Send message"}
           disabled={!content.trim() || !!disabledReason || saving || !!uploading}
         >
-          <Send aria-hidden="true" size={18} />
+          <Send className="suite-rtl-mirror" aria-hidden="true" size={18} />
           <span className="chat-send-label">{editing ? "Save" : "Send"}</span>
         </Button>
       </div>

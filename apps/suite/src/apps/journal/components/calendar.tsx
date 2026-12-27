@@ -69,7 +69,7 @@ function MonthGrid({
             </Button>
           )}
           <IconButton label="Previous month" variant="ghost" onClick={() => step(-1)}>
-            <ChevronLeft aria-hidden="true" size={18} />
+            <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </IconButton>
           <IconButton
             label="Next month"
@@ -77,7 +77,7 @@ function MonthGrid({
             disabled={prefix >= today.slice(0, 7)}
             onClick={() => step(1)}
           >
-            <ChevronRight aria-hidden="true" size={18} />
+            <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </IconButton>
         </div>
       </div>
@@ -167,7 +167,7 @@ function YearGrid({
         </div>
         <div className="jn-step">
           <IconButton label="Previous year" variant="ghost" onClick={() => setYear(year - 1)}>
-            <ChevronLeft aria-hidden="true" size={18} />
+            <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </IconButton>
           <IconButton
             label="Next year"
@@ -175,7 +175,7 @@ function YearGrid({
             disabled={year >= Number(today.slice(0, 4))}
             onClick={() => setYear(year + 1)}
           >
-            <ChevronRight aria-hidden="true" size={18} />
+            <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </IconButton>
         </div>
       </div>

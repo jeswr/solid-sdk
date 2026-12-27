@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 import { defaultRangeExtractor } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { useDirection } from "../components/direction.js";
 import type { SelectionModel } from "./use-selection.js";
 
 // Widget roles own their activation even when they are not natively focusable.
@@ -108,6 +110,7 @@ export function useCollectionNavigation({
   selectionFollowsFocus?: boolean;
 }) {
   const [storedKey, setKey] = useState<string | undefined>(keys[0]);
+  const rtl = useDirection() === "rtl";
   const activeKey = storedKey !== undefined && keys.includes(storedKey) ? storedKey : keys[0];
   const activeIndex = activeKey === undefined ? -1 : keys.indexOf(activeKey);
   const collection = useRef<HTMLDivElement>(null);
@@ -169,9 +172,9 @@ export function useCollectionNavigation({
         ? columns
         : event.key === "ArrowUp"
           ? -columns
-          : event.key.toLowerCase() === "j" || event.key === "ArrowRight"
+          : event.key.toLowerCase() === "j" || event.key === (rtl ? "ArrowLeft" : "ArrowRight")
             ? 1
-            : event.key.toLowerCase() === "k" || event.key === "ArrowLeft"
+            : event.key.toLowerCase() === "k" || event.key === (rtl ? "ArrowRight" : "ArrowLeft")
               ? -1
               : 0;
     if (delta || event.key === "Home" || event.key === "End") {

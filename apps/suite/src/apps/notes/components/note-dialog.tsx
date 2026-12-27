@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -33,11 +34,10 @@ import { ImageUpload } from "@/apps/docs/components/image-upload";
 import { FindDecorations } from "@/apps/docs/editor/find-plugin";
 import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-transfer";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
-import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
+import { ChipEditorTools, suiteChipExtension } from "@/components/chip-editor";
 import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { dateLocale, formatDay } from "@/lib/dates";
-import { chooseFiles } from "@/shell/pickers/pick";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
@@ -69,6 +69,7 @@ import { LinkPopover } from "./link-popover";
 import { NoteDocsActions } from "./note-docs-actions";
 import { NoteItemSuggestions } from "./note-item-suggestions";
 import { NoteNews, NotePeople } from "./note-news";
+import { useNotePictures } from "./note-pictures";
 import { NoteToolbar } from "./note-toolbar";
 import { NotesAvailability } from "./notes-states";
 import { ReminderChip, ReminderPicker } from "./reminder-picker";
@@ -151,7 +152,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const others = useDeferredValue(notes);
   const backlinks = useMemo(() => notesLinkingTo(others, note.url), [others, note.url]);
   const [image, setImage] = useState<{ file: File | null; transfer?: RichImageTransfer }>();
-  const imageInput = useRef<HTMLInputElement>(null);
+  const { input: imageInput, add: addImage, browse: browsePictures } = useNotePictures();
   const cameraInput = useRef<HTMLInputElement>(null);
   const transfers = useRef<(data: DataTransfer | null, position?: number) => boolean>(() => false);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -495,14 +496,6 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             (event.currentTarget as HTMLElement).focus();
           else titleInput.current?.focus();
         }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          requestAnimationFrame(() => {
-            const target = opener.current;
-            if (target?.isConnected) target.focus();
-            else document.getElementById("main-content")?.focus();
-          });
-        }}
       >
         <DialogTitle className="sr-only">{viewOnly ? "View note" : "Edit note"}</DialogTitle>
         <DialogDescription className="sr-only">
@@ -547,6 +540,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         </div>
         <NotesAvailability trashed={trashed} />
         <textarea
+          dir="auto"
           ref={titleInput}
           rows={1}
           className="notes-title-input"
@@ -606,7 +600,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           <NoteToolbar
             editor={editor}
             announce={announce}
-            onImage={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
+            onImage={addImage}
+            onPictures={browsePictures}
             onCamera={() => cameraInput.current?.click()}
             onImageAlt={() => setImage({ file: null })}
             onLink={() => setLinkOpen(true)}

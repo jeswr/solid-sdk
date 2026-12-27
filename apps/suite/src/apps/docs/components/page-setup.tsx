@@ -107,6 +107,7 @@ export function PageSetupDialog({
           </div>
           <label htmlFor={`${id}-header`}>Header</label>
           <Input
+            dir="auto"
             id={`${id}-header`}
             maxLength={MAX_MARGIN_TEXT}
             value={draft.header}
@@ -114,6 +115,7 @@ export function PageSetupDialog({
           />
           <label htmlFor={`${id}-footer`}>Footer</label>
           <Input
+            dir="auto"
             id={`${id}-footer`}
             maxLength={MAX_MARGIN_TEXT}
             value={draft.footer}

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -25,6 +26,7 @@ import {
   useState,
 } from "react";
 import { PHONE, useMedia } from "@/apps/drive/state/media";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 
 /** The quick reactions on a message. */
 export const REACTION_EMOJI = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "👀"];
@@ -47,12 +49,11 @@ export function EmojiChoices({
   ));
 }
 /** A menu only knows up and down; these sit in a row, so left and right move along it too. */
-function alongRow(event: KeyboardEvent<HTMLElement>) {
-  const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+function alongRow(event: KeyboardEvent<HTMLElement>, step: number) {
   if (!step) return;
   const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   const next = items[items.indexOf(document.activeElement as HTMLElement) + step];
-  // Past either end the key keeps its use in the menu: left closes a submenu.
+  // Past either end the menu handles the key, including closing a submenu.
   if (!next) return;
   event.preventDefault();
   event.stopPropagation();
@@ -67,8 +68,13 @@ export function ReactionBar({
   /** Opens the full picker, once the menu has let go of the focus. */
   onMore: () => void;
 }) {
+  const horizontal = useHorizontalStep();
   return (
-    <div className="chat-reaction-bar" role="none" onKeyDown={alongRow}>
+    <div
+      className="chat-reaction-bar"
+      role="none"
+      onKeyDown={(event) => alongRow(event, horizontal(event.key))}
+    >
       <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={onPick} />
       <DropdownMenuItem aria-label="More emoji" className="chat-reaction-plus" onSelect={onMore}>
         <Plus size={18} aria-hidden="true" />

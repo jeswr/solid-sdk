@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -10,6 +11,7 @@ import {
   htmlChipRefs,
   notifySavedChips,
 } from "@jeswr/suite-sdk/chips";
+import { toast } from "@jeswr/suite-ui";
 import { type SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { generateHTML, getHTMLFromFragment, getSchema, type JSONContent } from "@tiptap/react";
@@ -17,6 +19,7 @@ import { prosemirrorJSONToYDoc, updateYFragment, yDocToProsemirrorJSON } from "@
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
 import { appFolderFetch } from "@/lib/app-folder";
+import { toastFailure } from "@/lib/load-failure";
 import { registerOpenCopy, signedOutHere } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
@@ -222,6 +225,8 @@ export class DocumentPersistence {
   private opened = false;
   /** The address this document was opened by; it may be in the pod of whoever shared it. */
   private address: string | undefined;
+  /** The folder belongs to this draft even after the editor is closed. */
+  private driveFolder: string | undefined;
   private needsFullState = false;
   private providerError: Error | undefined;
   private updates = 0;
@@ -229,6 +234,8 @@ export class DocumentPersistence {
   private bytes = 0;
   notify = () => {};
   onCreated: (url: string) => void = () => {};
+  /** Only the mounted editor knows whether it can open sharing. */
+  shareFromFolder: (() => void) | undefined;
   constructor(
     readonly session: PodSession,
     readonly draftId: string = crypto.randomUUID(),
@@ -932,7 +939,7 @@ export class DocumentPersistence {
   }
   /** Signing out closes this document before it looks at the copies on the device. */
   private closed = () => {};
-  async open(url?: string, recover = false): Promise<void> {
+  async open(url?: string, recover = false, folder?: string): Promise<void> {
     this.assertActive();
     this.address = url;
     this.closed();
@@ -995,6 +1002,10 @@ export class DocumentPersistence {
         pending = await this.readPending();
       }
       if (!url) {
+        const kept: unknown = await this.local.get("driveFolder");
+        // An empty choice is final too. A later link can't put this draft in a shared folder.
+        this.driveFolder = typeof kept === "string" ? kept : (folder ?? "");
+        if (typeof kept !== "string") await this.local.set("driveFolder", this.driveFolder);
         const creating = await this.metadata<StoredDocument>("creating");
         this.assertActive();
         if (creating) {
@@ -1791,6 +1802,21 @@ export class DocumentPersistence {
           this.creation = "created";
           await this.linkMirror(stored.url, this.local.name);
           this.onCreated(stored.url);
+          // release() drops the navigation callback, but this write still belongs
+          // to the first save. Reopening an already promoted draft never repeats it.
+          if (this.driveFolder && this.session.active?.() !== false) {
+            try {
+              const { placeNewDocument } = await import("../../drive/state/place-new");
+              await placeNewDocument(
+                this.session,
+                this.driveFolder,
+                stored.url,
+                this.folderAction(stored.url),
+              );
+            } catch (error) {
+              toastFailure(error, "Your document is saved, but couldn't be added to the folder.");
+            }
+          }
           if (stored.data.body !== snapshot.body || stored.data.title !== title) {
             writingSnapshot = true;
             this.stored = await this.store.save(
@@ -2100,10 +2126,20 @@ export class DocumentPersistence {
       this.asking = false;
     }
   }
+  private folderAction(url: string) {
+    if (!this.shareFromFolder) return undefined;
+    // Permissions and even the open document may change before the notice is clicked.
+    return () => {
+      if (this.session.active?.() === false) return;
+      if (this.stored?.url === url && this.shareFromFolder) this.shareFromFolder();
+      else toast("Open the document and choose Share.");
+    };
+  }
   /** Release the editor while pending writes retain their reconnect/retry owner. */
   release() {
     this.collaboration?.leave();
     this.onCreated = () => {};
+    this.shareFromFolder = undefined;
     this.notify = () => {
       if (
         !this.opened ||
@@ -2139,6 +2175,7 @@ export class DocumentPersistence {
     this.backgroundCleanup = undefined;
     this.notify = () => {};
     this.onCreated = () => {};
+    this.shareFromFolder = undefined;
     if (this.timer) clearTimeout(this.timer);
     this.destroyed = (async () => {
       // An incomplete open must never allocate resources after this teardown.

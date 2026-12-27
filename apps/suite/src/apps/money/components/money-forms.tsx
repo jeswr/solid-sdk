@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -244,6 +245,7 @@ export function Modal({
   description,
   initialFocus,
   unsaved = false,
+  backLayer,
   discard = "Discard your changes?",
   returnFocus,
   children,
@@ -256,6 +258,7 @@ export function Modal({
   initialFocus?: string | undefined;
   /** Something has been typed that closing would lose, so closing asks first. */
   unsaved?: boolean;
+  backLayer?: boolean | undefined;
   /** The question it asks. */
   discard?: string;
   /** Where to go on closing when what opened it is gone. */
@@ -271,7 +274,7 @@ export function Modal({
       open={open}
       // When Home opened an empty form, Back goes straight home. Once there
       // is something to lose the dialog must get Back first to ask about it.
-      backLayer={losing || undefined}
+      backLayer={losing || backLayer}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
     >
       <DialogContent
@@ -553,7 +556,7 @@ export function Amount({
 }) {
   const positive = signed && !amount.startsWith("-") && /[1-9]/.test(amount);
   return (
-    <span className={`mon-amount ${positive ? "mon-positive" : ""}`}>
+    <span dir="ltr" className={`mon-amount ${positive ? "mon-positive" : ""}`}>
       {positive ? "+" : ""}
       {amountText(amount, currency)}
     </span>

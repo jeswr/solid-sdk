@@ -315,7 +315,7 @@ export function AnswersView({
                       disabled={at === 0}
                       onClick={() => setChosen(idOf(answers[at - 1] as Answer))}
                     >
-                      <ChevronLeft />
+                      <ChevronLeft className="suite-rtl-mirror" />
                     </IconButton>
                     <span role="status">
                       {at + 1} of {answers.length}
@@ -326,7 +326,7 @@ export function AnswersView({
                       disabled={at === answers.length - 1}
                       onClick={() => setChosen(idOf(answers[at + 1] as Answer))}
                     >
-                      <ChevronRight />
+                      <ChevronRight className="suite-rtl-mirror" />
                     </IconButton>
                   </div>
                   <IconButton
@@ -460,7 +460,7 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
           : [];
         return (
           <div key={field.key}>
-            <dt>{field.label ?? "Question"}</dt>
+            <dt dir="auto">{field.label ?? "Question"}</dt>
             {files.length ? (
               files.map(({ url, name }) => (
                 <dd key={url}>
@@ -624,7 +624,7 @@ function SummaryCard({
   return (
     <section className="fm-card" aria-label={field.label ?? "Question"}>
       <div>
-        <h3>{field.label ?? "Question"}</h3>
+        <h3 dir="auto">{field.label ?? "Question"}</h3>
         <p className="fm-muted">
           {answered} of {total} answered
           {right !== undefined && (
@@ -729,7 +729,7 @@ function AnswersTable({
               <th scope="col">Arrived</th>
               {marks.some(Boolean) && <th scope="col">Marks</th>}
               {fields.map((field) => (
-                <th scope="col" key={field.key}>
+                <th dir="auto" scope="col" key={field.key}>
                   {field.label ?? "Question"}
                 </th>
               ))}

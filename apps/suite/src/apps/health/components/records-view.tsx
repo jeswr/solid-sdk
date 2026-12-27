@@ -60,7 +60,7 @@ function RecordCard({
           </p>
         ))}
       </div>
-      <ChevronRight size={18} aria-hidden="true" />
+      <ChevronRight className="suite-rtl-mirror" size={18} aria-hidden="true" />
     </li>
   );
 }

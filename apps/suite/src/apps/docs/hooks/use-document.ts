@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Fable 5.2
 "use client";
@@ -44,7 +45,9 @@ function shown(runtime: DocumentPersistence): readonly unknown[] {
 export function useDocument(session: PodSession, resource: string | undefined) {
   const router = useRouter();
   const { SUITE_TEST_CAPS: caps } = useSuiteEnvironment();
-  const draft = useSearchParams().get("draft");
+  const query = useSearchParams();
+  const draft = query.get("draft");
+  const folder = query.get("folder");
   const current = useRef<DocumentPersistence | null>(null);
   const [runtime, setRuntime] = useState<DocumentPersistence | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -96,15 +99,12 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       render((n) => n + 1);
     };
     next.onCreated = (url) => {
-      // Started from a Drive folder, which shows it from now on.
-      const folder = new URL(window.location.href).searchParams.get("folder");
-      if (folder)
-        void import("../../drive/state/place-new").then(({ placeNewDocument }) =>
-          placeNewDocument(session, folder, url),
-        );
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
     };
-    void next.open(resource, recovering && request.repair).then(
+    const repair = recovering && request.repair;
+    const opening =
+      !resource && folder ? next.open(undefined, repair, folder) : next.open(resource, repair);
+    void opening.then(
       () => {
         if (current.current === next) {
           next.online = next.online && navigator.onLine;
@@ -115,7 +115,7 @@ export function useDocument(session: PodSession, resource: string | undefined) {
         if (current.current === next) setError(cause);
       },
     );
-  }, [session, resource, router, recovery, draft, caps]);
+  }, [session, resource, router, recovery, draft, folder, caps]);
   // Other people's changes, as they are saved, where the document can't be edited live. A reader
   // follows the document itself, which is written a moment after its writer pauses.
   const stored = runtime?.session === session ? runtime.stored?.url : undefined;

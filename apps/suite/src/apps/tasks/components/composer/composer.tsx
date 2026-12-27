@@ -803,6 +803,7 @@ export function Composer({
             {"\u200b"}
           </span>
           <textarea
+            dir="auto"
             aria-label="Description"
             placeholder="Description"
             rows={1}
@@ -901,6 +902,7 @@ export function Composer({
                 New label
               </label>
               <Input
+                dir="auto"
                 id={`${id}-label`}
                 value={labelName}
                 onChange={(event) => {

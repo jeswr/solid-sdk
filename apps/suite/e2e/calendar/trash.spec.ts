@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
 import { accessible, eventEditor, prepareCalendar, saved } from "./fixtures";
@@ -120,6 +121,35 @@ test("an event is gone from Trash after 30 days", async ({ page }) => {
   await page.reload();
   await expect(trash(page)).toContainText("Trash is empty");
   expect(await inPod(page)).toBe(0);
+});
+
+test("a guest can be invited by email without creating a second event", async ({ page }) => {
+  await page.goto(DAY);
+  await page.getByRole("button", { name: "New event", exact: true }).last().click();
+  const form = eventEditor(page);
+  await form.getByLabel("Title", { exact: true }).fill("River walk");
+  await form.getByLabel("Guests", { exact: true }).fill("alex@example.org,pat@example.org");
+  await form.getByLabel("Description", { exact: true }).fill("My own notes");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  const invite = page.getByRole("dialog", { name: "Email your guests?" });
+  await expect(invite).toBeVisible();
+  const link = await invite.getByRole("link", { name: "Email guests" }).getAttribute("href");
+  const address = new URL(link ?? "");
+  expect(address.protocol).toBe("mailto:");
+  expect(address.searchParams.get("bcc")).toBe("alex@example.org,pat@example.org");
+  expect(address.searchParams.get("body")).not.toContain("My own notes");
+  await invite.getByRole("button", { name: "Not now" }).click();
+  await expect(event(page, "River walk")).toHaveCount(1);
+  await event(page, "River walk").click();
+  await expect(details(page).getByRole("link", { name: "Email guests" })).toHaveAttribute(
+    "href",
+    address.href,
+  );
+  await expect(details(page)).toContainText("My own notes");
+  await details(page).getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(eventEditor(page).getByLabel("Guests", { exact: true })).toHaveValue(
+    /alex@example.org/,
+  );
 });
 
 test("people can be invited to an event of one's own, in Events", async ({ page }, info) => {

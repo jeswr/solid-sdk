@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -219,7 +220,8 @@ export function BulkToolbar() {
                 void labelTasks(views, name, !checked, tasks);
               }}
             >
-              {checked && <Check size={16} aria-hidden="true" />}@{name}
+              {checked && <Check size={16} aria-hidden="true" />}
+              <bdi>@{name}</bdi>
             </Button>
           );
         }),

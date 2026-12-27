@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 import { MAX_IMPORT_CHARS, type MediaRecord, serializeMediaCsv } from "@jeswr/solid-media-log";
+import { DirectionProvider } from "@jeswr/suite-ui";
 import { strToU8, zipSync } from "fflate";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +24,7 @@ vi.mock("@/shell/app-frame", () => ({
   AppHeading: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
 }));
 
+import { Arrange } from "../../src/apps/media/components/arrange";
 import { MediaCover } from "../../src/apps/media/components/cover";
 import { AddDialog, FinishDialog } from "../../src/apps/media/components/dialogs";
 import { Front } from "../../src/apps/media/components/front";
@@ -237,7 +240,78 @@ describe("an item's page", () => {
   });
 });
 
+it.each(["rtl", "ltr"] as const)("moves covers across a %s row by key or by dragging", (dir) => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const move = vi.fn();
+  render(
+    <DirectionProvider dir={dir}>
+      <div dir={dir}>
+        <Arrange
+          label="Books"
+          items={["One", "Two", "Three"].map((title) => ({ id: title, title, children: title }))}
+          disabled={false}
+          direction="across"
+          move={move}
+        />
+      </div>
+    </DirectionProvider>,
+  );
+  const rtl = dir === "rtl";
+  const rows = screen.getAllByRole("listitem");
+  rows.forEach((row, index) => {
+    row.getBoundingClientRect = () => new DOMRect((rtl ? 2 - index : index) * 100, 0, 100, 100);
+  });
+  const handle = screen.getByRole("button", { name: /^Move One/ });
+  fireEvent.keyDown(handle, { key: rtl ? "ArrowLeft" : "ArrowRight" });
+  expect(move).toHaveBeenCalledExactlyOnceWith(0, 1);
+  move.mockClear();
+  fireEvent.pointerDown(handle, { pointerId: 1, clientX: rtl ? 250 : 50, clientY: 50 });
+  fireEvent.pointerMove(window, { pointerId: 1, clientX: 150, clientY: 50 });
+  fireEvent.pointerUp(window, { pointerId: 1 });
+  expect(move).toHaveBeenCalledExactlyOnceWith(0, 1);
+});
+
 describe("rating", () => {
+  it("counts taps and drags from the right in Arabic and fills the matching half", () => {
+    const change = vi.fn();
+    render(
+      <DirectionProvider dir="rtl">
+        <StarInput label="Rating" onChange={change} />
+      </DirectionProvider>,
+    );
+    const slider = screen.getByRole("slider");
+    slider.getBoundingClientRect = () => new DOMRect(20, 0, 200, 50);
+    fireEvent.pointerDown(slider, { button: 0, clientX: 205 });
+    expect(slider.getAttribute("aria-valuetext")).toBe("Half a star");
+    expect(slider.querySelector("svg")?.classList.contains("suite-rtl-mirror")).toBe(true);
+    fireEvent.pointerMove(slider, { buttons: 1, clientX: 80 });
+    expect(slider.getAttribute("aria-valuetext")).toBe("3 and a half stars");
+    fireEvent.pointerUp(slider, { clientX: 80 });
+    expect(change).toHaveBeenCalledExactlyOnceWith(3.5);
+  });
+  it("follows the stars with horizontal arrows in Arabic and keeps Up for more", () => {
+    const change = vi.fn();
+    render(
+      <DirectionProvider dir="rtl">
+        <StarInput label="Rating" value={2} onChange={change} />
+      </DirectionProvider>,
+    );
+    const slider = screen.getByRole("slider");
+    fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(slider.getAttribute("aria-valuenow")).toBe("2.5");
+    fireEvent.keyDown(slider, { key: "ArrowUp" });
+    expect(slider.getAttribute("aria-valuenow")).toBe("3");
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    fireEvent.blur(slider);
+    expect(change).toHaveBeenCalledExactlyOnceWith(2.5);
+  });
   const show = (value?: number, disabled = false) => {
     const change = vi.fn();
     const view = render(

@@ -64,6 +64,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { changeQuery } from "@/lib/change-query";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { AskForAccess } from "@/shell/share/ask-for-access";
@@ -291,13 +293,8 @@ function useFilters() {
         if (next.app) search.set("app", next.app);
         else search.delete("app");
       }
-      const query = search.toString();
-      const href = query ? `${pathname}?${query}` : pathname;
-      // The exported app has no server route for an individual folder. Changing its query
-      // through the router can reload the page and close the menu halfway through a choice.
-      if (pathname.startsWith("/drive/f/") && window.location.pathname === pathname)
-        window.history.replaceState(null, "", href);
-      else router.replace(href, { scroll: false });
+      const href = search.size ? `${pathname}?${search}` : pathname;
+      if (!changeQuery(href, "push", params)) router.replace(href, { scroll: false });
     },
     [params, pathname, router, types, modified, range],
   );
@@ -341,6 +338,7 @@ function reconcileItem(item: DriveItem, row: DriveItem): DriveItem {
 }
 
 export function FileBrowser(props: FileBrowserProps) {
+  const horizontal = useHorizontalStep();
   const { title, error, onRetry, folder, columns, empty, fixedOrder, refreshing } = props;
   const { prefs, updatePrefs, uploads, driveRoot, session, client } = useDrive();
   const items = useStaying(client, props.items);
@@ -751,9 +749,8 @@ export function FileBrowser(props: FileBrowserProps) {
       case event.key === "ArrowUp" && !event.altKey:
         return rowStep(-1);
       case event.key === "ArrowRight" && view === "grid":
-        return step(1);
       case event.key === "ArrowLeft" && view === "grid":
-        return step(-1);
+        return step(horizontal(event.key));
       case event.key === "Home":
         return step(-visible.length);
       case event.key === "End":
@@ -1514,7 +1511,9 @@ export function FileBrowser(props: FileBrowserProps) {
               {columns.includes("size") ? (
                 <td className="drv-col-size">{formatSize(item)}</td>
               ) : null}
-              {columns.includes("shared") ? <SharedCell url={item.target ?? item.url} /> : null}
+              {columns.includes("shared") ? (
+                <SharedCell url={item.target ?? item.url} shortcut={!!item.target} />
+              ) : null}
               <td className="drv-cell-menu">{menuButton}</td>
             </tr>
           )}
@@ -1743,7 +1742,7 @@ export function FileBrowser(props: FileBrowserProps) {
 }
 
 /** The "Shared" cell: read once the row is on screen (04-drive §5.5). */
-function SharedCell({ url }: { url: string }) {
+function SharedCell({ url, shortcut }: { url: string; shortcut: boolean }) {
   const { session } = useDrive();
   const cell = useRef<HTMLTableCellElement>(null);
   const [seen, setSeen] = useState(false);
@@ -1764,7 +1763,7 @@ function SharedCell({ url }: { url: string }) {
   const label = useSharedLabel(url, seen && own);
   return (
     <td ref={cell} className="drv-col-shared" aria-busy={own && seen && label === undefined}>
-      {own ? (label ?? "") : "—"}
+      {own ? (shortcut && label === "—" ? "Not shared" : (label ?? "")) : "—"}
     </td>
   );
 }

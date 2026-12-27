@@ -61,7 +61,7 @@ import { buildDemoStory } from "@/lib/demo-pod/story";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 
-const toast = vi.hoisted(() => ({ error: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast,
@@ -350,6 +350,42 @@ describe("what Drive's menu does to a document", () => {
     expect(appOfDocument(sheet, DEMO_ROOT)).toBe("sheets");
     expect(await titleOf(client, sheet)).toBe("Untitled spreadsheet");
     expect(appOfDocument(await createDocument(session, "slides"), DEMO_ROOT)).toBe("slides");
+  });
+
+  it("says that the two people with folder access still need the document shared separately", async () => {
+    const { session } = await story();
+    toast.mockClear();
+    const folder = at("drive/Harbour%20Map/");
+    await placeNewDocument(session, encodeRef(folder), BRIEF);
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        "2 other people can open Harbour Map",
+        expect.objectContaining({
+          description: expect.stringMatching(/doesn't share the document.*Share/),
+        }),
+      ),
+    );
+    // Reopening or retrying the same link does not prompt twice.
+    toast.mockClear();
+    await placeNewDocument(session, encodeRef(folder), BRIEF);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("offers to open Share on the new document without changing its access", async () => {
+    const { session } = await story();
+    const review = vi.fn();
+    toast.mockClear();
+    await placeNewDocument(session, encodeRef(at("drive/Harbour%20Map/")), BRIEF, review);
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        "2 other people can open Harbour Map",
+        expect.objectContaining({
+          description: expect.stringContaining("doesn't share the document"),
+          action: { label: "Share…", onClick: review },
+        }),
+      ),
+    );
+    expect(review).not.toHaveBeenCalled();
   });
 
   it("puts a new document into the folder it was started in, and into no other place", async () => {

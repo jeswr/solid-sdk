@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Drive as a person uses it, on the demo's story: pictures of files, previews, everyday file
 // work, documents from the other apps, and the same on a phone.
@@ -14,6 +15,30 @@ const row = (page: Page, name: string): Locator =>
 const myDrive = (page: Page) =>
   page.locator(".drv-sidebar").getByRole("link", { name: "My Drive", exact: true });
 const listing = (page: Page) => page.locator("[data-drive-listing]");
+
+test("the demo counts only saved files in My Drive and in Settings", async ({ page }) => {
+  await page.goto("/drive/my");
+  await expect(row(page, "Harbour Map")).toBeVisible();
+  if (!desktop(page))
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  const usage = page.locator(".drv-usage");
+  await expect(usage.locator("strong")).toBeVisible();
+  const bytes = (copy: string) => {
+    const match = /([\d.,]+) ([kKmM]B|B)/.exec(copy);
+    if (!match) throw new Error(`No storage amount in ${copy}`);
+    return (
+      Number(match[1]?.replaceAll(",", "")) *
+      ({ B: 1, KB: 1_000, MB: 1_000_000 }[match[2]?.toUpperCase() ?? ""] ?? 0)
+    );
+  };
+  const drive = bytes(await usage.innerText());
+  await usage.getByRole("link", { name: "See all your storage" }).click();
+  const settings = page.getByRole("region", { name: "Storage usage" });
+  await expect(settings).toContainText("used");
+  expect(drive).toBeGreaterThan(0);
+  expect(drive).toBeLessThanOrEqual(bytes(await settings.innerText()));
+  await expect(page.getByRole("region", { name: "Largest items" })).toContainText("Sample files");
+});
 
 async function openFolder(page: Page, name: string) {
   await page.goto("/drive/my");

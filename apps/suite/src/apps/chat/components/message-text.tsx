@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // biome-ignore-all lint/suspicious/noArrayIndexKey: syntax tokens are stateless and replaced with each parsed message
 
 "use client";
@@ -177,12 +178,14 @@ function Blocks({ blocks, room }: { blocks: BlockNode[]; room: string | undefine
   return blocks.map((block, index) => (
     <Fragment key={index}>
       {block.type === "paragraph" ? (
-        <p>
+        <p dir="auto">
           <Inline nodes={block.children} room={room} />
         </p>
       ) : block.type === "quote" ? (
         <blockquote>
-          <Inline nodes={block.children} room={room} />
+          <p dir="auto">
+            <Inline nodes={block.children} room={room} />
+          </p>
         </blockquote>
       ) : block.type === "codeBlock" ? (
         <CodeBlock code={block.value} />
@@ -191,7 +194,7 @@ function Blocks({ blocks, room }: { blocks: BlockNode[]; room: string | undefine
         (block.ordered ? (
           <ol start={block.start}>
             {block.items.map((item, i) => (
-              <li key={i}>
+              <li key={i} dir="auto">
                 <Inline nodes={item} room={room} />
               </li>
             ))}
@@ -199,7 +202,7 @@ function Blocks({ blocks, room }: { blocks: BlockNode[]; room: string | undefine
         ) : (
           <ul>
             {block.items.map((item, i) => (
-              <li key={i}>
+              <li key={i} dir="auto">
                 <Inline nodes={item} room={room} />
               </li>
             ))}

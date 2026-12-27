@@ -32,9 +32,19 @@ export function Calendar({ accountLocale, ...props }: DayPickerProps & { account
       components={{
         Chevron: ({ orientation }) =>
           orientation === "left" ? (
-            <ChevronLeft aria-hidden="true" size={16} strokeWidth={1.75} />
+            <ChevronLeft
+              className="suite-rtl-mirror"
+              aria-hidden="true"
+              size={16}
+              strokeWidth={1.75}
+            />
           ) : (
-            <ChevronRight aria-hidden="true" size={16} strokeWidth={1.75} />
+            <ChevronRight
+              className="suite-rtl-mirror"
+              aria-hidden="true"
+              size={16}
+              strokeWidth={1.75}
+            />
           ),
       }}
       {...props}

@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * Drive roadmap items: Recent day groups (DRV-09), the Custom Modified filter and Shared
  * column (DRV-04), keyboard and clipboard (DRV-05/06), bulk ZIP download (DRV-14b) and
@@ -350,6 +351,22 @@ describe("Custom Modified filter (DRV-04)", () => {
       "/drive/my?type=documents&modified=custom",
       { scroll: false },
     );
+  });
+
+  it("changes the current folder's dates without fetching the page again", async () => {
+    const initial = window.location.href;
+    try {
+      mocks.params = new URLSearchParams("type=documents&modified=custom");
+      window.history.replaceState(null, "", `/drive/my?${mocks.params}`);
+      const view = await mount(tree(dated));
+      const entries = window.history.length;
+      await type(input(view.host, "Modified from"), "2026-11-01");
+      expect(window.location.search).toBe("?type=documents&modified=custom&from=2026-11-01");
+      expect(window.history.length).toBe(entries + 1);
+      expect(mocks.router.replace).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", initial);
+    }
   });
 
   it("ignores unreadable bounds, and hides the date fields for other ranges", async () => {
