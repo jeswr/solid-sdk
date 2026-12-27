@@ -199,8 +199,9 @@ test("comments keep the original reply and the latest saved words during simulta
 }) => {
   await choose(page, "Comment on this slide");
   await comment(page, "When should we start?");
-  await panel(page)
-    .getByRole("button", { name: /Comment on slide \d/ })
+  await page
+    .locator(".sld-comments")
+    .getByRole("button", { name: "Comment on slide 1", exact: true })
     .click();
   await comment(page, "Can we add a map?");
   const first = panel(page).getByRole("article").filter({ hasText: "When should we start?" });

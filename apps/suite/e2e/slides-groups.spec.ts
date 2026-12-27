@@ -239,7 +239,9 @@ test("each press reaches an occupied click in both windows of a sparse presentat
   await expect(preview).toBeVisible();
   await expect(audience).toBeVisible();
   await expect(show.getByRole("status")).toHaveText("Slide 1 of 1. Step 1 of 1");
-  await expect(speaker.getByRole("status")).toHaveText("Slide 1 of 1. Step 1 of 1");
+  await expect(speaker.getByRole("main").getByRole("status")).toHaveText(
+    "Slide 1 of 1. Step 1 of 1",
+  );
   await capture(speaker, "presenter");
   await speaker.getByRole("button", { name: "Previous", exact: true }).click();
   await expect(preview).toBeHidden();
