@@ -205,10 +205,15 @@ export async function writeAccess(
   policy: EffectivePolicy,
   system: AccessSystem,
   dialect: AcpDialect,
-  conditional: { ifMatch?: string; ifNoneMatch?: "*"; beforeRetry?: () => Promise<void> } = {},
+  conditional: {
+    ifMatch?: string;
+    ifNoneMatch?: "*";
+    beforeWrite?: (() => Promise<boolean>) | undefined;
+    beforeRetry?: () => Promise<void>;
+  } = {},
   mergeDocument?: AccessDocument,
   marker?: string,
-): Promise<Response> {
+): Promise<Response | undefined> {
   assertNotWider(scopePolicy(policy, "resource"), ownerPolicy(side.ownerWebId));
   if (resource.endsWith("/"))
     assertNotWider(scopePolicy(policy, "members"), ownerPolicy(side.ownerWebId));
@@ -232,7 +237,11 @@ export async function writeAccess(
   for (const scope of ["resource", "members"] as const)
     if (!policiesEqual(scopePolicy(policy, scope), scopePolicy(emitted, scope)))
       throw new TypeError("Serialized access policy differs from the plan");
+  // Serialization and validation may take time. Do the final grant check
+  // after both, immediately before handing the write to the transport.
+  const { beforeWrite, ...conditions } = conditional;
+  if (beforeWrite && !(await beforeWrite())) return;
   return requireStored(
-    await side.http.put(url, turtle, { contentType: "text/turtle", ...conditional }),
+    await side.http.put(url, turtle, { contentType: "text/turtle", ...conditions }),
   );
 }

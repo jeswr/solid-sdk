@@ -470,6 +470,85 @@ it("uses the actual rules when a folder has no tag and the last access read omit
   expect(await target.permissions(to)).toEqual(new Set(["read"]));
 });
 
+for (const system of ["wac", "acp"] as const)
+  it.each([
+    "unchanged",
+    "during child checks",
+    "during ancestor checks",
+    "member rules only",
+    "on retry",
+    "unchanged on retry",
+  ])(`reads the old folder rule last before a ${system} grant (%s)`, async (when) => {
+    const { source, target } = await pods("acp", system);
+    const from = `${source.root}folder/`,
+      to = `${target.root}folder/`;
+    source.store(from, "", "text/turtle");
+    source.setAcl(from, await acl(source, from, policy(grant(undefined, { appliesTo: "both" }))));
+    // Children stay public on their own. Only the folder's listing or default changes.
+    for (const name of ["a", "b"]) {
+      source.store(from + name, name);
+      source.setAcl(from + name, await acl(source, from + name, policy(grant())));
+    }
+    const tighter = await acl(
+      source,
+      from,
+      when === "member rules only" ? policy(grant()) : policy(),
+    );
+    const unchanged = when.startsWith("unchanged");
+    const retry = when.endsWith("retry");
+    let checking = false;
+    let edited = false;
+    let previous = "";
+    const beforeGrant: string[] = [];
+    const wrap = (pod: typeof target) => ({
+      ...pod.side(),
+      http: createPodHttp({
+        root: pod.root,
+        fetch: async (url, init) => {
+          if (
+            url === target.acl(to) &&
+            init?.method === "PUT" &&
+            new Headers(init.headers).has("if-match")
+          ) {
+            beforeGrant.push(previous);
+            if (retry && beforeGrant.length === 1) return new Response(null, { status: 429 });
+          }
+          const response = await pod.fetch(url, init);
+          previous = `${init?.method} ${url}`;
+          if (
+            checking &&
+            !unchanged &&
+            !edited &&
+            beforeGrant.length === Number(retry) &&
+            init?.method === "GET" &&
+            url ===
+              (when === "during ancestor checks" ? source.acl(source.root) : target.acl(`${to}b`))
+          ) {
+            edited = true;
+            source.setAcl(from, tighter);
+          }
+          return response;
+        },
+      }),
+    });
+    const sides = { source: wrap(source), target: wrap(target), leaving: true };
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+      ...sides,
+      onProgress({ phase, done }) {
+        if (phase === "grant" && done === 2) checking = true;
+      },
+    });
+    expect(checking).toBe(true);
+    expect(edited).toBe(!unchanged);
+    expect(beforeGrant).toEqual(
+      Array(Number(unchanged) + Number(retry)).fill(`GET ${source.acl(from)}`),
+    );
+    expect(await target.permissions(to)).toEqual(new Set(unchanged ? ["read"] : []));
+    expect(result.verified).toBe(unchanged);
+    if (!unchanged) expect(result.failed[0]?.url).toBe(to);
+  });
+
 it("rechecks the contents of a folder during a delayed sharing request", async () => {
   const { target, to, review, sides } = await shared("folder/");
   let attempts = 0;

@@ -386,39 +386,41 @@ export async function executeMigration(
     const docs = new Map<string, AccessDocument | undefined>();
     if (system === "unknown") return docs;
     const forPath = async (resource: string) => {
-      let url: string | undefined = resource;
-      while (url !== undefined) {
-        if (!docs.has(url)) {
-          // Claim shared ancestors before awaiting. Nobody consults the
-          // resulting policy map until every path has finished.
-          docs.set(url, undefined);
-          docs.set(
+      // Claim the whole path before awaiting. Read from the root down so
+      // the item's own rule is the last one checked before a grant.
+      const path: string[] = [];
+      let next: string | undefined = resource;
+      while (next !== undefined && !docs.has(next)) {
+        docs.set(next, undefined);
+        path.push(next);
+        next = parent(next, side.root);
+      }
+      for (const url of path.reverse()) {
+        docs.set(
+          url,
+          await readAccess(
+            side,
             url,
-            await readAccess(
-              side,
-              url,
-              system,
-              opts.signal,
-              undefined,
-              side === state.target,
-              phase === "check-target" ? discovered : undefined,
-            ).catch((error: Error) => {
-              if (side === state.source && error.cause instanceof PodResponseError) {
-                const reason = refusedFile(error.cause.status);
-                const entry = bySource.get(url as string);
-                if (reason && entry?.state.resource.kind === "resource") {
-                  if (phase !== "preflight") throw new SourceChanged(reason);
-                  omit(entry, reason, error);
-                  return undefined;
-                }
+            system,
+            opts.signal,
+            undefined,
+            side === state.target,
+            phase === "check-target" ? discovered : undefined,
+          ).catch((error: Error) => {
+            if (side === state.source && error.cause instanceof PodResponseError) {
+              const reason = refusedFile(error.cause.status);
+              const entry = bySource.get(url);
+              if (reason && entry?.state.resource.kind === "resource") {
+                if (phase !== "preflight") throw new SourceChanged(reason);
+                omit(entry, reason, error);
+                return undefined;
               }
-              // Access transports and body reads now always normalize failures
-              // to Error objects, including non-Error transport rejections.
-              throw new ResourceReadError(url as string, error.message, error);
-            }),
-          );
-        }
-        url = parent(url, side.root);
+            }
+            // Access transports and body reads now always normalize failures
+            // to Error objects, including non-Error transport rejections.
+            throw new ResourceReadError(url, error.message, error);
+          }),
+        );
       }
     };
     for await (const [index, resource] of readMetadata(urls, forPath))
@@ -486,12 +488,6 @@ export async function executeMigration(
     if (document && !strongTag(document.etag))
       throw new TypeError("Safe access writes require an ETag");
     if (!etag && document) throw new TypeError("Target access document changed after write");
-    // Journal writes, link discovery and access reads can all take time.
-    // Validate the contents and the old rules after those waits.
-    if (recheck) {
-      if (!(await recheck())) return false;
-      checkCancel();
-    }
     const marker = locking?.marker ?? crypto.randomUUID();
     const response = await writeAccess(
       state.target,
@@ -502,6 +498,7 @@ export async function executeMigration(
       state.dialect,
       {
         ...(etag ? { ifMatch: etag } : { ifNoneMatch: "*" }),
+        beforeWrite: recheck,
         beforeRetry: async () => {
           checkCancel();
           await rediscover(acl);
@@ -512,6 +509,7 @@ export async function executeMigration(
       mergeDocument,
       marker,
     );
+    if (!response) return false;
     let nextEtag = response.headers.get("etag");
     if (!locking && !nextEtag) {
       // On CSS pin the version of this specific grant now. A later read
@@ -1101,7 +1099,17 @@ export async function executeMigration(
       checkCancel();
       current = entry.state.resource.targetUrl;
       const policy = finalPolicy(entry);
+      const sharesMembers = entry.opens && current.endsWith("/") && entry.decision !== "merge";
       const stillSafe = async () => {
+        if (sharesMembers && !(await canShareFolder(current, policy))) {
+          finalDocs.set(current, { policy: ownerPolicy(state.target.ownerWebId, true) });
+          stillPrivate.add(current);
+          log("warn", `Sharing left unchanged because this folder's contents changed: ${current}`);
+          return false;
+        }
+        if (entry.opens) await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
+        // The folder listing and children can take hundreds of requests.
+        // Read the current rules only after those checks, also on a retry.
         if (!entry.state.unreadable) {
           const documents = await currentDocuments(
             state.source,
@@ -1121,7 +1129,7 @@ export async function executeMigration(
             currentSource,
             effectivePolicy(state.targetSystem, current, state.target.root, finalDocs),
           );
-          if (entry.opens && current.endsWith("/") && entry.decision !== "merge") {
+          if (sharesMembers) {
             assertNotWider(
               effectiveMembers(
                 state.sourceSystem,
@@ -1132,23 +1140,14 @@ export async function executeMigration(
               scopePolicy(policy, "members"),
               context,
             );
-            if (!(await canShareFolder(current, policy))) {
-              finalDocs.set(current, { policy: ownerPolicy(state.target.ownerWebId, true) });
-              stillPrivate.add(current);
-              log(
-                "warn",
-                `Sharing left unchanged because this folder's contents changed: ${current}`,
-              );
-              return false;
-            }
           }
         }
         // Do not open a changed file to anyone, even before the final check.
-        if (entry.opens) {
+        if (entry.opens && entry.state.resource.kind === "resource") {
           await verifyContent(entry, true);
-          await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
           await checkCurrentCopy(entry);
         }
+        checkCancel();
         return true;
       };
       await record(entry, "sharing");
