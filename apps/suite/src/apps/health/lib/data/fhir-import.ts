@@ -13,6 +13,7 @@ import { METRIC_CODES } from "../fhir/codes";
 import { validateSchedule } from "../medication";
 import {
   addMeasurement,
+  type HealthDocument,
   METRICS,
   type Measurement,
   type MetricKind,
@@ -257,6 +258,21 @@ export function previewHealthFile(json: string): HealthFile {
 const EVER = { start: new Date(-8.64e15), end: new Date(8.64e15) };
 const blank = (): RestoreProgress => ({ added: 0, kept: 0, full: 0 });
 
+function exportedCounts(document: HealthDocument) {
+  const entries = measurementsOfKinds(
+    document,
+    Object.keys(METRICS) as MetricKind[],
+    EVER,
+    () => {},
+  );
+  const counts = new Map<string, number>();
+  for (const observation of toFhirRecords(entries, [], []).records.observations) {
+    const key = identity(observation);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
 /**
  * Export UUIDs and resource numbers change on each download. Instead, match the reading as
  * exported, including its source, time precision and occurrence among otherwise equal samples.
@@ -281,23 +297,26 @@ export async function saveHealthFile(
     64,
   );
   signal.throwIfAborted();
-  for (const [month, group] of await byKnownMonth(store, addressed)) {
+  // CSV and FHIR give the same observation different IDs. When looking for IDs
+  // near a month boundary, also count the observations in those same reads.
+  const requested = new Set(addressed.map(({ item }) => item.key));
+  const nearby = new Map<string, Map<string, number>>();
+  const months = await byKnownMonth(store, addressed, (month, document) => {
+    for (const [key, count] of exportedCounts(document)) {
+      if (!requested.has(key)) continue;
+      const files = nearby.get(key) ?? new Map<string, number>();
+      files.set(month, count);
+      nearby.set(key, files);
+    }
+  });
+  for (const [month, group] of months) {
     const path = `observations/${month}.ttl`;
     let saved = blank();
     await changeShard(store, path, async (document) => {
       saved = blank();
       let room = MOST_IN_A_MONTH - [...document.observations].length;
-      const entries = measurementsOfKinds(
-        document,
-        Object.keys(METRICS) as MetricKind[],
-        EVER,
-        () => {},
-      );
-      const known = new Map<string, number>();
-      for (const observation of toFhirRecords(entries, [], []).records.observations) {
-        const key = identity(observation);
-        known.set(key, (known.get(key) ?? 0) + 1);
-      }
+      // Use this attempt's version of the target, including on a 412 retry.
+      const known = exportedCounts(document);
       for (const [index, { iri, item }] of group.entries()) {
         if (index && index % 200 === 0) await pause();
         signal.throwIfAborted();
@@ -310,10 +329,9 @@ export async function saveHealthFile(
             kind: "diastolic",
             value: item.diastolic,
           });
-        if (
-          item.occurrence < (known.get(item.key) ?? 0) ||
-          parts.some((part) => mentions(document, part.iri))
-        )
+        let copies = known.get(item.key) ?? 0;
+        for (const [file, count] of nearby.get(item.key) ?? []) if (file !== month) copies += count;
+        if (item.occurrence < copies || parts.some((part) => mentions(document, part.iri)))
           saved.kept++;
         else if (parts.length > room) saved.full++;
         else {

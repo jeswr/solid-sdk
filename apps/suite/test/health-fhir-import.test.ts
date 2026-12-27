@@ -1,7 +1,12 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it, vi } from "vitest";
+import { fingerprint } from "../src/apps/health/lib/browser/chunks";
+import { guessColumns } from "../src/apps/health/lib/csv/columns";
+import { readReadings, toMeasurements } from "../src/apps/health/lib/csv/read";
+import { readTables } from "../src/apps/health/lib/csv/table";
 import { exportHealth, exportRange, toFhirRecords } from "../src/apps/health/lib/data/export";
 import { previewHealthFile, saveHealthFile } from "../src/apps/health/lib/data/fhir-import";
+import { saveImported } from "../src/apps/health/lib/data/import";
 import {
   addMeasurement,
   isImported,
@@ -19,6 +24,7 @@ import {
 } from "../src/apps/health/lib/fhir";
 import {
   emptyHealthDocument,
+  HealthIoError,
   type Measurement,
   addMeasurement as put,
 } from "../src/apps/health/lib/model";
@@ -72,6 +78,139 @@ const importFile = (
 ) => saveHealthFile(store, OWNER, previewHealthFile(json), progress, signal);
 
 describe("restoring Health’s own FHIR file", () => {
+  it.each([
+    ["Pacific/Auckland", "2026-01-01", "2025-12"],
+    ["Etc/GMT+12", "2025-12-31", "2026-01"],
+  ] as const)("counts the CSV day in the adjacent month on restore in %s", async (zone, date, month) => {
+    try {
+      vi.stubEnv("TZ", zone);
+      const store = storeFor();
+      const [table] = await readTables(`Date,Steps\n${date},1234`);
+      if (!table) throw new Error("Missing CSV table");
+      const { readings } = await readReadings(
+        table,
+        { columns: guessColumns(table.header, table.rows) },
+        now,
+      );
+      const samples = await toMeasurements(readings, {
+        base: store.base,
+        source: "steps.csv",
+        fingerprint,
+      });
+      await saveImported(store, samples, OWNER, vi.fn());
+      const window = exportRange(date, date, zone);
+      const original = await loadMeasurements(store, window);
+      expect(original).toMatchObject([
+        { iri: expect.stringContaining(`/${month}.ttl#csv-`), value: 1234 },
+      ]);
+      const { json } = await exportHealth(store, window, options);
+      expect(previewHealthFile(json).readings).toMatchObject([{ day: date }]);
+      const write = vi.spyOn(store, "write");
+      expect(await importFile(store, json)).toEqual({ added: 0, kept: 1, full: 0 });
+      expect(write).not.toHaveBeenCalled();
+      expect(await loadMeasurements(store, window)).toEqual(original);
+
+      // A second identical sample is real. On the following restore the two
+      // copies in different documents must be counted together.
+      const [step] = toFhirRecords(original, [], []).records.observations;
+      if (!step) throw new Error("Missing step count");
+      const twice = file({ observations: [step, { ...step, id: "second" }] });
+      expect(await importFile(store, twice)).toEqual({ added: 1, kept: 1, full: 0 });
+      expect(await importFile(store, twice)).toEqual({ added: 0, kept: 2, full: 0 });
+      const three = file({
+        observations: [step, { ...step, id: "second" }, { ...step, id: "third" }],
+      });
+      expect(await importFile(store, three)).toEqual({ added: 1, kept: 2, full: 0 });
+      expect(await loadMeasurements(store, window)).toHaveLength(3);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("counts paired pressures in both adjacent files by source and occurrence", async () => {
+    const store = storeFor();
+    const day = "2026-01-01";
+    await store.initialize();
+    for (const month of ["2025-12", "2026-01"]) {
+      const path = `observations/${month}.ttl`;
+      const document = emptyHealthDocument();
+      if (month === "2025-12")
+        put(
+          document,
+          {
+            iri: `${store.base}${path}#csv-other`,
+            kind: "steps",
+            source: bp.source,
+            at: now,
+            value: 1234,
+          },
+          day,
+        );
+      for (const kind of ["systolic", "diastolic"] as const)
+        put(
+          document,
+          {
+            iri: `${store.base}${path}#csv-bp-${kind}`,
+            kind,
+            source: bp.source,
+            at: now,
+            value: bp.value[kind],
+          },
+          day,
+        );
+      await store.write(path, document, { create: true });
+    }
+    const pressure = { ...bp, effective: day };
+    const json = file({
+      observations: [
+        pressure,
+        { ...pressure, id: "copy" },
+        { ...pressure, id: "other", source: "Other" },
+      ],
+    });
+    expect(await importFile(store, json)).toEqual({ added: 1, kept: 2, full: 0 });
+    expect(await importFile(store, json)).toEqual({ added: 0, kept: 3, full: 0 });
+    const { document } = await store.read("observations/2026-01.ttl");
+    expect([...document.observations]).toHaveLength(4);
+  });
+  it("counts only the latest target month alongside its neighbour on a write retry", async () => {
+    const store = storeFor();
+    const date = "2026-01-01";
+    const json = file({
+      observations: [
+        weight,
+        { ...weight, id: "one", effective: date },
+        { ...weight, id: "two", effective: date },
+      ],
+    });
+    await store.initialize();
+    const write = store.write;
+    const addWeight = async (month: string) => {
+      const path = `observations/${month}.ttl`;
+      const document = emptyHealthDocument();
+      put(
+        document,
+        {
+          iri: `${store.base}${path}#csv-weight`,
+          kind: "weight",
+          source: weight.source,
+          at: now,
+          value: weight.value,
+        },
+        date,
+      );
+      await write(path, document, { create: true });
+    };
+    await addWeight("2025-12");
+    const writes = vi.spyOn(store, "write").mockImplementationOnce(async () => {
+      await addWeight("2026-01");
+      throw new HealthIoError(412, "write");
+    });
+    expect(await importFile(store, json)).toEqual({ added: 1, kept: 2, full: 0 });
+    expect(writes).toHaveBeenCalledTimes(2);
+    const { document } = await store.read("observations/2026-01.ttl");
+    expect([...document.observations]).toHaveLength(2);
+  });
   it.each([
     ["Asia/Tokyo", "America/Los_Angeles"],
     ["Pacific/Kiritimati", "Pacific/Honolulu"],

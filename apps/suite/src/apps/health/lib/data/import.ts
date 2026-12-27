@@ -10,6 +10,7 @@ import {
   editReading,
   emptyHealthDocument,
   firstAppleIdentity,
+  type HealthDocument,
   HealthIoError,
   importAppleHealth,
   type Measurement,
@@ -129,11 +130,13 @@ const nameOf = (iri: string) => iri.slice(iri.indexOf("#") + 1);
 /**
  * The readings by the month they are kept in. A spreadsheet's times are the reader's own, so near
  * the end of a month the same row can fall in another one when the file is imported in another
- * time zone. A row that is known in the month next door stays there.
+ * time zone. A row that is known in the month next door stays there. Restore
+ * can inspect the same boundary reads for matches with different addresses.
  */
 export async function byKnownMonth<T extends FromFile>(
   store: HealthStore,
   samples: readonly T[],
+  inspect?: (month: string, document: HealthDocument) => void,
 ): Promise<Map<string, T[]>> {
   const groups = byMonth(samples);
   const names = new Map<string, Set<string>>();
@@ -142,7 +145,10 @@ export async function byKnownMonth<T extends FromFile>(
     if (found) return found;
     const shard = await readShard(store, pathOf(month));
     const all = new Set<string>();
-    if (shard) for (const { subject } of shard.document) all.add(nameOf(subject.value));
+    if (shard) {
+      inspect?.(month, shard.document);
+      for (const { subject } of shard.document) all.add(nameOf(subject.value));
+    }
     names.set(month, all);
     return all;
   };
