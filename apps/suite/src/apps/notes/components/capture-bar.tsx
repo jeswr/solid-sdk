@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, IconButton, Input, toast, useBackLayer } from "@jeswr/suite-ui";
-import { Camera, ImagePlus, ListTodo, Pin, PinOff, X } from "lucide-react";
+import { Camera, ImagePlus, Images, ListTodo, Pin, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
@@ -72,6 +72,7 @@ export function CaptureBar({ label }: { label?: string }) {
   const [uploading, setUploading] = useState(0);
   const [dropping, setDropping] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
+  const choosePicture = () => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 });
   const cameraInput = useRef<HTMLInputElement>(null);
   /** Shows a picture that is on this device only, by the id it has there. */
   const readKept = useCallback(
@@ -784,7 +785,11 @@ export function CaptureBar({ label }: { label?: string }) {
               disabled={busy}
               label="Add image"
               variant="ghost"
-              onClick={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
+              onClick={() => {
+                if (globalThis.matchMedia?.("(pointer: coarse)").matches)
+                  imageInput.current?.click();
+                else choosePicture();
+              }}
             >
               <ImagePlus size={18} aria-hidden="true" />
             </IconButton>
@@ -796,6 +801,15 @@ export function CaptureBar({ label }: { label?: string }) {
               onClick={() => cameraInput.current?.click()}
             >
               <Camera size={18} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              disabled={busy}
+              className="notes-camera"
+              label="Add from Photos or Drive"
+              variant="ghost"
+              onClick={choosePicture}
+            >
+              <Images size={18} aria-hidden="true" />
             </IconButton>
             <IconButton
               disabled={busy}
@@ -835,17 +849,20 @@ export function CaptureBar({ label }: { label?: string }) {
                 </Button>
               </>
             )}
-            <Button
-              variant="ghost"
-              className="notes-close-capture"
-              disabled={busy}
-              onClick={(event) => {
-                byKey.current = event.detail === 0;
-                void finish();
-              }}
-            >
-              Close
-            </Button>
+            <span className="notes-close-capture" role="status">
+              {busy ? "Saving…" : ""}
+            </span>
+            {!busy && (
+              <Button
+                variant="ghost"
+                onClick={(event) => {
+                  byKey.current = event.detail === 0;
+                  void finish();
+                }}
+              >
+                Close
+              </Button>
+            )}
           </div>
         </>
       )}

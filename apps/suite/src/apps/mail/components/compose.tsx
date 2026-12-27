@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -152,6 +153,12 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   });
   /** What the pod has, or for a message not saved yet, what the form opened with. */
   const [savedFields, setSavedFields] = useState<Fields>(fields);
+  // Fold only the exact quotation supplied for this reply. Drafts, attachments and Send
+  // always see the whole message. Editing the quote makes it ordinary, visible text.
+  const [quote, setQuote] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const hasQuote = quote.length > 0 && fields.text.endsWith(quote);
+  const folded = hasQuote && !expanded;
   const [files, setFiles] = useState<DraftAttachment[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const [loadError, setLoadError] = useState("");
@@ -255,12 +262,14 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           ...(prefill.inReplyTo ? { inReplyTo: prefill.inReplyTo } : {}),
         });
         if (prefill.carries) setCarry({ from: answering, count: prefill.carries });
+        const text = prefill.text.replace(/\r\n/g, "\n");
+        if (mode !== "forward" && window.matchMedia?.("(pointer: coarse)").matches) setQuote(text);
         const next = {
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
           bcc: "",
           subject: prefill.subject,
-          text: signed(signature, prefill.text),
+          text: signed(signature, text),
         };
         setFields(next);
         setSavedFields(next);
@@ -757,9 +766,27 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             id={ids.text}
             readOnly={busy}
             rows={12}
-            value={fields.text}
-            onChange={(event) => change("text")(event.target.value)}
+            value={folded ? fields.text.slice(0, -quote.length) : fields.text}
+            onChange={(event) => change("text")(event.target.value + (folded ? quote : ""))}
           />
+          {hasQuote && (
+            <Button
+              type="button"
+              variant="outline"
+              aria-controls={ids.text}
+              aria-expanded={expanded}
+              onClick={() => {
+                const at = fields.text.length - quote.length;
+                setExpanded(!expanded);
+                requestAnimationFrame(() => {
+                  box.current?.focus();
+                  box.current?.setSelectionRange(at, at);
+                });
+              }}
+            >
+              {expanded ? "Hide quoted message" : "Show quoted message"}
+            </Button>
+          )}
           <section className="mail-compose-files" aria-label="Attachments">
             {carry && (
               <p className="mail-muted">

@@ -266,7 +266,13 @@ export function Modal({
   const { close, question } = useDiscardQuestion(losing, discard, () => onOpenChange(false));
   useEffect(() => (losing ? warnBeforeLeaving() : undefined), [losing]);
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    <Dialog
+      open={open}
+      // A page opened from Home has its own history entry. As soon as there
+      // is work to lose, Back must go through this form's discard question.
+      backLayer={losing || undefined}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+    >
       <DialogContent
         className="mon-dialog"
         onOpenAutoFocus={(event) => {

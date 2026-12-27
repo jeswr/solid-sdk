@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { entryFor } from "@/lib/session/device-storage";
 import type { SuiteAccount } from "./types";
@@ -7,6 +8,7 @@ const WORK: Readonly<Record<string, string>> = {
   "journal:draft:1:": "Journal",
   "suite.tasks.draft.v1:": "Tasks",
   "suite.bookmarks.unsent.v1:": "Bookmarks",
+  "suite.bookmarks.quick.v1:": "Bookmarks",
   "events:form:": "Events",
 };
 

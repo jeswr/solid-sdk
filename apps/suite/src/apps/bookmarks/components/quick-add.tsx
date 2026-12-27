@@ -1,8 +1,9 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input, Textarea, toast } from "@jeswr/suite-ui";
 import { Link2 } from "lucide-react";
-import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { formatAge } from "@/lib/dates";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
@@ -10,6 +11,7 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import { takeHeldLink } from "../lib/held-link";
 import { type BookmarkItem, bookmarkTitle, cleanTags } from "../lib/library";
 import { findSaved, guessTitle, parseQuickAdd, sharedLink } from "../lib/links";
+import { draftKey, keepDrafts, type QuickDraft, readDrafts } from "../lib/quick-draft";
 import { dropUnsent, holdUnsent, releaseUnsent, unsentKey, unsentLinks } from "../lib/unsent-links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
@@ -29,20 +31,24 @@ export function QuickAdd({
   const ready = !!store && snapshot.status === "ready" && online;
   const state = usePodSessionState();
   const unsent = state.status === "ready" ? unsentKey(state.session) : "";
-  const [text, setText] = useState("");
-  /** What a shared link came with. It is shown, and belongs to that link only. */
-  const [details, setDetails] = useState<{ title: string; notes?: string }>();
+  const key = state.status === "ready" ? draftKey(state.session) : "";
+  const [drafts, setDrafts] = useState(() => readDrafts(key));
+  const latest = useRef(drafts);
+  const { text = "", details } = drafts[0] ?? {};
+  const [kept, setKept] = useState(true);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<{ item: BookmarkItem; raw: string; given: typeof details }>();
-  // Nothing keeps a link that is only typed.
-  const typed = !!text.trim();
+  // Back within the suite can go at once when this device has a copy. Closing the tab
+  // itself would lose session storage, so keep the close warning.
+  const typed = !!(text.trim() || details?.title || details?.notes);
   useEffect(
-    () => (typed ? warnBeforeLeaving(undefined, { within: "/bookmarks" }) : undefined),
-    [typed],
+    () =>
+      typed
+        ? warnBeforeLeaving(undefined, { within: "/bookmarks", save: async () => kept })
+        : undefined,
+    [typed, kept],
   );
   const pasting = useRef(false);
-  const latest = useRef(text);
-  latest.current = text;
   const open = useRef(false);
   /** The link that is back in the box. Its kept copy stays until the box is emptied or saved. */
   const returned = useRef<string>(undefined);
@@ -53,10 +59,29 @@ export function QuickAdd({
       if (returned.current) releaseUnsent(returned.current);
     };
   }, []);
-  const dropReturned = () => {
-    if (returned.current) dropUnsent(unsent, returned.current);
-    returned.current = undefined;
-  };
+  const change = useCallback(
+    (draft?: QuickDraft, incoming = false) => {
+      // Keep earlier typing under a link from the share sheet. A failed submission
+      // already has a copy in unsent-links until the person changes it.
+      const previous = incoming && !returned.current ? latest.current : latest.current.slice(1);
+      const next =
+        draft && (draft.text || draft.details?.title || draft.details?.notes)
+          ? [draft, ...previous]
+          : previous;
+      const ok = !!key && keepDrafts(key, next);
+      if (returned.current) {
+        if (incoming) releaseUnsent(returned.current);
+        else dropUnsent(unsent, returned.current);
+        returned.current = undefined;
+      }
+      latest.current = next;
+      setDrafts(next);
+      setKept(ok);
+      // "Save again" must not submit an earlier title or note after either is edited.
+      setSaved(undefined);
+    },
+    [key, unsent],
+  );
   const send = (item: BookmarkItem, raw: string, given: typeof details) => {
     holdUnsent(unsent, item);
     void store?.add([item]).then((ok) => {
@@ -70,11 +95,10 @@ export function QuickAdd({
       }
       // The link goes back in the box unless something else is there, or the box has gone (another
       // app or account was opened). Then the kept copy is the only one, and stays for next time.
-      if (latest.current || !open.current) return releaseUnsent(item.id);
+      if (latest.current.length || !open.current) return releaseUnsent(item.id);
       returned.current = item.id;
-      latest.current = raw;
-      setText(raw);
-      setDetails(given);
+      latest.current = [{ text: raw, details: given }];
+      setDrafts(latest.current);
     });
   };
   const resume = useRef(() => {});
@@ -116,11 +140,7 @@ export function QuickAdd({
       },
     };
     // A link pasted on the page leaves a half-typed one alone.
-    if (raw === text) {
-      dropReturned();
-      setText("");
-      setDetails(undefined);
-    }
+    if (raw === latest.current[0]?.text && given === latest.current[0].details) change();
     setSaved(undefined);
     setError("");
     send(item, raw, given);
@@ -156,11 +176,13 @@ export function QuickAdd({
       if (!shared) return;
       const title = given.get("title")?.trim();
       const notes = given.get("note")?.trim();
-      // It takes the place of a link that came back: that one is tried again another time.
-      if (returned.current) releaseUnsent(returned.current);
-      returned.current = undefined;
-      setText(sharedLink(shared));
-      setDetails(title || notes ? { title: title ?? "", ...(notes ? { notes } : {}) } : undefined);
+      change(
+        {
+          text: sharedLink(shared),
+          details: title || notes ? { title: title ?? "", ...(notes ? { notes } : {}) } : undefined,
+        },
+        true,
+      );
       setSaved(undefined);
       setError("");
       for (const name of ["add", "title", "note"]) params.delete(name);
@@ -171,12 +193,12 @@ export function QuickAdd({
     take();
     addEventListener("hashchange", take);
     return () => removeEventListener("hashchange", take);
-  }, [input]);
+  }, [input, change]);
   const paste = useRef((_text: string) => {});
   paste.current = (pasted) => {
     if (!parseQuickAdd(pasted, { strict: true })) return;
     if (ready) add(pasted);
-    else setText((current) => current || pasted);
+    else if (!latest.current.length) change({ text: pasted });
   };
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
@@ -212,11 +234,21 @@ export function QuickAdd({
           enterKeyHint="done"
           value={text}
           onChange={(event) => {
-            setText(event.target.value);
-            if (!event.target.value) dropReturned();
-            setDetails(undefined);
+            const value = event.target.value;
+            // Keep details while typing tags, even half a tag. Supplied details belong
+            // to the original address. Only take the person's own typing to another.
+            const same = text.trimStart().split(/\s/, 1)[0] === value.trimStart().split(/\s/, 1)[0];
+            const given = same
+              ? details
+              : details?.editedTitle || details?.editedNotes
+                ? {
+                    ...details,
+                    title: details.editedTitle ? details.title : "",
+                    notes: details.editedNotes ? details.notes : undefined,
+                  }
+                : undefined;
+            change({ text: value, details: given });
             setError("");
-            setSaved(undefined);
           }}
         />
         {ready && !text && typeof navigator.clipboard?.readText === "function" && (
@@ -240,7 +272,9 @@ export function QuickAdd({
           aria-label="Title"
           placeholder="Title"
           value={details.title}
-          onChange={(event) => setDetails({ ...details, title: event.target.value })}
+          onChange={(event) =>
+            change({ text, details: { ...details, title: event.target.value, editedTitle: true } })
+          }
         />
       )}
       {details?.notes !== undefined && (
@@ -249,12 +283,24 @@ export function QuickAdd({
           placeholder="Notes"
           rows={3}
           value={details.notes}
-          onChange={(event) => setDetails({ ...details, notes: event.target.value })}
+          onChange={(event) =>
+            change({ text, details: { ...details, notes: event.target.value, editedNotes: true } })
+          }
         />
       )}
       <p id="bkm-quick-help" className="bkm-muted bkm-quick-help">
         Add tags after the link if you like: example.com #reading
       </p>
+      {!kept && (
+        <p role="alert" className="bkm-error">
+          Couldn't update the draft on this device. Copy your link before leaving.
+        </p>
+      )}
+      {drafts.length > 1 && (
+        <p role="status" className="bkm-muted bkm-quick-help">
+          Your previous draft will return when you save or clear this link.
+        </p>
+      )}
       {error && (
         <p id="bkm-quick-error" role="alert" className="bkm-error">
           {error}
@@ -272,8 +318,8 @@ export function QuickAdd({
             onClick={() => {
               onShow(saved.item);
               setSaved(undefined);
-              setText((current) => (current === saved.raw ? "" : current));
-              setDetails(undefined);
+              const draft = latest.current[0];
+              if (draft?.text === saved.raw && draft.details === saved.given) change();
             }}
           >
             Show it

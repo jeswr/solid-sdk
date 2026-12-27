@@ -314,7 +314,8 @@ export function MeasurementSheet({
         side={side}
         onOpenAutoFocus={(event) => {
           trigger.current = openedBy();
-          if (!chosen) return;
+          // On a phone the + button starts with Weight. Open its numeric keyboard.
+          if (!chosen && !matchMedia("(pointer: coarse), (max-width: 767px)").matches) return;
           event.preventDefault();
           document.getElementById("hlt-value")?.focus();
         }}
@@ -404,7 +405,7 @@ export function MeasurementSheet({
             inputMode="decimal"
             {...form.register("value")}
             aria-invalid={!!form.formState.errors.value}
-            aria-describedby="hlt-value-error"
+            aria-describedby={editing ? "hlt-value-error" : "hlt-metric hlt-value-error"}
           />
           <p id="hlt-value-error" role="alert">
             {form.formState.errors.value?.message}

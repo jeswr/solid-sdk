@@ -1,5 +1,7 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -27,6 +29,7 @@ import {
   onDiscardUnsaved,
   purgeDeviceKeys,
 } from "../src/lib/session/device-storage";
+import { editNamespace } from "../src/lib/session/edit-scope";
 import { closeOpenCopies, registerOpenCopy } from "../src/lib/session/open-copies";
 import { clearSavedCopies } from "../src/shell/lib/settings-offline";
 
@@ -196,9 +199,12 @@ describe("purging and counting", () => {
     const link = ({ webId, storageUrl }: typeof alice) =>
       `suite.bookmarks.unsent.v1:${webId}\u0000${storageUrl}`;
     sessionStorage.setItem(link(alice), "[]");
+    const draft = ({ webId, storageUrl }: typeof alice) =>
+      `suite.bookmarks.quick.v1:${webId}\u0000${storageUrl}`;
+    for (const account of [alice, bob]) sessionStorage.setItem(draft(account), "[]");
     purgeDeviceKeys(alice);
     expect(Object.keys(localStorage).sort()).toEqual([...elsewhere].sort());
-    expect(Object.keys(sessionStorage)).toEqual([typing(bob)]);
+    expect(Object.keys(sessionStorage)).toEqual([typing(bob), draft(bob)]);
   });
 
   it("removes the event an account was writing", () => {
@@ -464,6 +470,63 @@ describe("database copies", () => {
     string,
     [IDBValidKey, unknown][]
   >;
+
+  it("keeps edits through sign-out and discards only the selected person's pod", async () => {
+    const queue = (webId: string, pod: string) =>
+      `solid-offline-outbox:${editNamespace(pod)}:${encodeURIComponent(webId)}`;
+    const current = queue(alice.webId, alice.storageUrl);
+    const otherPod = queue(alice.webId, "https://elsewhere.example/");
+    const otherPerson = queue(bob.webId, alice.storageUrl);
+    const chat = `solid-offline-outbox:chat-x:${encodeURIComponent(alice.webId)}`;
+    for (const name of [current, otherPod, otherPerson, chat])
+      await add(name, { items: [[1, "local"]] });
+    expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({ queued: 1 });
+    expect(await settleCopies(undefined, { remove: false, factory })).toMatchObject({ queued: 3 });
+    expect(await left()).toContain(current);
+    expect(await discardCopies([alice], factory)).toBe(true);
+    expect(await left()).toEqual([otherPod, otherPerson, chat].sort());
+  });
+
+  it("checks the account again inside both queue locks before discarding", async () => {
+    const name = `solid-offline-outbox:${editNamespace(alice.storageUrl)}:${encodeURIComponent(alice.webId)}`;
+    await add(name, { items: [[1, "local"]] });
+    const entered: string[] = [];
+    let leftDevice = true;
+    const request = async (key: string, work: () => Promise<boolean>) => {
+      entered.push(key);
+      if (entered.length === 2) leftDevice = false;
+      return work();
+    };
+    vi.stubGlobal("navigator", { locks: { request } });
+    try {
+      expect(await discardCopies([alice], factory, () => leftDevice)).toBe(false);
+      expect(entered[0]).toBe(name);
+      expect(entered).toHaveLength(2);
+      expect(await left()).toEqual([name]);
+      expect(await discardCopies([alice], factory)).toBe(true);
+      expect(await left()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps an unreadable edit queue and reports failure if explicit deletion fails", async () => {
+    const name = `solid-offline-outbox:${editNamespace(alice.storageUrl)}:${encodeURIComponent(alice.webId)}`;
+    await add(name, { items: [[1, "local"]] });
+    const read = vi.spyOn(factory, "open").mockImplementationOnce(() => {
+      throw new Error("Blocked");
+    });
+    expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({ queued: 1 });
+    read.mockRestore();
+    const remove = vi.spyOn(factory, "deleteDatabase").mockImplementationOnce(() => {
+      const request = {} as IDBOpenDBRequest;
+      queueMicrotask(() => request.onerror?.(new Event("error")));
+      return request;
+    });
+    expect(await discardCopies([alice], factory)).toBe(false);
+    remove.mockRestore();
+    expect(await left()).toEqual([name]);
+  });
 
   it("deletes copies with nothing unsaved and counts a document with edits once", async () => {
     const document = "https://alice.example/docs/b";

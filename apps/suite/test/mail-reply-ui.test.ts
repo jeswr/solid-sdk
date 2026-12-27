@@ -47,6 +47,7 @@ import {
 } from "../src/apps/mail/components/recipient-field";
 import { ReplyActions, replyHref } from "../src/apps/mail/components/reply-actions";
 
+// AUTHORED-BY Codex GPT-6
 const root = "https://reply-ui.demo.pod/";
 const MBOX = [
   "From sender@example.org Thu Jan 01 00:00:00 2026",
@@ -490,6 +491,42 @@ it("puts the cursor above the quoted text of a reply, a reply to all and a forwa
     expect([message.selectionStart, message.selectionEnd]).toEqual([0, 0]);
     await view.unmount();
   }
+});
+it.each([
+  "reply",
+  "all",
+])("keeps the original with a folded touch %s until explicitly edited", async (mode) => {
+  const media = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((rule) => ({
+    ...media(rule),
+    matches: rule === "(pointer: coarse)",
+  }));
+  mocks.params = new URLSearchParams({ reply: encodeRef(first), mode });
+  const view = await mount(h(ComposePage));
+  await settle();
+  const message = field(view.host, "Message");
+  expect(message.value).toBe("");
+  expect(document.activeElement).toBe(message);
+  await type(message, "I can do it.");
+  const show = button(view.host, "Show quoted message");
+  expect(show.getAttribute("aria-expanded")).toBe("false");
+  await click(show);
+  expect(message.value).toMatch(/^I can do it\.\n\nOn .*wrote:\n> Who waters on Thursday\?/);
+  await click(button(view.host, "Hide quoted message"));
+  expect(message.value).toBe("I can do it.");
+  await click(button(view.host, "Save draft"));
+  await settle();
+  const target = mocks.router.replace.mock.calls[0]?.[0] as string;
+  const iri = decodeRef(decodeURIComponent(target.split("draft=")[1] as string));
+  expect((await client.draft(iri)).text).toBeTruthy();
+  expect((await client.draft(iri)).text).toContain("> Who waters on Thursday?");
+  await click(button(view.host, "Show quoted message"));
+  await type(message, "I can do it.\n\n> Who waters?");
+  expect(view.host.textContent).not.toContain("Hide quoted message");
+  await click(button(view.host, "Save draft"));
+  await settle();
+  expect((await client.draft(iri)).text).toBe("I can do it.\n\n> Who waters?");
+  await view.unmount();
 });
 it("opens a draft in its text and a new message at To", async () => {
   const input = { to: [], cc: [], subject: "Rota", text: "Dear all," };

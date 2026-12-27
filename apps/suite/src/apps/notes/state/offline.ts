@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -70,17 +71,40 @@ export function useNotesOffline(options: {
 }) {
   const { session, store, lists, refresh, copies } = options;
   const connection = useConnectionState();
-  const online = connection === "online";
+  const accounts = useOptionalAccounts();
+  const connected = connection === "online" && !accounts?.unverified;
+  // The phone can answer a folder read from the last visit. That answer can be older
+  // than this device's last acknowledged write, even an empty list before a first PUT.
+  // Keep the Notes copy until a fresh read completes with a checked sign-in.
+  const savedOnly = session.mode !== "demo" && !connected;
+  const [recheck, setRecheck] = useState(savedOnly);
+  const cached = savedOnly || recheck;
+  useEffect(() => {
+    if (savedOnly) {
+      setRecheck(true);
+      return;
+    }
+    if (!recheck) return;
+    let current = true;
+    // Each list reports its own error. A network failure goes on to the retry below.
+    void refresh().finally(() => {
+      if (current) setRecheck(false);
+    });
+    return () => {
+      current = false;
+    };
+  }, [savedOnly, recheck, refresh]);
+  const online = connected && !cached;
   const latestOnline = useRef(online);
   latestOnline.current = online;
   const createRef = useRef(options.create);
   createRef.current = options.create;
-  const accounts = useOptionalAccounts();
   const preferences = useOptionalPreferences();
   // Settings > Offline: without a settings provider (previews, fixtures) the copy is kept.
   const keepCopy = preferences ? preferences.preferences.offline : true;
   // Until the account's settings have loaded, nothing new is written.
-  const writeCopy = preferences ? preferences.ready && preferences.preferences.offline : true;
+  const writeCopy =
+    !cached && (!preferences || (preferences.ready && preferences.preferences.offline));
   const dropCopy = !!preferences?.ready && !preferences.preferences.offline;
   const storage = useMemo(deviceStorage, []);
   const account = useMemo(
@@ -105,8 +129,8 @@ export function useNotesOffline(options: {
   const failed = Object.values(errors).some((error) => error !== undefined);
   // Read when a load fails, so a connection lost mid-session shows the latest saved copy.
   const snapshot = useMemo(
-    () => (failed && keepCopy ? readNotesSnapshot(storage, account) : undefined),
-    [storage, account, failed, keepCopy],
+    () => ((cached || failed) && keepCopy ? readNotesSnapshot(storage, account) : undefined),
+    [storage, account, failed, keepCopy, cached],
   );
   useEffect(() => {
     if (!dropCopy) return;
@@ -155,7 +179,7 @@ export function useNotesOffline(options: {
     [snapshot, partial, older],
   );
   const view = (list: NotesList, location: NoteLocation): NotesListView =>
-    device && isNetworkFailure(errors[location])
+    device && (isNetworkFailure(errors[location]) || (cached && errors[location] === undefined))
       ? {
           ...list,
           data: device.notes.filter((note) => note.location === location),
@@ -456,6 +480,7 @@ export function useNotesOffline(options: {
 
   return {
     lists: views,
+    cached,
     writeCopy,
     dropCopy,
     fromDevice,

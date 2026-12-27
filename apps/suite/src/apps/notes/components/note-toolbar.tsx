@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   DropdownMenu,
@@ -15,6 +16,7 @@ import {
   Camera,
   Heading,
   ImagePlus,
+  Images,
   IndentDecrease,
   IndentIncrease,
   Italic,
@@ -82,6 +84,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 export function NoteToolbar({
   editor,
   onImage,
+  onDeviceImage,
   onCamera,
   onImageAlt,
   onLink,
@@ -90,6 +93,7 @@ export function NoteToolbar({
   editor: Editor;
   /** Absent where pictures can't be added. */
   onImage?: () => void;
+  onDeviceImage?: () => void;
   /** Takes a photo, on a phone or tablet. */
   onCamera?: () => void;
   onImageAlt?: () => void;
@@ -175,7 +179,18 @@ export function NoteToolbar({
     ],
     [
       ...(onImage
-        ? [{ id: "image", label: "Add image", icon: ImagePlus, first: true, run: onImage }]
+        ? [
+            {
+              id: "image",
+              label: "Add image",
+              icon: ImagePlus,
+              first: true,
+              run: handheld && onDeviceImage ? onDeviceImage : onImage,
+            },
+          ]
+        : []),
+      ...(handheld && onImage && onDeviceImage
+        ? [{ id: "library", label: "Add from Photos or Drive", icon: Images, run: onImage }]
         : []),
       ...(onCamera && handheld
         ? [{ id: "camera", label: "Take a photo", icon: Camera, first: true, run: onCamera }]
