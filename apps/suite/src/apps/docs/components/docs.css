@@ -2280,7 +2280,6 @@
 }
 .docs-page-count {
   position: sticky;
-  bottom: 12px;
   z-index: 5;
   display: flex;
   justify-content: flex-end;

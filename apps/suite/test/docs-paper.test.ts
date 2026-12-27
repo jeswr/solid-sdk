@@ -594,6 +594,27 @@ it("updates the page number when the viewport or zoom changes without scrolling"
   expect(panel.container.textContent).toBe("Page 2 of 4");
   expect(observed.has(scale)).toBe(true);
   expect(observed.has(flow)).toBe(true);
+  // A phone's toolbar covers the bottom of the scroller, also when a note
+  // has focus. The page count should clear it and follow the keyboard.
+  const main = document.body.appendChild(document.createElement("main"));
+  main.id = "main-content";
+  const bar = main.appendChild(document.createElement("div"));
+  bar.className = "docs-toolbar";
+  bar.style.position = "fixed";
+  vi.spyOn(main, "getBoundingClientRect").mockReturnValue({ bottom: 744 } as DOMRect);
+  const barBox = vi.spyOn(bar, "getBoundingClientRect");
+  const counter = panel.container.querySelector(".docs-page-count") as HTMLElement;
+  try {
+    for (const top of [696, 350]) {
+      barBox.mockReturnValue({ top } as DOMRect);
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(counter.style.bottom).toBe(`${744 - top + 12}px`);
+    }
+  } finally {
+    main.remove();
+  }
   panel.unmount();
   expect(observed.size).toBe(0);
 });
