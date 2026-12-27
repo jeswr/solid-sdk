@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import "./drive-ui-dom";
+import { SCENE_PALETTE } from "@jeswr/excalidraw-scene";
 import { Editor } from "@tiptap/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -8,7 +9,8 @@ import {
   useNoteDrawing,
 } from "../src/apps/notes/components/drawing";
 import { notesExtensions } from "../src/apps/notes/editor/extensions";
-import { strokesIn, withStrokes } from "../src/apps/notes/lib/drawing/png";
+import { noteViewExtensions } from "../src/apps/notes/editor/recordings";
+import { DRAWING_BYTES, strokesIn, withStrokes } from "../src/apps/notes/lib/drawing/png";
 import type { Drawing } from "../src/apps/notes/lib/drawing/strokes";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, click, deferred, key, mount } from "./drive-ui-dom";
@@ -19,7 +21,7 @@ const changed = `${root}notes/media/updated.png`;
 const dot: Drawing = {
   width: 300,
   height: 200,
-  strokes: [{ colour: "#202124", tool: "pen", width: 1.5, points: [[100, 100]] }],
+  strokes: [{ colour: SCENE_PALETTE[0].hex, tool: "pen", width: 1.5, points: [[100, 100]] }],
 };
 const png = new Blob(
   [
@@ -212,6 +214,156 @@ it("opens a captured drawing from its cover, without a second download", async (
   await click(button("Change drawing 1"));
   expect(open).toHaveBeenCalledWith({ of: image, drawing: dot });
   expect(http).toHaveBeenCalledOnce();
+});
+
+it.each([
+  false,
+  true,
+])("reads the leading PNG once and reuses it on reselection (drawing %s)", async (drawn) => {
+  const first = deferred<Response>();
+  const http = vi.fn<typeof fetch>().mockReturnValueOnce(first.promise);
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: noteViewExtensions(http, root),
+    content: `<img src="${src}" alt="First"><p>Words</p>`,
+  });
+  function Host() {
+    const drawing = useNoteDrawing(editor, true, http, async () => changed, root);
+    return (
+      <>
+        {drawing.change && (
+          <button type="button" onClick={drawing.change}>
+            Change
+          </button>
+        )}
+        {drawing.dialog}
+      </>
+    );
+  }
+  const ui = await mount(<Host />);
+  try {
+    expect(editor.state.selection.from).toBe(0);
+    expect(http).toHaveBeenCalledOnce();
+    await act(async () => {
+      first.resolve(new Response(drawn ? await withStrokes(png, dot) : png));
+    });
+    await vi.waitFor(() =>
+      expect(editor.view.dom.querySelector("img")?.dataset.docsImageState).toBe("loaded"),
+    );
+    expect(ui.host.textContent?.includes("Change")).toBe(drawn);
+    for (let index = 0; index < 3; index++) {
+      await act(() => editor.commands.setTextSelection(2));
+      expect(ui.host.textContent).not.toContain("Change");
+      await act(() => editor.commands.setNodeSelection(0));
+      expect(ui.host.textContent?.includes("Change")).toBe(drawn);
+    }
+    expect(http.mock.calls.map(([url]) => url)).toEqual([src]);
+    // A new node at the old address can contain a different version of the file.
+    await act(() => editor.commands.deleteSelection());
+    http.mockResolvedValueOnce(new Response(drawn ? png : await withStrokes(png, dot)));
+    await act(() =>
+      editor.commands.insertContentAt(0, { type: "image", attrs: { src, alt: "Second" } }),
+    );
+    await act(() => editor.commands.setNodeSelection(0));
+    await vi.waitFor(() =>
+      expect(editor.view.dom.querySelector("img")?.dataset.docsImageState).toBe("loaded"),
+    );
+    expect(ui.host.textContent?.includes("Change")).toBe(!drawn);
+    expect(http.mock.calls.map(([url]) => url)).toEqual([src, src]);
+  } finally {
+    first.resolve(new Response(png));
+    await ui.unmount();
+    editor.destroy();
+  }
+});
+
+it("uses the version shown in each frame even when two copies have the same address", async () => {
+  const http = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(await withStrokes(png, dot)))
+    .mockResolvedValueOnce(new Response(png));
+  const image = `<img src="${src}" alt="First">`;
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: noteViewExtensions(http, root),
+    content: `${image}<p>Words</p>${image}`,
+  });
+  function Host() {
+    const drawing = useNoteDrawing(editor, true, http, async () => changed, root);
+    return drawing.change ? <span>Change</span> : null;
+  }
+  const ui = await mount(<Host />);
+  try {
+    await vi.waitFor(() =>
+      expect(editor.view.dom.querySelectorAll('img[data-docs-image-state="loaded"]')).toHaveLength(
+        2,
+      ),
+    );
+    expect(ui.host.textContent).toBe("Change");
+    await act(() => editor.commands.setNodeSelection(8));
+    expect(ui.host.textContent).toBe("");
+    await act(() => editor.commands.setNodeSelection(0));
+    expect(ui.host.textContent).toBe("Change");
+    expect(http).toHaveBeenCalledTimes(2);
+  } finally {
+    await ui.unmount();
+    editor.destroy();
+  }
+});
+
+it("does not download a PNG too large for a drawing again when selected", async () => {
+  const http = vi
+    .fn<typeof fetch>()
+    .mockImplementation(
+      async () => new Response(png, { headers: { "content-length": String(DRAWING_BYTES + 1) } }),
+    );
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: noteViewExtensions(http, root),
+    content: `<p>Words</p><img src="${src}" alt="Photo">`,
+  });
+  function Host() {
+    return useNoteDrawing(editor, true, http, async () => changed, root).dialog;
+  }
+  const ui = await mount(<Host />);
+  try {
+    await vi.waitFor(() =>
+      expect(editor.view.dom.querySelector("img")?.dataset.docsImageState).toBe("loaded"),
+    );
+    await act(() => editor.commands.setNodeSelection(7));
+    expect(http).toHaveBeenCalledOnce();
+    expect(paper()).toBeNull();
+  } finally {
+    await ui.unmount();
+    editor.destroy();
+  }
+});
+
+it("retries a leading PNG only when pressed after the editor's read failed", async () => {
+  const http = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(new Response(await withStrokes(png, dot)));
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: noteViewExtensions(http, root),
+    content: `<img src="${src}" alt="Map">`,
+  });
+  function Host() {
+    return useNoteDrawing(editor, true, http, async () => changed, root).dialog;
+  }
+  const ui = await mount(<Host />);
+  try {
+    const image = editor.view.dom.querySelector("img") as HTMLImageElement;
+    expect(image.dataset.docsImageState).toBe("error");
+    expect(http).toHaveBeenCalledOnce();
+    await click(image);
+    await vi.waitFor(() => expect(paper()?.getAttribute("aria-label")).toBe("Paper, 1 stroke"));
+    expect(http).toHaveBeenCalledTimes(2);
+  } finally {
+    await ui.unmount();
+    editor.destroy();
+  }
 });
 
 it("opens the drawing that was tapped even before a phone has moved the selection", async () => {

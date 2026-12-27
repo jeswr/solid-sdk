@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import "./drive-ui-dom";
+import { readFileSync } from "node:fs";
 import { Editor, EditorContent } from "@tiptap/react";
 import { createRef, StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -15,8 +16,12 @@ import {
 } from "../src/apps/notes/components/voice-recorder";
 import { noteViewExtensions } from "../src/apps/notes/editor/recordings";
 import { noteRecordings } from "../src/apps/notes/lib/images";
-import type { StoredNote } from "../src/apps/notes/lib/model/store";
+import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
+import { enqueueCapture } from "../src/apps/notes/lib/offline/capture-queue";
 import { createPictureStore } from "../src/apps/notes/lib/offline/pictures";
+import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { settleCopies } from "../src/lib/session/device-databases";
 import { MAX_VOICE_MS, useVoiceRecorder } from "../src/lib/voice/recorder";
 import { leaveBy, leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, click, deferred, key, mount } from "./drive-ui-dom";
@@ -44,7 +49,7 @@ const blob = () => new Blob(["words"], { type: "audio/webm" });
 const track = { stop: vi.fn() };
 const stream = { getTracks: () => [track] } as unknown as MediaStream;
 const microphone = vi.fn<() => Promise<MediaStream>>();
-const store = { uploadImage: vi.fn<(file: File) => Promise<string>>() };
+const store = { uploadImage: vi.fn<(file: File, id?: string) => Promise<string>>() };
 const create = vi.fn();
 const fetchImpl = vi.fn<typeof fetch>();
 let audio: HTMLMediaElement;
@@ -187,6 +192,9 @@ it("records only on request, pauses out of sight, previews privately and keeps a
   expect(store.uploadImage).toHaveBeenCalledOnce();
   expect(await store.uploadImage.mock.calls[0]?.[0].text()).toBe("words");
   expect(recorder()).toBeNull();
+  expect(document.activeElement).toBe(
+    ui.host.querySelector('[aria-label="Name of the recording"]'),
+  );
   await fill("Name of the recording", "Birds & traffic");
   await fill("Note title", "Morning walk");
   await click(button("Close"));
@@ -201,6 +209,50 @@ it("records only on request, pauses out of sight, previews privately and keeps a
     [],
     expect.any(String),
   );
+  await ui.unmount();
+});
+
+it("keeps the primary button text colour on Stop and Add to note inside the capture box", async () => {
+  // Vitest doesn't build Tailwind. Include the foreground utility used by the real buttons
+  // before the Notes stylesheet, so an accidental override on the capture box is visible.
+  const css = readFileSync(
+    new URL("../src/apps/notes/components/notes.css", import.meta.url),
+    "utf8",
+  );
+  const ui = await mount(
+    <>
+      <style>{`.text-primary-foreground { color: var(--primary-foreground); }\n${css}`}</style>
+      <CaptureBar />
+    </>,
+  );
+  await click(button("Record"));
+  await click(button("Pause recording"));
+  const stop = button("Stop");
+  const colour = getComputedStyle(stop).color;
+  await click(stop);
+  expect([colour, getComputedStyle(button("Add to note")).color]).toEqual([
+    "var(--primary-foreground)",
+    "var(--primary-foreground)",
+  ]);
+  await ui.unmount();
+});
+
+it("focuses the new recording's name after Add to note, leaving earlier names alone", async () => {
+  recoveredCapture([{ src, alt: "Earlier (0:12)", voice: true }]);
+  store.uploadImage.mockResolvedValueOnce(src.replace("idea", "later"));
+  const ui = await mount(<CaptureBar />);
+  expect(document.activeElement).toBe(ui.host.querySelector("textarea"));
+  await click(button("Record"));
+  await click(button("Stop"));
+  expect(document.activeElement).toBe(button("Add to note"));
+  await click(button("Add to note"));
+  await frame();
+  const names = ui.host.querySelectorAll<HTMLInputElement>('[aria-label="Name of the recording"]');
+  expect(names).toHaveLength(2);
+  expect(names[0]?.value).toBe("Earlier");
+  expect(document.activeElement).toBe(names[1]);
+  expect(names[1]?.selectionStart).toBe(0);
+  expect(names[1]?.selectionEnd).toBe(names[1]?.value.length);
   await ui.unmount();
 });
 
@@ -514,6 +566,260 @@ it("never sends a restored draft's foreign picture or recording to the signed-in
   expect(URL.createObjectURL).not.toHaveBeenCalled();
 });
 
+function recoveredCapture(images: unknown[] = []) {
+  localStorage.setItem(
+    "notes-capture-draft:older",
+    JSON.stringify({
+      webId,
+      podRoot: root,
+      tabId: "older",
+      maybeSaved: true,
+      title: "Private meeting",
+      body: "Confidential",
+      labels: [],
+      pinned: false,
+      colour: "default",
+      images,
+    }),
+  );
+}
+
+const discardDraft = () =>
+  click(button("Discard", document.querySelector(".notes-capture-save") as HTMLElement));
+
+async function waitingRecording() {
+  const id = await createPictureStore(webId).keep(new Blob(["waiting"], { type: "audio/webm" }));
+  enqueueCapture(localStorage, {
+    webId,
+    podRoot: root,
+    id: crypto.randomUUID(),
+    queuedAt: new Date().toISOString(),
+    input: { title: "Another note", body: "", labels: [] },
+    pinned: false,
+    colour: "default",
+    pictures: [{ id, voice: true, alt: "Recording" }],
+  });
+  return id;
+}
+
+it("deletes a discarded draft's local audio even when another recording waits at sign-out", async () => {
+  const pictures = createPictureStore(webId);
+  const waiting = await waitingRecording();
+  const discarded = await pictures.keep(blob());
+  recoveredCapture([
+    { src: "", alt: "Former (0:02)", voice: true, picture: discarded },
+    { src: "", alt: "Also queued (0:02)", voice: true, picture: waiting },
+  ]);
+  const ui = await mount(<CaptureBar />);
+  expect(button("Play Former")).toBeDefined();
+  await discardDraft();
+  expect(localCaptures()).toHaveLength(0);
+  await ui.unmount();
+  await settleCopies([{ webId, storageUrl: root }], { remove: true });
+  expect(await (await pictures.read(waiting))?.text()).toBe("waiting");
+  expect(await pictures.read(discarded)).toBeUndefined();
+});
+
+it("removes the private copy after a failed separate save is discarded", async () => {
+  const pictures = createPictureStore(webId);
+  const waiting = await waitingRecording();
+  const editor = new Editor({
+    extensions: noteViewExtensions(fetchImpl, root),
+    content: "<p>Private</p>",
+  });
+  create.mockRejectedValueOnce({ status: 500 });
+  const close = vi.fn();
+  const ui = await mount(
+    <NoteRecorder
+      note={note}
+      title="Private"
+      editor={editor}
+      control={createRef<RecordingControl>()}
+      disabled
+      announce={vi.fn()}
+      close={close}
+    />,
+  );
+  await click(button("Stop"));
+  await click(button("Keep as a new note"));
+  await vi.waitFor(() => expect(ui.host.textContent).toContain("Couldn't add the recording"));
+  const discarded = create.mock.calls[0]?.[3][0].id;
+  expect(await (await pictures.read(discarded))?.text()).toBe("words");
+  await click(button("Discard"));
+  await click(button("Discard", document.querySelector('[role="alertdialog"]') as HTMLElement));
+  expect(close).toHaveBeenCalledOnce();
+  await ui.unmount();
+  editor.destroy();
+  await settleCopies([{ webId, storageUrl: root }], { remove: true });
+  expect(await (await pictures.read(waiting))?.text()).toBe("waiting");
+  expect(await pictures.read(discarded)).toBeUndefined();
+});
+
+it("stops a discarded draft's microphone without uploading what it heard", async () => {
+  recoveredCapture();
+  const ui = await mount(<CaptureBar />);
+  await click(button("Record"));
+  const first = MicrophoneRecorder.last;
+  first.chunk(blob());
+  await discardDraft();
+  expect(first.state).toBe("inactive");
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(store.uploadImage).not.toHaveBeenCalled();
+  expect(recorder()).toBeNull();
+  await click(ui.host.querySelector('[aria-label="Take a note"]') as HTMLElement);
+  await fill("Note title", "Invitation");
+  await click(button("Close"));
+  expect(create.mock.calls[0]?.[0]).toMatchObject({ title: "Invitation", body: "" });
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it("never attaches a discarded upload to a later note or stops the new recording", async () => {
+  recoveredCapture();
+  const late = deferred<string>();
+  store.uploadImage.mockReturnValueOnce(late.promise);
+  await mount(<CaptureBar />);
+  await click(button("Record"));
+  await click(button("Stop"));
+  await click(button("Add to note"));
+  expect(store.uploadImage).toHaveBeenCalledOnce();
+  await discardDraft();
+  await click(button("Record"));
+  await fill("Note title", "Invitation");
+  await act(() => late.resolve(`${root}notes/media/private.webm`));
+  expect(MicrophoneRecorder.last.state).toBe("recording");
+  expect(document.querySelector(".notes-capture-recording")).toBeNull();
+  await click(button("Close"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    title: "Invitation",
+    body: `<img src="${src}" alt="Voice note (0:01)">`,
+  });
+});
+
+it("disables Discard once Close starts saving the recording", async () => {
+  const upload = deferred<string>();
+  store.uploadImage.mockReturnValueOnce(upload.promise);
+  await mount(<CaptureBar />);
+  await click(button("Record"));
+  await fill("Note text", "Invitation");
+  await click(button("Close"));
+  expect(store.uploadImage).toHaveBeenCalledOnce();
+  expect(button("Discard").disabled).toBe(true);
+  await click(button("Discard"));
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  await act(() => upload.resolve(src));
+  expect(create).toHaveBeenCalledOnce();
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    title: "Invitation",
+    body: expect.stringContaining(src),
+  });
+});
+
+async function reopenDuringUpload() {
+  recoveredCapture();
+  const upload = deferred<string>();
+  store.uploadImage.mockReturnValueOnce(upload.promise);
+  const first = await mount(<CaptureBar />);
+  await click(button("Record"));
+  await click(button("Stop"));
+  await click(button("Add to note"));
+  expect(store.uploadImage).toHaveBeenCalledOnce();
+  await first.unmount();
+  const next = await mount(<CaptureBar />);
+  expect(next.host.querySelector("textarea")?.value).toBe("Confidential");
+  return { next, upload };
+}
+
+const localCaptures = () =>
+  Object.keys(localStorage)
+    .filter((key) => key.startsWith("notes-capture-draft:"))
+    .map((key) => JSON.parse(localStorage.getItem(key) as string));
+
+it.each([
+  "before",
+  "after",
+])("adds a late recording to the reopened draft %s its text is stored", async (when) => {
+  const { next, upload } = await reopenDuringUpload();
+  await fill("Note text", "Keep the new words");
+  if (when === "after") {
+    await act(() => window.dispatchEvent(new Event("pagehide")));
+    expect(localCaptures()[0].body).toBe("Keep the new words");
+  }
+  await act(() => upload.resolve(src));
+  expect(localCaptures()).toMatchObject([
+    { body: "Keep the new words", images: [{ src, voice: true }] },
+  ]);
+  expect(next.host.querySelector("textarea")?.value).toBe("Keep the new words");
+  expect(button("Play Voice note")).toBeDefined();
+  await click(button("Save anyway"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(create.mock.calls[0]?.[0].body).toBe(
+    `<p>Keep the new words</p><img src="${src}" alt="Voice note (0:01)">`,
+  );
+  expect(localCaptures()).toEqual([]);
+});
+
+it("waits for a reopened draft's pending recording before saving the new words", async () => {
+  const { upload } = await reopenDuringUpload();
+  await fill("Note text", "Edited meanwhile");
+  await click(button("Save anyway"));
+  expect(create).not.toHaveBeenCalled();
+  await act(() => upload.resolve(src));
+  expect(create).toHaveBeenCalledOnce();
+  expect(create.mock.calls[0]?.[0].body).toContain("Edited meanwhile");
+  expect(create.mock.calls[0]?.[0].body).toContain(src);
+  expect(localCaptures()).toEqual([]);
+});
+
+it("does not revive a discarded draft when an earlier box's upload finishes", async () => {
+  const { next, upload } = await reopenDuringUpload();
+  await discardDraft();
+  await click(next.host.querySelector('[aria-label="Take a note"]') as HTMLElement);
+  await fill("Note text", "A different note");
+  await act(() => window.dispatchEvent(new Event("pagehide")));
+  await act(() => upload.resolve(src));
+  expect(localCaptures()).toMatchObject([{ body: "A different note" }]);
+  expect(localCaptures()[0].images).toBeUndefined();
+  await click(button("Close"));
+  expect(create.mock.calls[0]?.[0]).toMatchObject({ title: "A different note", body: "" });
+});
+
+it.each([
+  "",
+  "Keep the words",
+])("keeps the retry prompt on Close if the microphone sends no bytes (%s)", async (text) => {
+  MicrophoneRecorder.hold = true;
+  const ui = await mount(<CaptureBar />);
+  await click(button("Record"));
+  if (text) await fill("Note text", text);
+  const device = MicrophoneRecorder.last;
+  await click(button("Close"));
+  expect(device.state).toBe("inactive");
+  await act(() => {
+    device.chunk(new Blob([], { type: "audio/webm" }));
+    device.dispatchEvent(new Event("stop"));
+  });
+  await frame();
+  expect(recorder()?.querySelector('[role="alert"]')?.textContent).toBe(
+    "Nothing was recorded. Try again.",
+  );
+  expect(document.activeElement).toBe(button("Try again"));
+  expect(create).not.toHaveBeenCalled();
+  expect(store.uploadImage).not.toHaveBeenCalled();
+  expect(ui.host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(text);
+  expect(localCaptures()).toMatchObject([{ body: text, submitting: false }]);
+  MicrophoneRecorder.hold = false;
+  await click(button("Try again"));
+  await click(button("Close"));
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    title: text,
+    body: expect.stringContaining(src),
+  });
+  expect(store.uploadImage).toHaveBeenCalledOnce();
+  await ui.unmount();
+});
+
 it("closes once after the last voice bytes arrive, keeping both the words and the recording offline", async () => {
   mocks.online = false;
   MicrophoneRecorder.hold = true;
@@ -565,6 +871,18 @@ it("keeps the words and final voice bytes once when a different list replaces th
     expect.any(String),
   );
   expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("keeps the first upload ID when the recording has to travel with the draft", async () => {
+  store.uploadImage.mockRejectedValueOnce({ status: 504 });
+  const ui = await mount(<CaptureBar />);
+  await click(button("Record"));
+  await click(button("Close"));
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  const id = create.mock.calls[0]?.[3][0].id;
+  expect(await (await createPictureStore(webId).read(id))?.text()).toBe("words");
+  expect(store.uploadImage.mock.calls[0]?.[1]).toBe(id);
+  await ui.unmount();
 });
 
 it("keeps the preview and text when offline storage is full, then retries", async () => {
@@ -620,6 +938,8 @@ it("keeps a refused recording in the open note until insertion succeeds, without
   store.uploadImage.mockReturnValueOnce(sent.promise);
   await click(button("Add to note"));
   // The person can type elsewhere while the upload is in flight.
+  expect(store.uploadImage.mock.calls[0]?.[1]).toEqual(expect.any(String));
+  expect(store.uploadImage.mock.calls[1]?.[1]).toBe(store.uploadImage.mock.calls[0]?.[1]);
   await act(() => {
     editor.commands.insertContentAt(1, "Next. ");
     editor.commands.focus("end");
@@ -720,6 +1040,36 @@ it("reuses the uploaded recording if the note becomes read-only during the uploa
   );
   await ui.unmount();
   editor.destroy();
+});
+
+it.each([
+  ["audio/webm;codecs=opus", "webm"],
+  ["audio/mp4", "m4a"],
+  ["audio/ogg", "ogg"],
+])("names the download of an unplayable offline recording by its type (%s)", async (type, extension) => {
+  const pictures = createPictureStore(webId);
+  const local = await pictures.keep(new Blob(["wind"], { type }));
+  recoveredCapture([{ picture: local, voice: true, src: "", alt: "Wind (0:12)" }]);
+  mocks.online = false;
+  vi.mocked(window.HTMLMediaElement.prototype.play).mockRejectedValueOnce(
+    new DOMException("Codec unavailable", "NotSupportedError"),
+  );
+  const downloads: string[] = [];
+  vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads.push(this.download);
+  });
+  const ui = await mount(<CaptureBar />);
+  await click(button("Play Wind"));
+  await frame();
+  await vi.waitFor(() =>
+    expect(ui.host.textContent).toContain("This browser can't play this recording"),
+  );
+  await click(button("Save the file of Wind"));
+  expect(downloads).toEqual([`Wind.${extension}`]);
+  expect(fetchImpl).not.toHaveBeenCalled();
+  await ui.unmount();
 });
 
 it("offers the original file when this browser cannot play the recording", async () => {
@@ -886,6 +1236,207 @@ it("keeps an open note's recording before following a link to another note", asy
   await click(button("Play Voice note"));
   expect(playing).toHaveBeenCalledOnce();
   expect(store.uploadImage).not.toHaveBeenCalled();
+});
+
+async function openRecordedNote(withId = false) {
+  const pod = createDemoPod({ root });
+  const open = () => createNotesStore({ fetch: pod.fetch, webId, podRoot: root });
+  const notes = open();
+  const file = await notes.uploadImage(blob());
+  const input = {
+    title: crypto.randomUUID(),
+    body: `<p>Before</p><img src="${file}" alt="Wind (0:12)"><p>After</p>`,
+  };
+  const original = withId
+    ? await notes.createOnce(input, crypto.randomUUID())
+    : await notes.create(input);
+  Object.assign(mocks.context, {
+    store: notes,
+    notes: [original],
+    prefs: { pinned: [], colours: {} },
+    opener: { current: null },
+    openNote: vi.fn(),
+    closeNote: vi.fn(),
+    commit: vi.fn(),
+  });
+  const ui = await mount(<NoteDialog note={original} />);
+  await frame();
+  const other = open();
+  const renameElsewhere = async () => {
+    const incoming = await other.save(
+      original,
+      { body: original.body.replace("Wind (0:12)", "River (0:12)") },
+      original.etag,
+    );
+    mocks.context.notes = [incoming];
+    await ui.render(<NoteDialog note={incoming} />);
+    await frame();
+    expect(button("Play River")).toBeDefined();
+  };
+  return { notes, original, file, ui, other, renameElsewhere };
+}
+
+async function removeAndClose(withId = true) {
+  const { notes, original, file, ui, other } = await openRecordedNote(withId);
+  await click(button("Remove Wind"));
+  const undo = mocks.toast.success.mock.lastCall?.[1].action;
+  expect(undo.label).toBe("Undo");
+  await click(button("Close"));
+  expect(mocks.context.closeNote).toHaveBeenCalledOnce();
+  await ui.unmount();
+  await frame();
+  const pending = getPendingDrafts(webId);
+  await vi.waitFor(() => expect(pending.get(original.url)).toBeUndefined());
+  const saved = await other.read(original.url);
+  if (!saved) throw new Error("Missing note");
+  expect(saved.body).not.toContain(file);
+  return {
+    notes,
+    original,
+    file,
+    saved,
+    other,
+    pending,
+    undo: () =>
+      act(async () => {
+        await undo.onClick();
+      }),
+  };
+}
+
+it.each([
+  "unchanged",
+  "on this device",
+  "on another device",
+] as const)("Undo after Close restores a recording through the registry and keeps later edits (%s)", async (where) => {
+  const { saved, original, other, undo, file, pending, notes } = await removeAndClose(
+    where !== "unchanged",
+  );
+  const edited = { title: "Changed", labels: ["Nature"], body: `${saved.body}<p>Later words</p>` };
+  if (where === "on this device") pending.change(saved, edited, (...args) => notes.save(...args));
+  if (where === "on another device") await other.save(saved, edited, saved.etag);
+  const acknowledged = vi.fn();
+  const unsubscribe = pending.subscribe(acknowledged);
+  try {
+    await undo();
+    await vi.waitFor(() =>
+      expect(acknowledged).toHaveBeenCalledWith(
+        original.url,
+        expect.objectContaining({ body: expect.stringContaining(file) }),
+      ),
+    );
+    const back = await other.read(original.url);
+    expect(noteRecordings(back?.body ?? "", root)).toEqual([
+      { src: file, name: "Wind", seconds: 12 },
+    ]);
+    if (where === "unchanged") expect(back?.body).toBe(original.body);
+    else {
+      expect(back).toMatchObject({ title: edited.title, labels: edited.labels });
+      expect(back?.body).toContain("<p>Later words</p>");
+    }
+    expect(pending.get(original.url)).toBeUndefined();
+    await undo();
+    expect((await other.read(original.url))?.etag).toBe(back?.etag);
+  } finally {
+    unsubscribe();
+    pending.discard(original.url);
+  }
+});
+
+it("queues Undo behind the removal still saving when the editor closes", async () => {
+  const { notes, original, file, ui, other } = await openRecordedNote(true);
+  const release = deferred<void>();
+  const save = notes.save.bind(notes);
+  const writes = vi.spyOn(notes, "save").mockImplementationOnce(async (...args) => {
+    await release.promise;
+    return save(...args);
+  });
+  await click(button("Remove Wind"));
+  const undo = mocks.toast.success.mock.lastCall?.[1].action;
+  await click(button("Close"));
+  await ui.unmount();
+  const pending = getPendingDrafts(webId);
+  try {
+    expect(writes).toHaveBeenCalledOnce();
+    expect(pending.get(original.url)?.draft.body).not.toContain(file);
+    await act(async () => {
+      const restored = undo.onClick();
+      expect(pending.get(original.url)?.draft.body).toContain(file);
+      release.resolve();
+      await restored;
+    });
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(pending.get(original.url)).toBeUndefined();
+    expect((await other.read(original.url))?.body).toBe(original.body);
+  } finally {
+    release.resolve();
+    pending.discard(original.url);
+  }
+});
+
+it.each([
+  "replacement",
+  "refused",
+] as const)("Undo after Close reports a problem without changing another note (%s)", async (reason) => {
+  const { notes, saved, other, undo, pending } = await removeAndClose();
+  const read = vi.spyOn(notes, "read");
+  if (reason === "replacement")
+    read.mockResolvedValueOnce({ ...saved, instanceId: crypto.randomUUID() });
+  else read.mockRejectedValueOnce({ status: 403 });
+  await undo();
+  expect(mocks.toast.error).toHaveBeenCalledWith(
+    reason === "refused" ? "You don't have access." : "Couldn't restore the recording.",
+  );
+  expect(pending.get(saved.url)).toBeUndefined();
+  expect((await other.read(saved.url))?.etag).toBe(saved.etag);
+});
+
+it("leaves an incoming rename alone when the name field was untouched", async () => {
+  const { notes, original, ui, other, renameElsewhere } = await openRecordedNote();
+  const save = vi.spyOn(notes, "save");
+  await click(button("Rename Wind"));
+  await renameElsewhere();
+  expect(leavingNeedsWarning()).toBe(false);
+  await act(() => document.querySelector<HTMLInputElement>(".notes-voice-rename input")?.blur());
+  await click(button("Close"));
+  await ui.unmount();
+  expect(save).not.toHaveBeenCalled();
+  expect((await other.read(original.url))?.body).toContain("River (0:12)");
+});
+
+it.each([
+  "Keep my name",
+  "Use saved name",
+])("asks which of two recording names to keep (%s)", async (choice) => {
+  const { notes, original, ui, other, renameElsewhere } = await openRecordedNote();
+  const save = vi.spyOn(notes, "save");
+  await click(button("Rename Wind"));
+  await fill("Name of the recording", "Breeze");
+  await renameElsewhere();
+  const field = document.querySelector<HTMLInputElement>(
+    ".notes-voice-rename input",
+  ) as HTMLInputElement;
+  await act(() => field.blur());
+  await act(() => window.dispatchEvent(new Event("pagehide")));
+  await click(button("Close"));
+  expect(mocks.context.closeNote).not.toHaveBeenCalled();
+  expect(document.querySelector(".notes-voice-rename [role=alert]")?.textContent).toContain(
+    "River",
+  );
+  expect(field.value).toBe("Breeze");
+  expect(document.activeElement).toBe(field);
+  expect(save).not.toHaveBeenCalled();
+  expect(leavingNeedsWarning()).toBe(true);
+  await click(button(choice));
+  expect(leavingNeedsWarning()).toBe(false);
+  await click(button("Close"));
+  expect(mocks.context.closeNote).toHaveBeenCalledOnce();
+  await ui.unmount();
+  const name = choice === "Keep my name" ? "Breeze" : "River";
+  await vi.waitFor(async () =>
+    expect((await other.read(original.url))?.body).toContain(`${name} (0:12)`),
+  );
+  expect(save).toHaveBeenCalledTimes(choice === "Keep my name" ? 1 : 0);
 });
 
 it.each([

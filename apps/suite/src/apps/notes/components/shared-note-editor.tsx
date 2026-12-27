@@ -22,6 +22,7 @@ import { KeptWordsChoice, ownNotes, useRescue } from "./kept-words";
 import { LinkPopover } from "./link-popover";
 import { NoteNews } from "./note-news";
 import { NoteToolbar } from "./note-toolbar";
+import { reviewRecordingName } from "./recording-player";
 import { ReminderChip } from "./reminder-picker";
 
 /** The first wait before a save that failed is tried again; each next one is twice as long. */
@@ -58,7 +59,7 @@ export function SharedNoteEditor({
   );
   const own = useMemo(() => ownNotes(session), [session]);
   const pending = getPendingDrafts(session.webId);
-  const { draft, change, flush, resolve, status, viewOnly, arrival } = useNoteDraft(
+  const { draft, change, restoreBody, flush, resolve, status, viewOnly, arrival } = useNoteDraft(
     note,
     store,
     setNote,
@@ -91,6 +92,7 @@ export function SharedNoteEditor({
       ...noteViewExtensions(
         images ?? ("publicFetch" in session ? session.publicFetch : session.fetch),
         ownerRoot,
+        restoreBody,
       ).map((extension) =>
         extension.name === "taskItem" ? NotesTaskItem.configure(extension.options) : extension,
       ),
@@ -235,7 +237,14 @@ export function SharedNoteEditor({
         </div>
       </div>
       <p>
-        <Link href="/notes/shared">All notes shared with you</Link>
+        <Link
+          href="/notes/shared"
+          onClick={(event) => {
+            if (reviewRecordingName(editor)) event.preventDefault();
+          }}
+        >
+          All notes shared with you
+        </Link>
       </p>
     </article>
   );

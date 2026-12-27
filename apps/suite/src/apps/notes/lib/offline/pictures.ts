@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * Pictures and recordings added to a new note without a connection. They stay on this device, for this account
  * only, until the pod has them. The note that waits (`capture-queue.ts`) or is being written
@@ -9,7 +10,7 @@ import type { CaptureImage } from "../ui/capture";
 import { imagesHtml } from "../ui/capture";
 import type { QueuedPicture } from "./capture-queue";
 import { openStore } from "./copies";
-import { picturesName } from "./keys";
+import { picturesName, picturesWait } from "./keys";
 
 const STORE = "pictures";
 /** A picture no waiting note names is deleted after this long: a page may still be writing it. */
@@ -46,8 +47,7 @@ export function createPictureStore(webId: string, now: () => number = Date.now) 
   };
   return {
     /** Rejects when this device can't keep it. */
-    async keep(file: Blob): Promise<string> {
-      const id = crypto.randomUUID();
+    async keep(file: Blob, id: string = crypto.randomUUID()): Promise<string> {
       // Bytes, as some browsers lose a stored Blob when its file goes.
       const picture = { id, type: file.type, bytes: await file.arrayBuffer(), added: now() };
       await use(true, (store) => settled(store.add(picture)));
@@ -58,13 +58,16 @@ export function createPictureStore(webId: string, now: () => number = Date.now) 
       const found = await use(false, (store) => settled<KeptPicture>(store.get(id)));
       return found && new Blob([found.bytes], { type: found.type });
     },
-    /** Delete these at once and, given what notes name, the rest after a day. Never rejects. */
+    /** Discard unreferenced files, or clear sent files and day-old leftovers after a sync. */
     async tidy(gone: readonly string[], named?: ReadonlySet<string>): Promise<void> {
       await use(false, async (store) => {
+        if (!named) {
+          for (const id of gone) if (!picturesWait(webId, undefined, id)) store.delete(id);
+          return;
+        }
         const kept: KeptPicture[] = await settled(store.getAll());
         for (const { id, added } of kept)
-          if (gone.includes(id) || (named && !named.has(id) && now() - added > UNUSED_MS))
-            store.delete(id);
+          if (gone.includes(id) || (!named.has(id) && now() - added > UNUSED_MS)) store.delete(id);
       }).catch(() => undefined);
     },
   };
@@ -94,7 +97,7 @@ export async function sendPictures(
     progress = () => {},
   }: {
     read: PictureStore["read"];
-    upload: (picture: Blob) => Promise<string>;
+    upload: (picture: Blob, id: string) => Promise<string>;
     progress?: (pictures: QueuedPicture[]) => void;
   },
 ): Promise<{ html: string; missing: number }> {
@@ -107,7 +110,7 @@ export async function sendPictures(
       missing++;
       continue;
     }
-    all[index] = { ...picture, src: await upload(blob) };
+    all[index] = { ...picture, src: await upload(blob, picture.id) };
     progress([...all]);
   }
   return {

@@ -8,6 +8,7 @@ import type { Editor } from "@tiptap/react";
 import { Brush, Pencil } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { insertionAnchor } from "@/apps/docs/lib/editor/insertion-anchor";
+import { editorDrawing } from "../../editor/drawing-images";
 import { DRAWING_BYTES, strokesIn } from "../../lib/drawing/png";
 import type { Drawing } from "../../lib/drawing/strokes";
 import { ByteLimitError, noteImageSource, readCappedBlob } from "../../lib/images";
@@ -32,13 +33,18 @@ export function DrawButton(props: { disabled: boolean; size: number; onClick: ()
 }
 
 /** The selected picture may be an ordinary PNG, or its strokes may still be on their way. */
-function useDrawingAt(src: string | undefined, fetchImpl: typeof fetch) {
+function useDrawingAt(
+  src: string | undefined,
+  fetchImpl: typeof fetch,
+  version?: Promise<Drawing | undefined>,
+) {
   const [found, setFound] = useState<{
     src: string;
+    version?: Promise<Drawing | undefined> | undefined;
     drawing?: Drawing | undefined;
     problem?: string;
   }>();
-  const [retrying, setRetrying] = useState<{ src: string }>();
+  const [retrying, setRetrying] = useState<{ src: string; version: typeof version }>();
   const http = useRef(fetchImpl);
   http.current = fetchImpl;
   useEffect(() => {
@@ -46,6 +52,7 @@ function useDrawingAt(src: string | undefined, fetchImpl: typeof fetch) {
     const abort = new AbortController();
     const { signal } = abort;
     const read = async () => {
+      if (version && version !== retrying?.version) return version;
       const response = await http.current(src, {
         signal,
         redirect: "error",
@@ -55,32 +62,36 @@ function useDrawingAt(src: string | undefined, fetchImpl: typeof fetch) {
         void response.body?.cancel().catch(() => {});
         throw response;
       }
-      const drawing = await strokesIn(await readCappedBlob(response, DRAWING_BYTES));
-      if (!signal.aborted) setFound({ src, drawing });
+      return strokesIn(await readCappedBlob(response, DRAWING_BYTES));
     };
-    void read().catch((error) => {
-      if (signal.aborted) return;
-      // Notes accepts ordinary photos that are larger than a drawing can be.
-      if (error instanceof ByteLimitError) setFound({ src });
-      else
-        setFound({
-          src,
-          problem:
-            error?.status === 403
-              ? "You don't have access."
-              : "Couldn't open this picture. Press it to try again.",
-        });
-    });
+    void read()
+      .then((drawing) => {
+        if (!signal.aborted) setFound({ src, version, drawing });
+      })
+      .catch((error) => {
+        if (signal.aborted) return;
+        // Notes accepts ordinary photos that are larger than a drawing can be.
+        if (error instanceof ByteLimitError) setFound({ src, version });
+        else
+          setFound({
+            src,
+            version,
+            problem:
+              error?.status === 403
+                ? "You don't have access."
+                : "Couldn't open this picture. Press it to try again.",
+          });
+      });
     return () => abort.abort();
-  }, [src, retrying]);
-  const result = found?.src === src ? found : undefined;
+  }, [src, retrying, version]);
+  const result = found?.src === src && found?.version === version ? found : undefined;
   return {
     drawing: result?.drawing,
     problem: result?.problem,
     retry() {
       if (!result?.problem || !src) return;
       setFound(undefined);
-      setRetrying({ src });
+      setRetrying({ src, version });
     },
   };
 }
@@ -122,11 +133,16 @@ export function CapturedDrawing({
 interface Picked {
   src: string;
   alt: string;
+  version: ReturnType<typeof editorDrawing>;
 }
 const pickedIn = (editor: Editor): Picked | undefined => {
   const { selection } = editor.state;
   if (!(selection instanceof NodeSelection) || selection.node.type.name !== "image") return;
-  return { src: String(selection.node.attrs.src), alt: String(selection.node.attrs.alt ?? "") };
+  return {
+    src: String(selection.node.attrs.src),
+    alt: String(selection.node.attrs.alt ?? ""),
+    version: editorDrawing(editor.view.nodeDOM(selection.from)),
+  };
 };
 
 /**
@@ -147,7 +163,8 @@ export function useNoteDrawing(
   const [open, setOpen] = useState<OpenDrawing<Picked>>();
   const anchor = useRef<ReturnType<typeof insertionAnchor>>(undefined);
   const src = enabled && picked && noteImageSource(picked.src, podRoot);
-  const { drawing, problem, retry } = useDrawingAt(src ? mayBeDrawing(src) : undefined, fetchImpl);
+  const png = src ? mayBeDrawing(src) : undefined;
+  const { drawing, problem, retry } = useDrawingAt(png, fetchImpl, picked?.version);
   const start = useCallback(
     (next: OpenDrawing<Picked>) => {
       if (!editor) return;
@@ -176,7 +193,11 @@ export function useNoteDrawing(
     if (!editor) return;
     const follow = () => {
       const next = pickedIn(editor);
-      setPicked((now) => (now?.src === next?.src && now?.alt === next?.alt ? now : next));
+      setPicked((now) =>
+        now?.src === next?.src && now?.alt === next?.alt && now?.version === next?.version
+          ? now
+          : next,
+      );
       const selected = next && editor.view.nodeDOM(editor.state.selection.from);
       setPressed((image) => (image && selected?.contains(image) ? image : undefined));
     };

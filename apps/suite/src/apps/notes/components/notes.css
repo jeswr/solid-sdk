@@ -602,8 +602,8 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   padding: 0;
 }
 .notes-card button,
-.notes-dialog button:where([data-variant="ghost"], [data-variant="outline"], [data-variant="link"]),
-.notes-capture button {
+:is(.notes-dialog, .notes-capture)
+  button:where([data-variant="ghost"], [data-variant="outline"], [data-variant="link"]) {
   color: inherit;
 }
 .notes-labels {
@@ -1880,6 +1880,18 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 }
 .notes-voice-rename input {
   min-width: 0;
+}
+.notes-voice-rename[data-name-conflict] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.notes-voice-rename[data-name-conflict] :is(input, [role="alert"]) {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.notes-voice-rename[data-name-conflict] button {
+  white-space: normal;
+  height: auto;
 }
 /* The modal disables pointer events outside itself. Its Undo action lives in the shell. */
 body:has(.notes-dialog) .notes-recording-removed [data-button] {

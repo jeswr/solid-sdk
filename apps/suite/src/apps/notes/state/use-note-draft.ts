@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { htmlChipRefs, notifySavedChips, notifySavedHtml } from "@jeswr/suite-sdk/chips";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { ResourceWriteError } from "../../docs/lib/model/errors";
 import { mergeNotes } from "../lib/merge";
 import { NoteConflictError } from "../lib/model/errors";
 import type { NoteChanges, NotesStore, StoredNote } from "../lib/model/store";
@@ -13,6 +15,8 @@ import type { NoteDraft, PendingDrafts } from "./pending-drafts";
 
 /** Longest that somebody typing without a pause keeps their words from the others, in ms. */
 const TOGETHER_WAIT = 3000;
+
+export type RestoreBody = (restore: (body: string) => string) => Promise<void>;
 
 /** Somebody else's change (or one from another device) that came in while the note was open. */
 export interface NoteArrival {
@@ -124,6 +128,32 @@ export function useNoteDraft(
     [store, session],
   );
   const flush = useCallback(() => pending.flush(baseline.current, save), [pending, save]);
+  /** Undo can outlive the editor. Join its writer, including any changes made since Close. */
+  const restoreBody: RestoreBody = async (restore) => {
+    const read = pending.get(note.url)?.note ?? (await store.read(note.url));
+    // A new draft may have arrived while the read was in flight.
+    const entry = pending.get(note.url);
+    const latest = entry?.note ?? read;
+    if (
+      !latest ||
+      latest.location === "trashed" ||
+      latest.instanceId !== note.instanceId ||
+      (!note.instanceId && (latest.created !== note.created || latest.creator !== note.creator)) ||
+      entry?.status === "conflict"
+    )
+      throw new NoteConflictError(note.url);
+    if (latest.readOnly || entry?.status === "read-only")
+      throw new ResourceWriteError(note.url, 403);
+    const current = entry?.draft ?? {
+      title: latest.title,
+      body: latest.body,
+      labels: latest.labels,
+    };
+    const body = restore(current.body);
+    if (body === current.body) return;
+    pending.change(latest, { ...current, body }, save);
+    await pending.flush(latest, save);
+  };
   useLayoutEffect(() => {
     pending.bind(note, save);
   }, [note, pending, save]);
@@ -231,6 +261,7 @@ export function useNoteDraft(
   return {
     draft,
     change,
+    restoreBody,
     flush,
     resolve,
     accept,

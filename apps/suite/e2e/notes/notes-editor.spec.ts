@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 
 import { fileURLToPath } from "node:url";
 import {
@@ -46,20 +47,30 @@ test("sets a reminder, finds it in Reminders, then removes it in the editor", as
   await page.getByRole("button", { name: /^Tomorrow morning/ }).click();
   await expect(card(page, "Water the plants")).toHaveAttribute("aria-busy", "false");
   await expect(card(page, "Water the plants").locator("time")).toBeVisible();
+  await historySettled(page);
   await navigate(page, "Reminders");
   await expect(card(page, "Water the plants")).toBeVisible();
+  await historySettled(page);
   await page.reload();
   const dialog = await openNote(page, "Water the plants");
   await dialog.getByRole("button", { name: "Remind me", exact: true }).click();
   await page.getByRole("button", { name: "Remove reminder", exact: true }).click();
   await expect(dialog.locator("time")).toHaveCount(0);
+  await historySettled(page);
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Notes with reminders appear here", exact: true }),
-  ).toBeVisible();
+  // The empty list can already be visible behind the editor while Close changes the address.
+  const empty = page.getByRole("heading", {
+    name: "Notes with reminders appear here",
+    exact: true,
+  });
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/notes\/reminders\/?$/);
+  await expect(empty).toBeVisible();
   await page.reload();
+  await expect(empty).toBeVisible();
   await expect(card(page, "Water the plants")).toHaveCount(0);
   await navigate(page, "Notes");
+  await expect(card(page, "Water the plants")).toBeVisible();
   await expect(card(page, "Water the plants").locator("time")).toHaveCount(0);
 });
 

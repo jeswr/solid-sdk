@@ -21,6 +21,7 @@ import {
   MAX_RECORDING_BYTES,
   readLabel,
   readRecording,
+  recordingExtension,
   recordingLabel,
   spokenLength,
   uploadRecording,
@@ -116,6 +117,51 @@ it("is a new private file beside the pictures, never written over another", asyn
   await expect(uploadRecording(large, media, http)).rejects.toThrow("Not a");
   const full = async () => new Response(null, { status: 507 });
   await expect(uploadRecording(sound(), media, full)).rejects.toThrow("Upload failed");
+});
+
+it("reuses a recording address only for the exact bytes of the original upload", async () => {
+  const media = `${POD}notes/media/`;
+  const id = crypto.randomUUID();
+  const pod = createDemoPod({ root: POD });
+  const http = vi.fn(pod.fetch);
+  const src = await uploadRecording(sound(), media, http, id);
+  expect(src).toBe(`${media}${id}.webm`);
+  expect(await uploadRecording(sound(), media, http, id)).toBe(src);
+  expect(http).toHaveBeenLastCalledWith(src, expect.objectContaining({ redirect: "error" }));
+  for (const changed of ["other", "longer", "less"]) {
+    await expect(
+      uploadRecording(new Blob([changed], { type: "audio/webm" }), media, http, id),
+    ).rejects.toThrow();
+    expect(await (await pod.fetch(src)).text()).toBe("sound");
+  }
+  const incapable =
+    (answer: Response): typeof fetch =>
+    async (_url, init) =>
+      init?.method === "PUT" ? new Response(null, { status: 412 }) : answer;
+  await expect(
+    uploadRecording(sound(), media, incapable(new Response(null, { status: 403 })), id),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(
+    uploadRecording(
+      sound(),
+      media,
+      incapable(new Response("sound", { headers: { "content-type": "image/png" } })),
+      id,
+    ),
+  ).rejects.toThrow();
+  await expect(
+    uploadRecording(sound(), media, incapable(new Response(null, { status: 404 })), id),
+  ).rejects.toThrow();
+  const never = vi.fn();
+  await expect(uploadRecording(sound(), media, never, "../another")).rejects.toThrow();
+  expect(never).not.toHaveBeenCalled();
+});
+
+it("recognises the supported file endings even when a server uses an alias", () => {
+  expect(recordingExtension("VIDEO/WEBM; codecs=opus")).toBe("webm");
+  expect(recordingExtension("audio/x-m4a")).toBe("m4a");
+  expect(recordingExtension("application/ogg")).toBe("ogg");
+  expect(recordingExtension("image/png")).toBeUndefined();
 });
 
 it("plays nothing that the pod doesn't call a sound", async () => {
@@ -351,6 +397,14 @@ it("never carries recording bytes across a redirect", async () => {
 it("keeps the original refusal even if the unread stream can no longer be cancelled", async () => {
   const refused = new Response("denied", { status: 403 });
   await refused.text();
+  await expect(
+    uploadRecording(sound(), `${POD}notes/media/`, async () => refused),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(
+    uploadRecording(sound(), `${POD}notes/media/`, async (_url, init) =>
+      init?.method === "PUT" ? new Response(null, { status: 412 }) : refused,
+    ),
+  ).rejects.toMatchObject({ status: 403 });
   await expect(
     readRecording(VOICE, async () => refused, new AbortController().signal),
   ).rejects.toMatchObject({ status: 403 });

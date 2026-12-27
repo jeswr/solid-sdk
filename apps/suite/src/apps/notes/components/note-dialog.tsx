@@ -16,6 +16,8 @@ import {
   PopoverTrigger,
   toast,
 } from "@jeswr/suite-ui";
+import { GapCursor } from "@tiptap/pm/gapcursor";
+import { Selection } from "@tiptap/pm/state";
 import { EditorContent, isMacOS, useEditor } from "@tiptap/react";
 import {
   Archive,
@@ -73,6 +75,7 @@ import { NoteNews, NotePeople } from "./note-news";
 import { NoteRecorder, type RecordingControl, useCanRecord } from "./note-recorder";
 import { NoteToolbar } from "./note-toolbar";
 import { NotesAvailability } from "./notes-states";
+import { reviewRecordingName } from "./recording-player";
 import { ReminderChip, ReminderPicker } from "./reminder-picker";
 import { hasOpenItems, SendToTasksDialog } from "./send-to-tasks";
 import { ShareNote } from "./share-note";
@@ -108,15 +111,25 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const { moveWithUndo } = useMoveWithUndo();
   const connection = useConnectionState();
   const shared = sharedNotes?.[note.url] === true;
-  const { draft, change, flush, resolve, accept, status, modified, viewOnly, arrival } =
-    useNoteDraft(
-      note,
-      store,
-      (saved) => commit(undefined, saved),
-      getPendingDrafts(session.webId),
-      undefined,
-      shared,
-    );
+  const {
+    draft,
+    change,
+    restoreBody,
+    flush,
+    resolve,
+    accept,
+    status,
+    modified,
+    viewOnly,
+    arrival,
+  } = useNoteDraft(
+    note,
+    store,
+    (saved) => commit(undefined, saved),
+    getPendingDrafts(session.webId),
+    undefined,
+    shared,
+  );
   useEffect(() => wantSharing?.([note.url]), [wantSharing, note.url]);
   // The demo pod tells of its changes itself.
   useLiveNote({
@@ -186,7 +199,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     {
       immediatelyRender: false,
       extensions: [
-        ...noteViewExtensions(session.fetch, session.storageUrl).map((extension) =>
+        ...noteViewExtensions(session.fetch, session.storageUrl, restoreBody).map((extension) =>
           extension.name === "chip"
             ? suiteChipExtension()
             : extension.name === "taskItem"
@@ -244,6 +257,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       toast.error(error);
       return false;
     }
+    // A note can open with its first picture or recording selected. Add image must
+    // leave it in place. Give the upload a caret, even between two pictures.
+    if (editor && !editor.state.selection.empty) {
+      const { selection, tr } = editor.state;
+      const next = Selection.near(selection.$to);
+      editor.view.dispatch(tr.setSelection(next.empty ? next : new GapCursor(selection.$to)));
+    }
     setImage({ file, ...(transfer ? { transfer } : {}) });
     return true;
   };
@@ -284,6 +304,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   }, [draft.title]);
   const lock = () => {
     if (image || actionPending.current) return false;
+    if (reviewRecordingName(editor)) return false;
     // One that isn't in the note yet comes first: it stops, and waits for an answer.
     if (recording && recorder.current?.hold()) return false;
     actionPending.current = true;
@@ -503,7 +524,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           if (editor?.isEditable && editor.view.dom.contains(link)) return;
           // A link can replace the dialog without going through its Close button.
-          if (recording && link.target !== "_blank" && recorder.current?.hold()) {
+          if (
+            link.target !== "_blank" &&
+            (reviewRecordingName(editor) || (recording && recorder.current?.hold()))
+          ) {
             event.preventDefault();
             return;
           }

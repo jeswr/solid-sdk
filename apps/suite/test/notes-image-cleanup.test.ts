@@ -136,6 +136,87 @@ async function fixture() {
 const deletes = (http: ReturnType<typeof vi.fn<typeof fetch>>) =>
   http.mock.calls.filter(([, init]) => init?.method === "DELETE");
 
+it("only offers Notes image and recording formats whose type agrees with the name", async () => {
+  const { store, put, pod, http } = await fixture();
+  const unrelated = [
+    ["payslip.pdf", "application/pdf"],
+    ["invoice.png", "application/pdf"],
+    ["film.webm", "video/webm"],
+    ["music.ogg", "application/octet-stream"],
+    ["unknown.bin", "image/png"],
+  ] as const;
+  for (const [name, type] of unrelated) await put(MEDIA + name, "keep", type);
+  await put(`${MEDIA}meeting.m4a`, "talk", "audio/mp4; codecs=mp4a.40.2");
+  const plan = await store.imageCleanup.scan();
+  expect(urls(plan).sort()).toEqual([IMAGE, `${MEDIA}meeting.m4a`]);
+  expect(plan.totalBytes).toBe(10);
+  await expect(
+    store.imageCleanup.delete({
+      ...plan,
+      images: [...plan.images, { url: `${MEDIA}payslip.pdf`, bytes: 4, etag: '"file"' }],
+    }),
+  ).rejects.toThrow("inside Notes media");
+  expect(deletes(http)).toEqual([]);
+  await store.imageCleanup.delete(plan);
+  for (const [name] of unrelated) expect(await (await pod.fetch(MEDIA + name)).text()).toBe("keep");
+});
+
+it("keeps files with an unknown or changed type even when the version tag still matches", async () => {
+  const { store, http, override, pod } = await fixture();
+  const plan = await store.imageCleanup.scan();
+  expect(urls(plan)).toEqual([IMAGE]);
+  for (const type of ["application/pdf", "audio/webm", null]) {
+    override.mockImplementation(async (url, init) => {
+      if (url !== IMAGE || init?.method !== "HEAD") return;
+      const response = await pod.fetch(url, init);
+      if (type) response.headers.set("content-type", type);
+      else response.headers.delete("content-type");
+      return response;
+    });
+    expect(urls(await store.imageCleanup.scan())).toEqual([]);
+    expect(await store.imageCleanup.delete(plan)).toEqual({ kept: 1, deleted: 0, failed: 0 });
+  }
+  expect(deletes(http)).toEqual([]);
+});
+
+it("ignores a PDF with an image name even if its size and version are unavailable", async () => {
+  const { store, put, override } = await fixture();
+  const pdf = `${MEDIA}letter.png`;
+  await put(pdf, "letter", "application/pdf");
+  override.mockImplementation(async (url, init) =>
+    url === pdf && init?.method === "HEAD"
+      ? new Response(null, {
+          headers: {
+            "content-type": "application/pdf",
+            "last-modified": new Date(0).toUTCString(),
+          },
+        })
+      : undefined,
+  );
+  const plan = await store.imageCleanup.scan();
+  expect(urls(plan)).toEqual([IMAGE]);
+  expect(plan.unversioned).toBeUndefined();
+});
+
+it("protects links in notes and earlier versions, including links added after the scan", async () => {
+  const { store, http, put, addNote, pod } = await fixture();
+  const voice = `${MEDIA}talk.webm`;
+  await put(voice, "talk", "audio/webm");
+  const plan = await store.imageCleanup.scan();
+  expect(urls(plan).sort()).toEqual([IMAGE, voice]);
+  await addNote(`${POD}notes/links.ttl`, `<p><a href="${voice}">Family recording</a></p>`);
+  const old = await store.create({
+    title: "Album",
+    body: '<a href="media/%62ird.png?full#photo">Original</a>',
+  });
+  await store.save(old, { body: "<p>Today</p>", preserveCurrent: true }, old.etag);
+  expect(urls(await store.imageCleanup.scan())).toEqual([]);
+  expect(await store.imageCleanup.delete(plan)).toEqual({ kept: 2, deleted: 0, failed: 0 });
+  expect(deletes(http)).toEqual([]);
+  expect(await (await pod.fetch(voice)).text()).toBe("talk");
+  expect(planUnusedNoteImages(POD, [IMAGE], [note(`<p>See ${IMAGE}</p>`)])).toEqual([]);
+});
+
 it("keeps a recording in use, a recent one and one added to a note during review", async () => {
   const { store, pod, http, put, putAt, addNote, override } = await fixture();
   const inUse = `${MEDIA}walk.webm`;

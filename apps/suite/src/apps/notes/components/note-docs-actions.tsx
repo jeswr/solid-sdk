@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import {
@@ -181,7 +182,11 @@ export function NoteDocsActions({
       {confirmMove && (
         <ConfirmDialog
           title="Move to Docs?"
-          description={`This note moves to Trash in Notes, and you can restore it from there.${recordings ? " Recordings stay in Notes and will be deleted with the note after 30 days. Choose Copy to Docs to keep them." : ""}`}
+          description={
+            recordings
+              ? "Docs gets the names and lengths of recordings. You can restore the note from Trash for 30 days. Unused recordings stay in Notes until you clean them up."
+              : "This note moves to Trash in Notes, and you can restore it from there."
+          }
           close={() => setConfirmMove(false)}
           confirm={() => convert("move")}
         />

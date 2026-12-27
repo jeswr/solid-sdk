@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * Device-storage keys of Notes, without dependencies, so the shell can clean up at sign-out
  * without loading Notes.
@@ -66,9 +67,10 @@ export function countQueuedNotesFor(
 
 /**
  * Whether a note of this account that waits here, or is still being written, has a picture that
- * only this device holds. True when that can't be told, as the pictures then have to stay.
+ * only this device holds. Pass an id to check a particular file before discarding it.
+ * True when that can't be told, as the pictures then have to stay.
  */
-export function picturesWait(webId: string, storage?: ReadStorage): boolean {
+export function picturesWait(webId: string, storage?: ReadStorage, id?: string): boolean {
   try {
     const target = deviceStorage(storage);
     if (!target) return true;
@@ -77,7 +79,9 @@ export function picturesWait(webId: string, storage?: ReadStorage): boolean {
         const record = JSON.parse(target.getItem(key) as string);
         return (
           record.webId === webId &&
-          !!record[list]?.some((item: Record<string, unknown>) => typeof item[field] === "string")
+          !!record[list]?.some((item: Record<string, unknown>) =>
+            id === undefined ? typeof item[field] === "string" : item[field] === id,
+          )
         );
       } catch {
         return true;

@@ -54,9 +54,15 @@ export function NoteRecorder({
     };
   }, [editor]);
   const uploaded = useRef<string>(undefined);
-  const keep = async ({ file, label }: Recorded) => {
+  const separate = useRef<{ id: string; key: string; title: string }>(undefined);
+  const clearSeparate = () => {
+    if (separate.current) void pictures.tidy([separate.current.id]);
+    separate.current = undefined;
+    close();
+  };
+  const keep = async ({ file, label, id }: Recorded) => {
     const at = anchor.current;
-    uploaded.current ??= await store.uploadImage(file);
+    uploaded.current ??= await store.uploadImage(file, id);
     const src = uploaded.current;
     if (!at || at !== anchor.current || editor.isDestroyed || !editor.isEditable)
       throw new Error("The note can't be changed now");
@@ -65,18 +71,16 @@ export function NoteRecorder({
     });
     sharePictureOnceSaved(note.url, src, session);
     announce("Recording added to the note");
-    close();
+    clearSeparate();
     // On a phone the caret would bring up the keyboard.
     if (typeof matchMedia !== "function" || !matchMedia("(pointer: coarse)").matches)
       editor.commands.focus();
   };
   // createOnce uses both title and key for the address. Keep both on retry even
   // if the original note has been renamed. Reuse the local copy while it exists.
-  const separate = useRef<{ id: string; key: string; title: string }>(undefined);
-  const keepApart = async ({ file, label }: Recorded) => {
+  const keepApart = async ({ file, label, id }: Recorded) => {
     const previous = separate.current;
-    const id =
-      previous && (await pictures.read(previous.id)) ? previous.id : await pictures.keep(file);
+    if (!previous || !(await pictures.read(id))) await pictures.keep(file, id);
     const key = previous?.key ?? crypto.randomUUID();
     const about = title.trim();
     const name = previous?.title ?? (about ? captureTitle(`Recording for ${about}`) : "");
@@ -95,7 +99,7 @@ export function NoteRecorder({
     <VoiceRecorderPanel
       onKeep={keep}
       onKeepApart={keepApart}
-      onClose={close}
+      onClose={clearSeparate}
       control={control}
       disabled={disabled}
     />

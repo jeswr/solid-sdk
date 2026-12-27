@@ -542,6 +542,24 @@ it("confirms Move to Docs, holds the snapshot read-only during conversion, then 
   expect(mocks.toast.success).not.toHaveBeenCalled();
 });
 
+it("explains which part of a voice note expires after Move to Docs", async () => {
+  const original = {
+    ...note(),
+    body: '<p>Wind</p><img src="https://pod.example/notes/media/wind.webm" alt="Wind (0:12)">',
+  };
+  await mount(h(NoteDialog, { note: original }));
+  await openDocs();
+  expect(document.body.textContent).toContain("You can restore the note from Trash for 30 days.");
+  expect(document.body.textContent).toContain("Docs gets the names and lengths of recordings.");
+  expect(document.body.textContent).toContain(
+    "Unused recordings stay in Notes until you clean them up.",
+  );
+  expect(document.body.textContent).not.toContain("deleted with the note");
+  await click(button("Cancel"));
+  expect(mocks.createDoc).not.toHaveBeenCalled();
+  expect(mocks.context.move).not.toHaveBeenCalled();
+});
+
 it("unlocks the draft when document conversion fails", async () => {
   mocks.createDoc.mockRejectedValue(new Error("Offline"));
   await mount(h(NoteDialog, { note: note() }));

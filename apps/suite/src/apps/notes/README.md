@@ -185,7 +185,9 @@ once the document turns out to be published. A folder at the address of an exist
 is never removed.
 
 Clean up unused images covers pictures, drawings and voice recordings. Its preview says
-how many recordings would be removed and warns that deletion is permanent.
+how many recordings would be removed and warns that deletion is permanent. Only files with
+an extension and media type that match a Notes upload are eligible. Notes checks both again
+before deleting the file. Links in notes and their earlier versions protect files too.
 It reads every file of the pod that could name an image, wherever it is:
 notes and documents that Drive moved to another folder, earlier versions, update logs and the
 Drive trash. It offers an image only when nothing it read names it, by address or by file name.
@@ -275,7 +277,9 @@ note, closing the box keeps the recording with the text. In an open note, Close 
 microphone and waits for Add to note or Discard. A failed save keeps the preview and offers
 a file download. **Keep as a new note** uses the same title and identifier on each retry, even
 if the original note changes. A new note can wait offline with its recording in the account's
-picture store. Back saves a recording's new name. Escape cancels the rename.
+picture store. Back saves a recording's new name. Escape cancels the rename. If another
+person renamed it too, Notes asks which name to keep. Undo can restore a removed recording
+even after Close, using the latest draft or saved note.
 
 A recording is a new WebM, M4A or Ogg file in the owner's `notes/media/` folder. In the saved
 HTML it uses the existing image node, with the name and length in its description. Older editors
@@ -288,8 +292,8 @@ Sharing, revocation, history and unused-file checks follow the same rules as pic
 Recordings search filter finds notes with audio. Searching by a recording's name shows that
 name on the card and opens the note at the player, without loading the sound. Templates leave
 recordings out. Copy to Docs preserves their names and lengths in the text and leaves the
-files with Notes. Moving to Docs puts the original note, including its recordings, in Trash for
-30 days.
+files with Notes. Moving to Docs puts the original note in Trash for 30 days. Unused audio
+files stay in Notes until the owner removes them in Clean up unused images.
 
 ## Two devices, long lists and long notes
 
@@ -318,8 +322,9 @@ is hidden or left (`state/draft-registry.ts`).
 The box for a new note keeps the draft and its identifier on this device until storage answers.
 Each account uses its own draft in a tab. A reload checks the owner before reusing the tab's
 saved draft, so switching accounts leaves the other person's words and files intact.
-After an interrupted save, Notes checks the current lists for that identifier or for the same
-words, labels and files outside Trash (`noteOfDraft` in `lib/offline/capture-drafts.ts`). A match
+After an interrupted save, Notes looks for that identifier in active notes, Archive and Trash.
+Only older drafts without an identifier can match by words, labels and files outside Trash
+(`noteOfDraft` in `lib/offline/capture-drafts.ts`). A match
 clears the draft only if the person has made no further edits. Otherwise the box stays open
 with the draft and explains that the note may already have been saved.
 

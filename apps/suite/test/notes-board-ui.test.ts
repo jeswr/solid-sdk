@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NotesPreferences } from "../src/apps/notes/lib/model/prefs";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
@@ -236,6 +237,23 @@ describe("reordering cards", () => {
     await redraw();
     expect(titles()).toEqual(["Pinned", "Alpha", "Beta", "Gamma"]);
   });
+  it("moves the newly focused card after Escape returns focus from the colour picker", async () => {
+    ui = await mount(tree());
+    const colour = button("Note colour", card("Gamma"));
+    await click(colour);
+    const teal = document.querySelector('input[aria-label="Teal"]') as HTMLInputElement;
+    await act(() => teal.focus());
+    await click(teal);
+    expect(mocks.context.colour).toHaveBeenCalledWith(note("Gamma").url, "teal");
+    await key(teal, "Escape");
+    await vi.waitFor(() => expect(document.activeElement).toBe(colour));
+    const target = card("Alpha").querySelector(".notes-card-body") as HTMLButtonElement;
+    await act(() => target.focus());
+    await key(document.activeElement as Element, "J", true);
+    await redraw();
+    expect(titles()).toEqual(["Pinned", "Beta", "Alpha", "Gamma"]);
+    await vi.waitFor(() => expect(document.activeElement).toBe(target));
+  });
   it("offers the same moves in the card's menu, and a way back to newest first", async () => {
     ui = await mount(tree());
     await click(button("More note actions", card("Alpha")));
@@ -335,12 +353,15 @@ describe("undoing moves", () => {
     ui = await mount(tree());
     const names: string[] = [];
     for (const article of document.querySelectorAll<HTMLElement>(".notes-card")) {
-      await click(button("More note actions", article));
+      const trigger = button("More note actions", article);
+      await click(trigger);
       // On a busy machine the menu can come a moment after the press.
       await vi.waitFor(() => expect(button("Delete")).toBeDefined());
       await click(button("Delete"));
       names.push(mocks.toast.success.mock.lastCall?.[0] as string);
       await key(document.body, "Escape");
+      // A late return of focus can dismiss the next card's menu.
+      await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
     }
     expect(names[0]).toBe("Deleted 'Alpha'");
     expect(names[1]).toMatch(/^Deleted '(word )+word…'$/);

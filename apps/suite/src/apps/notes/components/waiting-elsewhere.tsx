@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, toast } from "@jeswr/suite-ui";
 import { useState } from "react";
@@ -79,7 +80,7 @@ export function WaitingElsewhere({ waiting = [] }: { waiting?: readonly WaitingI
           title="Discard"
           description={`"${named(discarding)}" is only on this device. Discarding deletes ${
             discarding.kind === "change" ? "the change" : "its text"
-          }.`}
+          }. This can't be undone.`}
           confirm={discarding.discard}
           close={() => setDiscarding(undefined)}
         />

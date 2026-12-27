@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -39,6 +40,7 @@ type Create = (
   pinned: boolean,
   colour: NoteColour,
   key?: string,
+  saved?: StoredNote,
 ) => Promise<StoredNote>;
 
 /** First wait before sending a capture again whose create got no answer while online. */
@@ -218,10 +220,21 @@ export function useNotesOffline(options: {
     id: string,
     progress?: (pictures: QueuedPicture[]) => void,
   ) => {
+    // An earlier save can have succeeded before its reply was lost. Check the
+    // pod lists before sending any files, including after a move to Trash.
+    for (const list of [active, archived, trashed]) {
+      const saved = list.data?.find((note) => note.instanceId === id);
+      if (saved) {
+        // The first write may have landed before its pin and colour were saved.
+        await createRef.current(input, pinned, colour, id, saved);
+        tidyPictures(kept.map((picture) => picture.id));
+        return saved;
+      }
+    }
     if (!kept.length) return createRef.current(input, pinned, colour, id);
     const { html, missing } = await sendPictures(kept, {
       read: pictures.read,
-      upload: (picture) => store.uploadImage(picture),
+      upload: (picture, id) => store.uploadImage(picture, id),
       ...(progress ? { progress } : {}),
     });
     const note = await createRef.current(

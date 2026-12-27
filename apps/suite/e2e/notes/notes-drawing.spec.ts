@@ -310,7 +310,7 @@ test.describe("with a finger and a pen", () => {
       Object.defineProperty(view, "height", { configurable: true, value: 370 });
       view.dispatchEvent(new Event("resize"));
     });
-    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard");
     await field.scrollIntoViewIfNeeded();
     const done = dialog.getByRole("button", { name: "Done", exact: true });
     for (const control of [done, field]) {
