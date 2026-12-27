@@ -277,3 +277,44 @@ it.each([
   expect((await stored()).name).toBe(trip.name);
   expect(edits.changes.read()).toBeUndefined();
 });
+
+it("does not send the shared edit if the device cannot record which values went out", async () => {
+  const { trip, edits, open, stored, fetch, saved, kit } = await fixture();
+  const renamed = { ...trip, name: "Offline plan" };
+  edits.add(trip, renamed);
+  vi.spyOn(saved, "set").mockImplementationOnce(() => {
+    throw new Error("Device full");
+  });
+  kit.calls.length = 0;
+  await open().open(fetch);
+  expect(kit.calls.some((line) => line.startsWith("PUT"))).toBe(false);
+  expect(edits.overlay(await stored()).name).toBe(renamed.name);
+  await open().open(fetch);
+  expect((await stored()).name).toBe(renamed.name);
+  expect(edits.changes.read()).toBeUndefined();
+});
+
+it("keeps the editor's draft after a refused replay even when the next read looks editable", async () => {
+  const { trip, edits, open, stored, fetch, kit, flags } = await fixture();
+  edits.add(trip, { ...trip, name: "Waiting for access" });
+  kit.wire.refuse = (method) =>
+    method === "PUT" ? new Response(null, { status: 403 }) : undefined;
+  expect((await edits.open(fetch)).editable).toBe(false);
+  expect(edits.changes.read()).toMatchObject({
+    paused: "access",
+    waiting: [{ kind: "field", to: "Waiting for access" }],
+  });
+  expect((await stored()).name).toBe(trip.name);
+  flags.offline = true;
+  await expect(open().open(fetch)).rejects.toThrow("Offline");
+});
+
+it("does not present an editable saved copy for a non-network read failure", async () => {
+  const { edits } = await fixture();
+  await expect(
+    edits.open(async () => {
+      throw new Error("Unexpected read failure");
+    }),
+  ).rejects.toThrow("Unexpected read failure");
+  expect(edits.offline()).toBe(false);
+});

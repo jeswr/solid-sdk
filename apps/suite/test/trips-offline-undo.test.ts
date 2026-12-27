@@ -238,3 +238,40 @@ it("keeps the pending Undo if a stale tab queues the same trip removal during th
   ]);
   await t.verified();
 });
+
+it.each([
+  2, 3,
+])("retains Undo if storage fills up during a removal's reply (write %i)", async (failAt) => {
+  const t = await away();
+  let writes = 0;
+  const filling = keptChanges(
+    () => ({
+      ...t.device(),
+      setItem(key, value) {
+        if (++writes === failAt) throw new Error("Storage full");
+        t.device().setItem(key, value);
+      },
+    }),
+    "k",
+  );
+  const sending = replay(filling, t.state, new AbortController().signal);
+  await t.started.promise;
+  await t.undo();
+  t.reply.resolve();
+  expect((await sending).failed).toHaveLength(1);
+  expect(t.second.read()?.waiting.at(-1)).toMatchObject({ kind: "delete trip", restore: true });
+  const next = createTripsState(t.store, await t.store.load(), vi.fn());
+  await replay(t.second, next, new AbortController().signal);
+  await t.verified();
+  expect(t.store.deleteTrip).toHaveBeenCalledOnce();
+});
+
+it("refuses to replay a deletion without a queue to keep its result", async () => {
+  const t = await away();
+  const [op] = t.first.read()?.waiting ?? [];
+  assert.isDefined(op);
+  t.reply.resolve();
+  expect(await send([op], t.state, new AbortController().signal, true)).toBe(false);
+  expect(t.store.deleteTrip).not.toHaveBeenCalled();
+  expect(t.first.read()?.waiting).toEqual([op]);
+});
