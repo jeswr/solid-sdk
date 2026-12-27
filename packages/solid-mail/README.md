@@ -67,9 +67,12 @@ const signature = restored.findSettings(url)?.signature;
 `rdf:type mail:MailSettings` and keeps existing values. `findSettings(url)`
 requires that explicit type. The optional `signature` is plain text
 (`mail:signature`, `xsd:string`) of up to 2,000 Unicode code points. It preserves
-line breaks, whitespace and the empty string. Assigning `undefined` or a longer
-string clears the field. Oversized stored text reads as `undefined` and stays in
-the document until edited. The model never appends a signature to a message.
+line breaks, whitespace and the empty string. **Check the length before replacing
+a saved signature.** Assigning more than 2,000 code points silently clears the
+previous value. Only assign the new text if `Array.from(text).length <= 2000`.
+Assign `undefined` to clear it deliberately. Oversized stored text reads as
+`undefined` and stays in the document until edited. The model never appends a
+signature to a message.
 
 ## Links and exports
 

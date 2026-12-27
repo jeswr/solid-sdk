@@ -101,6 +101,46 @@ describe("rules of one property in several shapes", () => {
     }
   });
 
+  it.each([
+    '"bogus"',
+    '"3000"',
+    '"3000"^^xsd:nonNegativeInteger',
+    '"3e3"^^xsd:integer',
+    '"3000.0"^^xsd:integer',
+    '""^^xsd:integer',
+    "x:limit",
+    "-1",
+    "9007199254740992",
+  ])("rejects a malformed sh:maxLength %s in either order before combining limits", (value) => {
+    const text = property("sh:datatype xsd:string ; sh:maxCount 1 ; sh:maxLength 2000");
+    const other = `sh:property [ sh:path x:p ; sh:maxLength ${value} ]`;
+    for (const parts of [
+      [text, other],
+      [other, text],
+    ]) {
+      expect(() => shape(parts.join(" ; "))).toThrow(/sh:maxLength/);
+    }
+  });
+
+  it.each([
+    "minCount",
+    "maxCount",
+    "minLength",
+    "maxLength",
+  ])("rejects multiple sh:%s values on one source even when another supplies a bound", (name) => {
+    const repeated = property(`sh:datatype xsd:string ; sh:${name} 5, 20`);
+    const other = property(`sh:${name} 8`);
+    for (const body of [`${repeated} ; ${other}`, `${other} ; ${repeated}`, repeated]) {
+      expect(() => shape(body)).toThrow(`sh:${name}`);
+    }
+  });
+
+  it("keeps a valid signed integer with leading zeroes when it is the tighter limit", () => {
+    const text = property("sh:datatype xsd:string ; sh:maxCount 1 ; sh:maxLength 8");
+    const short = property('sh:maxLength "+005"^^xsd:integer');
+    expect(shape(`${text} ; ${short}`)).toContain("sh:maxLength +005");
+  });
+
   it("puts the musts together, taking the narrower of two", () => {
     const made = shape(
       [

@@ -9,6 +9,7 @@ import type { NamedNode, Quad, Quad_Subject, Term } from "@rdfjs/types";
 import { DataFactory, type Store } from "n3";
 
 const SH = "http://www.w3.org/ns/shacl#";
+const XSD_INTEGER = "http://www.w3.org/2001/XMLSchema#integer";
 const { blankNode, namedNode } = DataFactory;
 
 export interface Conjoined {
@@ -20,6 +21,27 @@ export interface Conjoined {
 }
 
 const STRENGTHS = ["Violation", "Warning", "Info"];
+const BOUNDS = new Map([
+  ["minCount", Math.max],
+  ["minLength", Math.max],
+  ["maxCount", Math.min],
+  ["maxLength", Math.min],
+]);
+
+/** Check each source before a tighter bound can hide an invalid parameter from codegen. */
+function validateBound(path: string, name: string, [term, extra]: Term[]): void {
+  if (!term) return;
+  if (extra) throw new Error(`${path} has more than one sh:${name} on one property shape`);
+  const value = Number(term.value);
+  if (
+    term.termType !== "Literal" ||
+    term.datatype.value !== XSD_INTEGER ||
+    !/^[+-]?[0-9]+$/.test(term.value) ||
+    !Number.isSafeInteger(value) ||
+    value < 0
+  )
+    throw new Error(`${path} requires a nonnegative, safe xsd:integer for sh:${name}`);
+}
 
 export function conjoin(store: Store, shapes: Term[], lists: Record<string, Term[]>): Conjoined[] {
   const of = (subject: Term) => store.getQuads(subject, null, null, null) as Quad[];
@@ -28,6 +50,7 @@ export function conjoin(store: Store, shapes: Term[], lists: Record<string, Term
   const byPath = new Map<string, Term[]>();
   for (const shape of shapes) {
     const path = get(shape, "path")[0]?.value ?? "";
+    for (const name of BOUNDS.keys()) validateBound(path, name, get(shape, name));
     byPath.set(path, [...(byPath.get(path) ?? []), shape]);
   }
   return [...byPath].map(([path, all]) => {
@@ -55,11 +78,10 @@ export function conjoin(store: Store, shapes: Term[], lists: Record<string, Term
         whole.set(name, quad);
         continue;
       }
-      const [x, y] = [Number(before.value), Number(object.value)];
-      if (["minCount", "minLength"].includes(name)) {
-        if (y > x) whole.set(name, quad);
-      } else if (name === "maxCount" || name === "maxLength") {
-        if (y < x) whole.set(name, quad);
+      const tighter = BOUNDS.get(name);
+      if (tighter) {
+        const current = Number(before.value);
+        if (tighter(current, Number(object.value)) !== current) whole.set(name, quad);
       } else if (name === "in") {
         const [mine, theirs] = [lists[before.value] ?? [], lists[object.value] ?? []];
         const inside = (a: Term[], b: Term[]) => a.every((v) => b.some((w) => w.equals(v)));
