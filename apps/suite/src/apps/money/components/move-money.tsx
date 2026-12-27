@@ -114,7 +114,7 @@ export function MoveMoney({
         label: "Undo",
         onClick: () =>
           void mutate(
-            () => saveBudgetAssignments(session, month, move.back, move.changes),
+            () => saveBudgetAssignments(session, month, move.back, move.changes, "undo"),
             show(move.back),
           ),
       },

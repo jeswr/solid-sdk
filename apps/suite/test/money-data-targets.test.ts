@@ -7,6 +7,7 @@ import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { type MoneyClient, provision, storeOf } from "../src/apps/money/lib/data/container";
 import { addTransaction } from "../src/apps/money/lib/data/ledger";
+import { mergeCategory } from "../src/apps/money/lib/data/merge-category";
 import { loadTargets, saveTarget } from "../src/apps/money/lib/data/targets";
 import { setAsideForTarget } from "../src/apps/money/state/fund-target";
 import { readMoneySnapshot } from "../src/apps/money/state/read-snapshot";
@@ -160,6 +161,30 @@ describe("private target file", () => {
 });
 
 describe("set aside from money ready to assign", () => {
+  it.each([
+    "merged",
+    "income",
+  ] as const)("never undoes a zero assignment into a category now %s", async (change) => {
+    const { client } = await setup();
+    const goal = { ...row(5000), start: "2026-12", end: "2026-12" };
+    await saveBudgetAssignments(client, month, [row(5000)], []);
+    await saveBudgetAssignments(client, "2026-12", [row(-5000)], []);
+    await saveTarget(client, goal, undefined);
+    const undo = await setAsideForTarget(client, goal, "2026-12", today, 5000);
+    if (change === "merged") await mergeCategory(client, food, bus);
+    else
+      await saveCategories(client, (categories) =>
+        categories.map((category) =>
+          category.id === food ? { ...category, income: true } : category,
+        ),
+      );
+    const before = await loadBudgetHistory(client);
+    expect(before[1]?.assignments).toEqual([row(0)]);
+    if (change === "merged") expect(before[0]?.assignments).toContainEqual(row(5000, bus));
+    await expect(undo()).rejects.toMatchObject({ status: 412 });
+    expect(await loadBudgetHistory(client)).toEqual(before);
+  });
+
   it("undoes a first assignment, restores a previous one and never changes the target", async () => {
     const { client, fund } = await setup();
     await saveTarget(client, target, undefined);

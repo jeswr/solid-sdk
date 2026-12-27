@@ -47,7 +47,7 @@ import {
   createTransfer,
   updateTransaction,
 } from "../src/apps/money/lib/data/ledger";
-import { MERGE_STOPPED } from "../src/apps/money/lib/data/merge-category";
+import { MERGE_STOPPED, mergeCategory } from "../src/apps/money/lib/data/merge-category";
 import { saveRules } from "../src/apps/money/lib/data/rules";
 import { saveTarget } from "../src/apps/money/lib/data/targets";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
@@ -601,6 +601,41 @@ it("covers a category that is over from one with money left, and takes it back",
   press("Undo");
   await waitFor(() => expect([assigned("Coffee"), assigned("Food")]).toEqual(["10.00", "90.00"]));
   await settled();
+});
+
+it.each([
+  "move",
+  "assignment",
+] as const)("refuses Undo after a category was cleared by %s and then merged", async (kind) => {
+  const f = await open(() => <BudgetScreen />, {
+    paid: [["Pay", "100", "2026-11-01"]],
+    budget: { Food: -5000 },
+  });
+  await saveBudgetAssignments(
+    f.session,
+    "2026-11",
+    [{ categoryId: f.id("Food"), amount: amountOf("GBP", 5000) }],
+    [],
+  );
+  await act(() => state.refresh());
+  if (kind === "move") {
+    press("Move money");
+    const dialog = await screen.findByRole("dialog", { name: "Move money" });
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "50" } });
+    await pick("To", /^Food/);
+    press("Move money", dialog);
+    await screen.findByText("Moved £50.00 from Ready to assign to Food");
+  } else assign("Food", "0");
+  await settled();
+  const undo = screen.getByRole("button", {
+    name: kind === "move" ? "Undo" : "Undo assignment for Food (GBP)",
+  });
+  await mergeCategory(f.session, f.id("Food"), f.id("Fun"));
+  const after = await loadBudgetHistory(f.session);
+  expect(after[1]?.assignments[0]?.amount.minor).toBe(0);
+  fireEvent.click(undo);
+  await settled();
+  expect(await loadBudgetHistory(f.session)).toEqual(after);
 });
 
 it("moves what is ready to assign, and says so when there is nothing to move", async () => {

@@ -74,7 +74,7 @@ export async function saveBudgetAssignments(
   month: string,
   changes: readonly Allocation[],
   expected: readonly Allocation[],
-  guard: boolean | "unchanged" = false,
+  guard: boolean | "unchanged" | "undo" = false,
 ) {
   validateBudget(month, changes);
   validateBudget(month, expected);
@@ -97,7 +97,7 @@ export async function saveBudgetAssignments(
     await write();
     return "written" as const;
   }
-  const emptyOnly = guard;
+  const emptyOnly = guard === true;
   const touched = (rows: readonly Allocation[]) => rows.filter((row) => keys.has(keyOf(row)));
   const comparable = (rows: readonly Allocation[]) => (emptyOnly ? nonzero(rows) : rows);
   return reconcileMutation(
@@ -111,6 +111,12 @@ export async function saveBudgetAssignments(
         (emptyOnly && nonzero(current).length > 0)
       )
         throw new MoneyIoError(412);
+      // Merging skips zero amounts, so a matching month can still refer to a former category.
+      if (guard === "undo") {
+        const eligible = spendingCategoryIds((await loadCategories(client)).categories);
+        if (changes.some(({ categoryId }) => !eligible.has(categoryId)))
+          throw new MoneyIoError(412);
+      }
       await write();
     },
     async () => {
@@ -185,6 +191,12 @@ export function incomeCategoryIds(categories: readonly Category[]): Set<string> 
   }
   walk(categoryTree(categories), false);
   return ids;
+}
+
+/** Only a current spending category can hold a target or have an assignment restored. */
+export function spendingCategoryIds(categories: readonly Category[]) {
+  const income = incomeCategoryIds(categories);
+  return new Set(categories.map(({ id }) => id).filter((id) => !income.has(id)));
 }
 
 /**

@@ -43,5 +43,7 @@ export async function setAsideForTarget(
   const assignments = budgets.find((file) => file.month === month)?.assignments ?? [];
   const move = budgetMove(assignments, { to: target.categoryId, amount: money(currency, minor) });
   await saveBudgetAssignments(client, month, move.changes, assignments, "unchanged");
-  return () => saveBudgetAssignments(client, month, move.back, move.changes);
+  return async () => {
+    await saveBudgetAssignments(client, month, move.back, move.changes, "undo");
+  };
 }

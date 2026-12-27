@@ -2,7 +2,7 @@
 import { type BudgetTarget, validateTarget } from "../budget/targets";
 import { type Category, MoneyIoError } from "../model";
 import { putTarget, readTargets, removeTarget, targetKey } from "../model/targets";
-import { incomeCategoryIds } from "./budget";
+import { spendingCategoryIds } from "./budget";
 import { loadCategories } from "./categories";
 import { ensureContainer, type MoneyClient, storeOf } from "./container";
 import { reconcileMutation } from "./mutations";
@@ -11,9 +11,8 @@ export const TARGETS_FILE = "budgets/targets.ttl";
 
 /** The saved record survives a merge. Only visible spending categories take part in the budget. */
 export function activeTargets(targets: readonly BudgetTarget[], categories: readonly Category[]) {
-  const income = incomeCategoryIds(categories);
-  const ids = new Set(categories.map(({ id }) => id));
-  return targets.filter(({ categoryId }) => ids.has(categoryId) && !income.has(categoryId));
+  const ids = spendingCategoryIds(categories);
+  return targets.filter(({ categoryId }) => ids.has(categoryId));
 }
 
 export async function loadTargets(client: MoneyClient) {

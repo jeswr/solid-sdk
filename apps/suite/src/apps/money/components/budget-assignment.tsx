@@ -28,7 +28,7 @@ export function useSaveAssignments(month: string) {
           month,
           changes,
           expected,
-          action === "copy" ? "unchanged" : false,
+          action === "copy" ? "unchanged" : action === "undo" ? "undo" : false,
         );
       },
       // Keep the Undo action while it is pending so a failed write can be retried.
