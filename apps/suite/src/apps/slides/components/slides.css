@@ -827,6 +827,8 @@
 }
 .sld-toolbar {
   grid-area: toolbar;
+  /* The hidden labels scroll with their tools, without widening the page. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.125rem;
@@ -2367,6 +2369,20 @@
   }
   .sld-file svg {
     display: block;
+  }
+  /* Leave space beside File for the commands in Insert and Download. */
+  .sld-file-menu[data-slot] {
+    width: min(12rem, 52vw);
+  }
+  :is(.sld-file-menu, .sld-file-submenu) [data-slot="dropdown-menu-shortcut"] {
+    display: none;
+  }
+  :is(.sld-file-menu, .sld-file-submenu) [role="menuitem"] {
+    min-height: 2.75rem;
+  }
+  .sld-file-submenu[data-slot] {
+    max-height: calc(100dvh - 1rem);
+    overflow-y: auto;
   }
   .sld-library {
     padding-bottom: 7rem;

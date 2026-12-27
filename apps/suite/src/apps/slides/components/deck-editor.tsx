@@ -29,9 +29,6 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
@@ -101,6 +98,7 @@ import { DeckHistory } from "./deck-history";
 import { DeckPrint } from "./deck-print";
 import { deleteWithUndo } from "./delete-deck";
 import { EditorToolbar } from "./editor-toolbar";
+import { FileSubmenu } from "./file-submenu";
 import { Filmstrip, type SlideActions, slideName } from "./filmstrip";
 import { useKeptCaret } from "./kept-caret";
 import { Presenter } from "./presenter";
@@ -1013,16 +1011,13 @@ export function DeckEditor({
       <DropdownMenuItem onSelect={choose(linkByAddress)}>
         Use a picture’s web address
       </DropdownMenuItem>
-      <DropdownMenuSub>
-        <DropdownMenuSubTrigger disabled={!slide}>Shape</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
-          {(Object.keys(SHAPES) as Shape[]).map((shape) => (
-            <DropdownMenuItem key={shape} onSelect={choose(() => addShape(shape))}>
-              {SHAPES[shape].label}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
+      <FileSubmenu label="Shape" disabled={!slide}>
+        {(Object.keys(SHAPES) as Shape[]).map((shape) => (
+          <DropdownMenuItem key={shape} onSelect={choose(() => addShape(shape))}>
+            {SHAPES[shape].label}
+          </DropdownMenuItem>
+        ))}
+      </FileSubmenu>
     </>
   );
 
@@ -1035,7 +1030,11 @@ export function DeckEditor({
             <Ellipsis aria-hidden="true" size={20} />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" onCloseAutoFocus={afterMenu}>
+        <DropdownMenuContent
+          className="sld-file-menu"
+          align={compact ? "end" : "start"}
+          onCloseAutoFocus={afterMenu}
+        >
           <DropdownMenuItem
             onSelect={() => {
               if (mayLeave()) onOpen(store.add(blankDeck()));
@@ -1043,12 +1042,7 @@ export function DeckEditor({
           >
             New presentation
           </DropdownMenuItem>
-          {compact && !readOnly && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>Insert</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>{insert}</DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
+          {compact && !readOnly && <FileSubmenu label="Insert">{insert}</FileSubmenu>}
           <DropdownMenuItem disabled={copying} onSelect={() => void openCopy()}>
             Make a copy
           </DropdownMenuItem>
@@ -1083,23 +1077,20 @@ export function DeckEditor({
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => present(true)}>Presenter view</DropdownMenuItem>
           {own && <DropdownMenuItem onSelect={choose(share)}>Share presentation</DropdownMenuItem>}
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>Download</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuItem disabled={exporting} onSelect={exportPptx}>
-                PowerPoint (.pptx)
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!deck.slides.length}
-                onSelect={() => {
-                  const left = downloadMarkdown(deck);
-                  if (left) toast.info(left);
-                }}
-              >
-                Markdown (.md)
-              </DropdownMenuItem>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
+          <FileSubmenu label="Download">
+            <DropdownMenuItem disabled={exporting} onSelect={exportPptx}>
+              PowerPoint (.pptx)
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!deck.slides.length}
+              onSelect={() => {
+                const left = downloadMarkdown(deck);
+                if (left) toast.info(left);
+              }}
+            >
+              Markdown (.md)
+            </DropdownMenuItem>
+          </FileSubmenu>
           <DropdownMenuItem onSelect={choose(print)}>
             Print or save as PDF
             <DropdownMenuShortcut>{shortcutKeys("Ctrl P")}</DropdownMenuShortcut>
