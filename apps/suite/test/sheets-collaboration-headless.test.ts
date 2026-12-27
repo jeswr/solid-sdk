@@ -819,6 +819,46 @@ it("keeps changed chart sources and unknown snapshot metadata intact during remo
   }
 });
 
+it("replays a locally imported sheet into a recovered tab and verifies the saved copy", async () => {
+  const h = await harness();
+  const book = await h.service.create({ title: "Data", snapshot: initial() });
+  const runtime = (await h.service.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  const writer = await mounted(runtime.doc, book.snapshot);
+  const csv = "Item,Amount\r\nTea,42\r\n";
+  const imported = writer.engine.importCsv(csv, { mode: "new-sheet", name: "Receipts" });
+  expect(imported.status).toBe("imported");
+  const { id } = writer.engine.activeSheet();
+  writer.engine.dispose();
+  const original = book.snapshot as unknown as IWorkbookData;
+  const recovered = {
+    ...original,
+    sheetOrder: [...original.sheetOrder, id],
+    sheets: {
+      ...original.sheets,
+      [id]: { id, name: "Recovered sheet 1", rowCount: 1000, columnCount: 26, cellData: {} },
+    },
+  };
+  const reader = await mounted(runtime.doc, recovered as unknown as Snapshot, true);
+  try {
+    const proof = runtime.copiedEdits();
+    expect(proof.included(book.snapshot)).toBe(false);
+    expect(reader.engine.exportCsv(id)).toBe(csv);
+    const copy = await h.service.create({
+      title: "Copy",
+      snapshot: reader.engine.snapshot(),
+      copy: true,
+    });
+    expect(proof.included((await h.service.open(copy.container)).snapshot)).toBe(true);
+  } finally {
+    reader.engine.dispose();
+    await runtime.destroy();
+  }
+});
+
 it("saves merged cells, the Y state vector, CSV values and JSON-LD column descriptors", async () => {
   const h = await harness();
   const book = await h.service.create({ title: "Projections", snapshot: initial() });

@@ -151,6 +151,35 @@ test("a refused edit stops writing and can be kept in a separate copy", async ({
   expect(await page.evaluate(() => sessionStorage.getItem("sheets-refusals"))).toBe("1");
 });
 
+test("a copy keeps the cells on an imported sheet when writing is refused", async ({ page }) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  const original = page.url();
+  const container = decodeRef(new URL(original).pathname.split("/").at(-1) as string);
+  const csv = "Item,Amount\r\nTea,42\r\n";
+  const result = await page.evaluate(
+    ({ container, csv }) => {
+      sessionStorage.setItem("sheets-refused-log", `${container}collab/`);
+      return window.__sheetsEngine?.importCsv(csv, { mode: "new-sheet", name: "Receipts" });
+    },
+    { container, csv },
+  );
+  expect(result?.status).toBe("imported");
+  await waitForEngine(page, false);
+  await page.getByRole("button", { name: "Keep my changes as a copy" }).click();
+  await expect(page).not.toHaveURL(original);
+  await waitForEngine(page);
+  await page.reload();
+  await waitForEngine(page);
+  const sheets = await page.evaluate(() => {
+    const engine = window.__sheetsEngine;
+    if (!engine) throw new Error("Expected the saved copy");
+    return (engine.snapshot().sheetOrder as string[]).map((id) => engine.exportCsv(id));
+  });
+  expect(sheets).toHaveLength(2);
+  expect(sheets[1]).toBe(csv);
+});
+
 test("a refused list only reads again on request and shows no old titles", async ({
   page,
 }, info) => {

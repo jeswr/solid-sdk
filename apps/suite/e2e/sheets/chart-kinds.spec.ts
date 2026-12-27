@@ -40,7 +40,7 @@ const insert = (page: Page) =>
     .getByRole("button", { name: "Insert", exact: true })
     .click();
 
-test("charts from a newer reader keep their settings through a cell edit and reload", async ({
+test("charts from a newer reader keep their settings through a cell edit, reload and restore", async ({
   page,
 }, info) => {
   await page.goto("/sheets/new");
@@ -77,6 +77,11 @@ test("charts from a newer reader keep their settings through a cell edit and rel
   });
   const chart = page.getByRole("group", { name: "Chart: Travel costs" });
   await expect(chart).toContainText("This version of Sheets can’t draw this chart.");
+  await chooseFrom(page, "File", "Name current version");
+  const history = page.getByRole("dialog", { name: "Version history" });
+  await history.getByLabel("Version name", { exact: true }).fill("Before edit");
+  await history.getByRole("button", { name: "Save name", exact: true }).click();
+  await expect(history).toBeHidden();
   await select(page, "C1");
   await page.keyboard.type("Trip");
   await page.keyboard.press("Enter");
@@ -91,6 +96,16 @@ test("charts from a newer reader keep their settings through a cell edit and rel
   const panel = page.getByRole("region", { name: "Workbook charts" });
   await expect(panel.getByText("This version of Sheets can’t draw this chart.")).toHaveCount(2);
   await accessible(page, info, "chart-unavailable-list");
+  await page.getByRole("button", { name: "Close charts", exact: true }).click();
+  await chooseFrom(page, "File", "Version history");
+  await history.getByRole("button", { name: /^Before edit/ }).click();
+  await history.getByRole("button", { name: "Restore this version", exact: true }).click();
+  await history.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(history).toBeHidden();
+  await waitForEngine(page);
+  await expect.poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv().trim())).toBe("");
+  expect(await page.evaluate(() => window.__sheetsEngine?.snapshot().charts)).toEqual(charts);
+  await expect(chart).toBeVisible();
 });
 
 test("stacked areas are drawn, and are still there after a reload", async ({ page }, info) => {
