@@ -17,6 +17,7 @@ import {
   savedElsewhere,
   send,
   standing,
+  waitingBookings,
 } from "../src/apps/trips/lib/data/offline-changes";
 import { addItems, readWords, tickItem } from "../src/apps/trips/lib/packing";
 import { tellReplayed } from "../src/apps/trips/state/replay-notices";
@@ -1073,4 +1074,171 @@ it("does not replay a delete without the original booking records", () => {
   memory.set("k", text);
   expect(keptChanges(device, "k").read()).toBeUndefined();
   expect(memory.get("k")).toBe(text);
+});
+
+describe("reading only what a pending edit depends on", () => {
+  it("migrates old additions without mistaking a similar booking for an interrupted save", () => {
+    const sameTitle = { ...lunch, id: at("other"), reservationNumber: "SECOND" };
+    const train: Reservation = {
+      id: at("train"),
+      kind: "TrainReservation",
+      title: "Private train",
+    };
+    const old = { ...base, reservations: [lunch, sameTitle, train] };
+    const more = { ...lunch, id: at("later") };
+    const now = {
+      ...withTrip({ reservations: [lunch.id, more.id] }),
+      reservations: [...old.reservations, more],
+    };
+    memory.set(
+      "k",
+      JSON.stringify({ base: old, now, at: 2, waiting: [`put ${porto.id} ${more.id}`] }),
+    );
+    const kept = keptChanges(device, "k");
+    expect(kept.read()?.waiting).toEqual(differences(old, now));
+    expect(memory.get("k")).not.toMatch(/Private train|SECOND/);
+  });
+  it("unlinks just the source of a copy without a confirmation number", () => {
+    const mail: Reservation = {
+      kind: lunch.kind,
+      title: "Lunch from Mail",
+      id: at("mail"),
+      trust: "unverified",
+      source: at("message"),
+    };
+    const other = { ...mail, title: "Another email", id: at("other") };
+    const copy = { ...mail, id: at("ours"), source: undefined };
+    const extra = { ...copy, title: "Another", id: at("extra") };
+    const before = {
+      ...withTrip({ reservations: [lunch.id, mail.id, other.id] }),
+      reservations: [mail, other, lunch],
+    };
+    const after = {
+      ...withTrip({ reservations: [copy.id, extra.id] }),
+      reservations: [...before.reservations, copy, extra],
+    };
+    expect(differences(before, after)).toMatchObject([
+      { kind: "put", item: { id: copy.id }, replaces: [mail] },
+      { kind: "put", item: { id: extra.id } },
+      { kind: "take off", item: lunch },
+      { kind: "take off", item: other },
+    ]);
+    const kept = keptChanges(device, "k");
+    const first = { ...withTrip({ reservations: [copy.id] }), reservations: [lunch, copy] };
+    const original = { ...withTrip({ reservations: [mail.id] }), reservations: [mail] };
+    kept.add(original, first);
+    kept.add(first, withTrip({ reservations: [] }, first));
+    expect(kept.read()?.waiting).toEqual([{ kind: "take off", id: porto.id, item: mail }]);
+  });
+  it("keeps tickets for the latest edit of each booking without retaining the whole trip", () => {
+    const kept = keptChanges(device, "k");
+    const ticket = (name: string) => ({ name, url: `pending-ticket:${name}` });
+    const extra = { ...lunch, id: at("extra"), tickets: [ticket("Lunch")] };
+    const edited = { ...lunch, tickets: [ticket("Receipt")] };
+    const renamed = {
+      ...withTrip({ name: "A meal", reservations: [lunch.id, extra.id] }),
+      reservations: [edited, extra],
+    };
+    kept.add(base, renamed);
+    const revised = { ...extra, tickets: [ticket("Bill")] };
+    kept.add(renamed, { ...renamed, reservations: [edited, revised] });
+    expect(waitingBookings(kept.read())).toEqual([edited, revised]);
+    kept.discard();
+    expect(waitingBookings(kept.read())).toEqual([]);
+  });
+  it("follows a renamed trip and its audience to a server-assigned address", () => {
+    const kept = keptChanges(device, "k");
+    const audience = { people: ["Pat"], editors: [], link: false };
+    kept.add(base, withTrip({ name: "Tour" }), 1, { [porto.id]: audience });
+    const id = at("server");
+    kept.readdress(porto.id, id);
+    expect(kept.read()?.waiting).toMatchObject([{ kind: "field", id, to: "Tour" }]);
+    expect(kept.read()?.readers).toEqual({ [id]: audience });
+  });
+  it("keeps concurrent additions separate and applies a new trip only once", () => {
+    const kept = keptChanges(device, "k");
+    const extra = { ...porto, id: at("new"), name: "New", reservations: [] };
+    const before = withTrip({ name: "First" });
+    kept.add(base, before);
+    const added = { ...base, trips: [porto, extra] };
+    kept.add(base, added);
+    const changed = { ...extra, name: "Renamed" };
+    kept.add(added, { ...added, trips: [porto, changed] });
+    const saved = { ...extra, name: "Newer" };
+    expect(over(kept.read(), { ...base, trips: [porto, saved] }).trips).toEqual([
+      before.trips[0],
+      saved,
+    ]);
+    const pending = kept.read();
+    assert.isDefined(pending);
+    kept.start(pending, extra);
+    expect(over(kept.read(), added).trips).toEqual([before.trips[0], changed]);
+  });
+  it("applies repeated removals once and still checks an inline original held with the bookings", () => {
+    const kept = keptChanges(device, "k");
+    const none = withTrip({ reservations: [] });
+    kept.add(base, none);
+    kept.add(base, none);
+    expect(kept.read()?.waiting).toEqual(differences(base, none));
+    kept.add(none, { ...none, trips: [] });
+    expect(over(kept.read(), base).trips).toEqual([]);
+    const [deletion] = kept.read()?.waiting ?? [];
+    assert.isDefined(deletion);
+    const changed = withTrip({ inline: [{ ...lunch, title: "Tea" }] });
+    expect(standing(deletion, changed)).toBe("both");
+  });
+  it("shows the latest saved trip while Undo checks whether a deletion was refused", () => {
+    const kept = keptChanges(device, "k");
+    const gone = { ...base, trips: [] };
+    kept.add(base, gone);
+    const [op] = kept.read()?.waiting ?? [];
+    assert(op?.kind === "delete trip");
+    kept.sending(op, base);
+    kept.add(gone, base);
+    const current = withTrip({ notes: "Newer plans" });
+    expect(over(kept.read(), current)).toEqual(current);
+    kept.add(base, gone);
+    expect(kept.read()?.waiting).toEqual(differences(base, gone));
+  });
+});
+
+it("keeps original booking values matched with their links after the pod chooses an address", () => {
+  const kept = keptChanges(device, "k");
+  kept.add(base, { ...base, trips: [] });
+  const id = at("pod-chosen");
+  kept.readdress(lunch.id, id);
+  const [op] = kept.read()?.waiting ?? [];
+  assert(op?.kind === "delete trip");
+  expect(op.trip.reservations).toEqual([id]);
+  expect(op.bookings).toEqual([{ ...lunch, id }]);
+  const now = {
+    ...withTrip({ reservations: [id] }),
+    reservations: [{ ...lunch, id, title: "Changed" }],
+  };
+  expect(standing(op, now, () => true)).toBe("both");
+});
+
+it("keeps unrelated typing when an unsent addition is taken off", () => {
+  const kept = keptChanges(device, "k");
+  const none = { ...withTrip({ reservations: [] }), reservations: [] };
+  kept.add(none, base);
+  const renamed = withTrip({ name: "Porto by train" });
+  kept.add(base, renamed);
+  kept.add(renamed, withTrip({ name: "Porto by train" }, none));
+  expect(kept.read()?.waiting).toEqual(differences(base, renamed));
+});
+
+it("describes a cleared note, a new destination and each packing change for copying", () => {
+  const edited = withTrip({
+    notes: undefined,
+    destination: "Portugal",
+    checklist: "- [x] Passport\n- [ ] Hat",
+  });
+  expect(differences(base, edited).map(changeText)).toEqual([
+    "destination: Portugal",
+    "notes: (cleared)",
+    "Packed: Passport",
+    "Remove: Charger",
+    "Pack: Hat",
+  ]);
 });

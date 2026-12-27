@@ -488,12 +488,16 @@ export function keptChanges(device: Device, key: string) {
       const move = <T extends { id: string }>(record: T) => ({ ...record, id: at(record.id) });
       const trip = (item: Trip) => ({ ...move(item), reservations: item.reservations.map(at) });
       const waiting = kept.waiting.map((op): Operation => {
-        if ("trip" in op) return { ...move(op), trip: trip(op.trip) };
+        if (op.kind === "delete trip")
+          return { ...move(op), trip: trip(op.trip), bookings: op.bookings.map(move) };
+        if (op.kind === "new trip") return { ...move(op), trip: trip(op.trip) };
         if ("item" in op) return { ...move(op), item: move(op.item) };
         if (op.kind === "booking") return { ...move(op), from: move(op.from), to: move(op.to) };
         return move(op);
       });
-      write({ ...kept, waiting, creating: kept.creating?.map(trip) });
+      const readers = { ...kept.readers };
+      if (readers[from]) readers[to] ??= readers[from];
+      write({ ...kept, waiting, readers, creating: kept.creating?.map(trip) });
     },
     discard() {
       write({ waiting: [], at: 0 });
