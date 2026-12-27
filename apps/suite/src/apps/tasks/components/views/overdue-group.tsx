@@ -61,7 +61,9 @@ export function OverdueGroup({
           <p>Couldn't reschedule these tasks:</p>
           <ul>
             {failures.map((task) => (
-              <li key={task.url}>{task.title}</li>
+              <li dir="auto" key={task.url}>
+                {task.title}
+              </li>
             ))}
           </ul>
         </div>

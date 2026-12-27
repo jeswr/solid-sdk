@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 import { ChevronDown } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useBackLayerRoot } from "../lib/back-layer.js";
+import { useDirection } from "./direction.js";
 import { MenuContent } from "./menu.js";
 
 export interface ToolbarAction {
@@ -22,6 +24,7 @@ export interface ToolbarProps {
 }
 
 export function Toolbar({ label, actions }: ToolbarProps) {
+  const forward = useDirection() === "rtl" ? "ArrowLeft" : "ArrowRight";
   const root = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -162,8 +165,7 @@ export function Toolbar({ label, actions }: ToolbarProps) {
                 ? 0
                 : event.key === "End"
                   ? buttons.length - 1
-                  : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) %
-                    buttons.length;
+                  : (index + (event.key === forward ? 1 : -1) + buttons.length) % buttons.length;
             event.preventDefault();
             buttons[next]?.focus();
           }

@@ -9,10 +9,10 @@ import {
   DialogHeader,
   DialogTitle,
   LoadingSkeleton,
-  toast,
 } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { OpenSharedLink } from "@/components/open-shared-link";
+import { sessionToast } from "@/lib/session/session-toast";
 import { AppHeading } from "@/shell/app-frame";
 import {
   type ChatClient,
@@ -97,7 +97,8 @@ function Origin({ url, joined }: { url: string; joined: boolean }) {
 }
 
 function ClosedRoom({ url, joined }: { url: string; joined: JoinedRoom | undefined }) {
-  const { local, outbox } = useChat();
+  const { local, outbox, session } = useChat();
+  const notify = sessionToast(session);
   const actions = useChatActions();
   const [busy, setBusy] = useState(false);
   const known = local.knownRoom(url);
@@ -133,15 +134,15 @@ function ClosedRoom({ url, joined }: { url: string; joined: JoinedRoom | undefin
                 .leave(url)
                 .then(
                   (undo) =>
-                    toast("Removed from your list", {
+                    notify("Removed from your list", {
                       action: {
                         label: "Undo",
                         onClick: () => {
-                          void undo().catch(() => toast.error("Couldn't undo"));
+                          void undo().catch(() => notify.error("Couldn't undo"));
                         },
                       },
                     }),
-                  () => toast.error("Couldn't remove it"),
+                  () => notify.error("Couldn't remove it"),
                 )
                 .finally(() => setBusy(false));
             }}

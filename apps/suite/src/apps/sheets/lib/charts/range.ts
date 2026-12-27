@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import type { SheetEngine } from "../contract";
 import type { Snapshot } from "../model/snapshot";
 import { shiftReference } from "../refs/edits";
-import type { StructuralEdit } from "../refs/model";
-import { formatA1, parseA1 } from "../refs/notation";
+import type { AxisRange, StructuralEdit } from "../refs/model";
+import { formatA1, indexToColumn, parseA1 } from "../refs/notation";
 import type { ChartPlace, ChartSpec } from "./spec";
 
 /** Rectangular chart references, independent of the rendering budget. */
@@ -116,4 +117,56 @@ export function shiftChartRanges(
     const shifted = shiftReference({ rows, columns }, { ...edit, sheet: "source" }, "source");
     return { ...chart, range: shifted === null ? null : formatA1(shifted) };
   });
+}
+
+/** Follow a chart during its Undo notice. The grid's temporary cell anchors
+ * follow native and collaborative undo. They never become saved comments. */
+export function trackDeletedChart(engine: SheetEngine | null, spec: ChartSpec) {
+  const track = (cell: string) =>
+    engine?.trackCommentDraft?.({ sheetId: spec.sheetId, cell, deleted: false });
+  const source = spec.range === null ? [] : parseChartRange(spec.range).a1.split(":").map(track);
+  const place = spec.place;
+  const corner =
+    place && Number.isSafeInteger(place.column + 1) && Number.isSafeInteger(place.row + 1)
+      ? track(`${indexToColumn(place.column + 1)}${place.row + 1}`)
+      : undefined;
+  let chart = spec;
+  let clipped = false;
+  let displaced = false;
+  const current = () => {
+    // A fresh insertion in the same place does not revive a deleted anchor.
+    // Resume normal range shifts as soon as both ends are back.
+    if (clipped && source.every((end) => !end?.current().deleted)) {
+      const range = source.map((end) => end?.current().cell).join(":");
+      const { rows, columns } = parseA1(range) as { rows: AxisRange; columns: AxisRange };
+      chart = {
+        ...chart,
+        range: formatA1({
+          rows: { start: rows.start, end: rows.end },
+          columns: { start: columns.start, end: columns.end },
+        }),
+      };
+      clipped = false;
+    }
+    if (displaced && place && corner && !corner.current().deleted) {
+      const { startRow: row, startColumn: column } = parseChartRange(corner.current().cell);
+      chart = { ...chart, place: { ...place, row, column } };
+      displaced = false;
+    }
+    return chart;
+  };
+  const unsubscribe = engine?.onStructure?.((edit) => {
+    chart = shiftChartRanges([chart], edit.sheet, edit)[0] as ChartSpec;
+    clipped ||= source.some((end) => end?.current().deleted);
+    displaced ||= !!corner?.current().deleted;
+    current();
+  });
+  return {
+    current,
+    dispose() {
+      unsubscribe?.();
+      for (const end of source) end?.dispose();
+      corner?.dispose();
+    },
+  };
 }

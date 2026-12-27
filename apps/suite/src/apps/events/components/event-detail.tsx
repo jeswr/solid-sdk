@@ -1,17 +1,24 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
+  currentDate,
+  dayDate,
+  dayKey,
   EVENT_STATUS,
   type EventData,
   entities,
+  eventDates,
   type Invitation,
   type InviteeData,
+  onDate,
   PublicationError,
   readReplies,
+  repliesOn,
   summariseRsvps,
 } from "@jeswr/solid-events";
 import {
@@ -57,12 +64,13 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
-import { calendarEntry } from "../lib/calendar";
+import { dateLocale } from "@/lib/dates";
+import { calendarBlock, calendarDate, calendarEntry } from "../lib/calendar";
 import { count, moment, nameList } from "../lib/format";
 import { guestListText } from "../lib/guest-list-text";
-import { planChange, planOf } from "../lib/invitations";
+import { dateOn, planChange, planOf } from "../lib/invitations";
 import { changeEmail, guestPage, invitationEmail, noteEmail } from "../lib/links";
-import { replyOverview } from "../lib/overview";
+import { goingOn, replyOverview } from "../lib/overview";
 import { sessionGuard } from "../lib/reply-session";
 import { EventDeletionError, explain } from "../state/controller";
 import { useEvents } from "../state/events-context";
@@ -70,6 +78,7 @@ import { useHostedList } from "../state/guest-list";
 import { hostedTime, type TimeReview } from "../state/own-calendar";
 import { allRead, useReplies } from "../state/replies";
 import { ownEventFetch } from "../state/transport";
+import { EventDates, firstDate } from "./event-dates";
 import { EventForm, type GuestChanges } from "./event-form";
 import { EventHeader } from "./event-view";
 import { CalendarTime } from "./guest-invitation";
@@ -98,14 +107,18 @@ function useShareSheet(): boolean {
 }
 function shareInviteLink(event: Invitation, active: () => boolean) {
   if (!active()) return;
-  navigator
-    .share({ title: event.name, url: guestPage(event.url) })
-    .catch((error: unknown) => {
-      // Closing the sheet is a choice, not a failure.
-      if ((error as { name?: string }).name !== "AbortError") copyInviteLink(event, active);
-    });
+  navigator.share({ title: event.name, url: guestPage(event.url) }).catch((error: unknown) => {
+    // Closing the sheet is a choice, not a failure.
+    if ((error as { name?: string }).name !== "AbortError") copyInviteLink(event, active);
+  });
 }
-type Confirm = "publish" | "unshare" | "open" | "cancel" | "delete";
+type Confirm = "publish" | "unshare" | "open" | "cancel" | "delete" | "skip";
+const longDay = (date: Date) =>
+  date
+    .toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })
+    .replace(",", "");
+/** The counts of an event that repeats every day are worked out this far ahead. */
+const DATES_COUNTED = 200;
 /** Names that fit under a heading. All of them are in the dialog that changes them. */
 const NAMES_SHOWN = 12;
 
@@ -173,7 +186,10 @@ export function OrganiserDetail({
   const [invitees, setInvitees] = useState<InviteeData[]>();
   const [listFailed, setListFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [open, setOpen] = useState<"guests" | "self">();
+  // Each reply dialog has its own identity. A late submission belongs to the one it came from.
+  const [open, setOpen] = useState<"guests" | { day: string | undefined }>();
+  const self = open === "guests" ? undefined : open;
+  const closeSelf = () => setOpen((current) => (current === self ? undefined : current));
   // The form keeps the version it opened with, whatever is read meanwhile.
   const [editing, setEditing] = useState<{
     event: Invitation;
@@ -207,7 +223,6 @@ export function OrganiserDetail({
   const [access, setAccess] = useState<"private" | "shared" | "unknown">("private");
   const settled = saving === 0;
   const hosted = useHostedList(controller, fetch, event, replies, settled);
-  const current = summariseRsvps(replies.state.replies, event);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again after every change
   useEffect(() => {
     if (!stored || !draft || !settled) return;
@@ -230,7 +245,30 @@ export function OrganiserDetail({
   /** Those with an inbox to write to. */
   const invitable = reachable.filter(({ webId }) => webId !== session.webId).length;
   const answered = new Set(replies.state.replies.map(({ agent }) => agent));
-  const waiting = reachable.filter(({ webId }) => !answered.has(webId));
+  // Of an event that repeats, the replies are shown for one date: the next, until another is picked.
+  const [day, setDay] = useState<string>();
+  const [opened] = useState(() => new Date());
+  const dates = useMemo(() => {
+    const first = firstDate(event, opened);
+    if (!first) return undefined;
+    const coming = eventDates(event, { from: opened, most: DATES_COUNTED, skipped: true });
+    return { first, coming: coming.length ? coming : [first] };
+  }, [event, opened]);
+  // A day picked before the event moved to others may be none of its dates any more.
+  const chosen = useMemo(() => (day ? dateOn(event, day) : undefined), [event, day]);
+  const picked = dates && (chosen ?? dates.first);
+  const shownEvent = picked ? onDate(event, picked) : event;
+  const shownReplies = repliesOn(replies.state.replies, picked?.day);
+  const current = summariseRsvps(picked ? replies.state.replies : shownReplies, event);
+  const counts = useMemo(
+    () =>
+      dates && !draft && replies.state.status === "ready"
+        ? goingOn(event, replies.state.replies, dates.coming)
+        : undefined,
+    [event, dates, draft, replies.state.status, replies.state.replies],
+  );
+  const answeredShown = new Set(shownReplies.map(({ agent }) => agent));
+  const waiting = reachable.filter(({ webId }) => !answeredShown.has(webId));
 
   /** Somebody may have replied through the link who can't be told from here. */
   const unlisted =
@@ -248,10 +286,17 @@ export function OrganiserDetail({
   const [untold, setUntold] = useState<{ before: Invitation; joined: readonly InviteeData[] }>();
   const joined = new Set(untold?.joined.map(({ webId }) => webId));
   const toTell = reachable.filter(({ webId }) => webId !== session.webId && !joined.has(webId));
-  const ended = (event.endDate ?? event.startDate) < new Date();
+  const upNext = currentDate(event);
+  const ended = (upNext.endDate ?? upNext.startDate) < new Date();
+  /** The picked date is all that is left, so calling it off is cancelling the event. */
+  const lastLeft =
+    !!picked &&
+    !picked.skipped &&
+    !eventDates(event, { from: opened, most: 2 }).some((date) => date.day !== picked.day);
   const asking =
     untold &&
     live &&
+    settled &&
     !ended &&
     planChange(planOf(untold.before), event) !== undefined &&
     (toTell.length > 0 || (event.visibility === "link" && unlisted));
@@ -328,6 +373,38 @@ export function OrganiserDetail({
       rest: !invitees ? "Your guest list couldn't be loaded, so nobody has been told." : others,
     });
   }
+  /** Leaves a date out, or puts it back. The rest of the event stays as it is. */
+  async function skip(date: string, off: boolean) {
+    const others = (event.skippedDates ?? []).filter((skipped) => dayKey(skipped) !== date);
+    const isOff = (from: EventData | undefined) =>
+      !!from?.skippedDates?.some((skipped) => dayKey(skipped) === date);
+    controller.save(
+      { ...event, skippedDates: off ? [...others, dayDate(date)] : others, modified: new Date() },
+      [],
+      event,
+    );
+    // It stays picked, though it may no longer be the next one.
+    setDay(date);
+    await controller.settled();
+    if (!active()) return;
+    const saved = controller.saved(event.url);
+    if (!saved || isOff(saved) !== off) return;
+    if (live && saved.publication === "published")
+      setUntold((last) => last ?? { before: event, joined: [] });
+    const name = picked ? longDay(picked.start) : date;
+    toast.success(off ? `${name} is called off` : `${name} is on again`, {
+      ...(live &&
+        everyone.some((webId) => webId && webId !== session.webId) && {
+          duration: 10_000,
+          description: "Your guests haven't been told.",
+          action: {
+            label: "Write to guests",
+            onClick: () =>
+              void emailGuests(session, everyone, (to) => changeEmail(event, saved, page(), to)),
+          },
+        }),
+    });
+  }
   /** A draft nobody has replied to can be put back exactly, so it goes at once. Replies can't be:
    * their authors wrote them. Then, or when that isn't certain, the person is asked first. */
   async function removeEvent() {
@@ -384,16 +461,22 @@ export function OrganiserDetail({
     onDeleted();
   }
   function copyGuestList() {
-    const summary = summariseRsvps(replies.state.replies, {
-      ...event,
+    const summary = summariseRsvps(shownReplies, {
+      ...shownEvent,
       url: entities.Event.subject(event.url),
     });
     const complete = allRead(replies.state) && !!invitees && !summary.invalid;
     navigator.clipboard
-      .writeText(guestListText(event, replyOverview(summary, guests, complete), complete))
+      .writeText(guestListText(shownEvent, replyOverview(summary, guests, complete), complete))
       .then(
-        () => active() && toast.success("Guest list copied"),
-        () => active() && toast.error("Couldn't copy the guest list. Allow this site to use the clipboard."),
+        () =>
+          active() &&
+          toast.success(
+            picked ? `Guest list for ${longDay(picked.start)} copied` : "Guest list copied",
+          ),
+        () =>
+          active() &&
+          toast.error("Couldn't copy the guest list. Allow this site to use the clipboard."),
       );
   }
   const page = () => guestPage(event.url);
@@ -411,6 +494,7 @@ export function OrganiserDetail({
           });
       }),
     cancel: (tell) => void cancel(tell),
+    skip: () => picked && void skip(picked.day, true),
     delete: () =>
       void controller.remove(event, guests).then((done) => {
         if (!done || !active()) return;
@@ -450,6 +534,7 @@ export function OrganiserDetail({
       )}
       <EventHeader
         event={event}
+        picked={picked?.skipped ? undefined : picked}
         own
         focus={focus}
         actions={
@@ -465,8 +550,12 @@ export function OrganiserDetail({
                 Edit
               </Button>
             )}
-            {live && (
-              <AddToCalendar session={session} entries={[{ ...calendarEntry(event), was: null }]} />
+            {live && !calendarBlock(event) && (
+              <AddToCalendar
+                session={session}
+                entries={[calendarEntry(event)]}
+                openAt={calendarDate(event, picked)}
+              />
             )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -564,7 +653,8 @@ export function OrganiserDetail({
                       title="Gives your guests access again, for example after publishing failed part way"
                       onSelect={() =>
                         void controller.reshare(event).then((shared) => {
-                          if (shared && active()) toast.success("Your guests' access is up to date");
+                          if (shared && active())
+                            toast.success("Your guests' access is up to date");
                         })
                       }
                     >
@@ -623,6 +713,53 @@ export function OrganiserDetail({
       )}
       <div className="ev-detail-grid">
         <div className="ev-column">
+          {picked && (
+            <EventDates event={event} day={picked.day} onPick={setDay} counts={counts} now={opened}>
+              {!cancelled && (picked.end ?? picked.start) >= opened && (
+                <div className="ev-dates-act">
+                  {picked.skipped ? (
+                    <>
+                      <p>{longDay(picked.start)} is called off.</p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void skip(picked.day, false)}
+                      >
+                        <Undo2 size={16} aria-hidden="true" />
+                        Bring it back
+                      </Button>
+                    </>
+                  ) : lastLeft ? (
+                    <>
+                      <p>{`${longDay(picked.start)} is the only date left.${live ? " If it's off, cancel the event." : ""}`}</p>
+                      {live && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => setConfirm("cancel")}
+                        >
+                          <Ban size={16} aria-hidden="true" />
+                          Cancel event
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setConfirm("skip")}
+                    >
+                      <Ban size={16} aria-hidden="true" />
+                      Call off this date
+                    </Button>
+                  )}
+                </div>
+              )}
+            </EventDates>
+          )}
           {draft ? (
             <section className="ev-panel" aria-labelledby="ev-draft-title">
               <h2 id="ev-draft-title">
@@ -666,10 +803,11 @@ export function OrganiserDetail({
             </section>
           ) : (
             <RepliesPanel
-              event={event}
-              replies={replies}
+              event={shownEvent}
+              replies={{ ...replies, state: { ...replies.state, replies: shownReplies } }}
               invitees={guests}
               organiser
+              date={picked && longDay(picked.start)}
               onRemove={(reply) =>
                 void controller.repository.removeReply(event, reply.url).then(
                   () => {
@@ -686,7 +824,12 @@ export function OrganiserDetail({
               }
               actions={
                 live && (
-                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => setOpen("self")}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setOpen({ day: picked?.day })}
+                  >
                     Add yourself
                   </Button>
                 )
@@ -728,7 +871,11 @@ export function OrganiserDetail({
         <div className="ev-column">
           <section className="ev-panel" aria-labelledby="ev-about-title">
             <h2 id="ev-about-title">Details</h2>
-            {event.description && <p className="ev-description">{event.description}</p>}
+            {event.description && (
+              <p dir="auto" className="ev-description">
+                {event.description}
+              </p>
+            )}
             <dl className="ev-about">
               <div>
                 <dt>Who can open it</dt>
@@ -757,10 +904,10 @@ export function OrganiserDetail({
                   <dd>{event.guestListVisible ? "Yes" : "No"}</dd>
                 </div>
               )}
-              {event.rsvpDeadline && (
+              {shownEvent.rsvpDeadline && (
                 <div>
                   <dt>Reply by</dt>
-                  <dd>{moment(event.rsvpDeadline)}</dd>
+                  <dd>{moment(shownEvent.rsvpDeadline)}</dd>
                 </div>
               )}
               {event.capacity !== undefined && (
@@ -829,7 +976,7 @@ export function OrganiserDetail({
           onClose={() => setOpen(undefined)}
         />
       )}
-      <Dialog open={open === "self"} onOpenChange={(value) => !value && setOpen(undefined)}>
+      <Dialog open={!!self} onOpenChange={(value) => !value && closeSelf()}>
         <DialogContent className="ev-dialog">
           <DialogHeader>
             <DialogTitle>Your own reply</DialogTitle>
@@ -839,19 +986,21 @@ export function OrganiserDetail({
           </DialogHeader>
           <RsvpPanel
             event={event}
+            day={self?.day}
             fetch={fetch}
             session={session}
             own
             onReply={(reply) => {
               if (!active()) return;
               replies.add(reply);
-              setOpen(undefined);
+              closeSelf();
             }}
           />
         </DialogContent>
       </Dialog>
       <ConfirmDialog
         event={event}
+        date={picked && longDay(picked.start)}
         guests={guests.length}
         reachable={invitable}
         action={confirm}
@@ -867,6 +1016,7 @@ export function OrganiserDetail({
 
 function ConfirmDialog({
   event,
+  date,
   guests,
   reachable,
   action,
@@ -874,6 +1024,8 @@ function ConfirmDialog({
   onConfirm,
 }: {
   event: Invitation;
+  /** The date picked, in words. */
+  date?: string | undefined;
   guests: number;
   /** How many of them have an account, whose inbox can be written to. */
   reachable: number;
@@ -910,6 +1062,15 @@ function ConfirmDialog({
       body: `Guests who open it will see that it's cancelled, and nobody can reply any more. This can't be undone.${reachable ? "" : " Guests aren't told automatically."}`,
       keep: "Keep event",
       go: "Cancel event",
+    },
+    skip: {
+      title: `Call off ${date}?`,
+      body:
+        event.publication === "draft"
+          ? "Guests will see it crossed out once you publish the event. The other dates stay as they are, and you can bring it back."
+          : "Guests who open the event will see this date crossed out and called off. The other dates stay as they are, and you can bring it back. Guests aren't told automatically.",
+      keep: "Keep this date",
+      go: "Call it off",
     },
     delete: {
       title: `Delete ${event.name}?`,

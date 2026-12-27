@@ -128,7 +128,7 @@ export function TimelineView({
     <section aria-label="Timeline by day">
       <div className="pl-day">
         <IconButton label="Previous day" variant="outline" onClick={() => setDay(addDays(day, -1))}>
-          <ChevronLeft size={16} aria-hidden="true" />
+          <ChevronLeft className="suite-rtl-mirror" size={16} aria-hidden="true" />
         </IconButton>
         <DayPicker label="Day" day={day} change={setDay} marked={days} />
         <IconButton
@@ -137,7 +137,7 @@ export function TimelineView({
           disabled={day >= today}
           onClick={() => setDay(addDays(day, 1))}
         >
-          <ChevronRight size={16} aria-hidden="true" />
+          <ChevronRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
         </IconButton>
         {/* Heard on every change of day, so it says which day it is about. */}
         <p role="status" className="pl-muted">
@@ -167,7 +167,7 @@ export function TimelineView({
           primaryAction={
             before ? (
               <Button variant="outline" onClick={() => setDay(before)}>
-                <ChevronLeft size={16} aria-hidden="true" />
+                <ChevronLeft className="suite-rtl-mirror" size={16} aria-hidden="true" />
                 {dayTitle(before)}
               </Button>
             ) : (
@@ -182,7 +182,7 @@ export function TimelineView({
             after && (
               <Button variant="outline" onClick={() => setDay(after)}>
                 {dayTitle(after)}
-                <ChevronRight size={16} aria-hidden="true" />
+                <ChevronRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
               </Button>
             )
           }

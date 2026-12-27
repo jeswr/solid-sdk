@@ -39,7 +39,7 @@ it("says that a trip wasn't saved after leaving Trips, until it is or the accoun
   const snapshot = { trips: [trip], reservations: [] };
   const saveTrip = vi.fn(async () => trip);
   vi.mocked(openTrips).mockResolvedValue({
-    store: { load: async () => snapshot, saveTrip },
+    store: { load: async () => snapshot, saveTrip, readers: () => undefined },
     snapshot,
   } as unknown as Awaited<ReturnType<typeof openTrips>>);
   const loseOne = async () => {

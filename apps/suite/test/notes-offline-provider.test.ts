@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3 Astra
 import { useState } from "react";
@@ -9,7 +10,7 @@ import { enqueueCapture, listQueuedCaptures } from "../src/apps/notes/lib/offlin
 import { createNoteCopies } from "../src/apps/notes/lib/offline/copies";
 import { notesSnapshotKey, writeNotesSnapshot } from "../src/apps/notes/lib/offline/snapshot";
 import { rememberNote } from "../src/apps/notes/lib/opened-notes";
-import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
+import { createDraftRegistry, getPendingDrafts } from "../src/apps/notes/state/draft-registry";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
 import { CAPTURE_RETRY_MAX_MS, CAPTURE_RETRY_MS } from "../src/apps/notes/state/offline";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -50,7 +51,7 @@ beforeEach(() => {
 });
 
 type Mode = "ok" | "network" | "http";
-function fixture(pod = createDemoPod({ root: POD })) {
+function fixture(pod = createDemoPod({ root: POD }), solid = false) {
   let mode: Mode = "ok";
   let refused = "";
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -61,13 +62,14 @@ function fixture(pod = createDemoPod({ root: POD })) {
     return pod.fetch(input, init);
   });
   const session: PodSession = {
-    mode: "demo",
+    ...(solid
+      ? { mode: "solid" as const, publicFetch: fetchImpl }
+      : { mode: "demo" as const, reset: async () => {} }),
     webId: WEBID,
     storageUrl: POD,
     displayName: "Notes",
     fetch: fetchImpl,
     subscribe: () => () => {},
-    reset: async () => {},
   };
   let value!: ReturnType<typeof useNotesContext>;
   let openBox: (open: boolean) => void = () => {};
@@ -153,6 +155,76 @@ function lostReply(failure: "network" | "gateway", ending = ".ttl") {
   return { s, pod, other, writes };
 }
 
+it("waits even when the transport could accept a write during a connection check", async () => {
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Morning", body: "<p>Before</p>" }, false, "default");
+  });
+  const note = s.value.notes.find((item) => item.title === "Morning");
+  if (!note) throw new Error("Missing note");
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  const pending = getPendingDrafts(WEBID);
+  const store = s.value.store;
+  await act(async () => {
+    pending.change(
+      note,
+      { title: "Morning", body: "<p>A quiet start</p>", labels: [] },
+      (...args) => store.save(...args),
+    );
+    await pending.retry();
+  });
+  expect(pending.kept(note.url)).toBe(true);
+  expect(s.value.waiting).toBe(true);
+  const words = () => s.pod.fetch(note.url).then((r) => r.text());
+  expect(await words()).not.toContain("A quiet start");
+  await goOnline();
+  await vi.waitFor(() => expect(s.value.waiting).toBe(false));
+  expect(await words()).toContain("A quiet start");
+});
+
+it("recovers a closed page's pending edit without taking another live page's words", async () => {
+  const s = fixture();
+  const ui = await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Park", body: "<p>Before</p>" }, false, "default");
+    await s.value.create({ title: "Station", body: "<p>Before</p>" }, false, "default");
+  });
+  const park = s.value.notes.find((note) => note.title === "Park");
+  const station = s.value.notes.find((note) => note.title === "Station");
+  if (!park || !station) throw new Error("Missing notes");
+  await ui.unmount();
+  const previous = createDraftRegistry(WEBID, {
+    storage: localStorage,
+    tabId: "old",
+    now: Date.now,
+  });
+  const other = createDraftRegistry(WEBID, { storage: localStorage, tabId: "live", now: Date.now });
+  const offline = vi.fn().mockRejectedValue(new TypeError("Offline"));
+  previous.change(park, { title: "Park", labels: [], body: "<p>Trees</p>" }, offline);
+  other.change(station, { title: "Station", labels: [], body: "<p>Platform 2</p>" }, offline);
+  await previous.retry();
+  previous.release();
+  online = false;
+  const restored = fixture(s.pod);
+  restored.setMode("network");
+  await restored.mount();
+  const text = (title: string) => restored.value.notes.find((note) => note.title === title)?.body;
+  expect(text("Park")).toBe("<p>Trees</p>");
+  expect(text("Station")).toBe("<p>Before</p>");
+  expect(restored.value.waiting).toBe(true);
+  restored.setMode("ok");
+  await goOnline();
+  await vi.waitFor(() => expect(restored.value.waiting).toBe(false));
+  expect(await s.pod.fetch(park.url).then((r) => r.text())).toContain("Trees");
+  expect(await s.pod.fetch(station.url).then((r) => r.text())).not.toContain("Platform 2");
+  expect(other.kept(station.url)).toBe(true);
+  expect(Object.keys(localStorage).some((key) => key.endsWith(":old"))).toBe(false);
+});
+
 it("keeps recent notes on the device and shows them when the pod can't be reached", async () => {
   const s = fixture();
   const ui = await s.mount();
@@ -182,6 +254,36 @@ it("keeps recent notes on the device and shows them when the pod can't be reache
   await settle();
   await vi.waitFor(() => expect(offline.value.offline.fromDevice).toBeUndefined());
   expect(offline.value.notes.map((note) => note.title)).toEqual(["Packing list"]);
+});
+
+it("doesn't let an older saved folder replace a note just written on the phone", async () => {
+  const first = fixture();
+  const open = await first.mount();
+  await act(async () => {
+    await first.value.create(
+      { title: "Saturday plans", body: "<p>Take the train</p>" },
+      false,
+      "default",
+    );
+  });
+  const key = notesSnapshotKey(WEBID, POD);
+  await vi.waitFor(() => expect(localStorage.getItem(key)).toContain("Saturday plans"));
+  await open.unmount();
+  online = false;
+  // No request reaches the pod. Its last saved folder response predates the new note.
+  const cold = fixture(undefined, true);
+  const view = await cold.mount();
+  await settle();
+  expect(cold.value.notes.map(({ title }) => title)).toEqual(["Saturday plans"]);
+  expect(cold.value.active.fromDevice).toBe(true);
+  expect(localStorage.getItem(key)).toContain("Saturday plans");
+  const before = cold.listCount();
+  await goOnline();
+  await vi.waitFor(() => expect(cold.listCount()).toBeGreaterThan(before));
+  await vi.waitFor(() => expect(cold.value.active.fromDevice).toBe(false));
+  expect(cold.value.notes).toEqual([]);
+  expect(localStorage.getItem(key)).not.toContain("Saturday plans");
+  await view.unmount();
 });
 
 it("loads the notes when the connection returns and this device held no copy", async () => {
@@ -310,7 +412,11 @@ it("queues a capture whose create can't reach the pod, but not one the pod refus
   );
 });
 
-it.each(["send", "discard", "undo"])("keeps offline capture messages and actions in their session (%s)", async (action) => {
+it.each([
+  "send",
+  "discard",
+  "undo",
+])("keeps offline capture messages and actions in their session (%s)", async (action) => {
   const s = fixture();
   await s.mount();
   let active = true;
@@ -322,9 +428,10 @@ it.each(["send", "discard", "undo"])("keeps offline capture messages and actions
   toasts.success.mockClear();
   s.setMode("ok");
   await act(async () => {
-    const operation = action === "send"
-      ? s.value.offline.retry()
-      : s.value.offline.discard(entry as NonNullable<typeof entry>);
+    const operation =
+      action === "send"
+        ? s.value.offline.retry()
+        : s.value.offline.discard(entry as NonNullable<typeof entry>);
     if (action !== "undo") active = false;
     await operation;
   });
@@ -336,7 +443,8 @@ it.each(["send", "discard", "undo"])("keeps offline capture messages and actions
   } else {
     expect(toasts.success).not.toHaveBeenCalled();
   }
-  expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
+  // A discard that the change of account overtook leaves the note waiting for its owner.
+  expect(listQueuedCaptures(localStorage, WEBID)).toHaveLength(action === "discard" ? 1 : 0);
 });
 
 it("lets a failed capture be retried or discarded with undo", async () => {
@@ -731,7 +839,12 @@ it("shows a capture once when its note is already in the pod, and never discards
   });
   const [entry] = s.value.offline.queued;
   // The note landed, but this tab can't remove the entry yet (another tab is sending).
-  await s.value.store.createOnce({ title: "Once" }, (entry as NonNullable<typeof entry>).id);
+  if (!entry) throw new Error("The capture should be waiting");
+  await expect(s.value.store.createOnce({ title: "Once" }, entry.id)).rejects.toThrow(
+    "could not be reached",
+  );
+  const other = createNotesStore({ fetch: s.pod.fetch, podRoot: POD, webId: WEBID });
+  await other.createOnce({ title: "Once" }, entry.id);
   const request = vi.fn(async () => undefined);
   Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
   try {
@@ -941,6 +1054,62 @@ const queuedFor = (podRoot: string | undefined, id: string, title: string) =>
   });
 const waitingTitles = (s: ReturnType<typeof fixture>) =>
   s.value.elsewhere.map(({ title, storage }) => [title, storage]);
+
+it.each([
+  "discard",
+  "move",
+])("does not %s a capture another tab has moved or the device cannot update", async (action) => {
+  const current = queuedFor(OTHER, "aaaaaaaa-1", "Before");
+  const s = fixture();
+  await s.mount();
+  await settle();
+  const item = s.value.elsewhere[0];
+  const tryAction = async () => {
+    if (action === "discard") {
+      await act(async () => item?.discard());
+      expect(toasts.success).not.toHaveBeenCalledWith("Note discarded", expect.anything());
+      expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("discard"));
+    } else {
+      await act(async () => {
+        await expect(item?.saveHere?.()).rejects.toThrow();
+      });
+    }
+  };
+  const method = action === "move" ? "setItem" : "removeItem";
+  const spy = vi.spyOn(window.Storage.prototype, method).mockImplementation(() => {
+    throw new Error("Device blocked");
+  });
+  try {
+    await tryAction();
+  } finally {
+    spy.mockRestore();
+  }
+  expect(listQueuedCaptures(localStorage, WEBID)).toEqual([current]);
+  const changed = queuedFor("https://third.example/", current.id, "After");
+  await tryAction();
+  expect(listQueuedCaptures(localStorage, WEBID)).toEqual([changed]);
+  expect(s.value.notes).toEqual([]);
+});
+
+it("Undo of a discarded capture never replaces a later version and reports device failure", async () => {
+  const original = queuedFor(OTHER, "aaaaaaaa-1", "Before");
+  const s = fixture();
+  await s.mount();
+  await act(async () => s.value.elsewhere[0]?.discard());
+  const undo = toasts.success.mock.lastCall?.[1]?.action?.onClick as () => void;
+  const spy = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  try {
+    await act(async () => undo());
+  } finally {
+    spy.mockRestore();
+  }
+  expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("restore"));
+  const changed = queuedFor("https://third.example/", original.id, "After");
+  await act(async () => undo());
+  expect(listQueuedCaptures(localStorage, WEBID)).toEqual([changed]);
+});
 
 // An account whose storage left its profile keeps its id, so its notes went to the next storage.
 it("keeps notes for another storage waiting, and saves one here only when asked", async () => {

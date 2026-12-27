@@ -285,11 +285,11 @@ it("keeps drafts after a failed write, rolls back the sidebar and supports resub
 });
 
 it("does not open a private filter if the account changed while it was saving", async () => {
-  const {host} = await mount(h(TasksSidebar));
+  const { host } = await mount(h(TasksSidebar));
   await click(button("New filter", host));
-  await type("name","Private plans");
-  await type("text","Letter");
-  pod.intercept = ({method,url}) => {
+  await type("name", "Private plans");
+  await type("text", "Letter");
+  pod.intercept = ({ method, url }) => {
     if (method === "PUT" && url === cache.inboxUrl) active = false;
   };
   await click(button("Save"));

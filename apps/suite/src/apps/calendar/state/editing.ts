@@ -1,5 +1,5 @@
-// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6.1-Sol
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { asDate, validateEvent } from "@jeswr/solid-scheduling/events";
 import { decodeRef, encodeRef } from "../../../lib/refs";
@@ -309,6 +309,7 @@ export async function removeReplacement(
 /**
  * Persist a `planSeriesEdit` plan (shared by the editor and drag-and-drop): any replacement
  * is confirmed before the original changes, and compound saves require confirmed prerequisites.
+ * Return the address of the edited event, which may be new for a move or split.
  */
 export async function applySeriesPlan({
   plan,
@@ -329,7 +330,8 @@ export async function applySeriesPlan({
   /** Save a single event under its invitation's identity, confirmed before anyone is invited. */
   invitation?: string;
   newId?: () => string;
-}): Promise<string | undefined> {
+}): Promise<string> {
+  let written = source.url;
   // Finish a failed compensation before retrying, so a retry cannot duplicate replacements.
   await removeReplacement(mutations, replacement);
   // A document split off a stored series keeps the series' Place or IRI location (sst-j7vy).
@@ -355,6 +357,7 @@ export async function applySeriesPlan({
   const newUid = () => invitation ?? (added ? source.data.uid : newId());
   const create = async (event: CalendarEvent, compound: boolean) => {
     const url = createUrl();
+    written = url;
     await mutations.create(url, { ...event, uid: newUid(), ...retained }, compound || !!invitation);
     if (compound) {
       replacement.current = { url, etag: null };
@@ -380,10 +383,11 @@ export async function applySeriesPlan({
   const createdData = moving ? plan.original : plan.created;
   if (createdData && source.url && mutations.compound) {
     try {
+      const url = createUrl();
       const handled = await mutations.compound(
         {
           kind: "create",
-          url: createUrl(),
+          url,
           data: { ...createdData, uid: newUid(), ...retained },
         },
         plan.original && !moving
@@ -394,14 +398,13 @@ export async function applySeriesPlan({
       );
       if (handled) {
         release?.();
-        return;
+        return url;
       }
     } catch (error) {
       release?.();
       throw error;
     }
   }
-  let created: string | undefined;
   try {
     if (moving && plan.original) await create(plan.original, true);
     else if (plan.created) await create(plan.created, true);
@@ -409,14 +412,17 @@ export async function applySeriesPlan({
       if (plan.original && !moving)
         await mutations.update(source.url, plan.original, etag, compound || !!invitation);
       else await mutations.delete(source.url, etag, compound);
-    } else if (plan.original) created = await create(plan.original, false);
+    } else if (plan.original) await create(plan.original, false);
   } catch (failure) {
     const version = replacement.current?.etag;
     if (moving && version && !isRefusal(failure)) {
       // The copy is confirmed, but the original DELETE may still land. The editor
       // must verify the copy before it can finish the move without a journal.
       replacement.current = undefined;
-      replacement.trackMove?.(async () => version, () => mutations.delete(source.url, etag, true, true));
+      replacement.trackMove?.(
+        async () => version,
+        () => mutations.delete(source.url, etag, true, true),
+      );
       throw failure;
     }
     // Compensate before the preview goes, so the old occurrence never shows beside a
@@ -427,8 +433,7 @@ export async function applySeriesPlan({
     release?.();
   }
   replacement.current = undefined;
-  // The Invite shortcut can reopen a newly created appointment using its actual address.
-  return created;
+  return written;
 }
 /**
  * The latest local intent for an event: its item, null while its deletion is under way, undefined

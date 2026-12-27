@@ -9,11 +9,21 @@ import {
   type StoredPage,
   type StoredSite,
 } from "../src/index.js";
-import { at, editSourceDirectly, owner, pageData, podFixture, root, siteData } from "./fixtures.js";
+import {
+  at,
+  editSourceDirectly,
+  filesUnder,
+  owner,
+  type Pod,
+  pageData,
+  podFixture,
+  root,
+  siteData,
+  stopping,
+} from "./fixtures.js";
 
 const later = new Date(at.getTime() + 60_000);
 const png = () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
-type Pod = Awaited<ReturnType<typeof podFixture>>;
 const open = (pod: Pod, storage: StorageClient = pod.storage, fetch = pod.fetch) =>
   publishRepository(storage, fetch, owner, () => {});
 
@@ -40,54 +50,10 @@ async function published(alone = false) {
   });
   return { ...pod, pod, repo, site, page, second: two.page, picture };
 }
-/** The connection drops for good after this many changes to the pod. */
-function stoppingAfter(pod: Pod, changes: number) {
-  let left = changes;
-  const step = () => {
-    if (left-- <= 0) throw new TypeError("Failed to fetch");
-  };
-  const alive = () => {
-    if (left < 0) throw new TypeError("Failed to fetch");
-  };
-  const storage: StorageClient = {
-    ...pod.storage,
-    write: async (...rest) => {
-      step();
-      return pod.storage.write(...rest);
-    },
-    create: async (...rest) => {
-      step();
-      return pod.storage.create(...rest);
-    },
-    delete: async (...rest) => {
-      step();
-      return pod.storage.delete(...rest);
-    },
-    head: async (...rest) => {
-      alive();
-      return pod.storage.head(...rest);
-    },
-  };
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    if (init?.method === "PUT") step();
-    else alive();
-    return pod.fetch(input, init);
-  };
+const stoppingAfter = (pod: Pod, changes: number) => {
+  const { storage, fetch } = stopping(pod, changes);
   return open(pod, storage, fetch);
-}
-async function filesUnder(pod: Pod, folder: string): Promise<Map<string, string>> {
-  const found = new Map<string, string>();
-  try {
-    for await (const entry of pod.storage.listAll(folder)) {
-      if (entry.kind === "container")
-        for (const [url, text] of await filesUnder(pod, entry.url)) found.set(url, text);
-      else found.set(entry.url, await (await pod.storage.read(entry.url)).text());
-    }
-  } catch (error) {
-    if (!(error instanceof StorageError && error.code === "not-found")) throw error;
-  }
-  return found;
-}
+};
 const editUnreadable = async (pod: Pod, { url, etag }: { url: string; etag: string }) =>
   pod.storage.write(url, "<#x> <#y> <#z>.", { ifMatch: etag, contentType: "text/turtle" });
 const publicFiles = async (pod: Pod) =>

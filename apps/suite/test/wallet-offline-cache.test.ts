@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { WalletPrivacyError, type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -142,6 +143,7 @@ it("keeps no copy when it is too large or the browser refuses it", () => {
   expect(() => copy.save(cards)).not.toThrow();
   const none = fixture(true, null);
   none.copy.save(cards);
+  expect(none.copy.unsaved).toBe(true);
   expect(none.copy.standIn()).toBeUndefined();
   none.copy.clear();
 });
@@ -183,6 +185,9 @@ it.each([
   const lost = copy.watch();
   expect((await fetch(url, { method })).status).toBe(status);
   expect(copy.standIn() === undefined).toBe(dropped);
+  // A concurrent preview refusal is local to the attachment.
+  expect(lost.denied()).toBe(status === 403 && dropped);
+  expect(copy.watch().denied()).toBe(false);
   // Refused outranks offline: these cards may no longer be shown.
   if (dropped)
     expect(lost.failure(new StorageError("forbidden", { method, url }))).toBe("answered");

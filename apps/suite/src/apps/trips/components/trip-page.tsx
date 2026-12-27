@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -29,11 +30,13 @@ import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { readView, viewHref, viewLabels } from "../lib/address";
 import { tripEntries } from "../lib/calendar-entries";
 import { countdown, localDay } from "../lib/when";
-import { useReadOnly, useTrips } from "../state/trips-context";
+import { usePodAway, useReadOnly, useTrips } from "../state/trips-context";
 import { BookingActions, Unverified } from "./booking-actions";
 import { Itinerary } from "./itinerary";
 import { offerUndo } from "./offer-undo";
+import { usePackingDraft } from "./packing-list";
 import { ShareTrip, SharingNotice } from "./share-trip";
+import { TicketButton } from "./tickets";
 
 const TripMap = dynamic(() => import("./trip-map"), { ssr: false });
 
@@ -69,20 +72,24 @@ export function TripPage({
   // Access is changed on what the pod holds, so a change on its way there goes first.
   const busy = saving > 0 || trip.id.startsWith("pending:");
   const connection = useReadOnly();
+  const packing = usePackingDraft(!connection.disabled);
+  const pod = usePodAway();
   const share = {
-    disabled: busy || connection.disabled,
-    title: connection.disabled ? connection.reason : undefined,
+    disabled: busy || pod.disabled,
+    title: pod.disabled ? pod.reason : undefined,
   };
   const back = readView(trip.archived ? "archive" : trip.endDate < today ? "past" : null);
   return (
     <div className="tr-trip-page">
       <Link className="tr-back" href={viewHref(back)}>
-        <ArrowLeft size={16} aria-hidden="true" />
+        <ArrowLeft className="suite-rtl-mirror" size={16} aria-hidden="true" />
         {viewLabels[back]}
       </Link>
       <header className="tr-head">
         <div>
-          <AppHeading>{trip.name}</AppHeading>
+          <AppHeading>
+            <span dir="auto">{trip.name}</span>
+          </AppHeading>
           <p className="tr-muted">
             {[formatDays(trip.startDate, trip.endDate), trip.destination]
               .filter(Boolean)
@@ -170,19 +177,22 @@ export function TripPage({
         </div>
       </header>
       <SharingNotice trip={trip} busy={busy} openShare={() => setSharing(true)} />
+      {packing.notice}
       <Itinerary
         trip={trip}
+        packingDraft={packing.draft}
         bookings={reservations}
         now={now}
         reader={session.displayName}
-        mark={(item) => !isTrusted(item) && <Unverified item={item} />}
+        mark={(item) => !isTrusted(item) && <Unverified item={item} trip={trip} />}
+        tickets={(item) => <TicketButton item={item} />}
         actions={(item) => (
           <BookingActions item={item} trip={trip} edit={(booking) => book({ booking })} />
         )}
         add={(day) => book({ day })}
         addIdea={() => book({ idea: true })}
         disabled={connection.disabled}
-        write={(change) => state.editWords(trip.id, change)}
+        write={(change, refused) => state.editWords(trip.id, change, refused)}
       />
       {mapping && (
         <TripMap

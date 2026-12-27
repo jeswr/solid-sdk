@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { type Invitation, PublicationError } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
@@ -21,7 +22,7 @@ import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { count } from "../lib/format";
 import { duplicateOf, filterInvitations, filterOf } from "../lib/forms";
 import type { InvitedRow } from "../lib/invitations";
-import { type FormGuest, type KeptForm, keepForm, keptForm } from "../lib/kept-form";
+import { type FormGuest, forgetForm, type KeptForm, keepForm, keptForm } from "../lib/kept-form";
 import {
   type EventsView,
   eventsHref,
@@ -101,6 +102,7 @@ function EventsWorkspace() {
      * answer never makes a second one. */
     id: string;
     template?: KeptForm["template"];
+    schedule?: KeptForm["schedule"];
     invitees?: readonly FormGuest[];
     /** Whether it is one that was being written before the page was loaded again. */
     kept?: boolean;
@@ -111,13 +113,19 @@ function EventsWorkspace() {
   }>();
   const create = (from: Omit<NonNullable<typeof creating>, "id"> = {}) =>
     setCreating({ ...from, id: crypto.randomUUID() });
+  // Closing a busy form stops waiting. Keep its draft until the write succeeds, without
+  // letting a second form change that same event while the first is still on its way.
+  const submitting = useRef(new Set<string>());
   /** What was being written, unless that is done: the page can be loaded again while it is being
    * published. */
-  const unfinished = () => {
-    const kept = keptForm(session.webId);
-    const made = kept && controller.addressOf(kept.id);
-    return events.some(({ url }) => url === made) ? undefined : kept;
-  };
+  const unfinished = () =>
+    keptForm(session.webId, (id) => {
+      if (submitting.current.has(id)) return false;
+      const made = controller.addressOf(id);
+      const found = events.find(({ url }) => url === made);
+      if (found?.etag) forgetForm(session.webId, id);
+      return !found;
+    });
   const createNew = () => {
     const kept = unfinished();
     if (kept) setCreating({ ...kept, kept: !kept.untouched });
@@ -145,7 +153,7 @@ function EventsWorkspace() {
   }, [loading, router, session]);
   /** The form that is open now is done with. Another may have been started since. */
   const forget = () => {
-    if (creating && keptForm(session.webId)?.id === creating.id) keepForm(session.webId, undefined);
+    if (creating) forgetForm(session.webId, creating.id);
   };
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -349,7 +357,7 @@ function EventsWorkspace() {
           session={session}
           key={creating.id}
           onClose={() => {
-            forget();
+            if (!submitting.current.has(creating.id)) forget();
             setCreating(undefined);
           }}
           template={creating.template}
@@ -359,6 +367,7 @@ function EventsWorkspace() {
             creating.kept
               ? {
                   send: creating.send,
+                  schedule: creating.schedule,
                   toEmail: creating.toEmail,
                   onRestart: () => {
                     forget();
@@ -367,13 +376,12 @@ function EventsWorkspace() {
                 }
               : undefined
           }
-          onEdit={(form) => {
-            if (!creating.copy) keepForm(session.webId, { ...form, id: creating.id });
-          }}
+          onEdit={(form) => keepForm(session.webId, { ...form, id: creating.id })}
           onSave={async (data, { added, send }, isOpen) => {
             const current = sessionGuard(session);
             const { id } = creating;
             let saved: Invitation;
+            submitting.current.add(id);
             try {
               saved = await controller.submit(data, { added, removed: [] }, undefined, id);
             } catch (error) {
@@ -389,6 +397,8 @@ function EventsWorkspace() {
                   event: controller.addressOf(id),
                 });
               return undefined;
+            } finally {
+              submitting.current.delete(id);
             }
             if (!current()) return;
             forget();

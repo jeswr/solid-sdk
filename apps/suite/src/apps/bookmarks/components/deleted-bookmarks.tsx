@@ -238,7 +238,7 @@ export function DeletedBookmarks({
           {items.map((item) => (
             <li key={item.url} className="bkm-item bkm-deleted">
               <div className="bkm-content">
-                <h2>{title(item)}</h2>
+                <h2 dir="auto">{title(item)}</h2>
                 <p className="bkm-meta">{siteName(item.data.url)}</p>
                 <p className="bkm-meta">{deletedWhen(item)}</p>
               </div>

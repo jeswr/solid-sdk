@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 import { strFromU8, unzipSync } from "fflate";
@@ -385,6 +386,13 @@ describe("downloading every sheet as CSV", () => {
       "Data (3).csv",
     ]);
     expect(archiveNames(["Notes"], ".txt")).toEqual(["Notes.txt"]);
+    const wide = "週".repeat(160);
+    const names = archiveNames([wide, wide, "NUL.txt", "a\u202eb"]);
+    expect(names[2]).toBe("_NUL.txt.csv");
+    expect(names[3]).toBe("a-b.csv");
+    expect(new Set(names).size).toBe(4);
+    for (const value of names)
+      expect(new TextEncoder().encode(value).length).toBeLessThanOrEqual(255);
     const files = unzipSync(
       csvArchive([
         { name: "A", csv: "1\r\n" },

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -13,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
+  formatBytes,
   PodMeter,
   toast,
 } from "@jeswr/suite-ui";
@@ -37,11 +39,11 @@ import { ExtensionSessionError } from "../../../lib/session/extension-pod-sessio
 import { usePodSessionState } from "../../../lib/session/pod-session";
 import { type DriveItem, nameOf } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
-import { formatFileSize } from "../lib/files";
 import { hrefFor } from "../lib/files/urls";
 import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
+import { startInFolder } from "../state/start-document";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { SmallAppIcon } from "./item-icon";
 
@@ -68,6 +70,34 @@ const NEW_DOCUMENTS = [
   { app: "sheets", label: "Spreadsheet" },
   { app: "slides", label: "Presentation" },
 ] as const;
+
+/** The menu content mounts anew each time it opens, so a second document
+ * starts a separate draft. Only its opaque identity appears in the address. */
+function NewDocumentItem() {
+  const { currentFolder } = useDriveUi();
+  const { session } = useDrive();
+  const [draft] = useState(() => crypto.randomUUID());
+  const choose = (sameTab: boolean) => {
+    if (currentFolder && !startInFolder(session, draft, currentFolder, sameTab))
+      toast.error(
+        "Couldn't remember this folder. After saving in Docs, add the document from Drive.",
+      );
+  };
+  return (
+    <DropdownMenuItem asChild>
+      <Link
+        href={currentFolder ? `/docs/new?draft=${draft}` : "/docs/new"}
+        onClick={(event) => choose(!event.metaKey && !event.ctrlKey && !event.shiftKey)}
+        onAuxClick={(event) => {
+          if (event.button === 1) choose(false);
+        }}
+        onContextMenu={() => choose(false)}
+      >
+        <SmallAppIcon app="docs" size={20} /> Document
+      </Link>
+    </DropdownMenuItem>
+  );
+}
 
 export function NewMenu({
   fab = false,
@@ -116,15 +146,7 @@ export function NewMenu({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* Docs saves a document once something is written, and puts it in this folder then. */}
-        <DropdownMenuItem asChild>
-          <Link
-            href={
-              ui.currentFolder ? `/docs/new?folder=${encodeRef(ui.currentFolder)}` : "/docs/new"
-            }
-          >
-            <SmallAppIcon app="docs" size={20} /> Document
-          </Link>
-        </DropdownMenuItem>
+        <NewDocumentItem />
         {NEW_DOCUMENTS.map(({ app, label }) => (
           <DropdownMenuItem
             key={app}
@@ -141,6 +163,7 @@ export function NewMenu({
 export function DriveSidebar({
   usage,
   usagePartial = false,
+  demoSamples = false,
   usageFailed,
   onRetryUsage,
   newMenuOpen,
@@ -149,6 +172,7 @@ export function DriveSidebar({
   usage: number | undefined;
   /** Some folders were not counted, so there is more than `usage`. */
   usagePartial?: boolean;
+  demoSamples?: boolean;
   usageFailed?: boolean;
   onRetryUsage?: () => void;
   newMenuOpen?: boolean;
@@ -319,8 +343,9 @@ export function DriveSidebar({
             <>
               <p>
                 {usagePartial ? "More than " : ""}
-                <strong>{formatFileSize(Math.max(0, Math.round(usage)))}</strong> in My Drive
+                <strong>{formatBytes(usage)}</strong> in My Drive
               </p>
+              {demoSamples && <p>Sample files don't use storage.</p>}
               <Link href="/settings/storage">See all your storage</Link>
             </>
           )}

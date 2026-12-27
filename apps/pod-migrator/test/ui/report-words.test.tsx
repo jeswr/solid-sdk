@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
@@ -98,6 +99,43 @@ it("warns about a kept folder more people can open, and a file left empty", () =
   expect(screen.getByRole("radio", { name: /^Replace it/ })).toHaveAccessibleName(
     /also gets the sharing it had/,
   );
+});
+
+it("distinguishes finishing an empty creation from keeping an existing folder’s rules", () => {
+  const choices = ["per-resource", "skip", "abort"] as const;
+  const first = reportItem("target-exists", `${sourceRoot}new/`, "Empty.", [...choices], "finish");
+  const second = reportItem("target-exists", `${sourceRoot}old/`, "Kept.", [...choices]);
+  const onChange = show([{ ...first, kind: "finish" }, second]);
+  expect(screen.getByText(/An earlier move may have left this empty/)).toBeVisible();
+  const finish = screen.getByRole("radio", { name: /^Finish the move here/ });
+  expect(finish).toHaveAccessibleName(/sharing you choose/);
+  expect(
+    screen.getByRole("radio", { name: /Copy into the folder that is there/ }),
+  ).toHaveAccessibleName(/keeps its own sharing/);
+  fireEvent.click(finish);
+  expect(onChange).toHaveBeenCalledWith({ [first.id]: "per-resource" });
+});
+
+it("shows how to continue an unfinished folder while suggesting that an uncertain one be left alone", () => {
+  const item = reportItem(
+    "target-exists",
+    `${sourceRoot}photos/`,
+    "Empty.",
+    ["skip", "per-resource", "abort"],
+    "finish",
+  );
+  const onChange = show([{ ...item, kind: "finish" }]);
+  const skip = screen.getByRole("radio", { name: /^Leave it as it is/ });
+  expect(skip).toHaveAccessibleName(/Suggested.*inside this folder stays behind/);
+  fireEvent.click(screen.getByRole("button", { name: "Use all suggestions" }));
+  expect(onChange).toHaveBeenLastCalledWith({ [item.id]: "skip" });
+  expect(
+    screen.getByText(/If you’re sure.*choose “Finish the move here” to continue/),
+  ).toBeVisible();
+  const finish = screen.getByRole("radio", { name: /^Finish the move here/ });
+  expect(finish).toHaveAccessibleName(/Copy.*sharing you choose/);
+  fireEvent.click(finish);
+  expect(onChange).toHaveBeenLastCalledWith({ [item.id]: "per-resource" });
 });
 
 it("asks once whether copies that only the person can open are shared again", () => {
@@ -221,4 +259,29 @@ it("names the copy when both files are kept or a folder gets a new one", async (
   for (const where of screen.getAllByText("Where (1)")) fireEvent.click(where);
   expect(await screen.findByText(/Name of the copy: public-from-old-pod\//)).toBeInTheDocument();
   expect(screen.getAllByText(/Name of the copy/)).toHaveLength(2);
+});
+
+it("distinguishes replacing an unchanged copy from filling an empty file and names the newer version", () => {
+  show([
+    {
+      ...reportItem("target-exists", `${sourceRoot}photo.jpg`, "Previous copy.", [
+        "overwrite",
+        "per-resource",
+        "skip",
+      ]),
+      unchangedCopy: true,
+      dates: { source: "2026-12-14T10:00:00.000Z", target: "2026-12-25T10:00:00.000Z" },
+    },
+  ]);
+  expect(screen.getByText(/hasn’t changed since your last move/)).toBeVisible();
+  expect(screen.getByText(/new pod’s version is newer/)).toBeVisible();
+  expect(screen.queryByText(/file in the new pod is empty/)).not.toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: /Replace it/ })).toHaveAccessibleName(
+    /stay as they are/,
+  );
+  expect(screen.getByText(/replace 1 file/i)).toBeVisible();
+  expect([...document.querySelectorAll("time")].map((t) => t.dateTime)).toEqual([
+    "2026-12-14T10:00:00.000Z",
+    "2026-12-25T10:00:00.000Z",
+  ]);
 });

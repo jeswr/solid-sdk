@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
@@ -11,6 +12,9 @@ import {
 import { createUndoWindow } from "@/apps/bookmarks/state/undo-window";
 import { isomorphicGraph } from "@/apps/drive/lib/client/rdf";
 import { accessDenied, type Bin, BinUnavailableError, NO_ACCESS } from "@/lib/bin";
+import { strongVersion } from "@/lib/session/edit-scope";
+import { isWaitingEntry } from "../offline/entry";
+import type { EditableJournal } from "../offline/session";
 
 type Edit = {
   id: number;
@@ -95,7 +99,7 @@ export class JournalController {
     importing: null,
   };
   constructor(
-    private store: JournalStore,
+    private store: JournalStore & Partial<Pick<EditableJournal, "stage" | "moveAway">>,
     private onFailure: (error: unknown) => void,
     /** Where deleted entries go. Without one they are deleted for good. */
     private bin?: Pick<Bin<JournalEntry>, "put">,
@@ -269,9 +273,12 @@ export class JournalController {
   }
   private async discardEntry(entry: JournalEntry): Promise<void> {
     if (!this.bin) return this.store.remove(entry);
-    if (!entry.etag) throw new Error("Reload this entry before deleting it.");
+    const { bin } = this;
+    const { url, etag } = entry;
+    if (!etag) throw new Error("Reload this entry before deleting it.");
+    const move = () => bin.put({ url, etag });
     try {
-      await this.bin.put({ url: entry.url, etag: entry.etag });
+      await (this.store.moveAway ? this.store.moveAway(entry, move) : move());
     } catch (error) {
       if (!(error instanceof BinUnavailableError)) throw error;
       await this.store.remove(entry);
@@ -301,33 +308,41 @@ export class JournalController {
             throw Object.assign(new Error("Resolve the conflicting entry before saving."), {
               code: "precondition-failed",
             });
-          if (current && !current.etag) {
+          if (current && !isWaitingEntry(current) && !strongVersion(current.etag)) {
+            // A server can omit the version of a write. A later read may already be
+            // somebody else's edit, even while our next save is queued. Don't take it as
+            // permission to overwrite or delete it.
             const fresh = await this.store.read(current.url);
-            // A write can succeed without returning a version. A later read may already
-            // be someone else's edit. Don't take it as permission to overwrite or delete it.
             if (
               !isomorphicGraph(
                 entryEntity.build(current.url, current),
                 entryEntity.build(fresh.url, fresh),
               )
             )
-              throw Object.assign(new Error("This entry changed elsewhere."), {
+              throw Object.assign(new Error("This entry changed after it was saved."), {
                 code: "precondition-failed",
               });
             current = fresh;
           }
         }
+        if (current?.etag && !isWaitingEntry(current) && !strongVersion(current.etag))
+          throw new Error("Your pod didn't give a version for this entry. Try again later.");
         if (edit.data) {
           const uploaded: string[] = [];
           edit.photos ??= [];
-          while (edit.photos.length) {
+          // The words and all photos must reach durable storage in one change.
+          const waiting = await this.store.stage?.(edit.data, current, edit.photos);
+          // A second edit can start before the first one has allocated its photo names.
+          if (waiting?.images && edit.photos.length)
+            uploaded.push(...waiting.images.slice(-edit.photos.length));
+          while (!waiting && edit.photos.length) {
             const photo = edit.photos[0] as Blob;
             const image = await this.store.attach(photo);
             uploaded.push(image);
             edit.data = { ...edit.data, images: [...(edit.data.images ?? []), image] };
             edit.photos = edit.photos.slice(1);
           }
-          const result = await this.store.save(edit.data, current);
+          const result = waiting ?? (await this.store.save(edit.data, current));
           if (current?.etag) {
             const chain = this.confirmed.get(edit.key) ?? new Map<string, JournalEntry>();
             chain.set(current.etag, result);

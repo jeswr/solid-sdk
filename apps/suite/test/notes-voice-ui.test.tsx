@@ -855,7 +855,7 @@ it("closes once after the last voice bytes arrive, keeping both the words and th
   await fill("Note text", "Orchard\nWind and rain");
   await click(button("Close"));
   expect(create).not.toHaveBeenCalled();
-  expect(button("Close").disabled).toBe(true);
+  expect(document.querySelector(".notes-close-capture")?.textContent).toBe("Saving…");
   await act(() => MicrophoneRecorder.last.finish());
   await frame();
   expect(store.uploadImage).not.toHaveBeenCalled();
@@ -912,7 +912,10 @@ it("keeps the first upload ID when the recording has to travel with the draft", 
   await ui.unmount();
 });
 
-it.each(["upload", "device"])("never offers private audio when the session ends during the %s save", async (stage) => {
+it.each([
+  "upload",
+  "device",
+])("never offers private audio when the session ends during the %s save", async (stage) => {
   const leave = switchableSession();
   const upload = deferred<string>();
   store.uploadImage.mockReturnValueOnce(upload.promise);
@@ -932,7 +935,10 @@ it.each(["upload", "device"])("never offers private audio when the session ends 
   }
   leave();
   await ui.unmount();
-  mocks.context.session = { webId: "https://other.example/#me", storageUrl: "https://other.example/" };
+  mocks.context.session = {
+    webId: "https://other.example/#me",
+    storageUrl: "https://other.example/",
+  };
   const other = await mount(<CaptureBar />);
   if (stage === "upload") await act(() => upload.reject({ status: 403 }));
   expect(keep).toHaveBeenCalledOnce();
@@ -949,7 +955,9 @@ it("a Save file action checks the recording's session again when pressed", async
   vi.spyOn(pictures, "keep").mockRejectedValue(new Error("full"));
   mocks.context.pictures = pictures;
   mocks.online = false;
-  const download = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const download = vi
+    .spyOn(window.HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {});
   const ui = await mount(<CaptureBar />);
   await click(button("Record"));
   await click(button("Stop"));
@@ -1195,11 +1203,17 @@ it("opens the phone file sheet with the unplayable recording, including after a 
   const save = await brokenRecording();
   await click(save);
   expect(sheet.click).not.toHaveBeenCalled();
-  await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't save the file. Try again."));
+  await vi.waitFor(() =>
+    expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't save the file. Try again."),
+  );
   expect(sheet.share).not.toHaveBeenCalled();
   await click(save);
   await vi.waitFor(() => expect(sheet.share).toHaveBeenCalledOnce());
-  expect(sheet.begin).toHaveBeenLastCalledWith({ name: "Surf.webm", mimeType: "audio/webm", size: 5 });
+  expect(sheet.begin).toHaveBeenLastCalledWith({
+    name: "Surf.webm",
+    mimeType: "audio/webm",
+    size: 5,
+  });
   expect(sheet.bytes().toString()).toBe("words");
   expect(mocks.toast.error).toHaveBeenCalledOnce();
   await click(save);
@@ -1507,7 +1521,11 @@ it.each([
   }
 });
 
-it.each(["before", "during", "failure"])("ignores a recording Undo from the last account (%s)", async (when) => {
+it.each([
+  "before",
+  "during",
+  "failure",
+])("ignores a recording Undo from the last account (%s)", async (when) => {
   const leave = switchableSession();
   const { saved, other, undo, notes } = await removeAndClose();
   const read = vi.spyOn(notes, "read").mockImplementation(async () => {

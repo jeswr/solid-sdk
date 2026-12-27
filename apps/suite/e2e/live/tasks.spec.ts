@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 // Tasks where the server matters: two people in one project, and changes made offline.
@@ -180,9 +181,22 @@ test.describe("two people in one project", () => {
     await settled(theirs);
     await alice.context.setOffline(false);
     const dialog = page.getByRole("dialog", { name: "This item changed somewhere else" });
-    await expect(dialog).toContainText("Mine: 'Book the big van'. Theirs: 'Book two vans'.", {
-      timeout: 45_000,
-    });
+    // Sync now gives each version its own section. Check the complete comparison,
+    // including who made each change, before choosing to keep both.
+    await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(
+      ["On this device", "In your pod"],
+      { timeout: 45_000 },
+    );
+    for (const [name, title] of [
+      ["On this device", "Book the big van"],
+      ["In your pod", "Book two vans"],
+    ] as const) {
+      const heading = page.getByRole("heading", { name, level: 3, exact: true });
+      await expect(dialog.getByRole("heading", { name, level: 3, exact: true })).toBeVisible();
+      const version = dialog.locator("section").filter({ has: heading }).locator("p");
+      await expect(version).toBeVisible();
+      await expect(version).toHaveText(`'${title}' No priority`);
+    }
     await dialog.getByRole("button", { name: "Keep both", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await settled(page);
@@ -372,7 +386,7 @@ for (const [scenario, label] of [
   ["task", "Tasks restores a task after the tab closes during the final Trash update"],
   ["project", "Tasks restores a project after the tab closes during the final Trash update"],
 ] as const) {
-  test(label, async ({browser}) => {
+  test(label, async ({ browser }) => {
     test.slow();
     const me = await signedIn(browser, "Taylor");
     try {
@@ -389,10 +403,14 @@ for (const [scenario, label] of [
           const url = request?.url ?? String(input);
           if (late && method === "DELETE" && url === state.originalTask && !state.finishDelete) {
             state.finishDelete = async () => (await send(input, init)).status;
-            return new Response(null, {status:504});
+            return new Response(null, { status: 504 });
           }
-          if (!late && method === "PUT" && /\/tasks\/\.trash\/[^/]+\.ttl$/.test(url)
-            && new Headers(init?.headers ?? request?.headers).has("if-match")) {
+          if (
+            !late &&
+            method === "PUT" &&
+            /\/tasks\/\.trash\/[^/]+\.ttl$/.test(url) &&
+            new Headers(init?.headers ?? request?.headers).has("if-match")
+          ) {
             state.confirmingTrash = true;
             return new Promise<Response>(() => {});
           }
@@ -407,25 +425,39 @@ for (const [scenario, label] of [
       await add(page, title);
       await settled(page);
       const home = page.url();
-      const original = await page.locator("main [data-task-url]").filter({hasText:title}).getAttribute("data-task-url");
+      const original = await page
+        .locator("main [data-task-url]")
+        .filter({ hasText: title })
+        .getAttribute("data-task-url");
       if (!original) throw new Error("Missing task address");
-      await page.evaluate((url) => { (window as TrashWindow).originalTask = url; }, original);
-      const written = page.waitForResponse((response) =>
-        response.ok() && (scenario === "late"
-          ? response.request().method() === "PUT" && /\/tasks\/\.trash\/[^/]+\.ttl$/.test(response.url()) &&
-            !!response.request().headers()["if-match"]
-          : response.request().method() === "DELETE" && response.url() === original),
-        {timeout:45_000});
+      await page.evaluate((url) => {
+        (window as TrashWindow).originalTask = url;
+      }, original);
+      const written = page.waitForResponse(
+        (response) =>
+          response.ok() &&
+          (scenario === "late"
+            ? response.request().method() === "PUT" &&
+              /\/tasks\/\.trash\/[^/]+\.ttl$/.test(response.url()) &&
+              !!response.request().headers()["if-match"]
+            : response.request().method() === "DELETE" && response.url() === original),
+        { timeout: 45_000 },
+      );
       if (scenario === "project") {
         await sidebar(page);
-        await page.getByRole("button",{name:`Project actions for ${name}`,exact:true}).click();
-        await page.getByRole("menuitem",{name:"Delete",exact:true}).click();
-        await page.getByRole("alertdialog").getByRole("button",{name:"Delete",exact:true}).click();
+        await page
+          .getByRole("button", { name: `Project actions for ${name}`, exact: true })
+          .click();
+        await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+        await page
+          .getByRole("alertdialog")
+          .getByRole("button", { name: "Delete", exact: true })
+          .click();
       } else {
-        await task(page,title).click();
-        await details(page).getByRole("button", {name:"Task actions",exact:true}).click();
-        await page.getByRole("menuitem",{name:"Delete",exact:true}).click();
-        await page.mouse.move(1,1);
+        await task(page, title).click();
+        await details(page).getByRole("button", { name: "Task actions", exact: true }).click();
+        await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+        await page.mouse.move(1, 1);
         await expect(page.getByText(`Deleted '${title}'`)).toBeVisible();
       }
       await written;
@@ -435,23 +467,27 @@ for (const [scenario, label] of [
       }
       const next = await me.context.newPage();
       const repeated: string[] = [];
-      next.on("request", request => {
-        if (request.method() === "DELETE" && request.url() === original) repeated.push(request.url());
+      next.on("request", (request) => {
+        if (request.method() === "DELETE" && request.url() === original)
+          repeated.push(request.url());
       });
       await next.goto("/tasks/trash");
       const target = scenario === "project" ? name : title;
-      const restore = next.getByRole("button",{name:`Restore ${target}`,exact:true});
-      await expect(restore).toBeEnabled({timeout:45_000});
+      const restore = next.getByRole("button", { name: `Restore ${target}`, exact: true });
+      await expect(restore).toBeEnabled({ timeout: 45_000 });
       await restore.click();
-      await expect(next.getByText(`Restored '${target}'`, {exact:false})).toBeVisible();
+      await expect(next.getByText(`Restored '${target}'`, { exact: false })).toBeVisible();
       await expect(restore).toHaveCount(0);
       expect(repeated).toEqual([]);
       if (scenario === "late")
         expect(await page.evaluate(() => (window as TrashWindow).finishDelete?.())).toBe(412);
       await settled(next);
       await next.goto(home);
-      await expect(task(next,title)).toBeVisible();
-      await expect(next.locator("main [data-task-url]").filter({hasText:title})).toHaveAttribute("data-task-url",original);
+      await expect(task(next, title)).toBeVisible();
+      await expect(next.locator("main [data-task-url]").filter({ hasText: title })).toHaveAttribute(
+        "data-task-url",
+        original,
+      );
     } finally {
       await me.close();
     }

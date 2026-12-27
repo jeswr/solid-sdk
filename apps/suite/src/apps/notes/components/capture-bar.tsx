@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -793,9 +794,7 @@ export function CaptureBar({ label }: { label?: string }) {
               duration: Number.POSITIVE_INFINITY,
               action: {
                 label: "Save file",
-                onClick: () => {
-                  if (session.active?.() !== false) downloadBlob(file.name, file);
-                },
+                onClick: () => downloadBlob(file.name, file, session),
               },
             },
           );
@@ -923,6 +922,7 @@ export function CaptureBar({ label }: { label?: string }) {
       {!expanded ? (
         <div className="notes-capture-collapsed">
           <Input
+            dir="auto"
             disabled={busy}
             ref={opening}
             aria-label="Take a note"
@@ -987,6 +987,7 @@ export function CaptureBar({ label }: { label?: string }) {
             error && <p role="alert">{error}</p>
           )}
           <Input
+            dir="auto"
             disabled={busy}
             className="notes-title-input"
             aria-label="Note title"
@@ -1003,6 +1004,7 @@ export function CaptureBar({ label }: { label?: string }) {
             <CaptureList items={items} onChange={setItems} disabled={busy} />
           ) : (
             <textarea
+              dir="auto"
               ref={textInput}
               rows={2}
               disabled={busy}
@@ -1068,6 +1070,7 @@ export function CaptureBar({ label }: { label?: string }) {
                       onOpen={setDrawing}
                     />
                     <Input
+                      dir="auto"
                       disabled={busy}
                       aria-label={`Description of image ${index + 1}`}
                       placeholder="Describe this image"
@@ -1157,7 +1160,7 @@ export function CaptureBar({ label }: { label?: string }) {
               {picker.other && (
                 <IconButton
                   disabled={busy}
-                  label="Choose from Drive or Photos"
+                  label="Photos or Drive"
                   variant="ghost"
                   onClick={picker.other}
                 >
@@ -1211,22 +1214,25 @@ export function CaptureBar({ label }: { label?: string }) {
                   </Button>
                 </>
               )}
-              <Button
-                variant="ghost"
-                className="notes-close-capture"
-                disabled={busy}
-                onMouseDown={(event) => {
-                  // Keep the keyboard from moving this button between the press and the click.
-                  if (document.documentElement.hasAttribute("data-phone-keyboard"))
-                    event.preventDefault();
-                }}
-                onClick={(event) => {
-                  byKey.current = event.detail === 0;
-                  void finish();
-                }}
-              >
-                Close
-              </Button>
+              <span className="notes-close-capture" role="status">
+                {busy ? "Saving…" : ""}
+              </span>
+              {!busy && (
+                <Button
+                  variant="ghost"
+                  onMouseDown={(event) => {
+                    // Keep the keyboard from moving this button between the press and the click.
+                    if (document.documentElement.hasAttribute("data-phone-keyboard"))
+                      event.preventDefault();
+                  }}
+                  onClick={(event) => {
+                    byKey.current = event.detail === 0;
+                    void finish();
+                  }}
+                >
+                  Close
+                </Button>
+              )}
             </div>
           </div>
         </>

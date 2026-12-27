@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
-import { chooseFrom, test, waitForEngine } from "./fixtures";
+import { accessible, chooseFrom, reviewSurface, test, waitForEngine } from "./fixtures";
 
 const grid = (page: Page) =>
   page.locator('[data-testid="univer-container"] canvas[id^="univer-sheet-main-canvas"]').first();
@@ -85,6 +87,28 @@ test("puts a chart on the sheet, where it moves, resizes, follows its cells and 
   expect(again.y).toBeCloseTo(kept.y, 0);
 });
 
+test("chart Undo follows the rows restored by spreadsheet Undo", async ({ page }) => {
+  const chart = await budget(page);
+  await expect(chart).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(chart).toHaveCount(0);
+  await select(page, "A1:A3");
+  await chooseFrom(page, "Edit", "3 rows", "Delete");
+  await expect.poll(async () => (await cells(page))?.trim()).toBe("");
+  await chooseFrom(page, "Edit", "Undo");
+  await expect.poll(() => cells(page)).toBe("Month,Rent\r\nJan,800\r\nFeb,805\r\n");
+  await page
+    .locator("[data-sonner-toast]")
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  const drawing = chart.getByRole("img", { name: /^Rent .*800 to 805/ });
+  await expect(drawing).toBeVisible();
+  await expect(page.getByText("Saved to your pod", { exact: true })).toBeVisible();
+  await page.reload();
+  await waitForEngine(page);
+  await expect(drawing).toBeVisible();
+});
+
 test("keys pressed on a chart never reach the cells, and a deleted chart comes back with Undo", async ({
   page,
 }) => {
@@ -107,12 +131,20 @@ test("keys pressed on a chart never reach the cells, and a deleted chart comes b
   await expect.poll(() => cells(page)).toContain("Note");
 });
 
-test("a chart downloads as a picture", async ({ page }) => {
+test("a chart downloads as a picture", async ({ page }, info) => {
   await budget(page);
   await page.getByRole("button", { name: "Options for Rent" }).click();
+  await accessible(page, info, "chart-options");
   const downloaded = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Download as picture" }).click();
-  expect((await downloaded).suggestedFilename()).toBe("Rent.png");
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe("Rent.png");
+  const png = await readFile(await file.path());
+  expect(png.subarray(1, 4).toString("ascii")).toBe("PNG");
+  expect(png.readUInt32BE(16)).toBe(960);
+  expect(png.readUInt32BE(20)).toBeGreaterThan(560);
+  if (process.env.SHEETS_REVIEW)
+    await file.saveAs(`e2e/screenshots/sheets/${info.project.name}/downloaded-chart.png`);
 });
 
 // A chart could leave the spreadsheet only as a file.
@@ -176,7 +208,28 @@ test.describe("on a touch screen", () => {
   });
 
   // A second tap only chose the cell again, so whoever typed next lost what was in it.
-  test("two taps open a cell with its text, to add to it", async ({ page }) => {
+  test("a tap on each of two adjacent cells selects the second one without opening it", async ({
+    page,
+  }) => {
+    await page.goto("/sheets/new");
+    await waitForEngine(page);
+    const bounds = await box(grid(page));
+    // Four pixels either side of the row boundary.
+    await page.touchscreen.tap(bounds.x + 80, bounds.y + 40);
+    await page.touchscreen.tap(bounds.x + 80, bounds.y + 48);
+    await expect
+      .poll(() => page.evaluate(() => window.__sheetsEngine?.selectedCell?.()?.cell))
+      .toBe("A2");
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    expect(await page.evaluate(() => window.__sheetsEngine?.isEditing?.())).toBe(false);
+  });
+
+  test("two taps open a cell with its text, to add to it", async ({ page }, info) => {
     await budget(page);
     const canvas = await grid(page).boundingBox();
     if (!canvas) throw new Error("No cells");
@@ -185,8 +238,17 @@ test.describe("on a touch screen", () => {
       await page.touchscreen.tap(canvas.x + 80, canvas.y + 20 + 1.5 * 24);
     // The cell opens once the engine has heard of the second tap, sooner than a hand can type.
     await page.waitForTimeout(100);
+    expect(await page.evaluate(() => window.__sheetsEngine?.isEditing?.())).toBe(true);
+    await reviewSurface(page, info, "editing-by-touch");
     await page.keyboard.type("uary");
     await page.keyboard.press("Enter");
+    await expect.poll(() => cells(page)).toContain("January,800");
+    const bar = page.getByRole("toolbar", { name: "Formatting" });
+    const undo = bar.getByRole("button", { name: "Undo", exact: true });
+    await expect(undo).toBeInViewport();
+    await undo.tap();
+    await expect.poll(() => cells(page)).toContain("Jan,800");
+    await bar.getByRole("button", { name: "Redo", exact: true }).tap();
     await expect.poll(() => cells(page)).toContain("January,800");
   });
 });

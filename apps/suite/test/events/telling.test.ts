@@ -110,24 +110,26 @@ function account() {
 const delivery = (notify: () => Promise<{ delivered: boolean }[]>) =>
   ({ repository: { notify } }) as unknown as EventsController;
 
-it.each(["missed", "delivered", "offline", "signed out"])(
-  "doesn't offer the previous host's invitation after delayed delivery (%s)",
-  async (outcome) => {
-    const owner = account();
-    const pending = deferred<{ delivered: boolean }[]>();
-    const notify = vi.fn(() => pending.promise);
-    const done = sendInvitations(delivery(notify), planned, [maya], owner.session);
-    expect(notify).toHaveBeenCalledWith(planned, [maya.webId]);
-    if (outcome === "signed out") forgetReplies(owner.session.webId);
-    else owner.switchAway();
-    if (outcome === "offline") pending.reject(new Error("offline"));
-    else pending.resolve([{ delivered: outcome === "delivered" }]);
-    await done;
-    expect(mocks.warning).not.toHaveBeenCalled();
-    expect(mocks.error).not.toHaveBeenCalled();
-    expect(mocks.success).not.toHaveBeenCalled();
-  },
-);
+it.each([
+  "missed",
+  "delivered",
+  "offline",
+  "signed out",
+])("doesn't offer the previous host's invitation after delayed delivery (%s)", async (outcome) => {
+  const owner = account();
+  const pending = deferred<{ delivered: boolean }[]>();
+  const notify = vi.fn(() => pending.promise);
+  const done = sendInvitations(delivery(notify), planned, [maya], owner.session);
+  expect(notify).toHaveBeenCalledWith(planned, [maya.webId]);
+  if (outcome === "signed out") forgetReplies(owner.session.webId);
+  else owner.switchAway();
+  if (outcome === "offline") pending.reject(new Error("offline"));
+  else pending.resolve([{ delivered: outcome === "delivered" }]);
+  await done;
+  expect(mocks.warning).not.toHaveBeenCalled();
+  expect(mocks.error).not.toHaveBeenCalled();
+  expect(mocks.success).not.toHaveBeenCalled();
+});
 
 it("a previous account's Copy link action cannot copy an invitation", async () => {
   const owner = account();
@@ -135,7 +137,12 @@ it("a previous account's Copy link action cannot copy an invitation", async () =
   const original = navigator;
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   try {
-    await sendInvitations(delivery(async () => [{ delivered: false }]), planned, [maya], owner.session);
+    await sendInvitations(
+      delivery(async () => [{ delivered: false }]),
+      planned,
+      [maya],
+      owner.session,
+    );
     const [said, offer] = mocks.warning.mock.lastCall as Offer;
     expect(said).toContain("Maya");
     expect(offer.action.label).toBe("Copy link");
@@ -147,7 +154,10 @@ it("a previous account's Copy link action cannot copy an invitation", async () =
   }
 });
 
-it.each(["change", "cancellation"])("drops the late %s notice when accounts change", async (kind) => {
+it.each([
+  "change",
+  "cancellation",
+])("drops the late %s notice when accounts change", async (kind) => {
   const owner = account();
   const pending = deferred<{ delivered: boolean }>();
   mocks.notify.mockReturnValueOnce(pending.promise);
@@ -163,34 +173,35 @@ it.each(["change", "cancellation"])("drops the late %s notice when accounts chan
   expect(mocks.emails).not.toHaveBeenCalled();
 });
 
-it.each(["change", "cancellation", "note"])(
-  "doesn't hand a private %s to the mail app after switching during the address lookup",
-  async (kind) => {
-    const owner = account();
-    const pending = deferred<string[]>();
-    mocks.notify.mockResolvedValue({ delivered: false });
-    mocks.emails.mockReturnValueOnce(pending.promise);
-    const click = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    try {
-      let done: Promise<void> | void;
-      if (kind === "change") {
-        await tellOfChange(owner.session, { before: planned, event: moved, guests: [maya] });
-        done = (mocks.warning.mock.lastCall as Offer)[1].action.onClick();
-        mocks.warning.mockClear();
-      } else if (kind === "cancellation")
-        done = afterCancelling(owner.session, event, { guests: [maya], tell: false });
-      else done = emailGuests(owner.session, [maya.webId], (to) => noteEmail(planned, event.url, to));
-      expect(mocks.emails).toHaveBeenCalledOnce();
-      owner.switchAway();
-      pending.resolve(["maya@example.org"]);
-      await done;
-      expect(click).not.toHaveBeenCalled();
-      expect(mocks.warning).not.toHaveBeenCalled();
-    } finally {
-      click.mockRestore();
-    }
-  },
-);
+it.each([
+  "change",
+  "cancellation",
+  "note",
+])("doesn't hand a private %s to the mail app after switching during the address lookup", async (kind) => {
+  const owner = account();
+  const pending = deferred<string[]>();
+  mocks.notify.mockResolvedValue({ delivered: false });
+  mocks.emails.mockReturnValueOnce(pending.promise);
+  const click = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    let done: Promise<void> | void;
+    if (kind === "change") {
+      await tellOfChange(owner.session, { before: planned, event: moved, guests: [maya] });
+      done = (mocks.warning.mock.lastCall as Offer)[1].action.onClick();
+      mocks.warning.mockClear();
+    } else if (kind === "cancellation")
+      done = afterCancelling(owner.session, event, { guests: [maya], tell: false });
+    else done = emailGuests(owner.session, [maya.webId], (to) => noteEmail(planned, event.url, to));
+    expect(mocks.emails).toHaveBeenCalledOnce();
+    owner.switchAway();
+    pending.resolve(["maya@example.org"]);
+    await done;
+    expect(click).not.toHaveBeenCalled();
+    expect(mocks.warning).not.toHaveBeenCalled();
+  } finally {
+    click.mockRestore();
+  }
+});
 
 it("disables both Email guests actions when the host switches away", async () => {
   const owner = account();

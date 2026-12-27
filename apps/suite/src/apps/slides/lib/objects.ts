@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * Pictures, text boxes and shapes placed freely on a slide: what they look like and how they move.
  * Everything is measured as in `design.ts`, on a slide 960 wide.
  */
 import type { Deck, Slide, SlideObject } from "@jeswr/solid-slides";
 import { BODY_SIZE, type Box, isPlaced, SLIDE_WIDTH, slideHeight } from "./design";
+import { groupsOf } from "./groups";
 
 /** Each shape's name, and what PowerPoint calls it. */
 export const SHAPES = {
@@ -155,6 +157,7 @@ export function lineBetween(start: Point, end: Point): Partial<SlideObject> {
 }
 
 type Place = Pick<SlideObject, "x" | "y" | "width" | "height">;
+type Frame = Place & Pick<SlideObject, "rotation">;
 /** Files hold whole numbers. */
 export const whole = ({ x, y, width, height }: Place): Place => ({
   x: Math.round(x),
@@ -171,6 +174,13 @@ function turn({ x, y }: Point, degrees: number): Point {
 export function bounds(object: SlideObject): Place {
   const { x, y, width, height, rotation = 0 } = object;
   if (rotation % 180 === 0) return { x, y, width, height };
+  if (rotation % 90 === 0)
+    return {
+      x: x + (width - height) / 2,
+      y: y + (height - width) / 2,
+      width: height,
+      height: width,
+    };
   const corner = turn({ x: width / 2, y: height / 2 }, rotation);
   const other = turn({ x: width / 2, y: -height / 2 }, rotation);
   const w = 2 * Math.max(Math.abs(corner.x), Math.abs(other.x));
@@ -179,14 +189,17 @@ export function bounds(object: SlideObject): Place {
 }
 /** The upright box around several places. */
 export function around(places: readonly Place[]): Place {
-  const x = Math.min(...places.map((place) => place.x));
-  const y = Math.min(...places.map((place) => place.y));
-  return {
-    x,
-    y,
-    width: Math.max(...places.map((place) => place.x + place.width)) - x,
-    height: Math.max(...places.map((place) => place.y + place.height)) - y,
-  };
+  let x = Infinity,
+    y = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const place of places) {
+    x = Math.min(x, place.x);
+    y = Math.min(y, place.y);
+    right = Math.max(right, place.x + place.width);
+    bottom = Math.max(bottom, place.y + place.height);
+  }
+  return { x, y, width: right - x, height: bottom - y };
 }
 
 /** Which edges a handle moves: -1 for the left or top one, 1 for the right or bottom, 0 for none. */
@@ -196,16 +209,17 @@ export interface Handle {
 }
 export const SMALLEST = 12;
 /** An object's new place when a handle is dragged; the opposite edge or corner stays where it is. */
-export function resized(object: SlideObject, handle: Handle, by: Point, keepShape: boolean): Place {
+export function resized(object: Frame, handle: Handle, by: Point, keepShape: boolean): Place {
   const { rotation = 0 } = object;
   const pull = turn(by, -rotation);
-  let width = Math.max(SMALLEST, object.width + handle.x * pull.x);
-  let height = Math.max(SMALLEST, object.height + handle.y * pull.y);
+  // A frame around a pair of lines can already be thinner than the handle.
+  let width = Math.max(Math.min(SMALLEST, object.width), object.width + handle.x * pull.x);
+  let height = Math.max(Math.min(SMALLEST, object.height), object.height + handle.y * pull.y);
   if (keepShape && object.width && object.height) {
     const scale = Math.max(
       ...(handle.x ? [width / object.width] : []),
       ...(handle.y ? [height / object.height] : []),
-      SMALLEST / Math.min(object.width, object.height),
+      Math.min(1, SMALLEST / Math.min(object.width, object.height)),
     );
     width = object.width * scale;
     height = object.height * scale;
@@ -222,7 +236,7 @@ export function resized(object: SlideObject, handle: Handle, by: Point, keepShap
   });
 }
 /** How far an object is turned when its handle, above it, is dragged to a point. */
-export function turnedTo(object: SlideObject, to: Point, steps: boolean): number {
+export function turnedTo(object: Frame, to: Point, steps: boolean): number {
   const x = to.x - (object.x + object.width / 2);
   const y = to.y - (object.y + object.height / 2);
   const angle = (Math.atan2(y, x) * 180) / Math.PI + 90;
@@ -289,79 +303,165 @@ export const edgesOf = ({ x, y, width, height }: Place) => ({
 
 export type Alignment = "left" | "center" | "right" | "top" | "middle" | "bottom";
 type Patches = Map<string, Partial<SlideObject>>;
-/** One object is lined up with the slide, several with each other. */
+/** The same upright frame is used to draw, move, scale, turn and align a group. */
+export const groupFrame = (members: readonly SlideObject[]) => around(members.map(bounds));
+
+/** A picture or a rotated box would be distorted by stretching just one axis. */
+export const keepProportions = (members: readonly SlideObject[]) =>
+  members.some(({ image, rotation }) => !!image || !!rotation);
+
+export function resizedGroup(
+  members: readonly SlideObject[],
+  handle: Handle,
+  by: Point,
+  proportional: boolean,
+): Patches {
+  const frame = groupFrame(members);
+  // A line with no extent on one axis has no edge to drag there. Keep that coordinate
+  // fixed and scale its stroke and rotated geometry by the other axis.
+  const edges = { x: frame.width ? handle.x : 0, y: frame.height ? handle.y : 0 } as const;
+  const next = resized(frame, edges, by, proportional || keepProportions(members));
+  const across = frame.width && next.width / frame.width;
+  const down = frame.height && next.height / frame.height;
+  const sx = across || down || 1;
+  const sy = down || across || 1;
+  const scale = Math.min(sx, sy);
+  const patches: Patches = new Map();
+  for (const member of members) {
+    const { x, y, width, height } = member;
+    const place = whole({
+      x: next.x + (x - frame.x) * sx,
+      y: next.y + (y - frame.y) * sy,
+      width: width && Math.max(1, width * sx),
+      height: height && Math.max(1, height * sy),
+    });
+    patches.set(member.id, {
+      ...place,
+      ...(member.text && scale !== 1
+        ? { textSize: Math.max(4, Math.min(400, Math.round(textSizeOf(member) * scale))) }
+        : {}),
+      ...((member.stroke || isLine(member)) && scale !== 1
+        ? { strokeWidth: Math.max(1, Math.min(60, Math.round(strokeOf(member) * scale))) }
+        : {}),
+    });
+  }
+  return patches;
+}
+export function turnedGroup(members: readonly SlideObject[], angle: number): Patches {
+  const frame = groupFrame(members);
+  const x = frame.x + frame.width / 2;
+  const y = frame.y + frame.height / 2;
+  const patches: Patches = new Map();
+  for (const object of members) {
+    const { width, height, rotation = 0 } = object;
+    const shift = turn({ x: object.x + width / 2 - x, y: object.y + height / 2 - y }, angle);
+    const position = {
+      x: Math.round(x + shift.x - width / 2),
+      y: Math.round(y + shift.y - height / 2),
+    };
+    const degrees = (angle + rotation) % 360;
+    if (isLine(object)) {
+      const rotated = (point: Point) => {
+        const offset = turn({ x: point.x - width / 2, y: point.y - height / 2 }, degrees);
+        return {
+          x: Math.round(position.x + width / 2 + offset.x),
+          y: Math.round(position.y + height / 2 + offset.y),
+        };
+      };
+      const [start, end] = lineEnds({ ...object, x: 0, y: 0 });
+      patches.set(object.id, { ...lineBetween(rotated(start), rotated(end)), rotation: 0 });
+    } else patches.set(object.id, { ...position, rotation: degrees });
+  }
+  return patches;
+}
+
+/** One object or group lines up with the slide, several with each other. */
 export function aligned(objects: readonly SlideObject[], to: Alignment, height: number): Patches {
-  const places = objects.map(bounds);
+  const units = groupsOf(objects);
+  const places = units.map(groupFrame);
   const area = places.length > 1 ? around(places) : { x: 0, y: 0, width: SLIDE_WIDTH, height };
   const share = { left: 0, center: 0.5, right: 1, top: 0, middle: 0.5, bottom: 1 }[to];
   const across = to === "left" || to === "center" || to === "right";
-  return new Map(
-    objects.map((object, at) => {
-      const place = places[at] as Place;
-      return [
-        object.id,
-        across
-          ? { x: Math.round(object.x + area.x - place.x + share * (area.width - place.width)) }
-          : { y: Math.round(object.y + area.y - place.y + share * (area.height - place.height)) },
-      ];
-    }),
-  );
+  const axis = across ? "x" : "y";
+  const side = across ? "width" : "height";
+  const patches: Patches = new Map();
+  units.forEach((unit, at) => {
+    const place = places[at] as Place;
+    const by = Math.round(area[axis] - place[axis] + share * (area[side] - place[side]));
+    for (const object of unit) patches.set(object.id, { [axis]: object[axis] + by });
+  });
+  return patches;
 }
 /** Makes the gaps between three or more objects the same; the outer ones stay. */
 export function distributed(objects: readonly SlideObject[], axis: "x" | "y"): Patches {
   const side = axis === "x" ? "width" : "height";
-  const placed = objects
-    .map((object) => ({ object, place: bounds(object) }))
+  const placed = groupsOf(objects)
+    .map((members) => ({ members, place: groupFrame(members) }))
     .sort((a, b) => a.place[axis] - b.place[axis]);
   const area = around(placed.map(({ place }) => place));
   const used = placed.reduce((sum, { place }) => sum + place[side], 0);
   const gap = (area[side] - used) / Math.max(1, placed.length - 1);
   let next = area[axis];
   const patches: Patches = new Map();
-  for (const { object, place } of placed) {
-    patches.set(object.id, { [axis]: Math.round(object[axis] + next - place[axis]) });
+  for (const { members, place } of placed) {
+    const by = Math.round(next - place[axis]);
+    for (const object of members) patches.set(object.id, { [axis]: object[axis] + by });
     next += place[side] + gap;
   }
   return patches;
 }
 
 export type Layer = "front" | "forward" | "backward" | "back";
-/** The slide's own title and text have a place in the pile too, between the objects around them. */
-const TEXT = "";
-/** The objects in their new order; which of them are behind the slide's text may change with it. */
+/** The text is one layer of its own, distinct from every possible object identifier. */
+type Level = SlideObject[] | null;
+function moveLayers(order: Level[], selected: ReadonlySet<string>, to: Layer) {
+  const chosen = (unit: Level) => unit?.some(({ id }) => selected.has(id));
+  if (to === "front") return [...order.filter((unit) => !chosen(unit)), ...order.filter(chosen)];
+  if (to === "back") return [...order.filter(chosen), ...order.filter((unit) => !chosen(unit))];
+  const steps = to === "forward" ? [...order.keys()].reverse() : [...order.keys()];
+  const by = to === "forward" ? 1 : -1;
+  const moved = [...order];
+  for (const at of steps) {
+    const other = moved[at + by];
+    const unit = moved[at] as Level;
+    if (!chosen(unit) || other === undefined || chosen(other)) continue;
+    moved[at + by] = unit;
+    moved[at] = other;
+  }
+  return moved;
+}
+/** Outside a group, move it as one. Inside it, only its own stacking order changes. */
 export function layered(
   objects: readonly SlideObject[],
   ids: readonly string[],
   to: Layer,
+  inside = false,
 ): SlideObject[] {
-  const order = [
-    ...objects.filter(({ behindText }) => behindText).map(({ id }) => id),
-    TEXT,
-    ...objects.filter(({ behindText }) => !behindText).map(({ id }) => id),
-  ];
-  const chosen = (id: string | undefined) => id !== undefined && ids.includes(id);
-  let moved = order;
-  if (to === "front") moved = [...order.filter((id) => !chosen(id)), ...order.filter(chosen)];
-  else if (to === "back") moved = [...order.filter(chosen), ...order.filter((id) => !chosen(id))];
-  else {
-    // Each steps past the next one that isn't moving too.
-    const steps = to === "forward" ? [...order.keys()].reverse() : [...order.keys()];
-    const by = to === "forward" ? 1 : -1;
-    moved = [...order];
-    for (const at of steps) {
-      const other = moved[at + by];
-      if (!chosen(moved[at]) || other === undefined || chosen(other)) continue;
-      moved[at + by] = moved[at] as string;
-      moved[at] = other;
-    }
+  const selected = new Set(ids);
+  const units = groupsOf(objects);
+  if (inside) {
+    return units.flatMap(
+      (unit) =>
+        moveLayers(
+          unit.map((object) => [object]),
+          selected,
+          to,
+        ).flat() as SlideObject[],
+    );
   }
-  const text = moved.indexOf(TEXT);
-  return moved.flatMap((id, at) => {
-    const object = objects.find((entry) => entry.id === id);
-    if (!object) return [];
-    const { behindText: _, ...rest } = object;
-    return [at < text ? { ...rest, behindText: true } : rest];
-  });
+  const order = [
+    ...units.filter((unit) => unit[0]?.behindText),
+    null,
+    ...units.filter((unit) => !unit[0]?.behindText),
+  ];
+  const moved = moveLayers(order, selected, to);
+  const text = moved.indexOf(null);
+  return moved.flatMap(
+    (unit, at) =>
+      unit?.map(({ behindText: _, ...object }) =>
+        at < text ? { ...object, behindText: true } : object,
+      ) ?? [],
+  );
 }
 
 /** `width` by `height` made to fit in an area without being enlarged. */
@@ -430,6 +530,13 @@ const KINDS = { image: "Picture", text: "Text box" } as const;
 /** What someone who can't see an object hears it called. */
 export function objectName(object: SlideObject): string {
   const shape = shapeOf(object);
+  if (!object.image && !shape && object.text && /^\|[^\n]*\|\r?\n\|[-:| ]+\|/.test(object.text)) {
+    const heading = (object.alt || object.text.slice(0, object.text.indexOf("\n")))
+      .replace(/[*_#>`~|]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return heading ? `Table: ${heading.slice(0, 80)}` : "Table";
+  }
   const kind = object.image ? KINDS.image : shape ? SHAPES[shape].label : KINDS.text;
   const words = (object.alt || object.text || "").replace(/[*_#>`~|]+/g, "").replace(/\s+/g, " ");
   return words.trim() ? `${kind}: ${words.trim().slice(0, 80)}` : kind;

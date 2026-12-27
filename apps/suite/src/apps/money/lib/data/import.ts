@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { monthKey, putTransaction, type Transaction } from "@jeswr/solid-money";
 import {
   type CategoryRule,
+  type Column,
   type CsvOptions,
   categoriseTransactions,
   cellText,
@@ -105,6 +107,42 @@ function directions(
   const some = all.find(({ ways }) => ways > 0);
   return some ? { unclear: some.at, twoWay: some.ways > 1 } : {};
 }
+
+export const columnAt = (headers: readonly string[], column: Column) =>
+  typeof column === "string" ? headers.indexOf(column) : column;
+
+/** The evidence comes from the chosen amount and payee, however their columns were found.
+ * Compare any previous direction choice with this fresh reading before reusing it. */
+export function directionMapping(rows: readonly string[][], options: CsvOptions) {
+  const headers = rows[0] as string[];
+  const {
+    flip,
+    unmarked,
+    columns: { marker: previous, ...columns },
+    ...format
+  } = options;
+  const amount = options.hasHeader === false ? -1 : columnAt(headers, columns.amount ?? -1);
+  const {
+    marker,
+    unclear,
+    tells = false,
+    twoWay = false,
+    doubted = unclear,
+  } = directions(rows, amount, columnAt(headers, columns.description));
+  const next: CsvOptions = {
+    ...format,
+    columns: { ...columns, ...(marker !== undefined && { marker }) },
+    ...(unclear !== undefined && marker === undefined && { unmarked: true }),
+  };
+  return {
+    options: next,
+    unclear: unclear === undefined ? undefined : headers[unclear],
+    tells,
+    twoWay,
+    doubted: doubted === undefined ? undefined : headers[doubted],
+  };
+}
+
 export function suggestMapping(text: string) {
   const delimiter = sniffDelimiter(text);
   const rows = parseCsv(text, delimiter);
@@ -121,13 +159,6 @@ export function suggestMapping(text: string) {
   const balanceColumn = find(/^(balance|running balance)$/i);
   const accountColumn = hasHeader ? find(/^(account|account name)$/i) : -1;
   const transferColumn = hasHeader ? find(/^transfer partner$/i) : -1;
-  const {
-    marker = -1,
-    unclear,
-    tells = false,
-    twoWay = false,
-    doubted = unclear,
-  } = directions(rows, hasHeader ? amount : -1, description);
   const columns = !hasHeader
     ? { date: 0, description: 1, amount: 2 }
     : {
@@ -135,7 +166,7 @@ export function suggestMapping(text: string) {
         date: Math.max(0, date),
         description: Math.max(0, description),
         ...(amount >= 0
-          ? { amount, ...(marker >= 0 ? { marker } : {}) }
+          ? { amount }
           : { ...(debit >= 0 ? { debit } : {}), ...(credit >= 0 ? { credit } : {}) }),
       };
   return {
@@ -156,22 +187,13 @@ export function suggestMapping(text: string) {
         : [...new Set(rows.slice(1).map((row) => cellText(row[accountColumn] as string)))].filter(
             Boolean,
           ),
-    /** A column that may say which way money went. Only a person can tell whether it does. */
-    ...(unclear !== undefined && { unclear: headers[unclear] as string }),
-    /** The column that says so has both debits and credits. */
-    tells,
-    twoWay,
-    /** The one to have an eye on when another reader reads the file. */
-    ...(doubted !== undefined && { doubted: headers[doubted] as string }),
     sample: rows.slice(hasHeader ? 1 : 0, hasHeader ? 4 : 3),
-    options: {
+    ...directionMapping(rows, {
       delimiter,
       columns,
       hasHeader,
-      // Going on without a marker then settles that there is none, for the next file as well.
-      ...(unclear !== undefined && marker < 0 && { unmarked: true }),
       ...(dateFormat ? { dateFormat } : {}),
-    } satisfies CsvOptions,
+    }),
   };
 }
 /**

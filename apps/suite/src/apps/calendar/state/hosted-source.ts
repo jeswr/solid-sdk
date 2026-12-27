@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
-import { createEventsRepository, EVENT_STATUS } from "@jeswr/solid-events";
+// AUTHORED-BY Codex GPT-6
+import { createEventsRepository } from "@jeswr/solid-events";
+import { scheduledEvent } from "../../events/lib/agenda";
 import { calendarEntry } from "../../events/lib/calendar";
 import type { CalendarEvent, StoredItem } from "../lib/model";
 import { entryEvent } from "./add-to-calendar";
@@ -7,7 +9,7 @@ import type { CalendarAccount } from "./repository";
 
 /**
  * The events this person hosts and has published, read as the Events app lists them. Each says
- * what "Add to calendar" would write for it, its `uid` included. Only `hosted-events.ts` loads
+ * when it meets next, with the same `uid` as "Add to calendar". Only `hosted-events.ts` loads
  * this file, and only when needed: it brings the whole Events package with it.
  */
 export async function readHosted(
@@ -20,16 +22,12 @@ export async function readHosted(
     owner: webId,
     demo: mode === "demo",
   }).list(onUnread);
-  return events
-    .filter(
-      ({ organizer, publication, eventStatus }) =>
-        organizer === webId &&
-        publication === "published" &&
-        eventStatus !== EVENT_STATUS.cancelled,
-    )
-    .map((event) => ({
-      url: event.url,
-      etag: event.etag,
-      data: entryEvent(calendarEntry(event)),
-    }));
+  const now = new Date();
+  return events.flatMap((event) => {
+    if (event.organizer !== webId || event.publication !== "published") return [];
+    const meeting = scheduledEvent(event, now);
+    if (!meeting) return [];
+    const { url, etag } = event;
+    return [{ url, etag, data: entryEvent(calendarEntry({ ...meeting, url, etag })) }];
+  });
 }

@@ -18,7 +18,7 @@
 .ds04-rail a[aria-current="page"]::before {
   content: "";
   position: absolute;
-  left: calc(-1 * var(--space-2));
+  inset-inline-start: calc(-1 * var(--space-2));
   width: 2px;
   height: var(--space-6);
   background: var(--rail-foreground);
@@ -130,7 +130,7 @@
   overflow-wrap: anywhere;
 }
 .ds04-file-meta {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: var(--text-sm);
   color: var(--foreground-muted);
   white-space: nowrap;

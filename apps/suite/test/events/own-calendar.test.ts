@@ -1,7 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   createEventsRepository,
+  dayDate,
   EVENT_STATUS,
   type EventData,
   type Invitation,
@@ -14,10 +17,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { calendarIO } from "../../src/apps/calendar/lib/model";
 import {
   addEntries,
+  addedHref,
+  findAdded,
   isEntryDocument,
   lastCalendarKey,
 } from "../../src/apps/calendar/state/add-to-calendar";
 import { discoverCalendars } from "../../src/apps/calendar/state/repository";
+import { loadSelection } from "../../src/apps/calendar/state/selection";
 import { loadTrash, restoreEvent } from "../../src/apps/calendar/state/trash-store";
 import type { CalendarInfo } from "../../src/apps/calendar/state/view";
 import { calendarEntry } from "../../src/apps/events/lib/calendar";
@@ -117,6 +123,25 @@ const save = async (...args: Parameters<EventsController["submit"]>) => {
 const press = (spy: typeof success | typeof warning | typeof info) =>
   (spy.mock.lastCall as unknown as [string, { action: { onClick(): void } }])[1].action.onClick();
 
+it("declines both automatic and manual adds if a clock jump would change a later date", async () => {
+  const live = await save(
+    data({
+      startDate: new Date("2027-03-13T07:30Z"),
+      timeZone: "America/New_York",
+      repeats: "FREQ=DAILY;COUNT=3",
+    }),
+    nobody,
+  );
+  expect(await entries()).toEqual([]);
+  expect(warning.mock.lastCall?.[0]).toMatch(/clock/i);
+  expect(await addEntries(session, calendars, calendars[0], [calendarEntry(live)])).toEqual({
+    entries: [],
+    failed: [live.name],
+  });
+  expect(await entries()).toEqual([]);
+  expect(success).not.toHaveBeenCalled();
+});
+
 it("puts an event in the host's calendar on publish, then follows edits and cancelling", async () => {
   const usual = calendars[1] as CalendarInfo;
   localStorage.setItem(lastCalendarKey(DEMO_WEBID), usual.url);
@@ -206,6 +231,105 @@ async function entry() {
     }
   throw new Error("There is no entry");
 }
+it("updates a single calendar document for changes to just the rule, its zone or a skipped date", async () => {
+  const live = await save(
+    data({ repeats: "FREQ=WEEKLY;COUNT=4", timeZone: "Europe/London" }),
+    nobody,
+  );
+  expect((await entry()).said).toMatchObject({
+    timeZone: "Europe/London",
+    recurrence: { frequency: "WEEKLY", count: 4 },
+  });
+  const found = await findAdded(session, calendars, calendarEntry(live).source);
+  expect(found).toBeDefined();
+  const off = await save({ ...live, skippedDates: [dayDate("2027-01-08")] }, nobody, live);
+  expect((await entry()).said.recurrence?.exceptDate).toEqual([new Date("2027-01-08T19:00Z")]);
+  expect(
+    (await addEntries(session, calendars, undefined, [calendarEntry(off)])).entries[0]?.outcome,
+  ).toBe("unchanged");
+  const restored = await save({ ...off, skippedDates: [] }, nobody, off);
+  expect((await entry()).said.recurrence?.exceptDate).toEqual([]);
+  const fewer = await save({ ...restored, repeats: "FREQ=WEEKLY;COUNT=2" }, nobody, restored);
+  expect((await entry()).said.recurrence?.count).toBe(2);
+  const moved = await save({ ...fewer, timeZone: "Australia/Sydney" }, nobody, fewer);
+  expect((await entry()).said.timeZone).toBe("Australia/Sydney");
+  const { repeats: _rule, timeZone: _zone, skippedDates: _off, ...once } = moved;
+  await save(once, nobody, moved);
+  expect(await entries()).toHaveLength(1);
+  expect(await findAdded(session, calendars, calendarEntry(once).source)).toEqual(found);
+  expect((await entry()).said.recurrence).toBeUndefined();
+  expect((await entry()).said.timeZone).toBeUndefined();
+});
+it("recognises a series read back from the pod and keeps fields removed in Calendar on a manual re-add", async () => {
+  const live = await save(
+    data({
+      location: "Pier",
+      repeats: "FREQ=WEEKLY;COUNT=5",
+      timeZone: "Europe/London",
+      skippedDates: [dayDate("2027-01-08"), dayDate("2027-01-22")],
+    }),
+    nobody,
+  );
+  const original = calendarEntry(live);
+  const add = async (offer: typeof original) =>
+    (await addEntries(session, calendars, calendars[0], [offer])).entries[0]?.outcome;
+  const reordered = { ...original, exceptDate: original.exceptDate?.slice().reverse() };
+  expect(await add(reordered)).toBe("unchanged");
+  const extended = { ...original, repeats: "FREQ=WEEKLY;COUNT=7" };
+  expect(await add(extended)).toBe("updated");
+  expect((await entry()).said.recurrence?.count).toBe(7);
+  await (await entry()).change({ location: undefined, recurrence: undefined, timeZone: undefined });
+  const revised = { ...extended, name: "New name", location: "Harbour", repeats: "FREQ=DAILY" };
+  expect(await add(revised)).toBe("updated");
+  expect(await add(revised)).toBe("unchanged");
+  const { said } = await entry();
+  expect(said.name).toBe("New name");
+  expect(said.location).toBeUndefined();
+  expect(said.recurrence).toBeUndefined();
+  expect(said.timeZone).toBeUndefined();
+  expect(await entries()).toHaveLength(1);
+});
+it("opens the picked meeting from Add to calendar while storing the whole series", async () => {
+  const live = await save(
+    data({
+      repeats: "FREQ=MONTHLY;BYDAY=1FR;COUNT=6",
+      timeZone: "Europe/London",
+      skippedDates: [dayDate("2027-02-05")],
+    }),
+    nobody,
+  );
+  const { entries } = await addEntries(session, calendars, undefined, [calendarEntry(live)]);
+  expect(entries).toMatchObject([{ outcome: "unchanged", start: live.startDate }]);
+  const pick = new Date("2027-05-07T18:00:00.600Z");
+  const url = new URL(addedHref(entries, pick), "https://suite.example");
+  expect(url.searchParams.get("d")).toBe("2027-05-07");
+  const result = await loadSelection(
+    session,
+    calendars,
+    url.searchParams.get("event") as string,
+    url.searchParams.get("at"),
+    "Europe/London",
+  );
+  expect(result?.data.start).toEqual(new Date("2027-05-07T18:00:00Z"));
+  expect((await entry()).said.start).toEqual(live.startDate);
+});
+it("preserves a calendar-only recurrence edit on update and asks before removal", async () => {
+  const live = await save(
+    data({ repeats: "FREQ=MONTHLY;BYDAY=1FR", timeZone: "Europe/London" }),
+    nobody,
+  );
+  const mine = {
+    frequency: "DAILY",
+    interval: 2,
+    exceptDate: [new Date("2027-01-03T19:00Z")],
+  } as const;
+  await (await entry()).change({ recurrence: { ...mine, exceptDate: [...mine.exceptDate] } });
+  const edited = await save({ ...live, name: "New name", repeats: "FREQ=WEEKLY" }, nobody, live);
+  expect((await entry()).said).toMatchObject({ name: "New name", recurrence: mine });
+  await save({ ...edited, eventStatus: EVENT_STATUS.cancelled }, nobody, edited);
+  expect(await entries()).toHaveLength(1);
+  expect(info.mock.lastCall?.[0]).toContain("because you changed it there");
+});
 it("keeps what the person changed on the entry, and asks before taking such an entry out", async () => {
   const live = await save(data({ description: "Bring a coat" }), nobody);
   const moved = new Date("2027-01-01T18:30:00Z");
@@ -383,49 +507,52 @@ it.each([
   expect(hostOffered(session, event)).toBe(false);
 });
 
-it.each(["host", "guest"])(
-  "never offers a private calendar title or retry after switching during a %s write",
-  async (kind) => {
-    let active = true;
-    session.active = () => active;
-    refuse = (method, url) => {
-      if (method === "PUT" && isEntryDocument(url)) {
-        active = false;
-        throw new TypeError("offline");
-      }
-      return undefined;
-    };
-    if (kind === "host") await save(data(), nobody);
-    else await answer(invitation(), RSVP_RESPONSE.yes);
-    expect(active).toBe(false);
-    expect(warning).not.toHaveBeenCalled();
-    expect(success).not.toHaveBeenCalled();
-    expect(info).not.toHaveBeenCalled();
-    expect(error).not.toHaveBeenCalled();
-  },
-);
+it.each([
+  "host",
+  "guest",
+])("never offers a private calendar title or retry after switching during a %s write", async (kind) => {
+  let active = true;
+  session.active = () => active;
+  refuse = (method, url) => {
+    if (method === "PUT" && isEntryDocument(url)) {
+      active = false;
+      throw new TypeError("offline");
+    }
+    return undefined;
+  };
+  if (kind === "host") await save(data(), nobody);
+  else await answer(invitation(), RSVP_RESPONSE.yes);
+  expect(active).toBe(false);
+  expect(warning).not.toHaveBeenCalled();
+  expect(success).not.toHaveBeenCalled();
+  expect(info).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+});
 
-it.each(["Try again", "Undo addition", "Undo removal"])(
-  "a host's old %s cannot change their calendar after switching accounts",
-  async (label) => {
-    let active = true;
-    session.active = () => active;
-    if (label === "Try again")
-      refuse = (method, url) => method === "PUT" && isEntryDocument(url) ? 503 : undefined;
-    const live = await save(data(), nobody);
-    if (label === "Undo removal")
-      await save({ ...live, eventStatus: EVENT_STATUS.cancelled }, nobody, live);
-    const notice = label === "Try again" ? warning : success;
-    expect(notice.mock.lastCall?.[1]?.action).toMatchObject({ label: label.startsWith("Undo") ? "Undo" : label });
-    refuse = () => undefined;
-    active = false;
-    asked = [];
-    press(notice);
-    await afterAction(live.url);
-    expect(asked).toEqual([]);
-    expect(error).not.toHaveBeenCalled();
-  },
-);
+it.each([
+  "Try again",
+  "Undo addition",
+  "Undo removal",
+])("a host's old %s cannot change their calendar after switching accounts", async (label) => {
+  let active = true;
+  session.active = () => active;
+  if (label === "Try again")
+    refuse = (method, url) => (method === "PUT" && isEntryDocument(url) ? 503 : undefined);
+  const live = await save(data(), nobody);
+  if (label === "Undo removal")
+    await save({ ...live, eventStatus: EVENT_STATUS.cancelled }, nobody, live);
+  const notice = label === "Try again" ? warning : success;
+  expect(notice.mock.lastCall?.[1]?.action).toMatchObject({
+    label: label.startsWith("Undo") ? "Undo" : label,
+  });
+  refuse = () => undefined;
+  active = false;
+  asked = [];
+  press(notice);
+  await afterAction(live.url);
+  expect(asked).toEqual([]);
+  expect(error).not.toHaveBeenCalled();
+});
 
 it("keeps a late Undo failure with the original host", async () => {
   let active = true;
@@ -445,7 +572,10 @@ it("keeps a late Undo failure with the original host", async () => {
 
 it("drops a host's private series name when the account changes during comparison", async () => {
   const live = await save(data(), nobody);
-  await (await entry()).change({ name: "My five Fridays", recurrence: { frequency: "WEEKLY", count: 5 } });
+  await (await entry()).change({
+    name: "My five Fridays",
+    recurrence: { frequency: "WEEKLY", count: 5 },
+  });
   localStorage.clear();
   let active = true;
   session.active = () => active;
@@ -979,6 +1109,54 @@ it("a browser refusing a tab lock can't cause an unlocked write or lose the repl
   expect(await entries()).toHaveLength(1);
 });
 
+it("says nothing about the last account's calendar when a browser refuses the lock late", async () => {
+  let active = true;
+  session.active = () => active;
+  const previous = navigator;
+  const request = vi.fn(async () => {
+    active = false;
+    throw new Error("Locks unavailable");
+  });
+  vi.stubGlobal("navigator", { locks: { request } });
+  try {
+    await answer(invitation(), RSVP_RESPONSE.yes);
+    expect(request).toHaveBeenCalledOnce();
+    expect(warning).not.toHaveBeenCalled();
+  } finally {
+    vi.stubGlobal("navigator", previous);
+  }
+});
+
+it("a sign-out while the host's calendars are read ends the time comparison", async () => {
+  const live = await controller.repository.create(data(), []);
+  let active = true;
+  session.active = () => active;
+  refuse = () => {
+    active = false;
+    return undefined;
+  };
+  const reading = asked.length;
+  expect(await hostedTime(session, live)).toBeUndefined();
+  expect(asked.length).toBeGreaterThan(reading);
+  expect(asked.slice(reading).filter(isEntryDocument)).toEqual([]);
+});
+
+it("warns once that a guest's series doesn't fit a calendar, not on each opening", async () => {
+  const series = invitation({
+    startDate: new Date("2027-03-13T07:30Z"),
+    timeZone: "America/New_York",
+    repeats: "FREQ=DAILY;COUNT=3",
+  });
+  await answer(series, RSVP_RESPONSE.yes);
+  expect(warning).toHaveBeenCalledOnce();
+  expect(warning.mock.lastCall?.[0]).toMatch(/clock/i);
+  const count = asked.length;
+  await invitedCalendar(session).opened(series);
+  expect(warning).toHaveBeenCalledOnce();
+  expect(asked).toHaveLength(count);
+  expect(await entries()).toEqual([]);
+});
+
 it("can reopen a cancellation twice and follow the invitation when the host puts it back", async () => {
   await answer(invitation(), RSVP_RESPONSE.yes);
   const cancelled = invitation({ eventStatus: EVENT_STATUS.cancelled });
@@ -1020,50 +1198,53 @@ it("says when access is refused, including during Undo, without losing the reply
   expect(await entries()).toHaveLength(1);
 });
 
-it.each(["accept", "retry then accept", "retry then undo", "restore", "retry then restore"])(
-  "keeps a calendar entry when an earlier DELETE arrives after I %s",
-  async (choice) => {
-    const event = invitation();
-    await answer(event, RSVP_RESPONSE.yes);
-    const send = session.fetch;
-    let delayed: (() => Promise<number>) | undefined;
-    session.fetch = async (input, init) => {
-      if (delayed || init?.method !== "DELETE" || !isEntryDocument(String(input)))
-        return send(input, init);
-      const original = await send(input);
-      expect(new Headers(init.headers).get("If-Match")).toBe(original.headers.get("etag"));
-      const version = await original.text();
-      // Like a content-based ETag, the old version matches again if the bytes come back.
-      delayed = async () => {
-        const current = await send(input);
-        if (!current.ok || (await current.text()) !== version) return 412;
-        const headers = new Headers(init.headers);
-        headers.set("If-Match", current.headers.get("etag") as string);
-        return (await send(input, { ...init, headers })).status;
-      };
-      return new Response(null, { status: 504 });
+it.each([
+  "accept",
+  "retry then accept",
+  "retry then undo",
+  "restore",
+  "retry then restore",
+])("keeps a calendar entry when an earlier DELETE arrives after I %s", async (choice) => {
+  const event = invitation();
+  await answer(event, RSVP_RESPONSE.yes);
+  const send = session.fetch;
+  let delayed: (() => Promise<number>) | undefined;
+  session.fetch = async (input, init) => {
+    if (delayed || init?.method !== "DELETE" || !isEntryDocument(String(input)))
+      return send(input, init);
+    const original = await send(input);
+    expect(new Headers(init.headers).get("If-Match")).toBe(original.headers.get("etag"));
+    const version = await original.text();
+    // Like a content-based ETag, the old version matches again if the bytes come back.
+    delayed = async () => {
+      const current = await send(input);
+      if (!current.ok || (await current.text()) !== version) return 412;
+      const headers = new Headers(init.headers);
+      headers.set("If-Match", current.headers.get("etag") as string);
+      return (await send(input, { ...init, headers })).status;
     };
-    await answer(event, RSVP_RESPONSE.no);
-    expect(delayed).toBeDefined();
-    expect(warning).toHaveBeenCalledOnce();
-    const [copy] = (await loadTrash(session)).items;
-    if (!copy) throw new Error("Missing copy of the pending removal");
-    if (choice.startsWith("retry")) {
-      press(warning);
-      await afterAction(event.url);
-      expect(await entries()).toEqual([]);
-    }
-    if (choice.endsWith("accept")) await answer(event, RSVP_RESPONSE.yes);
-    else if (choice.endsWith("undo")) {
-      press(success);
-      await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
-    } else await restoreEvent(session, copy, calendars[0] as CalendarInfo);
-    expect(await entries()).toHaveLength(1);
-    const status = await delayed?.();
-    expect(await entries()).toEqual([[calendars[0]?.title, event.name]]);
-    expect(status).toBe(412);
-  },
-);
+    return new Response(null, { status: 504 });
+  };
+  await answer(event, RSVP_RESPONSE.no);
+  expect(delayed).toBeDefined();
+  expect(warning).toHaveBeenCalledOnce();
+  const [copy] = (await loadTrash(session)).items;
+  if (!copy) throw new Error("Missing copy of the pending removal");
+  if (choice.startsWith("retry")) {
+    press(warning);
+    await afterAction(event.url);
+    expect(await entries()).toEqual([]);
+  }
+  if (choice.endsWith("accept")) await answer(event, RSVP_RESPONSE.yes);
+  else if (choice.endsWith("undo")) {
+    press(success);
+    await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+  } else await restoreEvent(session, copy, calendars[0] as CalendarInfo);
+  expect(await entries()).toHaveLength(1);
+  const status = await delayed?.();
+  expect(await entries()).toEqual([[calendars[0]?.title, event.name]]);
+  expect(status).toBe(412);
+});
 
 it("keeps a later edit when the earlier Take it out is pressed and asks again", async () => {
   await answer(invitation(), RSVP_RESPONSE.yes);

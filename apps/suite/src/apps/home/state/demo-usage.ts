@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 
-/** The demo's own usage, as Settings counts it: samples shipped with the app use no storage. */
+/** The demo's own usage, as Settings counts it: every file at the size its listing reports. */
 export async function demoStorageUsage(): Promise<number | undefined> {
   try {
     const [{ getDemoPod }, { demoUsage }] = await Promise.all([

@@ -17,6 +17,7 @@ import { DatasetWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { isomorphicGraph, relocate } from "@/apps/drive/lib/client/rdf";
 import { lastAccessChange, OWNER_ONLY_TRUST_MS } from "./access-changes";
+import { isStrongEtag } from "./strong-etag";
 import { TRASH_ENTITY, TrashRecord, withoutTrashRecord } from "./trash-record";
 
 export const BIN_DAYS = 30;
@@ -93,9 +94,6 @@ const isDamaged = (error: unknown) =>
 const isGone = (error: unknown) => failedWith(error, "not-found");
 const uncertain = (error: unknown) => failedWith(error, "network", "server");
 
-export function strongVersion(etag: string | null): etag is string {
-  return etag !== null && /^"[\x21\x23-\x7E\x80-\xFF]*"$/.test(etag);
-}
 export function accessDenied(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -274,7 +272,7 @@ export function createBin<T>({
     if (!record) throw new TypeError("This deleted item can't be read.");
     if (
       record.original !== item.original ||
-      !strongVersion(item.etag) ||
+      !isStrongEtag(item.etag) ||
       (etag !== null && item.etag !== etag)
     )
       changed(item.url);
@@ -296,7 +294,7 @@ export function createBin<T>({
     }
   };
   const rejectPending = async (original: string, copy: string, etag: string | null) => {
-    if (!strongVersion(etag) || binFolder + (await copyName(original, etag)) === copy)
+    if (!isStrongEtag(etag) || binFolder + (await copyName(original, etag)) === copy)
       throw new BinMovePendingError();
   };
   const requireMoved = async (original: string, copy: string, action: "restore" | "remove") => {
@@ -315,7 +313,7 @@ export function createBin<T>({
     try {
       const { etag, dataset } = await read(url);
       if (
-        strongVersion(etag) &&
+        isStrongEtag(etag) &&
         (written === undefined || etag === written) &&
         isomorphicGraph(expected, dataset)
       )
@@ -336,7 +334,7 @@ export function createBin<T>({
       if (isGone(error)) return;
       throw error;
     }
-    if (!strongVersion(etag) || original.etag !== etag) changed(url);
+    if (!isStrongEtag(etag) || original.etag !== etag) changed(url);
     if (parse(url, original.dataset) === undefined) throw new TypeError("This item can't be read.");
     await open(true);
     const copy = binFolder + (await copyName(url, etag));
@@ -367,9 +365,9 @@ export function createBin<T>({
     };
     let claim = reserved?.etagSource === "response" ? reserved.etag : null;
     let reused = false;
-    if (!strongVersion(claim)) {
+    if (!isStrongEtag(claim)) {
       const existing = await read(copy);
-      if (!strongVersion(existing.etag)) changed(copy);
+      if (!isStrongEtag(existing.etag)) changed(copy);
       claim = existing.etag;
       if (!isomorphicGraph(reservation, existing.dataset)) {
         // The previous writer may already have sent a DELETE. Record that
@@ -389,7 +387,7 @@ export function createBin<T>({
         !isomorphicGraph(dataset, stored.dataset) ||
         // The source may itself describe this address. Verify the result can be restored.
         !decode(copy, stored.dataset) ||
-        !strongVersion(stored.etag) ||
+        !isStrongEtag(stored.etag) ||
         (made.etagSource === "response" && stored.etag !== made.etag)
       )
         changed(copy);
@@ -397,7 +395,7 @@ export function createBin<T>({
       // Another device may have finished this move while we held the reservation.
       if (!failedWith(error, "precondition-failed") || (await version(url)) !== "gone") throw error;
       const completed = await read(copy);
-      if (!strongVersion(completed.etag)) changed(copy);
+      if (!isStrongEtag(completed.etag)) changed(copy);
       matchingBackup(completed.dataset);
       return;
     }
@@ -473,7 +471,7 @@ export function createBin<T>({
           try {
             const { dataset, etag } = await read(url);
             const record = decode(url, dataset);
-            if (!record || !strongVersion(etag)) {
+            if (!record || !isStrongEtag(etag)) {
               unreadable++;
               continue;
             }

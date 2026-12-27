@@ -376,7 +376,7 @@ it("is saved as a file of its own type", () => {
   const made = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const click = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  downloadBlob("Idea.webm", sound());
+  downloadBlob("Idea.webm", sound(), undefined);
   expect(made.mock.calls[0]?.[0]).toMatchObject({ type: "audio/webm" });
   expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe("Idea.webm");
 });

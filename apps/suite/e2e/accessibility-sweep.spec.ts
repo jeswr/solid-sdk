@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fadedIn, seriousViolations } from "./axe-results";
@@ -97,13 +98,14 @@ for (const path of PAGES)
     ).toEqual([]);
     expect(await page.locator("h1").filter({ visible: true }).count()).toBeLessThanOrEqual(1);
     expect(await page.title()).toMatch(/Solid Suite$/);
-    // Text at 400% is a page 320 px wide: nothing but tables and canvases may scroll sideways.
-    await page.setViewportSize({ width: 320, height: 640 });
     const wider = () =>
       page.evaluate(() =>
         [document.documentElement, document.querySelector("main")].map((el) =>
           el ? el.scrollWidth - el.clientWidth : "missing",
         ),
       );
+    await expect.poll(wider).toEqual([0, 0]);
+    // Text at 400% is a page 320 px wide. Only tables and canvases may scroll sideways.
+    await page.setViewportSize({ width: 320, height: 640 });
     await expect.poll(wider).toEqual([0, 0]);
   });

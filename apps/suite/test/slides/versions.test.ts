@@ -1,12 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
-import { newDeck } from "@jeswr/solid-slides";
-import { expect, it } from "vitest";
+import { serialize } from "@jeswr/rdf-serialize";
+import { buildDeck, newDeck, newSlide, serializeDeck } from "@jeswr/solid-slides";
+import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
+import { DataFactory } from "n3";
+import { assert, expect, it, vi } from "vitest";
 import { connectSlides } from "../../src/apps/slides/lib/data/connect";
 import {
   DeckVersions,
   keepingVersions,
   VERSION_INTERVAL_MS,
 } from "../../src/apps/slides/lib/data/versions";
+import { SlidesStore } from "../../src/apps/slides/state/slides-store";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -35,9 +39,75 @@ const setup = async () => {
   const opened = await connectSlides(session);
   await opened.initialise();
   const versions = new DeckVersions(session, opened.container, () => state.time);
-  return { opened, versions, state, repository: keepingVersions(opened, versions) };
+  return { opened, versions, state, repository: keepingVersions(opened, versions), pod };
 };
 const named = (name: string) => ({ ...newDeck(), name });
+
+it("restores the earlier grouping, entrances and additional slide properties from version history", async () => {
+  const { opened, versions, repository, pod } = await setup();
+  const original = {
+    ...named("Garden"),
+    slides: [
+      {
+        ...newSlide("opening"),
+        pointByPoint: true,
+        body: "Plant\n\nWater",
+        objects: ["seed", "water"].map((id, index) => ({
+          id,
+          x: index * 200,
+          y: 50,
+          width: 150,
+          height: 80,
+          group: "garden",
+          text: id,
+          entrance: "fade",
+          entranceClick: 3,
+        })),
+      },
+    ],
+  };
+  const file = await opened.create(original);
+  const dataset = buildDeck(file.url, original);
+  const node = new TermWrapper(`${file.url}#slide-opening`, dataset, DataFactory);
+  SetFrom.subjectPredicate(
+    node,
+    "http://purl.org/dc/terms/subject",
+    TermAs.term,
+    TermFrom.itself,
+  ).add(DataFactory.literal("Spring planting", "en"));
+  const write = async (etag: string, body: string) => {
+    const response = await pod.fetch(file.url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle", "if-match": etag },
+      body,
+    });
+    expect(response.ok).toBe(true);
+  };
+  await write(file.etag, await serialize([...dataset]));
+  await versions.keep(file.url, { now: true });
+  // A previous release could save just the fields it understood.
+  const earlier = await opened.read(file.url);
+  await write(
+    earlier.etag,
+    await serializeDeck(file.url, { ...original, slides: [newSlide("opening")] }),
+  );
+  const [entry] = await versions.list(file.url);
+  assert.isDefined(entry);
+  const historic = await versions.open(file.url, entry);
+  const current = await opened.read(file.url);
+  const store = new SlidesStore(repository, [current], vi.fn());
+  try {
+    await versions.keep(file.url, { now: true });
+    expect(store.restoreVersion(file.url, current.deck, historic)).toBe(true);
+    await store.flush();
+    const restored = await opened.read(file.url);
+    expect(restored.deck.slides).toMatchObject(original.slides);
+    expect(await (await pod.fetch(file.url)).text()).toContain("Spring planting");
+    expect(await versions.list(file.url)).toHaveLength(2);
+  } finally {
+    store.dispose();
+  }
+});
 
 it("keeps what a save replaces, about every ten minutes, newest first", async () => {
   const { opened, versions, repository, state } = await setup();

@@ -134,7 +134,7 @@ function SendButton({ onSend, disabled }: { onSend: () => void; disabled: boolea
       aria-disabled={disabled || undefined}
       onClick={() => !disabled && onSend()}
     >
-      <Send aria-hidden="true" size={18} />
+      <Send className="suite-rtl-mirror" aria-hidden="true" size={18} />
       <span className="chat-send-label">Send</span>
     </Button>
   );

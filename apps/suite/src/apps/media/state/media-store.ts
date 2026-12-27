@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import {
   type MediaEntry,
+  type MediaListFile,
   MediaPrivacyError,
   type MediaRecord,
   type MediaRepository,
@@ -12,8 +13,16 @@ import {
   validateEntry,
 } from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
+import { listFrom, newLists, worksForLists } from "../lib/list-files";
 import { entryPatch } from "../lib/view";
 import type { ListStore } from "./list-store";
+
+/** The exact values a second press of Save can replace after the change was reported. */
+export class MediaItemChanged extends StorageError {
+  constructor(readonly current: MediaRecord) {
+    super("precondition-failed", { url: current.url ?? current.id, method: "PUT", status: 412 });
+  }
+}
 
 interface PendingEdit {
   generation: number;
@@ -21,6 +30,13 @@ interface PendingEdit {
   patch: Partial<MediaEntry>;
   initial?: MediaEntry | undefined;
   removed?: boolean;
+  conflict?: StorageError;
+}
+interface ListImportProgress {
+  total: number;
+  added: number;
+  skipped: number;
+  failed: string[];
 }
 export interface MediaImportJob {
   running: boolean;
@@ -28,9 +44,11 @@ export interface MediaImportJob {
   total: number;
   processed: number;
   imported: number;
+  keptDetails: number;
   skipped: number;
   failed: number;
   cancelled: boolean;
+  lists?: ListImportProgress;
   error?: "incomplete-library" | "owner-only";
 }
 export interface MediaSnapshot {
@@ -199,9 +217,21 @@ export class MediaStore {
    * read and the change applied to that, unless both changed the same field: then the error is
    * passed on and the latest version is shown. Other saves, or an import, may be going on.
    */
-  async change(id: string, patch: Partial<MediaEntry>): Promise<void> {
+  async change(
+    id: string,
+    patch: Partial<MediaEntry>,
+    expected?: Partial<MediaEntry>,
+  ): Promise<void> {
     const before = this.snapshot.records.find((record) => record.id === id);
-    if (!before) throw new Error("This item is no longer in the library");
+    if (!before)
+      throw new TypeError("This item is no longer on your shelf. You can copy your changes here.");
+    if (
+      expected &&
+      (Object.keys(expected) as (keyof MediaEntry)[]).some(
+        (key) => before.data[key] !== expected[key],
+      )
+    )
+      throw new MediaItemChanged(before);
     try {
       await this.save({ ...before.data, ...patch }, before);
     } catch (error) {
@@ -209,7 +239,9 @@ export class MediaStore {
       await this.readAgain(id);
       const latest = this.snapshot.records.find((record) => record.id === id);
       const fields = Object.keys(patch) as (keyof MediaEntry)[];
-      if (!latest || fields.some((field) => latest.data[field] !== before.data[field])) throw error;
+      if (!latest) throw error;
+      if (fields.some((field) => latest.data[field] !== before.data[field]))
+        throw new MediaItemChanged(latest);
       await this.save({ ...latest.data, ...patch }, latest);
     }
   }
@@ -281,10 +313,15 @@ export class MediaStore {
     this.pending.push(edit);
     ++this.readGeneration;
     this.publish();
-    const settled = this.queue.then(write).finally(() => {
-      this.pending = this.pending.filter((item) => item.generation !== edit.generation);
-      this.publish();
-    });
+    const settled = this.queue
+      .then(() => {
+        if (edit.conflict) throw edit.conflict;
+        return write();
+      })
+      .finally(() => {
+        this.pending = this.pending.filter((item) => item.generation !== edit.generation);
+        this.publish();
+      });
     this.queue = settled.then(
       () => {},
       () => {},
@@ -299,8 +336,14 @@ export class MediaStore {
     entries: readonly MediaEntry[],
     skipped = 0,
     own: ReadonlySet<MediaEntry> = new Set(),
+    importing?: { files: readonly MediaListFile[]; store: ListStore },
   ): Promise<MediaImportJob> {
     if (this.importController) throw new Error("An import is already running");
+    // A person can start writing a review on an optimistic new item.
+    // Wait for the import to give it a real URL and version before saving it.
+    const before = this.queue;
+    const finished = Promise.withResolvers<void>();
+    this.queue = finished.promise;
     const controller = new AbortController();
     this.importController = controller;
     ++this.readGeneration;
@@ -310,6 +353,7 @@ export class MediaStore {
       total: entries.length,
       processed: 0,
       imported: 0,
+      keptDetails: 0,
       skipped,
       failed: 0,
       cancelled: false,
@@ -320,9 +364,11 @@ export class MediaStore {
     const edits: PendingEdit[] = [];
     const targets = new Map<string, MediaRecord>();
     const ownEdits = new Set<PendingEdit>();
+    const keptDetails = new Set<PendingEdit>();
     try {
-      await this.queue;
+      await before;
       const repository = await this.repository;
+      const readLists = importing?.store.reading();
       const listing = await repository.load({ complete: true, signal: controller.signal });
       if (controller.signal.aborted || !this.active) return job;
       scan = {
@@ -330,17 +376,26 @@ export class MediaStore {
         connectorDiscoveryUnavailable: listing.connectorDiscoveryUnavailable ?? false,
         skipped: listing.skipped ?? [],
       };
-      if (listing.incomplete) {
-        job.error = "incomplete-library";
+      if (
+        listing.incomplete ||
+        (importing && (!listing.lists || listing.listsIncomplete || listing.listsUnsupported))
+      ) {
         throw new Error("Could not check the complete library for duplicates");
       }
-      // Prefer freshly observed ETags while retaining optimistic records' stable local IDs.
-      const records = new Map(
-        this.snapshot.records.map((record) => [record.url ?? record.id, record]),
+      readLists?.(listing);
+      const pendingLists = importing && {
+        ...importing,
+        fresh: newLists(importing.files, importing.store.getSnapshot().lists),
+      };
+      // Reuse local IDs, never old titles or uncommitted optimistic entries.
+      // Otherwise a deleted title can count as present or receive a list link.
+      const ids = new Map(
+        Array.from(this.baseline.values(), (record) => [record.url ?? record.id, record.id]),
       );
+      const records = new Map<string, MediaRecord>();
       for (const record of listing.records) {
         const key = record.url ?? record.id;
-        records.set(key, { ...record, id: records.get(key)?.id ?? record.id });
+        records.set(key, { ...record, id: ids.get(key) ?? record.id });
       }
       const byData = new Map([...records.values()].map((record) => [record.data, record]));
       const known = mediaImportIndex(byData.keys());
@@ -360,16 +415,13 @@ export class MediaStore {
                 ...target.data,
                 status: data.status,
                 finished: data.finished,
-                rating: data.rating ?? target.data.rating,
-                review: data.review ?? target.data.review,
+                rating: target.data.rating ?? data.rating,
+                review: target.data.review ?? data.review,
                 ...missingDetails(target.data, data),
               })
             : dated(data);
           known.add(data, isOwn);
-          if (target) {
-            targets.set(target.id, target);
-            this.baseline.set(target.id, target);
-          }
+          if (target) targets.set(target.id, target);
           const edit: PendingEdit = {
             id: target?.id ?? `new:${crypto.randomUUID()}`,
             generation: ++this.generation,
@@ -378,13 +430,34 @@ export class MediaStore {
           };
           edits.push(edit);
           if (isOwn) ownEdits.add(edit);
+          if (
+            target &&
+            (["review", "rating", "privateNote"] as const).some(
+              (field) => data[field] !== undefined && next[field] !== data[field],
+            )
+          )
+            keptDetails.add(edit);
         } catch {
           job.failed++;
           job.processed++;
         }
       }
       job.checking = false;
-      this.pending.push(...edits);
+      // Someone could have edited or deleted a title during the scan. Don't
+      // give that older intent a new version for fields changed elsewhere.
+      for (const edit of this.pending) {
+        const prior = this.baseline.get(edit.id);
+        const fresh = targets.get(edit.id);
+        if (!prior || !fresh) continue;
+        const changed = entryPatch(prior.data, fresh.data);
+        if (Object.keys(changed).some((key) => edit.removed || Object.hasOwn(edit.patch, key)))
+          edit.conflict = new StorageError("precondition-failed", {
+            url: prior.url ?? prior.id,
+            method: edit.removed ? "DELETE" : "PUT",
+          });
+      }
+      for (const [id, target] of targets) this.baseline.set(id, target);
+      this.pending = edits.concat(this.pending);
       publish();
       for (
         let offset = 0;
@@ -402,12 +475,14 @@ export class MediaStore {
                 // A claim allows one log of a work and date; Media's own file may hold several.
                 edit.initial && !ownEdits.has(edit) ? { importEntry: edit.initial } : undefined,
               );
+              records.set(saved.url ?? saved.id, saved);
               if (saved.alreadyImported) {
                 job.skipped++;
                 if (this.active) this.baseline.set(saved.id, saved);
               } else {
                 if (this.active) this.baseline.set(edit.id, { ...saved, id: edit.id });
                 job.imported++;
+                if (keptDetails.has(edit)) job.keptDetails++;
               }
             } catch (error) {
               if (error instanceof MediaPrivacyError) job.error = "owner-only";
@@ -420,8 +495,36 @@ export class MediaStore {
         this.pending = this.pending.filter((edit) => !settled.has(edit.generation));
         publish();
       }
+      // Lists must refer to the newly saved works. On a partial failure, keep them for the
+      // retry instead of creating a permanent list of placeholders under the same name.
+      if (pendingLists && !job.failed && !controller.signal.aborted) {
+        const { files, store, fresh } = pendingLists;
+        job.lists = {
+          total: files.length,
+          added: 0,
+          skipped: files.length - fresh.length,
+          failed: [],
+        };
+        const shelf = worksForLists([...records.values()]);
+        publish();
+        for (const file of fresh) {
+          if (controller.signal.aborted) break;
+          const progress: ListImportProgress = job.lists;
+          try {
+            await store.create(listFrom(file, shelf), file);
+            job.lists = { ...progress, added: progress.added + 1 };
+          } catch {
+            job.lists = { ...progress, failed: [...progress.failed, file.title] };
+          }
+          publish();
+        }
+      }
     } catch {
-      if (!controller.signal.aborted) job.failed += job.total - job.processed;
+      if (!controller.signal.aborted) {
+        // Individual writes report their own failures. A failed duplicate check stops the job.
+        job.error = "incomplete-library";
+        job.failed += job.total - job.processed;
+      }
     } finally {
       job.cancelled = controller.signal.aborted;
       job.running = false;
@@ -429,6 +532,7 @@ export class MediaStore {
       const remaining = new Set(edits.map((edit) => edit.generation));
       this.pending = this.pending.filter((edit) => !remaining.has(edit.generation));
       this.importController = undefined;
+      finished.resolve();
       publish();
     }
     return { ...job };

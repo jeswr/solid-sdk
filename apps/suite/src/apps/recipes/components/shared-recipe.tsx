@@ -298,7 +298,9 @@ export function SharedRecipe({
             recipe.note && (
               <section className="recipes-notes" aria-labelledby="recipe-notes-heading">
                 <h2 id="recipe-notes-heading">Their notes</h2>
-                <p className="recipes-note">{recipe.note}</p>
+                <p dir="auto" className="recipes-note">
+                  {recipe.note}
+                </p>
               </section>
             )
           }

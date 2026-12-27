@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** A workbook as pages: what the preview shows and what is printed. Reads only. */
 import { freePlace, type Rect, rectOf } from "../charts/place";
-import { type ChartPlace, type ChartSpec, readCharts } from "../charts/spec";
+import { type ChartPlace, type ChartSpec, drawableCharts } from "../charts/spec";
 import type { SheetEngine, Snapshot } from "../contract";
 import { parseA1 } from "../refs/notation";
 import { selectedArea, sheetArea } from "./area";
@@ -52,7 +52,7 @@ export function readRange(text: string): CellRange | undefined {
 
 /** Charts that nobody put anywhere go beside their cells, as on the screen. */
 function chartsOf(snapshot: Snapshot, sheet: ShownSheet): PrintedChart[] {
-  const here = readCharts(snapshot).charts.filter((chart) => chart.sheetId === sheet.id);
+  const here = drawableCharts(snapshot).filter((chart) => chart.sheetId === sheet.id);
   const layout = {
     sheetId: sheet.id,
     scale: 1,

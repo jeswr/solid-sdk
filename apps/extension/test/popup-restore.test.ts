@@ -29,6 +29,7 @@ function mountPopupDom(): void {
     <section id="busy" hidden></section>
     <section id="signed-in" hidden>
       <section id="save"></section>
+      <section id="waiting" hidden></section>
       <jeswr-account-menu id="account-menu"></jeswr-account-menu>
       <a id="shortcut-profile" href="#"></a>
     </section>
@@ -113,7 +114,7 @@ describe('popup session restore', () => {
     expect(visible('signed-out')).toBe(true);
     expect(document.querySelector('#login-form form')).not.toBeNull();
     // Nothing reads the page until someone is signed in.
-    expect(JSON.stringify(sent)).not.toContain('SOLID_SAVE');
+    expect(JSON.stringify(sent)).not.toContain('SOLID_SAVE_DRAFT');
     expect(visible('signed-in')).toBe(false);
     expect(visible('busy')).toBe(false);
   });

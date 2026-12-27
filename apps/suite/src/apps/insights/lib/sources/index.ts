@@ -1,25 +1,43 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { calendarDay, type Series, shiftDay } from "@jeswr/suite-insights";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { calendarDay, type Series } from "@jeswr/suite-insights";
 import { oneSourceADay } from "@/apps/health/lib/data/metrics";
+import type { Units } from "@/apps/health/lib/display-units";
 import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/pod-session";
 import { readCalendarEvents } from "../../sources/adapters/calendar";
-import { readHealthMeasurements } from "../../sources/adapters/health";
+import {
+  readHealthGoals,
+  readHealthMeasurements,
+  readWeightUnit,
+} from "../../sources/adapters/health";
 import { readMoods } from "../../sources/adapters/journal";
 import { readMoneyTransactions } from "../../sources/adapters/money";
 import { readMusicHistory } from "../../sources/adapters/music";
 import { readCompletedTasks } from "../../sources/adapters/tasks";
+import { startOfHistory } from "../history";
+import { measure } from "../measures";
 
+export interface Measure extends Series {
+  /** No readings travel with a hidden measure, or one waiting for a fresh read. */
+  suppressed?: "hidden" | "unread";
+  /** The current daily target in the same units as the points (steps or minutes). */
+  goal?: number;
+  /** The original readings, comparisons and thresholds stay in kilograms. */
+  weightUnit?: Units["weight"];
+}
 export interface Source {
   id: string;
   label: string;
   /** `off` is a person's choice; `unread` was off when the rest was read, and is wanted again. */
   status: "found" | "empty" | "error" | "off" | "unread";
   days: number;
-  series: Series[];
+  series: Measure[];
   message?: string;
+  /** Never substitute an older copy when the pod refused this read. */
+  denied?: true;
   droppedPoints?: number;
 }
 export interface SourceContext {
@@ -27,26 +45,34 @@ export interface SourceContext {
   now: Date;
   timeZone: string;
   signal?: AbortSignal;
+  /** Only when the longer Trends view was requested. */
+  year?: true;
   /** Sources the person has turned off: nothing of theirs is requested. */
   off?: readonly string[];
 }
 export interface SourceAdapter {
   id: string;
   label: string;
-  read(context: SourceContext): Promise<Series[]>;
+  read(context: SourceContext): Promise<Measure[]>;
 }
-function bounds(now: Date, paddingDays = 0) {
+function bounds(now: Date, year: boolean | undefined, paddingDays = 0) {
   const end = new Date(now);
   const start = new Date(now);
-  start.setUTCDate(start.getUTCDate() - 150 - paddingDays);
+  start.setUTCDate(start.getUTCDate() - (year ? 366 : 150) - paddingDays);
   end.setUTCDate(end.getUTCDate() + paddingDays);
   return { start, end };
 }
 export const healthSource: SourceAdapter = {
   id: "health",
   label: "Health",
-  async read({ session, now, timeZone, signal }) {
-    const rows = await readHealthMeasurements(session, bounds(now), signal);
+  async read({ session, now, timeZone, signal, year }) {
+    const rows = await readHealthMeasurements(session, bounds(now, year), signal);
+    const [weightUnit, goals] = await Promise.all([
+      rows.some((row) => row.kind === "weight") ? readWeightUnit(session, signal) : undefined,
+      rows.some((row) => row.kind === "steps" || row.kind === "sleep")
+        ? readHealthGoals(session, signal)
+        : undefined,
+    ]);
     // As in Health: a night belongs to the morning it ends, and a day's total has one source.
     const counted = (kind: "steps" | "sleep") =>
       oneSourceADay(
@@ -55,31 +81,27 @@ export const healthSource: SourceAdapter = {
         timeZone,
       ).counted;
     const days = new Map([...counted("steps"), ...counted("sleep")]);
-    return (
-      [
-        ["steps", "Steps", "steps", "sum", 1],
-        ["sleep", "Sleep", "min", "sum", 1 / 60],
-        ["heartRate", "Heart rate", "bpm", "mean", 1],
-        ["weight", "Weight", "kg", "last", 1],
-      ] as const
-    ).map(([kind, label, unit, aggregation, factor]) => ({
-      id: `health.${kind}`,
-      label,
-      unit,
-      aggregation,
+    return (["steps", "sleep", "heartRate", "weight"] as const).map((kind) => ({
+      ...measure(`health.${kind}`),
+      ...(kind === "steps" && goals?.steps && { goal: goals.steps }),
+      ...(kind === "sleep" && goals?.sleep && { goal: goals.sleep / 60 }),
+      ...(kind === "weight" && weightUnit && { weightUnit }),
       points: rows
-        .filter((p) => p.kind === kind && (aggregation !== "sum" || days.has(p)))
-        .map((p) => ({ at: days.get(p) ?? p.at, value: p.value * factor })),
+        .filter((p) => p.kind === kind && ((kind !== "steps" && kind !== "sleep") || days.has(p)))
+        .map((p) => ({
+          at: days.get(p) ?? p.at,
+          value: kind === "sleep" ? p.value / 60 : p.value,
+        })),
     }));
   },
 };
 export const moneySource: SourceAdapter = {
   id: "money",
   label: "Money",
-  async read({ session, now }) {
+  async read({ session, now, year }) {
     // Civil postings are compared as midnight UTC by Money. Include both local
     // boundary days here; loadSources trims the padded result to local days.
-    const all = await readMoneyTransactions(session, bounds(now, 1));
+    const all = await readMoneyTransactions(session, bounds(now, year, 1));
     const rows = all.filter((r) => !r.debitAccount && !r.creditAccount);
     const currencies = [...new Set(rows.map((r) => r.currency))].sort();
     return currencies.map((currency) => {
@@ -93,10 +115,7 @@ export const moneySource: SourceAdapter = {
         .reduce((latest, r) => (r.postingTime > latest ? r.postingTime : latest), "");
       if (points.length && points.every((p) => p.at < last)) points.push({ at: last, value: 0 });
       return {
-        id: `money.spending.${currency}`,
-        label: `Spending (${currency})`,
-        unit: currency,
-        aggregation: "sum",
+        ...measure(`money.spending.${currency}`),
         points,
       };
     });
@@ -105,14 +124,11 @@ export const moneySource: SourceAdapter = {
 export const musicSource: SourceAdapter = {
   id: "music",
   label: "Music",
-  async read({ session, now }) {
-    const rows = await readMusicHistory(session, bounds(now));
+  async read({ session, now, year }) {
+    const rows = await readMusicHistory(session, bounds(now, year));
     return [
       {
-        id: "music.listens",
-        label: "Music listens",
-        unit: "plays",
-        aggregation: "sum",
+        ...measure("music.listens"),
         points: rows.map((r) => ({ at: r.startTime, value: 1 })),
       },
     ];
@@ -125,10 +141,7 @@ export const tasksSource: SourceAdapter = {
     const points = await readCompletedTasks(session);
     return [
       {
-        id: "tasks.completed",
-        label: "Tasks completed",
-        unit: "tasks",
-        aggregation: "sum",
+        ...measure("tasks.completed"),
         points,
       },
     ];
@@ -137,14 +150,11 @@ export const tasksSource: SourceAdapter = {
 export const calendarSource: SourceAdapter = {
   id: "calendar",
   label: "Calendar",
-  async read({ session, now, timeZone }) {
-    const events = await readCalendarEvents(session, bounds(now, 1), timeZone);
+  async read({ session, now, timeZone, year }) {
+    const events = await readCalendarEvents(session, bounds(now, year, 1), timeZone);
     return [
       {
-        id: "calendar.events",
-        label: "Calendar events",
-        unit: "events",
-        aggregation: "sum",
+        ...measure("calendar.events"),
         points: events.map((e) => ({ at: e.data.start, value: 1 })),
       },
     ];
@@ -156,10 +166,7 @@ export const journalSource: SourceAdapter = {
   async read({ session }) {
     return [
       {
-        id: "journal.mood",
-        label: "Mood",
-        unit: "out of 5",
-        aggregation: "mean",
+        ...measure("journal.mood"),
         points: await readMoods(session),
       },
     ];
@@ -176,12 +183,18 @@ export const adapters = [
 
 const SOURCE_TIMEOUT_MS = 15_000;
 
-function cancellableFetch(fetch: typeof globalThis.fetch, signal: AbortSignal): typeof fetch {
+function cancellableFetch(
+  fetch: typeof globalThis.fetch,
+  signal: AbortSignal,
+  refused: () => void,
+): typeof fetch {
   return async (input, init) => {
     const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
     const combined = requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
     combined.throwIfAborted();
     const response = await fetch(input, { ...init, signal: combined });
+    // Readers can wrap an HTTP failure in their own domain error.
+    if (response.status === 401 || response.status === 403) refused();
     if (combined.aborted) {
       void response.body?.cancel().catch(() => {});
       combined.throwIfAborted();
@@ -190,11 +203,15 @@ function cancellableFetch(fetch: typeof globalThis.fetch, signal: AbortSignal): 
   };
 }
 
-async function readSource(reader: SourceAdapter, context: SourceContext) {
+async function readSource(reader: SourceAdapter, context: SourceContext, refused: () => void) {
   const controller = new AbortController();
   const signal = controller.signal;
-  const session = { ...context.session, fetch: cancellableFetch(context.session.fetch, signal) };
-  if (session.mode !== "demo") session.publicFetch = cancellableFetch(session.publicFetch, signal);
+  const session = {
+    ...context.session,
+    fetch: cancellableFetch(context.session.fetch, signal, refused),
+  };
+  if (session.mode !== "demo")
+    session.publicFetch = cancellableFetch(session.publicFetch, signal, refused);
   try {
     return await boundedRead(
       () => reader.read({ ...context, session, signal }),
@@ -213,15 +230,20 @@ export async function loadSources(
   readers: readonly SourceAdapter[] = adapters,
 ): Promise<Source[]> {
   const end = calendarDay(context.now, context.timeZone);
-  const start = shiftDay(end, -149);
+  const start = startOfHistory(end, context.year);
   return Promise.all(
     readers.map(async (reader): Promise<Source> => {
       if (context.off?.includes(reader.id))
         return { id: reader.id, label: reader.label, status: "off", days: 0, series: [] };
+      let denied = false;
       try {
         let droppedPoints = 0;
         const days = new Set<string>();
-        const series = (await readSource(reader, context)).map((s) => ({
+        const series = (
+          await readSource(reader, context, () => {
+            denied = true;
+          })
+        ).map((s) => ({
           ...s,
           points: s.points.filter((p) => {
             let day: string;
@@ -255,7 +277,10 @@ export async function loadSources(
           status: "error",
           days: 0,
           series: [],
-          message: "Couldn't read this. Check your connection, then refresh.",
+          ...(denied ? { denied: true } : {}),
+          message: denied
+            ? "Check that this account has access, then refresh."
+            : "Couldn't read this. Check your connection, then refresh.",
         };
       }
     }),

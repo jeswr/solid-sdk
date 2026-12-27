@@ -1,7 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AppIcon,
@@ -25,43 +28,51 @@ import { ArrowLeft, ImagePlus, Star, TableOfContents, Trash2 } from "lucide-reac
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
+import { ChipEditorTools, suiteChipExtension } from "@/components/chip-editor";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
+import { toastFailure } from "@/lib/load-failure";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import { chooseFiles } from "@/shell/pickers/pick";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
 import { plainFileHref } from "../../drive/lib/files/urls";
-import { editorActions } from "../editor/actions";
+import { addFootnote, editorActions, noteActions } from "../editor/actions";
 import { CLEAR_OF_BAR } from "../editor/bar-cover";
 import { copyDocument } from "../editor/copy";
+import { prepareReplacement } from "../editor/document-edit";
 import { documentImageConsent, documentScopedFetch } from "../editor/document-fetch";
-import { type DownloadFormat, downloadDocument } from "../editor/export-document";
+import { DraftStorageError, UnassignedDraftError } from "../editor/drafts";
+import type { DownloadFormat } from "../editor/export-document";
 import { editorExtensions } from "../editor/extensions";
 import { focusDocument } from "../editor/focus";
+import { footnoteAtCaret, footnoteShortcut, footnoteStorage } from "../editor/footnotes";
 import { imageTransfer, type RichImageTransfer } from "../editor/image-transfer";
-import { convertImport, uploadImportImage } from "../editor/import-document";
 import { insertPictures, type UndescribedPicture } from "../editor/insert-pictures";
 import { pasteMarkdown } from "../editor/paste-text";
 import type { DocumentPersistence } from "../editor/persistence";
 import { printDocument } from "../editor/print-document";
+import { useActiveNote } from "../hooks/use-active-note";
 import { useAutoTitle } from "../hooks/use-auto-title";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocument } from "../hooks/use-document";
 import { useDocumentComments } from "../hooks/use-document-comments";
+import { useDocumentLive } from "../hooks/use-document-live";
 import { useDocumentSharing } from "../hooks/use-document-sharing";
 import { formattingState, useStableHandlers } from "../hooks/use-editor-changes";
 import { useLightPage } from "../hooks/use-light-page";
 import { returnToList } from "../hooks/use-list-place";
 import { useNow } from "../hooks/use-now";
+import { usePageView } from "../hooks/use-page-view";
 import { useStarred } from "../hooks/use-starred";
 import { commentNavigationKey } from "../lib/editor/comment-navigation";
+import { embedFootnotes, withFootnotes } from "../lib/editor/footnotes";
 import {
   deviceSaveStatus,
   editorShortcut,
@@ -71,9 +82,9 @@ import {
   slashQuery,
   validateImage,
 } from "../lib/editor/logic";
-import { embedPageSetup, readPageSetup } from "../lib/editor/page-setup";
+import { embedPageSetup, readPageSetup, withFileSetup } from "../lib/editor/page-setup";
 import { collabHint } from "../lib/editor/poll-merge";
-import { suggestionAction, suggestionKey } from "../lib/editor/suggestions";
+import { suggestionKey } from "../lib/editor/suggestions";
 import { versionDisabledReason } from "../lib/editor/versions";
 import { docContainerUrls } from "../lib/model/layout";
 import { DocsError, DocsSidebar, DocumentSkeleton } from "./common";
@@ -82,12 +93,14 @@ import { EditorMenubar } from "./editor-menubar";
 import { CountPopover, LinkPopover, WordPill } from "./editor-popovers";
 import { BlockSelect, CommentButton, EditorToolbar, ToolButton } from "./editor-toolbar";
 import { FindBar } from "./find-bar";
+import { Footnotes, FootnoteToolbar } from "./footnotes";
 import { ImageUpload } from "./image-upload";
 import { ImportDialog } from "./import-dialog";
 import { InlineTitle } from "./inline-title";
 import { LinkBubble } from "./link-bubble";
 import { OutlinePane } from "./outline-pane";
-import { PageSetupDialog, PageSetupStyle } from "./page-setup";
+import { PageCount } from "./page-count";
+import { PageSetupDialog, usePageSetup } from "./page-setup";
 import { PictureDescription } from "./picture-description";
 import { CollabNotice, SaveIndicator } from "./save-indicator";
 import { SlashMenu, type SlashPosition } from "./slash-menu";
@@ -113,6 +126,14 @@ function offerFormatting({ view, element }: { view: EditorView; element: HTMLEle
   if (!view.hasFocus() && !element.contains(document.activeElement)) return false;
   if (to - from === 1 && $from.nodeAfter?.type.name === "chip") return false;
   return !(selection instanceof TextSelection) || doc.textBetween(from, to).length > 0;
+}
+/** A reader allowed to comment gets one action on selected text. */
+function offerComment({ view, element }: { view: EditorView; element: HTMLElement }) {
+  const { from, to } = view.state.selection;
+  return (
+    (view.hasFocus() || element.contains(document.activeElement)) &&
+    !!view.state.doc.textBetween(from, to).trim()
+  );
 }
 /** Page-level shortcuts stand down for handled keys and keys typed in a dialog or menu. */
 export function behindOverlay(event: KeyboardEvent): boolean {
@@ -147,7 +168,19 @@ export function DocumentEditor({
     () => (resource ? accessRequestProps(session, resource, capabilities) : undefined),
     [session, resource, capabilities],
   );
+  if (!resource && error instanceof UnassignedDraftError)
+    return (
+      <AppFrame app="docs" flush sidebar={<DocsSidebar />}>
+        <DocsError title="Save this draft to your current pod?">
+          <p>This older draft is on this device. It has no pod selected.</p>
+          <p>Resuming will save it to {session.storageUrl} when you’re online.</p>
+          <Button onClick={recover}>Resume and save here</Button>
+          <Link href="/docs">Back to documents</Link>
+        </DocsError>
+      </AppFrame>
+    );
   if (error) {
+    const elsewhere = error instanceof DraftStorageError;
     const grant = resource && sharedLinkGrant(session, resource, error);
     const forbidden = error instanceof Error && "status" in error && error.status === 403;
     const missing =
@@ -157,13 +190,15 @@ export function DocumentEditor({
       <AppFrame app="docs" flush sidebar={<DocsSidebar />}>
         <DocsError
           title={
-            missing
-              ? "This document isn't here any more"
-              : forbidden
-                ? "You don't have access to this"
-                : grant
-                  ? "This document is private"
-                  : "We couldn't open this document"
+            elsewhere
+              ? "This draft belongs to another pod"
+              : missing
+                ? "This document isn't here any more"
+                : forbidden
+                  ? "You don't have access to this"
+                  : grant
+                    ? "This document is private"
+                    : "We couldn't open this document"
           }
         >
           {grant && (
@@ -174,7 +209,8 @@ export function DocumentEditor({
               onGranted={withAccount}
             />
           )}
-          {!missing && !forbidden && !grant && (
+          {elsewhere && <p>Open the pod where you started it to carry on writing.</p>}
+          {!elsewhere && !missing && !forbidden && !grant && (
             <Button onClick={recover}>Open last saved copy</Button>
           )}
           {resource && !missing && !forbidden && !grant && (
@@ -352,11 +388,15 @@ function HydratedEditor({
   }, [outline]);
   const [zoom, setZoom] = useState(100);
   const page = useLightPage();
+  const storedPage = usePageSetup(runtime.doc);
+  const setup = runtime.blankPaper ?? storedPage;
+  const pageView = usePageView(!!setup.paper);
   const [slash, setSlash] = useState<SlashPosition | null>(null);
   const [imageDetails, setImageDetails] = useState(false);
   const [undescribed, setUndescribed] = useState<readonly UndescribedPicture[]>([]);
   const describedAll = useCallback(() => setUndescribed([]), []);
   const [busy, setBusy] = useState(false);
+  const [moving, setMoving] = useState(false);
   const handlers = useRef({
     image: (_file: File, _transfer?: RichImageTransfer): boolean => false,
     transfer: (_transfer: DataTransfer | null, _position?: number): boolean => false,
@@ -456,6 +496,7 @@ function HydratedEditor({
     },
     [runtime],
   );
+  const { note, setNote, noteFormatting } = useActiveNote(editor, history || runtime.readOnly);
   const nameByHand = useAutoTitle(runtime, editor);
   const comments = useDocumentComments(runtime, editor);
   // Window-level shortcuts read the latest comment controls and history state.
@@ -503,7 +544,7 @@ function HydratedEditor({
   useEffect(() => {
     const outsideKeys = (event: KeyboardEvent) => {
       // An open dialog or menu owns the keyboard: nothing moves behind it.
-      if (behindOverlay(event)) return;
+      if (moving || behindOverlay(event)) return;
       if (
         (event.ctrlKey || event.metaKey) &&
         event.altKey &&
@@ -541,7 +582,7 @@ function HydratedEditor({
     };
     addEventListener("keydown", outsideKeys);
     return () => removeEventListener("keydown", outsideKeys);
-  }, []);
+  }, [moving]);
   useEffect(() => {
     if (!editor) return;
     // A keyboard that comes up shortens the page: keep the line it is for in view.
@@ -619,6 +660,7 @@ function HydratedEditor({
     }
   };
   handlers.current.key = (event) => {
+    if (moving) return false;
     if (
       (event.ctrlKey || event.metaKey) &&
       event.altKey &&
@@ -638,6 +680,15 @@ function HydratedEditor({
         return true;
       }
       return false;
+    }
+    const footnote = footnoteShortcut(event);
+    if (footnote && editor) {
+      event.preventDefault();
+      const beside = footnoteAtCaret(editor);
+      if (footnote === "insert" && !runtime.readOnly) addFootnote(editor);
+      if (footnote === "go" && beside)
+        footnoteStorage(editor).open?.(beside, { type: !runtime.readOnly });
+      return true;
     }
     const action = editorShortcut(
       event.key,
@@ -662,6 +713,14 @@ function HydratedEditor({
     }
     return false;
   };
+  /** In a note Escape goes back to its sign, and comments have no place. */
+  const noteKeys = useCallback(
+    (event: KeyboardEvent) =>
+      !!editorShortcut(event.key, event.ctrlKey || event.metaKey, event.shiftKey, event.altKey) &&
+      handlers.current.key(event),
+    [],
+  );
+  const wholeJson = () => (editor ? withFootnotes(editor.getJSON(), runtime.doc) : undefined);
   const { starred, toggle } = useStarred();
   const now = useNow();
   const status = saveStatus(
@@ -683,12 +742,16 @@ function HydratedEditor({
     setBusy(true);
     try {
       await task();
-    } catch {
-      toast.error("We couldn't complete that action. Please try again.");
+    } catch (cause) {
+      toastFailure(cause, "We couldn't complete that action. Please try again.");
     } finally {
       setBusy(false);
     }
   };
+  // A copy matters most when the connection is gone, so have what makes one before that.
+  useEffect(() => {
+    if (editor) void import("../editor/export-document").catch(() => {});
+  }, [editor]);
   const opens = {
     link: () => setLink(true),
     image: () => chooseFiles(fileRef.current, { maxBytes: 20 * 1024 * 1024 }),
@@ -706,15 +769,20 @@ function HydratedEditor({
     pageSetup: () => setSettingPage(true),
     download: (format: DownloadFormat) =>
       void act(async () => {
-        if (!editor) return;
+        const json = wholeJson();
+        if (!json) return;
+        const page = runtime.blankPaper ?? readPageSetup(runtime.doc);
+        const images = documentImageConsent(runtime);
+        const resource = runtime.stored?.url;
+        const { downloadDocument } = await import("../editor/export-document");
         const message = await downloadDocument(
-          editor.getJSON(),
+          json,
           title,
           format,
           runtime.session,
-          runtime.stored?.url,
-          documentImageConsent(runtime),
-          readPageSetup(runtime.doc),
+          resource,
+          images,
+          page,
         );
         toast.success(message);
       }),
@@ -725,17 +793,20 @@ function HydratedEditor({
     share: sharing.open,
     copy: () =>
       void act(async () => {
+        if (!mayLeave()) return;
         await runtime.flush();
         if (!runtime.stored) return;
         const copy = await copyDocument(
           runtime.store,
           runtime.stored,
           runtime.session,
-          editor?.getJSON(),
+          wholeJson(),
+          { page: runtime.blankPaper ?? readPageSetup(runtime.doc) },
         );
         router.push(`/docs/d/${encodeRef(copy.url)}`);
       }),
     keepCopy: () => {
+      if (!mayLeave()) return;
       setBusy(true);
       void runtime
         .keepChangesAsCopy()
@@ -750,28 +821,58 @@ function HydratedEditor({
       titleRef.current?.select();
     },
     remove: () => {
-      if (busy) return;
+      if (busy || !mayLeave()) return;
       void act(async () => {
-        if (!runtime.stored) return;
-        await runtime.flush();
-        const { url } = runtime.stored;
-        const document = { url, title: runtime.title };
-        const moved = await trashDocumentsWithUndo([document], runtime.session, (restored) => {
-          const back = restored.get(url);
-          if (back) router.push(`/docs/d/${encodeRef(back)}`);
-        });
-        if (!moved.length) return;
-        if (starred.includes(url)) toggle(url);
-        router.push("/docs");
+        if (!runtime.stored || !editor) return;
+        const { url, data } = runtime.stored;
+        setMoving(true);
+        try {
+          // A flush can leave a retry queued. Never move the last save away
+          // from an outstanding edit, or follow a replacement to a new file.
+          await runtime.flush();
+          if (editor.isDestroyed || runtime.session.active?.() === false) return;
+          if (
+            !runtime.online ||
+            runtime.readOnly ||
+            runtime.trashed ||
+            runtime.state !== "saved" ||
+            runtime.hasUnsentChanges ||
+            runtime.conflict ||
+            runtime.accessConflict ||
+            runtime.refused ||
+            runtime.stored?.url !== url ||
+            runtime.stored.data?.instanceId !== data?.instanceId
+          ) {
+            toast.error("Check that your changes are saved before deleting this document.");
+            return;
+          }
+          const document = {
+            url,
+            title: runtime.title,
+            instanceId: data?.instanceId,
+            etag: runtime.stored.etag ?? null,
+          };
+          const moved = await trashDocumentsWithUndo([document], runtime.session, (restored) => {
+            const back = restored.get(url);
+            if (back) router.push(`/docs/d/${encodeRef(back)}`);
+          });
+          if (!moved.length) return;
+          if (starred.includes(url)) toggle(url);
+          if (!editor.isDestroyed) router.push("/docs");
+        } finally {
+          setMoving(false);
+        }
       });
     },
     help: () => setHelp(true),
     setLightPage: page.choose,
+    setPageView: pageView.choose,
   });
   // Rendering every menu and button for each letter typed made long documents lag, so the
   // controls are built again only when something they show has changed.
   // biome-ignore lint/correctness/useExhaustiveDependencies: formatting stands for the editor's state
   const actions = useMemo(() => {
+    if (editor && note) return noteActions(note, editor, controls);
     const list = editor ? editorActions(editor, controls) : [];
     if (editor?.isActive("image"))
       list.push({
@@ -782,12 +883,13 @@ function HydratedEditor({
         run: controls.details,
       });
     return list;
-  }, [editor, controls, formatting]);
+  }, [editor, note, controls, formatting, noteFormatting]);
   const selectionTool = (label: string) => {
     const action = actions.find((candidate) => candidate.label === label);
     return action && <ToolButton key={label} action={action} mac={mac} />;
   };
-  const { online, readOnly } = runtime;
+  const { online } = runtime;
+  const readOnly = runtime.readOnly || moving;
   const draft = !runtime.stored;
   const versionReason = versionDisabledReason(!draft, readOnly, online);
   const menubar = useMemo(
@@ -795,6 +897,7 @@ function HydratedEditor({
       editor && (
         <EditorMenubar
           editor={editor}
+          note={note}
           actions={actions}
           mac={mac}
           online={online}
@@ -813,10 +916,12 @@ function HydratedEditor({
           addComment={controls.comment}
           {...controls}
           setLightPage={page.dark ? controls.setLightPage : undefined}
+          pageView={{ view: pageView.view, supported: pageView.supported }}
         />
       ),
     [
       editor,
+      note,
       actions,
       mac,
       online,
@@ -832,11 +937,20 @@ function HydratedEditor({
       controls,
       page.light,
       page.dark,
+      pageView.view,
+      pageView.supported,
     ],
   );
   const toolbar = useMemo(
     () =>
-      editor && (
+      editor &&
+      (note ? (
+        <FootnoteToolbar
+          actions={actions}
+          mac={mac}
+          back={() => note.commands.keyboardShortcut("Escape")}
+        />
+      ) : (
         <EditorToolbar
           editor={editor}
           actions={actions}
@@ -854,10 +968,11 @@ function HydratedEditor({
             />
           }
         />
-      ),
-    [editor, actions, mac, online, zoom, comments.reason, suggesting, controls],
+      )),
+    [editor, note, actions, mac, online, zoom, comments.reason, suggesting, controls],
   );
   const collaboration = runtime.collaboration?.mode ?? "poll";
+  const live = useDocumentLive(runtime);
   const connected = !!runtime.stored && online && !readOnly && !runtime.trashed;
   return (
     <div className="docs-editor-shell" data-outline={outline ? "open" : "closed"}>
@@ -868,11 +983,11 @@ function HydratedEditor({
         open={fromTemplate}
         onOpenChange={setFromTemplate}
       />
-      <PageSetupStyle doc={runtime.doc} />
       {settingPage && (
         <PageSetupDialog
           doc={runtime.doc}
-          save={(next, before) => runtime.setPage(next, before)}
+          initial={setup}
+          save={(next, before) => runtime.setPage(next, before, editor)}
           close={() => setSettingPage(false)}
           done={() => {
             if (editor) focusDocument(editor, { scrollIntoView: false });
@@ -894,7 +1009,10 @@ function HydratedEditor({
               body: await serializeTurtle(
                 buildDocument(resource, {
                   title,
-                  body: embedPageSetup(editor?.getHTML() ?? "", readPageSetup(runtime.doc)),
+                  body: embedPageSetup(
+                    embedFootnotes(editor?.getHTML() ?? "", runtime.doc),
+                    runtime.blankPaper ?? readPageSetup(runtime.doc),
+                  ),
                   creator: runtime.session.webId,
                 }),
               ),
@@ -916,15 +1034,18 @@ function HydratedEditor({
               className="docs-back"
               aria-label="Back to documents"
               onClick={returnToList}
+              onNavigate={(event) => {
+                if (!mayLeave()) event.preventDefault();
+              }}
             >
-              <ArrowLeft aria-hidden="true" size={20} />
+              <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" size={20} />
             </Link>
             <span className="docs-title-icon">
               <AppIcon app="docs" size={32} decorative />
             </span>
             <InlineTitle
               title={title}
-              readOnly={runtime.readOnly || history}
+              readOnly={readOnly || history}
               inputRef={titleRef}
               stage={(value) => {
                 setTitle(value);
@@ -967,35 +1088,33 @@ function HydratedEditor({
               }
               detail={connected ? collabHint(collaboration) : undefined}
             />
-            {connected && (
-              <>
-                <CollabNotice mode={collaboration} />
-                {runtime.collaboration?.mode === "live" && (
-                  <DocumentPresence
-                    editor={editor}
-                    session={runtime.session}
-                    awareness={runtime.collaboration.provider.awareness}
-                  />
-                )}
-              </>
-            )}
+            {connected && <CollabNotice mode={collaboration} />}
+            <DocumentPresence editor={editor} session={runtime.session} awareness={live} />
             {runtime.state === "failed" && !runtime.conflict && !runtime.refused && (
               <Button variant="link" onClick={() => setWhy(true)}>
                 Why?
               </Button>
             )}
-            {!history && comments.controls}
-            {sharing.button}
+            <div className="docs-editing-controls" inert={moving}>
+              {!history && comments.controls}
+              {sharing.button}
+            </div>
           </>
         }
       >
-        {menubar}
+        <div className="docs-editing-controls" inert={moving}>
+          {menubar}
+        </div>
         {sharing.dialog}
         {importing && editor && (
           <ImportDialog
             replace
             close={() => setImporting(false)}
             run={async (file, progress) => {
+              const replace = prepareReplacement(runtime, editor);
+              const { convertImport, uploadImportImage } = await import(
+                "../editor/import-document"
+              );
               const imported = await convertImport(
                 file,
                 runtime.session,
@@ -1011,16 +1130,8 @@ function HydratedEditor({
                 },
                 progress,
               );
-              // setContent is one Yjs transaction and remains undoable through Collaboration.
-              // Tagged so suggesting mode neither blocks nor rewrites a whole-document import.
-              editor
-                .chain()
-                .setMeta(suggestionAction, true)
-                .setMeta("suiteChipImport", true)
-                .setContent(imported.json)
-                .run();
-              const page = readPageSetup(runtime.doc);
-              if (imported.page) runtime.setPage({ ...page, ...imported.page }, page);
+              const page = runtime.blankPaper ?? readPageSetup(runtime.doc);
+              replace(imported.json, imported.page && withFileSetup(page, imported.page));
               return { skipped: imported.skipped, done: () => focusDocument(editor) };
             }}
           />
@@ -1043,10 +1154,14 @@ function HydratedEditor({
           <div className="docs-view-only">
             <p>
               {openWithAccount
-                ? "View only. If its owner made you an editor, open it with your account to edit."
-                : runtime.stored?.url.startsWith(runtime.session.storageUrl)
-                  ? "View only. This document was made in an older version of Docs. Make a copy to edit it."
-                  : "View only. You can read, copy and download it. Ask its owner if you need to edit."}
+                ? "View only. If its owner made you an editor or a commenter, open it with your account."
+                : comments.canPost
+                  ? "You can comment. Select some text to add a comment."
+                  : comments.offerPost
+                    ? "You can read this document. Select text to try adding a comment."
+                    : runtime.stored?.url.startsWith(runtime.session.storageUrl)
+                      ? "View only. This document was made in an older version of Docs. Make a copy to edit it."
+                      : "View only. You can read, copy and download it. Ask its owner if you need to edit."}
             </p>
             {openWithAccount && (
               <Button size="sm" onClick={() => setAskingAccount(true)}>
@@ -1063,7 +1178,7 @@ function HydratedEditor({
             <DialogContent>
               <DialogTitle>Open with your account</DialogTitle>
               <DialogDescription>
-                You can edit this document if its owner made you an editor.
+                You can edit or comment if the owner gave you access.
               </DialogDescription>
               <OpenSharedLink
                 {...openWithAccount}
@@ -1073,11 +1188,13 @@ function HydratedEditor({
             </DialogContent>
           </Dialog>
         )}
-        {!readOnly && !history && toolbar}
-        {find && editor && !history && (
-          <FindBar editor={editor} close={() => setFind(false)} inputRef={findRef} />
-        )}
-        <div className="docs-writing-area">
+        <div className="docs-editing-controls" inert={moving}>
+          {!runtime.readOnly && !history && toolbar}
+          {find && editor && !history && (
+            <FindBar editor={editor} close={() => setFind(false)} inputRef={findRef} />
+          )}
+        </div>
+        <div className="docs-writing-area" inert={moving}>
           {outline && !history && (
             <aside className="docs-outline-pane" aria-label="Document outline pane">
               <OutlinePane
@@ -1112,7 +1229,10 @@ function HydratedEditor({
               title={title}
               zoom={zoom}
               lightPage={page.light}
+              setup={setup}
+              pages={pageView.pages}
               open={history}
+              moving={moving}
               close={closeHistory}
               naming={namingVersion}
               closeNaming={closeNamingVersion}
@@ -1122,22 +1242,34 @@ function HydratedEditor({
               initialVersion={historyRoute ? (params.get("version") ?? undefined) : undefined}
               onSelect={selectVersion}
               nameVersion={() => setNamingVersion(true)}
+              footnotes={
+                <Footnotes
+                  editor={editor}
+                  document={runtime.doc}
+                  editable={!readOnly && !history}
+                  suggesting={suggesting}
+                  keys={noteKeys}
+                  active={setNote}
+                />
+              }
             />
           ) : (
             <DocumentSkeleton message="Syncing…" />
           )}
           {!history && comments.sidebar}
         </div>
-        {editor && !runtime.readOnly && !history && (
+        {editor && (!readOnly || comments.offerPost) && !history && (
           <BubbleMenu
             editor={editor}
             updateDelay={160}
             className="docs-bubble"
-            shouldShow={offerFormatting}
+            shouldShow={runtime.readOnly ? offerComment : offerFormatting}
             options={smallScreen() ? BUBBLE_BELOW : BUBBLE_ABOVE}
           >
             <div role="toolbar" aria-label="Selection formatting">
-              {editor.isActive("image") ? (
+              {runtime.readOnly ? (
+                <CommentButton label="Comment" run={controls.comment} reason={comments.reason} />
+              ) : editor.isActive("image") ? (
                 <>
                   {["Align left", "Align centre", "Align right"].map(selectionTool)}
                   {selectionTool("Link")}
@@ -1179,10 +1311,10 @@ function HydratedEditor({
             image={opens.image}
           />
         )}
-        {editor && !runtime.readOnly && !history && (
+        {editor && !readOnly && !history && (
           <SuggestionPopover editor={editor} session={runtime.session} />
         )}
-        {editor && resolveAll !== null && !runtime.readOnly && !history && (
+        {editor && resolveAll !== null && !readOnly && !history && (
           <ResolveAllSuggestions
             editor={editor}
             accept={resolveAll}
@@ -1190,7 +1322,11 @@ function HydratedEditor({
           />
         )}
         {link && editor && (
-          <LinkPopover editor={editor} session={runtime.session} close={() => setLink(false)} />
+          <LinkPopover
+            editor={note ?? editor}
+            session={runtime.session}
+            close={() => setLink(false)}
+          />
         )}
         {count && editor && (
           <CountPopover
@@ -1212,11 +1348,7 @@ function HydratedEditor({
         {!!undescribed.length && editor && !readOnly && !history && (
           <PictureDescription editor={editor} pictures={undescribed} close={describedAll} />
         )}
-        <span role="status" className="sr-only">
-          {undescribed.length
-            ? "Picture added. To describe it for people who can't see it, select it and choose Alt text."
-            : ""}
-        </span>
+        {pageView.pages && editor && !history && <PageCount editor={editor} />}
         {pinned && editor && <WordPill editor={editor} open={() => setCount(true)} />}
         <input
           ref={fileRef}
@@ -1227,7 +1359,9 @@ function HydratedEditor({
           accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
           onChange={(event) => {
             const file = event.target.files?.[0];
-            if (file) handlers.current.image(file);
+            // A file picker can leave focus on this hidden control. Return
+            // to the writing position now so Tab reaches the description.
+            if (file && handlers.current.image(file) && editor) focusDocument(editor);
             event.target.value = "";
           }}
         />

@@ -303,6 +303,38 @@ it("discards one draft and what it was recovered from, and leaves the others", (
   expect(persist).toHaveBeenLastCalledWith([{ ...entry, note: other }]);
 });
 
+it("drops only the reviewed words and only after successful device cleanup", () => {
+  const beforeDiscard = vi.fn().mockImplementationOnce(() => {
+    throw new Error("Still saved");
+  });
+  const entry = { note, draft, status: "conflict" as const };
+  const pending = createPendingDrafts({ initial: [entry], persist: vi.fn(), beforeDiscard });
+  expect(() => pending.discard(note.url, { ...draft, title: "Older" })).toThrow("changed");
+  expect(beforeDiscard).not.toHaveBeenCalled();
+  expect(() => pending.discard(note.url, draft)).toThrow("Still saved");
+  expect(pending.get(note.url)).toBe(entry);
+  pending.discard(note.url, draft);
+  expect(pending.get(note.url)).toBeUndefined();
+  expect(beforeDiscard).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a conflict's base while typing and resumes a refused draft only with write access", async () => {
+  const base = { ...draft, title: "Original local title" };
+  const { pending } = fixture([{ note, draft, base, status: "conflict" }]);
+  const save = vi.fn(async () => ({ ...note, etag: '"v2"' }));
+  const edited = { ...draft, title: "Edited" };
+  pending.change(note, edited, save);
+  expect(pending.get(note.url)).toMatchObject({ draft: edited, base, status: "conflict" });
+  pending.bind({ ...note, readOnly: true }, save);
+  await pending.retry();
+  expect(save).not.toHaveBeenCalled();
+  expect(pending.get(note.url)?.status).toBe("read-only");
+  pending.bind({ ...note, readOnly: false }, save);
+  expect(pending.get(note.url)?.status).toBe("saving");
+  await pending.retry();
+  expect(save).toHaveBeenCalledWith({ ...note, readOnly: false }, edited, note.etag);
+});
+
 it("keeps theirs in the history where the two texts can't be compared, or mine was a restore", () => {
   const theirs = { ...note, body: "<table><tr><td>Theirs</td></tr></table>", etag: '"v2"' };
   const restore = { ...draft, preserveCurrent: true };
@@ -314,4 +346,16 @@ it("keeps theirs in the history where the two texts can't be compared, or mine w
   inBrowser.resolve(theirs, true);
   vi.unstubAllGlobals();
   expect(inBrowser.get(note.url)?.draft).toEqual(restore);
+});
+
+it("only releases an adopted draft once when loading the pod version", () => {
+  const saved = vi.fn();
+  const pending = createPendingDrafts({
+    initial: [{ note, draft, status: "conflict" }],
+    persist: vi.fn(),
+    saved,
+  });
+  pending.resolve({ ...note, etag: '"new"' }, false);
+  pending.discard(note.url);
+  expect(saved).toHaveBeenCalledExactlyOnceWith(note.url);
 });

@@ -14,6 +14,7 @@ import {
   test,
 } from "../fixtures/notes";
 import { historySettled } from "../history";
+import { keyboardOverlay, panKeyboard } from "../touch";
 
 /** A 2 by 2 red PNG, which every browser can draw. */
 function photo() {
@@ -73,7 +74,7 @@ test.describe("on a phone or tablet", () => {
     };
     await pick(true);
     await drawn(page.locator(".notes-capture-images img"));
-    await expect(page.getByRole("button", { name: "Choose from Drive or Photos" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Photos or Drive" })).toBeVisible();
     await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Coastal walk");
     await page.getByRole("textbox", { name: "Description of image 1" }).fill("The headland");
     await page.getByRole("button", { name: "Close", exact: true }).tap();
@@ -132,9 +133,19 @@ test.describe("on a phone or tablet", () => {
     await historySettled(page);
     await page.reload();
     const dialog = await openNote(page, "Field notes");
-    await expect(dialog.getByRole("textbox", { name: "Note body" })).toContainText(
-      "Observation 60",
-    );
+    const words = dialog.getByRole("textbox", { name: "Note body" });
+    await expect(words).toContainText("Observation 60");
+    // Close stays in reach while writing in the note, also when the phone moves the page up.
+    await words.focus();
+    await keyboardOverlay(page, 370);
+    for (const top of [0, 120]) {
+      await panKeyboard(page, top);
+      const bounds = await dialog
+        .getByRole("button", { name: "Close", exact: true })
+        .evaluate((item) => item.getBoundingClientRect().toJSON());
+      expect(bounds.top).toBeGreaterThanOrEqual(top);
+      expect(bounds.bottom).toBeLessThanOrEqual(top + 370);
+    }
   });
 
   test("a photo goes straight into a new note, and into an open one", async ({ page }) => {

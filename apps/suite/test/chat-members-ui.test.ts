@@ -146,7 +146,9 @@ it("keeps a late member removal notice out of another account", async () => {
   const { toast } = await import("@jeswr/suite-ui");
   const error = vi.spyOn(toast, "error");
   const response = Promise.withResolvers<never>();
-  const remove = vi.spyOn(ChatClient.prototype, "removeMembers").mockReturnValueOnce(response.promise);
+  const remove = vi
+    .spyOn(ChatClient.prototype, "removeMembers")
+    .mockReturnValueOnce(response.promise);
   const { pane } = await details(room.url);
   await click(buttons(pane(), "Remove")[0] as Element);
   await click(buttons(dialog() as HTMLElement, "Remove")[0] as Element);

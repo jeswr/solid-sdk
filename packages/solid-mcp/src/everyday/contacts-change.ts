@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** Saving, changing and removing people in the address book the Contacts app shows. */
 import {
@@ -103,6 +104,7 @@ function setListed(
   name: string | undefined,
   allowShared: boolean | undefined,
   newText: boolean,
+  mayHaveWritten?: () => void,
 ) {
   return updateDocument(
     pod,
@@ -112,6 +114,7 @@ function setListed(
       missing: "The address book has no list of people. Ask the person to open the Contacts app.",
       place: PLACE,
       allowShared,
+      mayHaveWritten,
     },
     ({ dataset }) => {
       const entry = new Contact(personSubject(url), dataset, DataFactory);
@@ -125,6 +128,14 @@ function setListed(
       return { newText };
     },
   );
+}
+
+function listWarning(error: unknown): string {
+  const warning =
+    error instanceof EverydayToolError
+      ? error.message
+      : "Check the list with contacts_find before trying again.";
+  return `The contact details were saved. There was a problem updating the list of names. ${warning}`;
 }
 
 async function createBook(pod: PodPort, allowShared: boolean | undefined): Promise<Book> {
@@ -256,11 +267,19 @@ export function contactChangeTools(pod: PodPort, readOnly: boolean): PodTool[] {
             place: PLACE,
             allowShared,
           });
+          let mayBeListed = false;
           try {
-            await setListed(pod, book, url, name, allowShared, true);
+            await setListed(pod, book, url, name, allowShared, true, () => {
+              mayBeListed = true;
+            });
           } catch (error) {
-            // Without its line in the list nobody would find the new contact.
-            await undone();
+            // A lost reply or a failed privacy check can follow a committed
+            // index update. Do not leave a link to deleted contact details.
+            if (mayBeListed) throw new EverydayToolError(listWarning(error));
+            if (!(await undone()))
+              throw new EverydayToolError(
+                "The contact could not be listed, but its file may still be in the address book’s people folder. Check there before trying again.",
+              );
             throw error;
           }
           return jsonResult({
@@ -348,19 +367,22 @@ export function contactChangeTools(pod: PodPort, readOnly: boolean): PodTool[] {
               return { contact, newText: [...words(after)].some((value) => !had.has(value)) };
             },
           );
-          let stale = false;
-          if (name !== undefined)
+          let hint: string | undefined;
+          if (name !== undefined) {
+            let mayBeListed = false;
             try {
-              await setListed(pod, book, person.url, name, allowShared, true);
-            } catch {
-              stale = true;
+              await setListed(pod, book, person.url, name, allowShared, true, () => {
+                mayBeListed = true;
+              });
+            } catch (error) {
+              hint = mayBeListed
+                ? listWarning(error)
+                : "The contact details were saved, but the name could not be updated in the address book list. Check who can see and edit the list before trying again.";
             }
+          }
           return jsonResult({
             updated: describe(pod, person.url, contact),
-            hint: hintOf(
-              stale &&
-                "The contact was saved, but the list of names still shows the old name. Calling this again with the same name can put that right.",
-            ),
+            hint,
           });
         },
       },

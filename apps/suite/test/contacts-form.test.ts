@@ -815,8 +815,9 @@ describe("labels named while a contact is being made", () => {
     });
   const box = (form: HTMLFormElement) => form.querySelector("#con-new-label") as HTMLInputElement;
   const choices = (form: HTMLFormElement, name: string) =>
-    [...form.querySelectorAll<HTMLInputElement>('.con-label-option input[type="checkbox"]')]
-      .filter((input) => input.parentElement?.textContent === name);
+    [...form.querySelectorAll<HTMLInputElement>('.con-label-option input[type="checkbox"]')].filter(
+      (input) => input.parentElement?.textContent === name,
+    );
 
   it("does not make or apply a label unticked while the contact is being saved", async () => {
     const view = await editor(390);

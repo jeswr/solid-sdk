@@ -2,19 +2,33 @@
 import { expect, it, vi } from "vitest";
 import { ModelError } from "../../src/apps/tasks/lib/model/errors";
 import { trashFolder } from "../../src/apps/tasks/lib/model/trash";
-import { ensurePrivateTasksAccess } from "../../src/apps/tasks/state/access";
-import { OfflineTaskStore, TASKS_REPLAY, TasksOffline } from "../../src/apps/tasks/state/offline";
+import * as access from "../../src/apps/tasks/state/access";
+import {
+  OfflineTaskStore,
+  reviewTask,
+  TASKS_REPLAY,
+  TasksOffline,
+} from "../../src/apps/tasks/state/offline";
 import { trashAttempts } from "../../src/apps/tasks/state/trash";
 import { now, storage, webId } from "./pod";
-import { setupOffline } from "./tasks-offline-fixtures";
+import { setupOffline as openOffline } from "./tasks-offline-fixtures";
 
 const folder = trashFolder(`${storage}tasks/projects/`);
 const denied = (status: number) => new Response(null, { status });
+/** The queue Tasks uses: one for each pod, which refuses any other deletion. */
+async function setupOffline(register = true) {
+  const f = await openOffline(register, true);
+  const verify = vi.fn(f.pod.ensurePrivateIndexAccess);
+  vi.spyOn(access, "ensurePrivateTasksAccess").mockImplementation((_session, url, owner) =>
+    verify(url, owner),
+  );
+  return { ...f, verify };
+}
 async function setup(contentEtags = false) {
   const f = await setupOffline(false);
   f.pod.contentEtags = contentEtags;
   const notice = vi.fn();
-  const verify = vi.fn(f.pod.ensurePrivateIndexAccess);
+  const { verify } = f;
   f.outbox.registerDelegate(TASKS_REPLAY, (delivery, ctx) =>
     new TasksOffline({
       ...f.offlineOptions,
@@ -24,7 +38,6 @@ async function setup(contentEtags = false) {
       baseEtag: f.offline.baseEtag,
       onApplied: f.offline.markApplied,
       wasApplied: f.offline.wasApplied,
-      ensurePrivateTasksAccess: verify,
       onTrashSkipped: notice,
     }).replay(delivery, ctx),
   );
@@ -57,7 +70,7 @@ it("restores a task safely if the first offline delivery's DELETE arrives after 
   await f.remove();
   f.connect(true);
   let delayed: Headers | undefined;
-  f.pod.intercept = ({url,method,headers}) => {
+  f.pod.intercept = ({ url, method, headers }) => {
     if (url === f.task.url && method === "DELETE") {
       delayed = headers;
       return denied(504);
@@ -72,8 +85,30 @@ it("restores a task safely if the first offline delivery's DELETE arrives after 
   const [copy] = (await f.remote.loadTrash()).items;
   if (!copy) throw new Error("Missing copy");
   await f.remote.restoreFromTrash(copy);
-  expect((await f.pod.fetch(f.task.url, {method: "DELETE", headers: delayed as Headers})).status).toBe(412);
+  expect(
+    (await f.pod.fetch(f.task.url, { method: "DELETE", headers: delayed as Headers })).status,
+  ).toBe(412);
   expect((await f.remote.readTask(f.task.url)).task.title).toBe("Review the rent");
+});
+
+it("explains a deletion that needs review, and offers the task that is still there", async () => {
+  const f = await setup();
+  await f.remove();
+  const [copy, deletion] = await Promise.all(
+    f.outbox.pending().map(async ({ id, url }) => ({ url, body: await f.outbox.localBody(id) })),
+  );
+  if (!copy?.body || !deletion?.body) throw new Error("Missing queued contents");
+  const review = await reviewTask(storage, deletion.url, deletion.body, f.pod.fetch);
+  expect(review).toMatchObject({
+    mine: "You deleted this task. A copy is in Trash.",
+    theirs: expect.stringContaining("Review the rent"),
+    canCopy: false,
+  });
+  expect(review.move).toBeUndefined();
+  expect(await reviewTask(storage, copy.url, copy.body, undefined)).toMatchObject({
+    mine: "A copy of the deleted task for Trash.",
+    canCopy: false,
+  });
 });
 
 it("delivers the exact offline revision to a private folder before the deletion, once", async () => {
@@ -267,14 +302,16 @@ it.each([
     if (!status) throw new TypeError("Offline");
     return denied(status);
   });
-  const access = { storageUrl: storage, webId, mode: "demo", fetch };
-  await expect(ensurePrivateTasksAccess(access, folder, webId)).rejects.toMatchObject({ status });
+  const session = { storageUrl: storage, webId, mode: "demo", fetch };
+  await expect(access.ensurePrivateTasksAccess(session, folder, webId)).rejects.toMatchObject({
+    status,
+  });
   fetch.mockResolvedValue(denied(403));
-  expect(await ensurePrivateTasksAccess(access, folder, webId)).toBe(false);
+  expect(await access.ensurePrivateTasksAccess(session, folder, webId)).toBe(false);
   fetch.mockResolvedValue(
     new Response(null, { headers: { "X-Solid-Demo-Access-Control": "none" } }),
   );
-  expect(await ensurePrivateTasksAccess(access, folder, webId)).toBe(true);
+  expect(await access.ensurePrivateTasksAccess(session, folder, webId)).toBe(true);
 });
 
 it.each([

@@ -73,10 +73,10 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
     const { signal } = controller;
     attachmentBlob(client, attachment, signal).then(
       (value) => {
-        if (!signal.aborted) setBlob(value);
+        if (!signal.aborted && session.active?.() !== false) setBlob(value);
       },
       (failure: unknown) => {
-        if (signal.aborted) return;
+        if (signal.aborted || session.active?.() === false) return;
         if (
           failure instanceof MailError &&
           ["conflict", "no-validator", "not-found"].includes(failure.code)
@@ -86,7 +86,7 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
       },
     );
     return () => controller.abort();
-  }, [attachment, client, wanted, blob, error]);
+  }, [attachment, client, session, wanted, blob, error]);
   useEffect(() => {
     if (!blob) return;
     const url = downloadBlobUrl(blob);
@@ -138,7 +138,7 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
         ) : (
           <FileTypeIcon contentType={attachment.contentType} name={attachment.name} decorative />
         )}
-        <span>{attachment.name}</span>
+        <span dir="auto">{attachment.name}</span>
         <small>{formatBytes(attachment.size)}</small>
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>

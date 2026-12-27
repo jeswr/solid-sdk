@@ -2,7 +2,7 @@
 "use client";
 import { type ChipRef, chipText } from "@jeswr/suite-sdk/chips";
 import { Textarea } from "@jeswr/suite-ui";
-import { ChipPicker } from "@jeswr/suite-ui/chips";
+import { ChipPicker, caretPoint } from "@jeswr/suite-ui/chips";
 import {
   type ComponentProps,
   type CSSProperties,
@@ -71,38 +71,6 @@ function useMentionSearch(room: Room | undefined) {
     },
     [members, suite],
   );
-}
-
-/** Where the character at `index` is drawn, from the corner of the field. */
-function caretPoint(field: HTMLTextAreaElement, index: number): { x: number; y: number } {
-  const style = getComputedStyle(field);
-  const copy = document.createElement("div");
-  for (const property of [
-    "boxSizing",
-    "width",
-    "padding",
-    "border",
-    "font",
-    "letterSpacing",
-    "lineHeight",
-    "textIndent",
-    "tabSize",
-  ] as const)
-    copy.style[property] = style[property];
-  Object.assign(copy.style, {
-    position: "absolute",
-    visibility: "hidden",
-    whiteSpace: "pre-wrap",
-    overflowWrap: "break-word",
-  });
-  copy.textContent = field.value.slice(0, index);
-  const mark = document.createElement("span");
-  mark.textContent = "@";
-  copy.append(mark);
-  document.body.append(copy);
-  const point = { x: mark.offsetLeft, y: mark.offsetTop - field.scrollTop };
-  copy.remove();
-  return point;
 }
 
 /**
@@ -182,6 +150,7 @@ export function MentionField({
   return (
     <div className="chat-mention-field">
       <Textarea
+        dir="auto"
         {...props}
         aria-autocomplete="list"
         aria-controls={naming && marked ? list : undefined}

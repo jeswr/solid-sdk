@@ -5,8 +5,9 @@
 import { toast } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
 import { NoteConflictError } from "../lib/model/errors";
-import type { NoteChanges, NotesStore, StoredNote } from "../lib/model/store";
+import type { NoteChanges, NoteMoveProgress, NotesStore, StoredNote } from "../lib/model/store";
 import { QUEUED_NOTE_PREFIX } from "../lib/offline/capture-queue";
+import type { NoteAction } from "../lib/state";
 
 type Projection = (notes: readonly StoredNote[]) => StoredNote[];
 
@@ -115,6 +116,8 @@ export function useNotesMutations(
         () => store.save(note, change, note.etag),
         note,
       ),
+    queuedMove: (note: StoredNote, action: NoteAction, progress: NoteMoveProgress) =>
+      run(remove(note), () => store.move(note, action, progress), note),
     archive: (note: StoredNote) => run(remove(note), () => store.archive(note), note),
     unarchive: (note: StoredNote) => run(remove(note), () => store.unarchive(note), note),
     trash: (note: StoredNote) => run(remove(note), () => store.trash(note), note),

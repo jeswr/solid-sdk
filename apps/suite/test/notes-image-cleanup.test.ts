@@ -479,7 +479,13 @@ it("keeps a newly referenced image after confirmation, even with an image ACL", 
   expect(deletes(http)).toEqual([]);
 });
 
-it.each(["new", "edited", "archive", "trash", "document"])("keeps a recording linked during the previous deletion (%s)", async (where) => {
+it.each([
+  "new",
+  "edited",
+  "archive",
+  "trash",
+  "document",
+])("keeps a recording linked during the previous deletion (%s)", async (where) => {
   const { store, put, http, pod, override, addNote } = await fixture();
   const voice = `${MEDIA}voice.webm`;
   await put(voice, "words", "audio/webm");
@@ -529,12 +535,19 @@ it("stops with the right count if the next check of saved notes is refused", asy
     if (url === `${POD}notes/` && deletes(http).length) return new Response(null, { status: 403 });
   });
   expect(await store.imageCleanup.delete(plan)).toEqual({
-    deleted: 1, kept: 0, failed: 1, stopped: "failed", denied: true,
+    deleted: 1,
+    kept: 0,
+    failed: 1,
+    stopped: "failed",
+    denied: true,
   });
   expect(deletes(http).map(([url]) => url)).toEqual([IMAGE]);
 });
 
-it.each(["draft", "offline"])("checks for changes while reading the file's age (%s)", async (change) => {
+it.each([
+  "draft",
+  "offline",
+])("checks for changes while reading the file's age (%s)", async (change) => {
   const { store, http, override } = await fixture();
   const plan = await store.imageCleanup.scan();
   let changed = false;
@@ -542,11 +555,15 @@ it.each(["draft", "offline"])("checks for changes while reading the file's age (
     if (url === IMAGE && init?.method === "HEAD") changed = true;
   });
   const result = await store.imageCleanup.delete(
-    plan, () => !changed || change !== "offline", () => changed ? [img()] : [],
+    plan,
+    () => !changed || change !== "offline",
+    () => (changed ? [img()] : []),
   );
-  expect(result).toEqual(change === "draft"
-    ? { deleted: 0, kept: 1, failed: 0 }
-    : { deleted: 0, kept: 0, failed: 0, stopped: "offline" });
+  expect(result).toEqual(
+    change === "draft"
+      ? { deleted: 0, kept: 1, failed: 0 }
+      : { deleted: 0, kept: 0, failed: 0, stopped: "offline" },
+  );
   expect(deletes(http)).toEqual([]);
 });
 
@@ -567,13 +584,21 @@ it("rescans every note once before the batch and only deletes images from the pl
   expect(deletes(http).map(([url]) => url)).toEqual(plan.images.map((image) => image.url));
   // Keep the exact whole-pod pass before the batch. Require a fresh pass over
   // the five Notes and Docs folders and all three notes before the next DELETE.
-  const reads = http.mock.calls.slice(0, http.mock.calls.findIndex(([, init]) => init?.method === "HEAD"));
+  const reads = http.mock.calls.slice(
+    0,
+    http.mock.calls.findIndex(([, init]) => init?.method === "HEAD"),
+  );
   expect(reads).toHaveLength(14);
   expect(reads.filter(([url]) => !String(url).endsWith("/"))).toEqual(noteReads);
   const heads = http.mock.calls.filter(([, init]) => init?.method === "HEAD");
   const removals = deletes(http);
   expect(http.mock.calls).toEqual([
-    ...reads, heads[0], removals[0], heads[1], ...reads.slice(0, 8), removals[1],
+    ...reads,
+    heads[0],
+    removals[0],
+    heads[1],
+    ...reads.slice(0, 8),
+    removals[1],
   ]);
   expect(http.mock.calls.filter(([, init]) => init?.method === "HEAD")).toHaveLength(2);
   for (const [url, init] of deletes(http)) {

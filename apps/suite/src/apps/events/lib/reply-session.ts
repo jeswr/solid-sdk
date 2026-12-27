@@ -1,5 +1,4 @@
 // AUTHORED-BY GPT-6.3 Astra
-import type { RsvpData } from "@jeswr/solid-events";
 import type { PodSession } from "@/lib/session/pod-session";
 
 /** A confirmed reply that the browser couldn't save, and what it left on disk instead. */
@@ -7,18 +6,9 @@ interface Pending {
   previous: string | null | undefined;
   value: string | null;
 }
-export interface ReplyDraft {
-  response: RsvpData["response"];
-  name: string;
-  comment: string;
-  extra: string;
-  guestKey: string;
-}
 interface ReplySession {
   ended: boolean;
   pending: Map<string, Pending>;
-  /** The latest unsubmitted fields, in memory for this account only. */
-  unsent: Map<string, ReplyDraft>;
 }
 const sessions = new Map<string | undefined, ReplySession>();
 
@@ -26,7 +16,7 @@ const sessions = new Map<string | undefined, ReplySession>();
 export function replySession(webId: string | undefined): ReplySession {
   let session = sessions.get(webId);
   if (!session) {
-    session = { ended: false, pending: new Map(), unsent: new Map() };
+    session = { ended: false, pending: new Map() };
     sessions.set(webId, session);
   }
   return session;
@@ -45,7 +35,6 @@ export function forgetReplies(webId?: string): void {
     if (id === undefined || (webId !== undefined && id !== webId)) continue;
     session.ended = true;
     session.pending.clear();
-    session.unsent.clear();
     sessions.delete(id);
   }
 }
@@ -56,6 +45,18 @@ function stored(key: string) {
   } catch {
     return undefined;
   }
+}
+
+/** Where this account's replies are, including any the browser couldn't store. */
+export function replyKeys(webId: string | undefined): string[] {
+  const keys = new Set(replySession(webId).pending.keys());
+  try {
+    for (let index = 0; index < localStorage.length; index++)
+      keys.add(localStorage.key(index) as string);
+  } catch {
+    // Only the replies in memory.
+  }
+  return [...keys];
 }
 
 export function savedReply(webId: string | undefined, key: string): string | null {

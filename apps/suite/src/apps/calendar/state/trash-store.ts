@@ -17,7 +17,14 @@ import {
   trashDocument,
   trashedPerson as trashedStatements,
 } from "../../contacts/lib/model/trash";
-import { type CalendarEvent, CalendarHttpError, calendarIO, isEntryDocument, parseEvent, versionEntry } from "../lib/model";
+import {
+  type CalendarEvent,
+  CalendarHttpError,
+  calendarIO,
+  isEntryDocument,
+  parseEvent,
+  versionEntry,
+} from "../lib/model";
 import { isGone } from "./first-calendar";
 import type { CalendarAccount } from "./repository";
 import { trashFolder } from "./trash";

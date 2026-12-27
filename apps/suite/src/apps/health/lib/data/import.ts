@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+
+import type { AppleRoutes } from "../browser/apple-export";
 import {
   type AppleWorkout,
   addMeasurement,
@@ -7,6 +10,8 @@ import {
   editReading,
   emptyHealthDocument,
   firstAppleIdentity,
+  type HealthDocument,
+  HealthIoError,
   importAppleHealth,
   type Measurement,
   type MetricKind,
@@ -16,7 +21,6 @@ import {
   type Precondition,
   type Range,
   storedReading,
-  type WorkoutSummary,
 } from "../model";
 import { pause } from "../pause";
 import {
@@ -26,7 +30,8 @@ import {
   type Given,
   sameValue,
 } from "./apple-readings";
-import { saveAppleWorkouts } from "./apple-workouts";
+import type { RouteCounts } from "./apple-routes";
+import { type SavedWorkout, saveAppleWorkouts, type WorkoutFill } from "./apple-workouts";
 import {
   changeShard,
   type HealthStore,
@@ -64,8 +69,12 @@ export interface WorkoutProgress {
   known: number;
   leftOut: number;
   tooMany: number;
-  /** Those this import saved, or may have saved when an answer was lost. Undo needs them. */
-  saved: readonly WorkoutSummary[];
+  /** Only confirmed changes can be undone. */
+  saved: readonly SavedWorkout[];
+  routes: RouteCounts;
+  /** Confirmed updates and the fields they changed. */
+  updated: number;
+  filled: readonly WorkoutFill[];
 }
 export interface ImportResult extends ImportProgress {
   /** The workouts in the file. Given back to the import after a preview, they are saved first. */
@@ -81,12 +90,23 @@ export class PartialImportError extends Error {
   ) {
     const { samplesWritten, workouts } = progress;
     const saved = [
-      ...(samplesWritten || !workouts.written ? [some(samplesWritten, "measurement")] : []),
+      ...(samplesWritten || !(workouts.written || workouts.updated)
+        ? [some(samplesWritten, "measurement")]
+        : []),
       ...(workouts.written ? [some(workouts.written, "workout")] : []),
+      ...(workouts.updated ? [some(workouts.updated, "workout update")] : []),
     ].join(" and ");
-    super(
-      `Import stopped. ${saved} saved. What was saved is kept. You can safely import the whole file again: nothing is saved twice.`,
-    );
+    const denied = cause instanceof HealthIoError && cause.status === 403;
+    const totals =
+      samplesWritten || workouts.written || workouts.updated || (!denied && !workouts.read)
+        ? `${saved} saved. `
+        : "";
+    const reason = denied
+      ? "Your pod refused the change. Check your write access before trying again."
+      : workouts.read
+        ? "Health couldn't confirm the last save. Check your pod before trying again. Undo covers only confirmed workout changes."
+        : "Check your pod before trying again. You can import the same file again without making duplicates.";
+    super(`Import stopped. ${totals}${reason}`);
   }
 }
 type FromFile = Measurement | AppleReading;
@@ -110,12 +130,14 @@ const nameOf = (iri: string) => iri.slice(iri.indexOf("#") + 1);
 /**
  * The readings by the month they are kept in. A spreadsheet's times are the reader's own, so near
  * the end of a month the same row can fall in another one when the file is imported in another
- * time zone. A row that is known in the month next door stays there.
+ * time zone. A row that is known in the month next door stays there. Restore
+ * can inspect the same boundary reads for matches with different addresses.
  */
-async function byKnownMonth(
+export async function byKnownMonth<T extends FromFile>(
   store: HealthStore,
-  samples: readonly FromFile[],
-): Promise<Map<string, FromFile[]>> {
+  samples: readonly T[],
+  inspect?: (month: string, document: HealthDocument) => void,
+): Promise<Map<string, T[]>> {
   const groups = byMonth(samples);
   const names = new Map<string, Set<string>>();
   const known = async (month: string) => {
@@ -123,11 +145,14 @@ async function byKnownMonth(
     if (found) return found;
     const shard = await readShard(store, pathOf(month));
     const all = new Set<string>();
-    if (shard) for (const { subject } of shard.document) all.add(nameOf(subject.value));
+    if (shard) {
+      inspect?.(month, shard.document);
+      for (const { subject } of shard.document) all.add(nameOf(subject.value));
+    }
     names.set(month, all);
     return all;
   };
-  const result = new Map<string, FromFile[]>();
+  const result = new Map<string, T[]>();
   for (const [month, group] of groups) {
     for (const sample of group) {
       let home = month;
@@ -393,6 +418,9 @@ export async function importHealth(
     measurements?: boolean;
     /** Whether to save the workouts, which is what happens by default. */
     workouts?: boolean;
+    /** Present only with explicit permission to save the location tracks in this ZIP. */
+    routes?: AppleRoutes;
+    onRoutes?: (done: number) => void;
     /**
      * The workouts a preview found in this file. An export has them after all of its readings, so
      * only with these can they be saved first, and without reading the file when that is all.
@@ -429,6 +457,9 @@ export async function importHealth(
       leftOut: 0,
       tooMany: 0,
       saved: [],
+      updated: 0,
+      filled: [],
+      routes: { linked: 0, known: 0, leftOut: 0 },
     },
   };
   // Unlike the readings these are all kept: they are few, and a year is written once.
@@ -439,8 +470,20 @@ export async function importHealth(
       count.unreadable++;
       return;
     }
-    // A file that says the same thing twice has one workout.
-    workouts.set(workout.identity, workout);
+    // Copies share one address. A later copy can omit the earlier one's statistics
+    // or track. Keep the first set of route references, as for a paused workout.
+    const previous = workouts.get(workout.identity);
+    workouts.set(
+      workout.identity,
+      previous
+        ? {
+            ...workout,
+            calories: workout.calories ?? previous.calories,
+            distance: workout.distance ?? previous.distance,
+            routes: previous.routes.length ? previous.routes : workout.routes,
+          }
+        : workout,
+    );
     count.read = workouts.size;
     const at = workout.start.toISOString();
     if (count.start === null || at < count.start) count.start = at;
@@ -450,7 +493,7 @@ export async function importHealth(
     ...progress,
     counts: { ...progress.counts },
     tooManyOf: { ...progress.tooManyOf },
-    workouts: { ...count },
+    workouts: { ...count, routes: { ...count.routes } },
   });
   const result = (cancelled: boolean): ImportResult => ({
     ...current(),
@@ -458,33 +501,28 @@ export async function importHealth(
     cancelled,
   });
   const report = () => options.onProgress?.(current());
-  const saveWorkouts = async () => {
-    let trying: readonly WorkoutSummary[] = [];
-    try {
-      await saveAppleWorkouts(
-        store,
-        owner,
-        [...workouts.values()],
-        options.fingerprint,
-        ({ added, known, leftOut, tooMany }) => {
-          count.saved = [...count.saved, ...added];
-          count.written = count.saved.length;
-          count.known += known;
-          count.leftOut += leftOut;
-          count.tooMany += tooMany;
-          trying = [];
-          report();
-          signal?.throwIfAborted();
-        },
-        (added) => {
-          trying = added;
-        },
-      );
-    } catch (error) {
-      count.saved = [...count.saved, ...trying];
-      throw error;
-    }
-  };
+  const saveWorkouts = () =>
+    saveAppleWorkouts(
+      store,
+      owner,
+      [...workouts.values()],
+      options.fingerprint,
+      ({ added, filled, known, leftOut, tooMany, routes }) => {
+        count.routes.linked += routes.linked;
+        count.routes.known += routes.known;
+        count.routes.leftOut += routes.leftOut;
+        count.saved = [...count.saved, ...added];
+        count.filled = [...count.filled, ...filled];
+        count.updated += filled.length;
+        count.written += added.length;
+        count.known += known;
+        count.leftOut += leftOut;
+        count.tooMany += tooMany;
+        report();
+        signal?.throwIfAborted();
+      },
+      options.routes ? { files: options.routes, signal, onRoutes: options.onRoutes } : { signal },
+    );
   const waiting = new Map<string, AppleReading[]>();
   let held = 0;
   const given = new Map<string, Given>();

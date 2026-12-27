@@ -19,6 +19,7 @@ import {
   useState,
 } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { sessionToast } from "@/lib/session/session-toast";
 import { keepKeyboard } from "@/shell/phone/keyboard";
 import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
 import { classifyChatError, type Message, type Room } from "../lib/client";
@@ -77,7 +78,8 @@ export function Composer({
   /** The person wrote something in a new message, or has nothing in it any more. */
   onTyping?: ((writing: boolean) => void) | undefined;
 }) {
-  const { local } = useChat();
+  const { local, session } = useChat();
+  const notify = sessionToast(session);
   const needsConnection = useNeedsConnection();
   const actions = useChatActions();
   const sessionState = usePodSessionState();
@@ -128,22 +130,24 @@ export function Composer({
   const addFiles = async (chosen: File[]) => {
     if (!attach || !canAttach || !chosen.length) return;
     if (needsConnection.disabled) {
-      toast.error(needsConnection.reason);
+      notify.error(needsConnection.reason);
       return;
     }
     if (chosen.length > MAX_FILES_AT_ONCE)
-      toast(`Attach up to ${MAX_FILES_AT_ONCE} files at a time. The first ones were added.`);
+      notify(`Attach up to ${MAX_FILES_AT_ONCE} files at a time. The first ones were added.`);
     for (const file of chosen.slice(0, MAX_FILES_AT_ONCE)) {
       setUploading(file.name);
       try {
         const address = await attach(file);
+        // Discard at sign-out may have cleared this draft already: nothing is put back in it.
+        if (session.active?.() === false) return;
         uploaded.current.add(address);
         keep(address, file);
         // Read again: the sender may have typed, or left the room, while the file uploaded.
         const now = splitAttachments(local.draft(draftKey), url);
         local.setDraft(draftKey, joinAttachments(now.text, [...now.files, address]));
       } catch (error) {
-        toast.error(
+        notify.error(
           classifyChatError(error) === "forbidden"
             ? "You don't have access"
             : error instanceof ChatModelError && error.code === "too-large"
@@ -165,7 +169,7 @@ export function Composer({
       send(joinAttachments("", [address]));
     } catch (error) {
       // The recording is only here now: it is kept until it is sent or the message is dismissed.
-      toast.error(
+      notify.error(
         classifyChatError(error) === "forbidden"
           ? "You don't have access"
           : "Couldn't send your voice message.",
@@ -282,7 +286,7 @@ export function Composer({
         setSaid("Message edited");
         field.current?.focus();
       } catch (error) {
-        toast.error(
+        notify.error(
           classifyChatError(error) === "forbidden"
             ? "You don't have access"
             : "Couldn't save your edit. Your draft is still here.",
@@ -412,7 +416,7 @@ export function Composer({
           aria-label={editing ? "Save edit" : "Send message"}
           disabled={!content.trim() || !!disabledReason || saving || !!uploading}
         >
-          <Send aria-hidden="true" size={18} />
+          <Send className="suite-rtl-mirror" aria-hidden="true" size={18} />
           <span className="chat-send-label">{editing ? "Save" : "Send"}</span>
         </Button>
       </div>

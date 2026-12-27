@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { mapConcurrent } from "@/lib/parallel";
@@ -11,10 +12,11 @@ import {
   METRICS,
   type Measurement,
   type MetricKind,
-  measurements,
+  measurementsOfKinds,
   monthKeys,
   type Precondition,
   type Range,
+  type WriteOptions,
 } from "../model";
 import { MEASURES } from "../model/stored-unit";
 import { aggregateObservations } from "../stats";
@@ -22,6 +24,7 @@ import { createBucketer } from "../stats/buckets";
 import { convertUnit } from "../units";
 
 export type HealthStore = ReturnType<typeof createHealthStore>;
+export type WriteChecks = Pick<WriteOptions, "onAttempt" | "onAccepted">;
 export type MetricId =
   | "steps"
   | "heartRate"
@@ -108,11 +111,11 @@ export function metricRange(range: "7d" | "30d" | "1y", now: Date, back = 0): Ra
   return { start: shift(now, 1 - days * (back + 1)), end: shift(now, 1 - days * back) };
 }
 /** Readings from a file have the same address each time that file is imported. */
-const IMPORTED = /#(?:apple|csv)-[^#]*$/;
+const IMPORTED = /#(?:apple|csv|fhir)-[^#]*$/;
 export const isImported = ({ iri }: Pick<Measurement, "iri">) => IMPORTED.test(iri);
-/** Apple Health records when each stretch of sleep began; every other reading, when it was noted. */
-const APPLE = /#apple-[^#]*$/;
-export const startsAsleep = ({ iri }: Pick<Measurement, "iri">) => APPLE.test(iri);
+/** Sleep from Apple Health keeps its start time through a Health FHIR export and restore. */
+const SLEEP_START = /#(?:apple|fhir-start)-[^#]*$/;
+export const startsAsleep = ({ iri }: Pick<Measurement, "iri">) => SLEEP_START.test(iri);
 const HOUR = 3_600_000;
 const EVENING = 18;
 const SAME_NIGHT = 4 * HOUR;
@@ -242,6 +245,8 @@ export function summarizeMetric(
   return {
     entries: sorted.reverse(),
     buckets,
+    /** Day totals before averaging a week, so goal counts never compare a week to a day. */
+    days,
     /** Days of a daily total that more than one source recorded. */
     overlapping: total?.overlapping ?? 0,
     latest: sorted[0],
@@ -310,9 +315,15 @@ export async function changeShard(
   store: HealthStore,
   path: string,
   edit: (document: HealthDocument) => MaybePromise<boolean | HealthDocument>,
-  folder?: "doses/",
+  {
+    folder,
+    ...options
+  }: WriteChecks & {
+    folder?: "doses/";
+  } = {},
 ): Promise<void> {
   for (let attempt = 1; ; attempt++) {
+    options.onAttempt?.();
     const found = await readShard(store, path);
     let condition: Precondition = { create: true };
     if (found) {
@@ -325,7 +336,7 @@ export async function changeShard(
     await store.initialize();
     if (!found && folder) await store.ensureFolder(folder);
     try {
-      await store.write(path, edited === true ? document : edited, condition);
+      await store.write(path, edited === true ? document : edited, condition, options);
       return;
     } catch (error) {
       const raced = error instanceof HealthIoError && error.status === 412;
@@ -350,8 +361,14 @@ export async function loadMeasurements(
   );
   for (const shard of shards) {
     if (shard)
-      for (const kind of Object.keys(METRICS) as MetricKind[])
-        entries.push(...measurements(shard.document, kind, range, foreign));
+      entries.push(
+        ...measurementsOfKinds(
+          shard.document,
+          Object.keys(METRICS) as MetricKind[],
+          range,
+          foreign,
+        ),
+      );
   }
   return entries;
 }

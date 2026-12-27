@@ -236,13 +236,16 @@ export function useNoteDraft(
     );
     return () => clearTimeout(timer);
   }, [draft, status, flush, note.readOnly, together]);
-  const resolve = async (keepMine: boolean) => {
+  const resolve = async (keepMine: boolean, stillCurrent?: (latest: StoredNote) => boolean) => {
     choosing.current = true;
     try {
+      const reviewed = pending.get(note.url);
       const latest = await store.read(baseline.current.url);
       if (!latest) throw new Error("Missing note");
-      adopt(latest);
+      if (pending.get(note.url) !== reviewed) throw new Error("The draft changed");
+      if (stillCurrent && !stillCurrent(latest)) return;
       pending.resolve(latest, keepMine);
+      adopt(latest);
       if (keepMine) await flush();
     } catch (error) {
       setStatus(
@@ -250,6 +253,8 @@ export function useNoteDraft(
           ? "conflict"
           : "failed",
       );
+      // A comparison on screen is no longer safe to use. Ask for it again.
+      if (stillCurrent) throw error;
     } finally {
       choosing.current = false;
     }

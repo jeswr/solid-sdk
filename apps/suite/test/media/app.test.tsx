@@ -148,11 +148,11 @@ it.each([
   await screen.findByRole("button", { name: "Add your first item" });
   expect(document.querySelectorAll(".media-add")).toHaveLength(round);
 });
-async function importCsv() {
+async function importCsv(text = "Name,Year\nA New Film,2025") {
   act(() => address.push("/media?do=import"));
   const file = new File([], "diary.csv", { type: "text/csv" });
   Object.defineProperty(file, "arrayBuffer", {
-    value: async () => new TextEncoder().encode("Name,Year\nA New Film,2025").buffer,
+    value: async () => new TextEncoder().encode(text).buffer,
   });
   fireEvent.change(screen.getByLabelText("Export files"), {
     target: { files: [file] },
@@ -176,6 +176,38 @@ it("explains why nothing was imported when the duplicate scan leaves a source un
   );
   expect(mocks.save).not.toHaveBeenCalled();
   expect(mocks.toastSuccess).not.toHaveBeenCalled();
+});
+it("says when it has kept a different rating and review while finishing a work", async () => {
+  const existing = {
+    id: "https://pod.example/media/work",
+    url: "https://pod.example/media/work",
+    etag: '"1"',
+    data: {
+      title: "A New Film",
+      year: 2025,
+      kind: "film",
+      status: "want",
+      rating: 5,
+      review: "My review",
+    },
+  };
+  mocks.load.mockResolvedValue({ records: [existing], lists: [], incomplete: false });
+  mocks.save.mockImplementation(async (data) => ({ ...existing, data, etag: '"2"' }));
+  render(<MediaApp />);
+  await screen.findByRole("heading", { name: "Everything", level: 2 });
+  await importCsv(
+    "Name,Year,Watched Date,Rating,Review\nA New Film,2025,2026-01-02,2,A different review",
+  );
+  await waitFor(() =>
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "Added 1 item. Kept your existing reviews, ratings or notes on 1 item.",
+    ),
+  );
+  expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+    review: "My review",
+    rating: 5,
+    status: "finished",
+  });
 });
 it("refuses an import with the explanatory toast when an entry returns 429 during duplicate checking", async () => {
   vi.stubGlobal("Blob", NodeBlob);
@@ -533,6 +565,38 @@ async function openItem(title: string, data: Partial<MediaEntry> = {}) {
   return { repo, original, box, stored, ...view };
 }
 const quiet = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+it("keeps the details being typed if that item disappears on refresh", async () => {
+  const { repo, original, rerender } = await openItem("Nice day");
+  fireEvent.click(screen.getByRole("button", { name: "Edit details" }));
+  fireEvent.input(screen.getByLabelText("Title"), { target: { value: "Unfinished thoughts" } });
+  await repo.remove(original);
+  mocks.connection = "offline";
+  rerender(<MediaApp />);
+  mocks.connection = "online";
+  rerender(<MediaApp />);
+  await screen.findByText("This isn't on your shelf");
+  expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Unfinished thoughts");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/no longer|deleted/);
+  expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Unfinished thoughts");
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+it("keeps a late add from announcing another account's title", async () => {
+  const writing = Promise.withResolvers<void>();
+  mocks.save.mockImplementation(async (data) => {
+    await writing.promise;
+    return { id: "saved", url: "https://pod.example/media/saved", etag: '"1"', data };
+  });
+  const { unmount } = render(<MediaApp />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add your first item" }));
+  fireEvent.input(screen.getByLabelText("Title"), { target: { value: "Private first title" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+  unmount();
+  writing.resolve();
+  await quiet();
+  expect(mocks.toastSuccess).not.toHaveBeenCalled();
+});
 // Pressing the button blurs the box, which used to save the version that was being given up.
 it("uses the other version of a review without writing this one over it", async () => {
   const { repo, original, box, stored } = await openItem("Two Tides");
@@ -613,6 +677,56 @@ it("brings an unsaved review back with its item", async () => {
   await act(mocks.undo.mock.lastCall?.[0].undo);
   await waitFor(async () => expect(await stored()).toMatchObject([{ review: "Not yet saved" }]));
 });
+it.each([
+  true,
+  false,
+])("keeps the words for copying on failed Undo and respects discard (%s) on retry", async (discard) => {
+  const { box, stored } = await openItem("Missing Spring");
+  mocks.save.mockRejectedValueOnce(new Error("Unable to save"));
+  fireEvent.change(box, { target: { value: "The words I need" } });
+  fireEvent.blur(box);
+  await screen.findByText(/Couldn't save your review/);
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(async () => expect(await stored()).toEqual([]));
+  mocks.save.mockRejectedValueOnce(new Error("No space to restore"));
+  await act(async () => {
+    await expect(mocks.undo.mock.lastCall?.[0].undo()).rejects.toThrow("No space to restore");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Copy review" }));
+  expect(await screen.findByText("The words I need")).toBeTruthy();
+  if (discard) fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(await stored()).toEqual([]);
+  await act(mocks.undo.mock.lastCall?.[0].undo);
+  await waitFor(async () => {
+    const [item] = await stored();
+    expect(item?.title).toBe("Missing Spring");
+    expect(item?.review).toBe(discard ? undefined : "The words I need");
+  });
+  expect(screen.queryByRole("button", { name: "Copy review" })).toBeNull();
+});
+
+it("doesn't undo a status over a different date since loaded from another device", async () => {
+  const { repo, stored, rerender } = await openItem("Another Year", { finished: "2024-02-01" });
+  fireEvent.click(screen.getByRole("radio", { name: "Want to watch" }));
+  await waitFor(() => expect(mocks.undo).toHaveBeenCalledOnce());
+  const [current] = (await repo.load()).records;
+  if (!current) throw new Error("Item missing");
+  await repo.save({ ...current.data, status: "finished", finished: "2025-12-31" }, current);
+  mocks.connection = "offline";
+  rerender(<MediaApp />);
+  mocks.connection = "online";
+  rerender(<MediaApp />);
+  await waitFor(() =>
+    expect((screen.getByRole("radio", { name: "Finished" }) as HTMLInputElement).checked).toBe(
+      true,
+    ),
+  );
+  const undo = mocks.undo.mock.lastCall?.[0].undo as () => Promise<void>;
+  const outcome = await act(() => Promise.allSettled([undo()]));
+  expect(await stored()).toMatchObject([{ status: "finished", finished: "2025-12-31" }]);
+  expect(outcome[0].status).toBe("rejected");
+});
+
 it("offers to undo a status, with the dates that it cleared", async () => {
   const { stored } = await openItem("Glass Orchard", { finished: "2026-02-03" });
   fireEvent.click(screen.getByRole("radio", { name: "Want to watch" }));

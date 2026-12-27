@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -74,6 +75,10 @@ describe("one view per transport and pod", () => {
     await writing;
     await look();
     expect(asked()).toBe(before + 1);
+    await view(`${POD}note.txt.acl`, { cache: "no-store", method: "HEAD" });
+    expect(asked()).toBe(before + 2);
+    await view(new Request(`${POD}note.txt.acl`, { cache: "no-store" }));
+    expect(asked()).toBe(before + 3);
   });
 });
 

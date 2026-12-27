@@ -64,6 +64,7 @@ for (const key of [
   "navigator",
   "HTMLElement",
   "HTMLInputElement",
+  "HTMLTextAreaElement",
   "Element",
   "Node",
   "NodeFilter",

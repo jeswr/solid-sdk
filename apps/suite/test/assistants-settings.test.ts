@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { AuditSource, PersonalDataRead } from "@jeswr/mcp-connections";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -131,6 +132,7 @@ it("warns in the demo and when the server is only on this network", async () => 
     h(ConnectAssistant, { url: URL, account: { ...session(), mode: "demo" } }),
   );
   expect(demo.host.textContent).toContain("Sign in to your own pod first.");
+  expect(demo.host.textContent).toContain("only on this device");
   expect(demo.host.textContent).not.toContain("https://alice.example/profile#me");
   await demo.unmount();
   const local = await mount(h(ConnectAssistant, { url: "https://localhost:3391/mcp" }));

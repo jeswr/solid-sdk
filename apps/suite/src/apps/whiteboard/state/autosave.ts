@@ -44,6 +44,9 @@ export class BoardAutosave {
   private sending: Scene | null = null;
   /** The pod being asked for a newer version. */
   private looking: Promise<boolean> | null = null;
+  private refreshing: Promise<boolean> | null = null;
+  /** Whether someone else's changes have come in, with a save too, since `refresh` last said so. */
+  private news = false;
   /** When the oldest edit not sent yet was made. */
   private since = 0;
   constructor(
@@ -168,13 +171,31 @@ export class BoardAutosave {
   private take(theirs: Board, base: Scene) {
     this.board = { ...this.board, etag: theirs.etag, blob: theirs.blob };
     this.base = theirs.scene;
+    this.news = true;
     if (this.pending) this.pending = mergeScenes(base, this.pending, theirs.scene);
     this.repository.replaced?.(this.board, base, theirs.scene);
     this.arrived?.({ base, theirs: theirs.scene });
   }
-  /** Shows what someone else has saved since, when nothing here is waiting to be sent. */
-  async refresh(): Promise<void> {
-    if (!this.looking) await this.ask();
+  /**
+   * Shows what someone else has saved since, when nothing here is waiting to be sent. Says whether
+   * anything of theirs has come in since the last time, also while saving.
+   */
+  async refresh(): Promise<boolean> {
+    // Whoever asked first is told what went wrong.
+    if (this.refreshing) return this.refreshing.catch(() => false);
+    this.refreshing = this.hear();
+    try {
+      return await this.refreshing;
+    } finally {
+      this.refreshing = null;
+    }
+  }
+  private async hear(): Promise<boolean> {
+    if (this.looking) await this.looking.catch(() => {});
+    else await this.ask();
+    const news = this.news;
+    this.news = false;
+    return news;
   }
   /**
    * Whether the board here is the one that the pod has now, once anything newer has come in. It is

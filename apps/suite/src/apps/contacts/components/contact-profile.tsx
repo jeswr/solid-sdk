@@ -235,7 +235,7 @@ export function ContactProfile({
         }),
       )
       .then((result) => {
-        if (!live) return;
+        if (!live || pod.active?.() === false) return;
         // The successful lookup removes its button. Leave focus alone if the person moved on.
         followFocus.current =
           result.status === "found" && document.activeElement === lookupButton.current;

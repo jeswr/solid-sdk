@@ -97,8 +97,12 @@ async function tab() {
       box.save({ kind: "delete", url: to, etag, ...(keep ? { keep } : {}) }, sure, exact),
     withdrawal: box.withdrawal,
   };
-  const remove = async (at: CalendarEvent["start"] = plan.start, mode: "all" | "this" = "all") => {
-    const source = await io.loadEvent(url);
+  const remove = async (
+    at: CalendarEvent["start"] = plan.start,
+    mode: "all" | "this" = "all",
+    from = url,
+  ) => {
+    const source = await io.loadEvent(from);
     if (!source) throw new Error("No event");
     return trash.deleting((keep) =>
       deleteEvent(account, mutations, source, at, mode, zone, { keep }),
@@ -701,6 +705,19 @@ describe("restoring an event", () => {
     const before = await on.io.listResources(work.container);
     await restoreEvent(on.account, await only(), work);
     expect(await on.text(url)).toBe(other);
+    const added = (await on.io.listResources(work.container)).filter((at) => !before.includes(at));
+    expect(added).toHaveLength(1);
+    expect((await on.io.loadEvent(added[0] as string))?.data.name).toBe("Plan");
+  });
+  it("keeps a newer entry for the same invitation, and the older one beside it", async () => {
+    const entry = `${work.container}from-${"a".repeat(40)}.ttl`;
+    await on.put(entry, BODY);
+    await on.remove(plan.start, "all", entry);
+    const newer = BODY.replace("Plan", "Newer");
+    await on.put(entry, newer);
+    const before = await on.io.listResources(work.container);
+    await restoreEvent(on.account, await only(), work);
+    expect(await on.text(entry)).toBe(newer);
     const added = (await on.io.listResources(work.container)).filter((at) => !before.includes(at));
     expect(added).toHaveLength(1);
     expect((await on.io.loadEvent(added[0] as string))?.data.name).toBe("Plan");

@@ -50,14 +50,17 @@ async function seeded(titles: string[]) {
 }
 
 describe("bulk writes", () => {
-  it.each(["waiting", "retry"])("keeps failed deletions and Retry with their own account while %s", async (when) => {
-    const {cache, pod,views} = await seeded(["Private letter", "Bank"]);
+  it.each([
+    "waiting",
+    "retry",
+  ])("keeps failed deletions and Retry with their own account while %s", async (when) => {
+    const { cache, pod, views } = await seeded(["Private letter", "Bank"]);
     let active = true;
-    const tasks = {...context(cache), groupSession:{ active: () => active } as PodSession};
-    pod.intercept = ({url,method}) => {
+    const tasks = { ...context(cache), groupSession: { active: () => active } as PodSession };
+    pod.intercept = ({ url, method }) => {
       if (url.includes("/.trash/") && method === "PUT") {
         if (when === "waiting") active = false;
-        return new Response(null,{status:403});
+        return new Response(null, { status: 403 });
       }
     };
     expect(deleteTasks(views(), tasks)).toBe(2);

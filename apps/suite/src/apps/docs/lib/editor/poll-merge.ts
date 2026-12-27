@@ -13,11 +13,11 @@ export const POLL_MERGE_INTERVAL = 30_000;
 export function collabHint(mode: CollabMode): string {
   switch (mode) {
     case "live":
-      return "People you share with can edit at the same time.";
+      return "This tab is connected for live editing.";
     case "reconnecting":
-      return "Live editing was interrupted. Your changes are still being saved.";
+      return "Live editing was interrupted. Check the save status for your changes.";
     default:
-      return "Other people's changes appear within a few seconds.";
+      return "Other people's changes appear after they save.";
   }
 }
 

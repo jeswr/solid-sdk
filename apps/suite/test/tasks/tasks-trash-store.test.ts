@@ -112,7 +112,11 @@ describe("a recoverable task deletion", () => {
     expect((await cache.restoreFromTrash(item)).url).toBe(home.url);
     expect(cache.getSnapshot().views.map((view) => view.title)).toContain("Pay rent");
     for (const [i, url] of [task.url, root.url, reply.url].entries()) {
-      expect(isomorphic([...(before[i] as Store)], [...(await pod.dataset(url))])).toBe(true);
+      const after = await pod.dataset(url);
+      // A version of its own, which no DELETE still on its way can match, says only when.
+      expect(node(url, after).date(`${NS.DCT}modified`)).toEqual(now);
+      node(url, after).clear(`${NS.DCT}modified`);
+      expect(isomorphic([...(before[i] as Store)], [...after])).toBe(true);
     }
     const [thread] = await store.comments(home, task).list();
     expect(thread?.replies[0]?.text).toBe(reply.text);

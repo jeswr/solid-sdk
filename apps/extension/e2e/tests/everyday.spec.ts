@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What a person meets day to day, at the size each window really opens: the answer to what they
@@ -8,6 +9,7 @@ import { expect, test } from '../fixtures';
 import {
   clickClosingControl,
   completeOidcLogin,
+  endSession,
   grantOrigin,
   openOriginConsent,
   openPopup,
@@ -65,7 +67,8 @@ test('the popup shows how a sign-in is going, and why it failed, without scrolli
   const opened = context.waitForEvent('page');
   await popup.getByRole('button', { name: 'Sign in', exact: true }).click();
   const provider = await opened;
-  const status = popup.getByText(/Finish in the window that opens/);
+  await provider.locator('#email').waitFor();
+  const status = popup.getByRole('heading', { name: 'Finish signing in in the other window' });
   await expect(status).toBeInViewport({ ratio: 1 });
   await provider.close();
   await expect(popup.getByRole('alert')).toHaveText('Sign-in was closed before it finished.');
@@ -224,12 +227,7 @@ test('the buttons that answer a site’s request are in view as its window opens
   await clickClosingControl(preview, preview.getByRole('button', { name: 'Cancel', exact: true }));
 });
 
-// The save window could only say "Sign in again", and closing it lost what had been typed.
-test('a save interrupted by a sign-out signs in again and keeps what was typed', async ({
-  context,
-  extensionId,
-}) => {
-  test.setTimeout(90_000);
+async function recipeWindow(context: BrowserContext, extensionId: string): Promise<Page> {
   await performLogin(context, extensionId);
   const page = await recipePage(context);
   await page.bringToFront();
@@ -242,18 +240,35 @@ test('a save interrupted by a sign-out signs in again and keeps what was typed',
   const window = await opened;
   const name = window.getByLabel('Name', { exact: true });
   await name.fill('Grandma’s soup');
+  return window;
+}
 
+test('signing out explicitly clears the open save window too', async ({ context, extensionId }) => {
+  const window = await recipeWindow(context, extensionId);
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup/popup.html`);
   await popup.locator('#account-menu').click();
   await popup.locator('#account-menu').getByText('Sign out').click();
   await expect(popup.locator('#signed-out')).toBeVisible();
   await popup.close();
+  await expect(window.getByRole('heading', { name: 'Signed out' })).toBeFocused();
+  await expect(window.getByRole('form')).toHaveCount(0);
+  await expect(window.getByRole('button', { name: 'Save recipe' })).toHaveCount(0);
+  await expect(window.locator('body')).not.toContainText('Grandma’s soup');
+});
 
+test('a save interrupted by session expiry signs in again and keeps what was typed', async ({
+  context,
+  extensionId,
+}) => {
+  test.setTimeout(90_000);
+  const window = await recipeWindow(context, extensionId);
+  await endSession(context);
   await context.clearCookies();
   await window.getByRole('button', { name: 'Save recipe' }).click();
   const again = window.getByRole('button', { name: 'Sign in and save' });
   await expect(again).toBeFocused(SLOW);
+  await expect(window.getByLabel('Name', { exact: true })).toHaveValue('Grandma’s soup');
   const provider = context.waitForEvent('page');
   await again.press('Enter');
   const login = await provider;

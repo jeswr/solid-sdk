@@ -80,18 +80,33 @@ test("unticking a new label during a slow save leaves it off the contact and out
   await page.goto("/contacts/new");
   await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Nina Bell");
   const lock = journalPrefix(DEMO_WEBID, `${DEMO_ROOT}contacts/book.ttl`);
-  await page.evaluate((name) => new Promise<void>((entered) => {
-    void navigator.locks.request(name, () => new Promise<void>((release) => {
-      window.addEventListener("save-contact", () => release(), { once: true });
-      entered();
-    }));
-  }), lock);
+  await page.evaluate(
+    (name) =>
+      new Promise<void>((entered) => {
+        void navigator.locks.request(
+          name,
+          () =>
+            new Promise<void>((release) => {
+              window.addEventListener("save-contact", () => release(), { once: true });
+              entered();
+            }),
+        );
+      }),
+    lock,
+  );
   const wanted = "Saturday choir";
   const newLabel = page.getByRole("textbox", { name: "New label", exact: true });
   await newLabel.fill(wanted);
   await page.getByRole("button", { name: "Save contact", exact: true }).click();
-  await expect.poll(() => page.evaluate(async (name) =>
-    (await navigator.locks.query()).pending?.some((entry) => entry.name === name), lock)).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (name) =>
+          (await navigator.locks.query()).pending?.some((entry) => entry.name === name),
+        lock,
+      ),
+    )
+    .toBe(true);
   const label = page.getByRole("checkbox", { name: wanted, exact: true });
   await expect(label).toBeChecked();
   await label.click();

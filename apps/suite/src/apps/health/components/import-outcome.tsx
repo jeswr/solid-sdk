@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { MOST_IN_A_YEAR } from "../lib/data/apple-workouts";
 import { MOST_A_DAY, MOST_IN_A_MONTH, MOST_STEPS, type WorkoutProgress } from "../lib/data/import";
 import { CATALOGUE } from "../lib/data/metrics";
@@ -56,7 +57,7 @@ const workoutsIn = (count: number) =>
   `${count.toLocaleString()} ${count === 1 ? "workout" : "workouts"}`;
 /** The same for workouts, with how many were saved. */
 export function WorkoutOutcome({
-  workouts: { read, written, known, leftOut, tooMany },
+  workouts: { read, written, updated, known, leftOut, tooMany, routes },
 }: {
   workouts: WorkoutProgress;
 }) {
@@ -64,6 +65,28 @@ export function WorkoutOutcome({
   return (
     <>
       <p>{workoutsIn(written)} saved.</p>
+      {routes.linked > 0 && (
+        <p>
+          {routes.linked.toLocaleString()} {routes.linked === 1 ? "route" : "routes"} attached.
+        </p>
+      )}
+      {routes.known > 0 && (
+        <p>
+          {routes.known.toLocaleString()} {routes.known === 1 ? "route" : "routes"} already
+          attached.
+        </p>
+      )}
+      {routes.leftOut > 0 && (
+        <p>
+          {routes.leftOut.toLocaleString()} {routes.leftOut === 1 ? "route" : "routes"} left out.
+          Health can attach one readable route per workout.
+        </p>
+      )}
+      {updated > 0 && (
+        <p>
+          Updated {updated.toLocaleString()} earlier {updated === 1 ? "workout" : "workouts"}.
+        </p>
+      )}
       {known > 0 && (
         <p>
           {workoutsIn(known)} {known === 1 ? "was" : "were"} already in Health.

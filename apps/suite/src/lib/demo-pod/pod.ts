@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * An in-browser demo pod: a `fetch` implementation that behaves like a small
  * Solid (LDP) server over an in-memory resource map, so the suite's real data
@@ -442,6 +443,15 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
       };
       if (known?.includes("*") || known?.includes(resource.etag)) return respond(304, headers);
       const asset = assetOf(resource.body);
+      // Music moves the stored recipe to Trash and back. Rendering every song in an
+      // album just to turn each WAV back into the same recipe can take minutes.
+      if (asset && "song" in asset && !head && given.get("x-solid-demo-copy") === "stored") {
+        return respond(
+          200,
+          { ...headers, "content-length": String(resource.body.byteLength) },
+          new Uint8Array(resource.body),
+        );
+      }
       if (asset) return respond(200, headers, head ? undefined : assetStream(asset));
       const body = new Uint8Array(resource.body);
       const part = head ? null : /^bytes=(\d+)-(\d*)$/.exec(given.get("range") ?? "");
@@ -507,6 +517,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
       return respond(201, {
         location: url,
         etag: containerEtag(url),
+        "last-modified": new Date(at).toUTCString(),
         link: linkHeader(url),
         ...receipt,
       });
@@ -518,7 +529,12 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     const receipt = parentValidators(url);
     notify(url);
     const etag = (resources.get(url) as DemoResource).etag;
-    return respond(existed ? 205 : 201, { location: url, etag, ...receipt });
+    return respond(existed ? 205 : 201, {
+      location: url,
+      etag,
+      "last-modified": new Date(at).toUTCString(),
+      ...receipt,
+    });
   };
 
   const post = async (url: string, init: RequestInit, headers: Headers): Promise<Response> => {

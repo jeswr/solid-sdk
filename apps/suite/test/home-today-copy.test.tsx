@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 // Home's events and tasks stay readable when it is opened again without a connection.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -188,6 +189,23 @@ it("shows the right day of a copy made earlier", () => {
     ["Pay rent overdue", "Post card"],
   ]);
   expect(names(at(25, 7))).toEqual([[], ["Pay rent overdue", "Post card overdue"]]);
+});
+
+it("marks a timed task overdue without losing the time as a saved day passes", () => {
+  const show = (now: Date) => (
+    <HomeToday items={[]} status="offline" partial={false} now={now.getTime()} copy={copy} />
+  );
+  const view = render(show(at(24, 12)));
+  const task = () => screen.getByRole("link", { name: "Post card" }).closest("li");
+  const clock = task()?.querySelector(".hm-today-when")?.textContent;
+  expect(clock).toMatch(/12:00/);
+  expect(task()?.textContent).not.toContain("Overdue");
+  view.rerender(show(at(24, 13)));
+  expect(task()?.textContent).toContain("Overdue");
+  expect(task()?.querySelector(".hm-today-when")?.textContent).toBe(clock);
+  view.rerender(show(at(25, 7)));
+  expect(task()?.textContent).toContain("Overdue");
+  expect(task()?.querySelector(".hm-today-when")?.textContent).not.toBe(clock);
 });
 
 it("offers Retry in both cards when something couldn't be loaded, and not without a connection", () => {

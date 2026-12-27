@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What the plan says to a person. The engine's own explanations are precise but technical, so
 // they stay in each item's details; nothing here changes what a choice does.
+import { PlanBlock } from "../engine/blocked.js";
 import type { OptionId, ReportItem, ReportKind } from "../engine/types.js";
 
 interface Words {
@@ -20,9 +22,9 @@ const leaveOutFolder: Words = {
 
 /** Said when a folder that stays as it is lets in more people than the old pod's folder. */
 export const widerFolder = (places: string) =>
-  `More people can look into the new pod’s folder than into the old one: ${places}. They can see the names of the files you copy there. They can open a file only if they could before.`;
+  `More people can look into the new pod’s folder than into the old one: ${places}. They can see the names of the files you copy there. They may see an empty file until we lock it. We add the file’s type and contents only after that.`;
 export const widerTop =
-  "More people can look into the top folder of your new pod than into the old one. They can see the names of what you copy there, and may be able to add things. They can open a file only if they could before.";
+  "More people can look into the top folder of your new pod than into the old one. They can see the names of what you copy there, and may be able to add things. They may see an empty file until we lock it. We add the file’s type and contents only after that.";
 export const emptyFile =
   "The file in the new pod is empty. An earlier move may have stopped before copying it.";
 /** What replacing such a file does, unlike replacing one that has something in it. */
@@ -40,7 +42,7 @@ const keepBoth: Words = {
 
 const leaveOutAccess: Words = {
   label: "Leave out this access",
-  effect: "The people in the rule lose it. No one gains access.",
+  effect: "If the new pod can’t keep the same sharing, only you can open the copy.",
 };
 const unreadable: KindWords["options"] = {
   skip: {
@@ -78,13 +80,28 @@ const options: Record<OptionId, Words> = {
   },
   "drop-overlapping": {
     label: "Leave out access it might block",
-    effect: "Some people may lose access. No one gains any.",
+    effect: "If that changes who has access, the copy stays private.",
   },
   abort: { label: "Stop the move", effect: "Nothing is written to the new pod." },
   acknowledge: { label: "Understood", effect: "There is nothing to choose." },
 };
 
 export const kindWords: Record<ReportKind, KindWords> = {
+  finish: {
+    title: "An unfinished copy",
+    about:
+      "An earlier move may have left this empty. If you’re sure it belongs to that move, choose “Finish the move here” to continue. If you’re unsure, leave it as it is.",
+    options: {
+      "per-resource": {
+        label: "Finish the move here",
+        effect: "Copy what belongs here and use the sharing you choose.",
+      },
+      skip: {
+        label: "Leave it as it is",
+        effect: "Nothing changes here. Anything inside this folder stays behind too.",
+      },
+    },
+  },
   "target-exists": {
     title: "Already in your new pod",
     about: "The new pod has something at the same address.",
@@ -107,6 +124,21 @@ export const kindWords: Record<ReportKind, KindWords> = {
       "per-resource": keepBoth,
     },
   },
+  "update-links": {
+    title: "Links to files with new names",
+    about:
+      "If you keep both copies of a file, links to it may need to change in other files already in your new pod.",
+    options: {
+      skip: {
+        label: "Leave the links as they are",
+        effect: "A link may open the wrong copy. We’ll list the files this affects.",
+      },
+      overwrite: {
+        label: "Update the links",
+        effect: "Replace these files only if the links change. Keep their sharing as it is.",
+      },
+    },
+  },
   "not-shared": {
     title: "Files that only you can open now",
     about:
@@ -126,7 +158,12 @@ export const kindWords: Record<ReportKind, KindWords> = {
   "group-unsupported": {
     title: "Access through groups",
     about: "The new pod can’t follow a group as its members change.",
-    options: { skip: { label: "Leave out the group", effect: "Its members lose this access." } },
+    options: {
+      skip: {
+        label: "Leave out the group",
+        effect: "If that changes who has access, the copy stays private.",
+      },
+    },
   },
   "origin-unsupported": {
     title: "Access limited to certain websites",
@@ -209,6 +246,18 @@ export const kindWords: Record<ReportKind, KindWords> = {
 
 /** What to say about something that needs no answer. */
 export function noteWords({ kind, id }: Pick<ReportItem, "kind" | "id">): KindWords {
+  if (kind === "target-exists" && id.endsWith(":resume"))
+    return {
+      title: "Folders still waiting to be shared",
+      about:
+        "Your earlier move stopped before sharing these folders. This move can finish sharing them if their rules stay the same.",
+    };
+  if (kind === "resource-unreadable")
+    return {
+      title: "Files that can’t be read",
+      about:
+        "These files are missing or the old pod refused access. The other files can still move.",
+    };
   if (kind === "target-exists" && id.endsWith(":moved"))
     return {
       title: "Copied to a new folder of their own",
@@ -225,7 +274,7 @@ export function noteWords({ kind, id }: Pick<ReportItem, "kind" | "id">): KindWo
     return {
       title: "Already in your new pod",
       about:
-        "The new pod has the same files, so they are not copied again. If your last move in this tab stopped before it shared some of them, they are shared now as in the old pod.",
+        "The new pod has the same files, so they are not copied again. If your last move stopped before sharing them, this move can finish sharing them.",
     };
   return kindWords[kind];
 }
@@ -245,6 +294,30 @@ export function podPath(url: string, root: string): string {
     return decodeURIComponent(path);
   } catch {
     return path;
+  }
+}
+
+export function blockedStart(error: unknown, source: string, target: string): string {
+  if (!(error instanceof PlanBlock))
+    return "We couldn’t finish checking the plan, so nothing was copied. Make a new plan.";
+  const name = `“${podPath(podPath(error.resourceUrl, target), source)}”`;
+  switch (error.reason) {
+    case "content-version":
+      return `The new pod can’t check whether ${name} has changed. Keep both files or leave this one out.`;
+    case "access-version":
+      return `The new pod can’t check the version of the sharing rules for ${name}. Keep its rules as they are.`;
+    case "permissions":
+      return `Your choices would leave ${name} open to more people. Choose a different folder or leave this item out.`;
+    case "control":
+      return `The rules for ${name} could lock you out. Choose a different folder.`;
+    case "complex":
+      return `The sharing rules for ${name} are too complex to check. Leave this item out.`;
+    case "choice":
+      return `Choose an answer for ${name} before you start.`;
+    case "stale":
+      return "The plan changed. Make a new plan before you start.";
+    case "parent":
+      return `The folder ${name} doesn’t exist in your new pod. Choose a folder inside one that exists.`;
   }
 }
 

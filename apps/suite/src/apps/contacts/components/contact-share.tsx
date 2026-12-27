@@ -86,6 +86,8 @@ function Code({ contact, label }: { contact: ContactData; label: string }) {
 }
 
 function ShareBody({ data, own }: { data: ContactData; own?: boolean }) {
+  const session = usePodSessionState();
+  const owner = session.status === "ready" ? session.session : undefined;
   const options = useMemo(() => shareOptions(data), [data]);
   const [region] = useState(ownRegion);
   const nameId = useId();
@@ -159,7 +161,7 @@ function ShareBody({ data, own }: { data: ContactData; own?: boolean }) {
       </div>
       <div className="con-share-actions">
         {canShare && (
-          <Button onClick={() => void shareContact(contact)}>
+          <Button onClick={() => void shareContact(contact, owner)}>
             <Share2 size={16} aria-hidden="true" />
             Share
           </Button>
@@ -167,7 +169,7 @@ function ShareBody({ data, own }: { data: ContactData; own?: boolean }) {
         <Button
           variant={canShare ? "outline" : "default"}
           disabled={!contact.name}
-          onClick={() => void saveContact(contact)}
+          onClick={() => void saveContact(contact, owner)}
         >
           <Download size={16} aria-hidden="true" />
           Save file
@@ -271,7 +273,8 @@ export function ShareMine({
       setCard({ data: own[0].data, source: "contact" });
       return;
     }
-    let current = true;
+    let shown = true;
+    const current = () => shown && session.active?.() !== false;
     const least = { name: session.displayName, webId: session.webId };
     readProfile(session, session.webId)
       .then(({ dataset }) => {
@@ -281,10 +284,10 @@ export function ShareMine({
       // The name and account are known without it.
       .then(
         (data) => {
-          if (current) setCard({ data, source: "profile" });
+          if (current()) setCard({ data, source: "profile" });
         },
         (error) => {
-          if (current)
+          if (current())
             setCard({
               data: least,
               source: classifyError(error) === "forbidden" ? "forbidden" : "profile",
@@ -292,7 +295,7 @@ export function ShareMine({
         },
       );
     return () => {
-      current = false;
+      shown = false;
     };
   }, [session, card, choices, people, loading]);
   const data = card?.data;

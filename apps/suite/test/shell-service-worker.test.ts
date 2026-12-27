@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -61,6 +63,9 @@ function scope(responses: Record<string, () => Response | Promise<Response>> = {
     location: { origin },
     navigator: { onLine: true },
     caches: {
+      async match(request: string, { cacheName }: { cacheName: string }) {
+        return stores.get(cacheName)?.match(request);
+      },
       async open(name: string) {
         const cache = stores.get(name) ?? new FakeCache();
         stores.set(name, cache);
@@ -622,9 +627,40 @@ describe("remember-page", () => {
     // The write that started before the clear never lands.
     const after = stores.get("suite-pages-v2") as FakeCache | undefined;
     expect(after?.entries.has(`${origin}/slow`) ?? false).toBe(false);
+    expect(after).toBeUndefined();
     // Later remembers work again.
     await dispatch("message", { data: { type: REMEMBER_PAGE, path: "/fast" } });
     expect((stores.get("suite-pages-v2") as FakeCache).entries.has(`${origin}/fast`)).toBe(true);
+  });
+
+  it("finishes a pending cache open before forgetting, even on a first visit", async () => {
+    const { dispatch, stores, sw } = await installed({ "/notes": () => page("notes") });
+    const opening = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const open = sw.caches.open.bind(sw.caches);
+    vi.spyOn(sw.caches, "open").mockImplementation(async (name) => {
+      if (name === "suite-pages-v2") {
+        opening.resolve();
+        await release.promise;
+      }
+      return open(name);
+    });
+    const pending = dispatch("message", { data: { type: REMEMBER_PAGE, path: "/notes" } });
+    await opening.promise;
+    const clearing = dispatch("message", { data: { type: "forget-pages" } });
+    await Promise.resolve();
+    release.resolve();
+    await Promise.all([pending, clearing]);
+    expect(stores.has("suite-pages-v2")).toBe(false);
+  });
+
+  it("an offline navigation after clearing uses the shell without creating a pages cache", async () => {
+    const { dispatch, stores } = await installed();
+    await dispatch("message", { data: { type: "forget-pages" } });
+    expect(await (await dispatch("fetch", { request: navigate("/missing") }))?.text()).toContain(
+      "<h1>offline</h1>",
+    );
+    expect(stores.has("suite-pages-v2")).toBe(false);
   });
 
   it("keeps the pages cache deleted when a remembered page's asset finishes after forget-pages", async () => {
@@ -649,7 +685,10 @@ describe("remember-page", () => {
 
   it("forget-pages leaves the app shell alone", async () => {
     const { dispatch, stores } = await installed();
-    await dispatch("message", { data: { type: "forget-pages" } });
+    await dispatch("message", { data: { type: REMEMBER_PAGE, path: "/search" } });
+    const postMessage = vi.fn(() => expect(stores.has("suite-pages-v2")).toBe(false));
+    await dispatch("message", { data: { type: "forget-pages" }, ports: [{ postMessage }] });
+    expect(postMessage).toHaveBeenCalledWith("forgotten");
     expect(stores.has("app-shell-v2")).toBe(true);
   });
 });
@@ -773,6 +812,82 @@ describe("a part of a video", () => {
     const given = { body: four(), size: 100, type: "video/mp4" };
     const { play } = await watching(() => given, context);
     expect((await play())?.headers.get("content-range")).toBe("bytes 8-11/100");
+    const probe = await play(ask("/media-part/abc", { range: "bytes=0-1" }));
+    expect(probe?.status).toBe(206);
+    expect(probe?.headers.get("content-range")).toBe("bytes 0-1/100");
+    expect(probe?.headers.get("content-length")).toBe("2");
+    expect([...new Uint8Array(await (probe as Response).arrayBuffer())]).toEqual([1, 2]);
+  });
+  it.each([
+    [0, 1, [1, 2]],
+    [8, 8, [1]],
+    [8, 10, [1, 2, 3]],
+    [96, 99, [1, 2, 3, 4]],
+    [96, 120, [1, 2, 3, 4]],
+  ] as const)("passes the inclusive end of %i-%i and clips even an older page's answer", async (start, end, wanted) => {
+    const { play, page, untouched } = await watching(() => ({
+      body: four(),
+      size: 100,
+      type: "video/mp4",
+    }));
+    const result = await play(ask("/media-part/abc", { range: `bytes=${start}-${end}` }));
+    expect(page.postMessage.mock.calls[0]?.[0]).toEqual({
+      type: MEDIA_PART,
+      id: "abc",
+      start,
+      end,
+    });
+    expect(result?.status).toBe(206);
+    expect(Object.fromEntries(result?.headers ?? [])).toEqual({
+      "accept-ranges": "bytes",
+      "cache-control": "no-store",
+      "content-length": String(wanted.length),
+      "content-range": `bytes ${start}-${start + wanted.length - 1}/100`,
+      "content-type": "video/mp4",
+      "x-content-type-options": "nosniff",
+    });
+    expect([...new Uint8Array(await (result as Response).arrayBuffer())]).toEqual(wanted);
+    expect(untouched()).toBe(true);
+  });
+  it("never passes on a signed request or one with an invalid range", async () => {
+    const { play, page, untouched } = await watching(() => null);
+    for (const range of [
+      "bytes=0-1,8-9",
+      "bytes=7-1",
+      "bytes=3-4x",
+      "bytes=1--",
+      "bytes=0-9007199254740992",
+    ])
+      expect((await play(ask("/media-part/abc", { range })))?.status).toBe(404);
+    for (const name of ["authorization", "dpop"])
+      expect(
+        await play(ask("/media-part/abc", { range: "bytes=0-1", [name]: "secret" })),
+      ).toBeUndefined();
+    expect(page.postMessage).not.toHaveBeenCalled();
+    expect(untouched()).toBe(true);
+  });
+  it("rejects a missing or impossible file length", async () => {
+    for (const size of [undefined, "12", 11, 12.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const { play } = await watching(() => ({ size, body: four(), type: "video/mp4" }));
+      expect((await play())?.status).toBe(504);
+    }
+  });
+  it("serves recording ranges only to a player, without a network or cache copy", async () => {
+    const context = scope({ ...shellRoutes, ...assets });
+    new Function("self", serviceWorkerSource("v2"))(context.sw);
+    const given = { body: four(), size: 100, type: "audio/wav" };
+    const { play, untouched } = await watching(() => given, context);
+    const request = new Request(`${origin}/media-part/abc`, { headers: { range: "bytes=8-" } });
+    expect(await play(request)).toBeUndefined();
+    Object.defineProperty(request, "destination", { value: "audio" });
+    const response = await play(request);
+    expect(response?.status).toBe(206);
+    expect(response?.headers.get("content-type")).toBe("audio/wav");
+    expect(response?.headers.get("content-range")).toBe("bytes 8-11/100");
+    expect(response?.headers.get("cache-control")).toBe("no-store");
+    given.type = "audio/wav, text/html";
+    expect((await play(request))?.status).toBe(504);
+    expect(untouched()).toBe(true);
   });
   it("is refused without a page to ask or a place to start", async () => {
     const { play, page } = await watching(() => null);
@@ -798,6 +913,100 @@ describe("a part of a video", () => {
     given = { body: four(), size: 4, type: "video/mp4" };
     expect(await play(new Request(`${origin}/media-part/abc`))).toBeUndefined();
   });
+  it("respects a bounded range and rejects malformed or multiple ranges", async () => {
+    const context = scope();
+    new Function("self", serviceWorkerSource("ranges"))(context.sw);
+    const { play, page, untouched } = await watching(
+      () => ({ body: four(), size: 100, type: "video/mp4", start: 8 }),
+      context,
+    );
+    const reply = await play(ask(undefined, { range: "bytes=8-9" }));
+    expect(reply?.headers.get("content-range")).toBe("bytes 8-9/100");
+    expect(reply?.headers.get("content-length")).toBe("2");
+    expect(await reply?.arrayBuffer()).toEqual(four().slice(0, 2));
+    for (const range of [
+      "bytes=8-7",
+      "bytes=8-9,11-15",
+      "bytes=8-junk",
+      "bytes=8-9007199254740992",
+    ])
+      expect((await play(ask(undefined, { range })))?.status).toBe(404);
+    expect(page.postMessage).toHaveBeenCalledOnce();
+    expect(untouched()).toBe(true);
+  });
+
+  it("rejects a different kind, offset, impossible size or oversized reply", async () => {
+    let change: object = {};
+    const { play } = await watching(() => ({
+      body: four(),
+      size: 100,
+      type: "video/mp4",
+      ...change,
+    }));
+    for (change of [
+      { type: "audio/wav" },
+      { start: 0 },
+      { size: "100" },
+      { size: 11 },
+      { size: 12.5 },
+      { size: Number.POSITIVE_INFINITY },
+      { size: 2 ** 22, body: new ArrayBuffer(2 ** 20 + 1) },
+    ])
+      expect((await play())?.status).toBe(504);
+  });
+
+  it("withholds a part still on its way at sign-out or cancellation", async () => {
+    const { dispatch, play, page } = await watching(() => ({
+      body: four(),
+      size: 100,
+      type: "video/mp4",
+    }));
+    const pending = play();
+    await Promise.resolve();
+    await dispatch("message", { data: { type: "forget-pages" } });
+    expect((await pending)?.status).not.toBe(206);
+    const request = ask();
+    Object.defineProperty(request, "signal", { value: AbortSignal.abort() });
+    expect((await play(request))?.status).not.toBe(206);
+    expect(page.postMessage.mock.calls.length).toBeLessThanOrEqual(1);
+    expect((await play())?.status).toBe(206);
+  });
+
+  it("cancels pending port replies immediately once a signed-out page has been asked", async () => {
+    const asked = Promise.withResolvers<void>();
+    const { play, dispatch } = await watching(() => {
+      asked.resolve();
+      return { body: four(), size: 100, type: "video/mp4" };
+    });
+    const pending = play();
+    await asked.promise;
+    await dispatch("message", { data: { type: "forget-pages" } });
+    const reply = await pending;
+    expect(reply?.status).toBe(504);
+    expect(reply?.body).toBeNull();
+  });
+
+  it("handles a closing page while locating it or requesting a single audio byte", async () => {
+    const { get, page, play, untouched } = await watching(() => ({
+      body: four(),
+      size: 100,
+      type: "audio/wav",
+      start: 0,
+    }));
+    const request = new Request(`${origin}/media-part/abc`, { headers: { range: "bytes=0-0" } });
+    Object.defineProperty(request, "destination", { value: "audio" });
+    get.mockRejectedValueOnce(new Error("Gone"));
+    expect((await play(request))?.status).toBe(404);
+    page.postMessage.mockImplementationOnce(() => {
+      throw new Error("Closed");
+    });
+    expect((await play(request))?.status).toBe(504);
+    const response = await play(request);
+    expect(response?.headers.get("content-range")).toBe("bytes 0-0/100");
+    expect(await response?.arrayBuffer()).toEqual(four().slice(0, 1));
+    expect(untouched()).toBe(true);
+  });
+
   it("is given up when the page doesn't answer", async () => {
     const { play } = await watching(() => undefined);
     vi.useFakeTimers({ toFake: ["setTimeout"] });
@@ -807,6 +1016,92 @@ describe("a part of a video", () => {
       vi.advanceTimersByTime(30_000);
       expect((await response)?.status).toBe(504);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases abandoned player requests and keeps a bounded number of unanswered ports per page", async () => {
+    const { play, page, untouched } = await watching(() => undefined);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const requests = Array.from({ length: 30 }, () => {
+        const cancel = new AbortController();
+        const request = ask();
+        Object.defineProperty(request, "signal", { value: cancel.signal });
+        return { cancel, response: play(request) };
+      });
+      await vi.waitFor(() => expect(page.postMessage).toHaveBeenCalledTimes(30));
+      const waiting = vi.getTimerCount();
+      for (const { cancel } of requests) cancel.abort();
+      await vi.advanceTimersByTimeAsync(1);
+      const left = vi.getTimerCount();
+      await vi.advanceTimersByTimeAsync(30_000);
+      const responses = await Promise.all(requests.map(({ response }) => response));
+      expect(responses.every((response) => response?.status === 504)).toBe(true);
+      expect(waiting).toBeLessThanOrEqual(8);
+      expect(left).toBe(0);
+      expect(untouched()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("handles a page disappearing before or during the handoff without leaking a port", async () => {
+    const { play, page, get, untouched } = await watching(() => null);
+    get.mockRejectedValueOnce(new Error("Window closed"));
+    expect((await play())?.status).toBe(404);
+    const request = ask();
+    Object.defineProperty(request, "signal", { value: AbortSignal.abort() });
+    expect((await play(request))?.status).toBe(404);
+    expect(page.postMessage).not.toHaveBeenCalled();
+    page.postMessage.mockImplementationOnce(() => {
+      throw new Error("Window closed");
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect((await play())?.status).toBe(504);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(untouched()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects oversized parts and a reply for the wrong player", async () => {
+    let given = { body: new ArrayBuffer(2 ** 20 + 1), size: 2 ** 21, type: "video/mp4" };
+    const { play } = await watching(() => given);
+    expect((await play())?.status).toBe(504);
+    given = { body: four(), size: 100, type: "audio/mp4" };
+    expect((await play())?.status).toBe(504);
+  });
+
+  it.each([
+    "abort",
+    "sign out",
+    "timeout",
+  ])("settles a stalled player lookup on %s, ignoring a late client", async (cause) => {
+    const { play, get, page, dispatch } = await watching(() => undefined);
+    const lookup = Promise.withResolvers<typeof page>();
+    get.mockReturnValueOnce(lookup.promise);
+    const controller = new AbortController();
+    const request = ask();
+    Object.defineProperty(request, "signal", { value: controller.signal });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pending = play(request);
+      expect(get).toHaveBeenCalledOnce();
+      if (cause === "abort") controller.abort();
+      if (cause === "sign out") await dispatch("message", { data: { type: "forget-pages" } });
+      await vi.advanceTimersByTimeAsync(cause === "timeout" ? 30_000 : 0);
+      const first = await Promise.race([pending, Promise.resolve(undefined)]);
+      expect(first?.status).toBe(404);
+      expect(vi.getTimerCount()).toBe(0);
+      lookup.resolve(page);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(page.postMessage).not.toHaveBeenCalled();
+    } finally {
+      lookup.resolve(page);
+      controller.abort();
       vi.useRealTimers();
     }
   });

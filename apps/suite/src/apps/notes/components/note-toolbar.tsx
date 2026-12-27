@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
@@ -35,6 +36,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { Fragment, type KeyboardEvent, useEffect, useReducer, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { stepTask } from "../editor/checklist";
 import { isRecording } from "../lib/recordings";
 import { useMedia, usePhoneLayout } from "./use-note-images";
@@ -50,13 +52,13 @@ interface Tool {
   disabled?: boolean;
 }
 
-function moveFocus(event: KeyboardEvent<HTMLElement>) {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+function moveFocus(event: KeyboardEvent<HTMLElement>, horizontal: number) {
+  if (!horizontal && event.key !== "Home" && event.key !== "End") return;
   const buttons = [...event.currentTarget.querySelectorAll("button")];
   let at = buttons.indexOf(document.activeElement as HTMLButtonElement);
   if (at < 0) return;
   event.preventDefault();
-  const by = event.key === "End" || event.key === "ArrowLeft" ? -1 : 1;
+  const by = horizontal || (event.key === "End" ? -1 : 1);
   if (event.key === "Home") at = -1;
   if (event.key === "End") at = buttons.length;
   for (let step = 0; step < buttons.length; step++) {
@@ -71,7 +73,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 export function NoteToolbar({
   editor,
   onImage,
-  onBrowse,
+  onPictures,
   onCamera,
   onImageAlt,
   onDraw,
@@ -83,7 +85,7 @@ export function NoteToolbar({
   editor: Editor;
   /** Absent where pictures can't be added. */
   onImage?: () => void;
-  onBrowse?: (() => void) | undefined;
+  onPictures?: (() => void) | undefined;
   /** Takes a photo, on a phone or tablet. */
   onCamera?: () => void;
   onImageAlt?: () => void;
@@ -97,6 +99,7 @@ export function NoteToolbar({
 }) {
   const narrow = usePhoneLayout();
   const compact = useMedia("(max-width: 349px)");
+  const horizontal = useHorizontalStep();
   // A computer's file dialog has no camera to open.
   const handheld = useMedia("(pointer: coarse)");
   const [entry, setEntry] = useState("checklist");
@@ -175,10 +178,18 @@ export function NoteToolbar({
     ],
     [
       ...(onImage
-        ? [{ id: "image", label: "Add image", icon: ImagePlus, first: true, run: onImage }]
+        ? [
+            {
+              id: "image",
+              label: "Add image",
+              icon: ImagePlus,
+              first: true,
+              run: onImage,
+            },
+          ]
         : []),
-      ...(onBrowse
-        ? [{ id: "browse", label: "Choose from Drive or Photos", icon: Images, run: onBrowse }]
+      ...(onPictures
+        ? [{ id: "pictures", label: "Photos or Drive", icon: Images, run: onPictures }]
         : []),
       ...(onCamera && handheld
         ? [{ id: "camera", label: "Take a photo", icon: Camera, first: true, run: onCamera }]
@@ -252,7 +263,7 @@ export function NoteToolbar({
       className="notes-toolbar"
       role="toolbar"
       aria-label="Note formatting"
-      onKeyDown={moveFocus}
+      onKeyDown={(event) => moveFocus(event, horizontal(event.key))}
     >
       {row.map((tools, index) => (
         <Fragment key={tools[0]?.id}>

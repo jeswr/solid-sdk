@@ -287,9 +287,16 @@ describe("reminder scheduler", () => {
     now = new Date(NOW.getTime() + 1);
     // A note created before Notes reserved filenames across folders.
     const address = `${store.containers.active}reminder.ttl`;
-    await writeRdf(address, buildNote(address, {
-      title: "Reminder", reminder: NOW.toISOString(), creator: "https://pod.example/#me", now,
-    }), { fetchImpl: pod.fetch, createOnly: true });
+    await writeRdf(
+      address,
+      buildNote(address, {
+        title: "Reminder",
+        reminder: NOW.toISOString(),
+        creator: "https://pod.example/#me",
+        now,
+      }),
+      { fetchImpl: pod.fetch, createOnly: true },
+    );
     const original = await store.read(address);
     assert(original);
     const s = fixture();

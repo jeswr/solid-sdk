@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { addGrant } from "@jeswr/pod-access/roles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
@@ -56,6 +57,96 @@ describe.each([
   ["WAC", false],
   ["ACP", true],
 ])("sharing a calendar on a server with %s", (_, acp) => {
+  it("reads each set of rules just once per check when taking access back", async () => {
+    const requests: string[] = [];
+    const { adapter, status } = await setup({
+      acp,
+      refuse(method, url) {
+        requests.push(`${method} ${url}`);
+        return false;
+      },
+    });
+    await adapter.load(URL_, signal());
+    await adapter.setPerson(URL_, BOB, "viewer");
+    expect(await status(BOB, FIRST)).toBe(200);
+    requests.length = 0;
+    await adapter.setPerson(URL_, BOB, null, { narrowOnly: true });
+    expect((await adapter.load(URL_, signal())).people).toEqual([{ webId: ALICE, role: "owner" }]);
+    const rules = (url: string) => `${url}.${acp ? "acr" : "acl"}`;
+    expect(requests.filter((r) => r.startsWith("PUT "))).toEqual([
+      `PUT ${rules(FOLDER)}`,
+      `PUT ${rules(URL_)}`,
+    ]);
+    for (const part of [URL_, FOLDER]) {
+      // Plan the two changes, recheck before writing this part, verify it and refresh the dialog.
+      const access = requests.filter((r) => r.endsWith(` ${rules(part)}`));
+      expect(access.map((r) => r.split(" ")[0])).toEqual(["GET", "GET", "PUT", "GET", "GET"]);
+      expect(requests.filter((r) => r === `HEAD ${part}`).length).toBeLessThanOrEqual(4);
+    }
+    for (const url of [URL_, FOLDER, FIRST]) {
+      expect(await status(BOB, url)).toBe(403);
+      expect(await status(ALICE, url)).toBe(200);
+    }
+  });
+  it("stops the removal if it cannot read the folder's saved rules back", async () => {
+    let removing = false;
+    let written = false;
+    const folderRules = `${FOLDER}.${acp ? "acr" : "acl"}`;
+    const { adapter, status } = await setup({
+      acp,
+      refuse(method, url) {
+        if (!removing || url !== folderRules) return false;
+        if (method === "PUT") written = true;
+        return written && method === "GET";
+      },
+    });
+    await adapter.load(URL_, signal());
+    await adapter.setPerson(URL_, BOB, "viewer");
+    removing = true;
+    await expect(adapter.setPerson(URL_, BOB, null, { narrowOnly: true })).rejects.toThrow();
+    expect(written).toBe(true);
+    expect(await status(BOB, FIRST)).toBe(403);
+    expect(await status(BOB, URL_)).toBe(200);
+    removing = false;
+    await adapter.setPerson(URL_, BOB, null, { narrowOnly: true });
+    expect(await status(BOB, URL_)).toBe(403);
+  });
+  it("never creates or opens a folder whose existence it couldn't check", async () => {
+    const puts: string[] = [];
+    const { adapter, status } = await setup({
+      acp,
+      refuse(method, url) {
+        if (method === "PUT") puts.push(url);
+        return method === "HEAD" && url === FOLDER;
+      },
+    });
+    await expect(adapter.load(URL_, signal())).rejects.toMatchObject({ code: "unsupported" });
+    expect(puts).not.toContain(FOLDER);
+    expect(await status(BOB, FIRST)).toBe(403);
+  });
+  it("refuses a changed access address between planning and writing", async () => {
+    const { session, status } = await setup({ acp });
+    const writes: string[] = [];
+    let heads = 0;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (init?.method === "PUT") writes.push(String(input));
+      if (init?.method === "HEAD" && String(input) === URL_ && ++heads === 2)
+        return new Response(null, {
+          headers: { link: `<${ROOT}other.${acp ? "acr" : "acl"}>; rel="acl"` },
+        });
+      return session.fetch(input, init);
+    };
+    const initial = new CalendarSharingAdapter(session, FOLDER);
+    await initial.load(URL_, signal());
+    const adapter = new CalendarSharingAdapter({ ...session, fetch }, FOLDER);
+    await expect(adapter.setPerson(URL_, BOB, "viewer")).rejects.toMatchObject({
+      code: "unsupported",
+    });
+    expect(heads).toBe(2);
+    expect(writes).toEqual([]);
+    expect(await status(BOB, URL_)).toBe(403);
+    expect(await status(BOB, FIRST)).toBe(403);
+  });
   it("covers the calendar, its events, and events added later, for that person alone", async () => {
     const { wac, io, adapter, status } = await setup({ acp });
     expect(await adapter.load(URL_, signal())).toEqual({

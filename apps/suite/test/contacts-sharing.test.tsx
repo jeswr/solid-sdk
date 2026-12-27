@@ -209,10 +209,14 @@ it("keeps shared items private if the account changes during a check", async () 
   await click(view.host.querySelector("button") as HTMLButtonElement);
   await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
   active = false;
-  await act(() => late.resolve({
-    items: [{ name: "Private meeting", key: "1", access: "Read" }],
-    more: false, partial: false, forbidden: false,
-  }));
+  await act(() =>
+    late.resolve({
+      items: [{ name: "Private meeting", key: "1", access: "Read" }],
+      more: false,
+      partial: false,
+      forbidden: false,
+    }),
+  );
   expect(view.host.textContent).not.toContain("Private meeting");
 });
 

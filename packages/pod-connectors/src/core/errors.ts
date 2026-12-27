@@ -93,12 +93,14 @@ export class PrivateDestinationError extends IntegrationSyncError {
   readonly phase: "before-write" | "after-write";
   readonly removed?: boolean;
 
-  constructor(adapterId: string, written?: { url: string; removed: boolean }) {
+  constructor(adapterId: string, written?: { url: string; removed: boolean; uncertain?: boolean }) {
     super(
       adapterId,
-      written
-        ? `A file was written to your pod and may be visible to other people. ${written.removed ? "The file was removed." : "Removal of the file could not be confirmed."}`
-        : "Could not verify an owner-private import destination.",
+      written?.uncertain
+        ? "The pod did not confirm the save. The file may be visible to other people. Check its sharing before trying again."
+        : written
+          ? `A file was written to your pod and may be visible to other people. ${written.removed ? "The file was removed." : "Removal of the file could not be confirmed."}`
+          : "Could not verify an owner-private import destination.",
       written,
     );
     this.name = "PrivateDestinationError";

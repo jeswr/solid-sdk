@@ -330,6 +330,10 @@ export class TaskStore {
     const confirmed = await (sweep ? verify(target, webId, sweep) : verify(target, webId));
     if (confirmed !== true) throw new ModelError(403, target);
   }
+  /** Whether the lists on screen stand in for ones the pod has not answered for yet. */
+  get unread(): boolean {
+    return false;
+  }
   /**
    * Reopen an Inbox whose creation finished, with reads and access checks alone. Only a tracker
    * marked ready qualifies: no creator is still working on it, so there is nothing to fence and
@@ -1214,7 +1218,12 @@ export class TaskStore {
     const back = await this.io.optional(main.url);
     if (back) {
       // The only safe copy of a task can still be the one in Trash.
-      if (item.kind === "task" && main.etag && (!back.etag || back.etag === main.etag))
+      if (
+        item.kind === "task" &&
+        !item.settled &&
+        main.etag &&
+        (!back.etag || back.etag === main.etag)
+      )
         throw new ModelError(409, main.url);
       if (
         item.kind === "project" &&
@@ -1310,7 +1319,14 @@ export class TaskStore {
       for (const child of await this.io.list(folder)) {
         if (!documentIn(child, folder)) continue;
         const expected = documents.get(child);
-        if (!expected || !matchesRestore(await this.io.read(child), expected, restoreRevision(expected, item.deletedAt)))
+        if (
+          !expected ||
+          !matchesRestore(
+            await this.io.read(child),
+            expected,
+            restoreRevision(expected, item.deletedAt),
+          )
+        )
           throw new ModelError(409, url);
       }
     }

@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
@@ -7,7 +9,12 @@
  * and contents access differ, and the notes its snapshots carry.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ShareDialog, type ShareKind, wacShareCapabilities } from "../../../shell/share";
+import {
+  ShareDialog,
+  type ShareDialogProps,
+  type ShareKind,
+  wacShareCapabilities,
+} from "../../../shell/share";
 import { clearInside } from "../../../shell/share/inside-access";
 import {
   InsideNotices,
@@ -21,14 +28,14 @@ import {
   profileOf,
 } from "../../home/lib/permissions/public-profile";
 import type { DriveItem } from "../lib/client/client";
+import { shareLink } from "../lib/files/urls";
 import {
-  type applySharing,
   CONTENTS_DIFFER,
   type loadSharing,
   type SharingSession,
   type SharingSnapshot,
 } from "../lib/sharing/adapter";
-import { DriveSharingAdapter } from "../lib/sharing/share-adapter";
+import { DriveSharingAdapter, type DriveSharingAdapterOptions } from "../lib/sharing/share-adapter";
 import { ScopedSharing } from "./share-scoped";
 
 export const SCOPES_DIFFER =
@@ -41,6 +48,7 @@ export interface DriveShareDialogProps {
   /** The app link to copy, relative to this page. */
   link: string;
   kind?: ShareKind;
+  supportsCommenter?: boolean;
   collabNote?: string;
   onClose: () => void;
   onSaved: () => void;
@@ -48,7 +56,8 @@ export interface DriveShareDialogProps {
   onCloseAutoFocus?: (event: Event) => void;
   disabledReason?: string | undefined;
   load?: typeof loadSharing;
-  apply?: typeof applySharing;
+  apply?: NonNullable<DriveSharingAdapterOptions["apply"]>;
+  peopleScope?: ShareDialogProps["peopleScope"];
   /**
    * Open the scope-aware editor for a Drive folder whose own and contents access differ.
    * Off for an item whose sharing an app coordinates (a Docs document's companions, a Sheets
@@ -60,6 +69,25 @@ export interface DriveShareDialogProps {
 }
 
 export function DriveShareDialog(props: DriveShareDialogProps) {
+  // The scoped controls, announcements and outstanding checks belong to one
+  // session and one resource, even when the next session has the same WebID.
+  const [owner, setOwner] = useState({ session: props.session, serial: 0 });
+  if (owner.session !== props.session)
+    setOwner({ session: props.session, serial: owner.serial + 1 });
+  const focus = useRef(props.onCloseAutoFocus);
+  focus.current = props.onCloseAutoFocus;
+  // Restore focus on dismissal, not when the account changes.
+  useEffect(
+    () => () => {
+      const restore = focus.current;
+      if (restore) setTimeout(() => setTimeout(() => restore(new Event("focus"))));
+    },
+    [],
+  );
+  return <ItemSharing key={`${owner.serial}:${props.item.url}`} {...props} />;
+}
+
+function ItemSharing(props: DriveShareDialogProps) {
   const { item, session, link, load, apply, scopedEditor = true, disabledReason } = props;
   const latest = useRef(props);
   latest.current = props;
@@ -71,7 +99,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
   const [scoped, setScoped] = useState(false);
   const [scopedSaving, setScopedSaving] = useState(false);
   const [announcement, setAnnouncement] = useState("");
-  const inside = useInsideAccess();
+  const inside = useInsideAccess(session.active);
   const focusDone = useRef(false);
   const active = useRef<DriveSharingAdapter>(undefined);
   const folder = item.url.endsWith("/");
@@ -80,6 +108,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
   const adapter = useMemo(() => {
     let last: SharingSnapshot | undefined;
     const created: DriveSharingAdapter = new DriveSharingAdapter(session, {
+      supportsCommenter: props.supportsCommenter === true,
       ...(load ? { load } : {}),
       ...(apply ? { apply } : {}),
       ...(scopes ? { partialScopeMessage: SCOPES_DIFFER } : {}),
@@ -116,8 +145,13 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       blocked: () => latest.current.disabledReason,
     });
     return created;
-  }, [session, load, apply, item.url, scopes, revision]);
-  active.current = adapter;
+  }, [session, load, apply, item.url, scopes, revision, props.supportsCommenter]);
+  useEffect(() => {
+    active.current = adapter;
+    return () => {
+      active.current = undefined;
+    };
+  }, [adapter]);
   const snapshot = view.adapter === adapter ? view.snapshot : undefined;
   // Once the scope-aware editor hands back, its controls are gone: focus lands on Done.
   useEffect(() => {
@@ -128,14 +162,6 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
     );
     done?.focus();
   }, [snapshot]);
-  // The dialog unmounts with its item, so Drive restores focus after the shell's own attempt.
-  useEffect(
-    () => () => {
-      const restore = latest.current.onCloseAutoFocus;
-      if (restore) setTimeout(() => setTimeout(() => restore(new Event("focus"))));
-    },
-    [],
-  );
   const general = snapshot?.state.general;
   return (
     <ShareDialog
@@ -148,15 +174,21 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       name={item.name}
       kind={props.kind ?? (folder ? "folder" : "file")}
       adapter={adapter}
+      invitationSession={session}
+      peopleScope={snapshot?.canManage ? props.peopleScope : undefined}
       caps={wacShareCapabilities}
-      suiteHref={new URL(link, window.location.href).href}
+      suiteHref={shareLink(link)}
       // Group grants cover every target of the loaded snapshot, so they wait for one.
       groupSession={snapshot ? session : undefined}
+      groupPart={snapshot?.groupPart}
       groupTargets={snapshot && props.groupTargets ? props.groupTargets(snapshot) : undefined}
       // People, general access and repairs refresh through the adapter's `onChanged`; a group
       // grant is written by the shell's GroupSharing, which reports it here (sst-c92e).
       onSaved={({ change }) => {
         if (change === "group") latest.current.onSaved();
+        // A retry changes only the missed documents. The folder adapter has no
+        // second write to clear its earlier partial result.
+        if (change === "additional" && props.peopleScope) setAnnouncement("");
       }}
       selfWebId={session.webId}
       {...(item.url === profileOf(session.webId) ? { restrictWarning: CLOSE_PROFILE } : {})}
@@ -168,7 +200,9 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
           {props.collabNote && <p>{props.collabNote}</p>}
           {disabledReason && <p role="status">{disabledReason}</p>}
           {snapshot?.notice && <p role="note">{snapshot.notice}</p>}
-          {snapshot && (snapshot.contentsDiffer || folder) && <p role="note">{CONTENTS_DIFFER}</p>}
+          {snapshot && (snapshot.contentsDiffer || folder) && !props.peopleScope && (
+            <p role="note">{CONTENTS_DIFFER}</p>
+          )}
           {snapshot && snapshot.state.link !== "none" && holdsProfile(item.url, session.webId) && (
             <p role="note">{PROFILE_STAYS_PUBLIC}</p>
           )}

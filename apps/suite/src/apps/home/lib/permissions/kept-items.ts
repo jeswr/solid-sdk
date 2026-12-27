@@ -1,6 +1,27 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Where the apps keep what one share opens: a form with the folder for its answers, a website, an
 // album with its photos, and a photo with its original and its small copy.
+import { isShortcut } from "@/apps/drive/lib/files/paths";
+import { classificationForType } from "../model/classify";
+import type { Classification } from "../model/domains";
+import type { WalkedAccess } from "./types";
+
+/**
+ * A Drive folder may contain anything. Its first child's type says nothing
+ * about the folder itself. A Drive shortcut is stored as a bookmark, but it
+ * is a file in Drive, not an entry in the person's Bookmarks collection.
+ */
+export function classifyDriveEntry(
+  { url, isContainer }: WalkedAccess,
+  storage: string,
+  classes: Map<string, Classification>,
+) {
+  if (!url.startsWith(`${storage}drive/`)) return;
+  const type = classes.get(url)?.dataType;
+  if (isContainer ? !type : type?.id === "bookmarks" && isShortcut(url))
+    classes.set(url, classificationForType("files"));
+}
 
 export interface KeptItem {
   kind: "form" | "site" | "album" | "photo";

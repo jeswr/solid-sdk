@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
@@ -161,6 +162,11 @@ it("removes and restores entries, and never throws when removal fails", () => {
     throw new Error("blocked");
   });
   expect(() => removeNoteChange(localStorage, entry)).not.toThrow();
+  removeItem.mockImplementationOnce(() => {
+    throw new Error("blocked");
+  });
+  expect(() => queue({ type: "unarchive" })).toThrow("Couldn't cancel");
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([entry]);
   removeItem.mockRestore();
 });
 
@@ -1115,4 +1121,128 @@ it("leaves changes to notes in another storage untouched", async () => {
   ).toEqual({ applied: 0, failed: 0, skipped: [], stopped: false });
   expect(read).not.toHaveBeenCalled();
   expect(listNoteChanges(localStorage, WEBID)).toHaveLength(1);
+});
+
+it("never continues a lost label save on a replacement note or altered revision", async () => {
+  const before = { instanceId: "this-note", revisions: [revision("r1", "First")] };
+  for (const change of [{ instanceId: "new-note" }, { revisions: [revision("r1", "Other")] }]) {
+    await lostLabelChange(before);
+    const replacement = note({ ...before, ...change, labels: ["Work", "Trip"], etag: '"v2"' });
+    const apply = vi.fn();
+    expect((await drain(async () => replacement, apply)).skipped).toEqual([
+      { title: "One", reason: "changed" },
+    ]);
+    expect(apply).not.toHaveBeenCalled();
+  }
+});
+
+it("resumes a lost label save on a note with a repeating reminder", async () => {
+  const reminder = {
+    reminder: "2026-12-20T09:00:00Z",
+    reminderId: "abc",
+    repeat: "weekly" as const,
+  };
+  await lostLabelChange(reminder);
+  const landed = note({ ...reminder, labels: ["Work", "Trip"], etag: '"v2"' });
+  const apply = vi.fn(async () => note({ etag: '"v3"' }));
+  expect(await drain(async () => landed, apply)).toMatchObject({ applied: 1, skipped: [] });
+  expect(apply).toHaveBeenCalledExactlyOnceWith(landed, { type: "archive" });
+});
+
+it.each([
+  "discard",
+  "outside",
+  "gone",
+  "quota",
+  "unversioned",
+  "weak",
+  "discard while confirming",
+])("never authorizes deleting the original if the copy cannot be confirmed (%s)", async (failure) => {
+  const entry = queue({ type: "archive" });
+  const target = note({
+    url: "https://pod.example/notes/archive/one-2.ttl",
+    location: "archived",
+    etag: '"moved"',
+  });
+  const remove = vi.fn();
+  const put = vi.fn();
+  const read = vi.fn(async (url: string) => {
+    if (url === URL1) return note();
+    if (failure === "gone") return undefined;
+    if (failure === "discard while confirming") {
+      removeNoteChange(localStorage, entry);
+      return target;
+    }
+    return { ...target, etag: failure === "weak" ? 'W/"weak"' : null };
+  });
+  const result = await drainNoteChanges({
+    storage: localStorage,
+    webId: WEBID,
+    here: (url) => url === URL1 || failure !== "outside",
+    read,
+    apply: vi.fn(),
+    unreachable,
+    move: async (_note, _change, progress) => {
+      if (failure === "discard") removeNoteChange(localStorage, entry);
+      if (failure === "quota")
+        vi.spyOn(proto(), "setItem").mockImplementationOnce(() => {
+          throw new Error("full");
+        });
+      progress.prepare(target);
+      put();
+      const verified = await progress.verify();
+      remove();
+      return verified;
+    },
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect(result.applied).toBe(0);
+  if (failure === "discard" || failure === "quota") expect(put).not.toHaveBeenCalled();
+  if (failure === "outside") expect(read).not.toHaveBeenCalledWith(target.url);
+  if (failure === "discard" || failure === "discard while confirming")
+    expect(listNoteChanges(localStorage, WEBID)).toHaveLength(0);
+  else expect(listNoteChanges(localStorage, WEBID)[0]?.error).toBeDefined();
+});
+
+it("never deletes a new edit using yesterday's interrupted copy as proof", async () => {
+  queue({ type: "archive" });
+  const copy = note({
+    url: "https://pod.example/notes/archive/one.ttl",
+    location: "archived",
+    etag: '"archived"',
+  });
+  const options = {
+    storage: localStorage,
+    webId: WEBID,
+    here: () => true,
+    apply: vi.fn(),
+    unreachable,
+  };
+  // The copy landed, but its reply never reached us.
+  await drainNoteChanges({
+    ...options,
+    read: async () => note(),
+    move: async (_source, _change, progress) => {
+      progress.prepare(copy);
+      return lost();
+    },
+  });
+  const remove = vi.fn();
+  const result = await drainNoteChanges({
+    ...options,
+    read: async (url) => {
+      if (url !== URL1) return copy;
+      // The provider flushes the text draft before returning this read.
+      rebaseNoteChanges(localStorage, WEBID, URL1, '"v1"', '"v2"');
+      return note({ body: "New words", etag: '"v2"' });
+    },
+    move: async (source, _change, progress) => {
+      const target = await progress.verify();
+      remove(source.url, source.etag);
+      return target;
+    },
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect(result.applied).toBe(0);
+  expect(listNoteChanges(localStorage, WEBID)[0]?.error).toBeDefined();
 });

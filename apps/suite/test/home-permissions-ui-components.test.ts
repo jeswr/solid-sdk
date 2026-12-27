@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { readFileSync } from "node:fs";
@@ -38,6 +39,7 @@ import {
   DEMO_APP_LOGO,
   seedPermissionApp,
 } from "../src/lib/demo-pod/seed-permission-app";
+import { encodeRef } from "../src/lib/refs";
 
 vi.mock("../src/apps/home/components/home-app", () => ({
   useHomeSession: () => ({ storageUrl: "https://pod.test/" }),
@@ -910,10 +912,60 @@ it("names the shared folder on each line, and in the control names when a type r
     [...view.host.querySelectorAll(".hm-permission-places")].map((node) => node.textContent),
   ).toEqual(["Work", "Lisbon"]);
   expect(
+    [...view.host.querySelectorAll(".hm-permission-places a")].map((node) =>
+      node.getAttribute("href"),
+    ),
+  ).toEqual(
+    ["Work", "Lisbon"].map(
+      (folder) => `/drive/f/${encodeRef(`https://pod.test/drive/${folder}/`)}`,
+    ),
+  );
+  expect(
     [...view.host.querySelectorAll('.hm-permission-lines [role="switch"]')].map((node) =>
       node.getAttribute("aria-label"),
     ),
   ).toEqual(["Files · Work for Bob", "Files · Lisbon for Bob"]);
+});
+
+it("opens shared items in the suite, including several on a line, only inside this storage", async () => {
+  const [first] = row.lines;
+  const [place] = first?.resources ?? [];
+  if (!first || !place) throw new Error("Missing place");
+  const storage = "https://pod.test/alice/";
+  const plan = `${storage}docs/plan.ttl`;
+  const resource = (url: string) => ({ ...place, url, isContainer: false });
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: {
+        ...row,
+        lines: [
+          { ...first, resources: [resource(plan)] },
+          {
+            ...first,
+            key: "both",
+            resources: [resource(`${storage}drive/start.txt`), resource(`${storage}drive/end.txt`)],
+          },
+          {
+            ...first,
+            key: "elsewhere",
+            resources: [resource("https://pod.test/alice-two/private.ttl")],
+          },
+        ],
+      },
+      binding: binding(),
+      storage,
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  const links = [...view.host.querySelectorAll(".hm-permission-lines a")];
+  expect(links.map((a) => a.getAttribute("href"))).toEqual([
+    `/docs/d/${encodeRef(plan)}`,
+    `/drive/p/${encodeRef(`${storage}drive/start.txt`)}`,
+    `/drive/p/${encodeRef(`${storage}drive/end.txt`)}`,
+  ]);
+  expect(links.map((a) => a.textContent)).toEqual(["plan", "start.txt", "end.txt"]);
 });
 
 it("changes a line's duration through the binding when expiry is supported", async () => {

@@ -17,11 +17,15 @@ export function nativeSheet() {
   };
   const click = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
-  vi.doMock("@jeswr/suite-native/capacitor", () => ({ shareStagingPlugin: staging, sharePlugin: native }));
+  vi.doMock("@jeswr/suite-native/capacitor", () => ({
+    shareStagingPlugin: staging,
+    sharePlugin: native,
+  }));
   onTestFinished(() => {
     vi.doUnmock("@jeswr/suite-native/capacitor");
     vi.unstubAllEnvs();
   });
-  const bytes = () => Buffer.concat(staging.writeChunk.mock.calls.map(([{ data }]) => Buffer.from(data, "base64")));
+  const bytes = () =>
+    Buffer.concat(staging.writeChunk.mock.calls.map(([{ data }]) => Buffer.from(data, "base64")));
   return { ...staging, ...native, click, bytes };
 }

@@ -1,4 +1,6 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -25,6 +27,7 @@ import { ChevronLeft, ChevronRight, Download, RefreshCw, Sheet, Trash2 } from "l
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
+import { PrivateContainerError } from "@/lib/private-container-error";
 import { watchLive } from "@/lib/session/watch-live";
 import {
   type Answer,
@@ -38,13 +41,14 @@ import {
   summarise,
 } from "../lib/answers";
 import { answersCsv, csvName } from "../lib/csv";
-import { type ReceivedAnswers, TooManyAnswersError } from "../lib/data/store";
+import { type ReceivedAnswers, strongVersion, TooManyAnswersError } from "../lib/data/store";
 import { answersFolder } from "../lib/form-url";
 import { asked, cellsOf, type FormModel, rightAnswers } from "../lib/questions";
 import { type Scores, score, scores } from "../lib/quiz";
 import { markSeen } from "../lib/seen";
 import { answersWorkbook } from "../state/answers-workbook";
-import { type FormEntry, useForms, useLibrary } from "./forms-context";
+import { FormPicture } from "./form-picture";
+import { type FormEntry, reportKept, useForms, useLibrary } from "./forms-context";
 import { Mark, rightText } from "./marks";
 import { SentFile } from "./sent-file";
 import { useContactNames } from "./use-contact-names";
@@ -76,7 +80,8 @@ function useAnswers(entry: FormEntry, page: number) {
       if (read !== reads.current) return;
       setReceived(next);
       setStatus("ready");
-      if (next.page === 0) markSeen(session.webId, latest.current.url, [next.newest]);
+      if (next.page === 0)
+        markSeen(session.webId, latest.current.url, [next.newest], next.newestCount);
       put({
         ...latest.current,
         answers: next.pages > 1 ? next.total : next.answers.length,
@@ -133,7 +138,11 @@ export function AnswersView({
   const { store } = useLibrary();
   const [wanted, setWanted] = useState(0);
   const { received, status, refresh } = useAnswers(entry, wanted);
-  const [removing, setRemoving] = useState<{ urls: string[]; what: string }>();
+  const [removing, setRemoving] = useState<{
+    count: number;
+    what: string;
+    confirm: () => Promise<string[]>;
+  }>();
   const [chosen, setChosen] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
   const form = entry.model;
@@ -159,12 +168,21 @@ export function AnswersView({
   const { answers, unreadable, page, pages, total } = received;
   const unopened =
     typeof entry.access === "object" && entry.access.status === "closed" && entry.access.unopened;
+  const ask = async (urls: string[], what: string) => {
+    try {
+      const confirm = await store.prepareAnswerDeletion(urls, form, received);
+      setRemoving({ count: urls.length, what, confirm });
+    } catch {
+      toast.error("Couldn’t check these answers. Try again.");
+    }
+  };
   const remove = async () => {
     if (!removing) return;
-    const note = removing.urls.length > 8 ? toast.loading("Deleting…") : undefined;
+    const note = removing.count > 8 ? toast.loading("Deleting…") : undefined;
     try {
-      await store.deleteAnswers(removing.urls, form);
-      toast.success(`${removing.what} deleted`);
+      const kept = await removing.confirm();
+      if (kept.length) reportKept(kept);
+      else toast.success(`${removing.what} deleted`);
     } catch {
       toast.error("Couldn't delete all of that. Try again.");
     }
@@ -264,9 +282,7 @@ export function AnswersView({
           <Button
             size="sm"
             variant="outline"
-            onClick={() =>
-              setRemoving({ urls: unreadable, what: plural(unreadable.length, "unreadable item") })
-            }
+            onClick={() => void ask(unreadable, plural(unreadable.length, "unreadable item"))}
           >
             Delete {unreadable.length === 1 ? "it" : "them"}
           </Button>
@@ -298,6 +314,7 @@ export function AnswersView({
             {summarise(form, answers).map((summary) => (
               <SummaryCard
                 key={summary.field.key}
+                shape={form.shape}
                 summary={summary}
                 total={answers.length}
                 right={marks?.right.get(summary.field.key)}
@@ -315,7 +332,7 @@ export function AnswersView({
                       disabled={at === 0}
                       onClick={() => setChosen(idOf(answers[at - 1] as Answer))}
                     >
-                      <ChevronLeft />
+                      <ChevronLeft className="suite-rtl-mirror" />
                     </IconButton>
                     <span role="status">
                       {at + 1} of {answers.length}
@@ -326,13 +343,13 @@ export function AnswersView({
                       disabled={at === answers.length - 1}
                       onClick={() => setChosen(idOf(answers[at + 1] as Answer))}
                     >
-                      <ChevronRight />
+                      <ChevronRight className="suite-rtl-mirror" />
                     </IconButton>
                   </div>
                   <IconButton
                     variant="ghost"
                     label="Delete this answer"
-                    onClick={() => setRemoving({ urls: allOf(current), what: "Answer" })}
+                    onClick={() => void ask(allOf(current), "Answer")}
                   >
                     <Trash2 />
                   </IconButton>
@@ -346,12 +363,12 @@ export function AnswersView({
           <TabsContent value="table">
             <AnswersTable
               form={form}
-              answers={answers}
+              received={received}
               remove={(chosen) =>
-                setRemoving({
-                  urls: chosen.flatMap(allOf),
-                  what: chosen.length === 1 ? "Answer" : plural(chosen.length, "answer"),
-                })
+                void ask(
+                  chosen.flatMap(allOf),
+                  chosen.length === 1 ? "Answer" : plural(chosen.length, "answer"),
+                )
               }
             />
           </TabsContent>
@@ -392,8 +409,12 @@ function OpenInSheets({ form, answers }: { form: FormModel; answers: readonly An
         setMaking(true);
         try {
           router.push(await answersWorkbook(session, form, answers));
-        } catch {
-          toast.error("Couldn't make the spreadsheet. Check your connection and try again.");
+        } catch (error) {
+          toast.error(
+            error instanceof PrivateContainerError
+              ? error.message
+              : "Couldn't make the spreadsheet. Check your connection and try again.",
+          );
           setMaking(false);
         }
       }}
@@ -460,7 +481,7 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
           : [];
         return (
           <div key={field.key}>
-            <dt>{field.label ?? "Question"}</dt>
+            <dt dir="auto">{field.label ?? "Question"}</dt>
             {files.length ? (
               files.map(({ url, name }) => (
                 <dd key={url}>
@@ -611,20 +632,23 @@ function GridCounts({
 }
 
 function SummaryCard({
+  shape,
   summary,
   total,
   right,
 }: {
+  shape: string;
   summary: Summary;
   total: number;
   /** In a quiz, how many people answered it right. */
   right: number | undefined;
 }) {
+  const { store } = useLibrary();
   const { field, answered } = summary;
   return (
     <section className="fm-card" aria-label={field.label ?? "Question"}>
       <div>
-        <h3>{field.label ?? "Question"}</h3>
+        <h3 dir="auto">{field.label ?? "Question"}</h3>
         <p className="fm-muted">
           {answered} of {total} answered
           {right !== undefined && (
@@ -639,6 +663,13 @@ function SummaryCard({
           )}
         </p>
       </div>
+      {field.picture && (
+        <FormPicture
+          picture={field.picture}
+          load={(name) => store.picture({ shape }, name)}
+          small
+        />
+      )}
       {answered === 0 ? null : summary.kind === "bars" ? (
         <>
           {summary.average !== undefined && (
@@ -676,25 +707,31 @@ function SummaryCard({
 
 function AnswersTable({
   form,
-  answers,
+  received,
   remove,
 }: {
   form: FormModel;
-  answers: readonly Answer[];
+  received: ReceivedAnswers;
   remove: (answers: Answer[]) => void;
 }) {
+  const { answers, versions } = received;
   const fields = asked(form).flatMap(cellsOf);
   const marks = answers.map(({ values }) => score(form, values));
   const nameOf = useContactNames(answers.some(({ sender }) => sender));
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  // An answer that has gone since it was ticked no longer counts.
-  const chosen = answers.filter((answer) => ticked.has(idOf(answer)));
-  const tick = (ids: string[], on: boolean) =>
+  // A tick covers the exact versions of all copies. Without a strong
+  // version for each, it belongs only to the row from this read.
+  const tickId = (answer: Answer) => {
+    const tags = answer.urls.map((url) => versions?.get(url) ?? null);
+    return tags.every(strongVersion) ? JSON.stringify([answer.urls, tags]) : answer;
+  };
+  const [ticked, setTicked] = useState<ReadonlySet<string | Answer>>(new Set());
+  const chosen = answers.filter((answer) => ticked.has(tickId(answer)));
+  const tick = (rows: Answer[], on: boolean) =>
     setTicked((current) => {
       const next = new Set(current);
-      for (const id of ids)
-        if (on) next.add(id);
-        else next.delete(id);
+      for (const row of rows)
+        if (on) next.add(tickId(row));
+        else next.delete(tickId(row));
       return next;
     });
   return (
@@ -723,13 +760,13 @@ function AnswersTable({
                   checked={
                     chosen.length === answers.length || (chosen.length ? "indeterminate" : false)
                   }
-                  onCheckedChange={(on) => tick(answers.map(idOf), on === true)}
+                  onCheckedChange={(on) => tick(answers, on === true)}
                 />
               </th>
               <th scope="col">Arrived</th>
               {marks.some(Boolean) && <th scope="col">Marks</th>}
               {fields.map((field) => (
-                <th scope="col" key={field.key}>
+                <th dir="auto" scope="col" key={field.key}>
                   {field.label ?? "Question"}
                 </th>
               ))}
@@ -745,8 +782,8 @@ function AnswersTable({
                 <td className="fm-cell-action">
                   <Checkbox
                     aria-label={`Select answer ${index + 1}`}
-                    checked={ticked.has(idOf(answer))}
-                    onCheckedChange={(on) => tick([idOf(answer)], on === true)}
+                    checked={ticked.has(tickId(answer))}
+                    onCheckedChange={(on) => tick([answer], on === true)}
                   />
                 </td>
                 <th scope="row">{sentText(answer.sent)}</th>

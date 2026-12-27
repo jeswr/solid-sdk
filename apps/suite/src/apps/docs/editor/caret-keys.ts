@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { Plugin } from "@tiptap/pm/state";
+import { Plugin, Selection } from "@tiptap/pm/state";
 
 const MOVES = new Set([
   "ArrowLeft",
@@ -30,6 +30,22 @@ export function caretKeys(): Plugin {
       };
     },
     props: {
+      // Just after focus returns, ProseMirror can take the browser's move to
+      // the start for a focus reset. Record an explicit Ctrl+Home in the state.
+      handleKeyDown(view, event) {
+        if (
+          event.key !== "Home" ||
+          !event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey ||
+          event.metaKey ||
+          event.isComposing
+        )
+          return false;
+        const { state } = view;
+        view.dispatch(state.tr.setSelection(Selection.atStart(state.doc)).scrollIntoView());
+        return true;
+      },
       handleDOMEvents: {
         keydown: (view, event) => {
           if (moved && !event.isComposing)

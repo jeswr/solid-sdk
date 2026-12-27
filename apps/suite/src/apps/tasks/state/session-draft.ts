@@ -40,7 +40,9 @@ export function suggestionKey(place: string, incoming: boolean) {
   const index = (key: string) => Number(key.slice(first.length));
   try {
     const keys = Object.keys(sessionStorage)
-      .filter((key) => key === first || (key.startsWith(`${first} `) && Number.isSafeInteger(index(key))))
+      .filter(
+        (key) => key === first || (key.startsWith(`${first} `) && Number.isSafeInteger(index(key))),
+      )
       .sort((a, b) => index(a) - index(b));
     if (!incoming) return keys[0];
     const last = keys.at(-1);

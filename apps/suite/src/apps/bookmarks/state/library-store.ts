@@ -14,6 +14,7 @@ import {
 import { StorageError } from "@jeswr/storage-client";
 import { accessDenied, type Bin, BinUnavailableError } from "@/lib/bin";
 import { PrivateContainerError } from "@/lib/private-container-error";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { type BookmarkItem, cleanTags } from "../lib/library";
 import { createUndoWindow } from "./undo-window";
 
@@ -157,10 +158,12 @@ export function createLibraryStore(
    * the next change, and only build on it while the bookmark is still as it was written. */
   type Versioned = StoredBookmark & { etag: string };
   const versioned = async (record: StoredBookmark): Promise<Versioned> => {
-    if (record.etag) return { ...record, etag: record.etag };
+    if (isStrongEtag(record.etag)) return { ...record, etag: record.etag };
     const fresh = await read(record.url);
-    if (fresh?.etag && content(fresh.data) === content(record.data))
+    if (fresh && content(fresh.data) === content(record.data)) {
+      if (!isStrongEtag(fresh.etag)) throw new Error("Couldn't check the bookmark's version.");
       return { ...fresh, etag: fresh.etag };
+    }
     throw new StorageError("precondition-failed", {
       url: record.url,
       method: "GET",

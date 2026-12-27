@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * Checks a provider's answer to a sign-in before its code is used. The code goes to the token
  * endpoint of the provider that the sign-in was started with, so the answer must come from that
@@ -12,10 +13,10 @@ import { sameIssuer } from './id-token';
  * a provider out stops sign-in there, while a wrong entry drops the check.
  *
  * Checked on 2026-12-23. Community Solid Server sends `iss` (oidc-provider, all code answers), and
- * so does Node Solid Server from @solid/oidc-op 0.12.1. Older Node Solid Server versions don't,
- * but no public provider was confirmed to run one. Inrupt's documentation doesn't say.
+ * so does Node Solid Server from @solid/oidc-op 0.12.1. The NSS 5 entry matches the version
+ * checked in [the protocol notes](../../../../../packages/reactive-authentication/docs/protocols.md).
  */
-export const ISSUERS_WITHOUT_ISS: readonly string[] = [];
+export const ISSUERS_WITHOUT_ISS: readonly string[] = Object.freeze(['https://datapod.igrant.io']);
 
 /** The provider didn't identify itself, so the sign-in can't be finished there. */
 export class ProviderNotIdentifiedError extends Error {

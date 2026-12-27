@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
+import { historySettled } from "../history";
 import { accessible, chooseView, openOptions, prepareCalendar, saved } from "./fixtures";
 
 const fixture = new URL("./fixtures/five-events.ics", import.meta.url);
@@ -46,6 +48,7 @@ async function closeNavigation(page: Page) {
     await page.keyboard.press("Escape");
     await expect(navigation).toBeHidden({ timeout: 1000 });
   }).toPass({ timeout: 5000 });
+  await historySettled(page);
 }
 // The demo seed has a Mon/Wed/Fri stand-up, so match the planning series by title.
 async function onDay(page: Page, day: string, name: RegExp) {
@@ -269,6 +272,51 @@ test("keeps offline saves across reload and syncs after reconnecting", async ({
   await saved(page);
 });
 
+test("warns before leaving out mixed monthly weekdays and imports the other event", async ({
+  page,
+}) => {
+  await open(page, "2027-03-01");
+  await menu(page);
+  await page.getByRole("menuitem", { name: "Import…", exact: true }).press("Enter");
+  await page.getByLabel("Import ICS file", { exact: true }).setInputFiles({
+    name: "march.ics",
+    mimeType: "text/calendar",
+    buffer: Buffer.from(
+      [
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT",
+        "UID:mixed",
+        "SUMMARY:Every Monday and the first Tuesday",
+        "DTSTART:20270301T090000Z",
+        "RRULE:FREQ=MONTHLY;BYDAY=MO,1TU;UNTIL=20270331T235959Z",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        "UID:one",
+        "SUMMARY:Lunch on Monday",
+        "DTSTART:20270301T120000Z",
+        "DTEND:20270301T130000Z",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n"),
+    ),
+  });
+  const dialog = page.getByRole("dialog", { name: "Import calendar events" });
+  await expect(dialog.getByText("1 event · 1 left out", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("list", { name: "Import warnings" })).toContainText(
+    "numbered weekdays",
+  );
+  const kept = dialog.getByRole("list", { name: "Events to import" });
+  await expect(kept.getByRole("listitem")).toHaveCount(1);
+  await expect(kept).toContainText("Lunch on Monday");
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Import", exact: true }).press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText("1 event imported");
+  await dialog.getByRole("button", { name: "Done", exact: true }).press("Enter");
+  await closeNavigation(page);
+  await page.goto("/calendar/week?d=2027-03-01");
+  await expect(page.getByRole("button", { name: /^Lunch on Monday,/ })).toHaveCount(1);
+});
+
 test("imports a New York recurring series at the same New York wall time across both DST changes", async ({
   page,
 }) => {
@@ -288,6 +336,7 @@ test("imports a New York recurring series at the same New York wall time across 
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   await expect(dialog.getByRole("status")).toHaveText("1 event imported");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await closeNavigation(page);
   // London leaves BST on 25 Oct but New York keeps EDT until 1 Nov, so 09:00 New York is
   // 13:00 London that week and 14:00 London once both are on standard time.
   await page.goto("/calendar/week?d=2026-10-19");

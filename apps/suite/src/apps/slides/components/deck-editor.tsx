@@ -16,6 +16,7 @@ import {
   type StoredDeck,
 } from "@jeswr/solid-slides";
 import {
+  AppIcon,
   Button,
   Dialog,
   DialogContent,
@@ -28,9 +29,6 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
@@ -48,6 +46,7 @@ import {
   Play,
   Plus,
   Share2,
+  Star,
 } from "lucide-react";
 import {
   lazy,
@@ -61,9 +60,12 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import { useMedia } from "@/apps/sheets/hooks/use-media";
 import { AppFrame } from "@/shell/app-frame";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import { chooseFiles } from "@/shell/pickers/pick";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
+import { turnedAway } from "../lib/access-error";
 import {
   type AddedPicture,
   newShape,
@@ -81,19 +83,22 @@ import { isPlaced, LAYOUT_LABELS } from "../lib/design";
 import { downloadMarkdown, downloadPptx } from "../lib/export";
 import type { Crop } from "../lib/import/crop";
 import { restyled } from "../lib/look";
-import type { Point } from "../lib/objects";
+import { type Point, SHAPES, type Shape } from "../lib/objects";
 import { type Picked, pick, slidesCalled, together } from "../lib/picking";
 import { PICTURE_LIMIT, PICTURE_TYPES, pictureFiles, pictureProblem } from "../lib/picture-files";
 import { shareNewPictures } from "../lib/sharing";
+import { tableBox, tableOnClipboard } from "../lib/sheet-table";
 import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
 import { placeOf } from "../state/presentation";
 import { useSlides } from "../state/slides-context";
+import { ChartDialog } from "./chart-dialog";
 import { CropDialog } from "./crop-dialog";
 import { DeckHistory } from "./deck-history";
 import { DeckPrint } from "./deck-print";
 import { deleteWithUndo } from "./delete-deck";
 import { EditorToolbar } from "./editor-toolbar";
+import { FileSubmenu } from "./file-submenu";
 import { Filmstrip, type SlideActions, slideName } from "./filmstrip";
 import { useKeptCaret } from "./kept-caret";
 import { Presenter } from "./presenter";
@@ -102,14 +107,15 @@ import { ShareDeck } from "./share-deck";
 import { shortcutKeys } from "./shortcut-keys";
 import type { LookChange } from "./slide-choices";
 import { SlideSessionContext } from "./slide-picture";
+import { useSlideRoom } from "./slide-presence";
 import { type SlideField, SlideStage, type UpdateSlide, ViewedSlide } from "./slide-stage";
 import { useCopyDeck } from "./use-copy-deck";
+import { useDeckRefresh } from "./use-deck-refresh";
+import { useDeckStars } from "./use-deck-stars";
 import { layoutPicture, readClipboard, useObjects, writeClipboard } from "./use-objects";
-import { useSlideComments } from "./use-slide-comments";
+import { hasCommentDraft, useSlideComments } from "./use-slide-comments";
 
 const CommentsPanel = lazy(() => import("./comments-panel"));
-/** How often an open presentation is checked for what others saved, in milliseconds. */
-const LOOK_AGAIN = 10_000;
 
 /** Marks a field whose text is the deck itself; see `historyShortcut` for what that changes. */
 const deckField = { [DECK_FIELD]: "" };
@@ -119,6 +125,7 @@ interface PicturePlace {
   slide?: string | undefined;
   at?: Point | undefined;
   replace?: string | undefined;
+  alt?: string;
 }
 const TEXTS = ["body", "secondBody"] as const;
 function MarkdownDialog({
@@ -283,22 +290,14 @@ export function DeckEditor({
   const own = repository.isOwn(url);
   const { copying, copy } = useCopyDeck();
   const readOnly = item.canWrite === false;
-  // What someone else saves shows here too, without a reload.
-  useEffect(() => {
-    const look = () => {
-      // Offline or refused: the next look, or the next save, says more.
-      if (document.visibilityState === "visible") void store.refresh(url).catch(() => {});
-    };
-    look();
-    const timer = setInterval(look, LOOK_AGAIN);
-    addEventListener("focus", look);
-    document.addEventListener("visibilitychange", look);
-    return () => {
-      clearInterval(timer);
-      removeEventListener("focus", look);
-      document.removeEventListener("visibilitychange", look);
-    };
-  }, [store, url]);
+  useDeckRefresh(store, session, url);
+  const stars = useDeckStars(url);
+  const compact = useMedia("(max-width: 767px)");
+  const starred = stars.starred.has(url);
+  const starLabel = starred ? "Unstar presentation" : "Star presentation";
+  const unreadable = slides.unreadable.includes(url);
+  const refused = slides.refused.includes(url);
+  const noBackup = slides.deviceError && store.hasEdits(url);
   const sessionForPictures = useContext(SlideSessionContext);
   const [picks, setPicks] = useState<Picked>({
     current: deck.slides[0]?.id,
@@ -331,7 +330,7 @@ export function DeckEditor({
     setPicks({ current: id, ids: new Set(id ? [id] : []) });
   }, []);
   const [presenting, setPresenting] = useState<string>();
-  const [dialog, setDialog] = useState<"share" | "picture-address" | "history">();
+  const [dialog, setDialog] = useState<"share" | "picture-address" | "chart" | "history">();
   const [printing, setPrinting] = useState<"ask" | "notes" | "browser">();
   const [exporting, setExporting] = useState(false);
   const exportingNow = useRef(false);
@@ -344,6 +343,7 @@ export function DeckEditor({
   const fileInput = useRef<HTMLInputElement>(null);
   const name = useRef<HTMLInputElement>(null);
   const commentsButton = useRef<HTMLButtonElement>(null);
+  const fileButton = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const notesId = useId();
   const altId = useId();
@@ -358,6 +358,16 @@ export function DeckEditor({
   );
   /** The slide a comment is being written about. */
   const [commenting, setCommenting] = useState<string>();
+  const [keepComments, setKeepComments] = useState(false);
+  const commentPanel = () => root.current?.querySelector(".sld-comments") ?? null;
+  const closeComments = () => {
+    const hold = hasCommentDraft(commentPanel());
+    setKeepComments(hold);
+    setCommentsOpen(false);
+    if (!hold) setCommenting(undefined);
+    if (compact) fileButton.current?.focus();
+    else commentsButton.current?.focus();
+  };
   const [linkedComment, setLinkedComment] = useState<string>();
   const shownLinked = useCallback(() => setLinkedComment(undefined), []);
   useEffect(() => {
@@ -374,7 +384,9 @@ export function DeckEditor({
   }, []);
   const comment = () => {
     if (!slide) return;
-    setCommenting(slide.id);
+    // Opening a new comment cannot silently move a draft to another slide.
+    if (commenting === undefined || !hasCommentDraft(commentPanel())) setCommenting(slide.id);
+    else commentPanel()?.querySelector<HTMLTextAreaElement>("textarea:not([readonly])")?.focus();
     setCommentsOpen(true);
   };
   // Undo, moving and deleting change the slides silently, so a polite live region says what
@@ -491,6 +503,10 @@ export function DeckEditor({
       if (focusTitle) stage?.querySelector("textarea")?.focus({ preventScroll: true });
       stage?.scrollIntoView?.({ block: "nearest" });
     });
+  const newSlideHere = (layout?: Slide["layout"]) => {
+    add(slide?.id, layout);
+    showSlide(true);
+  };
   const told = (ids: ReadonlySet<string>) => slidesCalled(order, ids);
   const actions: SlideActions = {
     pick: (id, how) => {
@@ -605,35 +621,43 @@ export function DeckEditor({
     announce(
       pictures.length > 1
         ? `Added ${pictures.length} pictures`
-        : replace === undefined
-          ? "Picture added. You can give it a description."
-          : "Picture replaced",
+        : first.alt !== undefined
+          ? "Chart added"
+          : replace === undefined
+            ? "Picture added. You can give it a description."
+            : "Picture replaced",
     );
   };
-  /** Whoever the presentation is shared with sees new pictures too. */
+  /** Only give readers access once the presentation containing the picture has saved. */
   const shareNew = (pictures: readonly string[]) =>
-    void shareNewPictures(session, store.resolveUrl(url), pictures).catch(() =>
-      toast.warning(
-        "If you've shared this presentation, others may not see the new picture yet. Open Share and choose Share pictures.",
-      ),
-    );
+    void store
+      .savedPictures(url, pictures)
+      .then(async (saved) => {
+        if (!saved) throw new Error("The presentation is not saved yet");
+        if (saved.length) await shareNewPictures(session, store.resolveUrl(url), saved);
+      })
+      .catch(() =>
+        toast.warning(
+          "If you've shared this presentation, others may not see the new picture yet. Open Share and choose Share pictures.",
+        ),
+      );
   const addPictures = async (
     files: File[],
-    { at, slide: target = slide?.id, replace }: PicturePlace = {},
+    { at, slide: target = slide?.id, replace, alt }: PicturePlace = {},
   ) => {
-    if (!files.length) return;
+    if (!files.length) return false;
     if (!own) {
       toast.error(
         "Pictures can only be uploaded to your own presentations. Use a picture's web address, or make a copy first.",
       );
-      return;
+      return false;
     }
     const good = files.filter((file) => {
       const problem = pictureProblem(file);
       if (problem) toast.error(problem);
       return !problem;
     });
-    if (!good.length) return;
+    if (!good.length) return false;
     setAdding((count) => count + 1);
     const pictures: AddedPicture[] = [];
     try {
@@ -643,20 +667,31 @@ export function DeckEditor({
       for (const file of replace === undefined ? good : good.slice(0, 1))
         pictures.push({
           url: await repository.uploadImage(file, file.name, saved),
+          ...(alt !== undefined ? { alt } : {}),
           ...(await pictureSize(file)),
         });
-      shareNew(pictures.map(({ url }) => url));
-    } catch {
-      if (pictures.length) shareNew(pictures.map(({ url }) => url));
+    } catch (error) {
+      if (alt !== undefined) throw error; // The chart dialog keeps its own preview and error.
       toast.error(
-        pictures.length
-          ? `${good.length - pictures.length} of ${good.length} pictures couldn't be uploaded. Check your connection and try again.`
-          : "The picture couldn't be uploaded. Check your connection and try again.",
+        turnedAway(error)
+          ? "You don’t have permission to upload pictures here. Check access and try again."
+          : pictures.length
+            ? `${good.length - pictures.length} of ${good.length} pictures couldn't be uploaded. Check your connection and try again.`
+            : "The picture couldn't be uploaded. Check your connection and try again.",
       );
     } finally {
       setAdding((count) => count - 1);
     }
+    if (!pictures.length) return false;
+    // A refresh may have removed write access during an upload.
+    const current = latest();
+    if (!current || current.canWrite === false) {
+      toast.error("The presentation can’t be changed. The pictures haven’t been shared.");
+      return false;
+    }
     placeAdded(target, pictures, { at, replace });
+    shareNew(pictures.map(({ url }) => url));
+    return pictures.length === good.length;
   };
   const linkPicture = async (image: string) => {
     const { slide: target } = adds.current;
@@ -680,10 +715,29 @@ export function DeckEditor({
     chooseFiles(fileInput.current, { maxBytes: PICTURE_LIMIT });
   };
   const addTextBox = () => slide && editing.start(newTextBox(slide, deck.aspectRatio));
+  const addShape = (shape: Shape) =>
+    slide && editing.add([newShape(slide, deck.aspectRatio, shape)]);
+  const openPicture = (kind: "chart" | "picture-address") => {
+    adds.current = { slide: slide?.id };
+    setDialog(kind);
+  };
+  const addChart = own ? () => openPicture("chart") : undefined;
+  const linkByAddress = () => openPicture("picture-address");
+  const addTable = () => {
+    if (!slide) return;
+    const table = tableBox(slide, deck.aspectRatio);
+    editing.add([table]);
+    editing.write(table.id);
+  };
   const pasteOnSlide = async (data: DataTransfer) => {
     if (!slide) return;
     const copied = readClipboard(data);
     if (!copied) {
+      const rows = tableOnClipboard(data);
+      if (rows) {
+        editing.add([tableBox(slide, deck.aspectRatio, rows)]);
+        return;
+      }
       const files = pictureFiles(data);
       const text = pastedText(data.getData("text/plain"));
       if (text) editing.add([newTextBox(slide, deck.aspectRatio, text)]);
@@ -724,8 +778,8 @@ export function DeckEditor({
       toast.info("The picture was changed or removed meanwhile, so it wasn't cropped.");
       return;
     }
-    shareNew([cropped]);
     editSlide(id, () => next);
+    shareNew([cropped]);
     announce("Picture cropped");
   };
   const print = () => setPrinting("ask");
@@ -742,10 +796,7 @@ export function DeckEditor({
   shortcuts.current = {
     step,
     idle: !presenting && !dialog && !cropping && !asMarkdown,
-    newSlide: () => {
-      add(slide?.id);
-      showSlide(true);
-    },
+    newSlide: newSlideHere,
     print,
     comment,
     editing,
@@ -765,7 +816,10 @@ export function DeckEditor({
       const { editing } = shortcuts.current;
       if (!event.clipboardData || !editing.chosen.length || !onSlide()) return;
       event.preventDefault();
-      writeClipboard(event.clipboardData, store.resolveUrl(url), editing.chosen);
+      if (!writeClipboard(event.clipboardData, store.resolveUrl(url), editing.chosen)) {
+        toast.warning("This selection is too large to copy. Choose fewer objects.");
+        return;
+      }
       if (event.type === "cut") editing.remove(editing.chosen.map(({ id }) => id));
     };
     const onPaste = (event: ClipboardEvent) => {
@@ -826,6 +880,19 @@ export function DeckEditor({
     else setEditor(editors.current.body ?? null);
   }, []);
   const saved = store.isSaved(url);
+  const presence = useSlideRoom(
+    session,
+    saved &&
+      item.etag &&
+      !readOnly &&
+      !unreadable &&
+      !refused &&
+      !slides.conflicts.some((conflict) => conflict.url === url)
+      ? url
+      : undefined,
+    deck.created.toISOString(),
+    own,
+  );
   const present = (notes: boolean) => {
     const id = crypto.randomUUID();
     if (notes) {
@@ -881,7 +948,7 @@ export function DeckEditor({
   const openCopy = async (from = deck) => {
     const copied = await copy(url, from);
     // Copying pictures takes a while: don't take someone away from where they went meanwhile.
-    if (copied && here.current) onOpen(copied);
+    if (copied && here.current && mayLeave()) onOpen(copied);
   };
   // A menu gives the focus back to its button before a dialog or field takes it.
   const later = useRef<(() => void) | undefined>(undefined);
@@ -919,6 +986,182 @@ export function DeckEditor({
   };
   const cropDescribed = cropTool(described);
 
+  // The phone's File menu and the desktop Insert menu use the same commands as the toolbar.
+  const insert = (
+    <>
+      <DropdownMenuItem onSelect={choose(newSlideHere)}>
+        New slide
+        <DropdownMenuShortcut>Ctrl M</DropdownMenuShortcut>
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem disabled={!slide} onSelect={choose(addTextBox)}>
+        Text box
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={!slide} onSelect={choose(addTable)}>
+        Table
+      </DropdownMenuItem>
+      {addChart && (
+        <DropdownMenuItem onSelect={choose(addChart)}>Chart from Sheets</DropdownMenuItem>
+      )}
+      {own && (
+        <DropdownMenuItem onSelect={choose(() => choosePictureFile())}>
+          Choose a picture
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem onSelect={choose(linkByAddress)}>
+        Use a picture’s web address
+      </DropdownMenuItem>
+      <FileSubmenu label="Shape" disabled={!slide}>
+        {(Object.keys(SHAPES) as Shape[]).map((shape) => (
+          <DropdownMenuItem key={shape} onSelect={choose(() => addShape(shape))}>
+            {SHAPES[shape].label}
+          </DropdownMenuItem>
+        ))}
+      </FileSubmenu>
+    </>
+  );
+
+  const menus = (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button ref={fileButton} variant="ghost" size="sm" className="sld-file" aria-label="File">
+            <span>File</span>
+            <Ellipsis aria-hidden="true" size={20} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          className="sld-file-menu"
+          align={compact ? "end" : "start"}
+          onCloseAutoFocus={afterMenu}
+        >
+          <DropdownMenuItem
+            onSelect={() => {
+              if (mayLeave()) onOpen(store.add(blankDeck()));
+            }}
+          >
+            New presentation
+          </DropdownMenuItem>
+          {compact && !readOnly && <FileSubmenu label="Insert">{insert}</FileSubmenu>}
+          <DropdownMenuItem disabled={copying} onSelect={() => void openCopy()}>
+            Make a copy
+          </DropdownMenuItem>
+          {own && (
+            <DropdownMenuItem disabled={!saved} onSelect={() => stars.toggle(url)}>
+              {starLabel}
+            </DropdownMenuItem>
+          )}
+          {!readOnly && (
+            <DropdownMenuItem
+              onSelect={choose(() => {
+                name.current?.focus();
+                name.current?.select();
+              })}
+            >
+              Rename
+            </DropdownMenuItem>
+          )}
+          {versions.covers(store.resolveUrl(url)) && (
+            <DropdownMenuItem onSelect={choose(() => setDialog("history"))}>
+              Version history
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={choose(comment)}>
+            Comment on this slide
+            <DropdownMenuShortcut>{shortcutKeys("Ctrl Alt M")}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={choose(() => setCommentsOpen(true))}>
+            Show comments{comments.open > 0 && ` (${comments.open})`}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => present(true)}>Presenter view</DropdownMenuItem>
+          {own && <DropdownMenuItem onSelect={choose(share)}>Share presentation</DropdownMenuItem>}
+          <FileSubmenu label="Download">
+            <DropdownMenuItem disabled={exporting} onSelect={exportPptx}>
+              PowerPoint (.pptx)
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!deck.slides.length}
+              onSelect={() => {
+                const left = downloadMarkdown(deck);
+                if (left) toast.info(left);
+              }}
+            >
+              Markdown (.md)
+            </DropdownMenuItem>
+          </FileSubmenu>
+          <DropdownMenuItem onSelect={choose(print)}>
+            Print or save as PDF
+            <DropdownMenuShortcut>{shortcutKeys("Ctrl P")}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={choose(() => setPrinting("notes"))}>
+            Print with speaker notes
+          </DropdownMenuItem>
+          {url.startsWith(repository.container) && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  if (!mayLeave()) return;
+                  deleteWithUndo(store, store.resolveUrl(url), deck.name.trim() || UNTITLED);
+                  onBack();
+                }}
+              >
+                Delete presentation
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {!compact && !readOnly && (
+        <>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm">
+                Edit
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" onCloseAutoFocus={afterMenu}>
+              <DropdownMenuItem disabled={!store.canUndoEdit(url)} onSelect={() => step("undo")}>
+                Undo
+                <DropdownMenuShortcut>{shortcutKeys("Ctrl Z")}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!store.canRedoEdit(url)} onSelect={() => step("redo")}>
+                Redo
+                <DropdownMenuShortcut>{shortcutKeys("Ctrl Shift Z")}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!editing.objects.length}
+                onSelect={choose(() => {
+                  editing.choose(editing.objects.map(({ id }) => id));
+                  editing.focus(editing.objects[0]?.id);
+                })}
+              >
+                Select all objects
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!slide} onSelect={choose(() => setAsMarkdown(slide))}>
+                Edit as Markdown
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm">
+                Insert
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" onCloseAutoFocus={afterMenu}>
+              {insert}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      )}
+    </>
+  );
+
   return (
     <AppFrame
       app="slides"
@@ -926,9 +1169,19 @@ export function DeckEditor({
       sidebar={null}
       context={
         <div className="sld-name" data-undo-scope="native">
-          <IconButton label="All presentations" variant="ghost" size="icon-sm" onClick={onBack}>
-            <ArrowLeft aria-hidden="true" size={20} />
+          <IconButton
+            label="All presentations"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => {
+              if (mayLeave()) onBack();
+            }}
+          >
+            <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" size={20} />
           </IconButton>
+          <span className="sld-title-icon">
+            <AppIcon app="slides" size={32} decorative />
+          </span>
           <Input
             ref={name}
             aria-label="Presentation name"
@@ -953,106 +1206,48 @@ export function DeckEditor({
               if (event.key === "Enter") event.currentTarget.blur();
             }}
           />
-          {!readOnly && <SaveState />}
+          {own && (
+            <IconButton
+              variant="ghost"
+              size="icon-sm"
+              label={starLabel}
+              className="sld-star sld-wide"
+              aria-pressed={starred}
+              disabled={!saved}
+              onClick={() => stars.toggle(url)}
+            >
+              <Star size={18} aria-hidden="true" fill={starred ? "currentColor" : "none"} />
+            </IconButton>
+          )}
+          {compact && menus}
         </div>
       }
       actions={
         <div className="sld-actions" data-undo-scope="native">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="sld-file" aria-label="File">
-                <span>File</span>
-                <Ellipsis aria-hidden="true" size={20} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" onCloseAutoFocus={afterMenu}>
-              <DropdownMenuItem onSelect={() => onOpen(store.add(blankDeck()))}>
-                New presentation
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={copying} onSelect={() => void openCopy()}>
-                Make a copy
-              </DropdownMenuItem>
-              {!readOnly && (
-                <DropdownMenuItem
-                  onSelect={choose(() => {
-                    name.current?.focus();
-                    name.current?.select();
-                  })}
-                >
-                  Rename
-                </DropdownMenuItem>
-              )}
-              {versions.covers(store.resolveUrl(url)) && (
-                <DropdownMenuItem onSelect={choose(() => setDialog("history"))}>
-                  Version history
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={choose(comment)}>
-                Comment on this slide
-                <DropdownMenuShortcut>{shortcutKeys("Ctrl Alt M")}</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setCommentsOpen(true)}>
-                Show comments{comments.open > 0 && ` (${comments.open})`}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => present(true)}>Presenter view</DropdownMenuItem>
-              {own && <DropdownMenuItem onSelect={choose(share)}>Share</DropdownMenuItem>}
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>Download</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuItem disabled={exporting} onSelect={exportPptx}>
-                    PowerPoint (.pptx)
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!deck.slides.length}
-                    onSelect={() => {
-                      const left = downloadMarkdown(deck);
-                      if (left) toast.info(left);
-                    }}
-                  >
-                    Markdown (.md)
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuItem onSelect={choose(print)}>
-                Print or save as PDF
-                <DropdownMenuShortcut>{shortcutKeys("Ctrl P")}</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={choose(() => setPrinting("notes"))}>
-                Print with speaker notes
-              </DropdownMenuItem>
-              {url.startsWith(repository.container) && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() => {
-                      deleteWithUndo(store, store.resolveUrl(url), deck.name.trim() || UNTITLED);
-                      onBack();
-                    }}
-                  >
-                    Delete presentation
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {!readOnly && (
+            <SaveState
+              url={url}
+              modified={deck.modified}
+              place={
+                session.mode === "demo" ? "on this device" : own ? "to your pod" : "to their pod"
+              }
+            />
+          )}
           <Button
             ref={commentsButton}
-            variant="outline"
+            variant="ghost"
             size="sm"
             className="sld-wide"
             aria-expanded={commentsOpen}
             aria-label={`Comments, ${comments.open} open`}
             title="Comments"
-            onClick={() => setCommentsOpen((now) => !now)}
+            onClick={() => (commentsOpen ? closeComments() : setCommentsOpen(true))}
           >
             <MessageSquareText aria-hidden="true" size={18} />
             {comments.open > 0 && <span>{comments.open}</span>}
           </Button>
           {own && (
-            <Button variant="outline" size="sm" onClick={share}>
+            <Button size="sm" onClick={share}>
               <Share2 aria-hidden="true" size={16} />
               <span className="sld-action-label">Share</span>
             </Button>
@@ -1066,7 +1261,7 @@ export function DeckEditor({
           >
             <MonitorPlay aria-hidden="true" size={18} />
           </IconButton>
-          <Button size="sm" onClick={() => present(false)}>
+          <Button variant={own ? "outline" : "default"} size="sm" onClick={() => present(false)}>
             <Play aria-hidden="true" size={16} />
             <span className="sld-action-label">Present</span>
           </Button>
@@ -1083,7 +1278,54 @@ export function DeckEditor({
         data-read-only={readOnly || undefined}
         data-comments={commentsOpen || undefined}
       >
-        {notice}
+        {!compact && (
+          <nav className="sld-menus" aria-label="Presentation menus">
+            {menus}
+          </nav>
+        )}
+        {(notice || unreadable || noBackup || refused) && (
+          <div className="sld-notices">
+            {notice}
+            {(unreadable || noBackup || (own && refused)) && (
+              <div className="sld-shared-notice">
+                <p role="status">
+                  {noBackup
+                    ? "Keep this page open. Your changes are not backed up."
+                    : refused
+                      ? "You don’t have permission to save here. Your changes are on this device."
+                      : "You don’t have permission to check for changes to this presentation."}
+                </p>
+                {unreadable && !store.hasEdits(url) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void store
+                        .refresh(url, true)
+                        .catch(() =>
+                          toast.error("Couldn’t check for changes. Try again when connected."),
+                        )
+                    }
+                  >
+                    Try again
+                  </Button>
+                )}
+                {(refused || noBackup) && deck.slides.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const left = downloadMarkdown(deck);
+                      if (left) toast.info(left);
+                    }}
+                  >
+                    Download Markdown
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {!readOnly && (
           <EditorToolbar
             deck={deck}
@@ -1094,23 +1336,25 @@ export function DeckEditor({
             linking={linking}
             setLinking={setLinking}
             onStep={step}
-            onNewSlide={(layout) => {
-              add(slide?.id, layout);
-              showSlide(true);
-            }}
+            onNewSlide={newSlideHere}
             onLayout={(layout) => update({ layout })}
             onLook={look}
             onAspectRatio={(aspectRatio) => edit(() => ({ aspectRatio }))}
             onUploadPicture={() => choosePictureFile()}
-            onLinkPicture={() => {
-              adds.current = { slide: slide?.id };
-              setDialog("picture-address");
-            }}
+            onLinkPicture={linkByAddress}
             onMarkdown={() => setAsMarkdown(slide)}
             actions={actions}
             picked={picked}
             onTextBox={addTextBox}
-            onShape={(shape) => slide && editing.add([newShape(slide, deck.aspectRatio, shape)])}
+            onTable={addTable}
+            onChart={addChart}
+            onShape={addShape}
+            onPointByPoint={(on) =>
+              slide &&
+              editSlide(slide.id, ({ pointByPoint: _, ...rest }) =>
+                on ? { ...rest, pointByPoint: true } : rest,
+              )
+            }
             editing={editing}
             describing={describing}
             setDescribing={setDescribing}
@@ -1137,6 +1381,7 @@ export function DeckEditor({
               ) : (
                 <SlideStage
                   key={slide.id}
+                  presence={presenting || printing ? undefined : presence}
                   slide={slide}
                   deck={deck}
                   textBeside={besideOn === slide.id}
@@ -1249,7 +1494,7 @@ export function DeckEditor({
             />
           </section>
         )}
-        {commentsOpen && (
+        {(commentsOpen || keepComments) && (
           <Suspense
             fallback={
               <div className="sld-comments">
@@ -1262,17 +1507,14 @@ export function DeckEditor({
               deck={deck}
               slide={slide}
               comments={comments}
+              open={commentsOpen}
               linked={linkedComment}
               onLinked={shownLinked}
               writing={commenting}
               setWriting={setCommenting}
               onSelect={setSelected}
               onConsent={() => setConsented((count) => count + 1)}
-              onClose={() => {
-                setCommentsOpen(false);
-                setCommenting(undefined);
-                commentsButton.current?.focus();
-              }}
+              onClose={closeComments}
             />
           </Suspense>
         )}
@@ -1336,6 +1578,12 @@ export function DeckEditor({
           latest={() => latest()?.deck.slides.find(({ id }) => id === asMarkdown.id)}
           onSave={(patch) => editSlide(asMarkdown.id, (now) => ({ ...now, ...patch }))}
           onClose={() => setAsMarkdown(undefined)}
+        />
+      )}
+      {dialog === "chart" && (
+        <ChartDialog
+          onClose={() => setDialog(undefined)}
+          onAdd={(picture, alt) => addPictures([picture], { slide: adds.current.slide, alt })}
         />
       )}
       {dialog === "picture-address" && (

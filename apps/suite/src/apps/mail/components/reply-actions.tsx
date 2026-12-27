@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
@@ -14,6 +15,7 @@ import { Ellipsis, Forward, Reply, ReplyAll } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
+import { MAX_DESCRIPTION } from "@/apps/calendar/state/new-event";
 import { mailDraftLink } from "@/lib/mail-draft";
 import { encodeRef } from "@/lib/refs";
 import { PUBLIC_SUITE_URL } from "@/lib/urls";
@@ -28,20 +30,18 @@ export function replyHref(iri: string, mode: ReplyMode): string {
 }
 
 function conversation(thread: string) {
-  const suite = process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : window.location.origin;
+  const suite =
+    process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : window.location.origin;
   return `${suite}/mail/t/${encodeRef(thread)}`;
 }
 
-/** One paragraph of the sender's own words, with room for a short greeting. */
-function excerpt(text: string): string {
-  const [first = "", next] = text
-    .slice(0, 2000)
-    .trim()
-    .split(/\n\s*\n/, 2);
-  const paragraph = first.length < 40 && next ? `${first} ${next}` : first;
-  const line = paragraph.replace(/[\s\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu, " ").trim();
-  const chars = Array.from(line);
-  return chars.length > 160 ? `${chars.slice(0, 159).join("").trimEnd()}…` : line;
+/** The sender's own words, as many as an event has room for beside the link back. */
+function eventText(text: string, link: string): string {
+  const words = Array.from(text.replace(/\r\n?/g, "\n").trim());
+  const room = MAX_DESCRIPTION - link.length - 2;
+  // Calendar says that only the start is here when it ends like this.
+  const kept = words.length > room ? `${words.slice(0, room - 1).join("")}…` : words.join("");
+  return kept ? `${kept}\n\n${link}` : link;
 }
 
 /** Calendar accepts lists. One sender can suggest at most one guest, never a list of addresses. */
@@ -107,15 +107,12 @@ export function ReplyActions({
     const name = title
       .replace(/\s+/g, " ")
       .trim()
-      .replace(/^(?:re\s*:\s*)+/i, "");
+      .replace(/^(?:(?:re|fwd?)\s*:\s*)+/i, "");
     const people = eventGuest(email);
-    const words = excerpt(text);
     router.push(
       mailDraftLink(session, {
         name: Array.from(name).slice(0, 500).join(""),
-        description: [words, `Open the email: ${conversation(thread)}`]
-          .filter(Boolean)
-          .join("\n\n"),
+        description: eventText(text, `Open the email: ${conversation(thread)}`),
         ...(people && { people }),
       }),
     );

@@ -24,6 +24,9 @@ import {
 } from "./pod-port.js";
 
 const solidListings = new AsyncLocalStorage<boolean>();
+// storage-client projects the caller's modes, which cannot tell us what
+// everybody else can read. Keep the raw header scoped to the matching GET.
+const readEvidence = new AsyncLocalStorage<{ target: string; wacAllow?: string }>();
 
 /** Discover Solid or LWS through storage-client, retaining the MCP capability boundary. */
 export function createStoragePodPort(
@@ -57,6 +60,18 @@ export function createStoragePodPort(
         credentials: "omit",
       });
     }
+    // The backend uses manual redirects and attributes status and ETag to
+    // the request URL. Refuse a transport that answered for another document.
+    if (
+      response.redirected ||
+      (response.url && response.url.split("#", 1)[0] !== request.url.split("#", 1)[0])
+    ) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error("Resource redirect refused");
+    }
+    const evidence = readEvidence.getStore();
+    if (evidence && request.method === "GET" && request.url === evidence.target)
+      evidence.wacAllow = response.headers.get("wac-allow") ?? undefined;
     // Keep MCP's RDF allocation/context limits before the Solid backend parses
     // a listing. LWS JSON listings remain opaque JSON, including JSON-LD contexts.
     const type = mediaType(response.headers.get("content-type"));
@@ -116,7 +131,9 @@ export function createStoragePodPort(
       if (url === config.webId && podScopedUrlOrUndefined(config, url) === undefined)
         return legacy.read(url, options);
       const target = requirePodScopedUrl(config, url);
-      const read = await (await storage()).read(target, options);
+      const backend = await storage();
+      const evidence: { target: string; wacAllow?: string } = { target };
+      const read = await readEvidence.run(evidence, () => backend.read(target, options));
       return {
         body: await read.bytes(),
         contentType:
@@ -124,6 +141,7 @@ export function createStoragePodPort(
             ? ""
             : read.contentType.replace(/;.*/su, "").trim().toLowerCase(),
         etag: read.etag ?? undefined,
+        ...(evidence.wacAllow === undefined ? {} : { wacAllow: evidence.wacAllow }),
         url: requirePodScopedUrl(config, read.url),
         isContainer: read.kind === "container",
       };
@@ -184,7 +202,9 @@ export function createStoragePodPort(
           ifMatch: cond.ifMatch,
         });
       }
-      return { etag: result.etag ?? undefined };
+      // A follow-up HEAD may have seen somebody else's edit. It must
+      // never become the receipt for a conditional cleanup or replacement.
+      return { etag: result.etag && result.etagSource === "response" ? result.etag : undefined };
     },
     async delete(url, cond = {}) {
       const target = mutation(url, cond);

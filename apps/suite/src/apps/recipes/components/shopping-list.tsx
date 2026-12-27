@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   AISLES,
@@ -45,17 +47,18 @@ import { MEAL_NAMES } from "../lib/meals";
 import { isoDay, shortDay, weekDays } from "../lib/recipes";
 import {
   addItems,
+  addRecipe,
   changeList,
   clearRows,
   EMPTY_LIST,
   extraKey,
-  itemsFor,
   type Line,
   type ListRow,
   listText,
   type PlannedMeal,
   parseShopping,
   pastedItems,
+  recipeRows,
   removeItem,
   renameItem,
   sendToShopping,
@@ -229,7 +232,7 @@ function Lines({ rows, several, onTick, menu, editing }: Parameters<typeof Shelv
                 />
                 <Label htmlFor={`buy-${row.id}`}>
                   <span>
-                    {row.name}
+                    <bdi>{row.name}</bdi>
                     {note && <small>{note}</small>}
                   </span>
                   <span className="recipes-amount">{row.amount}</span>
@@ -257,41 +260,51 @@ export function RecipeShoppingList({
   offline: boolean;
 }) {
   const { recipes, plans, session } = useRecipes();
-  const { list, status, change } = useShopping();
+  const { list, status, change, addRecipe: submitRecipe } = useShopping();
   const [memory, setMemory] = useDevice(session.webId, "shopping", parseShopping);
   const { factor } = route;
   const { ticked } = memory[only.url] ?? EMPTY_LIST;
-  const rows = itemsFor([{ key: only.url, recipe: only, factor, included: true }]).map((item) => ({
-    ...item,
-    id: item.key,
-    ticks: [],
-    ticked: ticked.includes(item.key),
-  }));
-  const left = rows.filter((row) => !row.ticked);
   const today = isoDay(new Date());
   const week = weekDays(today)[0] as string;
   const key = extraKey(week, only.url);
-  const planned = weekList(
-    plans.find(({ data }) => data.name === week),
-    recipes,
-    week,
-    today,
-    list,
-  ).meals.find((meal) => meal.recipe.url === only.url && meal.day && meal.included);
+  const plan = plans.find(({ data }) => data.name === week);
+  const project = (data: typeof list) => weekList(plan, recipes, week, today, data);
+  const weekly = project(list);
+  const rows = recipeRows(only, factor, ticked, weekly);
+  const left = rows.filter((row) => !row.ticked);
+  const planned = weekly.meals.find(
+    (meal) => meal.recipe.url === only.url && meal.day && meal.included,
+  );
   const there = list.amounts[key];
+  const remember = (ids: string[], on: boolean) =>
+    setMemory((current) =>
+      changeList(current, only.url, (before) => ({
+        ...before,
+        ticked: on
+          ? [...new Set([...before.ticked, ...ids])]
+          : before.ticked.filter((id) => !ids.includes(id)),
+      })),
+    );
   const add = () => {
-    if (!change([{ op: "setAmount", key, amount: factor }])) return sayFull();
+    const checked = rows.filter((row) => row.ticked && !row.shared).map((row) => row.id);
+    const { changes, moved } = addRecipe(key, factor, list, checked, project);
+    const undo = submitRecipe(changes);
+    if (!undo) return sayFull();
+    if (moved.length) remember(moved, false);
     toast.success(`Added ${only.data.name} to your shopping list`, {
       action: {
         label: "Undo",
-        onClick: () => change([{ op: "setAmount", key, amount: there ?? null }]),
+        onClick: () => {
+          if (!undo()) return sayFull();
+          if (moved.length) remember(moved, true);
+        },
       },
     });
   };
   return (
     <>
       <RouteLink className="recipes-back" route={route} to={{ view: "box" }} go={go}>
-        <ArrowLeft aria-hidden="true" />
+        <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" />
         {only.data.name}
       </RouteLink>
       <header className="recipes-header">
@@ -314,12 +327,13 @@ export function RecipeShoppingList({
           </ListActions>
         )}
       </header>
+      <ListStatus offline={offline} />
       <div className="recipes-shopping">
         <section className="recipes-shopping-meals" data-shown aria-labelledby="shopping-for">
           <h2 id="shopping-for">For</h2>
           <ul>
             <li>
-              <strong>{only.data.name}</strong>
+              <strong dir="auto">{only.data.name}</strong>
               <Servings
                 recipe={only.data}
                 factor={factor}
@@ -329,7 +343,8 @@ export function RecipeShoppingList({
                 <p className="recipes-muted recipes-no-print">
                   {planned?.day
                     ? `On this week's list already, for ${shortDay(planned.day)}.`
-                    : "On this week's list."}
+                    : "On this week's list."}{" "}
+                  Ticks count for both lists when the amounts match.
                 </p>
               )}
             </li>
@@ -346,14 +361,11 @@ export function RecipeShoppingList({
           <Shelves
             rows={rows}
             several={false}
-            onTick={({ id }, on) =>
-              setMemory((current) =>
-                changeList(current, only.url, (list) => ({
-                  ...list,
-                  ticked: on ? [...list.ticked, id] : list.ticked.filter((item) => item !== id),
-                })),
-              )
-            }
+            onTick={(row, on) => {
+              if (!row.shared) return remember([row.id], on);
+              if (!change(tickRow(row, on))) return sayFull();
+              if (ticked.includes(row.id)) remember([row.id], false);
+            }}
           />
         </section>
       </div>
@@ -366,10 +378,11 @@ const sayFull = () =>
 
 /** Says when something is only on this device, and why. Nothing while all is well. */
 function ListStatus({ offline }: { offline: boolean }) {
-  const { status, waiting, problem, place, retry } = useShopping();
+  const { status, waiting, problem, place, retry, temporary } = useShopping();
   const changes = waiting === 1 ? "1 change is" : `${waiting} changes are`;
-  const message =
-    place === "device"
+  const message = temporary
+    ? "Changes are only in this tab. Keep it open until you can save or copy your list."
+    : place === "device"
       ? "This list is only on this device, because your pod can't keep one."
       : status === "error"
         ? "Couldn't read your shopping list. What you add here is kept on this device until we can."
@@ -417,6 +430,7 @@ function AddItem({
       }}
     >
       <Input
+        dir="auto"
         aria-label="Add an item"
         placeholder="Add an item"
         autoComplete="off"
@@ -474,6 +488,7 @@ function EditItem({
       }}
     >
       <Input
+        dir="auto"
         aria-label={`Change ${text}`}
         autoFocus
         maxLength={SHOPPING_LIST_LIMITS.itemLength}

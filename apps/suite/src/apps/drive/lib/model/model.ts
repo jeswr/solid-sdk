@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Ported from apps/pod-drive (original author: Claude Opus 4.8).
+import { listedResources } from "@jeswr/pod-access";
 import { canonicalize } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import {
@@ -128,28 +130,30 @@ export class DriveContainer extends Container {
    * alphabetically by name (locale-aware). The browser-friendly listing.
    */
   get entries(): DriveResource[] {
-    return [...this.contains].sort((a, b) => {
-      if (a.isContainer !== b.isContainer) {
-        return a.isContainer ? -1 : 1;
-      }
-      return a.name.localeCompare(b.name);
-    });
+    return listedResources(this.dataset, this.id)
+      .map((member) => new DriveResource(member.id, this.dataset, DataFactory))
+      .sort((a, b) => {
+        if (a.isContainer !== b.isContainer) {
+          return a.isContainer ? -1 : 1;
+        }
+        return a.name.localeCompare(b.name);
+      });
   }
 }
 
 /** A `ContainerDataset` whose `container` is a {@link DriveContainer}. */
 export class DriveContainerDataset extends ContainerDataset {
   /**
-   * The drive container at the document's `ldp:contains` subject. Returns
-   * `undefined` only when the dataset names no container subject — but
-   * {@link readContainer} anchors explicitly at the requested URL, so prefer it.
+   * A document without a requested address must name exactly one folder.
+   * Use {@link readContainer} for fetched listings, which have a known address.
    */
   override get container(): DriveContainer | undefined {
-    const base = super.container;
-    if (base === undefined) {
-      return undefined;
+    let result: DriveContainer | undefined;
+    for (const folder of this.subjectsOf(LDP.contains, DriveContainer)) {
+      if (folder.termType !== "NamedNode" || (result && result.id !== folder.id)) return undefined;
+      result = folder;
     }
-    return new DriveContainer(base.id, this, DataFactory);
+    return result;
   }
 }
 

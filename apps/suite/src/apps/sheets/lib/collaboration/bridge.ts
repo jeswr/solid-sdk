@@ -27,40 +27,13 @@ import {
   reconcileAxis,
   SEED_ORIGIN,
   type SheetState,
+  sameCell,
   seedSheets,
   sheetStates,
   snapshotAxes,
   spliceAxis,
   styleValue,
 } from "./model";
-
-/** Most cells hold a few plain fields: settle those without writing either cell out as text. */
-function plainlySame(grid: ICellData, log: ICellData, formula: boolean) {
-  const differs = (key: string) =>
-    !(formula && (key === "v" || key === "t")) &&
-    (grid[key as keyof ICellData] ?? null) !== (log[key as keyof ICellData] ?? null);
-  for (const key in log) if (differs(key)) return false;
-  for (const key in grid) if (differs(key)) return false;
-  return true;
-}
-
-/**
- * Grid and log cells match. A field cleared with null (a flattened link's `p`) is absent in
- * the grid, and a sanitised cell may list its top-level fields in another order. A formula's
- * result is this grid's own to work out: the log may hold an older one, or none.
- */
-function sameCell(grid: ICellData | null | undefined, log: ICellData | null | undefined) {
-  const formula = Boolean(log?.f || log?.si);
-  if (grid && log && plainlySame(grid, log, formula)) return true;
-  const present = (cell: ICellData | null | undefined) =>
-    cell &&
-    JSON.stringify(
-      Object.entries(cell)
-        .filter(([key, value]) => value !== null && !(formula && (key === "v" || key === "t")))
-        .sort(([a], [b]) => (a < b ? -1 : 1)),
-    );
-  return present(grid) === present(log);
-}
 
 const historyMutation = "sheets.mutation.collaborative-history";
 // Cut/paste, drag-move and insert/delete-cells-with-shift emit move-range (Univer 1.2).

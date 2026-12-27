@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type PageSetup, pageSetup } from "../editor/page-setup";
+import { paperOf, SIDES } from "../editor/paper";
 import { type DocxArchive, readWordPart } from "./docx-parts";
 import { child, descendants, readXml, type XmlElement } from "./docx-xml";
 import { reportSkipped, type SkippedItem } from "./skipped";
@@ -101,25 +102,67 @@ async function readMargin(archive: DocxArchive, path: string): Promise<Margin> {
   };
 }
 
+const MM_PER_TWIP = 25.4 / 1440;
+const UNITS: Record<string, number> = { mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72 };
+function length(value: string | undefined): number | undefined {
+  const match = /^(-?(?:\d+\.?\d*|\.\d+))(mm|cm|in|pt)?$/.exec(value ?? "");
+  // A negative margin is one that the header may not push down.
+  return match ? Math.abs(Number(match[1])) * (UNITS[match[2] ?? ""] ?? MM_PER_TWIP) : undefined;
+}
+/** The paper and margins of the last section, which earlier ones usually share. */
+function readPaper(current: XmlElement[], skipped: SkippedItem[]): PageSetup {
+  const sections = current.flatMap((section) => {
+    const size = child(section, "pgSz");
+    if (!size) return [];
+    const width = length(size.attrs.w);
+    const height = length(size.attrs.h);
+    const margins = child(section, "pgMar");
+    return [
+      width && height
+        ? pageSetup({
+            ...paperOf(width, height),
+            ...Object.fromEntries(
+              SIDES.map((side) => [`margin${side}`, length(margins?.attrs[side.toLowerCase()])]),
+            ),
+          })
+        : {},
+    ];
+  });
+  const own = sections.at(-1) ?? {};
+  if (sections.some((other) => JSON.stringify(other) !== JSON.stringify(own)))
+    reportSkipped(skipped, "Pages of another size or with other margins");
+  return own;
+}
+
 /**
- * The header and footer of ordinary pages, as page setup. Pictures, and different ones for the
+ * The paper, header and footer of ordinary pages, as page setup. Pictures, and different ones for the
  * first page, even pages or other sections, are reported as left out.
  */
 export async function readMargins(
   archive: DocxArchive,
   parts: { headers: string[]; footers: string[]; part: (id: string) => string | undefined },
-  document: string,
+  document: XmlElement,
   skipped: SkippedItem[],
 ): Promise<PageSetup> {
   const ordinary = new Map<string, string>();
   const special = new Set<string>();
-  for (const [tag, kind] of document.matchAll(/<w:(header|footer)Reference\b[^>]*>/g)) {
-    const path = parts.part(/\br:id="([^"]*)"/.exec(tag)?.[1] ?? "");
-    if (!path) continue;
-    if (/w:type="(?:first|even)"/.test(tag)) special.add(path);
-    // The last section's, which earlier ones usually share.
-    else ordinary.set(kind as string, path);
-  }
+  // The old settings in a tracked change are nested under the current ones.
+  const current: XmlElement[] = [];
+  const sections = (node: XmlElement) => {
+    if (node.name === "sectPr") current.push(node);
+    else node.children.forEach(sections);
+  };
+  sections(document);
+  const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships:id";
+  for (const section of current)
+    for (const tag of section.children) {
+      const kind = /^(header|footer)Reference$/.exec(tag.name)?.[1];
+      if (!kind) continue;
+      const path = parts.part(tag.attrs[rel] ?? "");
+      if (!path) continue;
+      if (tag.attrs.type === "first" || tag.attrs.type === "even") special.add(path);
+      else ordinary.set(kind, path);
+    }
   const read = async (kind: "header" | "footer", all: string[]) => {
     const margins = new Map<string, Margin>();
     for (const path of new Set(all)) margins.set(path, await readMargin(archive, path));
@@ -132,6 +175,7 @@ export async function readMargins(
   const header = await read("header", parts.headers);
   const footer = await read("footer", parts.footers);
   return pageSetup({
+    ...readPaper(current, skipped),
     header: header?.text,
     footer: footer?.text,
     ...(footer?.numbered

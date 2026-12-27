@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { IWorkbookData } from "@univerjs/core";
 import { describe, expect, it } from "vitest";
@@ -260,6 +261,47 @@ describe("cells that one formula fills", () => {
     expect(lacksFilled(book({ 0: { 0: { f: formula }, 1: null, 2: { v: 1 } }, 1: null }))).toBe(
       fills,
     );
+  });
+  it("recognises named ranges in array expressions and keeps scalar lookups", () => {
+    const named = (f: string, data: string) => ({
+      ...book({ 0: { 0: { f, v: 5, t: 2 } } }),
+      resources: [{ name: "SHEET_DEFINED_NAME_PLUGIN", data }],
+    });
+    const data = JSON.stringify({
+      list: { name: "Amounts", formulaOrRefString: "'My data'!$A$1:$A$3" },
+      rate: { name: "Rate", formulaOrRefString: "=$C$1" },
+      empty: null,
+    });
+    for (const formula of ["=ABS(AMOUNTS)", "=IF(amounts>0,1,0)", "=ROUND(Amounts*2,0)"]) {
+      const saved = named(formula, data);
+      expect(lacksFilled(saved)).toBe(true);
+      const reopened = forgetSpillResults(saved as unknown as IWorkbookData);
+      expect(reopened.sheets?.a?.cellData?.[0]?.[0]).toEqual({ f: formula });
+    }
+    for (const formula of [
+      "=SUM(Amounts)",
+      "=Rate*2",
+      "=INDEX(Amounts,2)",
+      "=LET(x,A1,x*2)",
+      '="Amounts"',
+      "=OtherAmounts",
+    ]) {
+      expect(lacksFilled(named(formula, data))).toBe(false);
+    }
+    const block = JSON.stringify({ list: { name: "Block", formulaOrRefString: "Data!A1:D10" } });
+    expect(lacksFilled(named("=INDEX(Block,2)", block))).toBe(true);
+    expect(lacksFilled(named("=INDEX(Block,2,1)", block))).toBe(false);
+    for (const resources of [
+      null,
+      [null],
+      42,
+      {},
+      [null, { name: "SHEET_DEFINED_NAME_PLUGIN", data: block }],
+    ]) {
+      expect(lacksFilled({ ...book({ 0: { 0: { f: "=ABS(A1:A4)" } } }), resources })).toBe(true);
+    }
+    for (const broken of ["{", "null", "[3]", "{}"])
+      expect(lacksFilled(named("=A1", broken))).toBe(false);
   });
   it("finds nothing to fill in a workbook without sheets or cells", () => {
     expect(lacksFilled({})).toBe(false);

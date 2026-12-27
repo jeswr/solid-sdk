@@ -1,8 +1,11 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Real titles for the documents in a listing, read a few at a time and kept for the session. */
 import { useEffect, useMemo, useState } from "react";
 import { createConcurrentMapper } from "@/lib/parallel";
+import type { PodSession } from "@/lib/session/types";
 import { type DriveClient, DriveError, type DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import {
@@ -11,16 +14,30 @@ import {
   isTooLargeToRead,
   readDocumentText,
 } from "../lib/documents/documents";
-import { asPlaced, findPlaced, shortcutName } from "../lib/documents/shortcuts";
+import { asPlaced, findPlaced, foreignPlaced, shortcutName } from "../lib/documents/shortcuts";
 import { isShortcut, nameOf } from "../lib/files/paths";
 import { useDrive } from "./drive-context";
 
-const caches = new WeakMap<DriveClient, Map<string, DocumentText>>();
+const caches = new WeakMap<DriveClient, ReturnType<typeof titleCache>>();
 const readTitles = createConcurrentMapper(6);
 const keyOf = (item: DriveItem) =>
   JSON.stringify([item.url, item.etag ?? null, item.size, item.modified?.getTime()]);
+function titleCache() {
+  const versions = new Map<string, DocumentText>();
+  // CSS 8 may give just the name. Reuse the title within this listing, never
+  // for a later file at the same address (including one restored from Trash).
+  const listed = new WeakMap<DriveItem, DocumentText>();
+  return {
+    get: (item: DriveItem) =>
+      item.etag || item.modified ? versions.get(keyOf(item)) : listed.get(item),
+    set(item: DriveItem, text: DocumentText) {
+      if (item.etag || item.modified) versions.set(keyOf(item), text);
+      else listed.set(item, text);
+    },
+  };
+}
 const cacheFor = (client: DriveClient) => {
-  const cache = caches.get(client) ?? new Map<string, DocumentText>();
+  const cache = caches.get(client) ?? titleCache();
   caches.set(client, cache);
   return cache;
 };
@@ -43,24 +60,24 @@ export async function loadTitles(
 ): Promise<number> {
   const cache = cacheFor(client);
   const documents = items.filter(isTitled);
-  const missing = documents.filter((item) => !cache.has(keyOf(item))).sort(newestFirst);
+  const missing = documents.filter((item) => !cache.get(item)).sort(newestFirst);
   for (let start = 0; start < missing.length && isLive(); start += TITLE_BATCH) {
     await readTitles(missing.slice(start, start + TITLE_BATCH), async (item) => {
-      if (!isLive() || cache.has(keyOf(item))) return;
+      if (!isLive() || cache.get(item)) return;
       // An unreadable document keeps its readable file name, and is asked for again next time.
       const text = await readDocumentText(client, item).catch(() => undefined);
-      if (text) cache.set(keyOf(item), text);
+      if (text) cache.set(item, text);
     });
     if (isLive()) onProgress?.();
   }
-  return documents.filter((item) => !cache.has(keyOf(item)) || isTooLargeToRead(item)).length;
+  return documents.filter((item) => !cache.get(item) || isTooLargeToRead(item)).length;
 }
 
 /** Items with their documents' titles filled in, as far as they are known. */
 export function withTitles<T extends DriveItem>(client: DriveClient, items: readonly T[]): T[] {
   const cache = cacheFor(client);
   return items.map((item) => {
-    const text = isTitled(item) ? cache.get(keyOf(item)) : undefined;
+    const text = isTitled(item) ? cache.get(item) : undefined;
     if (!text) return item;
     return {
       ...item,
@@ -97,9 +114,12 @@ async function loadPlaced(
   shortcuts: readonly DriveItem[],
   isLive: () => boolean,
   onProgress: () => void,
+  foreign?: PodSession,
 ): Promise<void> {
   const known = placesFor(client);
-  const { documents, gone, unread } = await findPlaced(client, shortcuts);
+  const { documents, gone, unread } = foreign
+    ? await foreignPlaced(client, shortcuts, foreign)
+    : await findPlaced(client, shortcuts);
   const settle = () => {
     for (const shortcut of shortcuts) {
       const { url } = shortcut;
@@ -110,7 +130,7 @@ async function loadPlaced(
       else known.set(url, { version, is: gone.has(url) ? "gone" : "file" });
     }
   };
-  await loadTitles(client, [...documents.values()], isLive);
+  if (!foreign) await loadTitles(client, [...documents.values()], isLive);
   if (!isLive()) return;
   settle();
   onProgress();
@@ -167,8 +187,13 @@ export async function placedRows<T extends DriveItem>(
  */
 export function useTitledItems<T extends DriveItem>(
   items: readonly T[] | undefined,
+  folder?: string,
 ): readonly T[] | undefined {
   const { client, session } = useDrive();
+  const foreign =
+    folder && client.storageUrl === folder && !isOwnStorage(folder, session.storageUrl)
+      ? session
+      : undefined;
   const [version, setVersion] = useState(0);
   const documents = useMemo(() => {
     const mapped = items?.map((item) => asDocument(item, session.storageUrl));
@@ -178,9 +203,9 @@ export function useTitledItems<T extends DriveItem>(
   const shortcuts = useMemo(
     () =>
       documents?.filter(
-        (item) => isShortcut(item.url) && isOwnStorage(item.url, session.storageUrl),
+        (item) => isShortcut(item.url) && (foreign || isOwnStorage(item.url, session.storageUrl)),
       ) ?? [],
-    [documents, session.storageUrl],
+    [documents, session.storageUrl, foreign],
   );
   useEffect(() => {
     if (!documents?.some(isTitled) && shortcuts.length === 0) return;
@@ -190,11 +215,11 @@ export function useTitledItems<T extends DriveItem>(
     if (documents?.some(isTitled)) void loadTitles(client, documents, isLive, announce);
     if (shortcuts.length > 0)
       // After a failure they stay as they were last seen.
-      loadPlaced(client, shortcuts, isLive, announce).catch(() => {});
+      loadPlaced(client, shortcuts, isLive, announce, foreign).catch(() => {});
     return () => {
       live = false;
     };
-  }, [client, documents, shortcuts]);
+  }, [client, documents, shortcuts, foreign]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: version announces new titles
   return useMemo(() => {
     const titled = documents?.some((item) => item.app) ? withTitles(client, documents) : documents;

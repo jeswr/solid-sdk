@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 "use client";
@@ -33,7 +34,7 @@ export function KnowledgeTimeline({ view }: { view: HealthGraphView }) {
   const kinds = ["condition", "medication", "immunization", "encounter"] as const;
   const labels = {
     condition: "Conditions",
-    medication: "Medications",
+    medication: "Medicines",
     immunization: "Immunisations",
     encounter: "Encounters",
   };

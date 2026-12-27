@@ -94,8 +94,7 @@ export function ImageCleanup({
       if (stillOpen()) setPhase({ kind: "review", plan });
     } catch (error) {
       const reason = reasonOf(error);
-      if (stillOpen())
-        setPhase({ kind: "error", deleting: false, ...(reason && { reason }) });
+      if (stillOpen()) setPhase({ kind: "error", deleting: false, ...(reason && { reason }) });
     }
   };
   const remove = async (plan: NoteImageCleanupPlan) => {

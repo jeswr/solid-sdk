@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { Transaction } from "@jeswr/solid-money";
 import { describe, expect, it } from "vitest";
 import {
@@ -442,6 +443,18 @@ describe("people paid", () => {
     tx("2026-12-05", "-9", "Move", { debitAccount: ACCOUNT }),
   ];
   const known = merchants(rows, categories);
+  it("never guesses a merchant or category from a manual expense's default name", () => {
+    const quick = tx("2026-12-01", "-3", "Expense\nForgot the name", { category: FOOD });
+    const other = tx("2026-12-01", "-2", "Expense");
+    const named = tx("2026-12-01", "-4", "Expense", {
+      category: FUN,
+      derivedFrom: "https://pod.example/statement.csv",
+    });
+    expect(merchants([quick, other], categories)).toEqual([]);
+    const imported = merchants([named], categories);
+    expect(imported).toMatchObject([{ name: "Expense", category: FUN }]);
+    expect(suggestCategory(other, imported)).toBeUndefined();
+  });
   it("remembers a name, its usual category and which way money goes", () => {
     expect(known[0]).toEqual({ name: coffee, direction: "out", category: FOOD, count: 2 });
     expect(known.find((row) => row.name === "The Pilot Club")).toEqual({

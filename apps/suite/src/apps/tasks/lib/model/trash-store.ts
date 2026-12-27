@@ -13,6 +13,7 @@ import {
   originalProject,
   phaseKey,
   readTrashCopy,
+  settledPhase,
   TooLargeForTrash,
   trashCopy,
   trashedProjectNames,
@@ -60,15 +61,15 @@ export async function changeTrashState(
     | { phase: "interrupted"; settled?: boolean }
     | { phase: "purging" }
     | { phase: "restoring"; destination: string }
-    | { phase: undefined; deletedAt?: Date; settled?: boolean },
+    | { phase: undefined; deletedAt?: Date; settled?: boolean | undefined },
 ) {
   const dataset = new Store([...copy.dataset]);
   const record = node(copy.url, dataset);
-  record.setText(phaseKey, step.phase);
+  record.setText(phaseKey, step.phase ?? (step.settled ? settledPhase : undefined));
   record.setText(destinationKey, step.phase === "restoring" ? step.destination : undefined);
   if (!step.phase && step.deletedAt) record.setDate(`${NS.PROV}invalidatedAtTime`, step.deletedAt);
-  // A first attempt that observed every DELETE settle, or a conflict before sending any.
-  if ("settled" in step && step.settled)
+  // A conflict before sending any DELETE for these versions.
+  if (step.phase === "interrupted" && step.settled)
     for (const part of record.nodes(`${NS.DCT}hasPart`)) part.clear(cleanupEtag);
   if (step.phase === "deleting" && step.target)
     for (const part of record.nodes(`${NS.DCT}hasPart`))
@@ -88,25 +89,28 @@ export async function changeTrashState(
 export const sameDocument = (a: DeletedDocument, b: DeletedDocument) =>
   a.url === b.url && isomorphic([...a.dataset], [...b.dataset]);
 
-/** Give a document threatened by a late DELETE a distinct representation. Only the
+/** Give a restored document a representation of its own. Even when this deletion got its
+ * answer, another tab's DELETE of the same version may still reach the pod. Only the
  * file's modification time changes. Its task, comments and other data stay intact.
  * The same copy must produce the same revision on a retry after a lost reply. */
 export function restoreRevision(document: DeletedDocument, at: Date) {
-  const { etag } = document;
-  if (!etag) return;
   const dataset = new Store([...document.dataset]);
   const file = node(document.url, dataset);
   const modified = `${NS.DCT}modified`;
   const previous = file.date(modified);
   file.setDate(modified, previous && previous >= at ? new Date(+previous + 1) : at);
-  return { url: document.url, dataset, etag };
+  return { url: document.url, dataset, etag: document.etag ?? null };
 }
 
 export const matchesRestore = (current: Resource, document: DeletedDocument, revision?: Resource) =>
   sameDocument(current, document) || (!!revision && sameDocument(current, revision));
 
 /** A reply can be lost after creation. Only the exact intended document counts as success. */
-export async function createOnce(io: RdfIO, document: DeletedDocument, revision?: Resource): Promise<Resource> {
+export async function createOnce(
+  io: RdfIO,
+  document: DeletedDocument,
+  revision?: Resource,
+): Promise<Resource> {
   let saved: Resource;
   try {
     // Never recreate the old bytes even briefly on a content-addressed pod.
@@ -114,11 +118,16 @@ export async function createOnce(io: RdfIO, document: DeletedDocument, revision?
   } catch (error) {
     if (!(error instanceof ModelError && [409, 412].includes(error.status))) throw error;
     const found = await io.optional(document.url);
-    if (!found || !matchesRestore(found, document, revision)) throw new ModelError(409, document.url);
+    if (!found || !matchesRestore(found, document, revision))
+      throw new ModelError(409, document.url);
     saved = found;
   }
   // A surviving original or a pod which resets its version counter on creation.
-  if (revision && requireEtag(saved.etag) === revision.etag) {
+  if (
+    revision &&
+    (requireEtag(saved.etag) === revision.etag ||
+      (!revision.etag && sameDocument(saved, document) && !sameDocument(saved, revision)))
+  ) {
     saved = await io.write(document.url, revision.dataset, { etag: saved.etag });
     if (requireEtag(saved.etag) === revision.etag) throw new ModelError(409, document.url);
   }
@@ -299,7 +308,11 @@ export class TrashStore {
     const attempt = { id, etag: requireEtag(copy.etag), deletedAt, removed: true };
     this.attempts.set(original, attempt);
     this.recovery?.write(original, attempt);
-    const saved = await changeTrashState(this.io, copy, { phase: undefined, deletedAt, settled: !!copy.fresh });
+    const saved = await changeTrashState(this.io, copy, {
+      phase: undefined,
+      deletedAt,
+      settled: !!copy.fresh,
+    });
     this.recovery?.forgetCompleted?.(id);
     this.finish(original);
     return saved;
@@ -312,9 +325,16 @@ export class TrashStore {
       if (!item.phase) this.recovery?.forgetCompleted?.(id);
       return item;
     }
-    const attempt = this.recovery?.completed?.(id) ?? this.attempts.get(item.original) ?? this.recovery?.read(item.original);
-    if (attempt?.removed && (attempt.etag !== resource.etag ||
-      this.folder + trashName(item.original, this.projects, attempt.id) !== url)) return item;
+    const attempt =
+      this.recovery?.completed?.(id) ??
+      this.attempts.get(item.original) ??
+      this.recovery?.read(item.original);
+    if (
+      attempt?.removed &&
+      (attempt.etag !== resource.etag ||
+        this.folder + trashName(item.original, this.projects, attempt.id) !== url)
+    )
+      return item;
     if (await this.io.optional(item.original)) return item;
     // Without this tab's receipt, wait for all the copied documents to be gone.
     // In particular, an absent task alone cannot vouch for its comment clean-up.
@@ -326,7 +346,11 @@ export class TrashStore {
     // Retry only the final status update. If storage is still unavailable,
     // keep showing the protected copy, without ever repeating the deletion.
     try {
-      await this.complete(resource, item.original, attempt?.removed ? attempt.deletedAt : undefined);
+      await this.complete(
+        resource,
+        item.original,
+        attempt?.removed ? attempt.deletedAt : undefined,
+      );
       return (await this.read(url)).item;
     } catch {
       return item;
@@ -428,7 +452,10 @@ export class TrashStore {
       await clean(copy);
       await this.drop(reserved);
     } catch (error) {
-      const reset = await changeTrashState(this.io, reserved, { phase }).catch(() => undefined);
+      const reset = await changeTrashState(this.io, reserved, {
+        phase,
+        settled: copy.item.settled,
+      }).catch(() => undefined);
       if (reset) item.etag = reset.etag;
       throw error;
     }

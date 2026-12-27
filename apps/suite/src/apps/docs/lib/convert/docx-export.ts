@@ -4,22 +4,27 @@ import { chipIri } from "@jeswr/suite-sdk/chips/core";
 import type { JSONContent } from "@tiptap/react";
 import {
   AlignmentType,
+  Bookmark,
   BorderStyle,
   Document,
   ExternalHyperlink,
   Footer,
+  FootnoteReferenceRun,
   Header,
   HeadingLevel,
   ImageRun,
   ImportedXmlComponent,
+  InternalHyperlink,
   type IParagraphOptions,
   type IParagraphStyleOptions,
   type IRunOptions,
   LevelFormat,
   PageBreak,
   PageNumber,
+  PageOrientation,
   Paragraph,
   type ParagraphChild,
+  SimpleField,
   Tab,
   Table,
   TableCell,
@@ -30,9 +35,11 @@ import {
   TextRun,
   WidthType,
 } from "docx";
+import { EMPTY_NOTE, footnotesOf, jsonFootnote, noteIn, tidySigns } from "../editor/footnotes";
 import { imageAlignment, imageCaption } from "../editor/image-figure";
 import { validLink } from "../editor/logic";
 import type { PageSetup } from "../editor/page-setup";
+import { type Sheet, sheetOf } from "../editor/paper";
 import {
   colourHex,
   fontFamily,
@@ -58,14 +65,40 @@ const children = (node: JSONContent) => node.content ?? [];
 const border = (size: number) => ({ style: BorderStyle.SINGLE, size, color: "808080" });
 const HAIRLINE = border(4);
 const codeFont = "Source Code Pro";
-// A4 minus two 1in margins, in CSS pixels (docx converts pixels to EMUs).
-export const PAGE_WIDTH = (11906 - 2880) / 15;
+const A4 = { width: 11906, height: 16838 };
+/** A4 minus two 1in margins, in CSS pixels (docx converts pixels to EMUs). */
+export const PAGE_WIDTH = (A4.width - 2880) / 15;
+const twips = (mm: number) => Math.round((mm / 25.4) * 1440);
+/** The sheet in twentieths of a point. Without paper settings, what these files always had. */
+function wordPage(page: PageSetup) {
+  if (!page.paper)
+    return { ...A4, room: { width: PAGE_WIDTH, height: Number.POSITIVE_INFINITY }, margin: {} };
+  const sheet: Sheet = sheetOf(page);
+  const [width, height, top, right, bottom, left] = [
+    sheet.width,
+    sheet.height,
+    sheet.marginTop,
+    sheet.marginRight,
+    sheet.marginBottom,
+    sheet.marginLeft,
+  ].map(twips) as [number, number, number, number, number, number];
+  // In the middle of the margin, as the browser prints them, and never pushing the words down.
+  const middle = (margin: number) => Math.max(0, Math.round((margin - LINE) / 2));
+  return {
+    width,
+    height,
+    room: { width: (width - left - right) / 15, height: (height - top - bottom) / 15 },
+    margin: { top, right, bottom, left, header: middle(top), footer: middle(bottom) },
+  };
+}
+/** The height of a line in a header or footer. */
+const LINE = 230;
 
 /**
  * The widths of a table's columns in twentieths of a point, when somebody has set any. Columns
  * nobody set share what is left of the page, and a table wider than the page is made to fit.
  */
-function columnWidths(table: JSONContent): number[] | undefined {
+function columnWidths(table: JSONContent, room: number): number[] | undefined {
   const set = children(children(table)[0] ?? {}).flatMap((cell) =>
     Array.from({ length: Number(cell.attrs?.colspan ?? 1) }, (_, i) =>
       Math.max(0, Number(cell.attrs?.colwidth?.[i]) || 0),
@@ -75,10 +108,10 @@ function columnWidths(table: JSONContent): number[] | undefined {
   if (total(set) === 0) return undefined;
   const share = Math.max(
     80,
-    (PAGE_WIDTH - total(set)) / Math.max(1, set.filter((width) => width === 0).length),
+    (room - total(set)) / Math.max(1, set.filter((width) => width === 0).length),
   );
   const widths = set.map((width) => width || share);
-  const scale = Math.min(1, PAGE_WIDTH / total(widths)) * 15;
+  const scale = Math.min(1, room / total(widths)) * 15;
   return widths.map((width) => Math.round(width * scale));
 }
 
@@ -88,7 +121,7 @@ function hyperlink(href: unknown, runs: ParagraphChild[]): ParagraphChild[] {
   return link ? [new ExternalHyperlink({ link, children: runs })] : runs;
 }
 
-function inline(node: JSONContent): ParagraphChild[] {
+function inline(node: JSONContent, footnote: (id: string) => ParagraphChild): ParagraphChild[] {
   if (node.type === "hardBreak") return [new TextRun({ break: 1 })];
   if (node.type === "chip") {
     // Word has no chip: keep the label and the IRI as a native hyperlink (the kind is lost, so
@@ -99,7 +132,9 @@ function inline(node: JSONContent): ParagraphChild[] {
     if (!label) return [];
     return hyperlink(href, [new TextRun({ text: label, ...(href ? { style: "Hyperlink" } : {}) })]);
   }
-  if (node.type !== "text") return children(node).flatMap(inline);
+  if (node.type !== "text") return children(node).flatMap((child) => inline(child, footnote));
+  const note = jsonFootnote(node);
+  if (note) return [footnote(note)];
   const marks = new Set((node.marks ?? []).map((mark) => mark.type));
   const link = node.marks?.find((mark) => mark.type === "link");
   const href = validLink(String(link?.attrs?.href ?? ""));
@@ -138,12 +173,12 @@ function inline(node: JSONContent): ParagraphChild[] {
 }
 
 /** The page setup as Word has it: a line with the words, then the number at a tab stop. */
-function margins({ header, footer, numbers, total }: PageSetup) {
+function margins({ header, footer, numbers, total }: PageSetup, room: number) {
   const line = (text: string | undefined, tabs: number) =>
     new Paragraph({
       tabStops: [
-        { type: TabStopType.CENTER, position: 9026 / 2 },
-        { type: TabStopType.RIGHT, position: 9026 },
+        { type: TabStopType.CENTER, position: room / 2 },
+        { type: TabStopType.RIGHT, position: room },
       ],
       spacing: { after: 0 },
       children: [
@@ -172,12 +207,52 @@ function margins({ header, footer, numbers, total }: PageSetup) {
   };
 }
 
+const noteBookmark = (number: number) => `_Footnote${number}`;
+
+/** Word numbers each native reference. Later signs use its cross-reference
+ * field, with a linked number for readers that show only the saved result. */
+class NoteReference extends SimpleField {
+  constructor(number: number) {
+    const anchor = noteBookmark(number);
+    super(`NOTEREF ${anchor} \\f \\h`);
+    this.root.push(
+      new InternalHyperlink({
+        anchor,
+        children: [new TextRun({ text: String(number), superScript: true })],
+      }),
+    );
+  }
+}
+
 /** Convert PM JSON directly: no HTML, editor, pod writes or remote snapshot needed. */
 export async function toDocx(
   json: JSONContent,
   readImage: ReadExportImage,
   page: PageSetup = {},
 ): Promise<Document> {
+  const footnotes: Record<string, { children: Paragraph[] }> = {};
+  const numbers = new Map<string, number>();
+  const footnote = (id: string) => {
+    const previous = numbers.get(id);
+    if (previous) return new NoteReference(previous);
+    const number = numbers.size + 1;
+    numbers.set(id, number);
+    const paragraphs = noteIn(footnotesOf(json), id) ?? EMPTY_NOTE;
+    footnotes[number] = {
+      children: paragraphs.map(
+        (paragraph) =>
+          new Paragraph({
+            style: "FootnoteText",
+            children: children(paragraph).flatMap((child) => inline(child, footnote)),
+          }),
+      ),
+    };
+    return new Bookmark({
+      id: noteBookmark(number),
+      children: [new FootnoteReferenceRun(number)],
+    });
+  };
+  const sheet = wordPage(page);
   let listInstance = 0;
   let quoteInstance = 0;
   const numberingConfig = (
@@ -319,7 +394,7 @@ export async function toDocx(
             ...(node.type === "heading"
               ? { heading: headings[Number(node.attrs?.level) - 1] ?? HeadingLevel.HEADING_3 }
               : {}),
-            children: content.flatMap(inline),
+            children: content.flatMap((child) => inline(child, footnote)),
           });
           break;
         }
@@ -401,9 +476,10 @@ export async function toDocx(
           try {
             const image = await readImage(String(node.attrs?.src ?? ""));
             const rawWidth = String(node.attrs?.width ?? "100%");
-            const width = rawWidth.endsWith("%")
-              ? (PAGE_WIDTH * Math.min(100, Math.max(1, Number.parseFloat(rawWidth)))) / 100
-              : Math.min(PAGE_WIDTH, Math.max(1, Number(rawWidth)));
+            const wanted = rawWidth.endsWith("%")
+              ? (sheet.room.width * Math.min(100, Math.max(1, Number.parseFloat(rawWidth)))) / 100
+              : Math.min(sheet.room.width, Math.max(1, Number(rawWidth)));
+            const width = Math.min(wanted, (sheet.room.height * image.width) / image.height);
             addParagraph({
               ...aligned,
               children: hyperlink(node.attrs?.link?.href, [
@@ -434,7 +510,7 @@ export async function toDocx(
         }
         case "table": {
           const rows: TableRow[] = [];
-          const widths = columnWidths(node);
+          const widths = columnWidths(node, sheet.room.width);
           for (const row of content) {
             const cells: TableCell[] = [];
             for (const cell of children(row)) {
@@ -497,8 +573,9 @@ export async function toDocx(
     }
     return result;
   }
-  const content = await blocks(children(json));
+  const content = await blocks(children(tidySigns(json)));
   const document = new Document({
+    footnotes,
     numbering: { config },
     styles: {
       paragraphStyles: [
@@ -534,11 +611,16 @@ export async function toDocx(
       {
         properties: {
           page: {
-            size: { width: 11906, height: 16838 },
-            margin: { top: 1440, bottom: 1440, left: 1440, right: 1440 },
+            // The library turns the sides round itself, from the paper as it stands upright.
+            size: {
+              width: Math.min(sheet.width, sheet.height),
+              height: Math.max(sheet.width, sheet.height),
+              ...(sheet.width > sheet.height ? { orientation: PageOrientation.LANDSCAPE } : {}),
+            },
+            margin: { top: 1440, bottom: 1440, left: 1440, right: 1440, ...sheet.margin },
           },
         },
-        ...margins(page),
+        ...margins(page, Math.round(sheet.room.width * 15)),
         children: content,
       },
     ],

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import "./helpers/british-dates";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { FRIENDS_ROOT } from "../src/lib/demo-pod/constants";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { seedFriendsPod } from "../src/lib/demo-pod/seed-friends";
@@ -323,11 +324,16 @@ it("says when the list couldn't be changed, and leaves it as it was", async () =
   expect(events("Allotment meeting")).toHaveLength(1);
 });
 it("reminds the person of another's events only once they turn that on", async () => {
+  // Keep the reminder due both before and after opt-in, however long the pod takes to load.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 4, 14) });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   await added("Team", "link", {
     soon: {
       ...meeting,
       name: "Starting soon",
-      start: new Date(Date.now() + 10 * 60_000 + 2_500),
+      start: new Date(Date.now() + 10 * 60_000),
       end: new Date(Date.now() + 60 * 60_000),
     },
   });
@@ -335,6 +341,7 @@ it("reminds the person of another's events only once they turn that on", async (
   const titles = () => deliver.mock.calls.map(([{ title }]) => title);
   await mount(screen());
   await until(() => labelled("Team calendar menu"));
+  await until(() => events("Starting soon").length === 1);
   await settle(300);
   expect(titles().filter((title) => title.includes("Starting soon"))).toEqual([]);
   await choose("Team", "Turn on reminders");

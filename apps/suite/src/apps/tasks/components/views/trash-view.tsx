@@ -289,16 +289,16 @@ export function TrashView() {
       changing.current = false;
       // Another reading may have started since, and only the last one is shown.
       if (active()) {
-      let last = load();
-      await last;
-      while (reading.current && reading.current !== last) {
-        last = reading.current;
+        let last = load();
         await last;
-      }
-      if (active()) {
-        next.current = index;
-        setBusy(false);
-      }
+        while (reading.current && reading.current !== last) {
+          last = reading.current;
+          await last;
+        }
+        if (active()) {
+          next.current = index;
+          setBusy(false);
+        }
       }
     }
   }
@@ -497,7 +497,7 @@ export function TrashView() {
             {items.map((item, index) => (
               <li key={item.url}>
                 <div className="tsk-trash-item">
-                  <h2>{item.title}</h2>
+                  <h2 dir="auto">{item.title}</h2>
                   <p id={`${id}-about-${index}`}>
                     {about(item)}
                     {item.comments > 0 && ` · ${count(item.comments, "comment")}`}

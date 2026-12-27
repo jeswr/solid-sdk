@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // The editor itself: what pasted HTML becomes, and what copying gives back.
 import { Editor } from "@tiptap/react";
@@ -408,4 +409,17 @@ describe("pasted pictures", () => {
     editor.commands.setContent(pasted.html);
     expect(markdown()).toBe(`![Shore](${site}images/a.png "Low tide")`);
   });
+});
+
+it("keeps buttons as labelled links and preserves the title across edits and copying", () => {
+  const page =
+    '[Contact](https://example.org/ "{.button} Write to us") and [Info](../info "{.button}")';
+  edit({ type: "doc", content: openBody(page).content });
+  const html = editor.getHTML();
+  expect(html).toContain('data-button=""');
+  expect(html).toContain('title="Write to us"');
+  expect(html).not.toContain("{.button}");
+  expect(markdown()).toBe(page);
+  editor.commands.setContent(html);
+  expect(markdown()).toBe(page);
 });

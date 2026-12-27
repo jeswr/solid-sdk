@@ -300,7 +300,10 @@ export function ContactsList({
     return (
       found && (
         <span className="con-match">
-          {REASONS[found.field]}: <Highlight text={found.text} ranges={found.ranges} />
+          {REASONS[found.field]}:{" "}
+          <bdi dir={found.field === "phones" || found.field === "emails" ? "ltr" : "auto"}>
+            <Highlight text={found.text} ranges={found.ranges} />
+          </bdi>
         </span>
       )
     );
@@ -324,11 +327,11 @@ export function ContactsList({
           </span>
           <ContactAvatar contact={c} />
           <span className="con-person-text">
-            <span className="con-name">
+            <span dir="auto" className="con-name">
               {high(c, "displayName", c.displayName ?? c.emails?.[0] ?? "Unnamed contact")}
             </span>
             {reason(c) ?? (
-              <span className="con-mobile-point">
+              <span className="con-mobile-point" dir="ltr">
                 {c.emails?.[0]
                   ? high(c, "emails", c.emails[0])
                   : high(c, "phones", c.phones?.[0] ?? "")}
@@ -346,7 +349,7 @@ export function ContactsList({
       size: 210,
       minSize: 120,
       sortable: false,
-      render: (c) => high(c, "emails", c.emails?.[0] ?? ""),
+      render: (c) => <bdi dir="ltr">{high(c, "emails", c.emails?.[0] ?? "")}</bdi>,
     },
     {
       id: "phone",
@@ -356,7 +359,7 @@ export function ContactsList({
       size: 160,
       minSize: 120,
       sortable: false,
-      render: (c) => high(c, "phones", c.phones?.[0] ?? ""),
+      render: (c) => <bdi dir="ltr">{high(c, "phones", c.phones?.[0] ?? "")}</bdi>,
     },
     {
       id: "work",

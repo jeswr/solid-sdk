@@ -106,12 +106,16 @@ it("ignores a private Trash listing that arrives after switching accounts", asyn
   await mount(h(TrashView));
   expect(trash.loadTrash).toHaveBeenCalledOnce();
   active = false;
-  await act(async () => read.resolve({items: [deleted("Private letter")], incomplete:false}));
+  await act(async () => read.resolve({ items: [deleted("Private letter")], incomplete: false }));
   expect(text()).not.toContain("Private letter");
   expect(trash.trashAudience).not.toHaveBeenCalled();
 });
 
-it.each(["restore", "refusal", "purge"])("keeps a late %s out of the next account", async (step) => {
+it.each([
+  "restore",
+  "refusal",
+  "purge",
+])("keeps a late %s out of the next account", async (step) => {
   bin = [deleted("Private letter")];
   const finish = Promise.withResolvers<void>();
   trash.restoreFromTrash.mockImplementation(async () => {

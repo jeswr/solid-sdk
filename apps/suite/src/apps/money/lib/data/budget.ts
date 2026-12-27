@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import {
@@ -13,7 +14,7 @@ import {
   money,
 } from "../budget";
 import { type Category, categoryTree, MoneyIoError, monthKeys, type Transaction } from "../model";
-import { putBudget, readBudget, validateBudget } from "../model/budget";
+import { dropEmptyAssignments, putBudget, readBudget, validateBudget } from "../model/budget";
 import { loadCategories, reparent } from "./categories";
 import { ensureContainer, type MoneyClient, moneyRoot, storeOf } from "./container";
 import { allTransactions } from "./ledger";
@@ -58,22 +59,22 @@ export async function loadBudgetHistory(client: MoneyClient): Promise<BudgetFile
 
 const keyOf = (row: Allocation) => JSON.stringify([row.categoryId, row.amount.currency]);
 const nonzero = (rows: readonly Allocation[]) => rows.filter((row) => row.amount.minor !== 0);
-function same(left: readonly Allocation[], right: readonly Allocation[]) {
-  return (
-    left.length === right.length &&
-    left.every((row) =>
-      right.some((other) => keyOf(row) === keyOf(other) && row.amount.minor === other.amount.minor),
-    )
+export function hasAssignments(rows: readonly Allocation[], expected: readonly Allocation[]) {
+  return expected.every((row) =>
+    rows.some((other) => keyOf(row) === keyOf(other) && row.amount.minor === other.amount.minor),
   );
 }
+function same(left: readonly Allocation[], right: readonly Allocation[]) {
+  return left.length === right.length && hasAssignments(right, left);
+}
 
-/** Patch only the edited envelopes. A stale intent cannot replace somebody else's assignments. */
+/** Patch only the edited envelopes. Only a confirmed write earns an Undo action. */
 export async function saveBudgetAssignments(
   client: MoneyClient,
   month: string,
   changes: readonly Allocation[],
   expected: readonly Allocation[],
-  emptyOnly = false,
+  guard: boolean | "unchanged" | "undo" = false,
 ) {
   validateBudget(month, changes);
   validateBudget(month, expected);
@@ -81,9 +82,25 @@ export async function saveBudgetAssignments(
   const loaded = await store.read(`budgets/${month}.ttl`);
   const current = readBudget(loaded.document, loaded.url, month);
   const keys = new Set(changes.map(keyOf));
+  const write = async () => {
+    await ensureContainer(client, "budgets/");
+    putBudget(loaded.document, loaded.url, month, [
+      ...current.filter((row) => !keys.has(keyOf(row))),
+      ...changes,
+    ]);
+    await store.write(loaded.url, loaded.document, loaded.condition);
+  };
+  // Setting aside ready money depends on every envelope. A competing write, even to a
+  // different category, must not spend the same pool twice or offer Undo for another writer.
+  if (guard === "unchanged") {
+    if (!same(current, expected)) throw new MoneyIoError(412);
+    await write();
+    return "written" as const;
+  }
+  const emptyOnly = guard === true;
   const touched = (rows: readonly Allocation[]) => rows.filter((row) => keys.has(keyOf(row)));
   const comparable = (rows: readonly Allocation[]) => (emptyOnly ? nonzero(rows) : rows);
-  await reconcileMutation(
+  return reconcileMutation(
     current,
     (rows) =>
       same(comparable(touched(rows)), comparable(changes)) &&
@@ -94,18 +111,33 @@ export async function saveBudgetAssignments(
         (emptyOnly && nonzero(current).length > 0)
       )
         throw new MoneyIoError(412);
-      await ensureContainer(client, "budgets/");
-      putBudget(loaded.document, loaded.url, month, [
-        ...current.filter((row) => !keys.has(keyOf(row))),
-        ...changes,
-      ]);
-      await store.write(loaded.url, loaded.document, loaded.condition);
+      // Merging skips zero amounts, so a matching month can still refer to a former category.
+      if (guard === "undo") {
+        const eligible = spendingCategoryIds((await loadCategories(client)).categories);
+        if (changes.some(({ categoryId }) => !eligible.has(categoryId)))
+          throw new MoneyIoError(412);
+      }
+      await write();
     },
     async () => {
       const latest = await store.read(loaded.url);
       return readBudget(latest.document, latest.url, month);
     },
   );
+}
+
+/**
+ * Takes a category that is going out of a month where it has nothing set. That changes the month's
+ * version, so an Undo prepared before it can't give the category money again.
+ */
+export async function forgetEmptyAssignments(client: MoneyClient, month: string, id: string) {
+  const store = storeOf(client);
+  const loaded = await store.read(`budgets/${month}.ttl`);
+  // An Undo can have given it money after the merge looked. That must move as well.
+  const rows = nonzero(readBudget(loaded.document, loaded.url, month));
+  if (rows.some(({ categoryId }) => categoryId === id)) throw new MoneyIoError(412);
+  dropEmptyAssignments(loaded.document, loaded.url, id);
+  await store.write(loaded.url, loaded.document, loaded.condition);
 }
 
 /** A month's budgets with these amounts in place of the ones they change. */
@@ -173,6 +205,12 @@ export function incomeCategoryIds(categories: readonly Category[]): Set<string> 
   }
   walk(categoryTree(categories), false);
   return ids;
+}
+
+/** Only a current spending category can hold a target or have an assignment restored. */
+export function spendingCategoryIds(categories: readonly Category[]) {
+  const income = incomeCategoryIds(categories);
+  return new Set(categories.map(({ id }) => id).filter((id) => !income.has(id)));
 }
 
 /**
@@ -344,6 +382,7 @@ export function budgetView(
   );
   return {
     start,
+    budgeted,
     current: {
       ...current,
       currencies: current.currencies.map((budget) => {

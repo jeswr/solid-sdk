@@ -165,11 +165,11 @@ export function WeekNav({
   return (
     <div className="recipes-week">
       <IconButton label="Previous week" variant="ghost" onClick={() => go(-1)}>
-        <ChevronLeft aria-hidden="true" />
+        <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" />
       </IconButton>
       <h2 aria-live="polite">{weekLabel(days)}</h2>
       <IconButton label="Next week" variant="ghost" onClick={() => go(1)}>
-        <ChevronRight aria-hidden="true" />
+        <ChevronRight className="suite-rtl-mirror" aria-hidden="true" />
       </IconButton>
       {days[0] !== now && (
         <Button variant="ghost" onClick={() => onWeek(undefined)}>

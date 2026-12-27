@@ -52,9 +52,7 @@ export function EventsProvider({
             "Other people had access to this draft. Drafts are private, so their access was removed.",
           ),
         onInvalidInvitation: () =>
-          fail(
-            "Some events couldn't be read just now, so they may be missing or out of date.",
-          ),
+          fail("Some events couldn't be read just now, so they may be missing or out of date."),
       }),
       (error) => fail(explain(error)),
       warn,

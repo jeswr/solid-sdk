@@ -127,6 +127,28 @@ it("keeps another storage's services away from the reader's own pod", async () =
   expect(own.fetch).toBe(session.fetch);
 });
 
+it("checks the current account for both the reader’s pod and the shared pod", async () => {
+  let signedIn = true;
+  const { pod, document } = await shared();
+  const theirs = createDemoPod({ root: bob.podRoot });
+  const session = {
+    mode: "demo",
+    storageUrl: bob.podRoot,
+    webId: bob.webId,
+    active: () => signedIn,
+    fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+      (String(input instanceof Request ? input.url : input).startsWith(bob.podRoot)
+        ? theirs
+        : pod
+      ).fetch(input, init),
+  } as unknown as PodSession;
+  const own = await documentServices(session, {});
+  const foreign = await documentServices(session, {}, document.url);
+  expect([own.active?.(), foreign.active?.()]).toEqual([true, true]);
+  signedIn = false;
+  expect([own.active?.(), foreign.active?.()]).toEqual([false, false]);
+});
+
 it("saves a guest's unsent changes as their own copy, with the shared document's images", async () => {
   // Alice reads a document in Bob's pod: a copy of one of hers, at his address.
   const { pod, document } = await shared();

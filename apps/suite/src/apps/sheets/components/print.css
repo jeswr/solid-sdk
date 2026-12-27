@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Claude Opus 5.6 */
 /* The print window. It fills the screen. */
 .sht-print-dialog[data-slot="dialog-content"] {
@@ -114,6 +115,30 @@
 }
 .sht-print-field > p {
   margin: 0;
+  color: var(--destructive);
+}
+.sht-print-margins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sht-print-margins > legend {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+.sht-print-margins input {
+  min-width: 0;
+}
+.sht-print-margins > p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted-foreground);
+}
+.sht-print-margins > [role="alert"] {
   color: var(--destructive);
 }
 .sht-print-group {

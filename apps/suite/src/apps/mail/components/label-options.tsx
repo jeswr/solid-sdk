@@ -12,17 +12,18 @@ import {
   DropdownMenuTrigger,
   IconButton,
   Input,
-  toast,
 } from "@jeswr/suite-ui";
 import { Ellipsis } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
+import { sessionToast } from "@/lib/session/session-toast";
 import { type FolderView, mailErrorMessage } from "../lib/client";
 import { useMail } from "../state/mail-context";
 
 /** Renames or deletes the label that is open. */
 export function LabelOptions({ folder }: { folder: FolderView }) {
-  const { client, invalidate } = useMail();
+  const { client, invalidate, session } = useMail();
+  const notify = sessionToast(session);
   const router = useRouter();
   const nameId = useId();
   const [open, setOpen] = useState<"rename" | "delete">();
@@ -54,7 +55,7 @@ export function LabelOptions({ folder }: { folder: FolderView }) {
         throw new TypeError(
           `Couldn't take the label off ${failed.length} ${failed.length === 1 ? "message" : "messages"}, so it is still here. Try again.`,
         );
-      toast(`Label “${folder.title}” deleted`);
+      notify(`Label “${folder.title}” deleted`);
       router.push("/mail/inbox");
     });
   const problem = error && (
@@ -111,6 +112,7 @@ export function LabelOptions({ folder }: { folder: FolderView }) {
               >
                 <label htmlFor={nameId}>Label name</label>
                 <Input
+                  dir="auto"
                   id={nameId}
                   autoFocus
                   value={name}

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 
@@ -62,6 +63,38 @@ const openAsGuest = async (page: Page) => {
 test.describe("organising and being invited", () => {
   test.beforeEach(({ page }) => seedDemoSession(page));
   test.setTimeout(180_000);
+
+  test("a long mail link leaves the event times and buttons in reach", async ({ page }) => {
+    const description = `From this email: https://suite.example/mail/?message=${"a".repeat(220)}`;
+    const query = new URLSearchParams({ new: "1", name: "Dinner", description });
+    await page.goto(`/events?${query}`);
+    const form = page.getByRole("dialog", { name: "New event" });
+    await expect(form.getByLabel(/^Description/)).toHaveValue(description, { timeout: 60_000 });
+    const size = page.viewportSize();
+    if (!size) throw new Error("The test needs a viewport.");
+    for (const width of [size.width, 320]) {
+      await page.setViewportSize({ ...size, width });
+      await expect.poll(() => form.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      for (const field of ["Start date", "Start time", "End date", "End time"]) {
+        const input = form.getByLabel(field, { exact: true });
+        await expect(input).toBeVisible();
+        // Leave room for the year and the time of day beside the native picker icons.
+        expect((await input.boundingBox())?.width).toBeGreaterThanOrEqual(
+          field.endsWith("date") ? 138 : 128,
+        );
+        expect(
+          await input.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            const bounds = el.closest('[role="dialog"]')?.getBoundingClientRect();
+            return !!bounds && box.left >= bounds.left && box.right <= bounds.right;
+          }),
+        ).toBe(true);
+      }
+      for (const name of ["Cancel", "Save draft", "Publish"]) {
+        await expect(form.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+      }
+    }
+  });
 
   // Calendar links here to invite people to one of its events.
   test("a link fills in a new event, and saves nothing until the person does", async ({ page }) => {

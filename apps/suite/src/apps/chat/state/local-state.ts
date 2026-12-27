@@ -182,9 +182,10 @@ export class ChatLocalState {
         } else if (this.ownKey(key, "draft")) {
           const [, room, revision] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
           if (typeof room !== "string") continue;
-          const words = revision === undefined
-            ? hasDraftText(room, this.read("draft", room))
-            : localStorage.getItem(key) === "1";
+          const words =
+            revision === undefined
+              ? hasDraftText(room, this.read("draft", room))
+              : localStorage.getItem(key) === "1";
           if (words) drafts.add(room);
         }
       }

@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -88,6 +90,52 @@ it("estimates, selects a folder, exports, shows skipped reasons and clears the d
   expect(screen.getByText("Sign in to export your pod.")).toBeDefined();
   expect(revoke).toHaveBeenCalledWith("blob:export");
 });
+it.each([
+  "expired",
+  "signed-out",
+  "replaced",
+])("revokes the ZIP when a session ends despite an unchanged account id (%s)", async (end) => {
+  session.current.sessionVersion = 7;
+  const view = render(<ExportSettings />);
+  await screen.findByText(/Estimate:/);
+  fireEvent.click(screen.getByRole("button", { name: "Start export" }));
+  await screen.findByRole("link", { name: "Download ZIP" });
+  session.current = {
+    ...session.current,
+    status: end === "replaced" ? "ready" : end,
+    sessionVersion: 8,
+    isActiveAccount: () => end === "replaced",
+  };
+  view.rerender(<ExportSettings />);
+  expect(screen.queryByRole("link", { name: "Download ZIP" })).toBeNull();
+  expect(revoke).toHaveBeenCalledWith("blob:export");
+  if (end === "replaced") await screen.findByText(/Estimate:/);
+  else expect(screen.getByText("Sign in to export your pod.")).toBeDefined();
+});
+
+it("cancels an in-flight export when its login expires with the same account selected", async () => {
+  const send = session.current.fetch as typeof globalThis.fetch;
+  let waiting: AbortSignal | undefined;
+  session.current.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("docs/hello.txt") && init?.method !== "HEAD") {
+      waiting = init?.signal ?? undefined;
+      return new Promise<Response>((_, reject) =>
+        waiting?.addEventListener("abort", () => reject(waiting?.reason)),
+      );
+    }
+    return send(input, init);
+  };
+  const view = render(<ExportSettings />);
+  await screen.findByText(/Estimate:/);
+  fireEvent.click(screen.getByRole("button", { name: "Start export" }));
+  await waitFor(() => expect(waiting?.aborted).toBe(false));
+  session.current = { ...session.current, status: "expired", isActiveAccount: () => false };
+  view.rerender(<ExportSettings />);
+  expect(waiting?.aborted).toBe(true);
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+});
+
 it("leaves the demo's own samples out of the estimate, and says so", async () => {
   const pod = createDemoPod({
     root,
@@ -210,6 +258,28 @@ it("offers Pod Migrator for moving to another provider", () => {
   const link = screen.getByRole("link", { name: /Open Pod Migrator/ });
   expect(link.getAttribute("href")).toBe("https://jeswr.github.io/solid-sdk/pod-migrator/");
   expect(link.getAttribute("rel")).toContain("noopener");
+  expect(link.textContent).toContain("opens in a new tab");
+});
+
+it("announces that Pod Migrator opens outside the installed app", () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  try {
+    render(<ExportSettings />);
+    const link = screen.getByRole("link", { name: /Open Pod Migrator/ });
+    expect(link.textContent).toContain("opens outside Solid Suite");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("explains what a ZIP can restore before a person starts an export", () => {
+  render(<ExportSettings />);
+  const sections = screen.getAllByRole("region");
+  expect(sections[0]?.getAttribute("aria-labelledby")).toBe("move-heading");
+  const zip = screen.getByRole("region", { name: "Download your data" });
+  expect(zip.textContent).toContain("You can't restore this ZIP in Solid Suite");
+  expect(zip.textContent).toContain("Files you can't read are left out");
+  expect(zip.textContent).not.toContain("complete copy");
 });
 
 it("lists each app once, with the folders behind Show folders", async () => {

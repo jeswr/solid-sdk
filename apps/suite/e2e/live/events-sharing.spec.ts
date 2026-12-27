@@ -126,6 +126,93 @@ test("guests with the link see the picture, who's coming and a new time, until s
   await page.close();
 });
 
+test("one link shows the next four dates and drops a deleted exception from the public list", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  const page = await host.context.newPage();
+  const phone = await newContext(browser, { width: 375 });
+  const guest = await phone.newPage();
+  const reader = await bob.context.newPage();
+  const date = (tab: Page, index: number) =>
+    tab.getByRole("radiogroup", { name: "Dates" }).getByRole("radio").nth(index);
+  const next = async (tab: Page, index = 0) => {
+    await date(tab, index).press("ArrowRight");
+    await expect(date(tab, index + 1)).toBeChecked();
+  };
+  try {
+    await page.goto("/events");
+    await button(page, "New event").first().click();
+    const form = page.getByRole("dialog", { name: "New event", exact: true });
+    await form.getByLabel("Name", { exact: true }).fill("Park run");
+    await form.getByLabel("Start date", { exact: true }).fill("2030-03-21");
+    await form.getByLabel("Start time", { exact: true }).fill("10:00");
+    await form.getByLabel("Repeats", { exact: true }).selectOption("week");
+    await form.getByLabel("Ends repeating").selectOption("count");
+    await form.getByLabel(/^Number of dates/).fill("5");
+    await form.getByLabel(/^Anyone with the link/).check();
+    await form.getByLabel(/^Guests can see who's coming/).check();
+    await button(form, "Publish").click();
+    await expect(form).toBeHidden(SHARING);
+    await settled(page);
+    await button(page, "Copy invite link").click();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    await guest.goto(link);
+    await expect(guest.getByLabel("Every date", { exact: true })).toBeChecked();
+    await guest.getByLabel("Your name", { exact: true }).fill("Morgan");
+    await button(guest, "Send reply").click();
+    await expect(guest.getByRole("heading", { name: "You replied: Going" })).toBeVisible();
+    await next(guest);
+    await guest.getByRole("radio", { name: /^Only / }).check();
+    await button(guest, "Maybe").click();
+    await guest.getByLabel("Note for the host (optional)").fill("Waiting for a lift");
+    await button(guest, "Update reply").click();
+    await expect(guest.getByRole("heading", { name: "You replied: Maybe" })).toBeVisible();
+
+    // The host alone can read the note, and publishes names and answers for four dates.
+    await page.reload();
+    await next(page);
+    const replies = page.getByRole("region", { name: /^Replies for / });
+    await expect(replies).toContainText("Waiting for a lift");
+    await settled(page);
+    await reader.goto(link);
+    await expect(coming(reader)).toContainText("Morgan");
+    await expect(coming(reader).getByRole("heading", { name: "Going" })).toBeVisible();
+    await next(reader);
+    await expect(coming(reader).getByRole("heading", { name: "Maybe" })).toBeVisible();
+    await expect(reader.getByText("Waiting for a lift")).toHaveCount(0);
+    await next(reader, 1);
+    await next(reader, 2);
+    await expect(coming(reader)).toContainText("Morgan");
+    await next(reader, 3);
+    await expect(coming(reader)).toContainText("Nobody is on the list for this date yet");
+
+    // Only the answer for date two goes. The original answer then applies again.
+    const remove = button(replies, "Delete the reply from Morgan");
+    const question = page.getByRole("alertdialog", { name: "Delete this reply?" });
+    await remove.click();
+    await expect(question).toContainText("This reply is only for");
+    await button(question, "Delete").click();
+    await expect(replies).not.toContainText("Waiting for a lift");
+    await settled(page);
+    await reader.reload();
+    await next(reader);
+    await expect(coming(reader).getByRole("heading", { name: "Going" })).toBeVisible();
+    await expect(coming(reader)).toContainText("Morgan");
+    await remove.click();
+    await expect(question).toContainText("This reply covers every date");
+    await button(question, "Keep").click();
+    await page.reload();
+    await next(page);
+    await expect(replies).toContainText("Morgan");
+    await expect(replies).not.toContainText("Waiting for a lift");
+  } finally {
+    await phone.close();
+    await reader.close();
+    await page.close();
+  }
+});
+
 test("an event with a picture reaches its one guest, tells them of a change, and closes again", async ({
   browser,
 }) => {

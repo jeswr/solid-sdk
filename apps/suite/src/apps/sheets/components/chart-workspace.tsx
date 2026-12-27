@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -16,13 +17,21 @@ import {
   useRef,
   useState,
 } from "react";
-import { chartModel, suggestTitle } from "../lib/charts/model";
+import { chartModel, combinedRangeHint, suggestTitle } from "../lib/charts/model";
 import { freePlace, rectOf } from "../lib/charts/place";
-import { chartSheet, chartSource, shiftChartRanges, specValues } from "../lib/charts/range";
+import { chartSheet, chartSource, specValues, trackDeletedChart } from "../lib/charts/range";
 import {
+  CHART_UNAVAILABLE,
   type ChartSpec,
+  canStack,
+  canTrend,
+  chartRoom,
   chartSpecSchema,
+  chartStored,
+  chartTypeName,
   chartTypes,
+  chartViews,
+  drawableCharts,
   readCharts,
   withCharts,
 } from "../lib/charts/spec";
@@ -87,7 +96,7 @@ function ChartRow({
         </Button>
       </div>
       <p>
-        {spec.type.charAt(0).toUpperCase() + spec.type.slice(1)} chart
+        {chartTypeName(spec.type)} chart
         {sheets?.[spec.sheetId]?.name && ` on ${sheets[spec.sheetId]?.name}`}
         {spec.range && `, ${spec.range}`}
       </p>
@@ -129,6 +138,7 @@ export function ChartWorkspace({
   const [current, setCurrent] = useState(snapshot);
   const [draft, setDraft] = useState<ChartSpec>();
   const openedSource = useRef<ChartSpec | undefined>(undefined);
+  const sourceWhenTyping = useRef<Pick<ChartSpec, "range"> | undefined>(undefined);
   const [inserting, setInserting] = useState(false);
   const [error, setError] = useState("");
   const insert = useRef<HTMLButtonElement>(null);
@@ -151,8 +161,9 @@ export function ChartWorkspace({
     // The suggested name goes with the first letter typed.
     title.current?.select();
   }, [draftId, open]);
-  const { charts } = useMemo(() => readCharts(current), [current]);
+  const charts = useMemo(() => chartViews(current), [current]);
   const count = charts.length;
+  const room = chartRoom(current);
   const view = useMemo(() => engine?.view?.(), [engine]);
   /** The chart to bring on screen next. */
   const [wanted, setWanted] = useState<string>();
@@ -163,10 +174,18 @@ export function ChartWorkspace({
     insert.current?.focus();
   };
   /** The charts as they are now: somebody else may have changed them a moment ago. */
-  const live = () => readCharts(engine?.peek?.() ?? engine?.snapshot() ?? current).charts;
-  const store = (next: ChartSpec[]) => {
+  const latestBook = () => engine?.peek?.() ?? engine?.snapshot() ?? current;
+  const undo = useRef(new Set<() => void>());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: undo belongs to one writable grid
+  useEffect(() => {
+    const pending = undo.current;
+    return () => {
+      for (const stop of pending) stop();
+    };
+  }, [engine, readOnly]);
+  const store = (next: ChartSpec[], previous?: Snapshot["charts"]) => {
     if (readOnly || !engine?.setCharts) return false;
-    const updated = withCharts(engine.peek?.() ?? engine.snapshot(), next);
+    const updated = withCharts(engine.peek?.() ?? engine.snapshot(), next, previous);
     engine.setCharts(updated.charts);
     setCurrent(updated);
     return true;
@@ -176,17 +195,30 @@ export function ChartWorkspace({
     if (stored) close();
     return stored;
   };
-  const remove = (spec: ChartSpec) => {
-    const all = live();
-    const kept = all.filter((chart) => chart.id !== spec.id);
-    if (kept.length === all.length || !persist(kept)) return;
+  const remove = (spec: ChartSpec, revision?: string) => {
+    const latest = latestBook();
+    const previous = latest.charts;
+    const all = readCharts(latest).charts;
+    const original = chartViews(latest).find(({ id }) => id === spec.id);
+    const unchanged =
+      original && "unavailable" in original
+        ? revision === original.revision
+        : JSON.stringify(original) === JSON.stringify(spec);
+    if (!unchanged) {
+      setCurrent(latest);
+      const message = "This chart changed. Check it again before deleting it.";
+      if (open) setError(message);
+      else toast.error(message);
+      return;
+    }
+    if (!persist(all.filter((chart) => chart.id !== spec.id))) return;
     if (!open) engine?.focus?.();
     // Undo puts it back beside its cells, wherever rows and columns have taken them.
-    let chart = all.find(({ id: old }) => old === spec.id) as ChartSpec;
-    const unsubscribe = engine?.onStructure?.((edit) => {
-      chart = shiftChartRanges([chart], edit.sheet, edit)[0] as ChartSpec;
-    });
-    const stop = () => unsubscribe?.();
+    const pending = trackDeletedChart(engine, spec);
+    const stop = () => {
+      if (undo.current.delete(stop)) pending.dispose();
+    };
+    undo.current.add(stop);
     toast(`Deleted ${spec.title ? `“${spec.title}”` : "the chart"}`, {
       duration: 8000,
       onAutoClose: stop,
@@ -194,9 +226,17 @@ export function ChartWorkspace({
       action: {
         label: "Undo",
         onClick: () => {
-          const now = live();
-          if (!now.some(({ id: other }) => other === spec.id)) store([...now, chart]);
+          if (!undo.current.has(stop)) return;
+          const chart = pending.current();
           stop();
+          const latest = latestBook();
+          const now = readCharts(latest).charts;
+          if (chartStored(latest, spec.id)) return;
+          if (!chartRoom(latest)) {
+            toast.error("There’s no room to put the chart back.");
+            return;
+          }
+          store([...now, chart], previous);
         },
       },
     });
@@ -247,6 +287,7 @@ export function ChartWorkspace({
     () => (draft ? chartSourceValues(current, draft) : { values: [], error: "none" }),
     [current, draft],
   );
+  const hint = draft && !sketch.error ? combinedRangeHint(draft, sketch.values) : "";
   const layer = engine && view && (
     <ChartLayer
       engine={engine}
@@ -256,9 +297,22 @@ export function ChartWorkspace({
       readOnly={readOnly}
       wanted={wanted}
       onFound={found}
-      onPlace={(id, place) =>
-        store(live().map((chart) => (chart.id === id ? { ...chart, place } : chart)))
-      }
+      onPlace={(expected, place) => {
+        const book = latestBook();
+        const all = readCharts(book).charts;
+        const current = drawableCharts(book).find((chart) => chart.id === expected.id);
+        // A drag or Undo can span another person's move or resize. Unrelated
+        // changes to the title, data or appearance stay on the live chart.
+        if (
+          current?.sheetId !== expected.sheetId ||
+          JSON.stringify(current.place) !== JSON.stringify(expected.place)
+        ) {
+          setCurrent(book);
+          toast.error("The chart changed. Check its position and try again.");
+          return false;
+        }
+        return store(all.map((chart) => (chart.id === current.id ? { ...chart, place } : chart)));
+      }}
       onEdit={(spec) => {
         edit(spec);
         onOpen?.();
@@ -275,7 +329,7 @@ export function ChartWorkspace({
           ref={insert}
           variant="outline"
           size="sm"
-          disabled={readOnly || !engine?.setCharts || charts.length >= 100}
+          disabled={readOnly || !engine?.setCharts || room === 0}
           onClick={start}
         >
           Insert chart
@@ -296,9 +350,11 @@ export function ChartWorkspace({
           <div className="sht-panel-empty">
             <BarChart3 aria-hidden="true" />
             <p>
-              {readOnly
-                ? "This spreadsheet has no charts."
-                : "Select the cells to plot, then insert a chart. It updates as the cells change."}
+              {!room
+                ? "These charts need a newer version of Sheets."
+                : readOnly
+                  ? "This spreadsheet has no charts."
+                  : "Select the cells to plot, then insert a chart. It updates as the cells change."}
             </p>
           </div>
         )}
@@ -310,6 +366,42 @@ export function ChartWorkspace({
                 const latest = engine?.snapshot() ?? current;
                 const latestCharts = readCharts(latest).charts;
                 const live = latestCharts.find((chart) => chart.id === draft.id);
+                if (
+                  !inserting &&
+                  chartViews(latest).some(
+                    (chart) => chart.id === draft.id && "unavailable" in chart,
+                  )
+                ) {
+                  setCurrent(latest);
+                  setError(CHART_UNAVAILABLE);
+                  return;
+                }
+                if (inserting && !chartRoom(latest)) {
+                  setError("There's no room for another chart. A spreadsheet holds up to 100.");
+                  return;
+                }
+                const initial = openedSource.current;
+                if (!inserting && !live) {
+                  setCurrent(latest);
+                  setError("This chart was removed. You can still copy your title or range.");
+                  return;
+                }
+                if (
+                  !inserting &&
+                  live &&
+                  initial &&
+                  ((draft.range !== initial.range &&
+                    (live.sheetId !== initial.sheetId ||
+                      live.range !== sourceWhenTyping.current?.range)) ||
+                    ["title", "legend", "type", "series", "stacked", "trend"].some(
+                      (key) => initial[key as keyof ChartSpec] !== live[key as keyof ChartSpec],
+                    ))
+                ) {
+                  setError(
+                    "This chart changed while you were editing. Copy your changes, then reopen the chart.",
+                  );
+                  return;
+                }
                 // Untouched sources follow structural edits made while this editor is open.
                 const source =
                   !inserting && draft.range === openedSource.current?.range && live ? live : draft;
@@ -333,8 +425,13 @@ export function ChartWorkspace({
                       parsed.data.sheetId,
                       parsed.data.range,
                     ).range.a1;
-                  if (inserting && chartModel(parsed.data, specValues(latest, parsed.data)).empty)
-                    throw new Error("Those cells have no numbers. Choose a range with numbers.");
+                  if (inserting || parsed.data.type === "combo") {
+                    const values = specValues(latest, parsed.data);
+                    const issue = combinedRangeHint(parsed.data, values);
+                    if (issue) throw new Error(issue);
+                    if (inserting && chartModel(parsed.data, values).empty)
+                      throw new Error("Those cells have no numbers. Choose a range with numbers.");
+                  }
                 } catch (failure) {
                   setError((failure as Error).message);
                   return;
@@ -363,13 +460,15 @@ export function ChartWorkspace({
               <select
                 id={`${id}-type`}
                 value={draft.type}
-                onChange={(event) =>
-                  setDraft({ ...draft, type: event.target.value as ChartSpec["type"] })
-                }
+                aria-describedby={draft.type === "combo" ? `${id}-line` : undefined}
+                onChange={(event) => {
+                  setError("");
+                  setDraft({ ...draft, type: event.target.value as ChartSpec["type"] });
+                }}
               >
                 {chartTypes.map((type) => (
                   <option key={type} value={type}>
-                    {type.charAt(0).toUpperCase() + type.slice(1)}
+                    {chartTypeName(type)}
                   </option>
                 ))}
               </select>
@@ -377,9 +476,13 @@ export function ChartWorkspace({
               <input
                 id={`${id}-range`}
                 value={draft.range ?? ""}
-                aria-invalid={!!error}
-                aria-describedby={error ? `${id}-error` : undefined}
+                aria-invalid={!!(error || hint)}
+                aria-describedby={error ? `${id}-error` : hint ? `${id}-series-hint` : undefined}
                 onChange={(event) => {
+                  // A change before the person starts typing can be intentional.
+                  // A source that moves while they type must not be overwritten.
+                  if (!inserting && draft.range === openedSource.current?.range)
+                    sourceWhenTyping.current = charts.find((chart) => chart.id === draft.id);
                   setDraft({ ...draft, range: event.target.value });
                   setError("");
                 }}
@@ -388,9 +491,10 @@ export function ChartWorkspace({
               <select
                 id={`${id}-series`}
                 value={draft.series}
-                onChange={(event) =>
-                  setDraft({ ...draft, series: event.target.value as ChartSpec["series"] })
-                }
+                onChange={(event) => {
+                  setError("");
+                  setDraft({ ...draft, series: event.target.value as ChartSpec["series"] });
+                }}
               >
                 <option value="columns">Columns</option>
                 <option value="rows">Rows</option>
@@ -403,7 +507,7 @@ export function ChartWorkspace({
                 />
                 Show legend
               </label>
-              {(draft.type === "column" || draft.type === "bar") && (
+              {canStack(draft.type) && (
                 <label className="sht-chart-checkbox">
                   <input
                     type="checkbox"
@@ -413,21 +517,46 @@ export function ChartWorkspace({
                       setDraft(event.target.checked ? { ...rest, stacked: true } : rest);
                     }}
                   />
-                  Stack the {draft.type === "bar" ? "bars" : "columns"}
+                  Stack the {{ bar: "bars", area: "areas" }[draft.type as string] ?? "columns"}
                 </label>
               )}
-              {!sketch.error && (
+              {canTrend(draft.type) && (
+                <label className="sht-chart-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={draft.trend === true}
+                    onChange={(event) => {
+                      const { trend: _, ...rest } = draft;
+                      setDraft(event.target.checked ? { ...rest, trend: true } : rest);
+                    }}
+                  />
+                  Show trend line
+                </label>
+              )}
+              {draft.type === "combo" && (
+                <p id={`${id}-series-hint`} role="status">
+                  {hint && `${hint} `}
+                  <span id={`${id}-line`}>The last series is the line.</span>
+                </p>
+              )}
+              {!sketch.error && !hint && (
                 <div className="sht-chart-sketch" aria-hidden="true">
                   <ChartSvg spec={draft} values={sketch.values} />
                 </div>
               )}
               <div className="sht-chart-buttons">
-                <Button type="submit">{inserting ? "Insert" : "Apply"}</Button>
+                <Button type="submit" disabled={!!hint}>
+                  {inserting ? "Insert" : "Apply"}
+                </Button>
                 <Button type="button" variant="ghost" onClick={close}>
                   Cancel
                 </Button>
                 {!inserting && (
-                  <Button type="button" variant="destructive" onClick={() => remove(draft)}>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => remove(openedSource.current as ChartSpec)}
+                  >
                     Delete chart
                   </Button>
                 )}
@@ -438,7 +567,18 @@ export function ChartWorkspace({
         {count > 0 && (
           <section className="sht-chart-strip" aria-label="Workbook charts">
             {charts.map((spec) =>
-              view ? (
+              "unavailable" in spec ? (
+                <article
+                  className="sht-chart-card"
+                  key={spec.id}
+                  aria-label={spec.title || "Untitled chart"}
+                >
+                  <div className="sht-chart-heading">
+                    <h2>{spec.title || "Untitled chart"}</h2>
+                  </div>
+                  <p>{CHART_UNAVAILABLE}</p>
+                </article>
+              ) : view ? (
                 <ChartRow
                   key={spec.id}
                   spec={spec}

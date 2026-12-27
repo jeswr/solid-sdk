@@ -9,10 +9,9 @@ import {
   DialogTitle,
   toast,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
 import {
-  cappedBlob,
   emailAppLink,
   type HandoffPart,
   MAX_HANDOFF_BYTES,
@@ -21,6 +20,7 @@ import {
   unsentMessage,
 } from "../lib/client";
 import { type Draft, type DraftAttachment, MailError, mailHttpError } from "../lib/model";
+import { cappedBlob } from "../lib/model/draft-files";
 import { useMail } from "../state/mail-context";
 
 const TOO_LONG: Record<HandoffPart, string> = {
@@ -86,7 +86,12 @@ function HandoffFiles({
   onOpened: () => void;
   copies: ReactNode;
 }) {
-  const { client } = useMail();
+  const { client, session } = useMail();
+  /** Nothing of this message is shown or saved once its account's session has ended. */
+  const ended = useCallback(
+    (signal: AbortSignal) => signal.aborted || session.active?.() === false,
+    [session],
+  );
   const [ready, setReady] = useState<File[]>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -106,10 +111,10 @@ function HandoffFiles({
     if (!separate) {
       void readFiles(client, message, message.attachments, signal).then(
         (files) => {
-          if (!signal.aborted) setReady(files);
+          if (!ended(signal)) setReady(files);
         },
         (failure: unknown) => {
-          if (signal.aborted) return;
+          if (ended(signal)) return;
           if (failure instanceof FilesTooLarge) setSeparate(true);
           else if (failure instanceof MailError && failure.code === "conflict") onChanged(failure);
           else setError(mailErrorMessage(failure));
@@ -117,7 +122,7 @@ function HandoffFiles({
       );
     }
     return () => controller.abort();
-  }, [client, message, onChanged, attempt, separate]);
+  }, [client, message, onChanged, attempt, separate, ended]);
 
   const save = async (attachment?: DraftAttachment, index = 0) => {
     const signal = current.current?.signal;
@@ -128,14 +133,14 @@ function HandoffFiles({
       const file = attachment
         ? (ready?.[index] ?? (await readFiles(client, message, [attachment], signal))[0])
         : await unsentMessage(message, ready ?? []);
-      signal.throwIfAborted();
+      if (ended(signal)) return;
       if (!file) {
         setSaveError("Couldn't make an email file. Save the attached files separately.");
         return;
       }
       await saveBlob(file, file.name, file.type);
     } catch (failure) {
-      if (signal.aborted) return;
+      if (ended(signal)) return;
       if (failure instanceof MailError && failure.code === "conflict") onChanged(failure);
       else if (failure instanceof FilesTooLarge) setSaveError("This file is larger than 25 MB.");
       else setSaveError(mailErrorMessage(failure));
@@ -151,7 +156,10 @@ function HandoffFiles({
       await navigator.share(data);
       if (!signal?.aborted) onOpened();
     } catch (failure) {
-      if (!signal?.aborted && !(failure instanceof DOMException && failure.name === "AbortError"))
+      if (
+        !(signal && ended(signal)) &&
+        !(failure instanceof DOMException && failure.name === "AbortError")
+      )
         toast.error("Couldn't share the files. Save them here, then add them in your email app.");
     }
   };

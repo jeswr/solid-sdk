@@ -1,8 +1,12 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import { openPlacesRepository } from "@jeswr/solid-places";
-import { createPodClient } from "@jeswr/storage-client";
+import { openPodClient, sharePodDescription } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
+
+const demoBuilder = {};
+
 export async function openPlaces(
   session: PodSession,
   onRegistrationWarning: (message: string) => void,
@@ -43,7 +47,11 @@ export async function openPlaces(
           return new Response(null, { status: response.status, headers });
         }
       : session.fetch;
-  const { storage } = await createPodClient({ fetch: transport, storage: session.storageUrl });
+  // The adapted demo headers belong only to Places. Use the tab's stable
+  // demo opener for readers. The builder has no opener and must never queue
+  // behind readers waiting for that same pod to be made.
+  if (session.mode === "demo") sharePodDescription(transport, session.made ?? demoBuilder);
+  const { storage } = await openPodClient({ fetch: transport, storageUrl: session.storageUrl });
   return openPlacesRepository({
     fetch: session.fetch,
     storageUrl: session.storageUrl,

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import { expect, it } from "vitest";
-import { movedNote, noteAddresses, notesLinkingTo } from "../src/apps/notes/lib/links";
+import { movedNote, noteAddresses, noteChoices, notesLinkingTo } from "../src/apps/notes/lib/links";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
@@ -41,15 +41,29 @@ it("knows a note by its address with a name in it, as a chip gives it", () => {
   );
 });
 
+it("offers a note that a full folder gave a random ending", () => {
+  const same = { url: `${ROOT}archive/trip.ttl` };
+  const moved = { url: `${ROOT}archive/trip-${crypto.randomUUID()}.ttl` };
+  const longer = { url: `${ROOT}archive/trip-to-york.ttl` };
+  expect(noteChoices([same, moved, longer], `${ROOT}trip.ttl`)).toEqual([same, moved]);
+});
+
 it("follows a link to a note that was archived since", () => {
   const archived = { url: `${ROOT}archive/trip.ttl` };
   expect(movedNote([note("a"), archived], `${ROOT}trip.ttl`)).toBe(archived);
   expect(movedNote([archived], `${ROOT}other.ttl`)).toBeUndefined();
 });
 
-it.each(["archive", "trash"] as const)("keeps the address of a renamed note reserved after %s", async (action) => {
+it.each([
+  "archive",
+  "trash",
+] as const)("keeps the address of a renamed note reserved after %s", async (action) => {
   const pod = createDemoPod({ root: "https://pod.example/" });
-  const options = { fetch: pod.fetch, podRoot: "https://pod.example/", webId: "https://pod.example/card#me" };
+  const options = {
+    fetch: pod.fetch,
+    podRoot: "https://pod.example/",
+    webId: "https://pod.example/card#me",
+  };
   const first = createNotesStore(options);
   const old = await first[action](await first.create({ title: "Travel", body: "Old" }));
   const renamed = await first.save(old, { title: "Last summer" }, old.etag);

@@ -40,11 +40,15 @@ test("a late delete after a failed archive cannot erase the note", async ({ page
   });
   await card(page, "Itinerary").hover();
   await card(page, "Itinerary").getByRole("button", { name: "Archive note", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("delayed-delete-status"))).toBe("412");
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("delayed-delete-status")))
+    .toBe("412");
   await page.reload();
   await expect(card(page, "Itinerary")).toHaveCount(1);
   const dialog = await openNote(page, "Itinerary");
-  await expect(dialog.getByRole("textbox", { name: "Note body", exact: true })).toContainText("Train at ten");
+  await expect(dialog.getByRole("textbox", { name: "Note body", exact: true })).toContainText(
+    "Train at ten",
+  );
 });
 
 test("clean-up keeps a recording linked while an image is being deleted", async ({ page }) => {
@@ -53,36 +57,52 @@ test("clean-up keeps a recording linked while an image is being deleted", async 
   const picture = `${notes}media/a.png`;
   const voice = `${notes}media/b.webm`;
   const linked = await savedNote("listen", "Listen", `<p><a href="${voice}">The forecast</a></p>`);
-  await page.evaluate(async ({ picture, voice, linked }) => {
-    const pod = window.__suiteDemoPod;
-    if (!pod) throw new Error("Demo pod unavailable");
-    const send = pod.fetch;
-    for (const [url, type, body] of [[picture, "image/png", "picture"], [voice, "audio/webm", "recording"]] as const) {
-      const saved = await send(url, { method: "PUT", headers: { "content-type": type, "if-none-match": "*" }, body });
-      if (!saved.ok) throw new Error("Media fixture failed");
-    }
-    const intercept: typeof fetch = async (input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      if (url === picture && init?.method === "DELETE") {
-        const saved = await send(linked.url, {
-          method: "PUT", headers: { "content-type": "text/turtle", "if-none-match": "*" }, body: linked.text,
+  await page.evaluate(
+    async ({ picture, voice, linked }) => {
+      const pod = window.__suiteDemoPod;
+      if (!pod) throw new Error("Demo pod unavailable");
+      const send = pod.fetch;
+      for (const [url, type, body] of [
+        [picture, "image/png", "picture"],
+        [voice, "audio/webm", "recording"],
+      ] as const) {
+        const saved = await send(url, {
+          method: "PUT",
+          headers: { "content-type": type, "if-none-match": "*" },
+          body,
         });
-        if (!saved.ok) throw new Error("Could not save link");
+        if (!saved.ok) throw new Error("Media fixture failed");
       }
-      const response = await send(input, init);
-      if ((url === picture || url === voice) && init?.method === "HEAD")
-        response.headers.set("last-modified", new Date(Date.now() - 31 * 86400000).toUTCString());
-      return response;
-    };
-    Object.assign(pod, { fetch: intercept });
-  }, { picture, voice, linked });
+      const intercept: typeof fetch = async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url === picture && init?.method === "DELETE") {
+          const saved = await send(linked.url, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle", "if-none-match": "*" },
+            body: linked.text,
+          });
+          if (!saved.ok) throw new Error("Could not save link");
+        }
+        const response = await send(input, init);
+        if ((url === picture || url === voice) && init?.method === "HEAD")
+          response.headers.set("last-modified", new Date(Date.now() - 31 * 86400000).toUTCString());
+        return response;
+      };
+      Object.assign(pod, { fetch: intercept });
+    },
+    { picture, voice, linked },
+  );
   await (await folders(page)).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Clean up unused images", exact: true }).click();
   const cleanup = page.getByRole("dialog", { name: "Clean up unused images", exact: true });
   await expect(cleanup.getByRole("status")).toContainText("2 unused files");
   await cleanup.getByRole("button", { name: "Delete unused files" }).click();
-  await expect(cleanup.getByRole("status")).toContainText("Deleted 1 file. Kept 1 file. Failed 0 files.");
-  expect(await page.evaluate(async (url) => (await window.__suiteDemoPod?.fetch(url))?.text(), voice)).toBe("recording");
+  await expect(cleanup.getByRole("status")).toContainText(
+    "Deleted 1 file. Kept 1 file. Failed 0 files.",
+  );
+  expect(
+    await page.evaluate(async (url) => (await window.__suiteDemoPod?.fetch(url))?.text(), voice),
+  ).toBe("recording");
 });
 
 test("an old link with two possible notes lets the owner choose", async ({ page }) => {
@@ -91,12 +111,18 @@ test("an old link with two possible notes lets the owner choose", async ({ page 
   const files = await Promise.all([
     savedNote("archive/travel", "Last summer", "<p>Ferry</p>"),
     savedNote("archive/travel-2", "Travel", "<p>Train at ten</p>"),
-    savedNote("plans", "Plans", `<p>See <a data-chip="" data-chip-kind="note" data-chip-label="Travel" href="${notes}travel.ttl#it">Travel</a></p>`),
+    savedNote(
+      "plans",
+      "Plans",
+      `<p>See <a data-chip="" data-chip-kind="note" data-chip-label="Travel" href="${notes}travel.ttl#it">Travel</a></p>`,
+    ),
   ]);
   await page.evaluate(async (files) => {
     for (const { url, text } of files) {
       const saved = await window.__suiteDemoPod?.fetch(url, {
-        method: "PUT", headers: { "content-type": "text/turtle", "if-none-match": "*" }, body: text,
+        method: "PUT",
+        headers: { "content-type": "text/turtle", "if-none-match": "*" },
+        body: text,
       });
       if (!saved?.ok) throw new Error("Could not save note");
     }
@@ -109,6 +135,10 @@ test("an old link with two possible notes lets the owner choose", async ({ page 
   await expect(page.getByRole("link", { name: /Last summer/ })).toBeVisible();
   await audit(page, "choose-linked-note");
   await page.getByRole("link", { name: /^Travel · Archive/ }).click();
-  await expect(dialog.getByRole("textbox", { name: "Note title", exact: true })).toHaveValue("Travel");
-  await expect(dialog.getByRole("textbox", { name: "Note body", exact: true })).toContainText("Train at ten");
+  await expect(dialog.getByRole("textbox", { name: "Note title", exact: true })).toHaveValue(
+    "Travel",
+  );
+  await expect(dialog.getByRole("textbox", { name: "Note body", exact: true })).toContainText(
+    "Train at ten",
+  );
 });

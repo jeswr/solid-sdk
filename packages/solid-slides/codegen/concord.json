@@ -35,7 +35,8 @@
       "http://schema.org/hasPart": {
         "name": "objectUrls",
         "links": "http"
-      }
+      },
+      "https://jeswr.org/ns/slides#pointByPoint": "pointByPoint"
     },
     "https://jeswr.org/ns/slides#SlideObject": {
       "http://schema.org/position": "position",
@@ -58,15 +59,18 @@
         "links": "http"
       },
       "http://schema.org/description": "alt",
-      "http://schema.org/text": "text"
+      "http://schema.org/text": "text",
+      "https://jeswr.org/ns/slides#group": "group",
+      "https://jeswr.org/ns/slides#entrance": "entrance",
+      "https://jeswr.org/ns/slides#entranceClick": "entranceClick"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/slides",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "sha256": {
-      "ontology.ttl": "21f99ba8da4fd64d905ad09b197413336b7bd2b03127972664e539fc65ad6a01",
-      "ontology.shacl.ttl": "40240d30c3ece115a848a5dd3cac1a318e7341d436c98967cdbcb18b2470ebbf"
+      "ontology.ttl": "cf498bcee42b87cc2e0f9a33c95e2807111c950c6937d9f11fee506357b0ae29",
+      "ontology.shacl.ttl": "1e1f2748a8f4eb7d60e4dfb33e7c5cd82eb7dc533a8a9b2c605487db3a157133"
     }
   }
 }

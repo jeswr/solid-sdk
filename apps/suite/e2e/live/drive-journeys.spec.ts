@@ -1,10 +1,11 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Everyday file work in Drive on a real server, where each change is checked and written over
 // HTTP: bring files in, rename, move into a new folder, delete and take it back, copy, restore from
 // the Trash, and look around without a connection.
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
-import { expect, newFolder, PHONE, settled, test } from "./people";
+import { expect, newFolder, PHONE, setConnected, settled, test } from "./people";
 
 const row = (page: Page, name: string) =>
   page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
@@ -157,7 +158,8 @@ for (const { name, copy, mimeType } of [
     await same(copy);
     await row(page, copy).focus();
     await page.keyboard.press("Delete");
-    // A deletion checks every byte of the copy it keeps: 13 s alone, longer beside other people.
+    // Drive checks every byte of the copy it keeps. The first deletion can take about 100
+    // requests in a row, over 30 seconds on a busy WebKit runner.
     await expect(said(page, `Deleted '${copy}'`)).toBeVisible({ timeout: 60_000 });
     await expect(row(page, copy)).toHaveCount(0);
     await settled(page);
@@ -206,8 +208,7 @@ test("Drive shows its folders as they were without a connection", async ({ page 
       ),
     )
     .toBe(true);
-  // The person's own browser: the `context` fixture is another, empty one.
-  await page.context().setOffline(true);
+  await setConnected(page, false);
   try {
     await page.reload();
     await expect(row(page, "watering rota.txt")).toBeVisible();
@@ -218,7 +219,7 @@ test("Drive shows its folders as they were without a connection", async ({ page 
         .first(),
     ).toBeVisible();
   } finally {
-    await page.context().setOffline(false);
+    await setConnected(page, true);
   }
 });
 

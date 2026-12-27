@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { CalendarRange, Database, LayoutDashboard, RefreshCw, Scale } from "lucide-react";
@@ -49,6 +50,7 @@ function Frame({ children }: { children: ReactNode }) {
   const read =
     now.toDateString() === new Date().toDateString() ? formatTime(now) : formatDateTime(now);
   const connection = useConnectionState();
+  const canRefresh = connection === "online" && !refreshing;
   const unread = sources.filter((s) => s.status === "error").map((s) => s.label);
   return (
     <AppFrame
@@ -58,8 +60,10 @@ function Frame({ children }: { children: ReactNode }) {
         <Button
           size="sm"
           variant="ghost"
-          onClick={refresh}
-          disabled={refreshing || connection !== "online"}
+          onClick={() => {
+            if (canRefresh) refresh();
+          }}
+          disabled={!canRefresh}
         >
           <RefreshCw size={16} aria-hidden="true" />
           {refreshing ? "Refreshing…" : "Refresh"}
@@ -74,10 +78,20 @@ function Frame({ children }: { children: ReactNode }) {
               : "You're offline. Insights can read your apps once you're connected."}
           </p>
         )}
-        {status === "loading" ? (
+        {connection !== "online" && status !== "ready" ? (
+          <OpeningHeading />
+        ) : status === "loading" ? (
           <>
             <OpeningHeading />
             <LoadingSkeleton preset="grid" label="Reading your records" />
+          </>
+        ) : status === "error" && sources.some((s) => s.denied) ? (
+          <>
+            <OpeningHeading />
+            <ErrorState
+              error="forbidden"
+              body="Check that this account has access, then refresh."
+            />
           </>
         ) : status === "error" ? (
           <ErrorState error="unreachable" actions={{ retry: refresh }}>
@@ -85,7 +99,7 @@ function Frame({ children }: { children: ReactNode }) {
           </ErrorState>
         ) : (
           <>
-            {unread.length > 0 && (
+            {connection === "online" && unread.length > 0 && (
               <p className="ins-notice" role="status">
                 {new Intl.ListFormat().format(unread)} couldn't be read, so{" "}
                 {unread.length === 1 ? "it isn't" : "they aren't"} included.{" "}
@@ -101,9 +115,11 @@ function Frame({ children }: { children: ReactNode }) {
               </p>
             )}
             {children}
-            <p className="ins-muted" role="status">
-              {refreshing ? "Reading your apps again…" : `Read at ${read}.`}
-            </p>
+            {connection === "online" && (
+              <p className="ins-muted" role="status">
+                {refreshing ? "Reading your apps again…" : `Read at ${read}.`}
+              </p>
+            )}
           </>
         )}
       </div>

@@ -14,16 +14,15 @@
  * Every caller-supplied URL is scope-guarded (a confused-deputy defence) before
  * any authenticated I/O, and conditional writes (`If-Match` / `If-None-Match`)
  * prevent silent clobbering. RDF is read via `@jeswr/fetch-rdf`, listed via
- * `@solid/object`'s `ContainerDataset`, and written via `n3.Writer` — never a
+ * `@solid/object`'s typed resources, and written via `n3.Writer` — never a
  * bespoke parser.
  */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
-import { checkOwnerOnlyAuto } from "@jeswr/pod-access";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { checkOwnerOnlyAuto, listedResources } from "@jeswr/pod-access";
 import { ensurePrivateContainerAccess, type PrivateAccessSession } from "@jeswr/pod-access/roles";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import type { DatasetCore } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
-import { DataFactory } from "n3";
 import { NotOwnerOnlyError, OutOfScopeError } from "./errors.js";
 import { type BuildMessageInput, buildMessage, type ChatMessage, parseMessage } from "./message.js";
 import { deleteRdf, ensureContainer, nameFromUrl, readRdf, writeRdf } from "./rdf-io.js";
@@ -449,10 +448,8 @@ export class ChatStore {
       if (e instanceof RdfFetchError && (e.status === 404 || e.status === 403)) return [];
       throw e;
     }
-    const container = new ContainerDataset(dataset, DataFactory).container;
     const out: ResourceEntry[] = [];
-    for (const r of container?.contains ?? []) {
-      if (r.id === url) continue; // the container's self-description
+    for (const r of listedResources(dataset, url)) {
       if (r.isContainer) continue; // sub-containers are not data rows
       out.push({
         url: r.id,

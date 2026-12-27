@@ -90,7 +90,9 @@ const spoken = (kind: string) => (kind ? ` (${kind})` : "");
 function PointText({ kind, children }: { kind: string; children: string }) {
   return (
     <span>
-      <span className="con-point-text">{children}</span>
+      <span className="con-point-text" dir="ltr">
+        {children}
+      </span>
       {kind && <span className="con-point-meta">{kindName(kind)}</span>}
     </span>
   );
@@ -253,7 +255,7 @@ export function ContactDetail({
                     setShownPhoto(undefined);
                   }}
                 />
-                <h2>{person.data.name}</h2>
+                <h2 dir="auto">{person.data.name}</h2>
                 {photo && (
                   // One button for both, so it keeps the focus when it is pressed.
                   <Button
@@ -425,7 +427,7 @@ export function ContactDetail({
               {person.data.note && (
                 <div className="con-note">
                   <h3>Notes</h3>
-                  <p>{person.data.note}</p>
+                  <p dir="auto">{person.data.note}</p>
                 </div>
               )}
               <ContactLabels id={id} name={person.data.name} groups={state.data.groups} />

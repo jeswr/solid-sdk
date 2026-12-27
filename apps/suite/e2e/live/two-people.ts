@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Two real accounts on the live server, and what one of them does to share something with the other.
 import { type Locator, type Page, test } from "@playwright/test";
@@ -7,7 +8,7 @@ export interface TwoPeople {
   alice: SignedIn;
   bob: SignedIn;
   /** Give Bob a role in an open share dialog, where he then appears by name. */
-  shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Editor"): Promise<void>;
+  shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Commenter" | "Editor"): Promise<void>;
   /** Bob in the list of people, not the toast that names him. */
   bobIn(dialog: Locator): Locator;
   /** Bob opens a link; his account goes to another person's pod only once he agrees. */

@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, expect, it, vi } from "vitest";
 import { PodUnreachableError } from "../src/apps/notes/lib/offline/snapshot";
@@ -97,6 +99,33 @@ beforeEach(() => {
   };
 });
 
+it("opens this phone's pictures first and still offers Drive and Photos while writing a note", async () => {
+  const previous = globalThis.matchMedia;
+  const media = window.matchMedia.bind(window);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...media(query),
+    matches: query.includes("pointer: coarse"),
+  }));
+  const host = vi.fn();
+  const release = setPickerHost(host);
+  try {
+    await mount(h(CaptureBar));
+    await act(() => field("Take a note").click());
+    const input = field<HTMLInputElement>("Choose images");
+    const opened = vi.spyOn(input, "click");
+    await click(button("Add image"));
+    expect(opened).toHaveBeenCalledOnce();
+    expect(host).not.toHaveBeenCalled();
+    await click(button("Photos or Drive"));
+    expect(host).toHaveBeenCalledWith(
+      expect.objectContaining({ multiple: true, give: "files", maxBytes: 20 * 1024 * 1024 }),
+    );
+  } finally {
+    release();
+    vi.stubGlobal("matchMedia", previous);
+  }
+});
+
 // Every press in the picker counted as one outside the box, which saved the note without its picture.
 it("stays open while its picker is, and takes the picture that is chosen there", async () => {
   await mount(h(CaptureBar));
@@ -156,9 +185,13 @@ it("gives the keyboard back to the closed box once a slow pod has the note", asy
           new MouseEvent("click", { bubbles: true, detail: close === "mouse" ? 1 : 0 }),
         ),
       );
+    const saving = () => document.querySelector(".notes-capture-footer [role='status']");
+    expect(saving()?.textContent).toBe("Saving…");
+    expect(field<HTMLTextAreaElement>("Note text").value).toBe("Ring the plumber");
     await act(() => (document.activeElement as HTMLElement | null)?.blur());
     await act(async () => saved.resolve({}));
     await frame();
+    expect(saving()).toBeNull();
     expect(document.activeElement === field("Take a note"), close).toBe(close !== "mouse");
     await ui.unmount();
   }
@@ -700,7 +733,7 @@ it("opens the phone's photo picker in one tap, keeps Drive available and preserv
     expect(create()).not.toHaveBeenCalled();
     expect(field<HTMLTextAreaElement>("Note text").value).toBe("First words");
     expect(button("Close").closest("[data-form-actions]")).not.toBeNull();
-    await click(button("Choose from Drive or Photos"));
+    await click(button("Photos or Drive"));
     expect(host).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ give: "files", multiple: true }),
     );

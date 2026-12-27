@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 // biome-ignore-all lint/style/noNonNullAssertion: DOM assertions establish the controls before use.
@@ -215,6 +216,75 @@ it("opens and closes a reading pane in history, keeping filters, ticks and the s
   expect(push).toHaveBeenLastCalledWith(null, "", `${list}&t=${encodeRef(thread("A"))}`);
   expect(mocks.router.push).not.toHaveBeenCalled();
   expect(mocks.router.replace).not.toHaveBeenCalled();
+});
+
+it("opens, steps through and closes the reading pane without reloading the folder", async () => {
+  const original = window.location.href;
+  const media = window.matchMedia;
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...media(query),
+    matches: query === "(min-width: 1024px)",
+  }));
+  window.history.replaceState(null, "", "/mail/inbox?account=imported");
+  mocks.params = new URLSearchParams(window.location.search);
+  const view = await mount(page());
+  const read = async () => {
+    expect(window.location.pathname).toBe("/mail/inbox");
+    mocks.params = new URLSearchParams(window.location.search);
+    expect(mocks.params.get("account")).toBe("imported");
+    await view.render(page());
+  };
+  try {
+    const before = window.history.length;
+    await click(view.host.querySelector(`tr[data-thread="${thread("B")}"] a`)!);
+    expect(window.history.length).toBe(before + 1);
+    await read();
+    expect(openIri()).toBe(thread("B"));
+    await key(document.activeElement!, "j");
+    await read();
+    expect(openIri()).toBe(thread("C"));
+    expect(window.history.length).toBe(before + 1);
+    await key(document.activeElement!, "Escape");
+    await read();
+    expect(mocks.params.has("t")).toBe(false);
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(mocks.router.replace).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+    window.history.replaceState(null, "", original);
+  }
+});
+it("opens, steps through and closes the reading pane without fetching the list again", async () => {
+  const initial = window.location.href;
+  const media = window.matchMedia;
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (query: string) => ({ ...media(query), matches: query.includes("min-width") }),
+  });
+  try {
+    window.history.replaceState(null, "", mocks.pathname);
+    const view = await mount(page());
+    const update = async () => {
+      mocks.params = new URLSearchParams(window.location.search);
+      await view.render(page());
+    };
+    const length = window.history.length;
+    await key(view.host.querySelector("tr[data-thread]")!, "Enter");
+    await update();
+    expect(window.history.length).toBe(length + 1);
+    expect(openIri()).toBe(thread("A"));
+    await key(document.body, "j");
+    await update();
+    expect(openIri()).toBe(thread("B"));
+    expect(window.history.length).toBe(length + 1);
+    await key(document.body, "Escape");
+    expect(window.location.pathname + window.location.search).toBe("/mail/inbox");
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(mocks.router.replace).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: media });
+    window.history.replaceState(null, "", initial);
+  }
 });
 
 it("lets every key act on the open conversation, wherever the list's focus is", async () => {
@@ -563,7 +633,7 @@ it("forgets an event suggestion after another handover or five minutes", () => {
   }
 });
 
-it("offers Calendar only the sender, the subject, the opening words and a link back", async () => {
+it("offers Calendar only the sender, the subject, their own words and a link back", async () => {
   const subject = "Re: RE:  Fish & chips? #1";
   messages = [
     message({
@@ -584,7 +654,7 @@ it("offers Calendar only the sender, the subject, the opening words and a link b
   const details = mailEventFields(searchParams, reader);
   expect(suggestedText(details)).toEqual({
     name: "Fish & chips? #1",
-    description: `Hi Mira, Meet at the café & bring the tickets.\n\nOpen the email: ${back}`,
+    description: `Hi Mira,\n\nMeet at\nthe café & bring the tickets.\n\nOpen the email: ${back}`,
   });
   expect(details.getAll("people")).toEqual(["noel+garden@example.org"]);
   expect([...url.searchParams.values()].join(" ")).not.toMatch(
@@ -616,10 +686,10 @@ it("offers Calendar only the sender, the subject, the opening words and a link b
   });
   expect(mailEventFields(searchParams, reader)).toBe(searchParams);
 });
-it("keeps Calendar suggestions short without splitting characters or suggesting extra guests", async () => {
+it("keeps Calendar suggestions within bounds without splitting characters or suggesting extra guests", async () => {
   const people = "https://noel.example/profile/card#me";
   messages = [
-    message({ from: people, subject: `Re: ${"🍎".repeat(510)}`, text: "🥕".repeat(200) }),
+    message({ from: people, subject: `Re: ${"🍎".repeat(510)}`, text: "🥕".repeat(12_000) }),
   ];
   const url = await startFromMail();
   const details = mailEventFields(url.searchParams, reader);
@@ -627,7 +697,11 @@ it("keeps Calendar suggestions short without splitting characters or suggesting 
   expect(url.searchParams.has("people")).toBe(false);
   expect(url.searchParams.has("name")).toBe(false);
   expect(details.get("name")).toBe("🍎".repeat(500));
-  expect(suggestedText(details).description?.split("\n")[0]).toBe(`${"🥕".repeat(159)}…`);
+  // The link back keeps its place at the end, whatever the length of the email.
+  const [words, , back] = suggestedText(details).description?.split("\n") ?? [];
+  expect(words).toMatch(/^(?:🥕)+…$/u);
+  expect(back).toBe(`Open the email: ${window.location.origin}/mail/t/${encodeRef(thread("A"))}`);
+  expect(Array.from(suggestedText(details).description ?? "")).toHaveLength(10_000);
   for (const [from, fromMe] of [
     ["me <mira@example.org>", true],
     ["Unknown sender", false],

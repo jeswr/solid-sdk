@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 /**
@@ -63,6 +64,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { changeQuery } from "@/lib/change-query";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { AskForAccess } from "@/shell/share/ask-for-access";
@@ -291,7 +294,8 @@ function useFilters() {
         else search.delete("app");
       }
       const query = search.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+      const href = query ? `${pathname}?${query}` : pathname;
+      if (!changeQuery(href, "push", params)) router.replace(href, { scroll: false });
     },
     [params, pathname, router, types, modified, range],
   );
@@ -334,7 +338,28 @@ function reconcileItem(item: DriveItem, row: DriveItem): DriveItem {
     : merged;
 }
 
+/** How many rows a listing starts with, and adds each time its end comes near. */
+const ROWS_AT_A_TIME = 200;
+
+/** Asks for more rows once the end of those on the page is about to be seen. */
+function NextRows({ count, onNear }: { count: number; onNear: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const near = useRef(onNear);
+  near.current = onNear;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the end may still be near after each addition
+  useEffect(() => {
+    if (!box.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) near.current();
+    });
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, [count]);
+  return <div ref={box} className="drv-next-rows" aria-hidden="true" />;
+}
+
 export function FileBrowser(props: FileBrowserProps) {
+  const horizontal = useHorizontalStep();
   const { title, error, onRetry, folder, columns, empty, fixedOrder, refreshing } = props;
   const { prefs, updatePrefs, uploads, driveRoot, session, client } = useDrive();
   const items = useStaying(client, props.items);
@@ -548,7 +573,13 @@ export function FileBrowser(props: FileBrowserProps) {
 
   const focusRow = useCallback((url: string) => {
     const row = container.current?.querySelector<HTMLElement>(`[data-url="${CSS.escape(url)}"]`);
-    row?.focus();
+    if (row) row.focus();
+    else {
+      // Far down a long listing: the row is added now that the keyboard is on it.
+      requestAnimationFrame(() =>
+        container.current?.querySelector<HTMLElement>(`[data-url="${CSS.escape(url)}"]`)?.focus(),
+      );
+    }
   }, []);
 
   useEffect(() => {
@@ -571,6 +602,27 @@ export function FileBrowser(props: FileBrowserProps) {
       shown.current = undefined;
     };
   }, [place]);
+
+  // Thousands of rows, each with its menus, make every key press slow, so a long listing starts
+  // with some and adds more as it is scrolled. The keyboard's row is always among them.
+  const [reached, setReached] = useState({ place, count: ROWS_AT_A_TIME });
+  const drawn =
+    typeof IntersectionObserver === "undefined"
+      ? rows.length
+      : Math.max(
+          reached.place === place ? reached.count : ROWS_AT_A_TIME,
+          rows.findIndex((item) => item.url === selection.focus) + 1,
+        );
+  const drawnSections =
+    drawn >= rows.length
+      ? sections
+      : sections.flatMap((section, n) => {
+          const before = sections
+            .slice(0, n)
+            .reduce((sum, { items: earlier }) => sum + earlier.length, 0);
+          const left = section.items.slice(0, Math.max(0, drawn - before));
+          return left.length > 0 ? [{ ...section, items: left }] : [];
+        });
 
   const latestItems = useRef(items);
   latestItems.current = items;
@@ -745,9 +797,8 @@ export function FileBrowser(props: FileBrowserProps) {
       case event.key === "ArrowUp" && !event.altKey:
         return rowStep(-1);
       case event.key === "ArrowRight" && view === "grid":
-        return step(1);
       case event.key === "ArrowLeft" && view === "grid":
-        return step(-1);
+        return step(horizontal(event.key));
       case event.key === "Home":
         return step(-visible.length);
       case event.key === "End":
@@ -1265,6 +1316,7 @@ export function FileBrowser(props: FileBrowserProps) {
       ) : (
         <ItemShell
           key={item.url}
+          actions={actions}
           item={item}
           targets={targetsFor(item)}
           visible={visible}
@@ -1338,7 +1390,7 @@ export function FileBrowser(props: FileBrowserProps) {
         </ItemShell>
       );
     body = groupBy ? (
-      sections.map((section) => (
+      drawnSections.map((section) => (
         <section key={section.label} className="drv-group" aria-label={section.label}>
           <h2 className="drv-group-header">{section.label}</h2>
           <ul className="drv-grid" aria-label={`${title}: ${section.label}`}>
@@ -1348,7 +1400,7 @@ export function FileBrowser(props: FileBrowserProps) {
       ))
     ) : (
       <ul className="drv-grid" aria-label={title}>
-        {rows.map(card)}
+        {drawnSections.flatMap((section) => section.items).map(card)}
       </ul>
     );
   } else {
@@ -1383,6 +1435,7 @@ export function FileBrowser(props: FileBrowserProps) {
       return (
         <ItemShell
           key={item.url}
+          actions={actions}
           item={item}
           targets={targetsFor(item)}
           visible={visible}
@@ -1508,7 +1561,9 @@ export function FileBrowser(props: FileBrowserProps) {
               {columns.includes("size") ? (
                 <td className="drv-col-size">{formatSize(item)}</td>
               ) : null}
-              {columns.includes("shared") ? <SharedCell url={item.target ?? item.url} /> : null}
+              {columns.includes("shared") ? (
+                <SharedCell url={item.target ?? item.url} shortcut={!!item.target} />
+              ) : null}
               <td className="drv-cell-menu">{menuButton}</td>
             </tr>
           )}
@@ -1565,8 +1620,17 @@ export function FileBrowser(props: FileBrowserProps) {
     };
     body = (
       <div className="drv-table-box">
-        {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA grid pattern for a selectable listing */}
-        <table className="drv-table" role="grid" aria-label={title} aria-multiselectable="true">
+        <table
+          className="drv-table"
+          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA grid pattern for a selectable listing
+          role="grid"
+          aria-label={title}
+          aria-multiselectable="true"
+          // The heading row counts too.
+          aria-rowcount={
+            drawn < rows.length ? rows.length + 1 + (groupBy ? sections.length : 0) : undefined
+          }
+        >
           <thead>
             <tr>
               {heading("name", "Name")}
@@ -1604,7 +1668,7 @@ export function FileBrowser(props: FileBrowserProps) {
               </th>
             </tr>
           </thead>
-          {sections.map((section) => (
+          {drawnSections.map((section) => (
             <tbody key={section.label}>
               {groupBy ? (
                 <tr className="drv-group-row">
@@ -1684,6 +1748,12 @@ export function FileBrowser(props: FileBrowserProps) {
               </div>
             ) : null}
             {body}
+            {drawn < rows.length ? (
+              <NextRows
+                count={drawn}
+                onNear={() => setReached({ place, count: drawn + ROWS_AT_A_TIME })}
+              />
+            ) : null}
             {dropping && folder ? (
               <div className="drv-drop-overlay" aria-hidden="true">
                 Drop to upload to {folderLabel(folder, driveRoot)}
@@ -1737,7 +1807,7 @@ export function FileBrowser(props: FileBrowserProps) {
 }
 
 /** The "Shared" cell: read once the row is on screen (04-drive §5.5). */
-function SharedCell({ url }: { url: string }) {
+function SharedCell({ url, shortcut }: { url: string; shortcut: boolean }) {
   const { session } = useDrive();
   const cell = useRef<HTMLTableCellElement>(null);
   const [seen, setSeen] = useState(false);
@@ -1758,7 +1828,7 @@ function SharedCell({ url }: { url: string }) {
   const label = useSharedLabel(url, seen && own);
   return (
     <td ref={cell} className="drv-col-shared" aria-busy={own && seen && label === undefined}>
-      {own ? (label ?? "") : "—"}
+      {own ? (shortcut && label === "—" ? "Not shared" : (label ?? "")) : "—"}
     </td>
   );
 }
@@ -1824,29 +1894,28 @@ function BlankMenu({ entries }: { entries: () => readonly MenuEntry[] }) {
   return <ContextEntries entries={entries()} />;
 }
 
-/** Wraps a row/card with its context menu and supplies the `…` menu button. */
-function ItemShell({
-  item,
-  targets,
-  visible,
-  menuOpen,
-  onMenuOpenChange,
-  onSelect,
-  selected,
-  children,
-}: {
+interface ItemMenuProps {
+  actions: ReturnType<typeof useDriveActions>;
   item: BrowserItem;
   targets: readonly DriveItem[];
   visible: readonly DriveItem[];
-  menuOpen: boolean;
-  onMenuOpenChange: (open: boolean) => void;
   /** Touch has no Ctrl key: the menu starts (or changes) a selection instead. */
   onSelect?: () => void;
   selected: boolean;
-  children: (menuButton: ReactNode) => ReactNode;
-}) {
-  const actions = useDriveActions();
-  const own = useItemMenu(actions, targets, visible);
+}
+
+/** Only an open menu needs the saved items, app checks and action list. */
+function ItemActions({
+  actions,
+  targets,
+  visible,
+  selected,
+  onSelect,
+  item,
+  context,
+  keep,
+}: ItemMenuProps & { context: boolean; keep: (work: Promise<void>) => void }) {
+  const own = useItemMenu(actions, targets, visible, keep);
   const entries: readonly MenuEntry[] = onSelect
     ? [
         {
@@ -1858,6 +1927,45 @@ function ItemShell({
         ...own,
       ]
     : own;
+  const Entries = context ? ContextEntries : DropdownEntries;
+  return <Entries entries={entries} title={item.name} />;
+}
+
+/** Wraps a row/card with its context menu and supplies the `…` menu button. */
+function ItemShell({
+  menuOpen,
+  onMenuOpenChange,
+  children,
+  ...menu
+}: ItemMenuProps & {
+  menuOpen: boolean;
+  onMenuOpenChange: (open: boolean) => void;
+  children: (menuButton: ReactNode) => ReactNode;
+}) {
+  const [contextOpen, setContextOpen] = useState(false);
+  // "Open with" navigates once conversion finishes, provided its controller is still
+  // mounted. Keep that controller with this row while Radix closes the menu.
+  const [converting, setConverting] = useState<Record<"context" | "more", number>>();
+  const contents = (context: boolean) => {
+    const kind = context ? "context" : "more";
+    if (!(context ? contextOpen : menuOpen) && !converting?.[kind]) return null;
+    return (
+      <ItemActions
+        {...menu}
+        context={context}
+        keep={(work) => {
+          const change = (by: number) =>
+            setConverting((before = { context: 0, more: 0 }) => ({
+              ...before,
+              [kind]: before[kind] + by,
+            }));
+          change(1);
+          const settled = () => change(-1);
+          void work.then(settled, settled);
+        }}
+      />
+    );
+  };
   const sheetTrigger = useSheetTrigger(() => onMenuOpenChange(true));
   const menuButton = (
     <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
@@ -1865,7 +1973,7 @@ function ItemShell({
         <button
           type="button"
           className="drv-more"
-          aria-label={`More actions for ${item.name}`}
+          aria-label={`More actions for ${menu.item.name}`}
           tabIndex={-1}
           onKeyDown={(event) => event.stopPropagation()}
           {...sheetTrigger}
@@ -1874,13 +1982,13 @@ function ItemShell({
           <MoreHorizontal aria-hidden="true" size={18} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownEntries entries={entries} title={item.name} />
+      {contents(false)}
     </DropdownMenu>
   );
   return (
-    <ContextMenu>
+    <ContextMenu onOpenChange={setContextOpen}>
       <ContextMenuTrigger asChild>{children(menuButton)}</ContextMenuTrigger>
-      <ContextEntries entries={entries} title={item.name} />
+      {contents(true)}
     </ContextMenu>
   );
 }

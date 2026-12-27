@@ -12,9 +12,9 @@ import {
   DialogTitle,
   PeoplePicker,
   type SharingPerson,
-  toast,
 } from "@jeswr/suite-ui";
 import { useState } from "react";
+import { sessionToast } from "@/lib/session/session-toast";
 import type { Room } from "../lib/client";
 import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
 import { useAccessMark, useChat, useChatActions } from "../state/chat-context";
@@ -41,7 +41,8 @@ const UNVERIFIED =
  * by a folder's rules, it says so and people can be added all the same.
  */
 export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => void }) {
-  const { client } = useChat();
+  const { client, session } = useChat();
+  const notify = sessionToast(session);
   const actions = useChatActions();
   const [people, setPeople] = useState<SharingPerson[]>([]);
   const [query, setQuery] = useState("");
@@ -63,7 +64,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
       .repairAccess(room.url)
       .then(
         () => {
-          toast.success("Access now matches the member list");
+          notify.success("Access now matches the member list");
           // People chosen before the check stay, ready to be added.
           if (!people.length) onClose();
         },
@@ -101,12 +102,12 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
               .then(
                 (updated) => {
                   const failed = updated.invitations.filter((item) => !item.delivered).length;
-                  toast.success(
+                  notify.success(
                     `Added ${fresh.length} ${fresh.length === 1 ? "person" : "people"}`,
                   );
                   // Without notifyAgents nobody was notified: the link is the only invitation.
                   if (failed || !client.notifyAgents)
-                    toast(
+                    notify(
                       client.notifyAgents
                         ? `Couldn't notify ${failed} ${failed === 1 ? "person" : "people"}. Share the invite link instead.`
                         : "Share the invite link with the people you added.",

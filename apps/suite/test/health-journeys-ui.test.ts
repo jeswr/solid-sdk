@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "node:fs";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -9,6 +10,7 @@ import { loadRecords, type RecordDraft, saveRecord } from "../src/apps/health/li
 import { importGpx } from "../src/apps/health/lib/data/workouts";
 import { diaryDay, localZone, shift } from "../src/apps/health/lib/diary-time";
 import { spanLabel, timeLabel } from "../src/apps/health/lib/format";
+import { measureSuggestions } from "../src/apps/health/lib/measure-pages";
 import type { MetricKind } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
@@ -144,6 +146,23 @@ it("starts on the value when the measure was chosen, and on the measure when it 
   await eventually(() => expect(document.activeElement?.id).toBe("hlt-metric"));
 });
 
+it("lets a phone user type a value straight after Add without hiding the metric", async () => {
+  const { session } = await setup();
+  const media = window.matchMedia.bind(window);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...media(query),
+    matches: query === "(max-width: 767px)",
+  }));
+  await mount(
+    h(HealthProvider, {
+      session,
+      children: h(MeasurementSheet, { metric: "weight", chosen: false, onClose: () => {} }),
+    }),
+  );
+  await eventually(() => expect(document.activeElement?.id).toBe("hlt-value"));
+  expect(dialog().querySelector<HTMLSelectElement>("#hlt-metric")?.value).toBe("weight");
+});
+
 it("starts a meal on the food and a symptom on the symptom, with the time last", async () => {
   const { session } = await setup();
   for (const [kind, first] of [
@@ -217,7 +236,7 @@ it("leaves an end it didn't set to Edit, and a medicine it can't end", async () 
   );
   for (const name of ["Last day", "Undated"]) {
     await eventually(() => click(button(name, view.host)));
-    expect(button("Edit medication", dialog())).toBeTruthy();
+    expect(button("Edit medicine", dialog())).toBeTruthy();
     expect(dialog().textContent).not.toMatch(/Keep taking it|Stop after today/);
     await click(button("Close", dialog()));
   }
@@ -231,7 +250,7 @@ it("says that a linked record has gone", async () => {
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
   const notice = () => view.host.querySelector("p[role=status]")?.textContent;
-  await eventually(() => expect(notice()).toBe("That medication is no longer in Health."));
+  await eventually(() => expect(notice()).toBe("That medicine is no longer in Health."));
   expect(button("Example pill", view.host)).toBeTruthy();
   const none = await mount(
     h(HealthProvider, { session, children: h(RecordsView, { kind: "conditions" }) }),
@@ -274,7 +293,7 @@ it("gives focus back to the medicine after it was opened, edited and saved", asy
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
   await eventually(() => click(button("Example pill", view.host)));
-  await click(button("Edit medication", dialog()));
+  await click(button("Edit medicine", dialog()));
   await submit();
   await eventually(() => expect(dialog()).toBeNull());
   await eventually(() => expect(document.activeElement).toBe(button("Example pill", view.host)));
@@ -312,6 +331,46 @@ it("finds a measure's page by the name people use for it", async () => {
       "/health/m/glucose",
     ),
   );
+});
+
+it.each([
+  ["BP", "Blood pressure", "/health/m/blood-pressure"],
+  ["bpm", "Heart rate", "/health/m/heartRate"],
+  ["  PRESS   Blo  ", "Blood pressure", "/health/m/blood-pressure"],
+  ["goals", "Goals", "/health?open=goals"],
+  ["import", "Import", "/health/import"],
+  ["export", "Export", "/health/export"],
+  ["doctor", "Summary for an appointment", "/health/export#appointment"],
+])("finds %s at the start of words and offers the same page while typing", async (query, name, href) => {
+  const { session } = await setup();
+  const search = await mount(h(HealthProvider, { session, children: h(SearchView, { query }) }));
+  await eventually(() =>
+    expect(search.host.querySelector(".hlt-search-results a")?.getAttribute("href")).toBe(href),
+  );
+  expect(search.host.querySelector(".hlt-search-results")?.textContent).toBe(name);
+  expect(measureSuggestions(session.webId)).toContainEqual(
+    expect.objectContaining({ title: name, href }),
+  );
+});
+
+it("doesn't match the middle of a word or offer non-existent filters", async () => {
+  const { session } = await setup();
+  const search = await mount(
+    h(HealthProvider, { session, children: h(SearchView, { query: "essure" }) }),
+  );
+  await eventually(() => expect(search.host.textContent).toContain("No matches in Health"));
+  expect(search.host.textContent).not.toContain("filters");
+});
+
+it("opens Goals once from search with the stored goals", async () => {
+  const { session } = await setup();
+  route.query = "open=goals";
+  await mount(h(HealthProvider, { session, children: h(Dashboard) }));
+  await eventually(() => expect(dialog()?.textContent).toContain("Target weight"));
+  route.query = "";
+  expect(route.replace).toHaveBeenCalledWith("/health", { scroll: false });
+  await click(button("Cancel", dialog()));
+  await eventually(() => expect(dialog()).toBeNull());
 });
 
 const span = (from: number, to: number) =>
@@ -396,7 +455,7 @@ it("shows somebody with nothing recorded where to start", async () => {
       link.getAttribute("href"),
     ]);
     expect(links).toContainEqual(["Import readings", "/health/import"]);
-    expect(links).toContainEqual(["Add a medication", "/health/medications"]);
+    expect(links).toContainEqual(["Add a medicine", "/health/medications"]);
   });
   expect(view.host.querySelector(".hlt-metric-grid")).toBeNull();
   await act(async () => button("Weight", view.host));

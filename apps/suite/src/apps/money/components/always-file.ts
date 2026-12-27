@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { Transaction } from "@jeswr/solid-money";
 import { toast } from "@jeswr/suite-ui";
 import { useRef } from "react";
-import { titleOf } from "../lib/data/figures";
+import { titleOf, unnamedExpense } from "../lib/data/figures";
 import { alwaysFile, MAX_VALUE, ruleMatches, saveRules } from "../lib/data/rules";
 import { useMoney } from "../state/money-context";
 
@@ -17,7 +18,12 @@ export function useAlwaysFile() {
   latest.current = current;
   return (row: Transaction, category: string) => {
     const money = latest.current;
-    if (money.rulesProblem || row.category === category || !(row.category || row.derivedFrom))
+    if (
+      money.rulesProblem ||
+      unnamedExpense(row) ||
+      row.category === category ||
+      !(row.category || row.derivedFrom)
+    )
       return;
     const value = titleOf(row).trim();
     const label = money.categories.find(({ id }) => id === category)?.label;

@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { emptyScene, rectangle, type Scene } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { placeAt, saidSince, startThread } from "../src/apps/whiteboard/lib/comments";
 import { remarksOf } from "../src/apps/whiteboard/lib/remarks";
 import { type Board, WhiteboardRepository } from "../src/apps/whiteboard/lib/repository";
 import { BoardVersions, VERSION_EVERY } from "../src/apps/whiteboard/lib/versions";
@@ -127,6 +129,19 @@ describe("earlier versions of a board", () => {
     await pod.remove(board);
     for (const url of kept) await expect(storage.head(url)).rejects.toThrow();
   });
+  it("leave other files in place and remove only the recorded empty folder", async () => {
+    const versions = pod.versions.folderOf(board) as string;
+    const comments = remarksOf(board.id);
+    for (const folder of [versions, comments])
+      await storage.create(pod.container, null, { exactUrl: folder, kind: "container" });
+    const file = await storage.create(versions, "my words", {
+      name: "notes.txt",
+      contentType: "text/plain",
+    });
+    await pod.remove(board);
+    expect(await (await storage.read(file.url)).text()).toBe("my words");
+    await expect(storage.head(comments)).rejects.toMatchObject({ code: "not-found" });
+  });
   it("aren't used up by opening the board again and again", async () => {
     const start = 1e12;
     await pod.versions.saved(board, drawing("a"), ANA, start);
@@ -149,6 +164,30 @@ describe("earlier versions of a board", () => {
     await again().saved(board, drawing("e"), ANA, start + 2 * VERSION_EVERY + MINUTE);
     expect(await list()).toHaveLength(4);
   });
+  it("leave other drawings and descriptions alone when pruning earlier versions", async () => {
+    const { url } = await pod.versions.keep(board, drawing("a"));
+    const folder = new URL(".", url).href;
+    const other = await storage.create(folder, "untouched", {
+      name: "other.excalidraw",
+      contentType: "application/json",
+    });
+    await pod.versions.keep(board, drawing("b"));
+    expect(await files()).toContain(other.url);
+  });
+  it("keep the comments folder and its other files when one file cannot be verified", async () => {
+    const folder = remarksOf(board.descriptor);
+    await storage.create(pod.container, null, { exactUrl: folder, kind: "container" });
+    const note = await storage.create(folder, "{}", {
+      name: "one.json",
+      contentType: "application/json",
+    });
+    const parts = await pod.versions.capture(board);
+    expect(parts).toEqual([JSON.stringify([folder, (await storage.head(folder)).etag])]);
+    const remove = vi.spyOn(storage, "delete");
+    await pod.remove(board);
+    expect(remove.mock.calls.map(([url]) => url)).not.toContain(folder);
+    expect(await (await storage.read(note.url)).text()).toBe("{}");
+  });
   it("leave no drawing behind without its description", async () => {
     const lost = await pod.versions.keep(board, drawing("a"), { now: new Date(1e12) });
     await storage.delete(lost.url, { ifMatch: (await storage.head(lost.url)).etag as string });
@@ -160,11 +199,15 @@ describe("earlier versions of a board", () => {
     // One that another tab may be keeping just now stays.
     expect(left).toContain(fresh.snapshot);
   });
-  it("go with the comments beside the board, once nobody else is let in there", async () => {
+  it("remove only the recorded comments, even when another arrives during a retry", async () => {
     await pod.versions.keep(board, drawing("a"));
     const folder = remarksOf(board.descriptor);
     await storage.create(pod.container, null, { exactUrl: folder, kind: "container" });
-    await storage.create(folder, "{}", { name: "one.json", contentType: "application/json" });
+    const first = startThread(board.scene, placeAt(board.scene, [0, 0]), ANA, "Question");
+    await storage.create(folder, JSON.stringify(saidSince(board.scene, first)[0]), {
+      name: "one.json",
+      contentType: "application/json",
+    });
     const order: string[] = [];
     const closing = vi.fn(async (descriptor: string) => {
       await expect(storage.head(descriptor)).rejects.toThrow();
@@ -189,7 +232,9 @@ describe("earlier versions of a board", () => {
     await pod.remove(board);
     expect(closing).toHaveBeenCalledWith(board.descriptor);
     expect(order).toEqual(["closed"]);
-    await expect(storage.head(folder)).rejects.toThrow();
+    await expect(storage.head(`${folder}one.json`)).rejects.toThrow();
+    expect(await (await storage.read(`${folder}two.json`)).text()).toBe("{}");
+    await expect(storage.head(folder)).resolves.toBeDefined();
   });
   it("don't bring a deleted board back when its folders can't be cleared away", async () => {
     await pod.versions.keep(board, drawing("a"));

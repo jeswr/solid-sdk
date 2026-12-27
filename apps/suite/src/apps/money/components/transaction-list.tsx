@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { isTransactionWritable, type Transaction } from "@jeswr/solid-money";
 import { Button, Input, toast } from "@jeswr/suite-ui";
@@ -12,6 +13,7 @@ import {
   noteOf,
   suggestCategory,
   titleOf,
+  unnamedExpense,
 } from "../lib/data/figures";
 import { bulkCategorise, categorised } from "../lib/data/ledger";
 import { storedMoney } from "../lib/data/reports";
@@ -124,11 +126,12 @@ export function TransactionList({
     const title = titleOf(row);
     const index = rows.findIndex((other) => other.id === row.id);
     filed.current = { id: row.id, index, now: true };
-    if (!(await categorise([row.id], value)) || !value) return;
+    if (!(await categorise([row.id], value)) || !value || unnamedExpense(row)) return;
     // Others from the same place are offered together, never filed unasked.
     const others = money.transactions.filter(
       (other) =>
         other.id !== row.id &&
+        !unnamedExpense(other) &&
         !isTransfer(other) &&
         !readOnly(other) &&
         !isSplit(other) &&
@@ -232,9 +235,19 @@ export function TransactionList({
                       disabled={locked}
                       onClick={() => setEdit(row)}
                     >
-                      <span className="mon-tx-title">{title}</span>
-                      {account && <span className="mon-tx-meta mon-tx-account">{account}</span>}
-                      {meta.length > 0 && <span className="mon-tx-meta">{meta.join(" · ")}</span>}
+                      <span dir="auto" className="mon-tx-title">
+                        {title}
+                      </span>
+                      {account && (
+                        <span dir="auto" className="mon-tx-meta mon-tx-account">
+                          {account}
+                        </span>
+                      )}
+                      {meta.length > 0 && (
+                        <span dir="auto" className="mon-tx-meta">
+                          {meta.join(" · ")}
+                        </span>
+                      )}
                     </button>
                     <span className="mon-tx-category">
                       {transfer || unnamed ? (

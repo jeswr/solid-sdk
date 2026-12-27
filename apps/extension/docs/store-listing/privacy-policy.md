@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 # Privacy policy for the Solid browser extension
@@ -32,9 +33,18 @@ The extension stores the following locally in your browser:
   cached response is served, and reads are checked with the pod for updates.
 - **Saving pages.** The extension keeps your save settings. Until the browser closes, it also keeps
   the last few pages you opened the save form for from the right-click menu or keyboard
-  shortcut, what it needs to undo recent saves, and the addresses of pages already in your
-  pod so it can tell you when a page is saved. Signing out of or removing an account clears
-  that account's undo details and saved addresses.
+  shortcut, what it needs to undo recent saves and removals (for a removed bookmark, its
+  text), and the addresses and tags of pages already in your pod so it can tell you when a
+  page is saved and suggest your tags. While you fill in a save form, the extension may
+  reuse recent replies from your pod for up to a minute. It checks access again when you save.
+- **Unfinished saves.** During this browser session the extension can keep the page details,
+  your edits and the account you chose in memory. This lets you pick up a draft if the popup
+  closes or you have to sign in again. You can discard a draft in the popup or side panel.
+- **Pages waiting to be saved.** If you choose **Save** and the pod cannot be reached before
+  the first write, the browser can store the page details, your edits and your account address
+  on this device, even after you close the browser. The extension tries again when you reconnect
+  or reopen it. You can see and remove waiting pages in the extension. They leave the list once
+  saved. If your session expires, you can sign in to the same account to continue.
 - **Form-fill choices.** If you choose **Remember for this site** when filling a form, the
   extension records the site, the account, the kinds of detail you allowed (contact details
   and/or address), and when you chose them. This is kept separately from site access and
@@ -63,11 +73,12 @@ ones it could fill. It reads field labels, autocomplete hints, accessible names,
 IDs and placeholders. It does not read what you have typed, and it sends nothing anywhere
 while doing this. When you are not signed in it does not look at the page at all.
 
-When you open the save form for a page (opening the toolbar popup while signed in does this), the extension reads that page's address, title,
-description, selected text, and any recipe or event details it publishes. It shows them to you to
-edit. Choosing **Save** sends them directly to your own pod and nowhere else. The page is not
-told, and the extension does not read pages for saving at any other time. Campaign tracking
-codes are removed from the saved address.
+When you open the save form, or choose to save a page after signing in, the extension reads
+the page's address, title, description, selected text and any recipe or event details it
+publishes. Opening the toolbar popup while signed in opens this form. You can edit the details
+before choosing **Save**. The extension sends them only to the pod you chose. A shared or
+public calendar can let other people see an event. The extension shows this in the form.
+It removes campaign tracking codes from the address and does not tell the page about the save.
 
 When you ask it to fill a form, the extension reads your name, email address, phone number,
 organisation and postal address from your account profile and linked address book. If the
@@ -84,7 +95,7 @@ just as if you had typed them. The extension never submits the form and does not
 values. Forms are never filled without your request, and password, payment and
 one-time-code fields are never filled.
 
-**Open my pod**, and **Open bookmarks**, **Open recipes** or **Open calendar** after a save, go to the Solid suite at
+**Open my pod**, and **Open bookmarks**, **Open recipe** or **Open event** in the save form, go to the Solid suite at
 solid-suite.vercel.app, a separate website. Nothing is sent to it unless you follow one, and it can
 use your account only if you approve it like any other site.
 
@@ -123,7 +134,9 @@ the Limited Use requirements, wherever the extension was installed from.
   purge its locally cached pod data. This does
   not delete your account or files at your provider.
 - **Sign out** to clear the selected account's extension session and local cached data.
-  Other signed-in accounts remain available. Account display entries and recent-account
+  Signing out or removing a profile also clears its drafts, waiting pages, undo details,
+  saved addresses and tags from the extension. Other signed-in accounts remain available.
+  Account display entries and recent-account
   details can remain so you can sign in again; removing a profile also leaves the separate
   recent-account list and application settings.
 - **Uninstall the extension** to remove its browser-managed local storage, including

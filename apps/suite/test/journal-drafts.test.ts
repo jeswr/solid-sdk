@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -58,6 +59,75 @@ it("hides a draft on its way to the pod but stores it until the pod has it", () 
   expect(ids(createJournalDrafts(storage, alice))).toEqual(["one"]);
   drafts.remove("one");
   expect(values.size).toBe(0);
+});
+
+it("keeps the last draft when a read fails just before a write or a completed save", () => {
+  const current = draft("one");
+  const device = storage();
+  const mine = createJournalDrafts(() => device, alice);
+  mine.put(current);
+  mine.send(current.id);
+  const other = createJournalDrafts(storage, alice);
+  other.put({ ...current, text: "Their words" });
+  device.getItem = () => {
+    throw new Error("Unavailable");
+  };
+  expect(mine.put({ ...current, text: "My words" }, current)).toBe(false);
+  expect(mine.remove(current.id, current)).toBe(false);
+  expect(other.stored(current.id)?.text).toBe("Their words");
+});
+
+it("does not keep notifying the page to retry a refused removal of an already saved draft", () => {
+  const device = {
+    ...storage(),
+    removeItem: () => {
+      throw new Error("Unavailable");
+    },
+  };
+  const mine = createJournalDrafts(() => device, alice);
+  const current = draft("one");
+  mine.put(current);
+  const changed = vi.fn();
+  mine.subscribe(changed);
+  mine.remove(current.id, current);
+  expect(changed).not.toHaveBeenCalled();
+  expect(mine.stored(current.id)).toEqual(current);
+});
+
+it("confirms a draft write and removal even if storage silently ignores them", () => {
+  const current = draft("one");
+  const device = storage();
+  const mine = createJournalDrafts(() => device, alice);
+  mine.put(current);
+  device.setItem = () => {};
+  expect(mine.put({ ...current, text: "New words" }, current)).toBe(false);
+  device.removeItem = () => {};
+  expect(mine.remove(current.id, current)).toBe(false);
+  expect(mine.stored(current.id)).toEqual(current);
+});
+
+it("accepts an already removed draft without requesting another deletion", () => {
+  const device = storage();
+  device.removeItem = vi.fn();
+  const mine = createJournalDrafts(() => device, alice);
+  expect(mine.remove("one", draft("one"))).toBe(true);
+  expect(device.removeItem).not.toHaveBeenCalled();
+});
+
+it("does not delete a different draft, even from the same millisecond or an earlier storage", () => {
+  const current = draft("one");
+  const mine = createJournalDrafts(storage, alice);
+  mine.put(current);
+  const moved = createJournalDrafts(storage, { ...alice, storageUrl: bob.storageUrl });
+  const [old] = moved.getStranded();
+  if (!old) throw new Error("Expected an earlier draft");
+  const other = { ...current, text: "Newer words" };
+  createJournalDrafts(storage, alice).put(other);
+  expect(mine.put(current, null)).toBe(false);
+  expect(mine.remove(current.id, current)).toBe(false);
+  expect(moved.dropStranded(old.key, old.draft)).toBe(false);
+  expect(mine.stored(current.id)).toEqual(other);
+  expect(moved.getStranded()).toMatchObject([{ draft: other }]);
 });
 
 it("writes nothing for an account that is no longer active", () => {

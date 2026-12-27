@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import type { Series } from "@jeswr/suite-insights";
 import { Button, EmptyState } from "@jeswr/suite-ui";
@@ -79,7 +80,7 @@ export function Starters({ sources }: { sources: readonly Source[] }) {
           <Link href={APPS[id]?.start as string}>
             <strong>{label}</strong>
             <span>{APPS[id]?.task}</span>
-            <ArrowRight size={16} aria-hidden="true" />
+            <ArrowRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
           </Link>
         </li>
       ))}
@@ -95,6 +96,17 @@ export function NothingYet({ sources }: { sources: readonly Source[] }) {
       <Link href="/insights/sources">See sources</Link>
     </Button>
   );
+  if (
+    recorded.some((s) => s.series.some((m) => m.suppressed)) &&
+    recorded.every((s) => s.days === 0)
+  )
+    return (
+      <EmptyState
+        title="No measures showing"
+        body="Choose the measures you want to see in Sources."
+        primaryAction={seeSources}
+      />
+    );
   if (recorded.length)
     return (
       <EmptyState
@@ -168,7 +180,7 @@ export function ChosenDay({
         {[...links].map(([href, text]) => (
           <Link key={href} href={href}>
             {text}
-            <ArrowRight size={14} aria-hidden="true" />
+            <ArrowRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
           </Link>
         ))}
       </p>

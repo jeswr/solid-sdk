@@ -51,7 +51,10 @@ describe("discardUnsentChat (PR 601 F6, F14)", () => {
     expect(new ChatLocalState(webId).draft(key)).toBe("A new question");
   });
 
-  it.each([true, false])("counts a first edit waiting for the lock and respects includeLocal=%s", async (includeLocal) => {
+  it.each([
+    true,
+    false,
+  ])("counts a first edit waiting for the lock and respects includeLocal=%s", async (includeLocal) => {
     stubLocalStorage();
     const key = pollDraftKey(room);
     const mine = new ChatLocalState(webId);

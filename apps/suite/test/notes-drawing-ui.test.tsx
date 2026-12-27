@@ -148,7 +148,9 @@ it("keeps the ink and description on a refusal and retries without the erased st
 it("offers the editable PNG on the phone and keeps the drawing and description when the sheet closes", async () => {
   const sheet = nativeSheet();
   sheet.share.mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"));
-  const save = vi.fn<(file: File | undefined, alt: string) => Promise<void>>().mockRejectedValue({ status: 403 });
+  const save = vi
+    .fn<(file: File | undefined, alt: string) => Promise<void>>()
+    .mockRejectedValue({ status: 403 });
   const close = vi.fn();
   await mount(<DrawingDialog onSave={save} onClose={close} />);
   await point("pointerdown", "pen", 1, 70, 75);
@@ -159,9 +161,15 @@ it("offers the editable PNG on the phone and keeps the drawing and description w
   await click(button("Save drawing as a file"));
   expect(sheet.click).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(sheet.share).toHaveBeenCalledOnce());
-  expect(sheet.begin).toHaveBeenCalledExactlyOnceWith({ name: "drawing.png", mimeType: "image/png", size: file.size });
+  expect(sheet.begin).toHaveBeenCalledExactlyOnceWith({
+    name: "drawing.png",
+    mimeType: "image/png",
+    size: file.size,
+  });
   expect(sheet.bytes()).toEqual(Buffer.from(await file.arrayBuffer()));
-  expect((document.querySelector(".notes-drawing-description input") as HTMLInputElement).value).toBe("Bridge over the river");
+  expect(
+    (document.querySelector(".notes-drawing-description input") as HTMLInputElement).value,
+  ).toBe("Bridge over the river");
   expect(paper().getAttribute("aria-label")).toBe("Paper, 1 stroke");
   expect(close).not.toHaveBeenCalled();
   await click(button("Save drawing as a file"));

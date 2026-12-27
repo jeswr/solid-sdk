@@ -4,7 +4,14 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { parseLinkHeaders } from "@jeswr/storage-capabilities";
 import { wacView } from "@/lib/wac-view";
 import type { CalendarDate, CalendarEvent, StoredItem } from "../lib/model";
-import { CalendarHttpError, calendarIO, deserializeDataset, isEntryDocument, serializeDataset, versionEntry } from "../lib/model";
+import {
+  CalendarHttpError,
+  calendarIO,
+  deserializeDataset,
+  isEntryDocument,
+  serializeDataset,
+  versionEntry,
+} from "../lib/model";
 import { planSeriesEdit, type SeriesMode, type SeriesMutations } from "./editing";
 import type { CalendarAccount } from "./repository";
 import { createTrash, type Deletion, TRASH_DAYS } from "./trash";

@@ -1,7 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { useLocale, useT } from "@jeswr/suite-i18n/react";
+import { useDateLocale, useT } from "@jeswr/suite-i18n/react";
 import { Button, LoadingSkeleton, PodMeter } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { AppHeading } from "@/shell/app-frame";
@@ -35,7 +36,7 @@ export function HomeHeader({
   todayOnly?: boolean;
 }) {
   const t = useT();
-  const locale = useLocale();
+  const locale = useDateLocale();
   const today = new Date(now);
   const period = greetingPeriod(today);
   const name = firstName(displayName);

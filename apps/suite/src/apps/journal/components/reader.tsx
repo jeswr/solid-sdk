@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -14,7 +15,9 @@ import {
 import { ChevronLeft, ChevronRight, Trash2, X } from "lucide-react";
 import { useRef } from "react";
 import { isEditableTarget } from "@/shell/lib/shortcuts";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { dayName, entryHeading, timeOfDay } from "../lib/entries";
+import { isWaitingEntry } from "../offline/entry";
 import { MoodIcon, moodName } from "./mood";
 import { Photo } from "./photo";
 import { PhotoViewer } from "./photo-viewer";
@@ -48,6 +51,7 @@ export function Reader({
   showTag: (tag: string) => void;
   returnFocus: () => void;
 }) {
+  const online = useConnectionState() === "online";
   const page = useRef<HTMLDivElement>(null);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const images = entry.images ?? [];
@@ -92,7 +96,7 @@ export function Reader({
           <IconButton
             label="Delete"
             variant="ghost"
-            disabled={!entry.etag}
+            disabled={!entry.etag || !online || isWaitingEntry(entry)}
             onClick={() => remove(entry)}
           >
             <Trash2 size={18} aria-hidden="true" />
@@ -106,8 +110,15 @@ export function Reader({
             {dayName(dayKey(entry.created, zone), dayKey(new Date(), zone))},{" "}
             {timeOfDay(entry.created)}
           </DialogDescription>
+          {(!online || isWaitingEntry(entry)) && (
+            <p className="jn-muted">
+              {isWaitingEntry(entry)
+                ? "Waiting to sync. You can delete this entry once it syncs."
+                : "Reconnect to delete this entry."}
+            </p>
+          )}
           {/* Without a title this repeats the first words, which are right below. */}
-          <DialogTitle className={entry.title?.trim() ? "jn-reader-title" : "sr-only"}>
+          <DialogTitle dir="auto" className={entry.title?.trim() ? "jn-reader-title" : "sr-only"}>
             {entryHeading(entry)}
           </DialogTitle>
           {(entry.mood || entry.location || entry.weather) && (
@@ -159,7 +170,7 @@ export function Reader({
         {(earlier || later) && (
           <nav className="jn-turn" aria-label="Other entries">
             <Button variant="ghost" disabled={!earlier} onClick={() => turn(earlier)}>
-              <ChevronLeft size={18} aria-hidden="true" />
+              <ChevronLeft className="suite-rtl-mirror" size={18} aria-hidden="true" />
               <span>
                 <small>Earlier</small>
                 {earlier ? entryHeading(earlier) : "No earlier entries"}
@@ -170,7 +181,7 @@ export function Reader({
                 <small>Later</small>
                 {later ? entryHeading(later) : "No later entries"}
               </span>
-              <ChevronRight size={18} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={18} aria-hidden="true" />
             </Button>
           </nav>
         )}

@@ -95,7 +95,14 @@ function useTasksValue(session: PodSession) {
             : classifyError(error) === "conflict"
               ? "Changed elsewhere — refreshed"
               : failureMessage(error),
-          { action: { label: "Retry", onClick: () => { if (active()) retry(); } } },
+          {
+            action: {
+              label: "Retry",
+              onClick: () => {
+                if (active()) retry();
+              },
+            },
+          },
         );
       },
       session.webId,
@@ -104,7 +111,12 @@ function useTasksValue(session: PodSession) {
         if (undo)
           toast.success(message, {
             duration: UNDO_WINDOW,
-            action: { label: "Undo", onClick: () => { if (active()) void undo(); } },
+            action: {
+              label: "Undo",
+              onClick: () => {
+                if (active()) void undo();
+              },
+            },
           });
         else toast.info(message);
       },
@@ -191,7 +203,8 @@ function useTasksValue(session: PodSession) {
       }
       void settle().then((done) => {
         try {
-          if (done && session.active?.() !== false && storage?.getItem(key) === id) storage.removeItem(key);
+          if (done && session.active?.() !== false && storage?.getItem(key) === id)
+            storage.removeItem(key);
         } catch {
           // Leave the reminder in place if it cannot be cleared.
         }
@@ -346,8 +359,9 @@ export function TasksProvider({ session, children }: { session: PodSession; chil
   return (
     <TasksNowContext value={now}>
       <TasksContext value={value}>
-        {children}
-        <TasksConflicts cache={value.cache} offline={offline} webId={session.webId} />
+        <TasksConflicts cache={value.cache} offline={offline} webId={session.webId}>
+          {children}
+        </TasksConflicts>
       </TasksContext>
     </TasksNowContext>
   );

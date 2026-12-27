@@ -12,10 +12,11 @@ import {
   Button,
   RadioGroup,
   RadioGroupItem,
-  toast,
 } from "@jeswr/suite-ui";
 import { Merge } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { usePodSessionState } from "@/lib/session/pod-session";
+import { sessionToast } from "@/lib/session/session-toast";
 import type { ContactData, Snapshot } from "../lib/model";
 import { TRASH_RETENTION_DAYS } from "../lib/model/trash";
 import { type PointField, pointKind, pointTypes } from "../lib/points";
@@ -81,12 +82,14 @@ export function useMerge() {
   const mutations = useContactMutations();
   const starred = useStarred();
   const usage = useUsage();
+  const pod = usePodSessionState();
+  const notify = sessionToast(pod.status === "ready" ? pod.session : undefined);
   return async (primary: Person, others: readonly Person[], selection: MergeSelection) => {
     const ids = others.map(contactId);
     const token = await mutations.merge(contactId(primary), ids, selection);
     const undoStar = starred.merge(contactId(primary), ids);
     const undoUsage = usage.merge(contactId(primary), ids);
-    toast(`Merged ${others.length + 1} contacts into ${selection.name ?? primary.data.name}`, {
+    notify(`Merged ${others.length + 1} contacts into ${selection.name ?? primary.data.name}`, {
       // Longer than other undos: checking a merge means opening the contact.
       duration: 20_000,
       ...(token
@@ -247,7 +250,7 @@ export function MergeReview({
             <label className="con-dup-option" key={person.url} htmlFor={`${uid}-p-${index}`}>
               <RadioGroupItem id={`${uid}-p-${index}`} value={contactId(person)} />
               <span className="con-person-text">
-                <span>{person.data.name}</span>
+                <span dir="auto">{person.data.name}</span>
                 <Summary person={person} />
               </span>
             </label>
@@ -266,11 +269,15 @@ export function MergeReview({
               <dt>{term}</dt>
               <dd>
                 {values.length === 1 ? (
-                  <span className="con-dup-value">{values[0]}</span>
+                  <span dir="auto" className="con-dup-value">
+                    {values[0]}
+                  </span>
                 ) : (
                   <ul>
                     {values.map((value) => (
-                      <li key={value}>{value}</li>
+                      <li dir="auto" key={value}>
+                        {value}
+                      </li>
                     ))}
                   </ul>
                 )}

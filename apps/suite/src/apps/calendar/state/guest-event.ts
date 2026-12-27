@@ -26,6 +26,7 @@ import {
   explain,
   withInvitationLock,
 } from "@/apps/events/state/controller";
+import { withoutEmail } from "@/lib/calendar-mail";
 import type { PodSession } from "@/lib/session/pod-session";
 import { type CalendarEvent, calendarIO, type StoredItem } from "../lib/model";
 import { entryDocumentName, entryEvent, sameEntry } from "./add-to-calendar";
@@ -35,6 +36,7 @@ import {
   type SeriesReplacement,
   storedEvent,
 } from "./editing";
+import { type EmailDraft, emailRecipients } from "./guest-email";
 import { type GuestList, guestEmail } from "./new-event";
 import { versionOf } from "./undo-change";
 import type { CalendarInfo } from "./view";
@@ -42,12 +44,6 @@ import type { CalendarInfo } from "./view";
 export interface Hosting {
   event: Invitation;
   guests: readonly InviteeData[];
-}
-export interface EmailDraft {
-  label: string;
-  recipients: string;
-  /** Open the person's mail app or explain which addresses need checking. */
-  open(recipients: string): string | undefined;
 }
 interface Save {
   source: StoredItem<CalendarEvent>;
@@ -59,13 +55,15 @@ interface Save {
   replacement: SeriesReplacement;
 }
 
-/** Only text, place and times go in an invitation. Reminders and the calendar stay here. */
+/** Only text, place and times go in an invitation. Reminders, the calendar and an email that the
+ * event was made from stay here. */
 function details(
-  { name, start, end, location, description }: CalendarEvent,
+  event: CalendarEvent,
   owner: string,
   link: boolean,
   before?: Invitation,
 ): EventData {
+  const { name, start, end, location, description } = withoutEmail(event);
   const now = new Date();
   const data: EventData = {
     ...before,
@@ -141,7 +139,12 @@ export class GuestEvent {
   private entry?: StoredItem<CalendarEvent>;
   private pending: StoredItem<CalendarEvent> | undefined;
   private move:
-    | { url: string; data: CalendarEvent; check(): Promise<string | undefined>; finish?: () => Promise<void> }
+    | {
+        url: string;
+        data: CalendarEvent;
+        check(): Promise<string | undefined>;
+        finish?: () => Promise<void>;
+      }
     | undefined;
   constructor(private readonly session: PodSession) {
     this.current = sessionGuard(session);
@@ -183,7 +186,8 @@ export class GuestEvent {
       event.guestListVisible ||
       event.address ||
       event.onlineUrl ||
-      !sameEntry(mine, entryEvent(calendarEntry(event)))
+      event.repeats ||
+      !sameEntry(withoutEmail(mine), entryEvent(calendarEntry(event)))
     )
       return undefined;
     return { event, guests: await repository.invitees(event) };
@@ -293,9 +297,10 @@ export class GuestEvent {
       current: replacement.current,
       trackMove: (check, retry) => {
         this.move = { url, data: written, check };
-        if (retry) this.move.finish = async () => {
-          if (await storedEvent(this.session, from.url)) await retry();
-        };
+        if (retry)
+          this.move.finish = async () => {
+            if (await storedEvent(this.session, from.url)) await retry();
+          };
       },
     };
     try {
@@ -360,20 +365,13 @@ export class GuestEvent {
     if (!emails.length) return;
     return {
       label: "Email invitation",
+      link: true,
       recipients: emails.join(", "),
       open: (value) => {
         if (!this.current()) return "Open this invitation again with the account you used.";
-        const addresses = value.split(/[,\n]/);
-        if (addresses.length + people.length > MAX_INVITED)
-          return `Invite up to ${MAX_INVITED} people at a time.`;
-        const to = new Map<string, string>();
-        for (const address of addresses) {
-          const email = guestEmail(address);
-          if (!email) return "Check the email addresses. Separate them with commas.";
-          to.set(email.toLowerCase(), email);
-        }
-        const link = guestPage(saved.url);
-        openEmail(invitationEmail(saved, link, [...to.values()]));
+        const to = emailRecipients(value, MAX_INVITED - people.length);
+        if (typeof to === "string") return to;
+        openEmail(invitationEmail(saved, guestPage(saved.url), to));
       },
     };
   }

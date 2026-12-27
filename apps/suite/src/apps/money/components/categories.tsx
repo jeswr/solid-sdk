@@ -1,12 +1,15 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { type Category, type CategoryNode, categoryTree } from "@jeswr/solid-money";
 import { Button, EditableText, EmptyState, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronRight, FolderInput, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import {
   assertIncomeKept,
   incomeCategoryIds,
@@ -17,7 +20,7 @@ import { reparent, saveCategories, usesCategory } from "../lib/data/categories";
 import { storeOf } from "../lib/data/container";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
-import { Modal, MoneySelect } from "./money-forms";
+import { FormActions, Modal, MoneySelect } from "./money-forms";
 import { focusMoneyHeading } from "./money-states";
 import { useNewCategories } from "./new-categories";
 import { useTakeCategory } from "./take-category";
@@ -26,6 +29,7 @@ import { useTakeCategory } from "./take-category";
 const READY = "ready";
 
 export function CategoriesScreen() {
+  const horizontal = useHorizontalStep();
   const money = useMoney();
   const { addStarter } = useNewCategories();
   const take = useTakeCategory();
@@ -134,6 +138,9 @@ export function CategoriesScreen() {
       assignments.some((row) => row.categoryId === id && row.amount.minor !== 0),
     );
   const ruled = (id: string) => money.rules.filter((rule) => rule.category === id).length;
+  const targetCount = (id: string) =>
+    money.targets?.filter((target) => target.categoryId === id).length ?? 0;
+  const needsDestination = (id: string) => count(id) || planned(id) || ruled(id);
   /** Why it has to stay, when it has to. */
   const kept = (id: string) => {
     try {
@@ -167,6 +174,7 @@ export function CategoriesScreen() {
             tree.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [],
           ).filter((item) => !item.closest("[hidden]"));
           const at = visible.indexOf(event.currentTarget);
+          const step = horizontal(event.key);
           const toggle = (close: boolean) =>
             setCollapsed((current) => {
               const next = new Set(current);
@@ -182,11 +190,11 @@ export function CategoriesScreen() {
           } else if (event.key === "Home" || event.key === "End") {
             event.preventDefault();
             visible[event.key === "Home" ? 0 : visible.length - 1]?.focus();
-          } else if (event.key === "ArrowRight") {
+          } else if (step === 1) {
             event.preventDefault();
             if (collapsed.has(node.id)) toggle(false);
             else if (node.children[0]) focus(node.children[0].id);
-          } else if (event.key === "ArrowLeft") {
+          } else if (step === -1) {
             event.preventDefault();
             if (node.children.length && !collapsed.has(node.id)) toggle(true);
             else if (node.parent) focus(node.parent);
@@ -211,7 +219,7 @@ export function CategoriesScreen() {
               }
             >
               {collapsed.has(node.id) ? (
-                <ChevronRight aria-hidden="true" size={16} />
+                <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={16} />
               ) : (
                 <ChevronDown aria-hidden="true" size={16} />
               )}
@@ -252,7 +260,7 @@ export function CategoriesScreen() {
               label={`Delete ${node.label}`}
               onClick={() => {
                 const own = money.categories.find((row) => row.id === node.id);
-                if (!own || count(node.id) || planned(node.id) || ruled(node.id) || kept(node.id))
+                if (!own || needsDestination(node.id) || targetCount(node.id) || kept(node.id))
                   open({ kind: "delete", id: node.id });
                 else void remove(own);
               }}
@@ -271,24 +279,34 @@ export function CategoriesScreen() {
   const selected = money.categories.find((c) => c.id === dialog?.id);
   const deleting = dialog?.kind === "delete" ? (dialog.id ?? "") : undefined;
   const staying = deleting === undefined ? undefined : kept(deleting);
+  // Targets stay with their original category. No destination is needed just to hide one.
+  const targetOnly =
+    deleting !== undefined && targetCount(deleting) > 0 && !needsDestination(deleting);
   /** What Delete says about all that has to go somewhere. */
   const leaving = (id: string) => {
     const used = count(id);
     const rules = ruled(id);
+    const targets = targetCount(id);
     const rest = [
       ...(planned(id) ? ["a budget"] : []),
       ...(rules ? [rules === 1 ? "1 rule" : `${rules} rules`] : []),
     ].join(" and ");
-    return [
-      used
-        ? `${used === 1 ? "1 transaction uses it and needs" : `${used.toLocaleString()} transactions use it and need`} another category. Its budget and rules move there too.`
-        : rest
-          ? `It has ${rest}.`
-          : "Nothing uses it any more.",
-      ...(money.categories.some((row) => row.parent === id)
-        ? ["The categories under it move up a level."]
-        : []),
-    ].join(" ");
+    const messages = [];
+    if (used)
+      messages.push(
+        `${used === 1 ? "1 transaction uses it and needs" : `${used.toLocaleString()} transactions use it and need`} another category. Its budget and rules move there too.`,
+      );
+    else if (rest) messages.push(`It has ${rest}.`);
+    else if (!targets) messages.push("Nothing uses it any more.");
+    if (targets)
+      messages.push(
+        targets === 1
+          ? "Its target will be hidden. Undo brings it back."
+          : "Its targets will be hidden. Undo brings them back.",
+      );
+    if (money.categories.some((row) => row.parent === id))
+      messages.push("The categories under it move up a level.");
+    return messages.join(" ");
   };
   /** One under income is income with it; anywhere else it is for the person to say. */
   const inherits = income.has(parent);
@@ -341,6 +359,8 @@ export function CategoriesScreen() {
       </section>
       <Modal
         open={Boolean(dialog)}
+        unsaved={dialog?.kind === "add" && Boolean(name)}
+        discard="Discard this category?"
         onOpenChange={(value) => {
           if (!value) setDialog(undefined);
         }}
@@ -372,20 +392,21 @@ export function CategoriesScreen() {
               if (dialog.kind === "delete") {
                 const { id } = dialog;
                 if (!id || !selected) return;
-                if (replacement === "none") {
+                if (!targetOnly && replacement === "none") {
                   setError(
                     count(id) ? "Choose where its transactions go." : "Choose where they go.",
                   );
                   return;
                 }
-                const target = replacement === READY ? undefined : replacement;
+                const target = targetOnly || replacement === READY ? undefined : replacement;
                 const into = money.categories.find((row) => row.id === target);
                 if (target !== undefined && !into) {
                   setError("That category is gone. Choose another one.");
                   return;
                 }
                 const next = besides(id);
-                const outcome = await take(selected, { into });
+                // Plain deletion checks again that nothing has been filed here in the meantime.
+                const outcome = await (targetOnly ? take(selected) : take(selected, { into }));
                 if (!outcome) return;
                 // One that stopped is still there, and the way back is in the message.
                 after.current = outcome === "stopped" ? id : next;
@@ -433,6 +454,7 @@ export function CategoriesScreen() {
                 <Input
                   id="mon-categories-field-0"
                   value={name}
+                  readOnly={money.saving}
                   onChange={(event) => setName(event.target.value)}
                   required
                 />
@@ -441,6 +463,7 @@ export function CategoriesScreen() {
             {dialog?.kind !== "delete" ? (
               <MoneySelect
                 label="Parent category"
+                disabled={money.saving}
                 value={parent}
                 onChange={setParent}
                 options={[
@@ -450,9 +473,10 @@ export function CategoriesScreen() {
                     .map((c) => ({ value: c.id, label: c.label })),
                 ]}
               />
-            ) : (
+            ) : targetOnly ? null : (
               <MoneySelect
                 label="Move them to"
+                disabled={money.saving}
                 value={replacement}
                 onChange={setReplacement}
                 options={[
@@ -484,6 +508,7 @@ export function CategoriesScreen() {
                 <label className="mon-checkbox-label">
                   <input
                     type="checkbox"
+                    disabled={money.saving}
                     checked={counted}
                     onChange={(event) => setCounts(event.target.checked)}
                   />
@@ -497,19 +522,21 @@ export function CategoriesScreen() {
               </p>
             )}
             {error && <p role="alert">{error}</p>}
-            <Button
-              type="submit"
-              variant={dialog?.kind === "delete" ? "destructive" : "default"}
-              disabled={money.saving}
-            >
-              {dialog?.kind === "delete"
-                ? replacement === READY
-                  ? "Delete category"
-                  : "Move and delete"
-                : dialog?.kind === "move"
-                  ? "Move category"
-                  : "Create category"}
-            </Button>
+            <FormActions>
+              <Button
+                type="submit"
+                variant={dialog?.kind === "delete" ? "destructive" : "default"}
+                disabled={money.saving}
+              >
+                {dialog?.kind === "delete"
+                  ? targetOnly || replacement === READY
+                    ? "Delete category"
+                    : "Move and delete"
+                  : dialog?.kind === "move"
+                    ? "Move category"
+                    : "Create category"}
+              </Button>
+            </FormActions>
           </form>
         )}
       </Modal>

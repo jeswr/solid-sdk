@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import {
   applyShoppingListOperations,
@@ -33,7 +35,10 @@ function pod(list: ShoppingListData = EMPTY_SHOPPING_LIST) {
   const store = {
     readShoppingList: vi.fn(async () => list),
     changeShoppingList: vi.fn(async (changes: Parameters<RecipeStore["changeShoppingList"]>[0]) => {
-      list = applyShoppingListOperations(list, changes);
+      list = applyShoppingListOperations(
+        list,
+        typeof changes === "function" ? changes(list) : changes,
+      );
       return list;
     }),
   };
@@ -158,7 +163,10 @@ it("keeps changes without a connection, also over a reload, and sends them once 
   await rest(15_000);
   expect(tries()).toBe(before + 2);
   store.changeShoppingList.mockReset().mockImplementation(async (changes) => {
-    const list = applyShoppingListOperations(now(), changes);
+    const list = applyShoppingListOperations(
+      now(),
+      typeof changes === "function" ? changes(now()) : changes,
+    );
     return list;
   });
   store.readShoppingList.mockReset().mockImplementation(async () => now());
@@ -184,6 +192,303 @@ it("shows another device's changes under its own", async () => {
   expect(state.getSnapshot().list.ownItems).toEqual(["Milk", "Tea"]);
   await rest(0);
   expect(state.getSnapshot()).toMatchObject({ waiting: 0, list: { ownItems: ["Milk", "Tea"] } });
+});
+
+const meal = "2026-12-21 extra soup";
+const carrots = "2026-12-21 carrots|2";
+const onion = "2026-12-21 onion|1";
+const addition = [amount(meal, 2), tick(carrots), tick(onion)];
+
+it.each([
+  "empty",
+  "refused",
+])("keeps a saved Undo when another tab's earlier read finishes %s", async (late) => {
+  const { store, now } = pod();
+  const [one, two] = [start(store), start(store)];
+  const read = Promise.withResolvers<ShoppingListData>();
+  store.readShoppingList.mockImplementationOnce(() => read.promise);
+  two.open();
+  expect(store.readShoppingList).toHaveBeenCalledOnce();
+  const undo = one.addRecipe(addition);
+  await rest();
+  expect(now().amounts[meal]).toBe(2);
+  if (late === "empty") read.resolve(EMPTY_SHOPPING_LIST);
+  else read.reject(new StorageError("forbidden", { method: "GET", url: session.storageUrl }));
+  await rest(0);
+  expect(undo?.()).toBe(true);
+  await rest();
+  expect(now()).toEqual(EMPTY_SHOPPING_LIST);
+  expect(two.getSnapshot().list).toEqual(EMPTY_SHOPPING_LIST);
+});
+
+it.each([
+  "each",
+  "together",
+  "device",
+])("undoes two saved servings edits newest first (%s)", async (when) => {
+  const { store } = pod();
+  if (when === "device") delete store.shoppingListUrl;
+  const state = start(store);
+  const undoTwo = state.addRecipe(addition);
+  await rest();
+  const undoThree = state.addRecipe([amount(meal, 3)]);
+  await rest();
+  expect(state.getSnapshot().list.amounts[meal]).toBe(3);
+  expect(undoThree?.()).toBe(true);
+  if (when === "each") await rest();
+  expect(state.getSnapshot().list.amounts[meal]).toBe(2);
+  expect(undoTwo?.()).toBe(true);
+  await rest();
+  expect(state.getSnapshot().list).toEqual(EMPTY_SHOPPING_LIST);
+  if (when !== "device") expect(await store.readShoppingList()).toEqual(EMPTY_SHOPPING_LIST);
+});
+
+it("cancels the unsent recipe alone, even after an offline attempt", async () => {
+  const { store, now } = pod({ ...EMPTY_SHOPPING_LIST, got: [carrots] });
+  const state = start(store);
+  store.changeShoppingList.mockRejectedValueOnce(new TypeError("offline"));
+  state.change([milk, amount(meal, 3)]);
+  const undo = state.addRecipe(addition);
+  await rest();
+  expect(localStorage.getItem(COPY)).toBeNull();
+  state.change([eggs]);
+  expect(undo?.()).toBe(true);
+  expect(state.getSnapshot().list.amounts[meal]).toBe(3);
+  await rest();
+  expect(now()).toEqual({ got: [carrots], amounts: { [meal]: 3 }, ownItems: ["Eggs", "Milk"] });
+});
+
+it("keeps a failed Add queued when its local copy was cleared mid-write", async () => {
+  const { store, now } = pod();
+  const state = start(store);
+  const wait = Promise.withResolvers<never>();
+  store.changeShoppingList.mockImplementationOnce(() => wait.promise);
+  state.addRecipe(addition);
+  await rest();
+  expect(store.changeShoppingList).toHaveBeenCalledOnce();
+  localStorage.removeItem(COPY);
+  wait.reject(new TypeError("offline"));
+  await rest();
+  expect(localStorage.getItem(COPY)).toBeNull();
+  expect(state.getSnapshot().waiting).toBe(3);
+  await state.retry();
+  expect(now()).toEqual({ ownItems: [], got: [carrots, onion], amounts: { [meal]: 2 } });
+});
+
+it("restores the servings before the successful write, including when another tab sent it", async () => {
+  const { store, now, put } = pod();
+  const [one, two] = [start(store), start(store)];
+  const undo = one.addRecipe(addition);
+  const before = { ownItems: ["Biscuits"], got: [carrots], amounts: { [meal]: 4 } };
+  put(before);
+  await two.retry();
+  expect(now().amounts[meal]).toBe(2);
+  expect(undo?.()).toBe(true);
+  await rest();
+  expect(now()).toEqual(before);
+});
+
+it("doesn't mistake a second sender for Undo when two tabs lack locks", async () => {
+  vi.stubGlobal("navigator", {});
+  const before = { ownItems: [], got: [carrots], amounts: { [meal]: 3 } };
+  const { store, now } = pod(before);
+  const save = store.changeShoppingList.getMockImplementation() as typeof store.changeShoppingList;
+  const wait = Promise.withResolvers<void>();
+  store.changeShoppingList.mockImplementationOnce(async (changes) => {
+    const result = await save(changes);
+    await wait.promise;
+    return result;
+  });
+  const [one, two] = [start(store), start(store)];
+  const undo = one.addRecipe(addition);
+  await rest();
+  await two.retry();
+  wait.resolve();
+  await rest();
+  expect(now().amounts[meal]).toBe(2);
+  expect(now().got).toContain(onion);
+  expect(undo?.()).toBe(true);
+  await rest();
+  expect(now()).toEqual(before);
+});
+
+it("keeps the first sender's receipt when a second sender finishes an unchanged retry", async () => {
+  vi.stubGlobal("navigator", {});
+  const before = { ownItems: [], got: [carrots], amounts: { [meal]: 3 } };
+  const { store, now } = pod(before);
+  const save = store.changeShoppingList.getMockImplementation() as typeof store.changeShoppingList;
+  const wait = Promise.withResolvers<void>();
+  store.changeShoppingList.mockImplementationOnce(async (changes) => {
+    await wait.promise;
+    return save(changes);
+  });
+  const [one, two] = [start(store), start(store)];
+  const undo = one.addRecipe(addition);
+  await rest();
+  await two.retry();
+  wait.resolve();
+  await rest();
+  expect(undo?.()).toBe(true);
+  await rest();
+  expect(now()).toEqual(before);
+});
+
+it.each([
+  { locks: true, close: false },
+  { locks: true, close: true },
+  { locks: false, close: false },
+  { locks: false, close: true },
+])("undoes the other tab's in-flight write (locks $locks, close $close)", async ({
+  locks,
+  close,
+}) => {
+  let turn = Promise.resolve();
+  const request = (_name: string, work: () => Promise<void>) => (turn = turn.then(work));
+  vi.stubGlobal("navigator", locks ? { locks: { request } } : {});
+  const before = { ownItems: [], got: [carrots], amounts: { [meal]: 3 } };
+  const { store, now } = pod(before);
+  const save = store.changeShoppingList.getMockImplementation() as typeof store.changeShoppingList;
+  const wait = Promise.withResolvers<void>();
+  store.changeShoppingList.mockImplementationOnce(async (changes) => {
+    await wait.promise;
+    return save(changes);
+  });
+  const [one, two] = [start(store), start(store)];
+  const undo = one.addRecipe(addition);
+  const sent = two.retry();
+  await rest(0);
+  expect(store.changeShoppingList).toHaveBeenCalledOnce();
+  expect(undo?.()).toBe(true);
+  if (close) one.dispose();
+  wait.resolve();
+  await sent;
+  await rest();
+  expect(now()).toEqual(before);
+  expect(readDevice(COPY)).not.toHaveProperty("adding");
+});
+
+it("sees a receipt in storage even before the other tab's storage event arrives", async () => {
+  const wait = Promise.withResolvers<void>();
+  const request = (_name: string, work: () => Promise<void>) => wait.promise.then(work);
+  vi.stubGlobal("navigator", { locks: { request } });
+  const before = { ownItems: [], got: [carrots], amounts: { [meal]: 3 } };
+  const { store, now } = pod(before);
+  const one = start(store);
+  const undo = one.addRecipe(addition);
+  const [{ id }] = JSON.parse(localStorage.getItem(QUEUE) ?? "[]");
+  expect(undo?.()).toBe(true);
+  const saved = await store.changeShoppingList(addition);
+  localStorage.setItem(
+    COPY,
+    JSON.stringify({
+      ...saved,
+      undo: [
+        { id, ...amount(meal, 3), expected: 2 },
+        { id, ...untick(onion) },
+      ],
+    }),
+  );
+  wait.resolve();
+  await rest(0);
+  await rest();
+  expect(now()).toEqual(before);
+});
+
+it("keeps a change made just before the addition in the same save", async () => {
+  const { store, now } = pod();
+  const state = start(store);
+  state.change([tick(carrots), amount(meal, 3)]);
+  const undo = state.addRecipe(addition);
+  await rest();
+  expect(now().amounts[meal]).toBe(2);
+  expect(undo?.()).toBe(true);
+  await rest();
+  expect(now()).toEqual({ ownItems: [], got: [carrots], amounts: { [meal]: 3 } });
+});
+
+it("undo during the write reverses only the fields that actually changed", async () => {
+  const before = { ownItems: [], got: [carrots], amounts: { [meal]: 2 } };
+  const { store, now } = pod(before);
+  const save = store.changeShoppingList.getMockImplementation() as typeof store.changeShoppingList;
+  const wait = Promise.withResolvers<void>();
+  store.changeShoppingList.mockImplementationOnce(async (changes) => {
+    await wait.promise;
+    return save(changes);
+  });
+  const state = start(store);
+  const undo = state.addRecipe(addition);
+  await rest();
+  expect(store.changeShoppingList).toHaveBeenCalledOnce();
+  expect(undo?.()).toBe(true);
+  expect(state.getSnapshot().waiting).toBe(0);
+  state.change([milk]);
+  wait.resolve();
+  await rest();
+  expect(now()).toEqual({ ...before, ownItems: ["Milk"] });
+  expect(store.changeShoppingList).toHaveBeenCalledTimes(2);
+  expect(state.getSnapshot().waiting).toBe(0);
+});
+
+it("undoing a second recipe uses the current amount when the first undo became stale", async () => {
+  const { store, now, put } = pod();
+  const state = start(store);
+  const undo = state.addRecipe(addition);
+  await rest();
+  expect(undo?.()).toBe(true);
+  put({ ...now(), amounts: { [meal]: 4 } });
+  const next = state.addRecipe([amount(meal, 5)]);
+  await rest();
+  expect(now().amounts[meal]).toBe(5);
+  expect(next?.()).toBe(true);
+  await rest();
+  expect(now().amounts[meal]).toBe(4);
+});
+
+it("leaves later serving changes alone even between Undo and the next write", async () => {
+  const { store, now, put } = pod();
+  const state = start(store);
+  const undo = state.addRecipe(addition);
+  await rest();
+  state.change([untick(onion)]);
+  expect(undo?.()).toBe(true);
+  put({ ...now(), amounts: { [meal]: 4 } });
+  await state.retry();
+  expect(now()).toEqual({ ownItems: [], got: [], amounts: { [meal]: 4 } });
+});
+
+it("doesn't restore servings someone took off the list while Undo waited", async () => {
+  const { store, put, now } = pod({ ...EMPTY_SHOPPING_LIST, amounts: { [meal]: 3 } });
+  const state = start(store);
+  const undo = state.addRecipe(addition);
+  await rest();
+  expect(undo?.()).toBe(true);
+  put({ ...now(), amounts: {} });
+  await rest();
+  expect(now()).toEqual(EMPTY_SHOPPING_LIST);
+});
+
+it("can undo a recipe on a device-only list, also after a later edit", () => {
+  const { store } = pod();
+  delete store.shoppingListUrl;
+  const state = start(store);
+  state.change([amount(meal, 3), tick(carrots)]);
+  const undo = state.addRecipe(addition);
+  state.change([amount(meal, 4)]);
+  expect(undo?.()).toBe(true);
+  expect(state.getSnapshot().list).toEqual({
+    ownItems: [],
+    got: [carrots],
+    amounts: { [meal]: 4 },
+  });
+});
+
+it("offers no undo if the recipe did not fit", () => {
+  const { store } = pod();
+  const state = start(store);
+  expect(
+    state.change(Array.from({ length: SHOPPING_LIST_LIMITS.keys }, (_, i) => tick(`w key ${i}`))),
+  ).toBe(true);
+  expect(state.addRecipe(addition)).toBeUndefined();
 });
 
 it("ignores a reading that a save or a later reading has overtaken", async () => {
@@ -300,9 +605,11 @@ it("shows and sends a change that the browser has no room for", async () => {
   try {
     expect(state.change([eggs])).toBe(true);
     expect(state.getSnapshot()).toMatchObject({ list: { ownItems: ["Eggs", "Milk"] }, waiting: 2 });
+    expect(state.getSnapshot().temporary).toBe(true);
     expect(onBusy).toHaveBeenLastCalledWith(true);
     await state.retry();
     expect(now().ownItems).toEqual(["Eggs", "Milk"]);
+    expect(state.getSnapshot().temporary).toBe(false);
     expect(onBusy).toHaveBeenLastCalledWith(false);
   } finally {
     more();
@@ -350,6 +657,29 @@ it("keeps the list on this device where the pod can't have one", async () => {
     got: ["own Milk"],
     amounts: { "2026-12-21 x": 2 },
   });
+});
+
+it("warns about a device-only list while it cannot outlive the tab", () => {
+  const { store } = pod();
+  delete store.shoppingListUrl;
+  const busy = vi.fn();
+  const state = start(store, busy);
+  const allow = full();
+  try {
+    state.change([milk]);
+    expect(state.getSnapshot().temporary).toBe(true);
+    expect(busy).toHaveBeenLastCalledWith(true);
+    const reopened = vi.fn();
+    const sameTab = start(store, reopened);
+    expect(sameTab.getSnapshot().list.ownItems).toEqual(["Milk"]);
+    expect(reopened).toHaveBeenCalledWith(true);
+  } finally {
+    allow();
+  }
+  state.change([eggs]);
+  expect(state.getSnapshot().temporary).toBe(false);
+  expect(busy).toHaveBeenLastCalledWith(false);
+  expect(start(store).getSnapshot().list.ownItems).toEqual(["Eggs", "Milk"]);
 });
 
 it("reads only what makes sense from this device", () => {

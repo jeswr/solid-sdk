@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** What Drive does to a document in a folder before it has looked up which document that is. */
 import "./drive-ui-dom";
@@ -20,6 +21,7 @@ import {
 } from "../src/apps/drive/state/documents";
 import type { DriveContextValue } from "../src/apps/drive/state/drive-context";
 import { leavingOf } from "../src/apps/drive/state/leaving";
+import { closePlacement, currentPlacement } from "../src/apps/drive/state/placement-offers";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -99,6 +101,35 @@ afterEach(async () => {
   refused = undefined;
   vi.clearAllMocks();
   localStorage.clear();
+});
+
+it("offers a document filed in a shared folder to the folder's people, and waits for a choice", async () => {
+  const folder = `${DRIVE}Lisbon/`;
+  await act(async () => {
+    await actions.place(
+      [{ url: BRIEF, name: "Harbour Map brief", kind: "file", app: "docs" }],
+      folder,
+    );
+  });
+  const offer = currentPlacement(drive.session);
+  expect(offer).toMatchObject({ folder, documents: [{ url: BRIEF, name: "Harbour Map brief" }] });
+  expect(offer?.audience?.people).toHaveLength(2);
+  expect(offer?.retry).toBeUndefined();
+  if (offer) closePlacement(offer);
+});
+
+it("offers a new spreadsheet made straight from a shared folder", async () => {
+  const folder = `${DRIVE}Work/`;
+  await act(async () => {
+    await actions.createDocument("sheets", folder);
+  });
+  const offer = currentPlacement(drive.session);
+  expect(offer).toMatchObject({
+    folder,
+    documents: [{ app: "sheets", name: "Untitled spreadsheet" }],
+  });
+  expect(offer?.audience?.people).toHaveLength(1);
+  if (offer) closePlacement(offer);
 });
 
 // These used to reach the file: a rename took its ending away, and with it the document's place.

@@ -65,6 +65,7 @@ export class MediaListChangedError extends TypeError {
 }
 const MAX_NAME = 500;
 const MAX_TEXT = 20_000;
+export const LIST_TEXT_LIMITS = { name: MAX_NAME, long: MAX_TEXT } as const;
 /** Far more than anyone reads, and still quick to save as one file. */
 export const MAX_LIST_ITEMS = 2000;
 

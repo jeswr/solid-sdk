@@ -358,7 +358,7 @@ Grid or list, and whether ticked items show, stay on each device, as they depend
 ## On a phone, and quick lists
 
 On a phone, Add image in the capture bar or the note toolbar opens the device's picture
-picker. Choose from Drive or Photos opens the Suite picker. The row with Close stays above
+picker. Photos or Drive opens the Suite picker. The row with Close stays above
 the keyboard while writing a new note.
 
 On a touch screen, Take a photo in the capture bar and in the note toolbar opens the camera

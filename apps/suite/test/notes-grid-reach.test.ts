@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
+import { QUEUED_NOTE_PREFIX } from "../src/apps/notes/lib/offline/capture-queue";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({ context: {} as Record<string, unknown> }));
@@ -89,6 +91,30 @@ beforeEach(() => {
   };
 });
 afterEach(() => Reflect.deleteProperty(globalThis, "IntersectionObserver"));
+
+it("shows only this device's new notes before a first read and when the list is unavailable", async () => {
+  const local = note(1, {
+    url: `https://pod.example/notes/${QUEUED_NOTE_PREFIX}first.ttl`,
+    etag: null,
+  });
+  const refresh = vi.fn();
+  Object.assign(mocks.context, { notes: [local, note(2)], active: { loading: true }, refresh });
+  const ui = await mount(render());
+  expect(cards()).toBe(1);
+  expect(document.querySelector(".notes-card")?.textContent).toContain("Saved on this device");
+  expect(document.body.textContent).toContain("Loading your other notes");
+  mocks.context.active = { error: new Error("Offline") };
+  await ui.render(render());
+  expect(cards()).toBe(1);
+  expect(document.body.textContent).toContain("Your other notes couldn't be loaded");
+  expect(document.body.textContent).not.toContain("Note 2");
+  await click(button("Retry"));
+  expect(refresh).toHaveBeenCalledOnce();
+  mocks.context.active = { data: [note(2)] };
+  await ui.render(render());
+  expect(cards()).toBe(2);
+  expect(document.body.textContent).not.toContain("Your other notes couldn't be loaded");
+});
 
 it("draws a long list as far as it is read, and starts again in another view", async () => {
   const ui = await mount(render());

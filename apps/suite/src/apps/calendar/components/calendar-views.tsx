@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -26,6 +27,7 @@ import {
   useState,
 } from "react";
 import { dateLocale } from "@/lib/dates";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { movedOn } from "@/shell/focus-keeper";
 import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
@@ -146,7 +148,7 @@ export function EventButton({
     >
       <span className="cal-event-title">
         {chip && <span className="cal-chip-time">{eventTime(event.data).split("–")[0]} </span>}
-        {event.data.name}
+        <bdi>{event.data.name}</bdi>
         {compact && `, ${eventTime(event.data).split("–")[0]}`}
       </span>
       {/* Separates the title from the time in the button's text, as its aria-label does. */}
@@ -181,7 +183,7 @@ function DragGhost({
       style={{ ...style, "--cal-ghost": drag.occurrence.calendar.colour } as CSSProperties}
     >
       <span className="cal-event-title">
-        {drag.occurrence.data.name}
+        <bdi>{drag.occurrence.data.name}</bdi>
         {compact && `, ${time.split("–")[0]}`}
       </span>
       {!compact && <span className="cal-event-time">{time}</span>}
@@ -194,6 +196,7 @@ function countLabel(events: number, tasks: number): string {
   return count(events, "event") + count(tasks, "task");
 }
 function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }) {
+  const horizontal = useHorizontalStep();
   const { date, navigate, weekStart } = useCalendarNavigation();
   const editing = useCalendarEditing();
   const value = localDate(date);
@@ -338,8 +341,8 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
     if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement)
       return;
     let next: string;
-    if (event.key === "ArrowRight") next = addDays(key, 1);
-    else if (event.key === "ArrowLeft") next = addDays(key, -1);
+    const step = horizontal(event.key);
+    if (step) next = addDays(key, step);
     else if (event.key === "ArrowDown") next = addDays(key, 7);
     else if (event.key === "ArrowUp") next = addDays(key, -7);
     else if (event.key === "Home")

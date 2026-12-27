@@ -1,9 +1,11 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Comments by people who may read a board but not draw on it: files beside the board that are
 // taken into it by someone who may, and the access that lets them be left there.
+
 import { emptyScene, type Scene } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   HEARD_KEY,
   hear,
@@ -22,6 +24,7 @@ import {
   withoutComments,
   withThreads,
 } from "../src/apps/whiteboard/lib/comments";
+import { QUIET_LOOK_MS } from "../src/apps/whiteboard/lib/look";
 import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
 import { BoardRemarks, remarksOf, type Waiting } from "../src/apps/whiteboard/lib/remarks";
 import { BoardSharingAdapter } from "../src/apps/whiteboard/lib/sharing";
@@ -171,6 +174,26 @@ it("leaves comments in the folder beside the board, and clears them away", async
   await remarks.clear([...found.map(({ name }) => name), "gone.json"]);
   expect(await remarks.list()).toEqual(all());
 });
+it("clears only the comment versions that were read into the board", async () => {
+  const { fetch } = pod();
+  await putFolder(fetch as Fetch);
+  const personal = `${FOLDER}personal.json`;
+  const body = JSON.stringify({ notes: "Keep these words" });
+  const put = (url: string) =>
+    fetch(url, { method: "PUT", body, headers: { "content-type": "application/json" } });
+  await put(personal);
+  const remarks = new BoardRemarks(FOLDER, fetch as Fetch);
+  await remarks.post(question);
+  const {
+    remarks: [found],
+  } = (await remarks.list()) as Waiting;
+  if (!found) throw new Error("Expected a comment");
+  const replaced = `${FOLDER}${found.name}`;
+  await put(replaced);
+  await remarks.clear([found.name, ...remarks.useless()]);
+  for (const file of [personal, replaced]) expect(await (await fetch(file)).text()).toBe(body);
+});
+
 it("ignores what is no comment, and waits for one that is out of reach", async () => {
   const { fetch } = pod();
   await putFolder(fetch as Fetch);
@@ -411,18 +434,98 @@ it("sends an answer only after what it answers", async () => {
   await post.send(other);
   expect(box.post).toHaveBeenLastCalledWith(other);
 });
+it("returns the whole waiting conversation when its first post is refused", async () => {
+  const post = new RemarkPost(box, told, board);
+  box.post.mockRejectedValueOnce(new TypeError("offline"));
+  await post.send(question);
+  await post.send(answer);
+  const unrelated = {
+    ...answer,
+    message: { ...answer.message, id: "other" },
+    place: { ...answer.place, id: "elsewhere" },
+  };
+  box.post.mockRejectedValueOnce(new TypeError("offline"));
+  await post.send(unrelated);
+  box.post.mockRejectedValueOnce(fail("forbidden"));
+  expect(await post.settle()).toBe(true);
+  expect(told.refused.mock.calls).toEqual([[question], [answer]]);
+  expect(box.post.mock.calls).toEqual([[question], [unrelated], [question], [unrelated]]);
+});
+it("returns a waiting reply when its folder is no longer available", async () => {
+  const post = new RemarkPost(box, told, board);
+  box.post.mockRejectedValueOnce(new TypeError("offline")).mockRejectedValueOnce(fail("not-found"));
+  await post.send(answer);
+  box.list.mockResolvedValueOnce(null);
+  await post.look();
+  expect(told.refused).toHaveBeenCalledWith(answer);
+  expect(post.unsent).toBe(false);
+});
+it("releases the local copy only on delivery or when the same words are found in the same conversation", async () => {
+  const post = new RemarkPost(box, told, board);
+  const received = vi.fn();
+  await post.send(question, received);
+  expect(received).toHaveBeenCalledOnce();
+  box.post.mockRejectedValue(new TypeError("offline"));
+  await post.send(answer, received);
+  box.list.mockResolvedValueOnce(
+    all(
+      { ...answer, place: { ...answer.place, id: "elsewhere" } },
+      { ...answer, message: { ...answer.message, by: OWNER } },
+      { ...answer, message: { ...answer.message, text: "Different" } },
+    ),
+  );
+  await post.look();
+  expect(received).toHaveBeenCalledOnce();
+  expect(post.unsent).toBe(true);
+  box.list.mockResolvedValue(all(answer));
+  await post.look();
+  await post.look();
+  expect(received).toHaveBeenCalledTimes(2);
+  expect(post.unsent).toBe(false);
+});
 it("looks one at a time, and less often while there is no folder", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+  onTestFinished(() => clock.mockRestore());
   const post = new RemarkPost(box, told, board);
   box.list.mockResolvedValue(null);
   await Promise.all([post.look(), post.look()]);
   expect(box.list).toHaveBeenCalledTimes(1);
   for (let i = 0; i < 20; i++) await post.look();
   expect(box.list).toHaveBeenCalledTimes(1);
+  clock.mockReturnValue(QUIET_LOOK_MS);
   await post.look();
   expect(box.list).toHaveBeenCalledTimes(2);
   box.list.mockRejectedValueOnce(new TypeError("offline"));
   for (let i = 0; i < 20; i++) await post.look();
+  clock.mockReturnValue(2 * QUIET_LOOK_MS);
   await expect(post.look()).rejects.toThrow("offline");
+});
+
+it("collects a first comment on the next quiet check, even after the page was hidden", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(5);
+  onTestFinished(() => clock.mockRestore());
+  const post = new RemarkPost(box, told, board);
+  box.list.mockResolvedValueOnce(null).mockResolvedValueOnce(all(question));
+  await post.look();
+  clock.mockReturnValue(5 + QUIET_LOOK_MS - 1);
+  await post.look();
+  expect(box.list).toHaveBeenCalledTimes(1);
+  clock.mockReturnValue(5 + QUIET_LOOK_MS);
+  await post.look();
+  expect(told.found).toHaveBeenCalledWith(all(question));
+  await post.look();
+  expect(box.list).toHaveBeenCalledTimes(3);
+});
+
+it("checks a waiting comment straight away when a new folder becomes available", async () => {
+  const post = new RemarkPost(box, told, board);
+  box.list.mockResolvedValueOnce(null);
+  await post.look();
+  box.post.mockRejectedValueOnce(new TypeError("offline"));
+  await post.send(question);
+  await post.look();
+  expect(box.post).toHaveBeenCalledTimes(2);
+  expect(post.unsent).toBe(false);
 });
 
 /** The demo pod, keeping a board, with a way to make requests fail. */

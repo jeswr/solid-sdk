@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY GPT-6.3 Astra
 import "./helpers/british-dates";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -21,8 +23,10 @@ const mocks = vi.hoisted(() => ({
   query: "",
   extra: {} as Record<string, string>,
   router: { replace: vi.fn(), push: vi.fn() },
-  /** Settings > Offline as the shell's preferences report it; undefined: no shell. */
-  preferences: undefined as undefined | { ready: boolean; preferences: { offline: boolean } },
+  /** Account settings, or no shell around the calendar. */
+  preferences: undefined as
+    | undefined
+    | { ready: boolean; preferences: { offline: boolean; weekStart?: number | null } },
 }));
 vi.mock("@/shell/settings/preferences", async (original) => ({
   ...(await original<typeof import("../src/shell/settings/preferences")>()),
@@ -133,6 +137,27 @@ async function settle() {
     await new Promise((resolve) => setTimeout(resolve, 80));
   });
 }
+it("uses the shared week start only while the account has chosen one", async () => {
+  const view = await mount(screen());
+  try {
+    const first = () => view.host.querySelector('[data-slot$=":0"]')?.getAttribute("data-slot");
+    await settle();
+    expect(first()).toBe("2026-10-26:0");
+    for (const [weekStart, date] of [
+      [0, "2026-11-01"],
+      [6, "2026-10-31"],
+      [null, "2026-10-26"],
+    ] as const) {
+      mocks.preferences = { ready: true, preferences: { offline: true, weekStart } };
+      await view.render(screen());
+      await settle();
+      expect(first()).toBe(`${date}:0`);
+    }
+  } finally {
+    await view.unmount();
+  }
+});
+
 function buttons(host: HTMLElement, title: string) {
   return [...host.querySelectorAll<HTMLButtonElement>("button.cal-event")].filter((button) =>
     (button.getAttribute("aria-label") ?? button.textContent ?? "").startsWith(title),
@@ -192,6 +217,22 @@ it("renders week recurrence, filters Work everywhere and persists visibility per
   expect(
     mounted.host.querySelector('.cal-month [data-day="2026-11-01"]')?.getAttribute("aria-label"),
   ).toBe("Sunday, 1 November 2026, 9 events");
+});
+it("moves to the next day on the left of a right-to-left month, and back on the right", async () => {
+  const { DirectionProvider } = await import("@jeswr/suite-ui");
+  mocks.path = "/calendar/month";
+  const mounted = await mount(h(DirectionProvider, { dir: "rtl", children: screen("month") }));
+  await settle();
+  const day = mounted.host.querySelector<HTMLElement>(
+    '.cal-month [data-day="2026-11-02"]',
+  ) as HTMLElement;
+  await act(() => day.focus());
+  await key(day, "ArrowLeft");
+  expect(document.activeElement?.getAttribute("data-day")).toBe("2026-11-03");
+  await key(document.activeElement as HTMLElement, "ArrowDown");
+  expect(document.activeElement?.getAttribute("data-day")).toBe("2026-11-10");
+  await key(document.activeElement as HTMLElement, "ArrowRight");
+  expect(document.activeElement?.getAttribute("data-day")).toBe("2026-11-09");
 });
 it("moves month focus, handles date navigation and opens quick-create", async () => {
   mocks.path = "/calendar/month";
@@ -710,6 +751,121 @@ const submitForm = (host: HTMLElement) =>
       .querySelector("form")
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
+it("explains how to recover a draft when a private email link is reopened in another tab", async () => {
+  mocks.path = "/calendar/e/new";
+  mocks.extra = { fromMail: "another-tab" };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  expect(editor.textContent).toMatch(/open it in Mail and choose Create event again/);
+  expect(editor.querySelector<HTMLInputElement>("#cal-event-title")?.value).toBe("");
+});
+
+it("shows a named link when turning a message into an event, even when editing it again", async () => {
+  await withoutCalendars();
+  const account = mocks.session as PodSession;
+  const thread = `${window.location.origin}/mail/t/YWJj`;
+  const line = `From this email: ${thread}`;
+  const href = mailDraftLink(account, {
+    name: "Lunch",
+    description: `At noon?\n\n${line}`,
+    people: "hi@example.org",
+  });
+  const { pathname, searchParams } = new URL(href, window.location.origin);
+  mocks.path = pathname;
+  mocks.extra = Object.fromEntries(searchParams);
+  const mounted = await mount(
+    h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }),
+  );
+  await vi.waitFor(async () => {
+    await settle();
+    expect(document.querySelector<HTMLInputElement>("#cal-event-title")?.value).toBe("Lunch");
+  });
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  const invited = () => editor.querySelector('[aria-label="Email invitations"]');
+  expect(invited()?.textContent).toContain("hi@example.org");
+  expect(editor.textContent).toContain("Guests don't see the email.");
+  expect(editor.querySelector<HTMLTextAreaElement>("#cal-email")?.value).toBe("At noon?");
+  const emailField = editor.querySelector<HTMLTextAreaElement>("#cal-email");
+  expect(emailField?.labels?.[0]?.textContent?.trim()).toBe("Email text");
+  expect(emailField?.labels?.[0]?.control).toBe(emailField);
+  expect(editor.querySelector("a")?.textContent).toBe("Open the email");
+  await submitForm(editor);
+  expect(guestDialog().textContent).toContain("Lunch");
+  expect(guestDialog().textContent).not.toMatch(/At noon|mail\/t\//);
+  await pressIn(guestDialog(), "Keep editing");
+  await click(editor.querySelector('[aria-label="Remove hi@example.org"]') as HTMLElement);
+  expect(invited()).toBeNull();
+  await submitForm(editor);
+  await settle();
+  const [created] = await calendarIO(account.fetch, account.storageUrl).eventsInRange(
+    `${DEMO_ROOT}calendar/my-calendar/`,
+    new Date(Date.now() - 2 * 86_400_000),
+    new Date(Date.now() + 2 * 86_400_000),
+  );
+  if (!created) throw new Error("Missing event");
+  expect(created.data.description).toBe(`At noon?\n\n${line}`);
+  expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
+  mocks.path = `/calendar/e/${encodeRef(created.url)}`;
+  mocks.extra = {};
+  await mounted.render(
+    h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: encodeRef(created.url) }) }),
+  );
+  await settle();
+  const again = document.querySelector(".cal-editor-page") as HTMLElement;
+  expect(again.querySelector("a")?.getAttribute("href")).toBe(thread);
+  expect(again.querySelector<HTMLTextAreaElement>("#cal-email")?.value).toBe("At noon?");
+  expect(again.querySelector("details")?.open).toBe(false);
+  expect(again.querySelector<HTMLTextAreaElement>("#cal-event-description")?.value).toBe(line);
+});
+
+it.each([
+  "all day",
+  "repeats",
+])("emails guests the dates that Events can't hold and keeps the addresses off the calendar (%s)", async (kind) => {
+  await withoutCalendars();
+  const account = mocks.session as PodSession;
+  const { editor, input, title } = await guestForm({ cal: "", description: "My own notes" });
+  await changeField(title, "Trip");
+  if (kind === "all day") await click(editor.querySelector('[aria-label="All day"]') as Element);
+  else await changeField(title, "Trip every Monday");
+  await changeField(input, "unfinished@");
+  await submitForm(editor);
+  expect(editor.querySelector('[role="alert"]')?.textContent).toMatch(/add the guest/i);
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  for (const address of ["first@example.org", "other@example.org"]) {
+    await changeField(input, address);
+    await pressIn(editor, `Add ${address} by email`);
+  }
+  expect(editor.textContent).toContain("Your description stays here.");
+  await submitForm(editor);
+  await settle();
+  const dialog = guestDialog();
+  expect(dialog.textContent).toContain("Event saved");
+  expect(dialog.textContent).not.toContain("link");
+  let opened = "";
+  const click_ = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    opened = this.href;
+  });
+  await pressIn(dialog, "Email guests");
+  click_.mockRestore();
+  const mail = new URL(opened);
+  expect(mail.searchParams.get("bcc")).toBe("first@example.org,other@example.org");
+  expect(mail.searchParams.get("subject")).toContain("Trip");
+  expect(mail.searchParams.get("body")).not.toContain("My own notes");
+  if (kind === "repeats") expect(mail.searchParams.get("body")).toContain("Weekly");
+  const events = await calendarIO(account.fetch, account.storageUrl).eventsInRange(
+    `${DEMO_ROOT}calendar/my-calendar/`,
+    new Date("2027-01-04"),
+    new Date("2027-01-05"),
+  );
+  expect(events.map((e) => e.data.name)).toEqual(["Trip"]);
+  expect(JSON.stringify(events)).not.toContain("first@example.org");
+  expect(await (await guestRecords("my-calendar")).repo.list()).toEqual([]);
+});
+
 it("saves the first event of an empty account in a new My calendar, made once", async () => {
   const editor = await newFirstEvent();
   const account = mocks.session as PodSession;
@@ -3738,9 +3894,9 @@ it("reads Mail's private suggestions once, together, into the actual event edito
     await settle();
     expect(title()?.value).toBe("Harbour lunch tomorrow at 4");
   });
-  expect(editor()?.querySelector("textarea")?.value).toBe(
-    "Bring a coat.\n\nOpen the email: https://suite.example/mail/t/abc",
-  );
+  const text = (id: string) => editor()?.querySelector<HTMLTextAreaElement>(id)?.value;
+  expect(text("#cal-email")).toBe("Bring a coat.");
+  expect(text("#cal-event-description")).toMatch(/\/mail\/t\/abc$/);
   expect(editor()?.textContent).toContain("noel@example.org");
   expect(guestDialog()).toBeNull();
   expect(readMailDraft(session, "event", url.searchParams)).toBeUndefined();

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
@@ -147,13 +148,17 @@ afterEach(() => {
 describe("pod preference helpers (sst-85f3)", () => {
   it("syncs account-wide keys and keeps device choices local", () => {
     expect(isPodSyncedKey("rail")).toBe(true);
+    expect(isPodSyncedKey("weekStart")).toBe(true);
     expect(isPodSyncedKey("locale")).toBe(false);
     expect(isPodSyncedKey("desktop")).toBe(false);
     const synced = podPreferences(defaultPreferences);
     expect(synced).toHaveProperty("theme", "system");
+    expect(synced).toHaveProperty("weekStart", null);
     expect(synced).not.toHaveProperty("offline");
   });
   it("parses only the synced keys present, falling back per field", () => {
+    expect(podPreferencesSchema.parse({ weekStart: 0 })).toEqual({ weekStart: 0 });
+    expect(podPreferencesSchema.parse({ weekStart: 7 })).toEqual({ weekStart: null });
     expect(podPreferencesSchema.parse(null)).toBeNull();
     expect(podPreferencesSchema.parse([1])).toBeNull();
     expect(podPreferencesSchema.parse({ theme: "dark", locale: "fr", density: "huge" })).toEqual({

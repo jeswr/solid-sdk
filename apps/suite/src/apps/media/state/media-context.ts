@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import type { MediaEntry, MediaList, MediaRecord } from "@jeswr/solid-media-log";
 import { createContext, useContext } from "react";
@@ -6,6 +7,7 @@ import type { ListActions } from "../components/list-actions";
 import type { MediaFiles } from "../lib/pod-files";
 import type { ListSnapshot } from "./list-store";
 import type { ReviewDrafts } from "./review-drafts";
+import type { SharingSnapshot } from "./sharing-store";
 
 export interface MediaContextValue {
   records: MediaRecord[];
@@ -40,6 +42,14 @@ export interface MediaContextValue {
   addToLists: (records: readonly MediaRecord[]) => void;
   /** Add something new to the shelf, and then to this list. */
   addForList: (list: MediaList, title: string) => void;
+  /** The person's lists that others can open. */
+  shared: SharingSnapshot;
+  /** Check for sharing before deletion, including on the first visit to this page. */
+  checkSharing: (list: MediaList) => Promise<boolean>;
+  /** Choose who can open a list. Resolves once that can be chosen, or has said why it can't. */
+  share: (list: MediaList) => Promise<void>;
+  /** Close a list to everyone else. Resolves to whether that is done; if not, says so. */
+  stopSharing: (list: MediaList) => Promise<boolean>;
   /** Where the shelf was left, for the way back from an item. */
   shelfAddress: string;
 }

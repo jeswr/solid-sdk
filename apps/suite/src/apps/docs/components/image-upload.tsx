@@ -2,11 +2,14 @@
 // AUTHORED-BY Codex
 "use client";
 import { Button, Input, Popover } from "@jeswr/suite-ui";
+import { NodeSelection, type Selection } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { chooseFiles } from "@/shell/pickers/pick";
 import type { RichImageTransfer } from "../editor/image-transfer";
+import { newUndoStep, picturePosition, queuePicture } from "../editor/insert-pictures";
 import type { DocumentPersistence } from "../editor/persistence";
+import { pictureOwner } from "../editor/picture-queue";
 import { imageCaption } from "../lib/editor/image-figure";
 import { uploadPodImage } from "../lib/editor/image-upload";
 import { insertionAnchor } from "../lib/editor/insertion-anchor";
@@ -47,6 +50,7 @@ export function ImageUpload({
   const file = transfer?.images[index]?.file ?? initialFile ?? replacement;
   // Captions are for one image: not offered while a rich paste walks through its images.
   const captioned = figure && !transfer;
+  const [original] = useState(() => editor.getAttributes("image"));
   const [caption, setCaption] = useState(
     initialFile ? "" : (imageCaption(editor.getAttributes("image").caption) ?? ""),
   );
@@ -56,8 +60,10 @@ export function ImageUpload({
   // A picture in a document may stay without a description.
   const optional = captioned;
   const describe = () => (decorative ? "" : alt.trim() || null);
-  const [decorative, setDecorative] = useState(false);
-  const [state, setState] = useState<"idle" | "uploading" | "error">("idle");
+  const [decorative, setDecorative] = useState(
+    () => captioned && !initialFile && original.alt === "",
+  );
+  const [state, setState] = useState<"idle" | "uploading" | "error" | "changed">("idle");
   const selectionAnchor = useRef<ReturnType<typeof insertionAnchor> | undefined>(undefined);
   const insertFragment = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
@@ -76,6 +82,21 @@ export function ImageUpload({
       insertFragment.current = undefined;
     };
   }, [editor, transfer]);
+  useEffect(() => {
+    // A replacement without a stable document identity cannot safely be
+    // queued. Its original stays in the document until this upload succeeds.
+    if (!replacement || state !== "uploading") return;
+    const hold = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", hold);
+    return () => window.removeEventListener("beforeunload", hold);
+  }, [replacement, state]);
+  const unchanged = (target?: Selection): target is NodeSelection =>
+    target instanceof NodeSelection &&
+    target.node.type.name === "image" &&
+    editor.isEditable &&
+    !runtime?.readOnly &&
+    runtime?.session.active?.() !== false &&
+    ["src", "alt", "caption"].every((field) => original[field] === target.node.attrs[field]);
   const cancel = () => {
     // Keep the rich text and completed uploads if the user declines the remaining images.
     for (const image of transfer?.images.slice(index) ?? [])
@@ -85,6 +106,38 @@ export function ImageUpload({
   };
   const upload = async () => {
     if (!optional && describe() === null) return;
+    if (captioned && runtime && !initialFile) {
+      const target = selectionAnchor.current?.selection;
+      // A mapped position can now hold another picture. Leave the form open
+      // so the writer can copy their text, including if the caption changed.
+      if (!unchanged(target)) {
+        setState("changed");
+        return;
+      }
+      // Older items without a stable identity need to finish the upload in
+      // this tab. There is no safe way to resume them at a reused address.
+      const { stored } = runtime;
+      if (!replacement || (stored && pictureOwner(runtime.session, stored))) {
+        try {
+          const details = {
+            ...target.node.attrs,
+            alt: describe(),
+            caption: imageCaption(caption),
+            ...(replacement && stored && { src: queuePicture(runtime, stored, replacement) }),
+          };
+          newUndoStep(editor);
+          const tr = editor.state.tr.setNodeMarkup(target.from, undefined, details);
+          if (target.eq(editor.state.selection))
+            tr.setSelection(NodeSelection.create(tr.doc, target.from));
+          editor.view.dispatch(tr);
+          newUndoStep(editor);
+          close();
+        } catch {
+          setState("error");
+        }
+        return;
+      }
+    }
     if (!file) {
       // Mutations retain the selection; EditorPopoverContent alone restores
       // focus on close, respecting outside interactions during an upload.
@@ -117,6 +170,15 @@ export function ImageUpload({
         );
       }
       if (editor.isDestroyed) return;
+      if (replacement && !unchanged(anchor.selection)) {
+        if (
+          anchor.selection instanceof NodeSelection ||
+          picturePosition(editor, String(original.src)) !== undefined
+        )
+          setState("changed");
+        else close();
+        return;
+      }
       if (transfer) {
         for (const element of transfer.images[index]?.elements ?? []) {
           element.setAttribute("src", src);
@@ -157,15 +219,15 @@ export function ImageUpload({
         if (!open && state !== "uploading") cancel();
       }}
     >
-      <SelectionAnchor editor={editor} />
+      <SelectionAnchor editor={editor} formHeight={captioned ? 490 : undefined} />
       <EditorPopoverContent
         editor={editor}
         aria-label="Image alt text"
-        className={className}
+        className={captioned ? `docs-image-details ${className ?? ""}` : className}
         // A click elsewhere would throw away the picture that is waiting here, and choosing one in
         // the file picker is part of this form.
         onInteractOutside={(event) => {
-          if (file || inDialog(event.target)) event.preventDefault();
+          if (file || state === "changed" || inDialog(event.target)) event.preventDefault();
         }}
       >
         <form
@@ -183,6 +245,7 @@ export function ImageUpload({
           )}
           <label htmlFor={`${id}-alt`}>Describe this image for people who can't see it</label>
           <Input
+            dir="auto"
             id={`${id}-alt`}
             autoFocus
             required={!decorative && !optional}
@@ -203,6 +266,7 @@ export function ImageUpload({
             <>
               <label htmlFor={`${id}-caption`}>Caption (optional)</label>
               <Input
+                dir="auto"
                 id={`${id}-caption`}
                 maxLength={500}
                 disabled={state === "uploading"}
@@ -244,10 +308,15 @@ export function ImageUpload({
               Uploading image…
             </div>
           )}
+          {state === "changed" && (
+            <p role="alert">This picture has changed. Copy your text before closing.</p>
+          )}
           {state === "error" && <p role="alert">We couldn't upload this image. Try again.</p>}
           <Button
             type="submit"
-            disabled={state === "uploading" || (!optional && describe() === null)}
+            disabled={
+              state === "uploading" || state === "changed" || (!optional && describe() === null)
+            }
           >
             {state === "error"
               ? "Retry"
@@ -259,8 +328,8 @@ export function ImageUpload({
                     ? "Save image details"
                     : "Save alt text"}
           </Button>
-          <Button variant="ghost" disabled={state === "uploading"} onClick={cancel}>
-            {state === "error" ? "Remove" : "Cancel"}
+          <Button type="button" variant="ghost" disabled={state === "uploading"} onClick={cancel}>
+            {state === "error" ? "Remove" : state === "changed" ? "Close" : "Cancel"}
           </Button>
         </form>
       </EditorPopoverContent>

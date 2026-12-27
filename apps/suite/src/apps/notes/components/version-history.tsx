@@ -42,7 +42,7 @@ function NoteVersionPreview({
   );
   return (
     <section className="notes-version-preview" aria-label="Version content">
-      <h3>{title || "Untitled note"}</h3>
+      <h3 dir="auto">{title || "Untitled note"}</h3>
       <div className="notes-editor">
         <EditorContent editor={editor} />
       </div>

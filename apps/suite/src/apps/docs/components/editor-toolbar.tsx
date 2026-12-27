@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -33,6 +34,7 @@ import {
   Table2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import type { EditorAction } from "../editor/actions";
 import { focusDocument } from "../editor/focus";
 import { indentDocument } from "../editor/formatting";
@@ -218,6 +220,7 @@ export function EditorToolbar({
   const active = useRef<HTMLElement | null>(null);
   const pending = useRef<(() => void) | null>(null);
   const [width, setWidth] = useState(0);
+  const horizontal = useHorizontalStep();
   const compact = width < 600;
   const [touch, setTouch] = useState(false);
   useEffect(() => setTouch(!!window.matchMedia?.("(pointer: coarse)").matches), []);
@@ -348,7 +351,7 @@ export function EditorToolbar({
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Zoom</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           {ZOOMS.map((value) => (
             <DropdownMenuItem key={value} onSelect={choose(() => setZoom(value))}>
               {value}%
@@ -361,12 +364,12 @@ export function EditorToolbar({
   groups.push({
     label: "Paragraph style",
     section: "style",
-    width: compact ? 78 : 126,
+    width: compact ? 88 : 126,
     control: <BlockSelect editor={editor} />,
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Paragraph style</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           {actions
             .filter((action) =>
               [
@@ -391,7 +394,7 @@ export function EditorToolbar({
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Font family</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           {FONT_FAMILIES.map((font) => (
             <DropdownMenuItem
               key={font.value}
@@ -409,12 +412,12 @@ export function EditorToolbar({
   groups.push({
     label: "Font size",
     section: "size",
-    width: 100,
+    width: touch ? 134 : 114,
     control: <FontSizeControl editor={editor} />,
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Font size</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           <div className="docs-size-menu">
             <FontSizeControl editor={editor} />
           </div>
@@ -481,7 +484,7 @@ export function EditorToolbar({
       overflow: (
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>Table</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>{items}</DropdownMenuSubContent>
+          <DropdownMenuSubContent className="docs-editor-menu">{items}</DropdownMenuSubContent>
         </DropdownMenuSub>
       ),
     });
@@ -508,7 +511,9 @@ export function EditorToolbar({
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Text alignment</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>{align.map(menuAction)}</DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
+          {align.map(menuAction)}
+        </DropdownMenuSubContent>
       </DropdownMenuSub>
     ),
   });
@@ -524,7 +529,7 @@ export function EditorToolbar({
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Line and paragraph spacing</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           <SpacingItems editor={editor} choose={choose} />
         </DropdownMenuSubContent>
       </DropdownMenuSub>
@@ -602,8 +607,7 @@ export function EditorToolbar({
             ? 0
             : event.key === "End"
               ? available.length - 1
-              : (index + (event.key === "ArrowRight" ? 1 : -1) + available.length) %
-                available.length;
+              : (index + horizontal(event.key) + available.length) % available.length;
         const target = available[next];
         if (target) {
           rove(target);
@@ -629,7 +633,7 @@ export function EditorToolbar({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          align="end"
+          align={compact ? "start" : "end"}
           className="docs-more-menu docs-editor-menu"
           onCloseAutoFocus={afterClose}
         >

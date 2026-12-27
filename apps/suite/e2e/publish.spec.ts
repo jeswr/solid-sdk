@@ -1,18 +1,50 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
+import { editSavedPod, savedSnapshot } from "./demo-storage";
+import { capture, demo } from "./forms-publish";
+import { historySettled } from "./history";
 
-test.beforeEach(({ page }) => seedDemoSession(page));
-async function audit(page: Page) {
-  await fadedIn(page);
-  const result = await new AxeBuilder({ page }).analyze();
+test.beforeEach(demo);
+async function checkPage(page: Page, separateFrames = false) {
+  const builder = new AxeBuilder({ page });
+  if (separateFrames) builder.setLegacyMode(true).options({ iframes: false });
+  const result = await builder.analyze();
   expect(
     result.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
   ).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+async function audit(page: Page) {
+  await fadedIn(page);
+  const preview = page.getByRole("dialog").locator('iframe[sandbox="allow-same-origin"]');
+  if (!(await preview.count())) return checkPage(page);
+
+  // The preview sandbox blocks timers used by axe. Check the dialog in place and
+  // run the same rules on the rendered document at the frame's actual size.
+  const { html, width, height } = await preview.evaluate((frame: HTMLIFrameElement) => {
+    if (!frame.contentDocument) throw new Error("The preview is not ready");
+    return {
+      html: frame.contentDocument.documentElement.outerHTML,
+      width: frame.clientWidth,
+      height: frame.clientHeight,
+    };
+  });
+  expect(html).not.toMatch(/<script/i);
+  await checkPage(page, true);
+  const copy = await page.context().newPage();
+  try {
+    await copy.setViewportSize({ width, height });
+    const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`;
+    await copy.setContent(`<!doctype html>${html.replace("<head>", `<head>${policy}`)}`);
+    await checkPage(copy);
+  } finally {
+    await copy.close();
+  }
 }
 const button = (page: Page | Locator, name: string | RegExp) =>
   page.getByRole("button", { name, exact: typeof name === "string" });
@@ -218,21 +250,83 @@ test("an empty new post leaves nothing behind", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Drafts" }).getByRole("listitem")).toHaveCount(1);
 });
 
-test("a deleted draft goes at once and can be brought back for a moment", async ({ page }) => {
+test("what is deleted goes to Trash, and comes back by Undo or from there", async ({ page }) => {
+  test.slow();
   await open(page, "/publish?site=field-journal");
-  const draft = page.getByRole("link", { name: "A winter window box", exact: true });
-  const remove = async () => {
-    await button(page, "More for A winter window box").click();
+  const entry = (name: string) => page.getByRole("link", { name, exact: true });
+  const remove = async (name: string) => {
+    await button(page, `More for ${name}`).click();
     await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-    await expect(draft).toHaveCount(0);
+    await expect(entry(name)).toHaveCount(0);
+    await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
   };
-  await remove();
+  const trash = async () => {
+    if ((page.viewportSize()?.width ?? 0) < 768) await button(page, "Toggle sidebar").click();
+    await page.getByRole("link", { name: "Trash", exact: true }).click();
+    await expect(site(page, "Trash")).toBeVisible();
+  };
+  const draft = "A winter window box";
+  await remove(draft);
   await button(page, "Undo").click();
-  await expect(draft).toBeVisible();
-  await remove();
-  await expect(button(page, "Undo")).toHaveCount(0, { timeout: 15_000 });
-  await open(page);
-  await expect(draft).toHaveCount(0);
+  await expect(entry(draft)).toBeVisible();
+  // A published post is public again after Undo, and a private draft from Trash.
+  const posts = page.getByRole("region", { name: "Posts" });
+  const post = (await posts.getByRole("listitem").first().getByRole("link").textContent()) ?? "";
+  await remove(post);
+  await button(page, "Undo").click();
+  await expect(posts.getByRole("link", { name: post, exact: true })).toBeVisible();
+  await expect(page.getByText(`“${post}” is back`)).toBeVisible();
+  await remove(post);
+  await trash();
+  await audit(page);
+  await capture(page, "trash-page");
+  await button(page, `Restore ${post}`).click();
+  await expect(page.getByText("Trash is empty")).toBeVisible();
+  await open(page, "/publish?site=field-journal");
+  await expect(
+    page.getByRole("region", { name: "Drafts" }).getByRole("link", { name: post, exact: true }),
+  ).toBeVisible();
+
+  // Its old address says where a deleted page is, and there it can be deleted for good.
+  await entry(draft).click();
+  await expect(title(page)).toHaveValue(draft);
+  const address = page.url();
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(site(page, "The little field journal")).toBeVisible();
+  await expect(page.getByText(`Deleted “${draft}”`)).toBeVisible();
+  await open(page, address);
+  await expect(site(page, "This is in Trash")).toBeVisible();
+  await button(page, "Open Trash").click();
+  await button(page, `Delete forever: ${draft}`).click();
+  await audit(page);
+  await capture(page, "trash-forever");
+  await button(page.getByRole("alertdialog"), "Delete forever").click();
+  await expect(page.getByText(`Deleted “${draft}” for good`)).toBeVisible();
+  await expect(site(page, "Trash")).toBeFocused();
+  await open(page, address);
+  await expect(site(page, "This isn't here")).toBeVisible();
+});
+
+test("a deleted site comes back closed, and opens when its author says so", async ({ page }) => {
+  test.slow();
+  await open(page, "/publish?site=field-journal");
+  await button(page, "More for this site").click();
+  await page.getByRole("menuitem", { name: "Delete site", exact: true }).click();
+  await expect(site(page, "Sites")).toBeVisible();
+  await expect(page.getByText("Deleted “The little field journal”")).toBeVisible();
+  await open(page, "/publish?view=trash");
+  await expect(button(page, "Restore The little field journal")).toBeVisible();
+  await expect(page.getByText(/at least 30 days/)).toBeVisible();
+  await expect(page.getByRole("list", { name: "Trash" })).toContainText("Site · Deleted");
+  await capture(page, "trash-site");
+  await button(page, "Restore The little field journal").click();
+  await button(page, "Open").click();
+  await expect(page.getByText("Nobody else can read this site now.")).toBeVisible();
+  await audit(page);
+  await button(page, "Make it public again").click();
+  await expect(page.getByText("Your site is public again.")).toBeVisible();
+  await expect(page.getByText("Nobody else can read this site now.")).toHaveCount(0);
 });
 
 test("changes the look, adds and orders pages, and deletes them", async ({ page }) => {
@@ -265,15 +359,45 @@ test("changes the look, adds and orders pages, and deletes them", async ({ page 
 
   await button(page, "More for Contact").click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-  await button(page.getByRole("alertdialog"), "Delete").click();
   await expect(pages.getByRole("listitem")).toHaveCount(1);
   await button(page, "More for this site").click();
   await page.getByRole("menuitem", { name: "Delete site", exact: true }).click();
-  await audit(page);
-  await button(page.getByRole("alertdialog"), "Delete site").click();
   await expect(site(page, "Sites")).toBeVisible();
   await expect(page.getByText("Deleted “The little field journal”")).toBeVisible();
   await expect(page.getByRole("link", { name: "The little field journal" })).toHaveCount(0);
+});
+
+test("the first key after choosing Heading goes into the heading", async ({ page }) => {
+  await createSite(page, "Day trips");
+  await button(page, "New post").click();
+  await title(page).fill("Walks");
+  await text(page).click();
+  await button(page, /^Text style/).click();
+  const heading = page.getByRole("menuitem", { name: "Heading", exact: true });
+  await heading.focus();
+  // The first letter arrives before any timer or animation frame can return focus.
+  await page.clock.install();
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("P");
+  await page.clock.resume();
+  await page.keyboard.type("lans");
+  await expect(text(page).getByRole("heading")).toHaveText("Plans");
+  await expect(text(page)).toBeFocused();
+  await saved(page);
+  await open(page);
+  await expect(text(page).getByRole("heading")).toHaveText("Plans");
+  const style = button(page, /^Text style/);
+  await style.click();
+  await page.keyboard.press("Escape");
+  await expect(style).toBeFocused();
+  await text(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await style.click();
+  await page.getByRole("menuitem", { name: "Subheading", exact: true }).click();
+  await page.keyboard.type("Dates");
+  await expect(text(page).getByRole("heading", { level: 3 })).toHaveText("Dates");
 });
 
 test("writes with the toolbar, links, pasted Markdown and pasted pages", async ({ page }) => {
@@ -454,6 +578,8 @@ test("a site of pages alone opens on its first page, with a table readers can us
   await expect(preview(page).getByRole("heading", { name: "Opening hours" })).toBeVisible();
   await expect(preview(page).getByRole("cell", { name: "17:00", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(button(page, "Preview Village hall")).toBeFocused();
+  await historySettled(page);
   await open(page);
 
   // The next page can start from this one, and stays private until it is published.
@@ -654,4 +780,408 @@ test("a picture can leave the ones beside it, by keyboard, and keeps its place",
   await saved(page);
   await openPreview(page);
   await expect(preview(page).locator(".row figure")).toHaveCount(2);
+});
+
+test("keeps the first character typed immediately after choosing a text style", async ({
+  page,
+}) => {
+  await createSite(page, "Orchard");
+  await button(page, "New page").click();
+  await title(page).fill("Working outdoors");
+  await text(page).click();
+  await button(page, /^Text style/).click();
+  await page.getByRole("menuitem", { name: "Heading", exact: true }).click();
+  await page.keyboard.type("Spring");
+  await expect(text(page).getByRole("heading", { level: 2 })).toHaveText("Spring");
+  await page.keyboard.press("Enter");
+  await button(page, /^Text style/).press("Enter");
+  await page.getByRole("menuitem", { name: "Subheading", exact: true }).press("Enter");
+  await page.keyboard.type("Plants");
+  await expect(text(page).getByRole("heading", { level: 3 })).toHaveText("Plants");
+  await saved(page);
+  await open(page);
+  await expect(text(page).getByRole("heading")).toHaveText(["Spring", "Plants"]);
+});
+
+test("restores earlier words as a draft and keeps both versions after reloading", async ({
+  page,
+}) => {
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "A slower Sunday", exact: true }).click();
+  await expect(title(page)).toHaveValue("A slower Sunday");
+  await title(page).fill("The longer walk");
+  await saved(page);
+  async function history() {
+    await button(page, "More").click();
+    await page.getByRole("menuitem", { name: "Version history" }).click();
+    return page.getByRole("dialog", { name: "Version history" });
+  }
+  const dialog = await history();
+  await expect(button(dialog, "Restore as draft")).toBeDisabled();
+  await button(dialog, /A slower Sunday/).click();
+  const shown = page.frameLocator('iframe[title="Selected version"]');
+  await expect(shown.getByRole("heading", { name: "A slower Sunday", exact: true })).toBeVisible();
+  await expect(shown.locator("a[href]")).toHaveCount(0);
+  await capture(page, "history");
+  await audit(page);
+  await button(dialog, "Restore as draft").click();
+  await expect(dialog).toBeHidden();
+  await expect(title(page)).toHaveValue("A slower Sunday");
+  await expect(page.getByText("Unpublished changes", { exact: true })).toBeVisible();
+  await historySettled(page);
+  await open(page);
+  await expect(title(page)).toHaveValue("A slower Sunday");
+  await button(await history(), /The longer walk/).click();
+  await expect(shown.getByRole("heading", { name: "The longer walk", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(button(page, "More")).toBeFocused();
+});
+
+test("previews a site colour, a header and ordered footer links before saving and after reload", async ({
+  page,
+}) => {
+  test.slow();
+  await open(page, "/publish?site=field-journal");
+  const settings = page.getByRole("dialog", { name: "Site settings" });
+  async function customise() {
+    await button(page, "Settings").click();
+    await settings.getByText("Accent, header and footer").click();
+  }
+  await customise();
+  await settings.getByRole("radio", { name: "Teal", exact: true }).check();
+  await settings.getByLabel("Choose a header picture").setInputFiles(await picture(page));
+  await expect(settings.getByRole("img", { name: "Site header" })).toBeVisible();
+  await settings
+    .getByText("Accent, header and footer")
+    .evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await capture(page, "site-header");
+  await button(settings, "Add a footer link").click();
+  const first = settings.getByRole("group", { name: "Link 1", exact: true });
+  await first.getByLabel("Link text").fill("Contact us");
+  await first.getByLabel("Address").fill("javascript:1");
+  await button(settings, "Save settings").click();
+  await expect(first.getByLabel("Address")).toBeFocused();
+  await expect(settings.getByRole("alert")).toContainText("Enter a secure web address");
+  await first.getByLabel("Address").fill("hello@example.org");
+  await button(settings, "Add a footer link").click();
+  const second = settings.getByRole("group", { name: "Link 2", exact: true });
+  await expect(second.getByLabel("Link text")).toBeFocused();
+  await second.getByLabel("Link text").fill("Read more");
+  await second.getByLabel("Address").fill("example.org");
+  await button(second, "Move link 2 up").click();
+  await expect(first.getByLabel("Link text")).toHaveValue("Read more");
+  await first.scrollIntoViewIfNeeded();
+  await capture(page, "site-footer");
+  await audit(page);
+  await button(settings, "Save settings").click();
+  await expect(settings).toBeHidden();
+  await historySettled(page);
+  await expect(page.getByText("Updating your public site…")).toHaveCount(0);
+  await open(page);
+  await button(page, "View site").click();
+  const banner = preview(page).locator("header img");
+  await expect(banner).toHaveAttribute("src", /^data:image\/png/);
+  await capture(page, "site-preview");
+  const footer = preview(page).getByRole("navigation", { name: "Footer" });
+  await expect(footer.getByRole("link").first()).toHaveText("Read more");
+  await expect(footer.getByRole("link", { name: "Contact us" })).toHaveAttribute(
+    "href",
+    "mailto:hello@example.org",
+  );
+  await footer.scrollIntoViewIfNeeded();
+  await capture(page, "site-footer-preview");
+  await footer.getByRole("link", { name: "Read more" }).click();
+  await expect(page.getByText("https://example.org/", { exact: false })).toBeVisible();
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await customise();
+  await expect(settings.getByRole("radio", { name: "Teal", exact: true })).toBeChecked();
+  await settings.getByRole("radio", { name: "Theme colour" }).check();
+  await button(settings, "Remove header").click();
+  await button(first, "Remove link 1").click();
+  await button(first, "Remove link 1").click();
+  await button(settings, "Save settings").click();
+  await expect(settings).toBeHidden();
+  await button(page, "View site").click();
+  await expect(preview(page).locator("header img")).toHaveCount(0);
+  await expect(footer).toHaveCount(0);
+});
+
+test("links a button to a form that anyone can already answer and can change it back to text", async ({
+  page,
+}) => {
+  test.slow();
+  await page.goto("/forms");
+  const form = "Can you help at the open day?";
+  await expect(page.getByText(form, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await createSite(page, "Village garden");
+  await button(page, "New page").click();
+  await title(page).fill("The open day");
+  await title(page).press("Enter");
+  await button(page, "Button").click();
+  await button(page, "Choose a form").click();
+  const search = page.getByRole("searchbox", { name: "Your forms" });
+  await expect(search).toBeFocused();
+  await expect(button(page, form)).toBeVisible();
+  await search.fill("Open day");
+  await capture(page, "choose-form");
+  await audit(page);
+  await search.press("Enter");
+  const label = page.getByLabel("Button text", { exact: true });
+  await expect(label).toHaveValue(form);
+  await label.fill("Offer to help");
+  await capture(page, "button");
+  await audit(page);
+  await button(page, "Add button").click();
+  const link = text(page).getByRole("link", { name: "Offer to help" });
+  await expect(link).toHaveAttribute("data-button", "");
+  await expect(link).toHaveAttribute("href", /\/forms\/f\?form=.*open-day-helpers\.ttl%23form/);
+  await saved(page);
+  await open(page);
+  await expect(link).toHaveAttribute("data-button", "");
+  await capture(page, "button-edit");
+  const address = (await link.getAttribute("href")) as string;
+  await openPreview(page);
+  const visible = preview(page).getByRole("link", { name: "Offer to help" });
+  await expect(visible).toHaveClass("button");
+  await expect(visible).toHaveAttribute("href", address);
+  await capture(page, "button-preview");
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await link.click();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("switch", { name: "Show as a button" }).click();
+  await button(page, "Change link").click();
+  await expect(link).not.toHaveAttribute("data-button", "");
+  await saved(page);
+  await openPreview(page);
+  await expect(visible).toBeVisible();
+  await expect(visible).not.toHaveClass("button");
+});
+
+test("returning to a site after making it private updates access and keeps it closed on save", async ({
+  page,
+}) => {
+  test.slow();
+  await open(page, "/publish?site=field-journal");
+  await expect(button(page, "View site")).toBeVisible();
+  const permissions = await page.context().newPage();
+  await seedDemoSession(permissions);
+  await permissions.goto("/permissions/a/public");
+  await expect(
+    permissions.locator(".hm-permission-line").filter({ hasText: "The little field journal" }),
+  ).toBeVisible();
+  await button(permissions, "Make private").click();
+  const confirm = permissions.getByRole("alertdialog", { name: "Make private?" });
+  await button(confirm, "Remove access").click();
+  await expect(confirm).toBeHidden();
+  await expect(
+    permissions
+      .locator(".hm-permission-line")
+      .filter({ hasText: "The little field journal" })
+      .getByRole("switch"),
+  ).toHaveCount(0);
+  await permissions.close();
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const closed = page.getByText(/Readers can't open this site/);
+  await expect(closed).toBeVisible();
+  await expect(button(page, "View site")).toHaveCount(0);
+  await expect(button(page, "Copy link")).toHaveCount(0);
+  await audit(page);
+  await capture(page, "closed");
+  await button(page, "Settings").click();
+  await page.getByLabel("Tagline", { exact: true }).fill("A quiet day");
+  await button(page, "Save settings").click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await historySettled(page);
+  await open(page);
+  await expect(closed).toBeVisible();
+  await button(page, "Make it public again").click();
+  await expect(button(page, "View site")).toBeVisible();
+});
+
+test("Delete forever keeps a replacement picture and shows its address", async ({ page }) => {
+  await createSite(page, "On the hill");
+  await button(page, "Start writing").click();
+  await title(page).fill("A green hill");
+  await title(page).press("Enter");
+  await addPicture(page);
+  await page.getByLabel("Description", { exact: true }).fill("The hill");
+  await saved(page);
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted “A green hill”")).toBeVisible();
+
+  const originals = (await savedSnapshot(page)).resources.filter(
+    ([url]) => url.includes("/images/") && url.endsWith(".png"),
+  );
+  expect(originals).toHaveLength(1);
+  const address = originals[0]?.[0] as string;
+  // Another tab puts the full-sized PNG where the resized one used to be.
+  const body = new Uint8Array((await picture(page)).buffer);
+  const etag = '"full-size"';
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, file]) => [
+      url,
+      url === address ? { ...file, body, etag, modified: Date.now() } : file,
+    ]),
+  }));
+
+  await open(page, "/publish?view=trash");
+  await button(page, "Delete forever: A green hill").click();
+  await button(page.getByRole("alertdialog"), "Delete forever").click();
+  await expect(page.getByText("Deleted “A green hill” for good")).toBeVisible();
+  // The success toast must leave the warning and the full address readable.
+  const warning = page.getByRole("main").getByRole("alert").filter({ hasText: address });
+  await expect(warning).toContainText(`Publish kept ${address}`);
+  await expect(warning).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await capture(page, "kept-picture");
+  await button(warning, "Dismiss").focus();
+  await page.keyboard.press("Enter");
+  await expect(warning).toHaveCount(0);
+  await expect(site(page, "Trash")).toBeFocused();
+  const kept = (await savedSnapshot(page)).resources.find(([url]) => url === address);
+  expect(kept?.[1].etag).toBe(etag);
+  expect(kept?.[1].body).toEqual(body);
+});
+
+test("keeps another tab's offline words through a restore and offers both saved versions", async ({
+  page,
+}) => {
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "A slower Sunday", exact: true }).click();
+  await title(page).fill("The longer walk");
+  await saved(page);
+  const other = await page.context().newPage();
+  await open(other, page.url());
+  await expect(title(other)).toHaveValue("The longer walk");
+
+  async function history() {
+    await button(page, "More").click();
+    await page.getByRole("menuitem", { name: "Version history" }).click();
+    return page.getByRole("dialog", { name: "Version history" });
+  }
+  const dialog = await history();
+  await button(dialog, /A slower Sunday/).click();
+  await other.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    dispatchEvent(new Event("offline"));
+  });
+  await title(other).fill("On the evening train");
+  await expect(
+    other.getByText("Your writing is kept on this device", { exact: false }),
+  ).toBeVisible();
+  await other.close();
+
+  await button(dialog, "Restore as draft").click();
+  await expect(title(page)).toHaveValue("A slower Sunday");
+  await historySettled(page);
+  await open(page);
+  await expect(title(page)).toHaveValue("On the evening train");
+  await expect(page.locator(".pub-save-state")).toHaveText("Not saved");
+  await capture(page, "offline-restore");
+  await button(page, "Keep this version").click();
+  await saved(page);
+  await history();
+  await expect(button(dialog, /The longer walk/)).toBeVisible();
+  await expect(button(dialog, /A slower Sunday/).first()).toBeVisible();
+});
+
+test("opens a same-named site at its own address with no earlier drafts", async ({ page }) => {
+  await createSite(page, "Rose garden");
+  await button(page, "Start writing").click();
+  await title(page).fill("Private draft");
+  await title(page).press("Enter");
+  await page.keyboard.type("Original words");
+  await saved(page);
+  await open(page, "/publish?site=rose-garden");
+  await button(page, "More for this site").click();
+  await page.getByRole("menuitem", { name: "Delete site", exact: true }).click();
+  await expect(page.getByText("Deleted “Rose garden”")).toBeVisible();
+  const etag = '"newer-writing"';
+  const draft = (await savedSnapshot(page)).resources.find(
+    ([url]) => url.includes("/publish/rose-garden/pages/") && url.endsWith(".ttl"),
+  );
+  if (!draft) throw new Error("Expected a saved page");
+  const [address, file] = draft;
+  const text = new TextDecoder().decode(file.body);
+  expect(text).toContain("Original words");
+  const body = new TextEncoder().encode(text.replace("Original words", "Later private words"));
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, resource]) => [
+      url,
+      url === address ? { ...resource, etag, body, modified: Date.now() } : resource,
+    ]),
+  }));
+  await open(page, "/publish?view=trash");
+  await button(page, "Delete forever: Rose garden").click();
+  await button(page.getByRole("alertdialog"), "Delete forever").click();
+  await expect(
+    page.getByRole("main").getByRole("alert").filter({ hasText: address }),
+  ).toBeVisible();
+  await expect(page.getByText("Trash is empty")).toBeVisible();
+  await createSite(page, "Rose garden");
+  await expect(page).toHaveURL(/site=rose-garden-2/);
+  await open(page);
+  await expect(site(page, "Rose garden")).toBeVisible();
+  await expect(button(page, "Start writing")).toBeVisible();
+  await expect(page.getByText("Private draft")).toHaveCount(0);
+  expect((await savedSnapshot(page)).resources.find(([url]) => url === address)?.[1]?.body).toEqual(
+    body,
+  );
+  await audit(page);
+  await capture(page, "publish-fresh-site");
+});
+
+test("keeps a later edit in history and allows a restored draft to be deleted again", async ({
+  page,
+}) => {
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "A slower Sunday", exact: true }).click();
+  await title(page).fill("Selected draft");
+  await saved(page);
+  const changed = (await savedSnapshot(page)).resources.find(
+    ([url]) => url.includes("/publish/field-journal/changes/") && url.endsWith(".ttl"),
+  );
+  if (!changed) throw new Error("Expected private changes");
+  const [url, file] = changed;
+  const words = new TextDecoder().decode(file.body);
+  expect(words).toContain("Selected draft");
+  const body = new TextEncoder().encode(words.replace("Selected draft", "Later writing"));
+  const remove = async () => {
+    await button(page, "More").click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("Deleted “Selected draft”")).toBeVisible();
+  };
+  await remove();
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: [
+      ...snapshot.resources.filter(([at]) => at !== url),
+      [url, { ...file, body, etag: '"late-edit"', modified: Date.now() }],
+    ],
+  }));
+  await open(page, "/publish?view=trash");
+  await button(page, "Restore Selected draft").click();
+  await expect(page.getByText("Trash is empty")).toBeVisible();
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "Selected draft", exact: true }).click();
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: "Version history" }).click();
+  const history = page.getByRole("dialog", { name: "Version history" });
+  await expect(button(history, /Later writing/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+  await remove();
+  await open(page, "/publish?view=trash");
+  await button(page, "Delete forever: Selected draft").click();
+  await button(page.getByRole("alertdialog"), "Delete forever").click();
+  await expect(page.getByText("Deleted “Selected draft” for good")).toBeVisible();
+  await open(page);
+  await expect(page.getByText("Trash is empty")).toBeVisible();
+  expect((await savedSnapshot(page)).resources.some(([at]) => at === url)).toBe(false);
 });

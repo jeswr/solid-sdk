@@ -1,5 +1,5 @@
-// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Claude Opus 5.6
 import type { CalendarEvent } from "../lib/model";
 import { isEntryDocument } from "./add-to-calendar";
 import { editorHref } from "./editing";
@@ -56,7 +56,9 @@ export function inviteHref(
     if (end) at("end", new Date(end));
   }
   if (location) query.set("place", shortened(location, LONGEST.place));
-  if (description) query.set("description", shortened(description, LONGEST.description));
+  // A message copied from Mail is for the calendar, not a public invitation.
+  if (description && !/(?:From this email|Open the email): \S*\/mail\/t\//.test(description))
+    query.set("description", shortened(description, LONGEST.description));
   return `/events?${query}`;
 }
 /** What the new event there doesn't take over; undefined when that is nothing. */

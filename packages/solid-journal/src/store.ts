@@ -1,10 +1,16 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { createOwnerOnlySweep, type OwnerOnlySweep } from "@jeswr/pod-access";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
-import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
+import {
+  createPodClient,
+  type StorageClient,
+  StorageError,
+  type WriteResult,
+} from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { createBreather } from "./breather.js";
 import {
@@ -114,6 +120,34 @@ async function entryBody(url: string, data: EntryData): Promise<string> {
 export function validatePhoto(file: Blob): void {
   if (!PHOTO_TYPES.has(file.type) || file.size === 0 || file.size > PHOTO_MAX_BYTES)
     throw new TypeError("Choose a JPG, PNG, WebP or GIF photo up to 10 MB");
+}
+
+const strongVersion = (value: string | null): value is string =>
+  typeof value === "string" && /^"[!#-~\u0080-\u00ff]*"$/.test(value);
+const writtenVersion = ({ etag, etagSource }: WriteResult) =>
+  etagSource === "response" && strongVersion(etag) ? etag : null;
+
+/** A follow-up HEAD may already describe a replacement. Delete only the failed upload. */
+async function uploadedVersion(storage: StorageClient, result: WriteResult, file: Blob) {
+  const own = result.etagSource === "response" && result.etag;
+  const etag = own || (await storage.head(result.url, { revalidate: true })).etag;
+  if (!strongVersion(etag)) throw new Error("The server gave no version of the photo to delete");
+  if (own) return etag;
+  const read = await storage.read(result.url, {
+    maxBytes: file.size,
+    headers: { "Cache-Control": "no-cache" },
+  });
+  const saved = await read.blob();
+  const bytes = new Uint8Array(await saved.arrayBuffer());
+  const original = new Uint8Array(await file.arrayBuffer());
+  if (
+    read.etag !== etag ||
+    saved.type !== file.type ||
+    bytes.length !== original.length ||
+    !bytes.every((byte, i) => byte === original[i])
+  )
+    throw new Error("The photo changed after it was uploaded");
+  return etag;
 }
 
 /** Accepts public storage/index interfaces so consumers can test without HTTP or authentication. */
@@ -312,7 +346,7 @@ export function createJournalStore(
       if (existing) {
         owned(existing.url);
         await verifyJournalResource(storage, existing.url, owner, acpDialect);
-        if (!existing.etag) throw new Error("Reload this entry before editing it");
+        if (!strongVersion(existing.etag)) throw new Error("Reload this entry before editing it");
         const result = await storage.write(existing.url, await entryBody(existing.url, clean), {
           contentType: "text/turtle",
           ifMatch: existing.etag,
@@ -320,7 +354,7 @@ export function createJournalStore(
         return {
           ...clean,
           url: result.url,
-          etag: result.etagSource === "response" ? result.etag : null,
+          etag: writtenVersion(result),
         };
       }
       // Retain the returned URL after an interrupted write so retry cannot duplicate a
@@ -339,7 +373,7 @@ export function createJournalStore(
         if (created.url !== proposed) turtle = await entryBody(created.url, clean);
         reservation = {
           url: created.url,
-          etag: created.etagSource === "response" ? created.etag : null,
+          etag: writtenVersion(created),
         };
         interrupted.set(data, reservation);
       }
@@ -365,6 +399,7 @@ export function createJournalStore(
           throw error;
         });
       if (!etag) throw new Error("Couldn't create an empty journal entry safely");
+      if (!strongVersion(etag)) throw changed();
       if (body.length) {
         const recovered = await entryEntity
           .parseDocument(url, body, contentType)
@@ -384,14 +419,14 @@ export function createJournalStore(
       return {
         ...clean,
         url: result.url,
-        etag: result.etagSource === "response" ? result.etag : null,
+        etag: writtenVersion(result),
       };
     },
 
     async remove(entry) {
       opened = undefined;
       owned(entry.url);
-      if (!entry.etag) throw new Error("Reload this entry before deleting it");
+      if (!strongVersion(entry.etag)) throw new Error("Reload this entry before deleting it");
       await privacy();
       await verifyJournalResource(storage, entry.url, owner, acpDialect);
       await storage.delete(entry.url, { ifMatch: entry.etag });
@@ -411,11 +446,7 @@ export function createJournalStore(
       } catch (error) {
         try {
           // Some servers, such as Community Solid Server, give no version for a write.
-          const etag =
-            result.etagSource === "response" && result.etag
-              ? result.etag
-              : (await storage.head(result.url, { revalidate: true })).etag;
-          if (!etag) throw new Error("The server gave no version of the photo to delete");
+          const etag = await uploadedVersion(storage, result, file);
           await storage.delete(result.url, { ifMatch: etag });
         } catch (cause) {
           if (!(cause instanceof StorageError && cause.code === "not-found"))

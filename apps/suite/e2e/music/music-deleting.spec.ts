@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-// Deleting asks nothing and can be undone; what it deletes for good waits for the end of that.
+// AUTHORED-BY Codex GPT-6
+// Deleting offers Undo right away and a recoverable copy for 30 days.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
@@ -127,6 +128,64 @@ test("a deleted song's file goes when Undo is over, or at a later visit", async 
   await expect(rows(page).first()).toContainText(third, { timeout: 30_000 });
   await expect.poll(pending, { timeout: 15_000 }).toBe(0);
   expect(await files(page)).toBeLessThanOrEqual(before);
+  const sidebar = page.getByRole("button", { name: "Toggle sidebar", exact: true });
+  if ((await sidebar.getAttribute("aria-expanded")) === "false") await sidebar.click();
+  await page
+    .getByRole("navigation", { name: "Music", exact: true })
+    .getByRole("link", { name: "Trash", exact: true })
+    .click();
+  await expect(heading(page, "Trash")).toBeVisible();
+  await expect(page.getByText(/stay here for 30 days/)).toBeVisible();
+  await page.reload();
+  const items = page.getByRole("list", { name: "Deleted music" });
+  await expect(items.getByRole("listitem")).toHaveCount(2);
+  await expect(items.getByText(/Restore by/)).toHaveCount(2);
+  const check = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(check.violations).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const restore = (title: string) =>
+    items.getByRole("button", { name: `Restore ${title}`, exact: true });
+  await restore(first).press("Enter");
+  await expect(restore(second)).toBeFocused();
+  await restore(second).press("Space");
+  await expect(heading(page, "Trash")).toBeFocused();
+  await expect(page.getByText("Trash is empty", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Browse songs", exact: true }).click();
+  await expect.poll(async () => (await titles(page)).slice(0, 3)).toEqual([first, second, third]);
+  expect(await files(page)).toBeGreaterThan(before);
+  const restored = rows(page).first();
+  if ((page.viewportSize()?.width ?? 0) < 768)
+    await restored.locator(".mus-track-name strong").click();
+  else await restored.dblclick();
+  await expect(restored).toHaveAttribute("data-state", "playing");
+  await expect
+    .poll(() => page.evaluate(() => document.querySelector("audio")?.currentTime ?? 0))
+    .toBeGreaterThan(0.2);
+});
+
+test("a smart playlist can be restored from Trash after leaving Music", async ({ page }) => {
+  await page.goto("/music/playlists");
+  await page.getByRole("button", { name: "New smart playlist", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New smart playlist", exact: true });
+  await dialog.getByLabel("Name", { exact: true }).fill("For a rainy day");
+  await dialog.getByLabel("Subject of condition 1").selectOption("Album");
+  await dialog.getByLabel("Value of condition 1").fill("After the Rain");
+  await dialog.getByRole("button", { name: "Create playlist", exact: true }).click();
+  await expect(heading(page, "For a rainy day")).toBeVisible();
+  await expect(rows(page)).toHaveCount(5);
+  const before = await titles(page);
+  const address = page.url();
+  await choose(page, "For a rainy day", "Delete");
+  await expect(undo(page)).toBeVisible();
+  await page.goto("/music/trash");
+  const trash = page.getByRole("list", { name: "Deleted music" });
+  await expect(trash.getByText(/Smart playlist/)).toBeVisible();
+  await trash.getByRole("button", { name: "Restore For a rainy day" }).click();
+  await expect(page.getByText("Trash is empty", { exact: true })).toBeVisible();
+  await page.goto(address);
+  await expect.poll(() => titles(page)).toEqual(before);
 });
 
 test("several chosen songs go together and come back together", async ({ page }) => {

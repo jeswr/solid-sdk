@@ -172,6 +172,7 @@ export const de = {
       "Menüs und App-Namen sind übersetzt. Viele Texte in den Apps sind noch auf Englisch. Datum und Uhrzeit richten sich nach deiner Sprache.",
     partlyTranslated: "teilweise übersetzt",
     automatic: "Browsersprache verwenden",
+    automaticDevice: "Gerätesprache verwenden",
     saved: "Gespeichert",
     visitOnly: "Änderungen werden nur für diesen Besuch gespeichert",
     legacyReview: "Nachlassplan prüfen",
@@ -189,6 +190,8 @@ export const de = {
     followSystem: "Systemeinstellung",
     reduce: "Reduzieren",
     colours: "App-Farben in der Leiste anzeigen",
+    weekStart: "Wochenbeginn",
+    appWeek: "Einstellung der jeweiligen App",
     timeFormat: "Uhrzeitformat",
     timeSystem: "Systemstandard",
     time12: "12 Stunden",
@@ -348,7 +351,11 @@ export const de = {
     noPhotos: "Hier gibt es keine Fotos.",
     noMatch: "Nichts gefunden für „{query}“.",
     documents:
-      "Dokumente, Tabellen und Präsentationen müssen erst in ihrer App heruntergeladen werden.",
+      "Dokumente, Tabellen und Präsentationen werden als Word-, Excel- und PowerPoint-Dateien hinzugefügt. Die Suche findet sie nach Namen.",
+    incomplete:
+      "{name} wurde ohne einige Bilder oder Zeichnungen hinzugefügt. Öffne die Datei, um zu sehen, was fehlt.",
+    openFirst:
+      "Ein Teil von {name} wird nur berechnet, während die Tabelle geöffnet ist. Öffne sie in Sheets, lade sie dort herunter und füge dann die Datei hinzu.",
   },
   signin: {
     signingOut: "Abmeldung wird abgeschlossen …",
@@ -381,6 +388,8 @@ export const de = {
         "Zu viele Entsperrversuche. Entsperre dein Gerät mit seinem Code und versuche es dann erneut.",
       "storage-full":
         "Auf diesem Gerät sind zu viele Anmeldungen gespeichert. Melde dich von diesem Konto ab und dann erneut an.",
+      "profile-closed":
+        "Das Profil dieses Kontos ist nicht öffentlich, deshalb konnten wir dich nicht anmelden. Apps und Server müssen es lesen können. Wer deinen Pod-Dienst betreibt, kann es wieder öffnen.",
       "no-storage":
         "Dieses Konto gibt nicht an, wo sich sein Pod befindet. Bitte deinen Pod-Anbieter, deinen Speicher in dein Profil einzutragen, und versuche es dann erneut.",
       "invalid-identity":

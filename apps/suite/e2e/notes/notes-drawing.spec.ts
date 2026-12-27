@@ -5,6 +5,7 @@ import { buffer } from "node:stream/consumers";
 import type { CDPSession, Locator, Page } from "@playwright/test";
 import { audit, capture, card, expect, noSidewaysScroll, openNote, test } from "../fixtures/notes";
 import { historySettled } from "../history";
+import { keyboardOverlay, panKeyboard } from "../touch";
 
 type Point = readonly [number, number];
 const studio = (page: Page, name: "New drawing" | "Change drawing" = "New drawing") =>
@@ -307,18 +308,17 @@ test.describe("with a finger and a pen", () => {
     const field = dialog.getByRole("textbox", { name: /^Describe it/ });
     await field.fill("The path through the wood");
     // A phone keyboard can cover the bottom of the page without resizing the window.
-    await page.evaluate(() => {
-      const view = window.visualViewport as VisualViewport;
-      Object.defineProperty(view, "height", { configurable: true, value: 370 });
-      view.dispatchEvent(new Event("resize"));
-    });
-    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard");
-    await field.scrollIntoViewIfNeeded();
+    await keyboardOverlay(page, 370);
     const done = dialog.getByRole("button", { name: "Done", exact: true });
-    for (const control of [done, field]) {
-      const bounds = await control.evaluate((item) => item.getBoundingClientRect().toJSON());
-      expect(bounds.top).toBeGreaterThanOrEqual(0);
-      expect(bounds.bottom).toBeLessThanOrEqual(370);
+    // The phone can also move the page up to show the field.
+    for (const top of [0, 120]) {
+      await panKeyboard(page, top);
+      await field.scrollIntoViewIfNeeded();
+      for (const control of [done, field]) {
+        const bounds = await control.evaluate((item) => item.getBoundingClientRect().toJSON());
+        expect(bounds.top).toBeGreaterThanOrEqual(top);
+        expect(bounds.bottom).toBeLessThanOrEqual(top + 370);
+      }
     }
     await done.tap();
     await expect(page.getByRole("textbox", { name: "Description of image 1" })).toHaveValue(

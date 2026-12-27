@@ -12,15 +12,17 @@
 #################################################################
 
 <https://jeswr.org/ns/publish> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/publish/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/publish/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/publish/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/publish/0.1.0> ;
     dcterms:title "Website publishing"@en ;
     dcterms:description "A small website kept in a Solid pod: the site, its pages and posts, and how each is published."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Website publishing. Version 0.1.0. https://jeswr.org/ns/publish" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Website publishing. Version 1.0.0. https://jeswr.org/ns/publish" ;
+    dcterms:issued "2026-12-25"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-25"^^xsd:date ;
     vann:preferredNamespacePrefix "pub" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/publish#"^^xsd:anyURI .
 
@@ -28,9 +30,43 @@
 ### Classes
 #################################################################
 
+pub:SiteLook a owl:Class ;
+    rdfs:label "Site look"@en ;
+    skos:definition "What the owner of a website added to the look of its theme. It is kept in a document of its own beside the website’s, and says nothing when the theme is used as it is."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pub:footerLinks ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:image ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pub:accent ;
+            owl:allValuesFrom pub:AccentValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pub:accent ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pub:footerLinks ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:image ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "website-publishing-after-010#1" .
+
 schema:WebPage a owl:Class ;
     rdfs:label "Web page"@en ;
     rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:dateDeleted ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
             owl:onProperty schema:dateModified ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
@@ -88,6 +124,9 @@ schema:WebPage a owl:Class ;
             owl:onProperty schema:text ;
             owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty schema:dateDeleted ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty schema:datePublished ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
@@ -101,6 +140,9 @@ schema:WebSite a owl:Class ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
             owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateDeleted ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:description ;
@@ -142,6 +184,9 @@ schema:WebSite a owl:Class ;
             owl:onProperty schema:name ;
             owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty schema:dateDeleted ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty schema:url ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
 
@@ -164,6 +209,24 @@ dcterms:created a owl:DatatypeProperty ;
 
 dcterms:modified a owl:DatatypeProperty ;
     rdfs:label "modified"@en .
+
+pub:accent a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "accent"@en ;
+    skos:definition "The colour of a website’s links, buttons and small marks, in place of its theme’s own."@en ;
+    rdfs:domain pub:SiteLook ;
+    rdfs:range pub:AccentValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "website-publishing-after-010#1" .
+
+pub:footerLinks a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "footer links"@en ;
+    skos:definition "The links at the foot of every page of a website, in order, one on each line, written as Markdown links: “[Write to me](mailto:me@example.org)”. An address starts with https, mailto or tel."@en ;
+    rdfs:domain pub:SiteLook ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "website-publishing-after-010#1" .
 
 pub:slug a owl:DatatypeProperty ;
     rdfs:label "slug"@en ;
@@ -191,6 +254,9 @@ schema:author a owl:DatatypeProperty ;
 
 schema:creativeWorkStatus a owl:DatatypeProperty ;
     rdfs:label "creative work status"@en .
+
+schema:dateDeleted a owl:DatatypeProperty ;
+    rdfs:label "date deleted"@en .
 
 schema:dateModified a owl:DatatypeProperty ;
     rdfs:label "date modified"@en .
@@ -249,6 +315,15 @@ skos:definition a owl:AnnotationProperty .
 #################################################################
 ### Datatypes
 #################################################################
+
+pub:AccentValue a rdfs:Datatype ;
+    rdfs:label "accent colour"@en ;
+    skos:definition "The colours a website can be given in place of its theme’s own."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "red" "orange" "green" "teal" "blue" "purple" "pink" "grey" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/publish> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "website-publishing-after-010#1" .
 
 pub:CreativeWorkStatusValue a rdfs:Datatype ;
     rdfs:label "publishing status"@en ;

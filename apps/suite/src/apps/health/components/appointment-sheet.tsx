@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { ReactNode } from "react";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import type { ReactNode, Ref } from "react";
 import { formatDateTime, formatDay, formatDays, formatTime } from "@/lib/dates";
 import {
   type Appointment,
@@ -280,6 +281,7 @@ export function emptyParts(
 
 /** The page itself, on screen as it will be printed. */
 export function AppointmentSheet({
+  sheetRef,
   data,
   symptoms,
   unreadDiary,
@@ -289,6 +291,7 @@ export function AppointmentSheet({
   questions,
   now,
 }: {
+  sheetRef?: Ref<HTMLElement>;
   data: Appointment;
   symptoms: readonly SymptomSummary[];
   unreadDiary: number;
@@ -340,7 +343,7 @@ export function AppointmentSheet({
     </Block>
   );
   return (
-    <section className="hlt-panel hlt-visit" aria-labelledby="hlt-visit-title">
+    <section ref={sheetRef} className="hlt-panel hlt-visit" aria-labelledby="hlt-visit-title">
       <header>
         <h2 id="hlt-visit-title">Health summary{name ? ` for ${name}` : ""}</h2>
         <p>{formatDays(dates.from, dates.to)}</p>

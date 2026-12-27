@@ -23,17 +23,35 @@ function fixture() {
   const http = vi.fn(pod.fetch);
   let active = true;
   const session: PodSession = {
-    mode: "demo", storageUrl: root, displayName: "Alice", webId: `${root}profile/card#me`,
-    fetch: http, subscribe: () => () => {}, reset: async () => {}, active: () => active,
+    mode: "demo",
+    storageUrl: root,
+    displayName: "Alice",
+    webId: `${root}profile/card#me`,
+    fetch: http,
+    subscribe: () => () => {},
+    reset: async () => {},
+    active: () => active,
   };
   const put = (url: string, title: string) =>
     writeRdf(url, buildNote(url, { title }), { fetchImpl: pod.fetch, createOnly: true });
-  const show = (url = original) => mount(
-    <SessionContext value={{ status: "ready", session, extension: ABSENT, connectExtension: async () => {} }}>
-      <SuiteChip reference={{ iri: `${url}#it`, label: "Travel", kind: "note" }} />
-    </SessionContext>,
-  );
-  return { http, put, show, pod, session, leave: () => { active = false; } };
+  const show = (url = original) =>
+    mount(
+      <SessionContext
+        value={{ status: "ready", session, extension: ABSENT, connectExtension: async () => {} }}
+      >
+        <SuiteChip reference={{ iri: `${url}#it`, label: "Travel", kind: "note" }} />
+      </SessionContext>,
+    );
+  return {
+    http,
+    put,
+    show,
+    pod,
+    session,
+    leave: () => {
+      active = false;
+    },
+  };
 }
 
 it("keeps the saved chip label for an ambiguous old address and lets Notes offer the choices", async () => {
@@ -58,15 +76,21 @@ it("previews an unambiguous archived note even after a title change", async () =
   expect(ui.host.querySelector("a")?.getAttribute("href")).toBe(`/notes/n/${encodeRef(original)}`);
 });
 
-it.each(["initial", "archive"])("does not show a late %s chip preview to a different account", async (stage) => {
+it.each([
+  "initial",
+  "archive",
+])("does not show a late %s chip preview to a different account", async (stage) => {
   const f = fixture();
   const url = stage === "initial" ? original : archived;
   await f.put(url, "Private itinerary");
   const reply = deferred<Response>();
   f.http.mockImplementation((input, init) =>
-    String(input).split("#")[0] === url ? reply.promise : f.pod.fetch(input, init));
+    String(input).split("#")[0] === url ? reply.promise : f.pod.fetch(input, init),
+  );
   const ui = await f.show();
-  await vi.waitFor(() => expect(f.http.mock.calls.some(([input]) => String(input).startsWith(url))).toBe(true));
+  await vi.waitFor(() =>
+    expect(f.http.mock.calls.some(([input]) => String(input).startsWith(url))).toBe(true),
+  );
   f.leave();
   await act(async () => reply.resolve(await f.pod.fetch(url)));
   expect(ui.host.textContent).not.toContain("Private itinerary");
@@ -85,6 +109,9 @@ it("does not offer a note found after the account changed", async () => {
   const found = find("Travel", new AbortController().signal);
   await vi.waitFor(() => expect(search).toHaveBeenCalled());
   f.leave();
-  reply.resolve({ source: "local", results: [{ id: original, title: "Travel", type: "note", app: "notes" }] });
+  reply.resolve({
+    source: "local",
+    results: [{ id: original, title: "Travel", type: "note", app: "notes" }],
+  });
   expect(await found).toEqual([]);
 });

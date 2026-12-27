@@ -3,7 +3,14 @@
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import type { AppSlug } from "@jeswr/suite-ui";
-import { type ComponentProps, type ReactNode, Suspense, useEffect } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { SuiteFrame, type SuiteFrameProps } from "@/components/interim-shell/suite-frame";
 import { appFolder, hasAppFolder } from "@/lib/app-folder";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
@@ -12,6 +19,7 @@ import { BootFrame } from "./boot-frame";
 import { PickerHost } from "./pickers/picker-host";
 import { AppSearch } from "./search/app-search";
 import { useOptionalAccounts } from "./session/accounts-context";
+import type { SuiteAccount } from "./session/types";
 
 /** Whether this app uses the authenticated web shell rather than the preview frame. */
 export function useAppShell() {
@@ -44,9 +52,23 @@ export function AppSessionGuard({
 }) {
   const loading = <BootFrame sidebar={sidebar} />;
   const accounts = useOptionalAccounts();
-  return accounts && (accounts.status === "loading" || accounts.status === "signed-out") ? (
+  const opened = useRef<SuiteAccount | null>(null);
+  const active = accounts?.active;
+  // An app that was open must keep its edits while sign-in is renewed. On a cold
+  // start, mounting it would expose cached data and enable window shortcuts and
+  // dialogs outside the shell's inert content before a sign-in was ever accepted.
+  const keepOpen =
+    accounts?.status === "expired" &&
+    active &&
+    opened.current?.id === active.id &&
+    opened.current.webId === active.webId &&
+    opened.current.storageUrl === active.storageUrl;
+  useLayoutEffect(() => {
+    if (!keepOpen) opened.current = accounts?.status === "ready" ? accounts.active : null;
+  }, [accounts, keepOpen]);
+  return accounts && accounts.status !== "ready" && !keepOpen ? (
     <Suspense fallback={loading}>
-      <LazyGuard loading={loading}>{children}</LazyGuard>
+      <LazyGuard loading={loading}>{null}</LazyGuard>
     </Suspense>
   ) : (
     children

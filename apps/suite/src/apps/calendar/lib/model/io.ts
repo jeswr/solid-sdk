@@ -93,23 +93,23 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
     return data === undefined ? undefined : { url: finalUrl, etag, data };
   }
   async function current(url: string, expected: string) {
-      strongEtag(expected);
-      let latest: Awaited<ReturnType<typeof fetchRdf>>;
-      try {
-        latest = await fetchRdf(document(url), {
-          fetch: scoped,
-          headers: { "Cache-Control": "no-cache" },
-        });
-      } catch (error) {
-        // Transport errors propagate as they are.
-        if (!(error instanceof RdfFetchError && error.status !== undefined)) throw error;
-        const gone = error.status === 404 || error.status === 410;
-        throw new CalendarHttpError(gone ? 412 : error.status, null);
-      }
-      // Never merge another document's objects, or another version's, into this one.
-      if (latest.url !== document(url) || latest.etag !== expected)
-        throw new CalendarHttpError(412, latest.etag ?? null);
-      return latest;
+    strongEtag(expected);
+    let latest: Awaited<ReturnType<typeof fetchRdf>>;
+    try {
+      latest = await fetchRdf(document(url), {
+        fetch: scoped,
+        headers: { "Cache-Control": "no-cache" },
+      });
+    } catch (error) {
+      // Transport errors propagate as they are.
+      if (!(error instanceof RdfFetchError && error.status !== undefined)) throw error;
+      const gone = error.status === 404 || error.status === 410;
+      throw new CalendarHttpError(gone ? 412 : error.status, null);
+    }
+    // Never merge another document's objects, or another version's, into this one.
+    if (latest.url !== document(url) || latest.etag !== expected)
+      throw new CalendarHttpError(412, latest.etag ?? null);
+    return latest;
   }
   async function put(
     url: string,

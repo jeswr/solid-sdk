@@ -202,7 +202,10 @@ it("does not start a poll send after signing out while the draft is waiting", as
   expect(send).not.toHaveBeenCalled();
 });
 
-it.each(["vote", "close"])("does not show a late poll %s error to another account", async (action) => {
+it.each([
+  "vote",
+  "close",
+])("does not show a late poll %s error to another account", async (action) => {
   const { toast } = await import("@jeswr/suite-ui");
   const alerts = vi.spyOn(toast, "error");
   let active = true;
@@ -210,11 +213,22 @@ it.each(["vote", "close"])("does not show a late poll %s error to another accoun
   const message = await ask();
   const refreshThread = vi.fn();
   const pending = deferred<void>();
-  const request = vi.spyOn(ChatClient.prototype, action === "vote" ? "vote" : "closePoll")
+  const request = vi
+    .spyOn(ChatClient.prototype, action === "vote" ? "vote" : "closePoll")
     .mockReturnValueOnce(pending.promise);
-  await mount(h(ChatApp, null, h(PollCard, {
-    url: room.url, message, poll: message.poll, own: true, refreshThread,
-  })));
+  await mount(
+    h(
+      ChatApp,
+      null,
+      h(PollCard, {
+        url: room.url,
+        message,
+        poll: message.poll,
+        own: true,
+        refreshThread,
+      }),
+    ),
+  );
   await click(button(action === "vote" ? /^Pizza/ : "Close poll"));
   expect(request).toHaveBeenCalledOnce();
   active = false;

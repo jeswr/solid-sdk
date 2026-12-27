@@ -385,7 +385,9 @@ for (const model of ["wac", "acp"] as const) {
       },
     });
     const other = between(pod.storage, () => pod.repository.addInvitees(event, [guest(TAVI)]));
-    const result = await editor.update(event, { ...event, description: "For Cleo" }).catch((e) => e);
+    const result = await editor
+      .update(event, { ...event, description: "For Cleo" })
+      .catch((e) => e);
     expect(other.ran).toBe(true);
     expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"], [TAVI]: ["read"] });
     expect(await pod.repository.read(url)).toEqual(event);

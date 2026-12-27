@@ -1,18 +1,21 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, Dialog, DialogContent, DialogTitle, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazyEditor } from "@/components/lazy-editor";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { ShortcutsProvider } from "@/shell/shortcuts/provider";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { noteChoices } from "../lib/links";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
 import { noteSearchHref, parseNoteSearch } from "../lib/search-filters";
@@ -20,15 +23,42 @@ import { noteHref, noteLink } from "../lib/shared-note";
 import { focusCapture } from "../state/focus-capture";
 import { NotesBehind, NotesProvider, useNotesContext } from "../state/notes-context";
 import { useNoteReminders } from "../state/reminders";
-import { NoteDialog } from "./note-dialog";
 import { NoteFailures } from "./note-failures";
 import { NotesGrid } from "./notes-grid";
 import { NotesDeviceStatus, NotesLoadError, NotesMissingState, NotesUnread } from "./notes-states";
-import { SharedNote } from "./shared-note";
 import { SharedNotes } from "./shared-notes";
 import { NotesSidebar } from "./sidebar";
 import { WaitingElsewhere } from "./waiting-elsewhere";
 
+function OpeningNote({ title }: { title?: string }) {
+  const { closeNote } = useNotesContext();
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) closeNote();
+      }}
+    >
+      <DialogContent aria-describedby={undefined}>
+        <DialogTitle>{title ?? "Opening note…"}</DialogTitle>
+        {title && <Button onClick={() => location.reload()}>Reload</Button>}
+        <Button variant="outline" onClick={closeNote}>
+          Back to Notes
+        </Button>
+      </DialogContent>
+    </Dialog>
+  );
+}
+const NoteDialog = lazyEditor(async () => (await import("./note-dialog")).NoteDialog, OpeningNote);
+const SharedNote = lazyEditor(
+  async () => (await import("./shared-note")).SharedNote,
+  ({ title }) => (
+    <div className="notes-workspace" role="alert">
+      <h1>{title}</h1>
+      <Button onClick={() => location.reload()}>Reload</Button>
+    </div>
+  ),
+);
 const purged = new Set<string>();
 function NotesRoutes() {
   const route = useRoutePathname();
@@ -76,13 +106,20 @@ function NotesRoutes() {
   if (choices.length > 1)
     return (
       <div className="notes-workspace">
-        <div className="notes-page-heading"><h1>Which note did you mean?</h1></div>
+        <div className="notes-page-heading">
+          <h1>Which note did you mean?</h1>
+        </div>
         <p>More than one note could match this old link.</p>
         <ul>
           {choices.map((note) => (
             <li key={note.url}>
               <Link className="notes-link-choice" href={noteHref(note.url)}>
-                {note.title || "Untitled note"} · {note.location === "trashed" ? "Trash" : note.location === "archived" ? "Archive" : "Notes"}
+                {note.title || "Untitled note"} ·{" "}
+                {note.location === "trashed"
+                  ? "Trash"
+                  : note.location === "archived"
+                    ? "Archive"
+                    : "Notes"}
               </Link>
             </li>
           ))}
@@ -134,7 +171,11 @@ function NotesRoutes() {
           filters={filters}
         />
       </NotesBehind>
-      {reference && selected && !invalid && <NoteDialog key={reference} note={selected} />}
+      {reference && selected && !invalid && (
+        <Suspense fallback={<OpeningNote />}>
+          <NoteDialog key={reference} note={selected} />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -144,6 +185,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
   const { store, session, refresh, notes, openNote, offline, offlineChanges, elsewhere, unread } =
     useNotesContext();
   const [purgeFailures, setPurgeFailures] = useState<NoteFailure[]>([]);
+  const connection = useConnectionState();
   useNoteReminders(
     session.webId,
     notes,
@@ -152,6 +194,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
     () => router.push("/notes/reminders"),
   );
   useEffect(() => {
+    if (connection !== "online") return;
     const key = `suite.notes.purged.${session.webId}.${store.containers.active}`;
     if (purged.has(key)) return;
     purged.add(key);
@@ -177,7 +220,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
         }
       },
     );
-  }, [store, session, refresh]);
+  }, [store, session, refresh, connection]);
   // The sidebar's New note comes here from views that have no box to write in.
   useCreateIntent({ note: focusCapture });
   return (
@@ -234,19 +277,21 @@ function SessionGate({ children }: { children: ReactNode }) {
       if (link.foreign)
         return (
           <AppFrame app="notes" flush sidebar={null}>
-            <SharedNote
-              reference={reference}
-              podRoot={root}
-              {...(state.session.mode === "solid" &&
-                state.session.grantResource && {
-                  account: {
-                    id: state.session.accountId ?? state.session.webId,
-                    fetch: state.session.fetch,
-                    grant: state.session.grantResource,
-                    session: state.session,
-                  },
-                })}
-            />
+            <Suspense fallback={<LoadingSkeleton label="Opening note…" preset="document" />}>
+              <SharedNote
+                reference={reference}
+                podRoot={root}
+                {...(state.session.mode === "solid" &&
+                  state.session.grantResource && {
+                    account: {
+                      id: state.session.accountId ?? state.session.webId,
+                      fetch: state.session.fetch,
+                      grant: state.session.grantResource,
+                      session: state.session,
+                    },
+                  })}
+              />
+            </Suspense>
           </AppFrame>
         );
     } catch (error) {

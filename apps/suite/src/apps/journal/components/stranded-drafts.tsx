@@ -1,6 +1,7 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button } from "@jeswr/suite-ui";
+import { Button, toast } from "@jeswr/suite-ui";
 import { useSyncExternalStore } from "react";
 import type { StrandedDraft } from "../lib/drafts";
 import { entryHeading } from "../lib/entries";
@@ -43,7 +44,10 @@ export function StrandedDrafts({ resume }: { resume: (stranded: StrandedDraft) =
           <DraftActions
             resumeLabel="Continue as a new entry"
             resume={() => resume(item)}
-            discard={() => drafts.dropStranded(item.key)}
+            discard={() => {
+              if (!drafts.dropStranded(item.key, item.draft))
+                toast.error("This browser couldn't discard that draft. Check it and try again.");
+            }}
           />
         </div>
       ))}

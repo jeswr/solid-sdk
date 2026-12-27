@@ -44,21 +44,30 @@ export function downloadMarkdown(deck: Deck): string | undefined {
     ? `Markdown holds the text of your slides. Their ${new Intl.ListFormat("en-GB").format(left)} only show if you import the file into Slides again.`
     : undefined;
 }
-/** `url` is the presentation's own address, which decides whose pictures may be read. */
-export async function downloadPptx(
+/**
+ * The PowerPoint file, and what to tell the person about it, if anything. `url` is the
+ * presentation's own address, which decides whose pictures may be read.
+ */
+export async function makePptx(
   deck: Deck,
   session: PodSession,
   url: string,
-): Promise<string | undefined> {
+): Promise<{ blob: Blob; warning: string | undefined }> {
   const { images, skipped } = await collectPptxImages(deck, async (image) => {
     const place = picturePlace(session, url, "image", image);
     // Exporting must not contact another site that the person hasn't agreed to.
     if (place === "outside" && !isChosen(session, image)) throw new Error("Picture not loaded");
     return (await loadPicture(session, place, "image", image)).picture;
   });
-  saveFile(
-    new Blob([deckToPptx(deck, images).slice()], { type: PPTX_TYPE }),
-    fileName(deck, "pptx"),
-  );
-  return pptxExportWarning(deck, skipped);
+  return {
+    blob: new Blob([deckToPptx(deck, images).slice()], { type: PPTX_TYPE }),
+    warning: pptxExportWarning(deck, skipped),
+  };
+}
+export async function downloadPptx(
+  ...from: Parameters<typeof makePptx>
+): Promise<string | undefined> {
+  const { blob, warning } = await makePptx(...from);
+  saveFile(blob, fileName(from[0], "pptx"));
+  return warning;
 }

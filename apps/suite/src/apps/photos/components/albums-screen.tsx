@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Album, Plus } from "lucide-react";
 import Link from "next/link";
@@ -77,7 +78,9 @@ export function AlbumsScreen() {
         <LoadingSkeleton preset="grid" label="Loading albums…" />
       ) : state.status === "error" || (failed > 0 && !albums.length) ? (
         <LibraryFailure
-          failure={state.status === "error" ? state.failure : "unreachable"}
+          failure={
+            state.status === "error" ? state.failure : classifyError(state.albumFailures[0]?.error)
+          }
           retry={retry}
         >
           {failed > 0 && <p>{failure}</p>}

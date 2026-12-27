@@ -92,6 +92,7 @@ export function Editor({
           )}
           <Label htmlFor="bkm-title">Title</Label>
           <Input
+            dir="auto"
             id="bkm-title"
             value={draft.title}
             onChange={(event) => setDraft({ ...draft, title: event.target.value })}
@@ -105,6 +106,7 @@ export function Editor({
           />
           <Label htmlFor="bkm-notes">Notes</Label>
           <Textarea
+            dir="auto"
             id="bkm-notes"
             rows={3}
             value={draft.notes}
@@ -112,6 +114,7 @@ export function Editor({
           />
           <Label htmlFor="bkm-description">Description</Label>
           <Textarea
+            dir="auto"
             id="bkm-description"
             rows={2}
             value={draft.description}

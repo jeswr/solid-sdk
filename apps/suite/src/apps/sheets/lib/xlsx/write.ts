@@ -8,7 +8,7 @@ import type {
   IWorksheetData,
 } from "@univerjs/core";
 import { strToU8, zipSync } from "fflate";
-import { readCharts } from "../charts/spec";
+import { drawableCharts } from "../charts/spec";
 import { filledRanges } from "../data/spills";
 import { cellLinkUrls, linkPlainText } from "../hyperlinks";
 import type { Snapshot } from "../model/snapshot";
@@ -207,7 +207,7 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
   const conditional = resource<ConditionalFormat[]>(workbook, CONDITIONAL_FORMATS, inRules);
   const validation = resource<ISheetDataValidationRule[]>(workbook, VALIDATIONS, inRules);
   const filters = resource<{ ref?: IRange }>(workbook, FILTERS);
-  const chartSpecs = readCharts(snapshot).charts as PlacedChart[];
+  const chartSpecs = drawableCharts(snapshot) as PlacedChart[];
   let chartCount = 0;
   let drawingCount = 0;
   let dynamic = false;

@@ -5,7 +5,11 @@ import { draftKey, readDraft, writeDraft } from "./session-draft";
 
 /** Unfinished deletions stay in this tab. A receipt for just the final status
  * write lasts across tabs and goes with the account's cache on sign-out. */
-export function trashAttempts(webId: string, active?: () => boolean, storageUrl = ""): TrashAttempts {
+export function trashAttempts(
+  webId: string,
+  active?: () => boolean,
+  storageUrl = "",
+): TrashAttempts {
   const key = (original: string) => draftKey(webId, `trash:${original}`);
   const receipt = (id: string) => `${cacheKey(webId, storageUrl)}\u0000trash:${id}`;
   return {
@@ -21,7 +25,10 @@ export function trashAttempts(webId: string, active?: () => boolean, storageUrl 
       if (attempt?.removed) {
         try {
           const { id, etag, deletedAt } = attempt;
-          localStorage.setItem(receipt(id), JSON.stringify({ webId, storageUrl, id, etag, deletedAt }));
+          localStorage.setItem(
+            receipt(id),
+            JSON.stringify({ webId, storageUrl, id, etag, deletedAt }),
+          );
         } catch {
           // Keep the tab's own recovery even when the device is full.
         }
@@ -41,8 +48,14 @@ export function trashAttempts(webId: string, active?: () => boolean, storageUrl 
     completed(id) {
       try {
         const value = JSON.parse(localStorage.getItem(receipt(id)) ?? "null");
-        if (value?.webId !== webId || value.storageUrl !== storageUrl || value.id !== id ||
-          typeof value.etag !== "string" || typeof value.deletedAt !== "string") return;
+        if (
+          value?.webId !== webId ||
+          value.storageUrl !== storageUrl ||
+          value.id !== id ||
+          typeof value.etag !== "string" ||
+          typeof value.deletedAt !== "string"
+        )
+          return;
         const deletedAt = new Date(value.deletedAt);
         if (Number.isFinite(+deletedAt)) return { id, etag: value.etag, deletedAt, removed: true };
       } catch {

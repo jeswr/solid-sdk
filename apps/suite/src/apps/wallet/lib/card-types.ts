@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { ItemKind, WalletItemData } from "@jeswr/solid-wallet";
+import type { CodedItem } from "./card-code";
 
 export type CardGroup =
   | "id"
@@ -349,6 +351,39 @@ export function groupCounts(
     return count ? [{ group, count }] : [];
   });
 }
+/** Grouping on a printed card can vary. Leave both the stored number and scan payload intact. */
+const numberKey = (value = "") =>
+  value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s\p{Pd}]/gu, "");
+
+export function duplicateCard(
+  items: readonly CodedItem[],
+  type: CardType,
+  identifier: string,
+  code: string,
+) {
+  const number = numberKey(identifier);
+  for (const card of items) {
+    if (code && card.code === code) return { card, by: "code" };
+    if (number && cardType(card).id === type.id && numberKey(card.identifier) === number)
+      return { card, by: "number" };
+  }
+  return undefined;
+}
+
+/** These extra names apply only in Wallet's own search. */
+function otherNames(type: CardType, text: string) {
+  if (type.id === "driving-licence") return "driver driver's drivers license";
+  if (
+    type.id === "ticket" &&
+    /\b(flights?|boarding pass|airlines?|airways|airport|airplane|plane)\b/.test(text)
+  )
+    return "flight boarding pass plane airplane aeroplane airline";
+  return "";
+}
+
 /** Cards matching every word typed, in their details, their type or their group. */
 export function searchCards<T extends WalletItemData>(
   items: readonly T[],
@@ -359,6 +394,7 @@ export function searchCards<T extends WalletItemData>(
   return items.filter((item) => {
     const type = cardType(item);
     if (group !== "all" && type.group !== group) return false;
+    if (!words.length) return true;
     const text = [
       item.name,
       item.identifier,
@@ -371,7 +407,8 @@ export function searchCards<T extends WalletItemData>(
     ]
       .join("\n")
       .toLowerCase();
-    return words.every((word) => text.includes(word));
+    const terms = [text, otherNames(type, text), numberKey(item.identifier)].join("\n");
+    return words.every((word) => terms.includes(word));
   });
 }
 /** The visible end of a number, so a card can be told apart without giving the number away. */

@@ -43,18 +43,26 @@ function connectShell(f: Awaited<ReturnType<typeof setupOffline>>) {
   };
 }
 
-it.each([true, false])("shows the refused Trash copy only to the account that queued it (active: %s)", async (stillActive) => {
+it.each([
+  true,
+  false,
+])("shows the refused Trash copy only to the account that queued it (active: %s)", async (stillActive) => {
   const f = await setupOffline(false);
-  const task = await f.cache.createTask(f.inbox, {title:"Private letter"});
+  const task = await f.cache.createTask(f.inbox, { title: "Private letter" });
   if (!task) throw new Error("Missing task");
   f.connect(false);
-  await f.cache.deleteTask(task, {trash:true});
+  await f.cache.deleteTask(task, { trash: true });
   connectShell(f);
   let active = true;
   const session: PodSession = {
-    mode: "solid", webId, storageUrl: storage, displayName: "Alice",
-    fetch:f.offlineOptions.fetch, publicFetch:f.pod.fetch,
-    subscribe:()=>()=>{}, active:()=>active,
+    mode: "solid",
+    webId,
+    storageUrl: storage,
+    displayName: "Alice",
+    fetch: f.offlineOptions.fetch,
+    publicFetch: f.pod.fetch,
+    subscribe: () => () => {},
+    active: () => active,
   };
   const { toast } = await import("@jeswr/suite-ui");
   const warning = vi.spyOn(toast, "warning").mockReturnValue("test");
@@ -72,7 +80,10 @@ it.each([true, false])("shows the refused Trash copy only to the account that qu
     f.connect(true);
     await f.adapter.reconnected();
     expect(verify).toHaveBeenCalled();
-    if (stillActive) expect(warning).toHaveBeenCalledWith("You don't have access. 'Private letter' hasn't been deleted.");
+    if (stillActive)
+      expect(warning).toHaveBeenCalledWith(
+        "You don't have access. 'Private letter' hasn't been deleted.",
+      );
     else expect(warning).not.toHaveBeenCalled();
     expect(f.pod.files.has(task.url)).toBe(true);
   } finally {

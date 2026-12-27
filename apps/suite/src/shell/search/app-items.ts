@@ -25,13 +25,24 @@ export function withoutDocument(opened: readonly AppItems[], url: string): reado
   return opened.map((entry) => ({ ...entry, items: entry.items.filter(kept) }));
 }
 
+const sources = new WeakMap<AppItems["items"], SearchSource>();
+/** One index for each list, also when the rest of the storage is read again. */
+function sourceOf(items: AppItems["items"]): SearchSource {
+  let source = sources.get(items);
+  if (!source) {
+    source = createLocalSearchSource(items);
+    sources.set(items, source);
+  }
+  return source;
+}
+
 /** Search what open apps have loaded, and what `base` knows about the rest of the storage. */
 export function withAppItems(base: SearchSource, opened: readonly AppItems[]): SearchSource {
   if (!opened.length) return base;
   const own = opened.map(({ app, items, extra }) => ({
     app,
     extra,
-    source: createLocalSearchSource(items),
+    source: sourceOf(items),
   }));
   return {
     async search(query, options) {

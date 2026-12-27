@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -22,6 +23,7 @@ import {
 } from "../src/collections/data-table.js";
 import { FileGrid } from "../src/collections/file-grid.js";
 import { useSelection } from "../src/collections/use-selection.js";
+import { DirectionProvider } from "../src/components/direction.js";
 import { DropZoneOverlay } from "../src/components/drop-zone-overlay.js";
 import {
   ContextMenu,
@@ -440,6 +442,40 @@ for (const kind of ["table", "grid"] as const) {
     ).toEqual([]);
   });
 }
+
+it("moves across a right-to-left file grid in the direction of the arrow", () => {
+  render(
+    <DirectionProvider dir="rtl">
+      <Fixture kind="grid" />
+    </DirectionProvider>,
+  );
+  const item = (name: string) => screen.getByRole("gridcell", { name });
+  fireEvent.keyDown(item("Alpha"), { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(item("Beta"));
+  fireEvent.keyDown(item("Beta"), { key: "ArrowRight" });
+  expect(document.activeElement).toBe(item("Alpha"));
+  fireEvent.keyDown(item("Alpha"), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(item("Delta"));
+});
+
+it("in a right-to-left table the left arrow and a drag to the left widen the column", () => {
+  render(
+    <DirectionProvider dir="rtl">
+      <Fixture kind="table" />
+    </DirectionProvider>,
+  );
+  const resize = screen.getByRole("button", { name: "Resize Name column" });
+  const widths = () => screen.getByRole("row", { name: "Alpha" }).style.gridTemplateColumns;
+  expect(widths()).toBe("44px 576px 180px");
+  fireEvent.keyDown(resize, { key: "ArrowLeft" });
+  expect(widths()).toBe("44px 592px 180px");
+  fireEvent.keyDown(resize, { key: "ArrowRight" });
+  expect(widths()).toBe("44px 576px 180px");
+  fireEvent.mouseDown(resize, { clientX: 180, button: 0 });
+  fireEvent.mouseMove(document, { clientX: 150 });
+  fireEvent.mouseUp(document, { clientX: 150 });
+  expect(widths()).toBe("44px 606px 180px");
+});
 
 it("resizes the first column from its rendered fill width within its real limits", () => {
   render(<Fixture kind="table" />);

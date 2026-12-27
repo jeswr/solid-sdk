@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { Button, IconButton, toast } from "@jeswr/suite-ui";
+import { Button, IconButton } from "@jeswr/suite-ui";
 import {
   Archive,
   Inbox,
@@ -24,8 +24,10 @@ import {
   useRef,
   useState,
 } from "react";
+import { changeQuery } from "@/lib/change-query";
 import { dateLocale, formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
+import { sessionToast } from "@/lib/session/session-toast";
 import { fileChunks, leavesFolder, mailErrorMessage, type ThreadRow } from "../lib/client";
 import type { Place } from "../lib/model";
 import { useFolders, useMail, useMailActions } from "../state/mail-context";
@@ -40,7 +42,6 @@ import {
   restored,
   setComing,
   showRows,
-  updateListAddress,
 } from "./list-place";
 import { type RowSwipes, type SwipeWay, watchRowSwipes } from "./swipe-row";
 import { MailKey } from "./thread-shortcuts";
@@ -59,7 +60,8 @@ function dateLabel(date: Date) {
   }).format(date);
 }
 export function NoMail({ title, inbox = false }: { title: string; inbox?: boolean }) {
-  const { client, account, setAccount, invalidate } = useMail();
+  const { client, account, setAccount, invalidate, session } = useMail();
+  const notify = sessionToast(session);
   const router = useRouter();
   const pathname = usePathname();
   const [busy, setBusy] = useState(false);
@@ -94,12 +96,12 @@ export function NoMail({ title, inbox = false }: { title: string; inbox?: boolea
         signal: abort.signal,
       });
       if (!current()) return;
-      if (result.failed) toast.error(`${result.failed} sample messages couldn't be imported`);
+      if (result.failed) notify.error(`${result.failed} sample messages couldn't be imported`);
       setAccount("sample");
       invalidate();
       router.push("/mail/inbox");
     } catch (error) {
-      if (current()) toast.error(mailErrorMessage(error));
+      if (current()) notify.error(mailErrorMessage(error));
     } finally {
       if (current()) {
         setBusy(false);
@@ -222,7 +224,8 @@ export function ThreadList({
   refresh: () => void;
 }) {
   const actions = useMailActions();
-  const { account } = useMail();
+  const { account, session } = useMail();
+  const notify = sessionToast(session);
   const folders = useFolders();
   const router = useRouter();
   const pathname = usePathname();
@@ -265,7 +268,7 @@ export function ThreadList({
       // The button that was pressed is gone; the next steps are in the toolbar.
       list.current?.querySelector<HTMLElement>(".mail-toolbar input")?.focus();
     } catch (error) {
-      toast.error(mailErrorMessage(error));
+      notify.error(mailErrorMessage(error));
     } finally {
       setGathering(false);
     }
@@ -359,7 +362,8 @@ export function ThreadList({
     if (advance) {
       // Stop keys reaching the old reader even before Next shows the new address.
       setComing(next?.iri ?? "");
-      updateListAddress(listAddress(pathname, params, next?.iri), "replace");
+      const href = listAddress(pathname, params, next?.iri);
+      if (!changeQuery(href, "replace")) router.replace(href, { scroll: false });
     }
     const heading = list.current
       ?.closest(".mail-page")
@@ -426,7 +430,8 @@ export function ThreadList({
     if (event && !plainClick(event)) return;
     if (window.matchMedia("(min-width: 1024px)").matches) {
       event?.preventDefault();
-      updateListAddress(listAddress(pathname, params, row.iri), "push");
+      const reading = listAddress(pathname, params, row.iri);
+      if (!changeQuery(reading, "push")) router.push(reading, { scroll: false });
     } else {
       leaveList(row.iri);
       if (!event) router.push(href(row));
@@ -683,9 +688,13 @@ export function ThreadList({
                   href={href(row)}
                   onClick={(event) => open(row, event)}
                 >
-                  <span className="mail-row-subject">{row.subject}</span>
+                  <span dir="auto" className="mail-row-subject">
+                    {row.subject}
+                  </span>
                   <span className="mail-row-dash">{" — "}</span>
-                  <span className="mail-row-snippet">{row.snippet}</span>
+                  <span dir="auto" className="mail-row-snippet">
+                    {row.snippet}
+                  </span>
                 </Link>
               </td>
               <td className="mail-row-meta">

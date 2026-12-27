@@ -27,7 +27,7 @@ import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { drawn, redone, startHistory, undone } from "../../lib/drawing/history";
 import { type Drawing, paperOf } from "../../lib/drawing/strokes";
 import { accessDenied } from "../../lib/model/errors";
-import { downloadBlob } from "../../lib/ui/download";
+import { downloadBlob, useSavingAccount } from "../../lib/ui/download";
 import { drawingFile } from "./paint";
 import { type Brush, DrawingSurface } from "./surface";
 
@@ -61,6 +61,7 @@ export function DrawingDialog({
   onClose: () => void;
 }) {
   const id = useId();
+  const account = useSavingAccount();
   const [first] = useState(() => drawing?.strokes ?? []);
   const [history, setHistory] = useState(() => startHistory(first));
   const [paper, setPaper] = useState(() => drawing && paperOf(drawing));
@@ -228,7 +229,7 @@ export function DrawingDialog({
           <div role="alert">
             {problem.message}{" "}
             {copy && (
-              <Button variant="outline" onClick={() => downloadBlob(copy.name, copy)}>
+              <Button variant="outline" onClick={() => downloadBlob(copy.name, copy, account)}>
                 Save drawing as a file
               </Button>
             )}

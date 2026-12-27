@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import type { LocalIndex } from "@jeswr/rdf-engine";
 import {
@@ -412,11 +413,6 @@ export function createPodSearchSource(
     }
   };
   const update = async (pod: StorageClient): Promise<void> => {
-    // Without it, bookings are found by their names alone.
-    index.readBooking ??= await import("./bookings").then(
-      ({ readBooking }) => readBooking,
-      () => undefined,
-    );
     if (changes.size > MAX_CHANGES) builtAt = undefined;
     const look = builtAt === undefined || Date.now() - builtAt >= SEARCH_MAX_AGE_MS;
     retrying = !look && changes.size > 0 && [...changes].every((url) => unreadable.has(url));

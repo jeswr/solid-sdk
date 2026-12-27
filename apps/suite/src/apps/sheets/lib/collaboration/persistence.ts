@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import {
@@ -11,25 +12,45 @@ import {
   hasUnconfirmedLocalState,
   type IndexeddbPersistence,
   LocalMirrorError,
-  openLocalMirror,
+  openLocalMirrorWithState,
   prepareLocalMirror,
   retireLocalMirror,
 } from "@jeswr/y-solid/local";
+import type { IWorkbookData } from "@univerjs/core";
 import * as Y from "yjs";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import { THERE_FOR_MS, watchAttention } from "../attention";
 import type { Snapshot } from "../contract";
-import { showUnsentEdits } from "./device-copies";
+import { SheetStorageError } from "../model/storage";
+import { holdCopy, whenCopyClosed } from "./copy-guard";
+import { earlierCopy, showUnsentEdits } from "./device-copies";
+import { decodeCell } from "./formulas";
 import { type MergedSnapshot, mergeSnapshots } from "./merge";
-import { workbookMirrorName } from "./mirror-name";
-import { type Axes, checkpoint, SEED_ORIGIN, seedSheets, sheetStates, snapshotAxes } from "./model";
+import { workbookInstances, workbookMirrorName } from "./mirror-name";
+import {
+  type Axes,
+  axes,
+  axisIndex,
+  cells,
+  checkpoint,
+  SEED_ORIGIN,
+  sameCell,
+  seedSheets,
+  sheetStates,
+  snapshotAxes,
+} from "./model";
+import { differingRows, recoverySheet } from "./recovery";
 
 export { workbookMirrorName };
 
 export async function clearWorkbookMirrors(webId: string, workbook: string) {
   try {
     if (typeof indexedDB === "undefined") return;
-    await clearLocalMirrors(workbookMirrorName(webId, workbook));
+    const name = workbookMirrorName(webId, workbook);
+    await whenCopyClosed(name, async () => {
+      await clearLocalMirrors(name, workbookInstances(webId, workbook));
+      return true;
+    });
   } catch (error) {
     // Storage denial must not turn a successful pod deletion into a failure.
     if (!(error instanceof LocalMirrorError)) throw error;
@@ -48,7 +69,7 @@ function permanentReadFailure(error: unknown) {
 }
 
 /** A log listing refused with 401 or 403; any other failure is never treated as a refusal. */
-function listingRefused(error: unknown) {
+function listingRefused(error: unknown): error is SolidStoreError {
   return (
     error instanceof SolidStoreError &&
     error.operation === "list" &&
@@ -102,12 +123,113 @@ export class WorkbookCollaboration {
   readonly doc = new Y.Doc();
   readonly provider: SolidPersistence;
   private stopped = false;
+  private opening: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
   private failure: Error | undefined;
+  // A fresh open can recheck access. Polls, focus changes and teardown cannot grant it.
+  private writeRefusal: Error | undefined;
+  /** Not even reading is allowed any more, so there is nothing left to look for. */
+  private readRefusal: Error | undefined;
+  private readonly refusedListeners = new Set<() => void>();
+  private listRefusal: SolidStoreError | undefined;
   private failureVersion = 0;
   private syncing: Promise<unknown> = Promise.resolve();
   private unwatch: (() => void) | undefined;
+  private rewatch: (() => void) | undefined;
   private mirror: IndexeddbPersistence | undefined;
+  private instanceId: string | undefined;
+  private openedSheets = new Set<string>();
+  private recordedSheets = new Set<string>();
+  private readonly addedHere = new Set<string>();
+
+  /** Older checkpoints used the axes as their only record of removed tabs. */
+  savedLayout(snapshot: Snapshot) {
+    if (snapshot.id !== this.instanceId) return;
+    const saved = snapshot.collaboration as { layoutSheets?: unknown; sheets?: object } | undefined;
+    const tabs = saved?.layoutSheets;
+    this.recordedSheets = new Set([
+      ...(snapshot as unknown as IWorkbookData).sheetOrder,
+      ...(Array.isArray(tabs) ? tabs : []),
+      ...(tabs === undefined ? Object.keys(saved?.sheets ?? {}) : []),
+    ]);
+  }
+
+  private missingTabs(doc: Y.Doc) {
+    return new Set([...sheetStates(doc).keys()].filter((id) => !this.recordedSheets.has(id)));
+  }
+  /** A view-only layout for sheets found only on this device. Never published to the owner. */
+  recoveredSnapshot?: Snapshot;
+  earlierCopy?: Awaited<ReturnType<typeof earlierCopy>>;
+  private device: { id: string; state: Uint8Array; layout: Snapshot } | undefined;
+  private layout!: Snapshot;
+
+  private differences() {
+    return this.device && differingRows(this.device.state, this.doc, this.device.layout);
+  }
+
+  snapshotForCopy(snapshot: Snapshot) {
+    const rows = this.differences();
+    return this.device && rows?.length ? recoverySheet(this.device.id, rows, snapshot) : snapshot;
+  }
+
+  /** The part of this instance that a copy can acknowledge, before its upload starts. */
+  copiedEdits() {
+    const changes = this.changes;
+    const rowsOnDevice = this.differences();
+    const recoveryId = this.device?.id;
+    const positions = new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]));
+    return {
+      id: this.instanceId,
+      state: this.device?.state ?? Y.encodeStateAsUpdate(this.doc),
+      included: (snapshot?: Snapshot) => {
+        if (
+          this.changes !== changes ||
+          this.doc.store.pendingStructs ||
+          this.doc.store.pendingDs ||
+          this.skippedUpdates
+        )
+          return false;
+        const copy = snapshot as unknown as IWorkbookData | undefined;
+        if (recoveryId && rowsOnDevice?.length) {
+          if (!copy?.sheetOrder.includes(recoveryId)) return false;
+          const saved = copy.sheets[recoveryId]?.cellData;
+          if (
+            !rowsOnDevice.every((row, i) =>
+              row.every((v, j) => sameCell(saved?.[i + 1]?.[j], { v, t: 1 })),
+            )
+          )
+            return false;
+        }
+        for (const [id, state] of sheetStates(this.doc)) {
+          // A direct acknowledgement without a separate workbook can only
+          // refer to the layout that was actually opened.
+          if (!copy) {
+            if (!this.openedSheets.has(id)) return false;
+            continue;
+          }
+          if (!copy.sheetOrder.includes(id) || !Object.hasOwn(copy.sheets, id)) return false;
+          const { rowIds, colIds } = positions.get(id) as Axes;
+          const rows = axisIndex(rowIds);
+          const cols = axisIndex(colIds);
+          for (const [key, stored] of cells(state)) {
+            const [r, c] = key.split("|");
+            const row = rows.get(r as string);
+            const col = cols.get(c as string);
+            if (
+              row === undefined ||
+              col === undefined ||
+              !sameCell(
+                copy.sheets[id]?.cellData?.[row]?.[col],
+                decodeCell(stored, copy, positions),
+              )
+            )
+              return false;
+          }
+        }
+        return true;
+      },
+    };
+  }
   private confirmedVector = "AA==";
   /** Counts what the document takes in, so a flush with nothing new does not write it out again. */
   private changes = 0;
@@ -119,7 +241,7 @@ export class WorkbookCollaboration {
    * elsewhere can land between a check (or its cached answer) and the PUT, and the server
    * then recreates the deleted workbook's containers around the update (sst-47g8).
    */
-  private unverified: string[] = [];
+  private readonly unverified = new Set<string>();
   private readonly appending = new Set<Promise<unknown>>();
   private verifyTimer: ReturnType<typeof setTimeout> | undefined;
   /**
@@ -156,6 +278,16 @@ export class WorkbookCollaboration {
   /** Log members that could not be read or decoded and were skipped. Non-blocking. */
   skippedUpdates = 0;
   private skipCause: Error | undefined;
+  private readonly presence = new AbortController();
+
+  /** Only a readable cell log identifies a room. Never join for a snapshot alone.
+   * A fresh grid must establish access again after a refusal or replacement. */
+  get presenceLog() {
+    const { signal } = this.presence;
+    if (signal.aborted || !sheetStates(this.doc).size) return undefined;
+    return { container: this.container, signal };
+  }
+
   readOnly: boolean;
 
   constructor(
@@ -177,11 +309,13 @@ export class WorkbookCollaboration {
     const append = store.appendUpdate.bind(store);
     store.appendUpdate = async (update) => {
       if (this.retired) throw this.retired;
+      if (this.writeRefusal) throw this.writeRefusal;
       if (this.readOnly) throw new Error("This spreadsheet is view only");
       // A restore elsewhere replaces the instance id and retires this log: never
       // keep appending to it. The result is cached briefly to bound the extra reads.
       if (Date.now() >= this.currentUntil) await this.checkCurrent();
       if (this.retired) throw this.retired;
+      if (this.writeRefusal) throw this.writeRefusal;
       const appended = append(update);
       this.appending.add(appended);
       try {
@@ -189,10 +323,19 @@ export class WorkbookCollaboration {
         this.met.add(result.url);
         this.readMembers.add(result.url);
         if (this.instance) {
-          this.unverified.push(result.url);
+          this.unverified.add(result.url);
           this.verifyLater();
         }
         return result;
+      } catch (error) {
+        if (
+          error instanceof SolidStoreError &&
+          error.operation === "appendUpdate" &&
+          error.reason === "status" &&
+          error.status === 403
+        )
+          this.refuse(error);
+        throw error;
       } finally {
         this.appending.delete(appended);
       }
@@ -201,7 +344,11 @@ export class WorkbookCollaboration {
     // the whole workbook unopenable. Skip it (the store keeps its size caps) and open
     // from the snapshot plus the readable updates. Transient failures still propagate.
     const read = store.readUpdate.bind(store);
+    // The initial list omits null results, so the next sync can ask for the
+    // same blocked file again. Reopening checks its permissions afresh.
+    const unreadable = new Set<string>();
     store.readUpdate = async (url) => {
+      if (unreadable.has(url)) return null;
       try {
         const update = await read(url);
         // y-solid answers null for 404/410: a member listed and then deleted. Compaction
@@ -212,6 +359,7 @@ export class WorkbookCollaboration {
         return update;
       } catch (error) {
         if (!permanentReadFailure(error)) throw error;
+        unreadable.add(url);
         this.met.add(url);
         this.skipped(error as Error);
         return null;
@@ -223,15 +371,34 @@ export class WorkbookCollaboration {
     const listUpdates = store.listUpdateUrls.bind(store);
     store.listUpdateUrls = async (options) => {
       try {
+        if (this.listRefusal) throw this.listRefusal;
         return await listUpdates(options);
       } catch (error) {
-        if (this.readOnly && listingRefused(error)) return [];
+        if (listingRefused(error)) {
+          this.presence.abort();
+          if (error.status === 403) {
+            this.listRefusal = error;
+            if (!this.readOnly) this.refuse(error, true);
+          }
+          if (this.readOnly) return [];
+        }
         throw error;
       }
     };
     this.provider = new SolidPersistence({ doc: this.doc, store });
-    this.doc.on("update", (_update: Uint8Array, origin: unknown) => {
+    // A tab can be added and removed here before its first save. Receiving
+    // another editor's cells, from the log or a mirror, says nothing about tabs.
+    sheetStates(this.doc).observe(({ keysChanged }, transaction) => {
+      if (transaction.local) for (const id of keysChanged) this.addedHere.add(id);
+    });
+    this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       this.changes++;
+      // A half-typed value is put in the grid just after the refusal.
+      if (this.writeRefusal && this.device && origin !== this.provider) {
+        this.device.state = Y.mergeUpdates([this.device.state, update]);
+        this.mirror?._storeUpdate(update, origin);
+        this.keepUntidied();
+      }
       if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + THERE_FOR_MS;
     });
     this.provider.on("error", (error) => {
@@ -246,9 +413,68 @@ export class WorkbookCollaboration {
   }
 
   private skipped(cause: Error) {
+    this.presence.abort();
     ++this.skippedUpdates;
     this.skipCause ??= cause;
     for (const listener of this.skipListeners) listener(this.skippedUpdates);
+  }
+
+  /** Somebody who may still read goes on seeing what others write. */
+  private refuse(error: Error, reading = false) {
+    if (reading) {
+      this.readRefusal = error;
+      this.unwatch?.();
+      this.unwatch = undefined;
+    }
+    if (this.writeRefusal) return;
+    this.writeRefusal = error;
+    this.presence.abort();
+    this.keepOwn();
+    for (const listener of this.refusedListeners) listener();
+  }
+
+  /**
+   * What others write from now on can replace, in the grid, a word that was never sent. Keep this
+   * person's own state apart from it, here for a copy and on the device for the next opening.
+   */
+  private keepOwn() {
+    // Losing the right to read as well must not replace what was kept before others wrote.
+    if (this.device) return;
+    this.device = {
+      id: crypto.randomUUID(),
+      state: Y.encodeStateAsUpdate(this.doc),
+      layout: this.layout,
+    };
+    if (this.mirror) this.doc.off("update", this.mirror._storeUpdate);
+    this.keepUntidied();
+  }
+
+  /** Tidying the device's copy would write the whole document to it, others' values included. */
+  private keepUntidied() {
+    clearTimeout(this.mirror?._storeTimeoutId);
+  }
+
+  /** Only called after an explicit transition back to Write. Keep any failed
+   * append pending so the next flush repairs the log with the entire state. */
+  resumeWriting() {
+    if (this.stopped || (!this.writeRefusal && !this.listRefusal)) return;
+    this.readOnly = false;
+    this.writeRefusal = undefined;
+    this.readRefusal = undefined;
+    this.listRefusal = undefined;
+    this.currentUntil = 0;
+    if (this.device && this.mirror) {
+      this.mirror._storeUpdate(Y.encodeStateAsUpdate(this.doc), this.provider);
+      this.doc.on("update", this.mirror._storeUpdate);
+    }
+    this.device = undefined;
+    this.rewatch?.();
+  }
+
+  /** Access was refused while the spreadsheet was open. Keep the document for a copy. */
+  onRefused(listener: () => void) {
+    this.refusedListeners.add(listener);
+    return () => void this.refusedListeners.delete(listener);
   }
 
   /** Called when members are skipped after open, with the running total. */
@@ -316,14 +542,9 @@ export class WorkbookCollaboration {
 
   private async verifyAppends() {
     this.verifyTimer = undefined;
-    if (this.stopped || !this.unverified.length) return;
-    const checked = this.unverified.length;
+    if (this.stopped || !this.unverified.size) return;
     this.currentUntil = 0;
     await this.checkCurrent();
-    if (this.retired) return;
-    // Only appends that finished before this check began are confirmed by it.
-    this.unverified.splice(0, checked);
-    if (this.unverified.length) this.verifyLater();
   }
 
   /**
@@ -335,7 +556,8 @@ export class WorkbookCollaboration {
    */
   private async removeOrphans(containers: boolean) {
     await Promise.allSettled([...this.appending]);
-    const written = this.unverified.splice(0);
+    const written = [...this.unverified];
+    this.unverified.clear();
     if (!written.length || !this.instance) return;
     const remove = async (url: string) => {
       const response = await this.fetch(url, { method: "DELETE", redirect: "manual" });
@@ -397,8 +619,35 @@ export class WorkbookCollaboration {
     await this.pull();
   }
 
+  private requireOpen() {
+    if (this.stopped) throw new Error("Spreadsheet closed");
+  }
+
   async open(snapshot: Snapshot) {
-    await this.load(snapshot);
+    this.requireOpen();
+    if (typeof snapshot.id === "string") this.instanceId = snapshot.id;
+    this.openedSheets = new Set((snapshot as unknown as IWorkbookData).sheetOrder);
+    this.layout = snapshot;
+    this.savedLayout(snapshot);
+    // Sign-out can happen before the initial read or Web Lock resolves. Register
+    // now so it can stop the open and wait for any local transactions to settle.
+    if (this.webId) this.closed = registerOpenCopy(this.webId, () => this.destroy());
+    this.opening = this.load(snapshot).then(async () => {
+      if (this.webId && this.instance && this.instanceId)
+        this.earlierCopy = await earlierCopy(
+          this.webId,
+          this.instance.workbook,
+          this.instanceId,
+        ).catch(() => undefined);
+    });
+    try {
+      await this.opening;
+      this.requireOpen();
+      this.opening = undefined;
+    } catch (error) {
+      await this.destroy();
+      throw error;
+    }
     if (this.compactable(WorkbookCollaboration.compactAfter)) {
       // Compaction heads the sync chain (nothing has queued on it before open), so no sync
       // can read a member that compaction then counts as merged before it is applied. The
@@ -434,56 +683,53 @@ export class WorkbookCollaboration {
   }
 
   private async load(snapshot: Snapshot) {
-    try {
-      await this.provider.whenSynced;
-      this.promoteReads(0);
-      if (this.failure) throw this.failure;
-      // A compaction elsewhere deleted members between this client's listing and its
-      // reads: without the merged member the doc may lack cells, or even every sheet.
-      await this.rereadIfVanished();
-      if (this.failure) throw this.failure;
-      if (sheetStates(this.doc).size) {
-        await this.openMirror(snapshot);
-        return;
-      }
-      // Nothing readable survived: fail closed rather than seed beside a damaged log.
-      if (this.skipCause) throw this.skipCause;
-      if (this.readOnly) {
-        // Legacy view-only workbooks render their snapshot without creating a log.
-        await this.showUnsent(snapshot);
-        return;
-      }
-      const seed = new Y.Doc();
-      try {
-        seed.transact(() => seedSheets(seed, snapshot), SEED_ORIGIN);
-        // All empty-log openers race on one immutable resource. Losing seeds
-        // never enter their live docs, so random row IDs cannot duplicate rows.
-        const seedUrl = new URL("seed", this.container).href;
-        const seedStore = new SolidUpdateStore({
-          container: this.container,
-          fetch: (_input, init) => this.fetch(seedUrl, init),
-        });
-        await this.assertCurrent();
-        try {
-          await seedStore.appendUpdate(Y.encodeStateAsUpdate(seed));
-        } catch (error) {
-          // Only an existing canonical seed resolves a create race. Other
-          // failures (including rejected redirects) remain visible to the caller.
-          const winner = await this.provider.store.readUpdate(seedUrl);
-          if (!winner) throw error;
-        }
-        await this.pull();
-        if (this.failure) throw this.failure;
-        if (!sheetStates(this.doc).size)
-          throw this.skipCause ?? new Error("Couldn't load spreadsheet collaboration");
-      } finally {
-        seed.destroy();
-      }
+    await this.provider.whenSynced;
+    this.requireOpen();
+    this.promoteReads(0);
+    if (this.failure) throw this.failure;
+    // A compaction elsewhere deleted members between this client's listing and its
+    // reads: without the merged member the doc may lack cells, or even every sheet.
+    await this.rereadIfVanished();
+    if (this.failure) throw this.failure;
+    if (sheetStates(this.doc).size) {
       await this.openMirror(snapshot);
-    } catch (error) {
-      await this.destroy();
-      throw error;
+      return;
     }
+    // Nothing readable survived: fail closed rather than seed beside a damaged log.
+    if (this.skipCause) throw this.skipCause;
+    if (this.readOnly) {
+      // Legacy view-only workbooks render their snapshot without creating a log.
+      await this.showUnsent(snapshot);
+      return;
+    }
+    const seed = new Y.Doc();
+    try {
+      seed.transact(() => seedSheets(seed, snapshot), SEED_ORIGIN);
+      // All empty-log openers race on one immutable resource. Losing seeds
+      // never enter their live docs, so random row IDs cannot duplicate rows.
+      const seedUrl = new URL("seed", this.container).href;
+      const seedStore = new SolidUpdateStore({
+        container: this.container,
+        fetch: (_input, init) => this.fetch(seedUrl, init),
+      });
+      await this.assertCurrent();
+      this.requireOpen();
+      try {
+        await seedStore.appendUpdate(Y.encodeStateAsUpdate(seed));
+      } catch (error) {
+        // Only an existing canonical seed resolves a create race. Other
+        // failures (including rejected redirects) remain visible to the caller.
+        const winner = await this.provider.store.readUpdate(seedUrl);
+        if (!winner) throw error;
+      }
+      await this.pull();
+      if (this.failure) throw this.failure;
+      if (!sheetStates(this.doc).size)
+        throw this.skipCause ?? new Error("Couldn't load spreadsheet collaboration");
+    } finally {
+      seed.destroy();
+    }
+    await this.openMirror(snapshot);
   }
 
   private get seedUrl() {
@@ -550,24 +796,47 @@ export class WorkbookCollaboration {
 
   /** Someone who could edit this workbook before may have edits here that it now refuses. */
   private async showUnsent(snapshot: Snapshot, confirmed?: Uint8Array) {
-    if (!this.webId || !this.instance?.foreign || typeof snapshot.id !== "string") return;
-    this.unsent = await showUnsentEdits(
+    if (!this.webId || !this.instance || typeof snapshot.id !== "string") return;
+    const local = await showUnsentEdits(
       this.webId,
       this.instance.workbook,
       snapshot.id,
-      this.doc,
+      // An owner's view-only read must show the pod log. Keep their pending
+      // cells separate for the explicit copy, even when access has changed.
+      this.instance.foreign ? this.doc : undefined,
       // As if read from the log, so nothing tries to send them.
       this.provider,
       this.skippedUpdates ? undefined : confirmed,
+      (copy) => this.missingTabs(copy),
     );
+    if (!local) return;
+    this.unsent = true;
+    this.device = { id: crypto.randomUUID(), state: local.state, layout: snapshot };
+    if (!local.missing?.size) return;
+    // Only offer tabs present on this device and absent from the saved layout.
+    const book = snapshot as unknown as IWorkbookData;
+    const sheets = { ...book.sheets };
+    const sheetOrder = [...book.sheetOrder];
+    const names = new Set(Object.values(sheets).map((sheet) => sheet.name?.toLowerCase()));
+    let number = 1;
+    for (const [id, state] of sheetStates(this.doc)) {
+      if (!local.missing.has(id) || id in sheets) continue;
+      const { rowIds, colIds } = axes(state);
+      let name = `Recovered sheet ${number++}`;
+      while (names.has(name.toLowerCase())) name = `Recovered sheet ${number++}`;
+      sheetOrder.push(id);
+      sheets[id] = { id, name, rowCount: rowIds.length, columnCount: colIds.length, cellData: {} };
+    }
+    if (sheetOrder.length > book.sheetOrder.length)
+      this.recoveredSnapshot = { ...snapshot, sheets, sheetOrder } as unknown as Snapshot;
   }
 
   private async openMirror(snapshot: Snapshot) {
-    const confirmed = Y.encodeStateAsUpdate(this.doc);
-    const changes = this.changes;
+    this.requireOpen();
+    let changes = this.changes;
     this.confirmedVector = checkpoint(this.doc).stateVector;
-    // Public/shared viewers never consume the owner's pending local updates.
-    if (this.readOnly) return this.showUnsent(snapshot, confirmed);
+    // A viewer can only see this account's local edits.
+    if (this.readOnly) return this.showUnsent(snapshot, Y.encodeStateAsUpdate(this.doc));
     if (!this.webId) return;
     if (typeof indexedDB === "undefined") {
       this.localMirrorUnavailable = true;
@@ -579,22 +848,61 @@ export class WorkbookCollaboration {
       throw new Error("Missing workbook instance identity");
     const name = workbookMirrorName(this.webId, workbook, instanceId);
     // Signing out closes this workbook before it looks at the copies on the device.
-    this.closed = registerOpenCopy(this.webId, () => this.destroy());
+    const namespace = workbookMirrorName(this.webId, workbook);
+    let confirmed: Uint8Array;
     try {
-      await prepareLocalMirror(workbookMirrorName(this.webId, workbook), name);
-      this.mirror = await openLocalMirror(
-        name,
-        this.doc,
-        this.changes === changes ? confirmed : undefined,
-      );
+      const release = await holdCopy(namespace, () => {
+        if (!this.mirror || this.mirrored !== this.changes || this.stopped) return false;
+        this.detachMirror(this.mirror);
+        return true;
+      }).catch((error: unknown) => {
+        throw new LocalMirrorError(name, error);
+      });
+      const unregister = this.closed;
+      this.closed = () => {
+        unregister();
+        release();
+      };
+      this.requireOpen();
+      await prepareLocalMirror(namespace, name, workbookInstances(this.webId, workbook));
+      this.requireOpen();
+      // A shared pod may only reveal the loss of Write on the first append.
+      // Attaching the owner's log would already write its winning cells into
+      // the local mirror. Keep that mirror separate until the retry succeeds.
+      if (this.instance?.foreign) {
+        const pending = await showUnsentEdits(
+          this.webId,
+          workbook,
+          instanceId,
+          this.doc,
+          this.provider,
+        );
+        if (pending && this.changes !== changes) {
+          changes = this.changes;
+          await this.persistFullState();
+          await this.assertCurrent();
+        }
+        this.requireOpen();
+      }
+      const opened = await openLocalMirrorWithState(name, this.doc);
+      confirmed = opened.state;
+      this.mirror = opened.mirror;
       this.followRemoval(this.mirror, await this.mirror._db);
+      this.requireOpen();
     } catch (error) {
       if (!(error instanceof LocalMirrorError)) throw error;
       this.mirror = undefined;
       this.localMirrorUnavailable = true;
       return;
     }
-    if (await hasUnconfirmedLocalState(this.mirror, async () => confirmed)) {
+    // An edit made while preparing the mirror is part of its opening state,
+    // but not necessarily part of the log we read.
+    const pending =
+      this.changes !== changes ||
+      (!this.missingTabs(this.doc).size &&
+        (await hasUnconfirmedLocalState(this.mirror, async () => confirmed, confirmed)));
+    this.requireOpen();
+    if (pending) {
       // The mirror may include edits whose earlier append failed before teardown.
       await this.persistFullState();
     } else if (this.changes === changes) await this.mark(this.mirror, confirmed, changes);
@@ -603,6 +911,8 @@ export class WorkbookCollaboration {
 
   /** Note on this device what the pod is known to have. */
   private async mark(mirror: IndexeddbPersistence, state: Uint8Array, changes: number) {
+    // Sign-out must retain the cells until the layout has a place for them.
+    if (this.missingTabs(this.doc).size) return;
     await mirror.set("confirmed", Uint8Array.from(state).buffer);
     this.mirrored = changes;
   }
@@ -612,20 +922,28 @@ export class WorkbookCollaboration {
    * Writing to it would then throw inside the edit, before the edit reaches the pod.
    */
   private followRemoval(mirror: IndexeddbPersistence, database: IDBDatabase) {
-    database.addEventListener("versionchange", () => {
-      if (this.mirror !== mirror) return;
-      this.mirror = undefined;
-      this.localMirrorUnavailable = true;
-      void mirror.destroy().catch(() => {});
-    });
+    database.addEventListener("versionchange", () => this.detachMirror(mirror));
+  }
+
+  private detachMirror(mirror: IndexeddbPersistence) {
+    if (this.mirror !== mirror) return;
+    this.mirror = undefined;
+    this.localMirrorUnavailable = true;
+    void mirror.destroy().catch(() => {});
   }
 
   checkpoint() {
-    return { ...checkpoint(this.doc), stateVector: this.confirmedVector };
+    const { sheets } = checkpoint(this.doc);
+    const layoutSheets = Object.keys(sheets).filter(
+      (id) => this.recordedSheets.has(id) || this.addedHere.has(id),
+    );
+    return { sheets, layoutSheets, stateVector: this.confirmedVector };
   }
 
   /** What a snapshot says of the log, brought up to what has been sent since it was taken. */
   stamp(snapshot: Snapshot): Snapshot {
+    // A final save can be waiting on a log the editor has already closed.
+    if (this.writeRefusal) throw this.writeRefusal;
     const { collaboration } = snapshot;
     if (!collaboration) return snapshot;
     const sent = { ...(collaboration as object), stateVector: this.confirmedVector };
@@ -633,16 +951,32 @@ export class WorkbookCollaboration {
     return covers(savedVector(next), savedVector(snapshot)) ? next : snapshot;
   }
 
-  private async assertCurrent() {
+  private async checkUploads() {
     if (this.retired) throw this.retired;
-    const currency = await this.instance?.currency();
+    if (this.readRefusal) throw this.readRefusal;
+    // Checks can overlap. Each successful answer covers exactly the appends
+    // that finished before its request, even if another check finished first.
+    const uploaded = [...this.unverified];
+    const currency = await this.instance?.currency().catch((error: unknown) => {
+      if (error instanceof SheetStorageError && error.status === 403) this.refuse(error, true);
+      throw error;
+    });
     // Another check (an append beside a sync) may have retired the log meanwhile: retire
     // once, so listeners fire once (sst-yb8x D5).
     if (this.retired) throw this.retired;
     if (currency === "current") {
+      for (const url of uploaded) this.unverified.delete(url);
       this.currentUntil = Date.now() + CURRENCY_TTL_MS;
-    } else if (this.instance) {
+    }
+    return currency;
+  }
+
+  private async assertCurrent() {
+    const currency = await this.checkUploads();
+    if (currency !== "current" && this.instance) {
+      if (this.retired) throw this.retired;
       this.retired = new Error("This spreadsheet was deleted or replaced");
+      this.presence.abort();
       this.stopped = true;
       this.unwatch?.();
       clearTimeout(this.verifyTimer);
@@ -659,6 +993,7 @@ export class WorkbookCollaboration {
           await retireLocalMirror(
             workbookMirrorName(this.webId, this.instance.workbook),
             mirror.name,
+            workbookInstances(this.webId, this.instance.workbook),
           );
         }
       } finally {
@@ -684,11 +1019,13 @@ export class WorkbookCollaboration {
         // elsewhere before reading from, or flushing into, the retired log.
         await this.checkCurrent();
         if (this.stopped) return;
+        if (this.readRefusal) throw this.readRefusal;
         await this.pull();
         await this.rereadIfVanished();
         // A prior native replay may have failed after Yjs accepted its update.
         // Reconcile that live state again even when the log has no new members.
         this.doc.transact(() => {}, this.provider);
+        if (this.writeRefusal) throw this.writeRefusal;
         if (this.readOnly) return;
         await this.flush();
         await this.compactOpen();
@@ -707,7 +1044,7 @@ export class WorkbookCollaboration {
     try {
       // Charts, widths and new sheets are in workbook.json, which this looks at.
       await this.checkCurrent();
-      if (this.stopped) return;
+      if (this.stopped || this.readRefusal) return;
       const listed = await this.provider.store.listUpdateUrls({ revalidate: true });
       this.listingWait = listed === this.listing ? 0 : listed.length * GLANCE_MS_PER_FILE;
       this.listing = listed;
@@ -729,6 +1066,9 @@ export class WorkbookCollaboration {
     await this.provider.flush();
     // A background append can retire this log (restored elsewhere) while it drains.
     if (this.retired) throw this.retired;
+    // A listener may have locked the grid while the append was running.
+    // It still failed, so a save cannot proceed to the workbook file.
+    if (this.writeRefusal) throw this.writeRefusal;
     if (this.readOnly) return;
     if (this.failure) {
       // y-solid reports background append errors through events. Retain all
@@ -739,11 +1079,17 @@ export class WorkbookCollaboration {
       // edits may postdate the encoded repair, so retain that failure for retry.
       if (this.failureVersion === version) this.failure = undefined;
     }
+    // The old log can accept an upload after a restore elsewhere. Check the
+    // workbook after the upload before allowing sign-out to discard its only copy.
+    // Flush drains the upload. Its scheduled check (or close) retires a
+    // replaced log, without tearing the grid down inside a save.
+    if (confirmed && this.unverified.size && (await this.checkUploads()) !== "current") return;
     this.confirmedVector = vector;
     if (confirmed && mirror && this.mirror === mirror) await this.mark(mirror, confirmed, changes);
   }
 
   watch(subscribe: (listener: (url: string) => void) => () => void) {
+    this.rewatch = () => this.watch(subscribe);
     this.unwatch?.();
     const sync = () => void this.sync().catch(() => {});
     const change = (url: string) => {
@@ -797,17 +1143,22 @@ export class WorkbookCollaboration {
   }
 
   private async close() {
+    this.presence.abort();
     this.stopped = true;
     this.unwatch?.();
     clearTimeout(this.verifyTimer);
     this.verifyTimer = undefined;
     try {
+      await this.opening?.catch(() => {});
       await this.syncing.catch(() => {});
       await this.compaction;
-      await this.flush();
+      // An incomplete open may have replayed an edit whose upload failed. Drain
+      // writes already in flight without confirming the recovered state.
+      if (this.opening || this.readOnly) await this.provider.flush();
+      else await this.flush();
       // Appends from the last cache period are unconfirmed: one fresh check cleans up
       // after a deletion elsewhere before this client goes away.
-      if (this.unverified.length) {
+      if (this.unverified.size) {
         this.currentUntil = 0;
         await this.checkCurrent();
       }

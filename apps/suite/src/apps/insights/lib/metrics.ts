@@ -1,7 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
-import type { Series } from "@jeswr/suite-insights";
+import { localeUnits, SPLIT, type Units } from "@/apps/health/lib/display-units";
+import { convertUnit } from "@/apps/health/lib/units";
 import { dateLocale } from "@/lib/dates";
+import type { Measure } from "./sources";
 
 /** How Insights talks about one kind of record. The phrases finish "On days …". */
 export interface Metric {
@@ -85,15 +88,6 @@ const METRICS: Record<string, Metric> = {
     format: (value) => `${number(value)} bpm`,
     axis: (value) => number(value),
   },
-  "health.weight": {
-    more: "you weigh more",
-    less: "you weigh less",
-    most: "you weigh most",
-    daily: "",
-    total: false,
-    format: (value) => `${number(value, 1)} kg`,
-    axis: (value) => number(value, 1),
-  },
   "journal.mood": {
     more: "your mood is better",
     less: "your mood is lower",
@@ -140,7 +134,32 @@ const METRICS: Record<string, Metric> = {
 /** A label within a sentence: "heart rate", and "spending (GBP)" with its currency as it is. */
 export const inSentence = (label: string) =>
   label.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase());
-export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
+function weight(unit: Units["weight"]): Metric {
+  const per = convertUnit(1, unit === "st" ? "[stone_av]" : unit, "kg", "mass");
+  const tell = (kg: number, change = false) => {
+    if (unit !== "st") return `${number(kg / per, 1)} ${unit}`;
+    // Round before splitting to carry 14 lb into the next stone as Health does.
+    const stone = SPLIT.st.per * 10;
+    const tenths = Math.round(convertUnit(kg, "kg", "lb", "mass") * 10);
+    const pounds = `${number((tenths % stone) / 10, 1)} lb`;
+    return change && tenths < stone ? pounds : `${number(Math.floor(tenths / stone))} st ${pounds}`;
+  };
+  return {
+    more: "you weigh more",
+    less: "you weigh less",
+    most: "you weigh most",
+    daily: "",
+    total: false,
+    per,
+    format: tell,
+    amount: (kg) => tell(kg, true),
+    axis: (kg) => number(kg / per, unit === "st" ? 2 : 1),
+  };
+}
+type MeasureLabel = Pick<Measure, "id" | "label" | "unit" | "weightUnit">;
+export function metric(series: MeasureLabel): Metric {
+  if (series.id === "health.weight")
+    return weight(series.weightUnit ?? localeUnits(dateLocale()).weight);
   const known = METRICS[series.id];
   if (known) return known;
   if (series.id.startsWith("money.spending."))
@@ -171,7 +190,7 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
   };
 }
 /** How a chart draws one kind of record: its values, its axis, and a point told in full. */
-export function drawn(series: Pick<Series, "id" | "label" | "unit">) {
+export function drawn(series: MeasureLabel) {
   const { per = 1, axis, format } = metric(series);
   return {
     of: (value: number) => value / per,

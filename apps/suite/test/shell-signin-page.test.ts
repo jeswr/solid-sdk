@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 
 import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -14,6 +15,7 @@ const fixture = vi.hoisted(() => ({
   active: null as { name: string } | null,
   params: new URLSearchParams(),
   router: { replace: vi.fn(), prefetch: vi.fn() },
+  preloadAppFrame: vi.fn(async () => {}),
   signIn: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({
@@ -28,7 +30,7 @@ vi.mock("../src/lib/session/extension-session", () => ({
 }));
 const environment = vi.hoisted(() => ({ NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS: [] as string[] }));
 vi.mock("../src/shell/environment", () => ({ useSuiteEnvironment: () => environment }));
-vi.mock("../src/shell/app-frame-loaders", () => ({ preloadAppFrame: async () => {} }));
+vi.mock("../src/shell/app-frame-loaders", () => ({ preloadAppFrame: fixture.preloadAppFrame }));
 vi.mock("../src/shell/registration/use-registration", () => ({
   useRegistration: () => ({ ready: fixture.ready, available: fixture.canSignUp }),
 }));
@@ -44,6 +46,30 @@ beforeEach(() => {
   fixture.active = null;
   fixture.params = new URLSearchParams();
   fixture.router.replace.mockClear();
+  fixture.router.prefetch.mockClear();
+  fixture.preloadAppFrame.mockClear();
+});
+
+it("waits for sign-in to start before fetching the app and its frame", async () => {
+  fixture.status = "signed-out";
+  fixture.params.set("next", "/docs/new");
+  const reply = Promise.withResolvers<never>();
+  const view = await mount(h(SignInPage));
+  const input = view.host.querySelector("input[type=url]") as HTMLInputElement;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      input,
+      "https://alice.example/profile/card#me",
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(fixture.router.prefetch).not.toHaveBeenCalled();
+  expect(fixture.preloadAppFrame).not.toHaveBeenCalled();
+  fixture.signIn.mockReturnValueOnce(reply.promise);
+  await act(() => input.form?.requestSubmit());
+  expect(fixture.router.prefetch).toHaveBeenCalledWith("/docs/new");
+  expect(fixture.preloadAppFrame).toHaveBeenCalledOnce();
+  await act(() => reply.reject(new SignInError("cancelled")));
 });
 
 it("navigates when a session restores after the popup's submit handler was lost", async () => {
@@ -180,4 +206,22 @@ it.each([
   const alert = view.host.querySelector("[role=alert]")?.textContent;
   expect(alert).toMatch(/\bID\b/);
   expect(alert).not.toContain("WebID");
+});
+
+it("says that the account's profile isn't public, and who can open it", async () => {
+  fixture.status = "signed-out";
+  fixture.signIn.mockRejectedValueOnce(new SignInError("profile-closed"));
+  const view = await mount(h(SignInPage));
+  const input = view.host.querySelector("input[type=url]") as HTMLInputElement;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      input,
+      "https://alice.example/profile/card#me",
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() => input.form?.requestSubmit());
+  const alert = view.host.querySelector("[role=alert]")?.textContent;
+  expect(alert).toContain("profile isn't public");
+  expect(alert).toContain("Whoever runs your pod service can open it again.");
 });

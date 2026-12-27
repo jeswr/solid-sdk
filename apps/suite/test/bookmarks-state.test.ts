@@ -79,6 +79,16 @@ describe("optimistic bookmark library", () => {
     await vi.waitFor(() => expect(store.getSnapshot().registration).toBe("failed"));
     expect(store.getSnapshot().items).toHaveLength(1);
   });
+  it("doesn't republish the list when registration settled with the same status", async () => {
+    const { repo, store } = setup();
+    const registering = deferred<void>();
+    Object.assign(repo, { registrationSettled: registering.promise });
+    await store.load();
+    const loaded = store.getSnapshot();
+    registering.resolve();
+    await registering.promise;
+    expect(store.getSnapshot()).toBe(loaded);
+  });
   it("tags an untagged record and drops edits to a create that failed", async () => {
     const { store, repo, first, failure } = setup();
     vi.mocked(repo.list).mockResolvedValue({
@@ -591,6 +601,78 @@ describe("optimistic bookmark library", () => {
     expect(repo.update).toHaveBeenCalledTimes(2);
     expect(store.getSnapshot().items[0]?.data.title).toBe("Theirs");
   });
+  it("uses the matching read after a quick save with a weak version", async () => {
+    const { repo, store, first, read } = setup();
+    await store.load();
+    const fresh = {
+      ...first,
+      url: "https://pod.example/bookmarks/new.ttl",
+      etag: '"fresh"',
+      data: { url: first.data.url, title: "Saved just now" },
+    };
+    vi.mocked(repo.create).mockResolvedValueOnce({ ...fresh, etag: 'W/"old"' });
+    read.mockResolvedValue(fresh);
+    expect(await store.add([{ id: "quick", data: fresh.data }])).toBe(true);
+    expect(await store.edit(["quick"], { notes: "Additional details" })).toBe(true);
+    expect(repo.update).toHaveBeenCalledExactlyOnceWith(fresh, { notes: "Additional details" });
+  });
+
+  it.each([
+    "weak",
+    "unversioned",
+    "replaced",
+    "refused",
+  ])("doesn't delete a just-saved link on a %s read", async (step) => {
+    const { repo, store, first, read, failure } = setup();
+    await store.load();
+    const saved = { ...first, url: "https://pod.example/bookmarks/new.ttl", etag: 'W/"old"' };
+    vi.mocked(repo.create).mockResolvedValueOnce(saved);
+    await store.add([{ id: "quick", data: first.data }]);
+    if (step === "refused") read.mockRejectedValue(new Error("Can't read"));
+    else if (step === "replaced")
+      read.mockResolvedValue({
+        ...saved,
+        etag: '"new"',
+        data: { ...saved.data, notes: "Keep this" },
+      });
+    else read.mockResolvedValue({ ...saved, etag: step === "weak" ? 'W/"new"' : null });
+    vi.useFakeTimers();
+    try {
+      store.remove(["quick"], vi.fn());
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
+      await store.settled();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(failure).toHaveBeenCalledOnce();
+    expect(store.getSnapshot().items.find((item) => item.id === "quick")).toBeDefined();
+  });
+
+  it.each([
+    "gone",
+    "offline",
+  ])("handles a refresh after a conditional delete finds the link %s", async (state) => {
+    const { repo, store, first, read, failure } = setup();
+    await store.load();
+    vi.mocked(repo.remove).mockRejectedValueOnce(
+      new StorageError("precondition-failed", { url: first.url, method: "DELETE" }),
+    );
+    if (state === "gone") read.mockResolvedValueOnce(undefined);
+    else read.mockRejectedValueOnce(new Error("Offline"));
+    vi.useFakeTimers();
+    try {
+      store.remove([first.url], vi.fn());
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
+      await store.settled();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(repo.remove).toHaveBeenCalledExactlyOnceWith(first);
+    expect(failure).toHaveBeenCalledOnce();
+    expect(store.getSnapshot().items).toHaveLength(state === "gone" ? 0 : 1);
+  });
+
   it("adds several tags to a bookmark in one write", async () => {
     const { repo, store, first } = setup();
     await store.load();

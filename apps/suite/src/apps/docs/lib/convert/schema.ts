@@ -7,6 +7,7 @@ import { baseExtensions } from "../../editor/extensions";
 import { normaliseImageLink } from "../../editor/image-link";
 import { protectiveLinkRel } from "../../editor/link-rel";
 import { normaliseDestination, normaliseImageDestination } from "../editor/destination";
+import { type Footnotes, footnotesFromHtml, takeFootnotes } from "../editor/footnotes";
 import { normaliseHtmlLists } from "../editor/html-lists";
 import { ruleKind } from "../editor/page-parts";
 import { parseDocumentHtml, parseHtmlDocument } from "../editor/parse-html";
@@ -184,15 +185,19 @@ export function importHtml(source: string, skipped: SkippedItem[] = []) {
   fragment.innerHTML = /<(?:!doctype|html|head|body)[\s>]/i.test(source)
     ? parseHtmlDocument(source).body.innerHTML
     : source;
+  const taken = takeFootnotes(fragment.content);
   normaliseHtmlLists(fragment.content);
   const html = sanitiseImport(fragment.innerHTML, skipped);
   const dom = parseHtmlDocument(html);
   normaliseHtmlTableSpans(dom.body, () => reportSkipped(skipped, "Invalid table spans"));
   normaliseHtmlLists(dom.body);
-  return normaliseImport(
-    parseDocumentHtml(dom.body.innerHTML, baseExtensions(globalThis.fetch)),
-    skipped,
-  );
+  const extensions = baseExtensions(globalThis.fetch);
+  const parsed = normaliseImport(parseDocumentHtml(dom.body.innerHTML, extensions), skipped);
+  if (taken.size)
+    parsed.json.footnotes = footnotesFromHtml(taken, (note) =>
+      parseDocumentHtml(sanitiseImport(note, skipped), extensions),
+    ) satisfies Footnotes;
+  return parsed;
 }
 
 export function importPlainText(source: string) {

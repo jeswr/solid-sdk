@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 /**
  * Permissions on an LWS storage (sst-65b3). LWS keeps every grant as an ODRL record in the
@@ -28,6 +29,7 @@ import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
 import { type Classification, classificationForClass } from "../model/domains";
 import type { RegisteredLocation } from "../model/type-index";
 import { aggregateHoldings } from "./aggregate";
+import { classifyDriveEntry } from "./kept-items";
 import { unionModes } from "./roles";
 import type {
   GrantRecord,
@@ -184,6 +186,7 @@ export async function loadLwsPermissions(
   }
   // First known child class supplies an otherwise unclassified folder's data type, as on Solid.
   for (const node of [...nodes].reverse()) {
+    classifyDriveEntry(node, storage.root, classes);
     if (!node.isContainer || classes.get(node.url)?.dataType) continue;
     const child = [...classes].find(
       ([url, cls]) =>

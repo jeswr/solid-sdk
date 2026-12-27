@@ -436,69 +436,68 @@ and no-op selections. Track each policy placement's management provenance: exemp
 shared with own-ACR management. Never rewrite descendant access documents. Test shared principals,
 foreign targets, metadata, both scopes, owner lockout and ETag races; preserve 100% coverage.
 
-`readScopedGrants(url, options)` and `setScopedGrants(url, { folder, contents }, options)` are the
-scope-aware folder editor (sst-uo4.4): folders only (`kind: "folder"`, URL ending `/`), CSS dialect
-only, no comments container. Reads show both scopes instead of refusing `partial-scope`; the token is
-the same opaque version as `readGrants`. Writes need the folder's own document (an inherit-only
-folder is `unsupported`), the caller's Control on both scopes (or inherited ACP Control), valid
-ETags, and pass `expected` from `readScopedGrants` for a conflict check. Equal per-principal modes
-share one rule (WAC `accessTo`+`default`, ACP `accessControl`+`memberAccessControl`); different modes
-get a resource-only and a members-only rule (`replaceWac(..., memberModes)`, `appendAcp(...,
-"only")`). Generated RDF is re-read per scope before the PUT; ACP removals run `pruneAcp`. Unrelated
-principals, unprojectable rules and inherited rows keep the same rules as `setGrants`; scoped edits
-never mark or unseal (`securing`/`ownOnly` throw). Malformed selections (metadata, duplicates,
-Commenter) throw before any request. A split folder stays `partial-scope` for every other role
-operation, moves and request approvals.
+`readScopedGrants(url, options)` and `setScopedGrants(url, { folder, contents }, options)` are the scope-aware
+folder editor (sst-uo4.4): folders only (`kind: "folder"`, URL ending `/`), CSS dialect only, with no separate
+`commentsContainer`. Reads show both scopes. The default token is the same opaque version as `readGrants`. Ordinary
+writes need the folder's own document (an inherit-only folder is `unsupported`), the caller's Control on both scopes
+(or inherited ACP Control), valid ETags, and pass `expected` from `readScopedGrants` for a conflict check. Equal
+per-principal modes share one rule (WAC `accessTo`+`default`, ACP `accessControl`+`memberAccessControl`); different
+modes get a resource-only and a members-only rule (`replaceWac(..., memberModes)`, `appendAcp(..., "only")`).
+Generated RDF is re-read per scope before the PUT; ACP removals run `pruneAcp`. Unrelated principals, unprojectable
+rules and inherited rows keep the same rules as `setGrants`; scoped edits never mark or unseal (`securing`/`ownOnly`
+throw). Malformed selections (metadata, duplicates, unsupported Commenter grants) throw before any request. A split
+folder stays `partial-scope` for every other role operation, moves and request approvals.
 
-`movePreservingAccess(storage, from, destinationContainer, options)` extends the role mutation
-options with `name?`, `acceptReset?`, and `signal?`. Native moves bypass access. Emulated Solid
-moves snapshot own roles across at most 2,000 resources including the root, refuse lossy source
-policies, preflight destination expressibility and lockout, then use `setGrants` with
-`ownOnly: true` (no WAC ancestor materialisation). Inherited access follows destination ancestors
-and is not reported as dropped. Folder roles require equal direct/member scopes; separate
-comments-container moves refuse. No auxiliary access or describedby documents are role targets.
-Unsupported destination grants require `acceptReset` and return `preserved: false` with original
-URL/grant/reason entries in `dropped`; warn only on that result. `reapplied` contains destination
-resource URLs. Reapplication failure/abort moves back and restores the snapshot without the
-caller signal. Typed StorageError conflicts expose `step: reapply | rollback-failed`, `from`,
-`to` and last known `url`; rollback failures retain both causes. Never retry or widen a grant.
+For an app's dedicated comments folder, give both scoped calls `commentFolder: url` and pass the resulting snapshot
+as `expected` on write. The URL and choice of projection are bound to the read token. Only this mode maps a WebID's
+Read and Append on the folder to Commenter. Set the contents role to Viewer and verify both scopes after saving. The
+first Commenter can create the document conditionally, copying WAC defaults or inheriting ACP controls. The app must
+independently verify access to the document and its other parts.
 
+`movePreservingAccess(storage, from, destinationContainer, options)` extends the role mutation options with `name?`,
+`acceptReset?`, and `signal?`. Native moves bypass access. Emulated Solid moves snapshot own roles across at most
+2,000 resources including the root, refuse lossy source policies, preflight destination expressibility and lockout,
+then use `setGrants` with `ownOnly: true` (no WAC ancestor materialisation). Inherited access follows destination
+ancestors and is not reported as dropped. Folder roles require equal direct/member scopes; separate
+comments-container moves refuse. No auxiliary access or describedby documents are role targets. Unsupported
+destination grants require `acceptReset` and return `preserved: false` with original URL/grant/reason entries in
+`dropped`; warn only on that result. `reapplied` contains destination resource URLs. Reapplication failure/abort
+moves back and restores the snapshot without the caller signal. Typed StorageError conflicts expose `step: reapply |
+rollback-failed`, `from`, `to` and last known `url`; rollback failures retain both causes. Never retry or widen a
+grant.
 
-`movePreservingAccess` emulation stages inside pod-access, never through `storage.move`:
-preflight destination caller Control even for an empty own selection, and lockout-check every
-planned own ACL/ACR. Snapshot resource and own-document ETags, endpoint and presence/absence;
-require strong validators. Create exact-name empty placeholders top-down, install own grants
-with `ownOnly: true`, read back and verify own rows/document presence, then stream content
-with the placeholder ETag. Verify parents before creating children. Preserve inheritance for
-items without own documents; preserve the presence of empty own ACP documents too. Re-read source validators before each access application and
-across the whole source before any deletion; any change is conflict, including ACL appearance
-or disappearance. Verify destination access and caller management before deleting sources.
+ `movePreservingAccess` emulation stages inside pod-access, never through `storage.move`: preflight destination
+caller Control even for an empty own selection, and lockout-check every planned own ACL/ACR. Snapshot resource and
+own-document ETags, endpoint and presence/absence; require strong validators. Create exact-name empty placeholders
+top-down, install own grants with `ownOnly: true`, read back and verify own rows/document presence, then stream
+content with the placeholder ETag. Verify parents before creating children. Preserve inheritance for items without
+own documents; preserve the presence of empty own ACP documents too. Re-read source validators before each access
+application and across the whole source before any deletion; any change is conflict, including ACL appearance or
+disappearance. Verify destination access and caller management before deleting sources.
 
-Mirror storage-client's private container-RDF allow-list and 2,000-entry cap through public
-storage APIs; exclude auxiliary access/metadata documents and drop describedby metadata.
-Refuse names public decoded-name `create` cannot reproduce exactly. Read one resource stream
-at a time. Delete sources bottom-up with snapshot resource ETags; after child deletions change
-a container ETag, require verified-empty server-managed RDF and its fresh strong validator.
-Delete listed source access documents after their protected data; refuse incompatible placements.
-Before deletion, failure/cancellation leaves sources untouched and conditionally cleans up
-copies bottom-up, ignoring the caller signal (`step: reapply`); cleanup failures are
-`rollback-failed` with both roots and all causes. Content-bearing residuals have verified own
-access (or source-equivalent inheritance); an access-installation failure may leave an empty
-placeholder. Once deletion begins, stop on failure with `step: source-delete`, retaining the
-whole verified destination and any remaining source items. Never recreate data or move it back.
-Native moves still delegate unchanged. Keep ordering, validator races, cleanup/deletion failures,
-lockout, aborts and both WAC/ACP transports covered at 100%. README documents non-atomic ancestor
-and final-check races; never promise transactional visibility.
+Mirror storage-client's private container-RDF allow-list and 2,000-entry cap through public storage APIs; exclude
+auxiliary access/metadata documents and drop describedby metadata. Refuse names public decoded-name `create` cannot
+reproduce exactly. Read one resource stream at a time. Delete sources bottom-up with snapshot resource ETags; after
+child deletions change a container ETag, require verified-empty server-managed RDF and its fresh strong validator.
+Delete listed source access documents after their protected data; refuse incompatible placements. Before deletion,
+failure/cancellation leaves sources untouched and conditionally cleans up copies bottom-up, ignoring the caller
+signal (`step: reapply`); cleanup failures are `rollback-failed` with both roots and all causes. Content-bearing
+residuals have verified own access (or source-equivalent inheritance); an access-installation failure may leave an
+empty placeholder. Once deletion begins, stop on failure with `step: source-delete`, retaining the whole verified
+destination and any remaining source items. Never recreate data or move it back. Native moves still delegate
+unchanged. Keep ordering, validator races, cleanup/deletion failures, lockout, aborts and both WAC/ACP transports
+covered at 100%. README documents non-atomic ancestor and final-check races; never promise transactional visibility.
 
-`./roles` exports `verifyPrivateDemoAccess(session, target, owner)`, the shared fail-closed
-check for the isolated demo backend, and `ensurePrivateContainerAccess(session, target, { created,
-storage, acpDialect? })`. The target must be a container below the storage root. Provisioning (owner
-manager grants for resource and members, `setGrants` with `ownOnly`) runs only when `created` is
-true for a container the caller just made; never pass `created` for an adopted container, because
-`ownOnly` replaces every existing grant. A WAC seal keeps only the selected principals in every rule
-(public/authenticated Append included) and drops untyped rules and rules left without one; an ACP seal drops policies that match
-nobody. Dropped WAC rules (here and in `replaceWac`) take the blank nodes only they held with them, in any order; a
-referenced rule keeps its non-WAC statements, the document's own subject (seal, securing mark) is never removed, and only
-IRIs count as principals. In `commentsContainer` a seal removes only the Append of commenters it drops. Conditional or conjoined rules are refused unchanged. Every call then returns
-`checkOwnerOnly`'s verdict on the effective policy, so inherited owner-only ACP member policies
-pass and any other grant, untyped rule or unknown model refuses. Existing members keep their own ACL/ACR: write only new member names. The dialect defaults to CSS (ESS fails closed).
+`./roles` exports `verifyPrivateDemoAccess(session, target, owner)`, the shared fail-closed check for the isolated
+demo backend, and `ensurePrivateContainerAccess(session, target, { created, storage, acpDialect? })`. The target
+must be a container below the storage root. Provisioning (owner manager grants for resource and members, `setGrants`
+with `ownOnly`) runs only when `created` is true for a container the caller just made; never pass `created` for an
+adopted container, because `ownOnly` replaces every existing grant. A WAC seal keeps only the selected principals in
+every rule (public/authenticated Append included) and drops untyped rules and rules left without one; an ACP seal
+drops policies that match nobody. Dropped WAC rules (here and in `replaceWac`) take the blank nodes only they held
+with them, in any order; a referenced rule keeps its non-WAC statements, the document's own subject (seal, securing
+mark) is never removed, and only IRIs count as principals. In `commentsContainer` a seal removes only the Append of
+commenters it drops. Conditional or conjoined rules are refused unchanged. Every call then returns
+`checkOwnerOnly`'s verdict on the effective policy, so inherited owner-only ACP member policies pass and any other
+grant, untyped rule or unknown model refuses. Existing members keep their own ACL/ACR: write only new member names.
+The dialect defaults to CSS (ESS fails closed).

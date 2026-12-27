@@ -13,6 +13,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  toast,
 } from "@jeswr/suite-ui";
 import { HardDrive, Images, MonitorUp } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -26,6 +27,7 @@ import {
   linkOf,
   onlyPictures,
   readChoice,
+  takesOffice,
   takesPhotos,
 } from "./choices";
 import { DrivePane } from "./drive-pane";
@@ -96,11 +98,17 @@ function Picker({
     if (request.give === "links") return close(() => request.onPick(choices.map(linkOf)));
     const { signal } = reading.current;
     const read: File[] = [];
+    const incomplete: string[] = [];
     setProblem(undefined);
     for (const choice of choices) {
       setAdding(choice.name);
       try {
-        read.push(await readChoice(client, choice, { accept, limit, signal }));
+        if (choice.app) {
+          const { officeFile } = await import("./office-file");
+          const made = await officeFile(client, session, choice, { limit, signal });
+          read.push(made.file);
+          if (made.incomplete) incomplete.push(made.file.name);
+        } else read.push(await readChoice(client, choice, { accept, limit, signal }));
       } catch (error) {
         if (signal.aborted) return;
         setAdding(undefined);
@@ -109,7 +117,7 @@ function Picker({
           error instanceof ChoiceError
             ? error.reason === "large"
               ? t("picker.tooLarge", { name, size: formatBytes(limit, locale) })
-              : t("picker.type", { name })
+              : t(error.reason === "open" ? "picker.openFirst" : "picker.type", { name })
             : offline
               ? t("picker.offline")
               : t("picker.failed", { name }),
@@ -117,7 +125,10 @@ function Picker({
         return;
       }
     }
-    close(() => request.onPick(read));
+    close(() => {
+      request.onPick(read);
+      for (const name of incomplete) toast.warning(t("picker.incomplete", { name }));
+    });
   };
   const choose = (choice: Choice) => {
     if (adding !== undefined) return;
@@ -143,7 +154,7 @@ function Picker({
   const kind = pictures ? (multiple ? "pictures" : "picture") : multiple ? "files" : "file";
   const shared = { query, accept, chosen, multiple, limit, offline, choose };
   const panes: Record<Place, ReactNode> = {
-    drive: <DrivePane {...shared} documents={!files} />,
+    drive: <DrivePane {...shared} documents={files ? takesOffice(accept) && "office" : true} />,
     photos: <PhotosPane {...shared} />,
   };
   const onDevice = files ? request.onDevice : undefined;

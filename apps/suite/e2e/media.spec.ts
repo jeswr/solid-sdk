@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
+import { serializeSharedMediaList } from "@jeswr/solid-media-log";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
+import { sharedHref } from "../src/apps/media/lib/shared/address";
 import { seedDemoSession } from "./demo-session";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
@@ -219,6 +222,51 @@ test("imports a list once, and exports the shelf", async ({ page }) => {
   expect((await download).suggestedFilename()).toMatch(/^media-\d{4}-\d\d-\d\d\.csv$/);
 });
 
+test("exports lists separately and restores order, titles and notes once", async ({ page }) => {
+  await open(page, "/media?do=import");
+  const dialog = page.getByRole("dialog", { name: "Import and export" });
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: /^Export \d+ lists?$/ }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^media-lists-\d{4}-\d\d-\d\d\.csv$/);
+  const text = await readFile(await file.path(), "utf8");
+  expect(text).toContain("Before Lisbon.");
+  expect(text).not.toContain("Private note");
+  const restored = {
+    name: "lists.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(text.replaceAll("To watch with Bob", "A rainy weekend")),
+  };
+  await dialog.getByLabel("Export files").setInputFiles(restored);
+  await expect(dialog.getByRole("list", { name: "Lists to add" })).toContainText("A rainy weekend");
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Import 1 list" }).click();
+  await expect(page.getByText("Added 1 list.")).toBeVisible(opened);
+  const cards = page.getByRole("main").getByRole("list", { name: "Your lists" });
+  await cards.getByRole("link", { name: /A rainy weekend/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "A rainy weekend" })).toBeVisible(
+    opened,
+  );
+  await page.reload();
+  const restoredList = page.getByRole("list", { name: "A rainy weekend" });
+  const restoredRows = restoredList.getByRole("listitem");
+  await expect(restoredRows).toHaveCount(3, opened);
+  await placeOf(restoredList, "After the Rain", 1, 3);
+  await placeOf(restoredList, "The Last Lighthouse", 2, 3);
+  await placeOf(restoredList, "Rua das Flores", 3, 3);
+  const titles = await restoredRows.locator(".media-list-item").allTextContents();
+  await expect(page.getByRole("list", { name: "A rainy weekend" })).toContainText("Before Lisbon.");
+  await open(page, "/media/lists");
+  await cards.getByRole("link", { name: /To watch with Bob/ }).click();
+  await expect(
+    page.getByRole("list", { name: "To watch with Bob" }).locator(".media-list-item"),
+  ).toHaveText(titles);
+  await open(page, "/media?do=import");
+  await dialog.getByLabel("Export files").setInputFiles(restored);
+  await expect(dialog.getByText(/left out, as you have/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Import items" })).toBeDisabled();
+});
+
 /** A Letterboxd diary with this many fictional films, all finished in the past. */
 const diary = (count: number) =>
   [
@@ -260,6 +308,8 @@ test("a long shelf comes in parts, filters, and is found again where it was left
 
   await page.getByRole("combobox", { name: "Sort by" }).click();
   await page.getByRole("option", { name: "Title" }).click();
+  await expect(page).toHaveURL("/media?status=finished&sort=title");
+  await expect(page.getByRole("combobox", { name: "Finished in" })).toHaveText("Any year");
   await page
     .getByRole("navigation", { name: "Jump to" })
     .getByRole("button", { name: "W", exact: true })
@@ -459,6 +509,13 @@ test("with the keyboard open on a phone, saving stays in view in every form", as
     .click();
   await menu(page, "The Last Lighthouse", "Add a note");
   await reachable("Save");
+  await leave();
+  await open(page, "/media/year");
+  await page.getByRole("button", { name: "Set a goal", exact: true }).click(opened);
+  await expect(dialog.getByRole("combobox", { name: "Count" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByLabel("Things to finish")).toBeFocused();
+  await reachable("Save");
 });
 
 test("single keys add, edit, finish and list, and are named under ?", async ({ page }) => {
@@ -619,6 +676,62 @@ test("the year shows its months, ratings, a goal, a table and a picture to save"
   const download = page.waitForEvent("download");
   await page.getByRole("dialog").getByRole("button", { name: /Save/ }).click();
   expect((await download).suggestedFilename()).toMatch(/\.png$/);
+});
+
+test("goals carry forward by choice, Back keeps the number, and finished years compare by kind", async ({
+  page,
+}) => {
+  test.slow();
+  const history = [
+    "Title,Kind,Status,Finished,Rating",
+    "White Cliff,film,finished,2002-07-22,4",
+    "Black Hill,book,finished,2003-02-02,5",
+    "Blue Sky,film,finished,2004-02-02,4",
+    "Gold Dust,book,finished,2004-02-03,3",
+    "Sand Castle,book,finished,2004-03-01,5",
+  ];
+  await importFile(page, "media.csv", history.join("\n"), 5);
+  const goal = page.getByRole("dialog", { name: /Goal for/ });
+  const setGoal = () => page.getByRole("button", { name: "Set a goal", exact: true }).click(opened);
+  const number = goal.getByLabel("Things to finish");
+  const save = () => goal.getByRole("button", { name: "Save", exact: true }).click();
+  await open(page, "/media/year?year=2003");
+  await setGoal();
+  await number.fill("4");
+  await save();
+  await expect(page.getByRole("progressbar", { name: "Goal for 2003" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+  await open(page, "/media/year?year=2004");
+  await setGoal();
+  await number.fill("12");
+  await page.goBack();
+  await goal.getByRole("button", { name: "Keep editing" }).click();
+  await expect(number).toHaveValue("12");
+  await goal.getByRole("button", { name: "Use the 2003 goal of 4" }).click();
+  await expect(number).toHaveValue("4");
+  await accessible(page);
+  await save();
+  await expect(page.getByRole("progressbar", { name: "Goal for 2004" })).toHaveAttribute(
+    "aria-valuenow",
+    "3",
+  );
+  await page.reload();
+  const compare = page.getByRole("region", { name: "Compare years" });
+  await expect(compare).toContainText("2 more finished in 2004 than in 2003", opened);
+  for (const year of ["2003", "2004"])
+    await expect(compare.getByRole("region", { name: year })).toContainText("Year goal4");
+  await compare.getByRole("combobox", { name: "Compare with" }).click();
+  await page.getByRole("option", { name: "2002" }).click();
+  await expect(compare).toContainText("2 more finished in 2004 than in 2002");
+  await page
+    .getByRole("navigation", { name: "Kinds" })
+    .getByRole("link", { name: "Books", exact: true })
+    .click();
+  await expect(compare.getByRole("region", { name: "2004" })).toContainText("2 finished");
+  await expect(compare).not.toContainText("Films");
+  await accessible(page);
 });
 
 test("the diary lists what was finished by day, and logs a film from the list as seen", async ({
@@ -1061,7 +1174,7 @@ test("an item, or several from the shelf, are put on lists, which keep one that 
     .getByRole("link")
     .last()
     .click(opened);
-  await expect(row(list, "Canal Street")).toContainText("No longer on your shelf", opened);
+  await expect(row(list, "Canal Street")).toContainText("Not on your shelf", opened);
 
   await open(page);
   await page.getByRole("button", { name: "Select several" }).click();
@@ -1251,4 +1364,109 @@ test.describe("with a finger", () => {
     await page.goBack();
     await expect(page.getByRole("heading", { level: 1, name: "Lists" })).toBeVisible(opened);
   });
+});
+
+const CAROL = "https://carol.demo.pod/profile/card#me";
+test("a list is shared, seen as others see it, follows its changes, and is closed again", async ({
+  page,
+}) => {
+  test.slow();
+  await open(page, "/media/lists");
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /To watch with Bob/ })
+    .click();
+  await page.getByRole("button", { name: "Share list" }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share/ });
+  await expect(dialog).toContainText("Your ratings, reviews, dates, private notes", opened);
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(
+    dialog.getByRole("listitem", { name: /^(Carol Wilder|https:\/\/carol\.demo\.pod\/)/ }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  const sharing = page.getByRole("region", { name: "Sharing", exact: true });
+  await expect(sharing).toContainText("Shared with 1 person", opened);
+  await accessible(page);
+
+  await sharing.getByRole("link", { name: "See what they see" }).click();
+  await expect(page.getByText(/This is what the people you shared it with see/)).toBeVisible(
+    opened,
+  );
+  const seen = page.getByRole("list", { name: "To watch with Bob" });
+  await expect(seen.getByRole("listitem")).toHaveCount(3);
+  await expect(seen).toContainText("Before Lisbon.");
+  await accessible(page);
+
+  // Back on the list, another name reaches them without doing anything more.
+  await page.goBack();
+  await page.getByRole("button", { name: "Edit name and description" }).click();
+  const edit = page.getByRole("dialog");
+  await edit.getByLabel("Name").fill("Friday films");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeHidden();
+  await saved(page);
+  await expect(async () => {
+    await sharing.getByRole("link", { name: "See what they see" }).click();
+    // The source page already has the new heading. Wait for the reader's page too.
+    await expect(page.getByText(/This is what the people you shared it with see/)).toBeVisible(
+      opened,
+    );
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect(heading).toHaveText(/Friday films|To watch with Bob/);
+    const name = await heading.textContent();
+    if (name !== "Friday films") await page.goBack();
+    expect(name).toBe("Friday films");
+  }).toPass(opened);
+  const address = page.url();
+  await page.goBack();
+
+  await sharing.getByRole("button", { name: "Stop sharing" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("can't open it any more");
+  await accessible(page);
+  await confirm.getByRole("button", { name: "Stop sharing" }).click();
+  await expect(page.getByText("'Friday films' is no longer shared")).toBeVisible(opened);
+  await expect(sharing).toHaveCount(0);
+  await page.goto(address);
+  await expect(page.getByText("This list is no longer shared")).toBeVisible(opened);
+});
+test("titles from a friend's list go on the reader's own shelf", async ({ page }) => {
+  const folder = `https://friend.example/media/shared/${"a".repeat(32)}-${"b".repeat(20)}/`;
+  const body = await serializeSharedMediaList(`${folder}list.ttl`, {
+    title: "Best of the year",
+    description: "Start at the top.",
+    items: [
+      { title: "The Glass Orchard", kind: "film", year: 2024, note: "Bring tissues" },
+      { title: "A Field Guide to Fog", kind: "book", creator: "Ines Marlow" },
+    ],
+  });
+  await page.route("https://friend.example/**", (route) =>
+    route.request().url() === `${folder}list.ttl`
+      ? route.fulfill({
+          body,
+          contentType: "text/turtle",
+          headers: { "access-control-allow-origin": "*" },
+        })
+      : route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" } }),
+  );
+  await open(page, sharedHref(folder));
+  await expect(page.getByRole("heading", { level: 1, name: "Best of the year" })).toBeVisible(
+    opened,
+  );
+  const list = page.getByRole("list", { name: "Best of the year" });
+  await expect(list).toContainText("Bring tissues");
+  await accessible(page);
+  await list.getByRole("button", { name: "Want to watch: The Glass Orchard" }).click();
+  await expect(list.getByRole("link", { name: /The Glass Orchard, on your shelf/ })).toBeVisible();
+  await list.getByRole("button", { name: "Read it: A Field Guide to Fog" }).click();
+  await expect(
+    list.getByRole("link", { name: /A Field Guide to Fog, on your shelf/ }),
+  ).toBeVisible();
+  await saved(page);
+  await page.goto("/media/lists");
+  const received = page.getByRole("region", { name: "Shared with you" });
+  await expect(received.getByRole("link", { name: "Best of the year" })).toBeVisible(opened);
+  await received.getByRole("button", { name: "Remove Best of the year from here" }).click();
+  await expect(received).toHaveCount(0);
 });

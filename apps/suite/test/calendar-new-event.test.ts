@@ -1,6 +1,7 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import "./helpers/british-dates";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { directionsTo } from "../src/apps/calendar/state/directions";
 import { readTitle } from "../src/apps/calendar/state/editing";
 import {
@@ -9,6 +10,8 @@ import {
   suggestedGuests,
   suggestedText,
 } from "../src/apps/calendar/state/new-event";
+import { emailSource, withoutEmail } from "../src/lib/calendar-mail";
+import { PUBLIC_SUITE_URL } from "../src/lib/urls";
 
 const now = new Date("2026-10-18T09:00:00Z");
 const zone = "Europe/London";
@@ -34,6 +37,47 @@ describe("the text an address suggests for a new event", () => {
     });
     expect(name).toBe("\u{1f3b5}".repeat(MAX_NAME));
     expect(description).toBe("d".repeat(MAX_DESCRIPTION));
+  });
+});
+
+describe("an event made from an email", () => {
+  const page = "https://suite.example/mail/t/YWJj";
+  const line = `From this email: ${page}`;
+  it("only gives a short name to a link to this suite's own mail", () => {
+    const source = (description: string) => emailSource(description, "https://suite.example");
+    expect(source(line)).toEqual({ text: "", link: page, source: line });
+    expect(source(`How about Friday?\n\n${line}`)).toEqual({
+      text: "How about Friday?",
+      link: page,
+      source: line,
+    });
+    for (const bad of [
+      "Just text",
+      `${line}/other`,
+      `${line}?extra`,
+      line.replace("suite", "outside"),
+      line.replace("/t/", "/compose/"),
+      `${line} and more`,
+      "From this email: not a link",
+    ])
+      expect(source(bad)).toBeUndefined();
+    expect(emailSource(undefined, "https://suite.example")).toBeUndefined();
+  });
+  it("opens an email here when the installed app named the public website", () => {
+    const link = `Open the email: ${PUBLIC_SUITE_URL}/mail/t/YWJj`;
+    expect(emailSource(`At noon?\n\n${link}`, "https://localhost")).toEqual({
+      text: "At noon?",
+      link: "https://localhost/mail/t/YWJj",
+      source: link,
+    });
+  });
+  it("leaves the email out of what guests get, and nothing else", () => {
+    vi.stubGlobal("window", { location: { origin: "https://suite.example" } });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const mine = { name: "Lunch", description: `At noon?\n\n${line}` };
+    expect(withoutEmail(mine)).toEqual({ name: "Lunch", description: undefined });
+    const plain = { name: "Lunch", description: "Bring a coat" };
+    expect(withoutEmail(plain)).toBe(plain);
   });
 });
 

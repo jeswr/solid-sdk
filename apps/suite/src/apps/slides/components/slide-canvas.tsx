@@ -20,6 +20,7 @@ import {
   slideRegions,
   TITLE_SIZE,
 } from "../lib/design";
+import { pointsOf, type Reveal } from "../lib/reveal";
 import { SlideObjects } from "./slide-objects";
 import { DRAWING_ALT, type PictureMode, SlidePicture } from "./slide-picture";
 import { FitText, place, SlideMarkdown } from "./slide-text";
@@ -94,22 +95,31 @@ export function openSlideLink(event: MouseEvent<HTMLElement>): boolean {
   return true;
 }
 
+interface CanvasProps {
+  slide: Slide;
+  deck: Look;
+  mode?: PictureMode;
+  /** While presenting, how many clicks of the slide to show. Everything is there without it. */
+  click?: number | undefined;
+  /** Whether what this click brings plays its way in, rather than being there already. */
+  arriving?: boolean | undefined;
+}
 /** A slide as others see it. */
 export const SlideCanvas = memo(function SlideCanvas({
   slide,
   deck,
   mode = "stage",
-}: {
-  slide: Slide;
-  deck: Look;
-  mode?: PictureMode;
-}) {
+  click,
+  arriving = false,
+}: CanvasProps) {
   const { layout, title = "", body = "", secondBody = "" } = slide;
   const media = shownMedia(slide);
   const boxes = slideRegions(slide, deck.aspectRatio);
+  const reveal: Reveal | undefined = click === undefined ? undefined : { click, arriving };
+  const points = slide.pointByPoint ? reveal : undefined;
   return (
     <SlidePaper deck={deck} layout={layout}>
-      <SlideObjects objects={slide.objects} behind mode={mode} />
+      <SlideObjects objects={slide.objects} behind mode={mode} reveal={reveal} />
       {boxes.title && title.trim() && (
         <FitText box={boxes.title} size={titleSize(layout)} className="sld-title" watch={title}>
           <h2>{title}</h2>
@@ -123,7 +133,7 @@ export const SlideCanvas = memo(function SlideCanvas({
           className="sld-body"
           watch={body}
         >
-          <SlideMarkdown text={body} />
+          <SlideMarkdown text={body} reveal={points} />
         </FitText>
       )}
       {boxes.second && secondBody.trim() && (
@@ -133,7 +143,11 @@ export const SlideCanvas = memo(function SlideCanvas({
           className="sld-body"
           watch={secondBody}
         >
-          <SlideMarkdown text={secondBody} />
+          <SlideMarkdown
+            text={secondBody}
+            reveal={points}
+            before={points && boxes.body ? pointsOf(body) : 0}
+          />
         </FitText>
       )}
       {media.map(({ url, kind }, index) => (
@@ -146,19 +160,18 @@ export const SlideCanvas = memo(function SlideCanvas({
           />
         </MediaBox>
       ))}
-      <SlideObjects objects={slide.objects} behind={false} mode={mode} />
+      <SlideObjects objects={slide.objects} behind={false} mode={mode} reveal={reveal} />
     </SlidePaper>
   );
 }, sameSlide);
 /** Slides keep their identity until they change, and most edits touch one slide. */
-function sameSlide(
-  a: { slide: Slide; deck: Look; mode?: PictureMode },
-  b: { slide: Slide; deck: Look; mode?: PictureMode },
-) {
+function sameSlide(a: CanvasProps, b: CanvasProps) {
   const { position: _a, ...before } = a.slide;
   const { position: _b, ...after } = b.slide;
   return (
     a.mode === b.mode &&
+    a.click === b.click &&
+    a.arriving === b.arriving &&
     sameLook(a.deck, b.deck) &&
     (a.slide === b.slide || JSON.stringify(before) === JSON.stringify(after))
   );

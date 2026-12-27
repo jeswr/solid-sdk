@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
@@ -350,6 +351,79 @@ it("drops the draft of an entry that reached the pod just before the page closed
   expect(localStorage).toHaveLength(0);
 });
 
+it("cleans up only the draft the pod took, even before the next storage event", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Saved just before closing");
+  const [draft] = state.drafts.getSnapshot();
+  if (!draft) throw new Error("Missing draft");
+  const changed = { ...draft, text: "My new paragraph" };
+  createJournalDrafts(() => localStorage, account).put(changed);
+  state.entries = [{ ...entry, title: "", text: draft.text, created: new Date(draft.created) }];
+  await remount();
+  expect(state.drafts.stored(draft.id)).toEqual(changed);
+  expect(host.textContent).toContain("My new paragraph");
+});
+
+it("does not settle away a same-millisecond edit in another tab", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Original words");
+  const [draft] = state.drafts.getSnapshot();
+  if (!draft) throw new Error("Missing draft");
+  await click("Save entry");
+  const changed = { ...draft, text: "Newer words" };
+  createJournalDrafts(() => localStorage, account).put(changed);
+  const settled = vi.mocked(state.controller.save).mock.lastCall?.[3];
+  await act(async () => settled?.());
+  expect(state.drafts.stored(draft.id)).toEqual(changed);
+  expect(host.textContent).toContain("Newer words");
+});
+
+it("does not claim a partial draft is safe when the last words and the pod save both failed", async () => {
+  const device = vi.spyOn(Storage.prototype, "setItem");
+  try {
+    await render();
+    await click("New entry");
+    await type(words(), "The start");
+    device.mockImplementation(() => {
+      throw new Error("Full");
+    });
+    await type(words(), "The start and the end");
+    await click("Save entry");
+    const [data, , , settled, options] = vi.mocked(state.controller.save).mock.lastCall ?? [];
+    if (!data || !options) throw new Error("Missing save");
+    state.failed = [{ id: 3, key: "draft:x", data, conflict: false, settled, ...options }];
+    await render();
+    expect(warnsOnLeaving()).toBe(true);
+    expect(host.textContent).toContain("This browser can't store your words");
+    await click("Edit");
+    expect(words()?.value).toBe("The start and the end");
+    expect(document.body.textContent).toContain("This browser can't keep a draft");
+  } finally {
+    device.mockRestore();
+  }
+});
+
+it("keeps the draft and its photo after a refused discard", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Not discarded");
+  await attach(photo("kept.png"));
+  await click("Close");
+  const device = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {});
+  try {
+    await click("Discard");
+    await click("Discard for good");
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("couldn't discard"));
+    await click("Continue writing");
+    expect(words()?.value).toBe("Not discarded");
+    expect(document.querySelector('[aria-label="Remove kept.png"]')).not.toBeNull();
+  } finally {
+    device.mockRestore();
+  }
+});
+
 it("saves with Ctrl+Enter, including a tag still being typed", async () => {
   await render();
   await click("New entry");
@@ -566,6 +640,34 @@ it("continues with what another tab wrote, not with this tab's older words", asy
   expect(words()?.value).toBe("A, and two more paragraphs");
   await type(words(), "A, and two more paragraphs. Done.");
   expect(state.drafts.getSnapshot()).toMatchObject([{ text: "A, and two more paragraphs. Done." }]);
+});
+
+it("does not discard a change made in another tab while confirmation is open", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "The start");
+  await click("Close");
+  await click("Discard");
+  await fromAnotherTab("An edit since I asked");
+  await click("Discard for good");
+  expect(state.drafts.getSnapshot()).toMatchObject([{ text: "An edit since I asked" }]);
+  expect(document.activeElement?.textContent).toBe("Discard");
+});
+
+it("keeps both versions if another tab carried on in the same clock tick", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Start");
+  const [mine] = state.drafts.getSnapshot();
+  if (!mine) throw new Error("Missing draft");
+  createJournalDrafts(() => localStorage, account).put({ ...mine, text: "Other tab" });
+  await type(words(), "This tab");
+  expect(
+    state.drafts
+      .getSnapshot()
+      .map(({ text }) => text)
+      .sort(),
+  ).toEqual(["Other tab", "This tab"]);
 });
 
 it("splits a draft that two tabs write at once, so neither overwrites the other", async () => {

@@ -1,9 +1,10 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Toaster, toast } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { encodeRef } from "../src/lib/refs";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -120,6 +121,22 @@ it("waits for every folder before declaring a note missing and preserves load er
   expect(ui.host.querySelector('[data-category="not-found"]')).toBeTruthy();
 });
 
+it("leaves expired notes alone until the connection returns", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => online.mockRestore());
+  const session = {
+    ...(mocks.context.session as object),
+    webId: "https://alice.demo.pod/travel#me",
+  };
+  mocks.context = { ...mocks.context, session };
+  const { purgeTrash } = mocks.context.store as { purgeTrash: ReturnType<typeof vi.fn> };
+  const ui = await mount(h(NotesApp, { children: null }));
+  expect(purgeTrash).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  await ui.render(h(NotesApp, { children: null }));
+  expect(purgeTrash).toHaveBeenCalledOnce();
+});
+
 it("clears expired notes on a later visit when the pod can't be reached, without a second message", async () => {
   const warned = vi.spyOn(toast, "error");
   const session = { ...(mocks.context.session as object), webId: "https://alice.demo.pod/away#me" };
@@ -176,8 +193,13 @@ it("offers the possible notes instead of redirecting an ambiguous old link", asy
   expect(mocks.replace).not.toHaveBeenCalled();
   expect(ui.host.querySelector("h1")?.textContent).toBe("Which note did you mean?");
   const links = Array.from(ui.host.querySelectorAll("a"));
-  for (const [label, address] of [["Last summer", first], ["Travel", second]] as const)
-    expect(links.find((link) => link.textContent?.includes(label))?.getAttribute("href")).toBe(`/notes/n/${encodeRef(address)}`);
+  for (const [label, address] of [
+    ["Last summer", first],
+    ["Travel", second],
+  ] as const)
+    expect(links.find((link) => link.textContent?.includes(label))?.getAttribute("href")).toBe(
+      `/notes/n/${encodeRef(address)}`,
+    );
 });
 
 it("puts the caret in the box when arriving to write a new note", async () => {

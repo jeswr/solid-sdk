@@ -15,7 +15,7 @@ const scroller = () => document.querySelector(".suite-main");
  */
 export function usePagePosition(
   address: string,
-  page: "shelf" | "item" | "year" | "diary" | "lists" | "list",
+  page: "shelf" | "item" | "year" | "diary" | "lists" | "list" | "shared",
   ready: boolean,
 ) {
   /** How far down each page but an item's was left. */

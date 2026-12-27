@@ -81,6 +81,9 @@ export function ContactScan() {
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
   }, []);
+  /** Someone may have left the page or signed out while a code was being read. */
+  const here = () =>
+    live.current && !(session.status === "ready" && session.session.active?.() === false);
   /** The button just used is gone, so the keyboard carries on from here. */
   const refocus = () => requestAnimationFrame(() => region.current?.focus());
   const fail = (message: string) => {
@@ -127,8 +130,8 @@ export function ContactScan() {
       } catch {
         draft.unreadablePhoto = true;
       }
-      if (!live.current) return;
     }
+    if (!here()) return;
     setPerson({ ...draft, more });
     refocus();
   }
@@ -140,9 +143,9 @@ export function ContactScan() {
       const reader = await loadReader().catch(() => {
         throw new Error(NOT_LOADED);
       });
-      if (live.current) await run(reader);
+      if (here()) await run(reader);
     } catch (error) {
-      if (live.current) fail((error as Error).message);
+      if (here()) fail((error as Error).message);
     } finally {
       if (live.current) setBusy(undefined);
     }
@@ -156,7 +159,7 @@ export function ContactScan() {
       const found = await reader.readCode(pixels, true).catch(() => {
         throw new Error(NOT_LOADED);
       });
-      if (live.current) await take(found, reader);
+      if (here()) await take(found, reader);
     });
   const photoButton = (icon: ReactNode, text: string, capture?: "environment") => (
     <label className="con-scan-photo" data-busy={busy || undefined}>

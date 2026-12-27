@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const env = vi.hoisted(() => ({
-  session: { webId: "https://me.example/card#me", displayName: "Me Myself", active: vi.fn(() => true) },
+  session: {
+    webId: "https://me.example/card#me",
+    displayName: "Me Myself",
+    active: vi.fn(() => true),
+  },
   readProfile: vi.fn(),
   saveBlob: vi.fn(),
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
@@ -368,7 +372,10 @@ describe("the share dialog", () => {
     expect(dialog().querySelector("[role=status]")?.textContent).toBe("");
   });
 
-  it.each(["Share", "Save file"])("keeps late %s notices out of the next account", async (action) => {
+  it.each([
+    "Share",
+    "Save file",
+  ])("keeps late %s notices out of the next account", async (action) => {
     const pending = deferred<boolean>();
     const start = action === "Share" ? share : env.saveBlob;
     start.mockReturnValueOnce(pending.promise);
@@ -376,7 +383,7 @@ describe("the share dialog", () => {
     await click(button(action));
     expect(start).toHaveBeenCalledOnce();
     env.session.active.mockReturnValue(false);
-    await act(() => action === "Share" ? pending.reject(new Error("no")) : pending.resolve(true));
+    await act(() => (action === "Share" ? pending.reject(new Error("no")) : pending.resolve(true)));
     expect(env.toast.error).not.toHaveBeenCalled();
     expect(env.toast).not.toHaveBeenCalled();
   });

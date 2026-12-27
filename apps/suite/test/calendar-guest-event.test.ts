@@ -1,5 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
+
 import { createEventsRepository, EVENT_STATUS } from "@jeswr/solid-events";
+import { toast } from "@jeswr/suite-ui";
 import { beforeEach, expect, it, vi } from "vitest";
 import { type CalendarEvent, calendarIO, type StoredItem } from "../src/apps/calendar/lib/model";
 import { entryDocumentName, isEntryDocument } from "../src/apps/calendar/state/add-to-calendar";
@@ -298,52 +300,57 @@ it.each([
   expect(sendInvitations).toHaveBeenCalledOnce();
 });
 
-it.each(["journal", "form"])(
-  "keeps the copy when a move times out before the original DELETE lands (%s)",
-  async (path) => {
-    const url = `${calendar.container}walk.ttl`;
-    await io.saveEvent(url, { ...appointment(), uid: "walk" }, { create: true });
-    const input = change(await io.loadEvent(url));
-    let delayed: (() => Promise<Response>) | undefined;
-    const account: PodSession = {
-      ...session,
-      fetch: async (input, init) => {
-        if (init?.method === "DELETE" && String(input) === url) {
-          if (delayed) return new Response(null, { status: 403 });
-          delayed = () => session.fetch(input, init);
-          return new Response(null, { status: 504 });
-        }
-        return session.fetch(input, init);
-      },
-    };
-    const box = createEventOutbox(DEMO_WEBID, localStorage,
-      eventMutations(account, vi.fn(), vi.fn(), vi.fn()), vi.fn(), vi.fn(),
-      { ...account, notice: vi.fn(), warn: vi.fn() },
-    );
-    const mutations = path === "journal"
+it.each([
+  "journal",
+  "form",
+])("keeps the copy when a move times out before the original DELETE lands (%s)", async (path) => {
+  const url = `${calendar.container}walk.ttl`;
+  await io.saveEvent(url, { ...appointment(), uid: "walk" }, { create: true });
+  const input = change(await io.loadEvent(url));
+  let delayed: (() => Promise<Response>) | undefined;
+  const account: PodSession = {
+    ...session,
+    fetch: async (input, init) => {
+      if (init?.method === "DELETE" && String(input) === url) {
+        if (delayed) return new Response(null, { status: 403 });
+        delayed = () => session.fetch(input, init);
+        return new Response(null, { status: 504 });
+      }
+      return session.fetch(input, init);
+    },
+  };
+  const box = createEventOutbox(
+    DEMO_WEBID,
+    localStorage,
+    eventMutations(account, vi.fn(), vi.fn(), vi.fn()),
+    vi.fn(),
+    vi.fn(),
+    { ...account, notice: vi.fn(), warn: vi.fn() },
+  );
+  const mutations =
+    path === "journal"
       ? { ...input.mutations, compound: box.compound, resolve: box.resolve }
       : { ...input.mutations, delete: calendarIO(account.fetch, DEMO_ROOT).removeEvent };
-    const editor = new GuestEvent(account);
-    await expect(editor.save({ ...input, mutations })).rejects.toMatchObject({ status: 504 });
-    expect(delayed).toBeDefined();
-    expect((await session.fetch(url)).status).toBe(200);
-    const copies = await addresses();
-    expect(copies).toHaveLength(1);
-    // Refusal of a retry tells us nothing about the first request.
-    await expect(editor.confirm()).rejects.toMatchObject({ status: 403 });
-    expect(await addresses()).toEqual(copies);
-    expect((await repo.list())[0]?.publication).toBe("draft");
-    expect(sendInvitations).not.toHaveBeenCalled();
-    expect((await delayed?.())?.ok).toBe(true);
-    expect((await session.fetch(url)).status).toBe(404);
-    const copy = await io.loadEvent(copies[0] as string);
-    expect(copy?.data.description).toBe(input.edited.description);
-    await editor.save({ ...input, mutations, edited: { ...input.edited, name: "My new title" } });
-    expect(await addresses()).toEqual(copies);
-    expect((await repo.list())[0]).toMatchObject({ publication: "published", name: "My new title" });
-    expect(sendInvitations).toHaveBeenCalledOnce();
-  },
-);
+  const editor = new GuestEvent(account);
+  await expect(editor.save({ ...input, mutations })).rejects.toMatchObject({ status: 504 });
+  expect(delayed).toBeDefined();
+  expect((await session.fetch(url)).status).toBe(200);
+  const copies = await addresses();
+  expect(copies).toHaveLength(1);
+  // Refusal of a retry tells us nothing about the first request.
+  await expect(editor.confirm()).rejects.toMatchObject({ status: 403 });
+  expect(await addresses()).toEqual(copies);
+  expect((await repo.list())[0]?.publication).toBe("draft");
+  expect(sendInvitations).not.toHaveBeenCalled();
+  expect((await delayed?.())?.ok).toBe(true);
+  expect((await session.fetch(url)).status).toBe(404);
+  const copy = await io.loadEvent(copies[0] as string);
+  expect(copy?.data.description).toBe(input.edited.description);
+  await editor.save({ ...input, mutations, edited: { ...input.edited, name: "My new title" } });
+  expect(await addresses()).toEqual(copies);
+  expect((await repo.list())[0]).toMatchObject({ publication: "published", name: "My new title" });
+  expect(sendInvitations).toHaveBeenCalledOnce();
+});
 
 it("leaves the original in place and the draft private on a calendar refusal, then retries that draft", async () => {
   const url = `${calendar.container}walk.ttl`;
@@ -672,9 +679,7 @@ it("serialises a second tab's guest change with the final invitation write", asy
     ...session,
     fetch: async (input, init) => {
       if (init?.method === "PUT" && String(input) === event.url) {
-        void tab.invite(event, [
-          { ...other, event: `${event.url}#it`, invitedAt: new Date(now) },
-        ]);
+        void tab.invite(event, [{ ...other, event: `${event.url}#it`, invitedAt: new Date(now) }]);
         // Let the other tab run while the conditional write is still in flight.
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
@@ -688,6 +693,25 @@ it("serialises a second tab's guest change with the final invitation write", asy
   expect((await repo.read(event.url)).description).toBe(edited.description);
   expect(await repo.invitees(event)).toMatchObject([guest]);
   expect(failed).toHaveBeenCalledWith(expect.any(EventChangedError));
+});
+
+it.each([
+  true,
+  false,
+])("says that other apps may not find the event only to the account that saved it (%s)", async (stays) => {
+  const warning = vi.spyOn(toast, "warning");
+  let active = true;
+  session.active = () => active;
+  refuse = (method, url) => {
+    if (method === "GET" || !/typeindex/i.test(url)) return undefined;
+    active = stays;
+    return 403;
+  };
+  const saving = save.save(change());
+  if (stays) await saving;
+  else await saving.catch(() => undefined);
+  const said = warning.mock.calls.map(([message]) => String(message));
+  expect(said.some((message) => message.includes("Type Index"))).toBe(stays);
 });
 
 it("explains failures without exposing a private address", async () => {

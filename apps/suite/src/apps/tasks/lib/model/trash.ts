@@ -41,11 +41,15 @@ export interface DeletedItem {
   comments: number;
   /** Absent for a confirmed deletion, including copies made by earlier versions. */
   phase?: TrashPhase;
+  /** The pod answered every removal, so none of this deletion's own can still arrive. */
+  settled?: boolean;
   /** A restore retry must return to the same project, even after a reload. */
   destination?: string;
 }
 export type TrashPhase = "deleting" | "interrupted" | "restoring" | "purging";
 export const phaseKey = `${NS.SCHEDULING}deletionState`;
+/** Kept in place of a phase once a deletion has finished with every answer in. */
+export const settledPhase = "deleted";
 export const destinationKey = `${NS.SCHEDULING}initializationOwner`;
 export const cleanupEtag = `${NS.SCHEDULING}cleanupEtag`;
 
@@ -139,7 +143,9 @@ export async function readTrashCopy(
   const projectUrl = original && originalProject(original, projects);
   if (!original || !projectUrl || !record.types.has(`${NS.PROV}Entity`)) return undefined;
   if (!deletedAt || Number.isNaN(+deletedAt)) return undefined;
-  const phase = record.text(phaseKey);
+  const state = record.text(phaseKey);
+  const settled = state === settledPhase;
+  const phase = settled ? undefined : state;
   if (
     phase !== undefined &&
     phase !== "deleting" &&
@@ -166,7 +172,7 @@ export async function readTrashCopy(
   const rest: DeletedDocument[] = [];
   let comments = 0;
   // RDF sets are unordered. A stable order also gives replies stable names on a retry.
-  for (const [source, {text, etag}] of [...parts].sort(([a], [b]) => (a < b ? -1 : 1))) {
+  for (const [source, { text, etag }] of [...parts].sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (source === original) continue;
     const comment = documentIn(source, `${folder}comments/`);
     if (!comment && (!project || !documentIn(source, folder))) return undefined;
@@ -195,6 +201,7 @@ export async function readTrashCopy(
       tasks: rest.length - comments,
       comments,
       ...(phase && { phase }),
+      ...(settled && { settled }),
       ...(phase === "restoring" && destination && { destination }),
     },
   };

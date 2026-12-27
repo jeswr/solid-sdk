@@ -4,7 +4,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import type { Editor } from "@tiptap/react";
 import { Parser, Store } from "n3";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { buildDocument, parseDocument } from "../src/apps/docs/lib/model/document";
 import type { StoredDocument } from "../src/apps/docs/lib/model/store";
 import { NoteConflictError, NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
@@ -782,6 +782,54 @@ it("retains the edited note and cached document validator if updating the conver
 
 it.each([
   "card",
+  "editor",
+  "empty trash",
+])("refuses permanent deletion if the connection drops before confirmation (%s)", async (surface) => {
+  const trashed = { ...note(), location: "trashed" as const };
+  const remove = vi.fn(async () => {});
+  mocks.context.mutations = { deleteForever: remove };
+  (mocks.context.store as Record<string, unknown>).deleteForever = remove;
+  mocks.context.notes = [trashed];
+  const resource = { data: [trashed], loading: false };
+  Object.assign(mocks.context, { active: resource, archived: resource, trashed: resource });
+  const control = surface === "empty trash" ? "Empty trash" : "Delete forever";
+  await mount(
+    surface === "editor"
+      ? h(NoteDialog, { note: trashed })
+      : surface === "card"
+        ? h(NoteCard, { note: trashed })
+        : h(NotesGrid, { view: "trashed" }),
+  );
+  const open = button(control);
+  await click(open);
+  const confirm = document.querySelector<HTMLButtonElement>(
+    ".notes-confirm-actions button:last-child",
+  );
+  if (!confirm) throw new Error("Missing confirmation");
+  expect(confirm.disabled).toBe(false);
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => online.mockRestore());
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  expect(confirm.disabled).toBe(true);
+  if (surface === "card") expect(open.getAttribute("aria-disabled")).toBe("true");
+  else expect(open.disabled).toBe(true);
+  expect(document.querySelector(".notes-confirm [role=status]")?.textContent).toContain(
+    "Reconnect",
+  );
+  await click(confirm);
+  expect(remove).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(confirm.disabled).toBe(false);
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it.each([
+  "card",
   "empty trash",
 ])("keeps confirmed validators on refresh and shows deletion conflicts (%s)", async (surface) => {
   const confirmed = { ...note(), location: "trashed" as const };
@@ -1046,22 +1094,31 @@ it("empty trash reports refused notes and continues deleting the rest", async ()
   expect(mocks.context.openShare).toHaveBeenCalledExactlyOnceWith(shared.url);
 });
 
-it.each(["saved", "failed"])("does not announce rescued words after a session change (%s)", async (outcome) => {
+it.each([
+  "saved",
+  "failed",
+])("does not announce rescued words after a session change (%s)", async (outcome) => {
   let active = true;
   const writing = deferred<void>();
   function Rescue() {
-    const { rescue } = useRescue({ ...mocks.context.session as Parameters<typeof useRescue>[0], active: () => active });
+    const { rescue } = useRescue({
+      ...(mocks.context.session as Parameters<typeof useRescue>[0]),
+      active: () => active,
+    });
     return h("button", { onClick: () => void rescue(() => writing.promise) }, "Rescue");
   }
   await mount(h(Rescue));
   await click(button("Rescue"));
   active = false;
-  await act(() => outcome === "saved" ? writing.resolve() : writing.reject({ status: 403 }));
+  await act(() => (outcome === "saved" ? writing.resolve() : writing.reject({ status: 403 })));
   expect(mocks.toast.success).not.toHaveBeenCalled();
   expect(mocks.toast.error).not.toHaveBeenCalled();
 });
 
-it.each(["saved", "failed"])("does not show a deleted title or close the new account's editor after a delayed move (%s)", async (outcome) => {
+it.each([
+  "saved",
+  "failed",
+])("does not show a deleted title or close the new account's editor after a delayed move (%s)", async (outcome) => {
   let active = true;
   Object.assign(mocks.context.session as object, { active: () => active });
   const moving = deferred<StoredNote>();
@@ -1071,13 +1128,18 @@ it.each(["saved", "failed"])("does not show a deleted title or close the new acc
   await click(button("Delete"));
   expect(mocks.context.move).toHaveBeenCalledOnce();
   active = false;
-  await act(() => outcome === "saved" ? moving.resolve(original) : moving.reject({ status: 403 }));
+  await act(() =>
+    outcome === "saved" ? moving.resolve(original) : moving.reject({ status: 403 }),
+  );
   expect(mocks.toast.success).not.toHaveBeenCalled();
   expect(mocks.toast.error).not.toHaveBeenCalled();
   expect(mocks.context.closeNote).not.toHaveBeenCalled();
 });
 
-it.each([true, false])("does not offer a document link when the account changed during Copy to Docs (private %s)", async (confirmed) => {
+it.each([
+  true,
+  false,
+])("does not offer a document link when the account changed during Copy to Docs (private %s)", async (confirmed) => {
   let active = true;
   Object.assign(mocks.context.session as object, { active: () => active });
   const writing = deferred<StoredDocument>();

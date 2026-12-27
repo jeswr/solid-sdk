@@ -107,10 +107,11 @@
     padding-inline: 8px;
   }
 }
-/* Keep Done in view while writing the description, even on a short landscape screen. */
+/* Keep Done in view while writing the description, even on a short landscape screen
+   or when the phone has moved the page up to show the field. */
 html[data-phone-keyboard] .notes-drawing[data-slot="dialog-content"] {
-  top: calc((100dvh - var(--keyboard-inset, 0px)) / 2);
-  max-height: calc(100dvh - var(--keyboard-inset, 0px));
+  top: calc((100dvh - var(--keyboard-inset, 0px) + var(--keyboard-offset, 0px)) / 2);
+  max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--keyboard-offset, 0px));
   scroll-padding-top: 54px;
 }
 html[data-phone-keyboard] .notes-drawing-surface {

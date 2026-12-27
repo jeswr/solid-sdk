@@ -20,13 +20,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
-  toast,
 } from "@jeswr/suite-ui";
 import { Download, Mail, Merge, MessageCircle, Tag, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { hasApp } from "@/lib/left-out-apps";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { sessionToast } from "@/lib/session/session-toast";
 import type { ContactData, ContactGroupData, Snapshot } from "../lib/model";
 import { useContactMutations } from "../state/contacts-context";
 import { chatGroup, composeGroup } from "../state/data";
@@ -78,6 +78,7 @@ export function SelectionBar({
   const ids = people.map((person) => `${person.url}#this`);
   const email = composeGroup(people);
   const session = usePodSessionState();
+  const notify = sessionToast(session.status === "ready" ? session.session : undefined);
   const chat = hasApp("chat")
     ? chatGroup(people, session.status === "ready" ? session.session.webId : "")
     : undefined;
@@ -98,7 +99,7 @@ export function SelectionBar({
   const setLabel = async (label: string, name: string, add: boolean) => {
     const changed = await mutations.setLabels(ids, label, add);
     if (!changed.length) return;
-    toast(
+    notify(
       `${add ? "Added" : "Removed"} ${name} ${add ? "to" : "from"} ${countText(changed.length)}`,
       {
         duration: UNDO,
@@ -270,7 +271,7 @@ export function SelectionBar({
                   .deleteMany(ids)
                   .then((tokens) => {
                     const queued = tokens.some((token) => "queued" in token);
-                    toast(
+                    notify(
                       queued
                         ? `${countText(tokens.length)} will move to Trash once your changes are saved`
                         : `${countText(tokens.length)} moved to Trash`,

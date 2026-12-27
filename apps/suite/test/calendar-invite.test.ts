@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it } from "vitest";
+import { emailRecipients, guestInvitation } from "../src/apps/calendar/state/guest-email";
 import { inviteHref, inviteNote } from "../src/apps/calendar/state/invite";
 import type { CalendarInfo } from "../src/apps/calendar/state/view";
 import { readNewEvent } from "../src/apps/events/lib/links";
@@ -13,6 +15,53 @@ const fields = (href: string | undefined) => {
   return new URL(href as string, "https://suite.example").searchParams;
 };
 const start = new Date("2027-01-04T18:00Z");
+
+describe("email invitations from Calendar", () => {
+  it("accepts a comma-separated list, and keeps its order without duplicates", () => {
+    expect(
+      emailRecipients(" Jo+walk@example.org, pat@example.org,\nJo+walk@example.org ", 50),
+    ).toEqual(["Jo+walk@example.org", "pat@example.org"]);
+    expect(emailRecipients("a@example.org,b@example.org", 1)).toBe(
+      "Invite up to 1 people at a time.",
+    );
+  });
+  it.each([
+    "  ",
+    "alice@",
+    "a@b.com, other",
+    "a@b.com\r\nBcc:bad@example.org",
+  ])("explains incomplete addresses before opening the draft (%s)", (value) => {
+    expect(emailRecipients(value, 50)).toMatch(/email address/);
+  });
+  it("leaves sending to the person, without exposing guests to each other or mailing notes", () => {
+    const event = {
+      name: "A walk & picnic",
+      start: "2027-01-06",
+      location: "The park",
+      description: "private",
+    };
+    const letter = new URL(guestInvitation(event, ["a+b@example.org", "pat@example.org"]));
+    expect(letter.pathname).toBe("");
+    expect(letter.searchParams.get("subject")).toContain("A walk & picnic");
+    expect(letter.searchParams.get("bcc")).toBe("a+b@example.org,pat@example.org");
+    expect(letter.searchParams.get("body")).toContain("The park");
+    expect(letter.searchParams.get("body")).toContain("2027");
+    const timed = new URL(
+      guestInvitation({ name: "Chat\nnow", start, recurrence: { frequency: "WEEKLY" } }, [
+        "t@example.org",
+      ]),
+    );
+    expect(timed.searchParams.get("subject")).toBe("Invitation: Chat now");
+    expect(timed.searchParams.get("body")).toMatch(/Weekly/);
+    expect(timed.searchParams.get("body")).toContain(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+    expect(letter.searchParams.get("body")).not.toContain("private");
+    expect(decodeURIComponent(guestInvitation(event, ["a+b@example.org"]))).toMatch(
+      /^mailto:a\+b@example\.org\?/,
+    );
+  });
+});
 
 describe("inviting people to an event", () => {
   it("goes straight to Guests on a saved appointment without putting its contents in the address", () => {
@@ -59,6 +108,11 @@ describe("inviting people to an event", () => {
       location: "The Blue Door",
       description: "Bring a chair.\nAnd a cup?",
     });
+  });
+  it("keeps a copied email out of the Events address and invitation", () => {
+    const description = "Private letter\n\nFrom this email: https://suite.test/mail/t/YWJj";
+    const query = fields(inviteHref({ name: "Tea", start, description }, own, storage));
+    expect(query.has("description")).toBe(false);
   });
   it("leaves out what the event doesn't say", () => {
     expect([...fields(inviteHref({ name: "Tea", start }, own, storage)).keys()]).toEqual([

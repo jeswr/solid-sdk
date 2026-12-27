@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -34,7 +35,11 @@ let active = true;
 let pod: Pod;
 let failures: ReturnType<typeof vi.fn<(error: unknown, retry: () => void) => void>>;
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({ cache, projects: cache.getSnapshot().projects, groupSession: { active: () => active } }),
+  useTasks: () => ({
+    cache,
+    projects: cache.getSnapshot().projects,
+    groupSession: { active: () => active },
+  }),
 }));
 function query<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -140,11 +145,19 @@ describe("composer component with the real cache and model", () => {
     const project = await cache.createProject("Home");
     if (!project) throw new Error("Missing project");
     await cache.loadTasks(project);
-    await act(async () => root.render(createElement(Composer, {project: inbox, modal:true, onClose:vi.fn(),
-      given: { title: "Letter", description: "From this email" } })));
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          project: inbox,
+          modal: true,
+          onClose: vi.fn(),
+          given: { title: "Letter", description: "From this email" },
+        }),
+      ),
+    );
     await type("Private letter #Home");
-    pod.intercept = ({method, url}) => {
-      if (method==="PUT" && url.startsWith(project.tracker.stateStore as string)) active = false;
+    pod.intercept = ({ method, url }) => {
+      if (method === "PUT" && url.startsWith(project.tracker.stateStore as string)) active = false;
     };
     await submit(project.url);
     expect(active).toBe(false);
@@ -659,13 +672,26 @@ describe("composer component with the real cache and model", () => {
     expect(input().value).toBe("Buy brushes");
     expect(readDraft(draftKey(undefined, early))).toEqual({});
   });
-  it.each(["leave", "discard", "save"])("keeps edits to the first Mail task when storage is full and I %s the next", async (action) => {
+  it.each([
+    "leave",
+    "discard",
+    "save",
+  ])("keeps edits to the first Mail task when storage is full and I %s the next", async (action) => {
     const open = (key: string, title?: string) =>
       act(async () =>
-        root.render(createElement(StrictMode, null,
-          createElement(Composer, { key, project: inbox, modal: true,
-            given: title ? { title, description: "From this email" } : undefined, onClose: vi.fn() }),
-        )),
+        root.render(
+          createElement(
+            StrictMode,
+            null,
+            createElement(Composer, {
+              key,
+              project: inbox,
+              modal: true,
+              given: title ? { title, description: "From this email" } : undefined,
+              onClose: vi.fn(),
+            }),
+          ),
+        ),
       );
     const description = () => query<HTMLTextAreaElement>('[aria-label="Description"]');
     await open("first", "Boiler tomorrow p1");
@@ -676,7 +702,11 @@ describe("composer component with the real cache and model", () => {
     const first = readDraft(`${place} given`);
     expect(first.choices).toBeTruthy();
     const write = window.Storage.prototype.setItem;
-    const quota = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(function(this: Storage, key, value) {
+    const quota = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
       if (this === sessionStorage) throw new DOMException("Full", "QuotaExceededError");
       write.call(this, key, value);
     });
@@ -699,8 +729,17 @@ describe("composer component with the real cache and model", () => {
   });
   it("recovers each edited suggestion once even if the next one is edited after storage recovers", async () => {
     const open = (key: string, title?: string) =>
-      act(async () => root.render(createElement(Composer, { key, project: inbox, modal:true, onClose:vi.fn(),
-        given: title ? {title, description:""} : undefined })));
+      act(async () =>
+        root.render(
+          createElement(Composer, {
+            key,
+            project: inbox,
+            modal: true,
+            onClose: vi.fn(),
+            given: title ? { title, description: "" } : undefined,
+          }),
+        ),
+      );
     await open("one", "First");
     await type("First edit");
     const quota = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
@@ -709,11 +748,11 @@ describe("composer component with the real cache and model", () => {
     await open("two", "Second");
     await type("Second edit");
     expect(host.ownerDocument.body.textContent).toContain("Add the task before leaving");
-    expect(window.dispatchEvent(new Event("beforeunload", {cancelable:true}))).toBe(false);
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
     quota.mockRestore();
     await type("Second edit saved");
     expect(host.ownerDocument.body.textContent).not.toContain("Add the task before leaving");
-    expect(window.dispatchEvent(new Event("beforeunload", {cancelable:true}))).toBe(true);
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
     for (const title of ["First edit", "Second edit saved", ""]) {
       await open(`recover ${title}`);
       expect(input().value).toBe(title);
@@ -1014,6 +1053,28 @@ describe("composer component with the real cache and model", () => {
     }
     expect(pod.requests.some((request) => request.method === "DELETE")).toBe(false);
   });
+  it.each([
+    true,
+    false,
+  ])("closing quick add respects the next task focused before the next frame (moved %s)", async (moved) => {
+    await act(async () => root.render(createElement(AddTaskRow, { project: inbox })));
+    await act(async () => {
+      query("[data-tsk-add]").dispatchEvent(new Event("tasks:add"));
+    });
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
+    await key("Escape");
+    const task = document.createElement("button");
+    host.append(task);
+    if (moved) task.focus();
+    await act(async () => {
+      for (const frame of frames.slice()) frame(0);
+    });
+    expect(document.activeElement).toBe(moved ? task : query(".tsk-ghost"));
+  });
+
   it("opens a section ghost row as a mobile sheet and keeps the section after submit", async () => {
     mobile = true;
     await cache.addSection(inbox, "Doing");

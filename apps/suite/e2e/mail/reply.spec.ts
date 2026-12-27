@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY GPT-6.3 Astra
 import { messageSlug } from "@jeswr/pod-connectors/mail";
@@ -66,6 +67,7 @@ test("Reply opens a draft to the sender with the subject prefixed and the origin
   const show = page.getByRole("button", { name: "Show quoted text" });
   await expect(show).toHaveAttribute("aria-expanded", "false");
   await show.click();
+  await expect(message).toBeFocused();
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
     /^\n\nOn .*10.* 2026.*, Lila Vale <lila@example\.net> wrote:\n> I am making mushroom pie on Friday\./,
   );
@@ -89,12 +91,20 @@ test("a reply sent from the demo pod joins the original conversation as a messag
   await answer(page, "Reply").click();
   const message = page.getByLabel("Message", { exact: true });
   await expect(message).toHaveValue("");
-  await expect(page.getByRole("button", { name: "Show quoted text" })).toBeVisible();
+  await page.getByRole("button", { name: "Show quoted text" }).click();
+  await expect(message).toHaveValue(/mushroom pie/);
+  await page.getByRole("button", { name: "Hide quoted text" }).click();
+  await expect(message).toHaveValue("");
   await message.press("ControlOrMeta+Home");
   await message.pressSequentially("Seven works. I will bring Noel.");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page).toHaveURL(/\/mail\/t\//);
   await expect(page.getByText("Seven works. I will bring Noel.", { exact: false })).toBeVisible();
+  const quote = page.locator(".mail-message").last().getByText("Show quoted text", { exact: true });
+  await quote.click();
+  await expect(page.locator(".mail-message").last().locator("blockquote")).toContainText(
+    "I am making mushroom pie",
+  );
   await expect(page.locator(".mail-message-person strong")).toHaveText(["Lila Vale", "me"]);
   const sent = page.locator(".mail-message").last();
   await expect(sent.locator(".mail-message-text")).toHaveText("Seven works. I will bring Noel.");

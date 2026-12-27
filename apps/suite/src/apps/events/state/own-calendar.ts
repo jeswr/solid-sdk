@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   createEventsRepository,
   EVENT_STATUS,
@@ -21,12 +22,13 @@ import {
   entryEvent,
   removeAdded,
   removeEntry,
+  sameSchedule,
   usualCalendar,
 } from "@/apps/calendar/state/add-to-calendar";
 import { isGone } from "@/apps/calendar/state/first-calendar";
 import { discoverCalendars, isPrivateCalendar } from "@/apps/calendar/state/repository";
 import type { PodSession } from "@/lib/session/pod-session";
-import { calendarEntry } from "../lib/calendar";
+import { calendarBlock, calendarEntry } from "../lib/calendar";
 import {
   hostOffered,
   noteInvitation,
@@ -70,6 +72,10 @@ function failed(error: unknown, { event, wanted, active }: Version, adding: bool
   );
 }
 
+function blocked(event: Invitation) {
+  return live(event) ? calendarBlock(event) : undefined;
+}
+
 /** Refuse partial discovery: a second calendar may already hold this very entry. */
 async function ownCalendars(session: PodSession) {
   const { calendars, warnings } = await discoverCalendars(session);
@@ -84,9 +90,11 @@ function openSeries(series: CalendarSeries) {
   });
 }
 
-function checkSeries(entry: AddedEntry) {
-  if (entry.existing?.data.recurrence)
-    openSeries({ url: entry.url, start: entry.start, name: entry.existing.data.name });
+/** Dates that already match the invitation leave nothing to choose. */
+function checkSeries(entry: AddedEntry, event: Invitation) {
+  const mine = entry.existing?.data;
+  if (mine?.recurrence && !sameSchedule(mine, entryEvent(calendarEntry(event))))
+    openSeries({ url: entry.url, start: entry.start, name: mine.name });
 }
 
 function checkSession(active: Version["active"]) {
@@ -113,8 +121,14 @@ async function follow(
   adding: boolean,
   retry: Retry,
   decision?: Decision,
-): Promise<{ entry?: AddedEntry; removed?: boolean }> {
+): Promise<{ entry?: AddedEntry; removed?: boolean; skipped?: boolean }> {
   checkSession(active);
+  const why = wanted && blocked(event);
+  if (why) {
+    // The last successful version is still the one to compare on edit or cancellation.
+    toast.warning(`Couldn't copy '${event.name}'. ${why}`);
+    return { skipped: true };
+  }
   const calendars = await ownCalendars(session);
   checkSession(active);
   const next = calendarEntry(event);
@@ -153,7 +167,12 @@ async function follow(
     return { removed: true };
   }
 
-  const chosen = adding ? usualCalendar(session.webId, calendars) : undefined;
+  const chosen = adding
+    ? usualCalendar(
+        session.webId,
+        calendars.filter(({ imported }) => !imported),
+      )
+    : undefined;
   const visible =
     chosen && decision?.addTo !== chosen.url && !(await isPrivateCalendar(session, chosen));
   checkSession(active);
@@ -172,7 +191,7 @@ async function follow(
       );
     return {};
   }
-  checkSeries(entry);
+  checkSeries(entry, event);
   if (entry.outcome === "added")
     toast.success(`'${event.name}' is in your ${entry.calendar.title} calendar`, {
       action: undoAction(
@@ -220,8 +239,16 @@ export function ownCalendar(session: PodSession) {
               return;
             }
           }
-          const { entry } = await follow(session, version, shown.get(url), adding, retry, decision);
+          const { entry, skipped } = await follow(
+            session,
+            version,
+            shown.get(url),
+            adding,
+            retry,
+            decision,
+          );
           checkSession(active);
+          if (skipped) return;
           const offered = entry && !entry.existing ? calendarEntry(version.event) : undefined;
           shown.set(url, offered);
           rememberHostOffer(session, version.event, !!offered);
@@ -268,9 +295,10 @@ function review(
   active: () => boolean,
 ): TimeReview | undefined {
   const item = entry.existing;
-  if (!item || item.data.recurrence) return undefined;
-  const before = item.data;
+  const before = item?.data;
   const after = entryEvent(calendarEntry(event));
+  // One time can't stand in for a series. "Add to calendar" shows both schedules instead.
+  if (!before || before.recurrence || after.recurrence) return undefined;
   if (+before.start === +after.start && Number(before.end) === Number(after.end)) return undefined;
   return {
     before,
@@ -308,7 +336,7 @@ export function hostedTime(
   const active = sessionGuard(session);
   const key = receiptKey(session.webId, event.url);
   return withJournalLock(key, async () => {
-    if (!active() || hostOffered(session, event)) return;
+    if (!active() || blocked(event) || hostOffered(session, event)) return;
     const calendars = await ownCalendars(session);
     if (!active()) return;
     const { entries, denied, failed } = await addEntries(session, calendars, undefined, [
@@ -318,8 +346,14 @@ export function hostedTime(
     if (denied) throw new CalendarHttpError(403, null);
     if (failed.length) throw new Error("Couldn't check the calendar entry.");
     if (entries[0]) {
-      checkSeries(entries[0]);
-      return review(session, event, entries[0], readReceipt(session.webId, event.url)?.revision, active);
+      checkSeries(entries[0], event);
+      return review(
+        session,
+        event,
+        entries[0],
+        readReceipt(session.webId, event.url)?.revision,
+        active,
+      );
     }
   });
 }
@@ -336,6 +370,8 @@ export function invitedCalendar(session: PodSession) {
     const run = (decision?: Decision): Promise<TimeReview | undefined> =>
       withJournalLock(key, async () => {
         if (!active()) return;
+        // Say so once, for the answer. Looking at the invitation again changes nothing.
+        if (!response && !decision && blocked(event)) return;
         const receipt = readReceipt(webId, url);
         if (
           receipt?.revision !== revision ||
@@ -400,8 +436,16 @@ export function invitedCalendar(session: PodSession) {
           if (active()) void run(answer);
         };
         try {
-          const { entry, removed } = await follow(session, version, was, adding, retry, decision);
+          const { entry, removed, skipped } = await follow(
+            session,
+            version,
+            was,
+            adding,
+            retry,
+            decision,
+          );
           checkSession(active);
+          if (skipped) return;
           if (!checking)
             writeOffered(
               webId,
@@ -422,7 +466,8 @@ export function invitedCalendar(session: PodSession) {
         }
       }).catch(() => {
         // The browser can refuse the lock before the calendar operation even starts.
-        if (active()) toast.warning("Couldn't check your calendar. Open the invitation again to try again.");
+        if (active())
+          toast.warning("Couldn't check your calendar. Open the invitation again to try again.");
         return undefined;
       });
     return run();

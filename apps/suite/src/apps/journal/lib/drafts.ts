@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { type JournalEntry, MOODS } from "@jeswr/solid-journal";
+import { type EntryData, type JournalEntry, MOODS } from "@jeswr/solid-journal";
 import { z } from "zod";
 
 /**
@@ -84,7 +85,13 @@ export function draftSavedAs(draft: JournalDraft, entry: JournalEntry): boolean 
   if (!entry.etag) return false;
   if (draft.entry && (draft.entry.url !== entry.url || draft.entry.etag === entry.etag))
     return false;
+  return draftHasWords(draft, entry);
+}
+
+/** Having an earlier paragraph in storage does not mean the last edit is safe. */
+export function draftHasWords(draft: JournalDraft | undefined, entry: EntryData): boolean {
   return (
+    !!draft &&
     words(entry.text) === words(draft.text) &&
     words(entry.title) === words(draft.title) &&
     words(entry.location) === words(draft.location) &&
@@ -95,6 +102,19 @@ export function draftSavedAs(draft: JournalDraft, entry: JournalEntry): boolean 
     // Photos added in the editor are in the entry only.
     draft.images.every((image) => entry.images?.includes(image))
   );
+}
+
+/** Timestamps alone cannot distinguish two writes in the same clock tick. */
+export function sameDraft(a: JournalDraft, b: JournalDraft | undefined): boolean {
+  return !!b && JSON.stringify(schema.parse(a)) === JSON.stringify(schema.parse(b));
+}
+
+type Expected = JournalDraft | number | null | undefined;
+function matches(text: string | null, expected: Expected): boolean {
+  if (expected === undefined) return true;
+  if (text === null || expected === null) return text === expected;
+  const current = schema.parse(JSON.parse(text));
+  return typeof expected === "number" ? current.updated === expected : sameDraft(current, expected);
 }
 
 export function createJournalDrafts(
@@ -157,17 +177,33 @@ export function createJournalDrafts(
     stranded = readStranded();
     for (const listener of listeners) listener();
   };
+  function drop(key: string, expected: Expected, reveal = false): boolean {
+    try {
+      const store = storage();
+      const current = store.getItem(key);
+      if (current !== null && !matches(current, expected)) {
+        changed();
+        return false;
+      }
+      if (current !== null) store.removeItem(key);
+      if (store.getItem(key) === null) {
+        changed();
+        return true;
+      }
+    } catch {
+      // A failed read must not authorize deletion.
+    }
+    // The page checks stored drafts against completed saves on every change.
+    // Keep an unchanged snapshot stable when the device refuses cleanup.
+    if (reveal) changed();
+    return false;
+  }
   return {
     getSnapshot: () => snapshot,
     /** Drafts of this person for a storage the account no longer uses. */
     getStranded: () => stranded,
-    dropStranded(key: string) {
-      try {
-        storage().removeItem(key);
-      } catch {
-        // Nothing was stored.
-      }
-      changed();
+    dropStranded(key: string, expected?: JournalDraft) {
+      return drop(key, expected);
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -189,10 +225,15 @@ export function createJournalDrafts(
       }
     },
     /** Synchronous, so the words are kept however the page goes away. False when they are not. */
-    put(draft: JournalDraft): boolean {
+    put(draft: JournalDraft, expected?: JournalDraft | null): boolean {
       if (!active() || !signedIn()) return false;
       try {
-        storage().setItem(keyFor(account, draft.id), JSON.stringify(draft));
+        const store = storage();
+        const key = keyFor(account, draft.id);
+        if (!matches(store.getItem(key), expected)) return false;
+        const text = JSON.stringify(draft);
+        store.setItem(key, text);
+        if (store.getItem(key) !== text) return false;
       } catch {
         return false;
       }
@@ -209,17 +250,9 @@ export function createJournalDrafts(
       sending.delete(id);
       changed();
     },
-    /** With `updated`, only that version: another tab may have carried on writing. */
-    remove(id: string, updated?: number) {
-      sending.delete(id);
-      const now = updated === undefined ? undefined : this.stored(id);
-      if (now && now.updated !== updated) return changed();
-      try {
-        storage().removeItem(keyFor(account, id));
-      } catch {
-        // Nothing was stored.
-      }
-      changed();
+    /** A save may finish after another tab has carried on writing. */
+    remove(id: string, expected?: Expected) {
+      return drop(keyFor(account, id), expected, sending.delete(id));
     },
   };
 }

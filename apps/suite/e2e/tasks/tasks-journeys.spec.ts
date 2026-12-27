@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // Faults people met in everyday use of Tasks. Each test failed before its fix.
 import { expect, type Page, test } from "@playwright/test";
@@ -215,17 +216,37 @@ test.describe("signed in", () => {
     context,
   }) => {
     await add(page, "Fix the tap");
+    await saved(page);
+    // An ordinary offline save now goes into the outbox. Make the local
+    // copy fail too, leaving the composer as the only copy of the title.
+    await page.evaluate(() => {
+      const { put } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+        if (
+          !navigator.onLine &&
+          this.transaction.db.name.startsWith("solid-offline-outbox:edits-")
+        ) {
+          throw new DOMException("Device storage is full", "QuotaExceededError");
+        }
+        return put.apply(this, args);
+      };
+    });
     await context.setOffline(true);
     await page.keyboard.press("q");
     const input = page.getByRole("textbox", { name: "Task title", exact: true });
     await input.fill("Order seed trays");
     await input.press("Enter");
     await expect(toast(page, "That wasn't saved: your storage can't be reached.")).toBeVisible();
+    await expect(row(page, "Order seed trays")).toHaveCount(0);
     await expect(input).toHaveText("Order seed trays");
+    await expect(input).toHaveValue("Order seed trays");
     await context.setOffline(false);
     await input.press("Enter");
     await expect(input).toHaveText("");
     await input.press("Escape");
+    await expect(row(page, "Order seed trays")).toHaveCount(1);
+    await saved(page);
+    await page.reload();
     await expect(row(page, "Order seed trays")).toHaveCount(1);
   });
 });

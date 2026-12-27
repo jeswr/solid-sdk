@@ -3,6 +3,7 @@
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { saveBlob } from "@/lib/native/save-file";
+import { sessionToast } from "@/lib/session/session-toast";
 import { exportContacts } from "../lib/import-export";
 import type { ContactData, ContactGroupData, Snapshot } from "../lib/model";
 
@@ -48,22 +49,23 @@ export function canShareContact(contact: ContactData): boolean {
     return false;
   }
 }
+type Owner = Parameters<typeof sessionToast>[0];
 /** Hands over a contact, exactly as it is given, to another app. */
-export async function shareContact(contact: ContactData): Promise<void> {
+export async function shareContact(contact: ContactData, owner: Owner): Promise<void> {
   try {
     await navigator.share({ files: [vcardFile(contact)], title: contact.name });
   } catch (error) {
     // Closing the share sheet is not a failure.
     if ((error as Error).name !== "AbortError")
-      toast.error("Could not share this contact. Save the file instead.");
+      sessionToast(owner).error("Could not share this contact. Save the file instead.");
   }
 }
 /** Saves a contact, exactly as it is given, as a file. */
-export async function saveContact(contact: ContactData): Promise<void> {
+export async function saveContact(contact: ContactData, owner: Owner): Promise<void> {
   try {
     const file = vcardFile(contact);
-    if (await saveBlob(file, file.name, file.type)) toast("Saved contact.vcf");
+    if (await saveBlob(file, file.name, file.type)) sessionToast(owner)("Saved contact.vcf");
   } catch {
-    toast.error("Could not save this contact. Please try again.");
+    sessionToast(owner).error("Could not save this contact. Please try again.");
   }
 }

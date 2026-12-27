@@ -208,9 +208,11 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
             return (
               <li key={item.url} className="jn-entry">
                 <div className="jn-entry-words">
-                  <h3>{title}</h3>
+                  <h3 dir="auto">{title}</h3>
                   {words && (item.data.title || words !== title) && (
-                    <p className="jn-excerpt">{words}</p>
+                    <p className="jn-excerpt" dir="auto">
+                      {words}
+                    </p>
                   )}
                   <p className="jn-muted">
                     Written{" "}

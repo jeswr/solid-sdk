@@ -21,7 +21,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { usePodSessionState } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { accessDenied, NO_ACCESS } from "../lib/model/errors";
 import {
@@ -33,17 +32,12 @@ import {
   spokenLength,
 } from "../lib/recordings";
 import { imagesHtml } from "../lib/ui/capture";
-import { downloadBlob } from "../lib/ui/download";
+import { downloadBlob, useSavingAccount } from "../lib/ui/download";
 import type { RestoreBody } from "../state/use-note-draft";
 
 let playing: HTMLAudioElement | undefined;
 /** A delayed response must not talk over a later Play or into the microphone. */
 let cancelPending: (() => void) | undefined;
-
-function useRecordingSession() {
-  const state = usePodSessionState();
-  return state.status === "ready" ? state.session : undefined;
-}
 
 export function pausePlaying() {
   cancelPending?.();
@@ -67,7 +61,7 @@ type Read = "idle" | "loading" | "ready" | "failed" | "forbidden" | "gone" | "no
 
 /** Only the account reads the file. The sound element receives a temporary local URL. */
 function Track({ src, label, fetchImpl, preview, children }: PlayerProps) {
-  const session = useRecordingSession();
+  const session = useSavingAccount();
   const { name, seconds } = readLabel(label);
   const [read, setRead] = useState<Read>(preview ? "loading" : "idle");
   const [at, setAt] = useState(0);
@@ -187,9 +181,9 @@ function Track({ src, label, fetchImpl, preview, children }: PlayerProps) {
               label={`Save the file of ${name}`}
               variant="ghost"
               onClick={() => {
-                if (!file.current || session?.active?.() === false) return;
+                if (!file.current) return;
                 const ending = recordingExtension(file.current.type);
-                downloadBlob(ending ? `${name}.${ending}` : name, file.current);
+                downloadBlob(ending ? `${name}.${ending}` : name, file.current, session);
               }}
             >
               <Download size={18} aria-hidden="true" />
@@ -285,7 +279,7 @@ function RecordingInNote({
   fetchImpl,
   restoreBody,
 }: NodeViewProps & { fetchImpl: typeof fetch; restoreBody: RestoreBody | undefined }) {
-  const session = useRecordingSession();
+  const session = useSavingAccount();
   const label = String(node.attrs.alt ?? "");
   const { name } = readLabel(label);
   const [naming, setNaming] = useState<{ start: string; value: string }>();

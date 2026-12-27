@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import { expect, type Page, test } from "@playwright/test";
@@ -34,6 +35,13 @@ test("answers without a click into the message, and returns to the conversation"
   const send = page.getByRole("button", { name: "Send", exact: true });
   if (width < 640) {
     // A phone with its keyboard open.
+    await page.setViewportSize({ width, height: 400 });
+    const tabs = page.locator(".suite-bottom-tabs");
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 400 });
+    await expect(tabs).toBeHidden();
+    await expect(send).toBeInViewport({ ratio: 1 });
     const height = 420;
     await page.setViewportSize({ width, height });
     await expect(send).toBeInViewport({ ratio: 1 });
@@ -142,24 +150,31 @@ test("fills in a new task or event from a message, with the way back to it", asy
       expect(drafts).not.toMatch(/Saturday at the garden|mail\/t\//i);
       continue;
     }
-    const excerpt =
-      "The east gate will be open from half past nine. Bring gloves if you have them; I have spare trowels and a flask of coffee.";
-    const text = `${excerpt}\n\nOpen the email: ${back}`;
     const params = new URL(page.url()).searchParams;
     expect([...params.keys()]).toEqual(["fromMail"]);
     expect(params.has("people")).toBe(false);
     expect(params.has("text")).toBe(false);
     expect([...params.values()].join(" ")).not.toMatch(/noel@example.org|east gate|trowels/);
     await expect(title).toHaveValue("Saturday at the garden");
-    await expect(description).toHaveValue(text);
+    // The whole message, apart from the link back to it and what the person writes.
+    const words = page.getByLabel("Email text", { exact: true });
+    await expect(words).toHaveValue(
+      /^The east gate will be open .* a flask of coffee\.\n\nSee you Saturday,\nNoel$/,
+    );
+    await expect(page.getByRole("link", { name: "Open the email", exact: true })).toHaveAttribute(
+      "href",
+      back,
+    );
+    await page.getByText("Edit email link", { exact: true }).click();
+    await expect(description).toHaveValue(`Open the email: ${back}`);
     const invitations = page.getByRole("list", { name: "Email invitations" });
     await expect(invitations.getByRole("listitem")).toHaveText(["noel@example.org"]);
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
-    await description.fill("Meet at the east gate.");
+    await words.fill("Meet at the east gate.");
     await invitations.getByRole("button", { name: "Remove noel@example.org" }).click();
     await expect(invitations).toHaveCount(0);
-    await expect(description).toHaveValue("Meet at the east gate.");
+    await expect(words).toHaveValue("Meet at the east gate.");
   }
 });
 

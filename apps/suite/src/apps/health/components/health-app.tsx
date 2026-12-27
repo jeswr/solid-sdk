@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import {
@@ -36,6 +37,7 @@ import { CATALOGUE, type MetricId } from "../lib/data/metrics";
 import { measureSuggestions } from "../lib/measure-pages";
 import type { Measurement } from "../lib/model";
 import { pageHeading } from "../lib/page-heading";
+import { WaitingToSend } from "../state/device-log";
 import { HealthProvider, useHealth } from "../state/health-context";
 import { FolderRepair } from "./folder-repair";
 import { MeasurementSheet } from "./measurement-sheet";
@@ -71,7 +73,7 @@ const GROUPS: { label: string; links: readonly NavLink[] }[] = [
   {
     label: "Records",
     links: [
-      ["/health/medications", "Medications", Pill],
+      ["/health/medications", "Medicines", Pill],
       ["/health/conditions", "Conditions", ClipboardList],
       ["/health/immunisations", "Immunisations", Syringe],
     ],
@@ -105,7 +107,7 @@ function Links({ links, pathname }: { links: readonly NavLink[]; pathname: strin
     </ul>
   );
 }
-function Sidebar() {
+function Sidebar({ privateOnly }: { privateOnly: boolean }) {
   const pathname = useRoutePathname();
   const inMore = MORE.some(([href]) => href === pathname);
   return (
@@ -131,15 +133,25 @@ function Sidebar() {
           <Links links={MORE} pathname={pathname} />
         </details>
       </nav>
-      <p className="hlt-sidebar-foot">
-        <LockKeyhole size={14} aria-hidden="true" />
-        Only you can see this
-      </p>
+      {privateOnly && (
+        <p className="hlt-sidebar-foot">
+          <LockKeyhole size={14} aria-hidden="true" />
+          Only you can see this
+        </p>
+      )}
     </div>
   );
 }
 /** Health's place in the suite's shell, there from the first moment. */
-function Frame({ onAdd, children }: { onAdd?: (() => void) | undefined; children: ReactNode }) {
+function Frame({
+  onAdd,
+  privateOnly = false,
+  children,
+}: {
+  onAdd?: (() => void) | undefined;
+  privateOnly?: boolean;
+  children: ReactNode;
+}) {
   // Pages with an Add or Log button of their own keep that as their one main action.
   const ownAction =
     /^\/health\/(?:knowledge|diary|medications|conditions|immunisations|workouts|import|export|w\/|m\/)/.test(
@@ -149,7 +161,7 @@ function Frame({ onAdd, children }: { onAdd?: (() => void) | undefined; children
     <AppFrame
       app="health"
       flush
-      sidebar={<Sidebar />}
+      sidebar={<Sidebar privateOnly={privateOnly} />}
       search={{
         placeholder: "Search in Health",
         action: "/health/search",
@@ -188,7 +200,7 @@ function Opening({ label }: { label: string }) {
   );
 }
 function Chrome({ children }: { children: ReactNode }) {
-  const { boot, retryBoot, saving, session, store } = useHealth();
+  const { boot, retryBoot, saving, session, store, device, clock } = useHealth();
   // The storage has readings, and no document that is a measure's page.
   useAppSearchItems(session.webId, "health", measureSuggestions(session.webId), true);
   const pathname = useRoutePathname();
@@ -205,12 +217,14 @@ function Chrome({ children }: { children: ReactNode }) {
       }
     >
       <Frame
+        privateOnly={boot.status === "ready" && device.checkedEmpty}
         onAdd={
           boot.status === "ready"
-            ? () => setMeasurement({ metric: "weight", chosen: false })
+            ? () => setMeasurement({ metric: "weight", chosen: true })
             : undefined
         }
       >
+        {!knowledge && boot.status === "ready" && <WaitingToSend device={device} clock={clock} />}
         {knowledge ? (
           children
         ) : boot.status === "loading" ? (
@@ -245,7 +259,8 @@ function Chrome({ children }: { children: ReactNode }) {
 }
 function SessionGate({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
-  const knowledge = useRoutePathname() === "/health/knowledge";
+  const pathname = useRoutePathname();
+  const knowledge = pathname === "/health/knowledge";
   if (state.status === "loading")
     return (
       <Frame>
@@ -270,7 +285,7 @@ function SessionGate({ children }: { children: ReactNode }) {
       </div>
     );
   return (
-    <HealthProvider session={state.session} enabled={!knowledge}>
+    <HealthProvider session={state.session} enabled={!knowledge} summary={pathname === "/health"}>
       <Chrome>{children}</Chrome>
     </HealthProvider>
   );

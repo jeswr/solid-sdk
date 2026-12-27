@@ -16,7 +16,7 @@ import { useDiscardQuestion } from "@/components/discard-question";
 import { canRecordVoice, type RecordingWords, VoiceRecorder } from "@/lib/voice/recorder";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { clock, DEFAULT_NAME, recordingLabel } from "../lib/recordings";
-import { downloadBlob } from "../lib/ui/download";
+import { downloadBlob, useSavingAccount } from "../lib/ui/download";
 import { pausePlaying, RecordingPlayer } from "./recording-player";
 
 const WORDS: RecordingWords = {
@@ -70,6 +70,7 @@ export function VoiceRecorderPanel({
   keepOnLeave?: boolean;
   disabled?: boolean;
 }) {
+  const account = useSavingAccount();
   const [taken, setTaken] = useState<Recorded>();
   const [note, setNote] = useState<string>();
   const [problem, setProblem] = useState<string>();
@@ -251,7 +252,10 @@ export function VoiceRecorderPanel({
               Discard
             </Button>
             {(failed || disabled) && (
-              <Button variant="outline" onClick={() => downloadBlob(taken.file.name, taken.file)}>
+              <Button
+                variant="outline"
+                onClick={() => downloadBlob(taken.file.name, taken.file, account)}
+              >
                 Save file
               </Button>
             )}

@@ -21,7 +21,8 @@ import { appItemPage } from "@/lib/app-item";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ShellLink } from "@/shell/shell-link";
 import type { CalendarEvent } from "../lib/model";
-import type { EmailDraft, Hosting } from "../state/guest-event";
+import type { EmailDraft } from "../state/guest-email";
+import type { Hosting } from "../state/guest-event";
 import { type GuestList, guestEmail } from "../state/new-event";
 import { eventDateRange } from "../state/view";
 
@@ -65,6 +66,8 @@ export function EventGuests({
   host,
   hosting,
   message,
+  byEmail: onlyEmail,
+  fromEmail,
   focusGuests,
 }: {
   session: PodSession;
@@ -75,11 +78,15 @@ export function EventGuests({
   host: string | undefined;
   hosting: Hosting | undefined;
   message: string;
+  /** Events can't hold these dates, so guests only get an email. */
+  byEmail: boolean;
+  /** The event keeps an email that its guests don't get. */
+  fromEmail: boolean;
   focusGuests: boolean;
 }) {
   const focus = useRef(focusGuests);
   const { people, emails } = guests;
-  const active = !message || people.length > 0 || emails.length > 0 || Boolean(query);
+  const active = !message || onlyEmail || people.length > 0 || emails.length > 0 || Boolean(query);
   const [GuestPicker, setPicker] = useState<Picker>();
   const [failed, setFailed] = useState(false);
   // A chunk that can't be reached offline mustn't take the whole editor with it.
@@ -194,10 +201,17 @@ export function EventGuests({
           />
           {(people.length > 0 || emails.length > 0 || hosting) && (
             <p className="cal-muted">
-              {emails.length || hosting?.event.visibility === "link"
-                ? "Anyone with the link can see the event and reply."
-                : "Only invited accounts can open the invitation."}{" "}
-              Guests see the description. You can check before sending.
+              {onlyEmail ? (
+                "Guests get an email with the title, time and place. Your description stays here."
+              ) : (
+                <>
+                  {emails.length || hosting?.event.visibility === "link"
+                    ? "Anyone with the link can see the event and reply."
+                    : "Only invited accounts can open the invitation."}{" "}
+                  {fromEmail ? "Guests don't see the email." : "Guests see the description."} You
+                  can check before sending.
+                </>
+              )}
             </p>
           )}
         </>
@@ -215,8 +229,11 @@ export function EmailInvitation({ draft, finish }: { draft: EmailDraft; finish()
         <DialogTitle>Event saved</DialogTitle>
         <div className="cal-guest-summary">
           <DialogDescription>
-            Send the email invitation in your email app. Anyone with the link can see the event and
-            reply. Discarding the email keeps the event.
+            Send the email invitation in your email app.{" "}
+            {draft.link
+              ? "Anyone with the link can see the event and reply."
+              : "It includes the title, time and place. Your description stays here."}{" "}
+            Discarding the email keeps the event.
           </DialogDescription>
           <label htmlFor="cal-email-recipients">Email addresses</label>
           <Textarea

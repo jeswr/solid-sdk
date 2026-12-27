@@ -1,9 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
-// Every page needs these two, and none of what reading, sending or answering a request takes.
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// Kept apart from the code that reads, sends or answers a request.
 import type { Capabilities } from "@jeswr/suite-ui/sync";
 
 /** Where every access request is reviewed: Home's consent sheet previews what approval grants. */
 export const REQUESTS_HREF = "/permissions/requests";
+
+/** Both the lazy loader and the request reader represent the same source. */
+export const REQUEST_NOTIFICATIONS = {
+  id: "pod-access-requests",
+  optional: true,
+  retryOnTimeout: true,
+} as const;
 
 /** Whether `NEXT_PUBLIC_SUITE_CAPS` leaves access requests on. */
 export function accessRequestsEnabled(json?: string): boolean {

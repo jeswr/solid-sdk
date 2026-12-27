@@ -16,6 +16,7 @@ import { Pod, storage, webId } from "./pod";
 
 const notices = vi.hoisted(() => ({ warning: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({
+  defaultRailPins: [],
   toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn(), warning: notices.warning },
 }));
 const switching = vi.hoisted(() => ({
@@ -71,23 +72,30 @@ async function openTasks(pod: Pod, active = () => true) {
   return { ...view, row, tasks };
 }
 
-it.each([false, true])("offers no project notice or action after an account switch (refused: %s)", async (refused) => {
+it.each([
+  false,
+  true,
+])("offers no project notice or action after an account switch (refused: %s)", async (refused) => {
   const pod = new Pod();
   let active = true;
-  const {tasks, unmount} = await openTasks(pod, () => active);
-  const {toast} = await import("@jeswr/suite-ui");
+  const { tasks, unmount } = await openTasks(pod, () => active);
+  const { toast } = await import("@jeswr/suite-ui");
   await act(() => tasks.cache.createProject("Private garden"));
-  const project = tasks.cache.getSnapshot().projects.find((item) => item.tracker.title === "Private garden");
+  const project = tasks.cache
+    .getSnapshot()
+    .projects.find((item) => item.tracker.title === "Private garden");
   if (!project) throw new Error("Missing project");
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
-  pod.intercept = ({method,url}) => {
+  pod.intercept = ({ method, url }) => {
     if (method === "PUT" && url.includes("/.trash/") && url.endsWith(".ttl")) {
       active = false;
-      if (refused) return new Response(null,{status:403});
+      if (refused) return new Response(null, { status: 403 });
     }
   };
-  await act(async () => {await tasks.cache.deleteProject(project);});
+  await act(async () => {
+    await tasks.cache.deleteProject(project);
+  });
   expect(active).toBe(false);
   expect(toast.success).not.toHaveBeenCalled();
   expect(toast.error).not.toHaveBeenCalled();
@@ -207,14 +215,18 @@ it("clears a pagehide reminder only when this tab finished its own move", async 
   expect(localStorage.getItem(key)).toBeNull();
 });
 
-it.each(["task", "project"])("a new tab can restore a %s after closing during the final Trash update", async (kind) => {
+it.each([
+  "task",
+  "project",
+])("a new tab can restore a %s after closing during the final Trash update", async (kind) => {
   const pod = new Pod();
   const { row, tasks, unmount } = await openTasks(pod);
   const store = tasks.cache.store;
   const project = await store.createProject("Private garden");
-  const task = kind === "project"
-    ? await store.createTask(project, { title: "Order seeds", state: "open" })
-    : await store.readTask(row.url);
+  const task =
+    kind === "project"
+      ? await store.createTask(project, { title: "Order seeds", state: "open" })
+      : await store.readTask(row.url);
   const written = Promise.withResolvers<void>();
   const answer = Promise.withResolvers<Response>();
   const prefix = `${cacheKey(webId, storage)}\u0000trash:`;
@@ -225,9 +237,10 @@ it.each(["task", "project"])("a new tab can restore a %s after closing during th
       return answer.promise;
     }
   };
-  const removing = kind === "project"
-    ? store.deleteProject(project, { trash: true })
-    : store.deleteTask(task, { trash: true });
+  const removing =
+    kind === "project"
+      ? store.deleteProject(project, { trash: true })
+      : store.deleteTask(task, { trash: true });
   await written.promise;
   expect(pod.files.has(task.url)).toBe(false);
   const recorded = receipts().map((key) => key + localStorage.getItem(key));

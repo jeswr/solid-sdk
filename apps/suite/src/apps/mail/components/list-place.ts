@@ -11,13 +11,6 @@ export function listAddress(pathname: string, params: URLSearchParams, iri?: str
   return pathname + (query.size ? `?${query}` : "");
 }
 
-/** Only the query changes. Next follows the history API without loading the page again. */
-export function updateListAddress(href: string, how: "push" | "replace") {
-  if (href === window.location.pathname + window.location.search) return;
-  if (how === "replace") window.history.replaceState(null, "", href);
-  else window.history.pushState(null, "", href);
-}
-
 /** Leave opening in another tab or window to the browser. */
 export const plainClick = (event: MouseEvent) =>
   !event.defaultPrevented &&

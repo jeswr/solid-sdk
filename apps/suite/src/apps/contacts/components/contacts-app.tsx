@@ -1,14 +1,16 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { Button, Toaster, toast } from "@jeswr/suite-ui";
+import { Button, Toaster } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { sessionToast } from "@/lib/session/session-toast";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useAppSearchItems } from "@/shell/search/search-context";
@@ -33,6 +35,8 @@ function MigrationBanner() {
   const mutations = useContactMutations();
   const [dismissed, setDismissed] = useState(false);
   const [moving, setMoving] = useState(false);
+  const session = usePodSessionState();
+  const notify = sessionToast(session.status === "ready" ? session.session : undefined);
   if (dismissed || !data.flat.length) return null;
   return (
     <section className="con-migration" aria-label="Contacts saved by another app">
@@ -50,7 +54,7 @@ function MigrationBanner() {
           void mutations
             .migrate()
             .then(({ moved, failed }) => {
-              toast(
+              notify(
                 failed
                   ? `${moved} moved. We couldn't confirm ${failed} ${failed === 1 ? "move" : "moves"}. Check your address book before trying again.`
                   : moved === 1
@@ -248,6 +252,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     let frame = 0;
     let attempts = 0;
     let settled = 0;
+    let waitingForRow = false;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     let focused: HTMLElement | undefined;
     const observer = new MutationObserver(() => {
       settled = 0;
@@ -257,6 +263,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
       const person = [...(host?.querySelectorAll<HTMLElement>("[data-contact-id]") ?? [])].find(
         (element) => element.dataset.contactId === openedId.current,
       );
+      waitingForRow = !!openedId.current && !person;
       return (
         person?.closest<HTMLElement>("[data-collection-item]") ??
         host?.querySelector<HTMLElement>("[data-collection-item][tabindex='0']") ??
@@ -279,6 +286,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     }
     function stop() {
       restoreFocus.current = false;
+      clearTimeout(deadline);
       observer.disconnect();
       cancelAnimationFrame(frame);
       frame = 0;
@@ -292,11 +300,18 @@ function ContactsChrome({ children }: { children: ReactNode }) {
       if (document.activeElement !== target) {
         settled = 0;
         target.focus({ preventScroll: true });
-        focused = target;
       }
+      focused = target;
       if (document.activeElement === target) settled += 1;
       attempts += 1;
-      if (settled >= 3 || attempts > 120) return stop();
+      if (attempts > 120) return stop();
+      if (settled >= 3) {
+        // A fallback can be stable while the virtual table is still measuring.
+        // Wait for mutations, without polling or moving focus after a user action.
+        if (waitingForRow) deadline ??= setTimeout(stop, 2000);
+        else stop();
+        return;
+      }
       schedule();
     }
     function schedule() {
@@ -306,6 +321,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     schedule();
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(deadline);
       observer.disconnect();
     };
   }, [listRoute]);
@@ -340,6 +356,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     forget();
     // Another search: its first Enter keeps to the matches.
     if (text.trim() !== entered.current) entered.current = "";
+    // The address changes before the router renders it. Typing the previous
+    // search again in that gap must put it back in the address as well.
     if (text.trim() === written.current) return;
     const write = () => {
       unwritten.current = undefined;

@@ -39,6 +39,7 @@ import {
 import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, User, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   applyControls,
   type ComposeOverrides,
@@ -301,6 +302,8 @@ export function Composer({
   // Replaying the mount effect must not turn a one-use Mail suggestion into a
   // draft that reappears in Quick add. Keep every edit, including button choices.
   const draftKept = useKeepDraft(storageKey, given && revision.current === 0 ? {} : kept);
+  // This device is full: only the form has these words.
+  useEffect(() => (draftKept ? undefined : warnBeforeLeaving()), [draftKept]);
   let parsed: ComposeResult = {
     title: text,
     priority: 4,
@@ -811,6 +814,7 @@ export function Composer({
             {"\u200b"}
           </span>
           <textarea
+            dir="auto"
             aria-label="Description"
             placeholder="Description"
             rows={1}
@@ -909,6 +913,7 @@ export function Composer({
                 New label
               </label>
               <Input
+                dir="auto"
                 id={`${id}-label`}
                 value={labelName}
                 onChange={(event) => {

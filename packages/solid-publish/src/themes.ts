@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * The published site's stylesheets. Each page carries its own copy, so a site needs no other
  * file and makes no request for fonts or styles. Fonts are the reader's own.
  */
+import { ACCENTS, type LookData } from "./look.js";
 import type { SiteData } from "./model.js";
 
 /** What every theme shares: resets, reading rhythm, media, code, tables, focus and the skip link. */
@@ -22,7 +24,14 @@ const THEME: Record<SiteData["theme"], string> = {
   journal: JOURNAL,
   garden: GARDEN,
 };
-export const themeStyle = (theme: SiteData["theme"]): string => BASE + THEME[theme];
+const CUSTOM =
+  ".body a.button{display:inline-block;max-width:100%;padding:.65em 1.15em;margin:.15em .1em .15em 0;background:var(--accent);color:var(--bg);font:600 .95em/1.4 var(--text);text-align:center;border-radius:.6em;text-decoration:none;overflow-wrap:anywhere;vertical-align:middle;border:1px solid transparent}.body a.button:hover{text-decoration:underline}.banner{display:block;width:100%;aspect-ratio:3.4;object-fit:cover;border-radius:.45rem;margin:0 0 1.4rem}footer nav{flex-basis:100%}footer nav ul{list-style:none;display:flex;flex-wrap:wrap;gap:.2rem 1.4rem;padding:0;margin:.4rem 0 0}footer nav li{min-width:0;overflow-wrap:anywhere}footer nav a{display:inline-block;max-width:100%;padding-block:.3rem}header nav li{min-width:0;overflow-wrap:anywhere}@media(max-width:40rem){.banner{aspect-ratio:2.6}}";
+export function themeStyle(theme: SiteData["theme"], accent?: LookData["accent"]): string {
+  const css = BASE + THEME[theme] + CUSTOM;
+  if (!accent || !Object.hasOwn(ACCENTS, accent)) return css;
+  const [day, night] = ACCENTS[accent];
+  return `${css}:root{--accent:${day}}@media(prefers-color-scheme:dark){:root{--accent:${night}}}`;
+}
 
 /** The colours of the site's initial in a browser tab. */
 export const INITIAL_COLOURS: Record<SiteData["theme"], readonly [back: string, ink: string]> = {

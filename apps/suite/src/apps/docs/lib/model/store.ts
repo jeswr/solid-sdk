@@ -52,6 +52,10 @@ export interface StoredDocument {
 }
 export interface DocumentEntry {
   url: string;
+  /** A title and address can both be reused between listing and choosing Delete. */
+  instanceId?: string | undefined;
+  /** For older documents without an instance id, only this exact version may move. */
+  etag?: string | null;
   name: string;
   title: string;
   isContainer: false;
@@ -314,7 +318,7 @@ export class DocsStore {
               ? `${modified.toISOString()} ${listedSize(resource) ?? ""}`
               : undefined;
           const same = before.get(id);
-          if (stamp && same?.stamp === stamp) {
+          if (stamp && same?.stamp === stamp && (same.instanceId || same.etag !== undefined)) {
             out.push(same);
             continue;
           }
@@ -325,6 +329,8 @@ export class DocsStore {
                 url: id,
                 name,
                 title: document.data.title,
+                instanceId: document.data.instanceId,
+                etag: document.etag,
                 isContainer: false,
                 // The document's own date: its file gets a new one when it comes back from Trash.
                 modified: document.data.modified ?? modified?.toISOString(),

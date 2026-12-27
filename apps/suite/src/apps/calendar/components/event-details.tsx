@@ -1,5 +1,5 @@
-// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -15,12 +15,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { appItemPage } from "@/lib/app-item";
+import { emailSource } from "@/lib/calendar-mail";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useCalendarState } from "../state/calendar-context";
 import { directionsTo } from "../state/directions";
 import { editorHref, type SeriesMode } from "../state/editing";
+import { guestInvitation } from "../state/guest-email";
 import { hostedInvitation, invitationHref } from "../state/invitation";
 import { INVITE, inviteHref, inviteNote } from "../state/invite";
 import { entrySource } from "../state/selection";
@@ -36,12 +38,18 @@ import {
 import { useCalendarNavigation } from "./calendar-app";
 import { DeleteSharedEvent, NO_UNDO } from "./delete-shared-event";
 import { useEventActions } from "./event-actions";
+import { useCalendarEditing } from "./event-editor";
 import { EventZoneLine } from "./event-time-zone";
 import { SeriesScopeDialog } from "./series-scope-dialog";
 
 /** A place opens on a map only when asked; a meeting address is a link already. */
 function Location({ text }: { text: string }) {
-  if (/https?:\/\//i.test(text)) return <p className="cal-description">{plainTextLinks(text)}</p>;
+  if (/https?:\/\//i.test(text))
+    return (
+      <p dir="auto" className="cal-description">
+        {plainTextLinks(text)}
+      </p>
+    );
   const query = encodeURIComponent(text.replaceAll("\n", ", "));
   const ways = directionsTo(text);
   return (
@@ -87,6 +95,7 @@ export function EventDetails() {
   const router = useRouter();
   const { date, view } = useCalendarNavigation();
   const actions = useEventActions();
+  const editing = useCalendarEditing();
   const close = useRef<HTMLButtonElement>(null);
   const [scope, setScope] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -128,11 +137,14 @@ export function EventDetails() {
     : hosting
       ? appItemPage(hosting, session.storageUrl)
       : undefined;
+  const email = shared ? undefined : emailSource(event.description);
   const invitation = shared ? undefined : invitationHref(entry, session.storageUrl);
+  const guests = (!shared && editing?.guestsFor(selected.url)) || [];
   // Someone else's event isn't the person's to invite others to.
-  const invite = invitation
-    ? undefined
-    : inviteHref(event, selected.calendar, session.storageUrl, { url: selected.url, back });
+  const invite =
+    invitation || guests.length
+      ? undefined
+      : inviteHref(event, selected.calendar, session.storageUrl, { url: selected.url, back });
   const remove = async (mode: SeriesMode) => {
     setScope(false);
     setAsking(false);
@@ -153,7 +165,7 @@ export function EventDetails() {
   return (
     <div className="cal-details">
       <header>
-        <h2>{event.name}</h2>
+        <h2 dir="auto">{event.name}</h2>
         <IconButton ref={close} variant="ghost" label="Close event details" onClick={closeEvent}>
           <X size={20} aria-hidden="true" />
         </IconButton>
@@ -181,7 +193,18 @@ export function EventDetails() {
       {event.description && (
         <>
           <h3>Description</h3>
-          <p className="cal-description">{plainTextLinks(event.description)}</p>
+          {email?.text !== "" && (
+            <p dir="auto" className="cal-description">
+              {plainTextLinks(email?.text ?? event.description)}
+            </p>
+          )}
+          {email && (
+            <p>
+              <Link href={email.link} prefetch={false}>
+                Open the email
+              </Link>
+            </p>
+          )}
         </>
       )}
       {source && (
@@ -220,6 +243,11 @@ export function EventDetails() {
           Imported from Google. Change it there and import again, or duplicate it into a calendar of
           your own.
         </p>
+      )}
+      {guests.length > 0 && (
+        <Button asChild variant="outline">
+          <a href={guestInvitation(event, guests)}>Email guests</a>
+        </Button>
       )}
       {invite && (
         <div className="cal-invite">

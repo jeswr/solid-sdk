@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppSessionGuard } from "@/shell/app-frame";
+import { turnedAway } from "../lib/access-error";
 import { presenterChannel } from "../state/presentation";
 import { SlidesProvider } from "../state/slides-context";
 import { PresenterWindow } from "./presenter";
@@ -22,7 +23,10 @@ function Workspace() {
         <SlidesWorkspace
           opening={
             state.status === "error"
-              ? { error: "unreachable", retry: () => location.reload() }
+              ? {
+                  error: turnedAway(state.error) ? "forbidden" : "unreachable",
+                  retry: () => location.reload(),
+                }
               : opening
           }
         />

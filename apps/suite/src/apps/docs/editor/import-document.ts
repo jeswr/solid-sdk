@@ -1,16 +1,18 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 import { SolidPersistence } from "@jeswr/y-solid";
 import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { clearDocument, IndexeddbPersistence, storeState } from "y-indexeddb";
 import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
-import { type ImportProgress, importDocx } from "../lib/convert/docx-import";
+import type { ImportProgress } from "../lib/convert/docx-import";
 import { validateImportFile } from "../lib/convert/import-file";
 import { importTransaction } from "../lib/convert/import-transaction";
 import { importMarkdown } from "../lib/convert/markdown";
 import { importHtml, importPlainText } from "../lib/convert/schema";
 import type { SkippedItem } from "../lib/convert/skipped";
+import { embedFootnotes, footnotesOf, writeFootnotes } from "../lib/editor/footnotes";
 import { wordCount } from "../lib/editor/logic";
 import {
   embeddedPageSetup,
@@ -18,6 +20,7 @@ import {
   type PageSetup,
   writePageSetup,
 } from "../lib/editor/page-setup";
+import { newPaper } from "../lib/editor/paper";
 import { createDocsStore, docContainerUrls, type StoredDocument } from "../lib/model";
 import {
   DocumentReplacedError,
@@ -71,13 +74,14 @@ export async function convertImport(
   validateImportFile(file);
   const extensions = baseExtensions(session.fetch);
   if (/\.docx$/i.test(file.name)) {
+    const { importDocx } = await import("../lib/convert/docx-import");
     const result = await importDocx(await file.arrayBuffer(), { uploadImage, progress });
     const mapped = result.json
       ? { json: result.json, skipped: result.skipped }
       : importHtml(result.html, result.skipped);
     return {
       ...mapped,
-      html: generateHTML(mapped.json, extensions),
+      html: embedFootnotes(generateHTML(mapped.json, extensions), footnotesOf(mapped.json)),
       title: file.name.replace(/\.docx$/i, "").slice(0, 200),
       page: "page" in result ? result.page : undefined,
     };
@@ -91,8 +95,11 @@ export async function convertImport(
       }
     : /\.txt$/i.test(file.name)
       ? { ...importPlainText(source), title: file.name.replace(/\.[^.]+$/, "").slice(0, 200) }
-      : importMarkdown(source, file.name);
-  return { ...result, html: generateHTML(result.json, extensions) };
+      : importMarkdown(source, file.name, "editable");
+  return {
+    ...result,
+    html: embedFootnotes(generateHTML(result.json, extensions), footnotesOf(result.json)),
+  };
 }
 
 /** Shared entry for Upload and Drive's Open with Docs. Returns the created pod resource. */
@@ -137,9 +144,12 @@ export async function importDocument(
       result.json = await options.prepare(result.json, async (data, type) =>
         uploadImportImage(session, (await ensureTarget()).url, data, type),
       );
-      result.html = generateHTML(result.json, baseExtensions(session.fetch));
+      result.html = embedFootnotes(
+        generateHTML(result.json, baseExtensions(session.fetch)),
+        footnotesOf(result.json),
+      );
     }
-    const page = result.page ?? {};
+    const page = result.page?.paper ? result.page : { ...newPaper(), ...result.page };
     const snapshot = {
       body: embedPageSetup(result.html, page),
       format: "text/html",
@@ -156,6 +166,7 @@ export async function importDocument(
       result.json,
       "prosemirror",
     );
+    writeFootnotes(doc, footnotesOf(result.json));
     doc.getMap("document").set("instanceId", stored.data.instanceId);
     writePageSetup(doc, page);
     mirror = incarnationMirror(stored, stored.data.updateLog as string, session.webId);

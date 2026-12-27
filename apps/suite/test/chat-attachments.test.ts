@@ -250,23 +250,41 @@ it.each(["saved", "denied"])("ignores a late Chat upload after Discard (%s)", as
   let active = true;
   const pod = createDemoPod({ root: ROOT });
   const session: ChatSession = {
-    mode: "demo", webId: ME, storageUrl: ROOT, displayName: "Alice", fetch: pod.fetch,
-    subscribe: pod.subscribe, reset: async () => {}, active: () => active,
+    mode: "demo",
+    webId: ME,
+    storageUrl: ROOT,
+    displayName: "Alice",
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+    active: () => active,
   };
   const upload = Promise.withResolvers<string>();
   const attach = vi.fn(() => upload.promise);
   const local = new ChatLocalState(ME);
   local.setDraft(ROOM, "Private draft");
-  const view = await mount(h(ChatProvider, { session, children: h(Composer, {
-    url: ROOM, attach, send: vi.fn(), editing: undefined, onEdit: vi.fn(), lastOwn: undefined,
-  }) }));
+  const view = await mount(
+    h(ChatProvider, {
+      session,
+      children: h(Composer, {
+        url: ROOM,
+        attach,
+        send: vi.fn(),
+        editing: undefined,
+        onEdit: vi.fn(),
+        lastOwn: undefined,
+      }),
+    }),
+  );
   await pick(view.host, new File(["x"], "Plans.pdf"));
   expect(attach).toHaveBeenCalledOnce();
   active = false;
   local.discardUnsent();
-  await act(() => outcome === "saved"
-    ? upload.resolve(`${ROOM}0a1b2c3d-Plans.pdf`)
-    : upload.reject({ status: 403 }));
+  await act(() =>
+    outcome === "saved"
+      ? upload.resolve(`${ROOM}0a1b2c3d-Plans.pdf`)
+      : upload.reject({ status: 403 }),
+  );
   expect(new ChatLocalState(ME).draft(ROOM)).toBe("");
   expect(error).not.toHaveBeenCalled();
 });

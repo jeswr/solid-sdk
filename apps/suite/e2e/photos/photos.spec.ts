@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -638,6 +639,7 @@ test("sharing an album opens its photos too, and removing the person closes them
   await page.getByRole("button", { name: "Share album", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await expect(dialog.getByText(/People can view and download the 8 photos/)).toBeVisible();
+  await expect(dialog).not.toContainText("they aren't told");
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
   await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toBeVisible();

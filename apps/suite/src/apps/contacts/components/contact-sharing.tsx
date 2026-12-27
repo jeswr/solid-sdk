@@ -26,6 +26,7 @@ function SharedItems({
     setResult(undefined);
     const check = new AbortController();
     const { signal } = check;
+    const current = () => !signal.aborted && session.active?.() !== false;
     const timer = setTimeout(() => {
       check.abort();
       setResult(FAILED);
@@ -34,10 +35,10 @@ function SharedItems({
       .then(({ sharedItems }) => sharedItems(session, webId, signal))
       .then(
         (shares) => {
-          if (!signal.aborted) setResult(shares);
+          if (current()) setResult(shares);
         },
         (error) => {
-          if (!signal.aborted) setResult(classifyError(error) === "forbidden" ? DENIED : FAILED);
+          if (current()) setResult(classifyError(error) === "forbidden" ? DENIED : FAILED);
         },
       )
       .finally(() => clearTimeout(timer));

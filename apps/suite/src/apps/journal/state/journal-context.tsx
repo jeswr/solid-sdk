@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -14,6 +15,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -26,10 +28,14 @@ import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { ACCOUNTS_KEY, parseAccounts } from "@/shell/lib/accounts-store";
+import { useConnectionState } from "@/shell/sync/connection-state";
+import { useEditSession } from "@/shell/sync/edit-context";
 import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
 import { createJournalDrafts, type JournalDrafts } from "../lib/drafts";
 import { createPhotoCache } from "../lib/photo-cache";
+import { JOURNAL_REPLAY } from "../offline/entry";
+import { EditableJournal } from "../offline/session";
 import { BinStore, PHOTOS_KEPT } from "./bin-store";
 import { JournalController } from "./journal-controller";
 
@@ -78,6 +84,11 @@ export function JournalProvider({
   ) => ReactNode;
 }) {
   const [value, setValue] = useState<JournalContextValue | null>(null);
+  const edits = useEditSession();
+  const online = useConnectionState() === "online";
+  const availability = useRef({ online, edits: edits ?? null });
+  availability.current = { online, edits: edits ?? null };
+  const shell = edits !== undefined;
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [repair, setRepair] = useState<Pick<JournalContextValue, "store" | "active"> | null>(null);
@@ -94,7 +105,9 @@ export function JournalProvider({
     let opening: JournalStore | undefined;
     let removals: JournalController | undefined;
     void (async () => {
-      const journal = await openJournalData(session);
+      const journal: JournalStore = shell
+        ? new EditableJournal(session, () => availability.current)
+        : await openJournalData(session);
       opening = journal;
       await journal.initialize({ opening: true });
       if (!active()) return;
@@ -146,7 +159,16 @@ export function JournalProvider({
         () => listed(session),
         (storageUrl) => inUse(session.webId, storageUrl),
       );
-      const photo = createPhotoCache((url) => journal.photo(url));
+      const cachedPhoto = createPhotoCache((url) => journal.photo(url));
+      const checkSession = () => {
+        if (!active()) throw new Error("This journal is closed.");
+      };
+      const photo = async (url: string) => {
+        checkSession();
+        const file = await cachedPhoto(url);
+        checkSession();
+        return file;
+      };
       const opened = { controller, store: journal, drafts, bin, photo, active };
       setValue(opened);
       // Registering only helps other apps find the journal, so it never holds up the entries.
@@ -161,7 +183,8 @@ export function JournalProvider({
       );
       await controller.load(async (options) => {
         const entries = await journal.list(options);
-        if (session.mode !== "demo" || entries.length) return entries;
+        if (session.mode !== "demo" || entries.length || !availability.current.online)
+          return entries;
         const { store, take } = lendFirstLoad(journal, "list");
         await ensureSample(session, store);
         return take();
@@ -191,7 +214,34 @@ export function JournalProvider({
       stop?.();
       removals?.dispose();
     };
-  }, [session, attempt]);
+  }, [session, attempt, shell]);
+  const controller = value?.controller;
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnline.current && controller) void controller.reload();
+    wasOnline.current = online;
+  }, [online, controller]);
+  useEffect(() => {
+    if (!controller || !edits) return;
+    const ids = () =>
+      edits.outbox
+        .pending()
+        .filter((row) => row.guard?.tag === JOURNAL_REPLAY)
+        .map((row) => row.id)
+        .join();
+    // The shell may have finished restoring the queue after our first list
+    // and before this subscription. Read what was already waiting as well.
+    let previous = "";
+    const changed = () => {
+      const current = ids();
+      if (current === previous) return;
+      previous = current;
+      if (!controller.getSnapshot().saving) void controller.reload();
+    };
+    const stop = edits.outbox.on("change", changed);
+    changed();
+    return stop;
+  }, [controller, edits]);
   return value ? (
     <Context value={value}>{children}</Context>
   ) : (

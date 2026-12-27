@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 export type XValue = number | Date | string;
 export interface Point {
   x: XValue;
@@ -39,6 +40,8 @@ export interface BarChartProps extends ChartBase {
   data: readonly { id: string; label: string; value: number }[];
   unit: string;
   orientation?: "vertical" | "horizontal";
+  /** Extend the numeric axis to round, labelled bounds that include every bar. */
+  roundDomain?: boolean;
   formatY?: (v: number) => string;
   /** The value in full, for a bar and the table. */
   formatValue?: (v: number) => string;

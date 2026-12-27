@@ -22,9 +22,12 @@ export interface Question {
 export function Confirm({
   question,
   close,
+  after,
 }: {
   question: Question | undefined;
   close: () => void;
+  /** Where the keyboard goes on, when the button that asked may be gone. */
+  after?: () => void;
 }) {
   // The words stay while the dialog fades out.
   const last = useRef(question);
@@ -32,7 +35,16 @@ export function Confirm({
   const shown = last.current;
   return (
     <AlertDialog open={Boolean(question)} onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        {...(after
+          ? {
+              onCloseAutoFocus: (event: Event) => {
+                event.preventDefault();
+                after();
+              },
+            }
+          : {})}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{shown?.title}</AlertDialogTitle>
           <AlertDialogDescription>{shown?.body}</AlertDialogDescription>
@@ -53,12 +65,6 @@ export const questions = {
     title: `Unpublish “${title}”?`,
     body: "It is taken off your public site, with its pictures, and its link stops working. Your writing stays here as a private draft. Copies people have already made can't be taken back.",
     action: "Unpublish",
-    run,
-  }),
-  deletePublished: (title: string, run: () => void): Question => ({
-    title: `Delete “${title}”?`,
-    body: "It is taken off your public site and deleted, with its pictures. This can't be undone. To keep the writing, unpublish it instead.",
-    action: "Delete",
     run,
   }),
 };

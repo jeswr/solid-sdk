@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { NotificationSource, SuiteNotification } from "../src/shell/lib/notifications-model";
@@ -246,6 +247,55 @@ it("shows each source as it answers and gives up on one that hangs, keeping the 
     vi.useRealTimers();
   }
 });
+it.each([
+  "answers",
+  "hangs",
+  "stops",
+  "superseded",
+])("retries a timed out request listing once without delaying the inbox (%s)", async (next) => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const items = demoNotifications();
+  const signals: AbortSignal[] = [];
+  let reply: (items: SuiteNotification[]) => void = () => {};
+  const requests = {
+    id: "pod-access-requests",
+    optional: true,
+    retryOnTimeout: true,
+    list: (signal: AbortSignal) => {
+      signals.push(signal);
+      if (signals.length > 2) return Promise.resolve([]);
+      return new Promise<SuiteNotification[]>((resolve, reject) => {
+        reply = resolve;
+        if (signals.length === 1)
+          signal.addEventListener("abort", () =>
+            reject(new DOMException("Cancelled", "AbortError")),
+          );
+      });
+    },
+  };
+  const controller = createNotificationsController([
+    { id: "inbox", list: async () => items.slice(0, 1) },
+    requests,
+  ]);
+  const first = controller.refresh();
+  await vi.advanceTimersByTimeAsync(SOURCE_DEADLINE_MS);
+  expect(signals).toHaveLength(2);
+  expect(signals[0]?.aborted).toBe(true);
+  expect(signals[1]?.aborted).toBe(false);
+  expect(await first).toBe(true);
+  expect(controller.getSnapshot()).toMatchObject({ loading: false, coreReady: true, error: null });
+  expect(controller.getSnapshot().items).toHaveLength(1);
+  if (next === "stops") controller.stop();
+  if (next === "superseded") await controller.refresh();
+  if (next !== "hangs") reply(items.slice(1, 2));
+  await vi.advanceTimersByTimeAsync(SOURCE_DEADLINE_MS);
+  expect(signals[1]?.aborted).toBe(next !== "answers");
+  expect(signals).toHaveLength(next === "superseded" ? 3 : 2);
+  expect(controller.getSnapshot().items).toHaveLength(next === "answers" ? 2 : 1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("doesn't announce old items as new after a source fails for a while", async () => {
   const [first, second] = demoNotifications();
   if (!first || !second) throw new Error("Expected notifications");

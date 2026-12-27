@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { randomBytes } from "node:crypto";
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { createNodeGuardedFetch, refuseRedirects } from "@jeswr/guarded-fetch/node";
@@ -36,6 +37,54 @@ export async function podLoginFor(
   return { issuer: issuers[0] as string, expectedWebId: input };
 }
 
+/** A mutex marker is only 32 bytes. Stop at the first difference, even when
+ * a replacement resource is a large or never-ending stream. */
+async function binaryValidator(request: Request, expected: Uint8Array, fetcher: typeof fetch) {
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
+  signal.throwIfAborted();
+  const read = await fetcher(request.url, {
+    method: "GET",
+    redirect: "manual",
+    cache: "no-store",
+    signal,
+  });
+  const reader = read.body?.getReader();
+  const cancel = () => void reader?.cancel().catch(() => {});
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    signal.throwIfAborted();
+    const etag = read.headers.get("etag");
+    if (
+      read.status !== 200 ||
+      read.redirected ||
+      (read.url && read.url !== request.url) ||
+      read.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
+        "application/octet-stream" ||
+      !etag ||
+      !/^"[\x21\x23-\x7e\x80-\xff]*"$/u.test(etag)
+    )
+      throw new Error("Cannot verify binary write validator");
+    let offset = 0;
+    while (reader) {
+      const part = await reader.read();
+      signal.throwIfAborted();
+      if (part.done) break;
+      const bytes: Uint8Array = part.value;
+      if (
+        offset + bytes.length > expected.length ||
+        !bytes.every((byte, index) => byte === expected[offset + index])
+      )
+        throw new Error("Binary write changed before verification");
+      offset += bytes.length;
+    }
+    if (offset !== expected.length) throw new Error("Binary write changed before verification");
+    return etag;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+  }
+}
+
 /** Adapt CSS's PUT responses without relaxing conditional writes or ACL checks.
  * Recover binary validators only after byte-exact readback; an existing container
  * conflict becomes a create-only precondition failure only after typed discovery.
@@ -46,7 +95,12 @@ export function withCssCompatibility(fetcher: typeof fetch): typeof fetch {
     const binary =
       request.method === "PUT" &&
       request.headers.get("content-type") === "application/octet-stream";
-    let expected = binary ? new Uint8Array(await request.clone().arrayBuffer()) : undefined;
+    // NanopubStore verifies its binary fallback itself. Even identical fact
+    // bytes can be restored by a concurrent sync. Its GET validator must never
+    // become a PUT receipt authorizing deletion after a failed privacy check.
+    const fact = binary && /\/private\/pkg\/mcp\/[^/]+\.trig$/u.test(new URL(request.url).pathname);
+    let expected =
+      binary && !fact ? new Uint8Array(await request.clone().arrayBuffer()) : undefined;
     // The memory mutex body is opaque and never read by its writer. A unique
     // owner marker prevents a readback from adopting a concurrent writer's lock
     // after a delete/recreate race on servers that omit PUT ETags.
@@ -66,7 +120,11 @@ export function withCssCompatibility(fetcher: typeof fetch): typeof fetch {
       request.headers.get("if-none-match") === "*"
     ) {
       try {
-        const { dataset } = await fetchRdf(request.url, { fetch: refuseRedirects(fetcher) });
+        const { dataset } = await fetchRdf(request.url, {
+          fetch: refuseRedirects(fetcher),
+          maxBytes: 1024 * 1024,
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]),
+        });
         const container = new Container(request.url, dataset, DataFactory);
         if (
           ["Container", "BasicContainer", "DirectContainer", "IndirectContainer"].some((type) =>
@@ -81,24 +139,16 @@ export function withCssCompatibility(fetcher: typeof fetch): typeof fetch {
       }
       return response;
     }
-    if (!response.ok || response.headers.has("etag") || !expected) return response;
-    const read = await fetcher(request.url, { method: "GET", redirect: "manual" });
-    const etag = read.headers.get("etag");
-    if (
-      !read.ok ||
-      read.headers.get("content-type")?.split(";")[0] !== "application/octet-stream" ||
-      !etag ||
-      !/^"[^"\r\n]+"$/.test(etag)
-    ) {
-      void read.body?.cancel().catch(() => {});
-      throw new Error("Cannot verify binary write validator");
+    if (![200, 201, 204, 205].includes(response.status) || !binary) return response;
+    if (response.redirected || (response.url && response.url !== request.url)) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error("Cannot verify binary write location");
     }
-    const actual = new Uint8Array(await read.arrayBuffer());
-    if (
-      actual.length !== expected.length ||
-      !actual.every((value, index) => value === expected[index])
-    )
-      throw new Error("Binary write changed before verification");
+    if (!expected || response.headers.has("etag")) return response;
+    const etag = await binaryValidator(request, expected, fetcher).catch((error) => {
+      void response.body?.cancel().catch(() => {});
+      throw error;
+    });
     const headers = new Headers(response.headers);
     headers.set("etag", etag);
     return new Response(response.body, {

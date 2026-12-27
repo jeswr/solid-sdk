@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Scene } from "@jeswr/excalidraw-scene";
@@ -7,6 +8,7 @@ import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { formatAge, formatDateTime } from "@/lib/dates";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   type BoardMessage,
@@ -20,6 +22,7 @@ import {
   startThread,
   threadsOf,
 } from "../lib/comments";
+import type { ResumeReplies } from "../lib/drafts";
 import type { Viewport } from "../lib/viewport";
 import { usePhone } from "./use-phone";
 
@@ -34,9 +37,9 @@ const EDGE = 8;
 const PIN = 40;
 /** Names are looked up from other sites, so a board can't ask for any number of them. */
 const MOST_NAMES = 100;
-/** Words written but not sent, for each person and board, while the app is open. */
-const unsent = new Map<string, Record<string, string>>();
 const editKey = (id: string) => `edit ${id}`;
+// A thread id comes from someone else's drawing. It can even be "new".
+const replyKey = (id: string) => `reply ${id}`;
 
 /** Several lines, sent with Ctrl or Cmd and Enter, or with the button. */
 function Composer({
@@ -182,6 +185,9 @@ export function BoardComments({
   onOpen,
   onListing,
   onChange,
+  onStranded,
+  keepDraft,
+  resumeReplies,
   onRemoved,
   onResolved,
   onGoTo,
@@ -205,23 +211,91 @@ export function BoardComments({
   onListing: (listing: boolean) => void;
   /** Says whether the change was made. */
   onChange: (make: (scene: Scene) => Scene) => boolean;
+  /** The conversation or message being edited disappeared while this person was writing. */
+  onStranded?: ((text: string) => void) | undefined;
+  /** Before a page can be discarded. Returns a receipt for just this copy. */
+  keepDraft?: ((text: string, field: string) => () => void) | undefined;
+  resumeReplies?: ResumeReplies | undefined;
   /** Says that a comment has gone, and how to have it back. */
   onRemoved: (before: BoardThread) => void;
   onResolved: (id: string) => void;
   onGoTo: (thread: BoardThread) => void;
 }) {
   const threads = threadsOf(scene);
-  const mine = `${me} ${board}`;
-  const [drafts, setDrafts] = useState(() => unsent.get(mine) ?? {});
+  const protection = useRef<ReturnType<ResumeReplies> | null>(null);
+  protection.current ??= me && resumeReplies ? resumeReplies(board) : new Map();
+  const saved = protection.current;
+  const [drafts, setDrafts] = useState<Record<string, string>>(() =>
+    Object.fromEntries([...saved].map(([key, copy]) => [key, copy.text])),
+  );
   const draftOf = (key: string, text: string | undefined) =>
     setDrafts(({ [key]: _, ...rest }) => (text === undefined ? rest : { ...rest, [key]: text }));
   const waiting = useRef(false);
   waiting.current = Object.values(drafts).some((words) => words.trim());
-  useEffect(() => {
-    if (waiting.current) unsent.set(mine, drafts);
-    else unsent.delete(mine);
-  }, [mine, drafts]);
   useEffect(() => warnBeforeLeaving(() => waiting.current), []);
+  // A phone can discard a background page without ever asking whether to leave.
+  // Store only the words, never an instruction to post them on the next visit.
+  const writing = useRef({ drafts, keepDraft });
+  writing.current = { drafts, keepDraft };
+  useEffect(() => {
+    for (const [key, copy] of saved)
+      if (drafts[key] !== copy.text) {
+        copy.release();
+        saved.delete(key);
+      }
+  }, [drafts, saved]);
+  useEffect(() => {
+    if (!me) return;
+    const protect = () => {
+      const { drafts, keepDraft } = writing.current;
+      if (!keepDraft) return;
+      for (const [key, text] of Object.entries(drafts)) {
+        if (text.trim() && !saved.has(key)) saved.set(key, { text, release: keepDraft(text, key) });
+      }
+    };
+    const resume = () => {
+      for (const copy of saved.values()) copy.release();
+      saved.clear();
+    };
+    const changed = () => (document.visibilityState === "hidden" ? protect() : resume());
+    resume();
+    const close = registerOpenCopy(me, async () => protect());
+    window.addEventListener("pagehide", protect);
+    window.addEventListener("pageshow", resume);
+    document.addEventListener("visibilitychange", changed);
+    return () => {
+      // All boards can unmount the editor long before the page is discarded.
+      protect();
+      close();
+      window.removeEventListener("pagehide", protect);
+      window.removeEventListener("pageshow", resume);
+      document.removeEventListener("visibilitychange", changed);
+    };
+  }, [me, saved]);
+  const checked = useRef<typeof threads | null>(null);
+  useEffect(() => {
+    if (!onStranded || checked.current === threads) return;
+    checked.current = threads;
+    const missing = new Set(Object.keys(drafts));
+    missing.delete("new");
+    if (!missing.size) return;
+    for (const thread of threads) {
+      missing.delete(replyKey(thread.id));
+      if (mayChange)
+        for (const message of thread.messages)
+          if (message.by === me) missing.delete(editKey(message.id));
+      if (!missing.size) return;
+    }
+    for (const key of missing) {
+      const text = drafts[key];
+      if (text?.trim()) onStranded(text);
+    }
+    setDrafts((current) => {
+      const next = { ...current };
+      for (const key of missing) if (current[key] === drafts[key]) delete next[key];
+      return next;
+    });
+  }, [drafts, threads, onStranded, mayChange, me]);
   const [resolvedToo, setResolvedToo] = useState(false);
   const card = useRef<HTMLElement>(null);
   const phone = usePhone();
@@ -231,7 +305,11 @@ export function BoardComments({
   // Someone else deleted the conversation that was open.
   const gone = open !== null && !place && !thread;
   useEffect(() => {
-    if (gone) onOpen(null);
+    if (gone) {
+      onOpen(null);
+      if (document.activeElement === document.body)
+        document.querySelector<HTMLElement>(".wb-canvas")?.focus({ preventScroll: true });
+    }
   }, [gone, onOpen]);
   // A thread opened from its pin or the list takes the focus, so it is read and can be answered.
   useEffect(() => {
@@ -277,7 +355,7 @@ export function BoardComments({
   const anchor = place ?? thread;
   const spot = anchor && at(anchor);
   // Words for a comment not sent yet go with it, wherever it is put instead.
-  const kept = place ? "new" : thread?.id;
+  const kept = place ? "new" : thread && replyKey(thread.id);
   const draft = (kept && drafts[kept]) || "";
   const write = (text: string) => kept && draftOf(kept, text || undefined);
   const settled = threads.filter(({ resolved }) => resolved).length;

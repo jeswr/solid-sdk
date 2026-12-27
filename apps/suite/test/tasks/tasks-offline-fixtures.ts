@@ -19,7 +19,7 @@ afterEach(() => {
   for (const close of cleanups.splice(0)) close();
   vi.restoreAllMocks();
 });
-export async function setupOffline(register = true) {
+export async function setupOffline(register = true, edits = false) {
   const pod = new Pod();
   let online = true;
   const outbox = createOutbox({ webId, idb: new IDBFactory() });
@@ -46,7 +46,7 @@ export async function setupOffline(register = true) {
     online: () => online,
     outbox: () => outbox,
     storage: cacheStorage,
-    ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
+    edits,
   };
   const offline = new TasksOffline(offlineOptions);
   if (register) outbox.registerDelegate(TASKS_REPLAY, offline.replay);

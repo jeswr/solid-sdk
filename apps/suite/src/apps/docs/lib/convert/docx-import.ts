@@ -4,7 +4,10 @@ import { generateHTML } from "@tiptap/react";
 import mammoth from "mammoth/mammoth.browser";
 import { baseExtensions } from "../../editor/extensions";
 import { normaliseImageDestination } from "../editor/destination";
+import { embedFootnotes, footnotesFromHtml, noteExtensions } from "../editor/footnotes";
 import { imageAlignment } from "../editor/image-figure";
+import { sheetPixels } from "../editor/paper";
+import { parseDocumentHtml } from "../editor/parse-html";
 import { indentLevel as blockIndent, INDENT_STEP_PT } from "../editor/styles";
 import { DocxImportError, stripUnsupported } from "./docx-inspect";
 import { readMargins } from "./docx-margins";
@@ -14,7 +17,7 @@ import { docxParts, openDocx, readable, readWordPart, TOO_LARGE } from "./docx-p
 import { embeddedDocument } from "./docx-payload";
 import { type QuoteAncestor, quotePaths, readQuoteStyle } from "./docx-quotes";
 import { PAGE_BREAK_CLASS, pictureType, reportMessage, tidyDocx } from "./docx-tidy";
-import { WORD } from "./docx-xml";
+import { readXml, WORD } from "./docx-xml";
 import { MAX_IMPORT_BYTES } from "./import-file";
 import { sanitiseImport } from "./sanitise";
 import { DOCX_FORMATTING_WARNING, reportSkipped } from "./skipped";
@@ -269,24 +272,27 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
       skipped: embedded.skipped,
     };
   }
-  const { inspected, identified, page } = await readable(async () => {
+  const { inspected, identified, page, room } = await readable(async () => {
     const parts = await docxParts(archive);
     const document = await readWordPart(archive, parts.document);
     const inspected = stripUnsupported(document);
-    const page = await readMargins(archive, parts, document, inspected.skipped);
+    const body = readXml(inspected.xml);
+    const page = await readMargins(archive, parts, body, inspected.skipped);
+    const paper = page.paper && sheetPixels(page);
+    const room = paper ? paper.width - paper.left - paper.right : undefined;
     reportSkipped(inspected.skipped, DOCX_FORMATTING_WARNING);
     const styles = archive.exists(parts.styles) ? await readWordPart(archive, parts.styles) : "";
     const numbering = readNumbering(
-      inspected.xml,
+      body,
       archive.exists(parts.numbering)
         ? await readWordPart(archive, parts.numbering)
         : `<w:numbering xmlns:w="${WORD}"/>`,
       styles,
     );
-    const identified = identifyDocxBlocks(inspected.xml, styles, numbering);
+    const identified = identifyDocxBlocks(inspected.xml, styles, numbering, room && room * 15);
     archive.write(parts.document, identified.xml);
     archive.write(parts.styles, identified.styles);
-    return { inspected, identified, page };
+    return { inspected, identified, page, room };
   });
   const { images, take } = pictures();
   const styleMap = [...DOCX_STYLE_MAP];
@@ -324,8 +330,13 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
     }
     options.progress({ completed: index + 1, total: images.length });
   }
+  const notes = new Map<string, string>();
+  const tidied = tidyDocx(html, inspected.skipped, room && room * 0.99, notes);
+  const footnotes = footnotesFromHtml(notes, (note) =>
+    parseDocumentHtml(sanitiseImport(note, inspected.skipped), noteExtensions),
+  );
   return {
-    html: sanitiseImport(figures(tidyDocx(html, inspected.skipped)), inspected.skipped),
+    html: embedFootnotes(sanitiseImport(figures(tidied), inspected.skipped), footnotes),
     skipped: inspected.skipped,
     page,
   };

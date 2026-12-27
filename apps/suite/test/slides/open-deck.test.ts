@@ -19,6 +19,7 @@ vi.mock("../../src/shell/share/request-props", () => ({
   accessRequestProps: () => ({ caps: { accessRequests: false } }),
 }));
 vi.mock("../../src/shell/share/request-access", () => ({ RequestAccess: () => null }));
+vi.mock("../../src/apps/slides/lib/export", () => ({ downloadMarkdown: vi.fn() }));
 let shared: { allowed: number; onPrivate?: (address: string) => void } | null;
 vi.mock("../../src/apps/slides/components/deck-editor", () => ({
   DeckEditor: ({ item, notice }: { item: StoredDeck; notice: ReactNode }) => {
@@ -30,6 +31,7 @@ vi.mock("../../src/apps/slides/components/deck-editor", () => ({
 import { plainFileHref } from "../../src/apps/drive/lib/files/urls";
 import { OpenDeck } from "../../src/apps/slides/components/open-deck";
 import { SharedDeckContext } from "../../src/apps/slides/components/slide-picture";
+import { downloadMarkdown } from "../../src/apps/slides/lib/export";
 import { SlidesContext } from "../../src/apps/slides/state/slides-context";
 import { SlidesStore } from "../../src/apps/slides/state/slides-store";
 import { readAgreements } from "../../src/lib/other-pods/agreements";
@@ -189,6 +191,34 @@ it("asks nothing of an address that isn't public", async () => {
   const { view } = await open("solid", "http://192.168.0.1/slides/plan.ttl");
   expect(view.host.textContent).toContain("This link can't be opened");
   expect(read).not.toHaveBeenCalled();
+  await view.unmount();
+});
+it("offers a local download of earlier changes when the original cannot be opened", async () => {
+  for (const status of [401, 403, 404, 500]) {
+    read.mockRejectedValueOnce(failed(status));
+    const { view, button, press } = await open();
+    const label = "Download my earlier changes";
+    expect(button(label)).toBeUndefined();
+    const earlier = newDeck("Kept here", new Date(0));
+    await act(async () => store.restore(JSON.stringify([{ url, etag: '"1"', deck: earlier }])));
+    expect(button(label)).toBeDefined();
+    await press(label);
+    expect(downloadMarkdown).toHaveBeenLastCalledWith(earlier);
+    expect(store.parkedDraft(url)).toEqual(earlier);
+    expect(grant).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
+    read.mockClear();
+    await view.unmount();
+  }
+});
+it("can recover a presentation name even before the first slide", async () => {
+  read.mockRejectedValueOnce(failed(403));
+  const { view, button, press } = await open();
+  const earlier = { ...newDeck("An idea", new Date(0)), slides: [] };
+  await act(async () => store.restore(JSON.stringify([{ url, etag: '"1"', deck: earlier }])));
+  expect(button("Download my earlier changes")).toBeUndefined();
+  await press("Keep my earlier changes as a copy");
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("An idea (your copy)");
   await view.unmount();
 });
 it("explains a presentation that can't be opened", async () => {

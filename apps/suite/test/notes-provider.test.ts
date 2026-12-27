@@ -614,7 +614,8 @@ it("never lends a pin or colour to a name another listed note already has", asyn
   // An older client could reuse the name before the move to Archive.
   const address = `${s.value.store.containers.active}same.ttl`;
   await writeRdf(address, buildNote(address, { title: "Same" }), {
-    fetchImpl: s.value.session.fetch, createOnly: true,
+    fetchImpl: s.value.session.fetch,
+    createOnly: true,
   });
   const note = await s.value.store.read(address);
   assert(note);

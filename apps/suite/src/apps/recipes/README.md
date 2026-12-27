@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # Recipes
 
 `/recipes` holds a recipe box, a meal plan and a shopping list over
@@ -59,7 +60,14 @@ pod uses.
   tick on something the meals need belongs to that week and amount, so needing more shows it
   again. When the same thing is typed and needed, both lines stay and the typed one says so.
 - A recipe can be put on this week's list without being planned. It is counted with the meals.
-- Ticking never waits for the pod and is never refused offline. What isn't saved yet is said.
+  Its ticks carry over and stay in step where the week needs the same amount. If another meal
+  needs more, buying the smaller amount leaves the week's line unchecked.
+  Undo cancels that addition by its ID while it waits. During a write the list copy keeps
+  that ID so even another tab can finish the Undo if this one closes. Once the pod confirms
+  the write, the copy records which ticks and amounts actually changed. Undo restores only
+  those fields and leaves later edits alone.
+- Ticking never waits for the pod and is never refused offline. The list and the note editor
+  warn when browser storage is full or blocked. Those edits only last in the open tab until saved.
 - Opening the list writes nothing. Ticks of weeks older than twelve go along with the next change.
 - Notes that changed somewhere else are never replaced unseen: both versions show, and the person
   chooses. A note that couldn't be saved is there again when the recipe is opened.

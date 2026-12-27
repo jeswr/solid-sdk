@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page } from "@playwright/test";
 import type { Snapshot } from "../../src/apps/sheets/lib/contract";
@@ -150,6 +151,34 @@ test("repeats the frozen row on every page, and numbers and names the pages", as
   const once = await printed(page);
   expect(once[0]?.text).toContain("Head1");
   expect(once[1]?.text).not.toContain("Head1");
+});
+
+test("uses four custom margins in the preview and the PDF and checks them after a turn", async ({
+  page,
+}, info) => {
+  await start(page, longBook(6, 3));
+  await openPrint(page);
+  await setting(page, "Margins").selectOption("custom");
+  await setting(page, "Top (mm)").fill("25.4");
+  await setting(page, "Right (mm)").fill("5");
+  await setting(page, "Bottom (mm)").fill("0");
+  await setting(page, "Left (mm)").fill("12,7");
+  const cells = paper(page).locator(".sht-paper-cells");
+  await expect(cells).toHaveCSS("left", "48px");
+  await expect(cells).toHaveCSS("top", "96px");
+  await accessible(page, info, "custom-margins");
+  const printedPages = await printed(page);
+  expect(printedPages).toHaveLength(1);
+  expect(printedPages[0]?.text).toContain("Head1");
+  await setting(page, "Top (mm)").fill("200");
+  await setting(page, "Landscape").check();
+  await expect(dialog(page).getByRole("alert")).toContainText("top and bottom");
+  await expect(setting(page, "Top (mm)")).toHaveAttribute("aria-invalid", "true");
+  await expect(setting(page, "Bottom (mm)")).toHaveAttribute("aria-invalid", "true");
+  await accessible(page, info, "custom-margins-check");
+  await expect(dialog(page).getByRole("button", { name: "Print", exact: true })).toBeDisabled();
+  await setting(page, "Top (mm)").fill("10");
+  await expect(dialog(page).getByRole("button", { name: "Print", exact: true })).toBeEnabled();
 });
 
 test("the choices change the pages in the preview and in the print", async ({ page }) => {

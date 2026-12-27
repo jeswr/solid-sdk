@@ -1,15 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-/**
- * What can be done with a whole conversation. One list of actions, drawn in the row's own menu, in
- * the menu a right click or a long press opens, and at the top of the conversation.
- */
 import {
   ContextMenuItem,
   ContextMenuSeparator,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  toast,
 } from "@jeswr/suite-ui";
 import {
   Archive,
@@ -26,6 +21,11 @@ import {
   Unplug,
 } from "lucide-react";
 import Link from "next/link";
+/**
+ * What can be done with a whole conversation. One list of actions, drawn in the row's own menu, in
+ * the menu a right click or a long press opens, and at the top of the conversation.
+ */
+import { sessionToast } from "@/lib/session/session-toast";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { Room } from "../lib/client";
 import { type RoomSetting, roomSettings } from "../lib/model";
@@ -42,12 +42,13 @@ const parts = {
 
 /** Changes one setting and says so, with Undo that puts back everything the change touched. */
 export function useRoomSetting(url: string) {
-  const { client } = useChat();
+  const { client, session } = useChat();
+  const notify = sessionToast(session);
   const { changeRoom, restoreRoom } = useChangeSettings();
   return async (setting: RoomSetting, on: boolean, done: string) => {
     const before = roomSettings(client.preferences.snapshot()?.settings, url);
     if (!(await changeRoom(url, setting, on))) return;
-    toast(done, { action: { label: "Undo", onClick: () => void restoreRoom(before) } });
+    notify(done, { action: { label: "Undo", onClick: () => void restoreRoom(before) } });
   };
 }
 
@@ -74,7 +75,8 @@ export function ConversationMenuItems({
 }: ConversationMenuItemsProps) {
   const { url } = room;
   const { Item, Separator } = parts[menu];
-  const { client, currentRoom } = useChat();
+  const { client, currentRoom, session } = useChat();
+  const notify = sessionToast(session);
   const actions = useChatActions();
   const offline = useConnectionState() !== "online";
   const settings = roomSettings(useChatPreferences()?.settings, url);
@@ -83,29 +85,29 @@ export function ConversationMenuItems({
   const markRead = () =>
     void actions.markAllRead(url, latest).then(
       (undo) =>
-        toast("Marked as read", {
+        notify("Marked as read", {
           action: {
             label: "Undo",
-            onClick: () => void undo().catch(() => toast.error("Couldn't undo")),
+            onClick: () => void undo().catch(() => notify.error("Couldn't undo")),
           },
         }),
-      () => toast.error("Couldn't save that. Try again."),
+      () => notify.error("Couldn't save that. Try again."),
     );
   const leave = () =>
     void actions.leave(url).then(
       // Leaving needs no confirmation: it only edits the person's own list, and Undo joins again
       // (sst-ndcw F18).
       (undo) => {
-        toast(room.isDirect ? "Conversation removed from your list" : "You left this room", {
+        notify(room.isDirect ? "Conversation removed from your list" : "You left this room", {
           action: {
             label: "Undo",
-            onClick: () => void undo().catch(() => toast.error("Couldn't undo")),
+            onClick: () => void undo().catch(() => notify.error("Couldn't undo")),
           },
         });
         // Leaving a room in another pod also closes it, so there is nothing here to stay on.
         if (currentRoom === url && !client.canOpen(url)) openRoom("/chat", { replace: true });
       },
-      () => toast.error(room.isDirect ? "Couldn't remove it" : "Couldn't leave this room"),
+      () => notify.error(room.isDirect ? "Couldn't remove it" : "Couldn't leave this room"),
     );
   return (
     <>

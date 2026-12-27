@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { deviceWritesEnded } from "@/lib/session/device-storage";
 
 /**
@@ -17,14 +18,81 @@ function load(person: string): Seen {
     return {};
   }
 }
+const CHANGED = "suite:form-answers";
+/** Reload notice counts in this tab. The event contains no form names or answers. */
+export function signalAnswers() {
+  window.dispatchEvent(new Event(CHANGED));
+}
+export function onAnswers(person: string, refresh: () => void) {
+  const elsewhere = (event: StorageEvent) => {
+    if (event.key === PREFIX + person) refresh();
+  };
+  window.addEventListener(CHANGED, refresh);
+  window.addEventListener("storage", elsewhere);
+  return () => {
+    window.removeEventListener(CHANGED, refresh);
+    window.removeEventListener("storage", elsewhere);
+  };
+}
+/** A local timestamp is only a hint. It never supplies a URL to fetch. */
+export function knownForms(person: string, folder: string) {
+  const seen = load(person);
+  return new Map(
+    Object.entries(seen)
+      .filter(
+        ([url, when]) =>
+          url.startsWith(folder) &&
+          /^[a-z0-9][\w-]*\.ttl$/i.test(url.slice(folder.length)) &&
+          Number.isFinite(when),
+      )
+      .map(([url, when]) => [url, { when, count: seen[`${url}#${when}`] }]),
+  );
+}
+
+export function newSince(
+  arrivals: readonly (Date | undefined)[],
+  last: { when: number; count: number | undefined },
+) {
+  let later = 0;
+  let same = 0;
+  for (const at of arrivals) {
+    if (at && at.getTime() > last.when) later++;
+    if (at?.getTime() === last.when) same++;
+  }
+  const { count } = last;
+  // Earlier tabs stored only a timestamp. Treat the answers at that time as already seen.
+  return (
+    later +
+    (typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+      ? Math.max(0, same - count)
+      : 0)
+  );
+}
 /** Remember that everything that has arrived so far was seen. */
-export function markSeen(person: string, form: string, arrivals: readonly (Date | undefined)[]) {
+export function markSeen(
+  person: string,
+  form: string,
+  arrivals: readonly (Date | undefined)[],
+  newestCount?: number,
+) {
   if (deviceWritesEnded({ webId: person })) return;
   const seen = load(person);
-  const newest = Math.max(0, ...arrivals.slice(0, 1).map((at) => at?.getTime() ?? 0));
-  if (Object.hasOwn(seen, form) && (seen[form] as number) >= newest) return;
+  const newest = Math.max(0, arrivals[0]?.getTime() ?? 0);
+  // Several answers can have exactly the same storage time. Keep their count
+  // beside the original timestamp so an older tab can still read and advance it.
+  const tied = newestCount ?? arrivals.filter((at) => at?.getTime() === newest).length;
+  const last = seen[form];
+  const count = `${form}#${newest}`;
+  if (
+    typeof last === "number" &&
+    (last > newest || (last === newest && (seen[count] ?? 0) >= tied))
+  )
+    return;
+  const next = { ...seen, [form]: newest, [count]: tied };
+  if (last !== newest) delete next[`${form}#${last}`];
   try {
-    localStorage.setItem(`${PREFIX}${person}`, JSON.stringify({ ...seen, [form]: newest }));
+    localStorage.setItem(`${PREFIX}${person}`, JSON.stringify(next));
+    if (Object.hasOwn(seen, form)) signalAnswers();
   } catch {
     // Private browsing can refuse storage; then nothing is called new.
   }
@@ -41,7 +109,7 @@ export function countNew(
   const seen = load(person);
   const last = Object.hasOwn(seen, form) ? seen[form] : undefined;
   if (typeof last === "number")
-    return arrivals.filter((at) => at !== undefined && at.getTime() > last).length;
+    return newSince(arrivals, { when: last, count: seen[`${form}#${last}`] });
   markSeen(person, form, arrivals);
   return 0;
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * The one music player: queue, audio, lyrics, sleep timer and listening history. It is a plain
  * object above every app, so songs keep playing while pages come and go; React only watches it.
@@ -37,6 +38,7 @@ import {
   savedVolume,
   saveVolume,
 } from "./memory";
+import type { QueueSync } from "./resume";
 
 export interface QueueItem {
   /** One place in the queue: the same song can be queued twice. */
@@ -89,6 +91,9 @@ export interface PlayerActions {
   restore(saved: SavedQueue, tracks: readonly MusicTrack[]): void;
 }
 export interface Player extends PlayerActions {
+  readonly resume: QueueSync | undefined;
+  /** Stop playback and forget only this device's copy. */
+  signOut(): void;
   readonly session: Pick<PodSession, "webId" | "storageUrl" | "fetch" | "mode">;
   getState(): PlayerState;
   subscribe(listener: () => void): () => void;
@@ -130,6 +135,8 @@ const REMEMBER_EVERY_MS = 5_000;
 const TELL_EVERY_S = 5;
 /** The next song is fetched once this one is really being listened to, not just skipped through. */
 const AHEAD_AFTER_S = 3;
+/** Duration is in the library. The player checks the actual byte count before streaming. */
+const longRecording = (track: MusicTrack) => (track.durationSeconds ?? 0) >= 10 * 60;
 
 /** What the player uses of a song; its heart is always read from the library. */
 const USED = [
@@ -147,12 +154,14 @@ const same = (a: MusicTrack, b: MusicTrack) => USED.every((key) => a[key] === b[
 
 export function createPlayer({
   session,
-  memory,
+  resume,
+  memory = resume,
   onListen,
 }: {
   /** The account's current session: its fetch is replaced when the person signs in again. */
   session: () => PodSession;
   memory?: QueueMemory | undefined;
+  resume?: QueueSync;
   /** A play has just been added to the listening history. */
   onListen: () => void;
 }): Player {
@@ -163,6 +172,8 @@ export function createPlayer({
   let state: PlayerState = { ...EMPTY_STATE, volume: savedVolume() };
   let elapsed = 0;
   let disposed = false;
+  let installing = false;
+  let libraryTracks: readonly MusicTrack[] = [];
   /** The play in progress, recorded at most once however often the audio reports. */
   let occurrence: { iri: string; startTime: Date; track: MusicTrack; saved: boolean } | undefined;
   let loadedUrl: string | undefined;
@@ -185,21 +196,26 @@ export function createPlayer({
     state = { ...state, ...change };
     for (const listener of listeners) listener();
   };
-  const remember = (now = Date.now()) => {
-    rememberedAt = now;
-    if (!memory) return;
+  const remember = (progressOnly = false) => {
+    rememberedAt = Date.now();
+    if (!memory || installing || disposed || state.current?.shared) return;
     const { queue } = state;
-    const index = queue.entries.findIndex((entry) => entry.id === queue.currentId);
+    // A friend's list is not in this person's library. Never copy its addresses to their pod.
+    const entries = queue.entries.filter((entry) => !entry.track.shared);
+    const index = entries.findIndex((entry) => entry.id === queue.currentId);
     if (index < 0) memory.clear();
     else {
-      const places = queue.unshuffledOrder && new Map(queue.entries.map(({ id }, i) => [id, i]));
-      memory.save({
-        tracks: queue.entries.map((entry) => entry.track.id),
-        index,
-        elapsed: Math.floor(waiting ? waiting.at : elapsed),
-        repeat: queue.repeat,
-        order: queue.unshuffledOrder?.map((id) => places?.get(id) as number),
-      });
+      const places = queue.unshuffledOrder && new Map(entries.map(({ id }, i) => [id, i]));
+      memory.save(
+        {
+          tracks: entries.map((entry) => entry.track.id),
+          index,
+          elapsed: Math.floor(waiting ? waiting.at : elapsed),
+          repeat: queue.repeat,
+          order: queue.unshuffledOrder?.flatMap((id) => places?.get(id) ?? []),
+        },
+        progressOnly,
+      );
     }
   };
 
@@ -218,7 +234,7 @@ export function createPlayer({
       if (at !== elapsed) {
         elapsed = at;
         for (const listener of clocks) listener();
-        if (Date.now() - rememberedAt > REMEMBER_EVERY_MS) remember();
+        if (Date.now() - rememberedAt > REMEMBER_EVERY_MS) remember(true);
       }
       if (
         audio.duration !== state.audio.duration ||
@@ -241,7 +257,11 @@ export function createPlayer({
         if (audio.playing) passed.clear();
         else if (audio.broken && moved && passOver()) return;
       }
-      if (audio.playing && at >= AHEAD_AFTER_S) engine.prepare(following()?.contentUrl);
+      if (
+        audio.playing &&
+        (at >= AHEAD_AFTER_S || (audio.duration > 0 && audio.duration <= AHEAD_AFTER_S))
+      )
+        prepareNext();
       if (
         occurrence &&
         !occurrence.saved &&
@@ -288,6 +308,7 @@ export function createPlayer({
     };
     if (!state.started) update({ started: true });
     if (loadedUrl === track.contentUrl && !state.audio.error && !at) engine.restart();
+    else if (longRecording(track)) void engine.load(track.contentUrl, { long: true, at });
     else if (at) void engine.load(track.contentUrl, { at });
     else void engine.load(track.contentUrl);
     loadedUrl = track.contentUrl;
@@ -304,6 +325,13 @@ export function createPlayer({
       follows = { queue, track: currentId === queue.currentId ? undefined : next?.track };
     }
     return follows.track;
+  }
+  function prepareNext() {
+    const next = following();
+    // A repeat reuses the same file and element.
+    if (!next || next.contentUrl === state.current?.contentUrl) engine.prepare(undefined);
+    else if (longRecording(next)) engine.prepare(next.contentUrl, true);
+    else engine.prepare(next.contentUrl);
   }
   /** Go on after a song that can't be played, instead of leaving someone in silence. */
   function passOver(): boolean {
@@ -326,8 +354,11 @@ export function createPlayer({
   }
   function show(queue: PlayQueue<QueueItem>): void {
     const former = state.current;
+    const sameSong = queue.currentId && queue.currentId === state.queue.currentId;
     const current = queue.entries.find((entry) => entry.id === queue.currentId)?.track;
     update({ queue, current });
+    // A timer may already be about to start the old next song. Don't wait for a timeupdate.
+    if (sameSong && state.audio.playing) prepareNext();
     if (current?.id !== former?.id || current?.lyricsUrl !== former?.lyricsUrl) readLyrics();
     if (current !== former) announce();
   }
@@ -472,14 +503,61 @@ export function createPlayer({
     lower();
   }
 
+  function install(saved: SavedQueue | null, tracks: readonly MusicTrack[], chosen: boolean) {
+    if (state.started && !chosen) return "busy" as const;
+    const known = new Map(tracks.map((track) => [track.id, track]));
+    const entries: QueueItem[] = [];
+    const places = new Map<number, string>();
+    let currentId: string | null = null;
+    for (const [index, id] of saved?.tracks.entries() ?? []) {
+      const track = known.get(id);
+      if (!track?.contentUrl || track.shared) continue;
+      const entry = item(track);
+      if (index === saved?.index) currentId = entry.id;
+      places.set(index, entry.id);
+      entries.push(entry);
+    }
+    if (saved && !currentId) return "missing" as const;
+    // Pausing or stopping an old song emits a final time update. That is not a new choice.
+    installing = true;
+    try {
+      if (state.current) {
+        clearTimeout(sleeping);
+        occurrence = undefined;
+        loadedUrl = undefined;
+        cleared = undefined;
+        engine.stop();
+        update({ started: false, active: false, audio: SILENT, sleep: { kind: "off" } });
+      }
+      const duration = entries.find((entry) => entry.id === currentId)?.track.durationSeconds;
+      waiting = saved
+        ? { at: duration && saved.elapsed >= duration ? 0 : saved.elapsed }
+        : undefined;
+      const order = saved?.order?.flatMap((place) => places.get(place) ?? []);
+      show({ entries, currentId, repeat: saved?.repeat ?? "off", unshuffledOrder: order ?? null });
+      for (const listener of clocks) listener();
+    } finally {
+      installing = false;
+    }
+    return "ready" as const;
+  }
   const leave = () => {
     // Before a song is back in the queue there is nothing newer than what is remembered.
-    if (state.current) remember();
+    if (state.current && state.started) remember();
+  };
+  const hide = () => {
+    if (document.visibilityState === "hidden") leave();
   };
   window.addEventListener("pagehide", leave);
-  const endSignOut = onSignOutElsewhere({ webId, storageUrl }, () => player.clear());
+  document.addEventListener("visibilitychange", hide);
+  const endSignOut = onSignOutElsewhere({ webId, storageUrl }, () => player.signOut());
 
   const player: Player = {
+    resume,
+    signOut() {
+      resume?.signOut();
+      player.clear();
+    },
     session: { webId, storageUrl, fetch, mode: session().mode },
     getState: () => state,
     subscribe(listener) {
@@ -582,6 +660,7 @@ export function createPlayer({
       clearTimeout(sleeping);
       engine.volume(state.volume, state.muted);
       update({ sleep });
+      if (state.audio.playing) prepareNext();
       if (sleep.kind === "time")
         sleeping = setTimeout(sleepNow, Math.max(0, sleep.until - Date.now()));
     },
@@ -590,9 +669,16 @@ export function createPlayer({
       waiting = undefined;
       occurrence = undefined;
       loadedUrl = undefined;
-      engine.stop();
+      cleared = undefined;
+      // stop() publishes the previous song at zero. Only the cleared queue should be saved.
+      installing = true;
+      try {
+        engine.stop();
+      } finally {
+        installing = false;
+      }
       show({ ...createPlayQueue<QueueItem>([]), repeat: state.queue.repeat });
-      update({ sleep: { kind: "off" } });
+      update({ started: false, active: false, audio: SILENT, sleep: { kind: "off" } });
       memory?.clear();
     },
     keepCurrent() {
@@ -623,25 +709,12 @@ export function createPlayer({
     },
     restore(saved, tracks) {
       if (state.started || state.queue.entries.length) return;
-      const known = new Map(tracks.map((track) => [track.id, track]));
-      const entries: QueueItem[] = [];
-      const places = new Map<number, string>();
-      let currentId: string | null = null;
-      for (const [index, id] of saved.tracks.entries()) {
-        const track = known.get(id);
-        if (!track?.contentUrl) continue;
-        const entry = item(track);
-        if (index === saved.index) currentId = entry.id;
-        places.set(index, entry.id);
-        entries.push(entry);
-      }
-      if (!currentId) return;
-      waiting = { at: saved.elapsed };
-      const order = saved.order?.flatMap((place) => places.get(place) ?? []);
-      show({ entries, currentId, repeat: saved.repeat, unshuffledOrder: order ?? null });
-      for (const listener of clocks) listener();
+      install(saved, tracks, false);
     },
     follow({ tracks, albums }) {
+      libraryTracks = tracks;
+      resume?.connect((queue, chosen) => install(queue, libraryTracks, chosen));
+      if (resume?.getSnapshot().status === "missing") resume.refresh();
       const { entries } = state.queue;
       if (!entries.length) return;
       const known = new Map(tracks.map((track) => [track.id, track]));
@@ -681,8 +754,10 @@ export function createPlayer({
     dispose() {
       if (disposed) return;
       // Without a song there is nothing to keep, and `clear` has already forgotten the old one.
-      if (state.current) remember();
+      leave();
+      resume?.dispose();
       window.removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", hide);
       endSignOut();
       clearTimeout(sleeping);
       endLyrics?.();

@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
+import { Button, Input, Label, Textarea } from "@jeswr/suite-ui";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { sessionToast } from "@/lib/session/session-toast";
 import { AppHeading } from "@/shell/app-frame";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
@@ -26,6 +27,7 @@ function Signature() {
         device until you sign out.
       </p>
       <Textarea
+        dir="auto"
         aria-labelledby={ids.text}
         aria-describedby={ids.help}
         rows={4}
@@ -49,6 +51,7 @@ function Signature() {
  */
 export function MailSettings() {
   const { client, session, account, invalidate } = useMail();
+  const notify = sessionToast(session);
   const leftUnsaved = useLeftUnsaved(session);
   const [addresses, setAddresses] = useState<string[]>();
   const [loadError, setLoadError] = useState("");
@@ -82,7 +85,7 @@ export function MailSettings() {
     try {
       setAddresses(await client.editOwnerAddresses(account, change));
       invalidate();
-      toast(done);
+      notify(done);
       return true;
     } catch (failure) {
       setError(mailErrorMessage(failure));

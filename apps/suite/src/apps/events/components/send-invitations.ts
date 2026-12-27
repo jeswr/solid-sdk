@@ -15,7 +15,9 @@ export function copyInviteLink(event: Invitation, current: () => boolean): void 
   if (!current()) return;
   navigator.clipboard.writeText(guestPage(event.url)).then(
     () => current() && toast.success("Invite link copied"),
-    () => current() && toast.error("Couldn't copy the link. Open the guest page and copy its address instead."),
+    () =>
+      current() &&
+      toast.error("Couldn't copy the link. Open the guest page and copy its address instead."),
   );
 }
 /** Open a draft in the person's own mail program. */
@@ -71,7 +73,12 @@ export async function afterCancelling(
   if (!current()) return;
   toast.warning(said, {
     duration: 30_000,
-    action: { label: "Email guests", onClick: () => { if (current()) openEmail(cancellationEmail(event, emails)); } },
+    action: {
+      label: "Email guests",
+      onClick: () => {
+        if (current()) openEmail(cancellationEmail(event, emails));
+      },
+    },
   });
 }
 /** Tell guests that when or where an event is has changed, and say who could not be reached.

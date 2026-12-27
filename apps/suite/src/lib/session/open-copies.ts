@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+import { ACCOUNTS_KEY, parseAccounts } from "@/shell/lib/accounts-store";
+
 /**
  * Documents open in this page that keep a copy on the device. Before sign-out looks at the copies
  * it closes these, so what they last wrote is settled and nothing writes to a copy afterwards.
@@ -29,4 +31,19 @@ export async function closeOpenCopies(webId: string, boundMs = 3000): Promise<vo
       timer = setTimeout(resolve, boundMs);
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Whether this WebID is off the list of accounts signed in on this device, which all tabs share.
+ * False when that can't be told, as where browser storage is blocked.
+ */
+export function signedOutHere(webId: string): boolean {
+  try {
+    const stored = localStorage.getItem(ACCOUNTS_KEY);
+    return (
+      stored !== null && !parseAccounts(stored).accounts.some((account) => account.webId === webId)
+    );
+  } catch {
+    return false;
+  }
 }

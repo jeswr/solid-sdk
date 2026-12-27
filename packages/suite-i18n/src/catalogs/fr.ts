@@ -172,6 +172,7 @@ export const fr = {
       "Les menus et les noms des applications sont traduits. Une grande partie du texte des applications est encore en anglais. Les dates et les heures suivent votre langue.",
     partlyTranslated: "traduction partielle",
     automatic: "Suivre la langue du navigateur",
+    automaticDevice: "Suivre la langue de l’appareil",
     saved: "Enregistré",
     visitOnly: "Les modifications sont conservées pour cette visite seulement",
     legacyReview: "Vérifier votre plan d’héritage",
@@ -189,6 +190,8 @@ export const fr = {
     followSystem: "Suivre le système",
     reduce: "Réduire",
     colours: "Afficher les couleurs des apps dans la barre",
+    weekStart: "Début de la semaine",
+    appWeek: "Selon l’application",
     timeFormat: "Format de l’heure",
     timeSystem: "Par défaut",
     time12: "12 heures",
@@ -349,7 +352,11 @@ export const fr = {
     noPhotos: "Aucune photo à afficher ici.",
     noMatch: "Aucun résultat pour « {query} ».",
     documents:
-      "Les documents, feuilles de calcul et présentations doivent d'abord être téléchargés depuis leur application.",
+      "Les documents, feuilles de calcul et présentations sont ajoutés en fichiers Word, Excel et PowerPoint. La recherche les trouve par leur nom.",
+    incomplete:
+      "{name} a été ajouté sans certaines de ses images ou de ses dessins. Ouvrez le fichier pour voir ce qui manque.",
+    openFirst:
+      "Une partie de {name} n'est calculée que lorsque la feuille est ouverte. Ouvrez-la dans Sheets, téléchargez-la, puis ajoutez le fichier.",
   },
   signin: {
     signingOut: "Fin de la déconnexion…",
@@ -383,6 +390,8 @@ export const fr = {
         "Trop de tentatives de déverrouillage. Déverrouillez votre appareil avec son code, puis réessayez.",
       "storage-full":
         "Cet appareil conserve trop de connexions enregistrées. Déconnectez-vous de ce compte, puis reconnectez-vous.",
+      "profile-closed":
+        "Le profil de ce compte n'est pas public, nous n'avons donc pas pu vous connecter. Les applications et les serveurs doivent pouvoir le lire. La personne qui gère votre service de pod peut le rouvrir.",
       "no-storage":
         "Ce compte n'indique pas où se trouve son pod. Demandez à votre fournisseur de pod d'ajouter votre stockage à votre profil, puis réessayez.",
       "invalid-identity":

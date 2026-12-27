@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { FileTypeIcon, toast } from "@jeswr/suite-ui";
+import { FileTypeIcon } from "@jeswr/suite-ui";
 import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import Link from "next/link";
 import { useState } from "react";
 import { boundedBlob } from "@/apps/drive/lib/preview/image-resolver";
 import { encodeRef } from "@/lib/refs";
+import { sessionToast } from "@/lib/session/session-toast";
 import { attachmentLabel } from "../lib/text";
 import { useChat } from "../state/chat-context";
 
@@ -13,7 +14,8 @@ import { useChat } from "../state/chat-context";
 const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
 /** Save a room's file to the device, under the name it was shared with. */
 export function useDownload(url: string) {
-  const { client } = useChat();
+  const { client, session } = useChat();
+  const notify = sessionToast(session);
   const [state, setState] = useState<"ready" | "busy" | "gone">("ready");
   const name = attachmentLabel(url);
   const download = async () => {
@@ -25,9 +27,10 @@ export function useDownload(url: string) {
       if (!response.ok) throw new Error("Refused");
       const blob = await boundedBlob(response, MAX_DOWNLOAD_BYTES, new AbortController().signal);
       if (!blob) {
-        toast.error(`${name} is too large to download here.`);
+        notify.error(`${name} is too large to download here.`);
         return setState("ready");
       }
+      if (session.active?.() === false) return;
       const src = downloadBlobUrl(new Blob([blob]));
       const link = document.createElement("a");
       link.href = src;
@@ -36,7 +39,7 @@ export function useDownload(url: string) {
       // The browser has started to save it by then.
       setTimeout(() => URL.revokeObjectURL(src), 60_000);
     } catch {
-      toast.error(`Couldn't download ${name}. Try again.`);
+      notify.error(`Couldn't download ${name}. Try again.`);
     }
     setState("ready");
   };

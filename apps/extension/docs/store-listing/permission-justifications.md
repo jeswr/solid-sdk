@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 # Permission justifications and data declarations
@@ -18,8 +19,10 @@ Remember account display details, recent accounts, preferences, application iden
 temporary sign-in setup, and the user's site-access decisions. Each access decision binds
 one exact site to one account and the approved data, actions, and expiry. Sign-in tokens and
 non-exportable private security keys are kept separately in the worker's account IndexedDB,
-outside web pages. This permission supports the local settings and grants stored through
-the browser's storage API; it does not send those records to a developer service.
+outside web pages. Browser session storage also keeps unfinished save forms and undo copies.
+Local storage keeps pages the user asked to save while their pod was unreachable, along with
+the account they chose. Only that account can send them. Signing out or removing the account
+clears its unfinished saves. No records go to a developer service.
 
 ## Permission: `identity`
 
@@ -110,8 +113,8 @@ that data stays local or travels directly to user-chosen services must not be pr
 |---|---|
 | Personally identifiable information | Account addresses, display names, profile photo addresses, and user-chosen account labels support account selection. An approved site sees only the account bound to its grant. When the user asks to fill a form, the extension reads their name, email address, phone number, organisation and postal addresses from their own profile and address book (where their pod has a personal knowledge store, it reads every fact in that store inside the extension to decide which postal address is current, uses only that address, and discards the rest), shows them for review, and writes only approved values into that page. Choosing Fill shares those values with the website. The values are not stored or sent to the developer; remembered per-site choices (which kinds of detail were allowed, not the values) are kept until sign-out or profile removal. |
 | Authentication information | Account tokens and non-exportable security keys stay in worker storage. Sign-in exchanges go to the chosen provider; authenticated data requests go to approved pod destinations. Websites never receive tokens or private keys. The extension does not store passwords. |
-| Web history | Limited site origins and resource addresses are retained in access decisions, application mappings, and cache metadata. Pages the user chooses to save are written to their own pod; for the browser session the extension keeps their addresses to say when a page is already saved. The extension does not record general browsing history. Tick this: the handling is limited, but addresses are handled. |
-| Website content | The extension handles the pod data requested by approved apps, may cache it locally, and returns permitted results to those apps. To offer form filling, it inspects form fields on visited pages while someone is signed in, locally in the browser: labels, autocomplete hints, accessible names, field names, IDs and placeholders. It does not read typed values or send this to anyone, and profile data is only fetched when the user asks to fill. When the user opens the save form for a page, it reads that page's address, title, description, selected text and published recipe or event details, shows them for editing, and on Save writes them only to the user's own pod. |
+| Web history | The extension keeps site origins and resource addresses in access decisions, application mappings and cache metadata. During a browser session it keeps draft addresses, bookmark undo copies, and addresses and tags used for duplicate checks and suggestions. Addresses of pages the user asks to save offline can remain locally across browser sessions until saved, removed or signed out. The extension does not record general browsing history. |
+| Website content | The extension handles pod data requested by approved apps, may cache it locally, and returns permitted results to those apps. To offer form filling, it inspects labels, autocomplete hints, accessible names, field names, IDs and placeholders locally while someone is signed in. It does not read values typed on websites. It fetches profile data for filling only on request. The save form reads a chosen page's address, title, description, selected text and published recipe or event details. It keeps drafts and edits in memory for the browser session. On Save, the extension writes only to the chosen pod. If offline, it can keep the content on the device until it is saved or removed, or the user signs out. |
 | Location | Leave unticked. The extension never works out where anyone is. A postal address the user keeps in their own profile is disclosed under personally identifiable information. |
 | Personal communications | Leave unticked. Not read or collected. |
 
