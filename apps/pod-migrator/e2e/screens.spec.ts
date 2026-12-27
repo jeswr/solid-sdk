@@ -119,6 +119,11 @@ test("a new pod that fills up", async ({ page }, info) => {
   await page.getByRole("checkbox", { name: /I have checked where/ }).check();
   await page.getByRole("button", { name: "Start the move" }).click();
   await expect(page.getByRole("progressbar")).toBeVisible();
+  // The review also shows a progress bar, before the fixture can finish.
+  await expect(page.getByRole("progressbar", { name: "Copying your files" })).toHaveAttribute(
+    "value",
+    "42",
+  );
   await page.evaluate(() => window.dispatchEvent(new Event("finish-fixture-migration")));
   await expect(page.getByRole("heading", { name: "Your new pod is full" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
