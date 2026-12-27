@@ -74,12 +74,16 @@ export async function deleteDocument(
         throw new DocumentReplacedError();
     } else if (document.etag !== expected.etag) throw new DocumentReplacedError();
   }
-  // Drive moves the snapshot first. If that move failed or the address is
-  // occupied again, the folder may now contain someone else's pictures and
-  // edits. Drive invokes this guard again before deleting each source.
+  // Check the folder once, after Drive has pinned every companion file.
+  // A new occupant can now own those files. The snapshot's DELETE is final
+  // and its address need not answer any more requests.
+  let checked = false;
   const beforeDelete = async () => {
-    const snapshot = await podFetch(session)(url, { method: "HEAD", cache: "no-store" });
-    if (snapshot.status !== 404 || session.active?.() === false) throw new DocumentReplacedError();
+    if (session.active?.() === false) throw new DocumentReplacedError();
+    if (checked) return;
+    const siblings = await client.list(new URL(".", url).href);
+    if (siblings.some((item) => item.url === url)) throw new DocumentReplacedError();
+    checked = true;
   };
   const items = companion ? [document, { ...companion, beforeDelete }] : [document];
   if (items.length > 1) await compactDocumentLog(client, layout.updateLog, podFetch(session));

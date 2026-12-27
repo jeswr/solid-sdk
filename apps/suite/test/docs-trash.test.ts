@@ -70,6 +70,27 @@ describe("Docs uses Drive trash records", () => {
     expect((await deleteDocument(DOC, session, "Plan", { etag: current })).done).toHaveLength(2);
   });
 
+  it("can finish a selected document move after its deleted address stops answering", async () => {
+    const { pod, session } = await fixture();
+    const etag = (await pod.fetch(DOC)).headers.get("etag");
+    let deleted = false;
+    const unavailable = vi.fn();
+    const duringMove: typeof fetch = async (input, init) => {
+      if (deleted && String(input) === DOC) {
+        unavailable();
+        return new Response(null, { status: 503 });
+      }
+      const response = await pod.fetch(input, init);
+      if (String(input) === DOC && init?.method === "DELETE" && response.ok) deleted = true;
+      return response;
+    };
+    const moved = await deleteDocument(DOC, { ...session, fetch: duringMove }, "Plan", { etag });
+    expect(deleted).toBe(true);
+    expect(unavailable).not.toHaveBeenCalled();
+    expect(moved.failed).toEqual([]);
+    expect(moved.done).toHaveLength(2);
+  });
+
   it("leaves the companion files with a replacement that arrives during the move", async () => {
     const { pod, session } = await fixture();
     const etag = (await pod.fetch(DOC)).headers.get("etag");
