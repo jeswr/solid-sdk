@@ -1,12 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
+import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
 import {
   Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
-  ErrorState,
   IconButton,
   toast,
 } from "@jeswr/suite-ui";
@@ -20,7 +21,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { fileOrientation } from "../lib/browser/file-orientation";
 import { mediaCache } from "../lib/browser/media-cache";
 import type { LibraryPhoto } from "../lib/data/library";
 import {
@@ -44,6 +44,7 @@ import { turnFrom } from "../lib/library/turn";
 import { type NewCopy, usePhotos } from "../state/photos-context";
 import { ConfirmDialog } from "./album-dialogs";
 import { useDialogFocus } from "./dialog-focus";
+import { LibraryFailure } from "./library-state";
 
 const CORNERS: readonly Corner[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 /** Long side by short side; a photo that stands upright gets them the other way round. */
@@ -71,7 +72,7 @@ const signed = (value: number) => (value > 0 ? `+${value}` : String(value).repla
 function useOriginal(photo: LibraryPhoto, attempt: number, inUse: RefObject<boolean>) {
   const { session } = usePhotos();
   const [original, setOriginal] = useState<{ image: ImageBitmap; type: string; turns: number }>();
-  const [failed, setFailed] = useState<"network" | "format">();
+  const [failed, setFailed] = useState<ErrorCategory | "format">();
   const stored = photo.exif.orientation ?? 1;
   // biome-ignore lint/correctness/useExhaustiveDependencies: each attempt reads it again
   useEffect(() => {
@@ -81,15 +82,19 @@ function useOriginal(photo: LibraryPhoto, attempt: number, inUse: RefObject<bool
     setFailed(undefined);
     void (async () => {
       let blob: Blob;
+      let orientation: number;
       try {
-        const { src } = await held.ready;
-        blob = await (await fetch(src)).blob();
-      } catch {
-        if (live) setFailed("network");
+        const file = await held.ready;
+        [blob, orientation] = await Promise.all([
+          fetch(file.src).then((response) => response.blob()),
+          file.readOrientation(),
+        ]);
+      } catch (error) {
+        if (live) setFailed(classifyError(error));
         return;
       }
       try {
-        const turns = turnFrom(await fileOrientation(blob), stored) / 90;
+        const turns = turnFrom(orientation, stored) / 90;
         image = await createImageBitmap(blob, { imageOrientation: "from-image" });
         if (live) setOriginal({ image, type: blob.type, turns });
         else image.close();
@@ -378,11 +383,8 @@ export function PhotoEditor({
               </div>
             )}
             {!original && !failed && <p role="status">Loading {photo.name}…</p>}
-            {failed === "network" && (
-              <ErrorState
-                error="unreachable"
-                actions={{ retry: () => setAttempt((value) => value + 1) }}
-              />
+            {failed && failed !== "format" && (
+              <LibraryFailure failure={failed} retry={() => setAttempt((value) => value + 1)} />
             )}
             {failed === "format" && (
               <p role="alert">This browser can't open this kind of picture to edit it.</p>

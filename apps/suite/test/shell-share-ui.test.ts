@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -201,6 +202,34 @@ it("changes a role, removes access and undoes only the confirmed removal", async
     )?.role,
   ).toBe("editor");
   await accessible();
+});
+it.each([
+  "named",
+  "link",
+  "group",
+])("doesn't claim access is gone with %s access still present", async (via) => {
+  const adapter = new MemorySharingAdapter(
+    {
+      ...initial,
+      ...(via === "link" && { general: { mode: "link" as const, role: "viewer" as const } }),
+      ...(via === "group" && { groups: ["https://example.org/team"] }),
+    },
+    0,
+  );
+  if (via === "named") vi.spyOn(adapter, "setPerson").mockResolvedValue(undefined);
+  render(h(ShareDialog, defaults(adapter)));
+  await loaded();
+  const row = screen.getByRole("listitem", { name: "Ash Reed" });
+  fireEvent.keyDown(within(row).getByRole("combobox"), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: "Remove access" }));
+  if (via === "named") {
+    await screen.findByText(/This person still has access/);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  } else {
+    await screen.findByText(/Access through a link or group may still apply/);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  }
+  expect(screen.queryByText(/Removed access for Ash Reed/)).toBeNull();
 });
 it("keeps its Undo toast inside the modal while the page has its own region", async () => {
   const adapter = new MemorySharingAdapter(initial, 0);
@@ -494,6 +523,50 @@ function hosted(adapter: MemorySharingAdapter, props: Partial<ShareDialogProps> 
   return { closed, setPerson, setGeneral };
 }
 
+it.each([
+  false,
+  true,
+])("keeps the invitation and the pending grant on rotation (phone %s)", async (phone) => {
+  const screenSize = Object.assign(new window.EventTarget(), { matches: phone });
+  vi.stubGlobal("matchMedia", (query: string) =>
+    query === "(max-width: 767px)"
+      ? screenSize
+      : Object.assign(new window.EventTarget(), { matches: false }),
+  );
+  const rotate = async () => {
+    screenSize.matches = !screenSize.matches;
+    await act(() => screenSize.dispatchEvent(new window.Event("change")));
+  };
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const write = adapter.setPerson.bind(adapter);
+  const { setPerson } = hosted(adapter);
+  const pending = deferred<void>();
+  setPerson.mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    await write(...args);
+  });
+  await loaded();
+  await choose("sage");
+  fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
+  const message = () => screen.getByLabelText<HTMLInputElement>("Message");
+  fireEvent.change(message(), { target: { value: "Please edit the last paragraph." } });
+  await rotate();
+  await loaded();
+  expect(message().value).toBe("Please edit the last paragraph.");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Editor" }).checked).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await waitFor(() => expect(setPerson).toHaveBeenCalledOnce());
+  await rotate();
+  expect(setPerson.mock.calls[0]?.[3]?.signal?.aborted).toBe(false);
+  await act(() => pending.resolve());
+  await waitFor(() =>
+    expect(adapter.notifications).toEqual([
+      { url, webIds: [SAGE], message: "Please edit the last paragraph." },
+    ]),
+  );
+  expect(setPerson).toHaveBeenCalledExactlyOnceWith(url, SAGE, "editor", expect.anything());
+});
+
 it("shares from its main button while someone is chosen, and says so only once it is true", async () => {
   const adapter = new MemorySharingAdapter(initial, 0);
   const { closed, setPerson } = hosted(adapter);
@@ -514,6 +587,30 @@ it("shares from its main button while someone is chosen, and says so only once i
   expect(closed).not.toHaveBeenCalled();
   fireEvent.click(done);
   expect(closed).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  "query",
+  "message",
+  "purpose",
+])("asks before closing on a typed %s without picked people", async (field) => {
+  const { closed, setPerson } = hosted(new MemorySharingAdapter(initial, 0));
+  const dialog = await loaded();
+  const box =
+    field === "query"
+      ? screen.getByRole<HTMLInputElement>("combobox", { name: "Add people" })
+      : screen.getByLabelText<HTMLInputElement>(
+          field === "message" ? "Message" : "What is this for?",
+        );
+  fireEvent.change(box, { target: { value: "Sage" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(closed).not.toHaveBeenCalled();
+  const question = await screen.findByRole("alertdialog");
+  fireEvent.click(within(question).getByRole("button", { name: "Keep editing" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(box.isConnected).toBe(true);
+  expect(box.value).toBe("Sage");
+  expect(setPerson).not.toHaveBeenCalled();
 });
 
 it("asks before Close or Escape throws away someone who was chosen", async () => {

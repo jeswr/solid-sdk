@@ -186,7 +186,9 @@ export function createFetchPodPortWithHead(
         cache: "no-cache",
       });
       void response.body?.cancel().catch(() => {});
-      if ((!response.ok && response.status !== 404) || (response.url && response.url !== target))
+      if (response.redirected || (response.url && response.url !== target))
+        throw new Error("WAC ACL discovery failed");
+      if (response.status !== 200 && response.status !== 404)
         throw Object.assign(new Error("WAC ACL discovery failed"), { status: response.status });
       const header = response.headers.get("link") ?? "";
       const evidence = response.headers.has("wac-allow")
@@ -244,7 +246,16 @@ export function createFetchPodPortWithHead(
         // Generic reads preserve the server's default representation.
         headers: options.accept === undefined ? undefined : { accept: options.accept },
       });
-      if (!response.ok) void response.body?.cancel().catch(() => {});
+      // A fetch implementation may already have followed a redirect. In
+      // particular, never present its 404 as proof that the target is gone.
+      if (
+        options.redirect === "error" &&
+        (response.redirected || finalUrl.split("#", 1)[0] !== target.split("#", 1)[0])
+      ) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error("Resource redirect refused");
+      }
+      if (response.status !== 200) void response.body?.cancel().catch(() => {});
       if (
         options.redirect === "error" &&
         (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400))
@@ -255,7 +266,7 @@ export function createFetchPodPortWithHead(
           `unauthenticated/forbidden (${response.status}) reading ${target} (HTTP ${response.status}) — supply an authenticated fetch (the Solid-MCP server holds no credentials of its own).`,
         );
       }
-      if (!response.ok) {
+      if (response.status !== 200) {
         throw new Error(`failed to read ${target}: HTTP ${response.status} ${response.statusText}`);
       }
       return {
@@ -344,19 +355,29 @@ export function createFetchPodPortWithHead(
       ...(body === undefined ? {} : { body: Buffer.from(body) }),
       redirect: "manual",
     });
+    void response.body?.cancel().catch(() => {});
+    if (response.redirected || (response.url && response.url !== target))
+      throw new Error("Refusing a mutation response from a different resource");
     if (response.status >= 300 && response.status < 400) {
       throw new Error(
         `refusing to follow a redirect (${response.status}) on a write to ${target} (SSRF guard).`,
       );
     }
     if (response.status === 401 || response.status === 403) {
-      throw new Error(
-        `unauthenticated/forbidden (${response.status}) writing ${target} — supply an authenticated fetch with write access.`,
+      throw Object.assign(
+        new Error(
+          `unauthenticated/forbidden (${response.status}) writing ${target} — supply an authenticated fetch with write access.`,
+        ),
+        { status: response.status },
       );
     }
     if (!response.ok) {
       throw new Error(`failed to write ${target}: HTTP ${response.status} ${response.statusText}`);
     }
+    // Queued, partial and multi-status responses leave the write uncertain.
+    // Do not pass them to cleanup as an acknowledgement or a definite refusal.
+    if (![200, 201, 204, 205].includes(response.status))
+      throw new Error(`Pod did not confirm ${method} (${response.status})`);
     return response;
   }
 }

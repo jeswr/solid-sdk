@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, expect, it, vi } from "vitest";
 import { alive, readBlob } from "../src/apps/music/lib/whole-file";
@@ -40,5 +41,33 @@ it("gives up on an answer that stays away, and on one that nobody wants any more
   );
   controller.abort(new Error("Stopped"));
   await expect(reading).rejects.toThrow("Stopped");
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it("bounds whole recordings by both the stated and received size", async () => {
+  const cancel = vi.fn();
+  const reply = new Response(
+    new ReadableStream({
+      start(body) {
+        body.enqueue(new Uint8Array(1));
+        body.close();
+      },
+    }),
+    { headers: { "content-length": String(2 ** 30 + 1) } },
+  );
+  await expect(readBlob(reply, signal)).rejects.toThrow(/too large/);
+  const frame = new Uint8Array(2 ** 20);
+  let left = 1025;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (left-- > 0) controller.enqueue(frame);
+        else controller.error(new Error("Read past the limit"));
+      },
+      cancel,
+    },
+    { highWaterMark: 0 },
+  );
+  await expect(readBlob(new Response(body), signal)).rejects.toThrow(/too large/);
   expect(cancel).toHaveBeenCalledOnce();
 });

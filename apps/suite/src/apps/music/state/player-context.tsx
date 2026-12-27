@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 /** How Music's pages see the player that runs above them. */
 import {
@@ -14,6 +15,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { queueMemory } from "../playback/memory";
 import { EMPTY_STATE, type Player, type PlayerActions, type PlayerState } from "../playback/player";
 import { PlayerBinding } from "../playback/player-binding";
+import type { QueueNotice } from "../playback/resume";
 import { createPlaybackStore, PlaybackContext, type PlaybackStore } from "../playback/store";
 import { useMusic } from "./music-context";
 
@@ -30,6 +32,19 @@ function usePlayerObject(store: PlaybackStore): Player | undefined {
   );
 }
 const never = () => () => {};
+const emptyNotice: QueueNotice = { status: "empty" };
+const noQueue = () => emptyNotice;
+
+/** Saving or checking the queue does not need to redraw every song in the library. */
+export function useQueueSync() {
+  const resume = usePlayerObject(usePlayback())?.resume;
+  const notice = useSyncExternalStore(
+    resume?.subscribe ?? never,
+    resume?.getSnapshot ?? noQueue,
+    noQueue,
+  );
+  return { resume, notice };
+}
 
 /** The player's state, without the position in the song, and everything it can do. */
 export function usePlayer(): PlayerState & PlayerActions {
@@ -123,7 +138,14 @@ function usePlayerKeys(player: Player | undefined): void {
   useEffect(() => {
     if (!player) return;
     const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat)
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.repeat ||
+        event.isComposing
+      )
         return;
       if (!(event.target instanceof Element)) return;
       const target = event.target;
@@ -133,7 +155,7 @@ function usePlayerKeys(player: Player | undefined): void {
         )
       )
         return;
-      const dialog = target.closest('[role="dialog"]');
+      const dialog = target.closest('[role="dialog"], [role="alertdialog"]');
       if (dialog && !dialog.hasAttribute("data-music-player")) return;
       const run = (action: () => void) => {
         event.preventDefault();
@@ -142,7 +164,7 @@ function usePlayerKeys(player: Player | undefined): void {
       if (
         event.code === "Space" &&
         !target.closest(
-          "button, a, summary, [role=button], [role=checkbox], [role=switch], [role=tab], [role=option], [role=menuitem], [role=slider], [role=radio]",
+          "button, a, summary, [role=button], [role=checkbox], [role=switch], [role=tab], [role=option], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=slider], [role=radio]",
         )
       )
         run(player.toggle);

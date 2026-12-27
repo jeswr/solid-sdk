@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
+  formatBytes,
   PodMeter,
   toast,
 } from "@jeswr/suite-ui";
@@ -38,7 +39,6 @@ import { ExtensionSessionError } from "../../../lib/session/extension-pod-sessio
 import { usePodSessionState } from "../../../lib/session/pod-session";
 import { type DriveItem, nameOf } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
-import { formatFileSize } from "../lib/files";
 import { hrefFor } from "../lib/files/urls";
 import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
@@ -77,18 +77,21 @@ function NewDocumentItem() {
   const { currentFolder } = useDriveUi();
   const { session } = useDrive();
   const [draft] = useState(() => crypto.randomUUID());
-  const choose = () => {
-    if (currentFolder) startInFolder(session, draft, currentFolder);
+  const choose = (sameTab: boolean) => {
+    if (currentFolder && !startInFolder(session, draft, currentFolder, sameTab))
+      toast.error(
+        "Couldn't remember this folder. After saving in Docs, add the document from Drive.",
+      );
   };
   return (
     <DropdownMenuItem asChild>
       <Link
         href={currentFolder ? `/docs/new?draft=${draft}` : "/docs/new"}
-        onClick={choose}
+        onClick={(event) => choose(!event.metaKey && !event.ctrlKey && !event.shiftKey)}
         onAuxClick={(event) => {
-          if (event.button === 1) choose();
+          if (event.button === 1) choose(false);
         }}
-        onContextMenu={choose}
+        onContextMenu={() => choose(false)}
       >
         <SmallAppIcon app="docs" size={20} /> Document
       </Link>
@@ -160,6 +163,7 @@ export function NewMenu({
 export function DriveSidebar({
   usage,
   usagePartial = false,
+  demoSamples = false,
   usageFailed,
   onRetryUsage,
   newMenuOpen,
@@ -168,6 +172,7 @@ export function DriveSidebar({
   usage: number | undefined;
   /** Some folders were not counted, so there is more than `usage`. */
   usagePartial?: boolean;
+  demoSamples?: boolean;
   usageFailed?: boolean;
   onRetryUsage?: () => void;
   newMenuOpen?: boolean;
@@ -338,9 +343,9 @@ export function DriveSidebar({
             <>
               <p>
                 {usagePartial ? "More than " : ""}
-                <strong>{formatFileSize(Math.max(0, Math.round(usage)))}</strong> in My Drive
+                <strong>{formatBytes(usage)}</strong> in My Drive
               </p>
-              {session.mode === "demo" && <p>Sample files don't use storage.</p>}
+              {demoSamples && <p>Sample files don't use storage.</p>}
               <Link href="/settings/storage">See all your storage</Link>
             </>
           )}

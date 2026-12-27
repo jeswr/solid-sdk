@@ -8,26 +8,36 @@ import type { PodSession } from "@/lib/session/pod-session";
 const lifetime = 5 * 60_000;
 const keyOf = ({ webId, storageUrl }: PodSession, draft: string) =>
   `suite.docs.start:${JSON.stringify([webId, storageUrl, draft])}`;
-const fallback = new WeakMap<PodSession, { key: string; choice: string }>();
+// Drive and Docs each open their own session object. When the device is full, a same-tab
+// navigation can still carry the choice through sessionStorage.
+const stores = [() => localStorage, () => sessionStorage];
 
-export function startInFolder(session: PodSession, draft: string, folder: string) {
+/** False when the choice could not be kept for the page that opens. */
+export function startInFolder(
+  session: PodSession,
+  draft: string,
+  folder: string,
+  sameTab = true,
+): boolean {
+  if (session.active?.() === false) return false;
   const key = keyOf(session, draft);
   const choice = JSON.stringify([Date.now() + lifetime, encodeRef(folder)]);
-  try {
-    localStorage.setItem(key, choice);
-  } catch {
-    // A full store need not prevent same-tab navigation.
-    fallback.set(session, { key, choice });
-    return;
-  }
-  // The person may open the context menu without following the link.
-  setTimeout(() => {
+  for (const store of sameTab ? stores : stores.slice(0, 1))
     try {
-      if (localStorage.getItem(key) === choice) localStorage.removeItem(key);
+      store().setItem(key, choice);
+      // The person may open the context menu without following the link.
+      setTimeout(() => {
+        try {
+          if (store().getItem(key) === choice) store().removeItem(key);
+        } catch {
+          // Still time-limited on read, and removed with this account at sign-out.
+        }
+      }, lifetime);
+      return true;
     } catch {
-      // Still time-limited on read, and removed with this account at sign-out.
+      // Try the next store.
     }
-  }, lifetime);
+  return false;
 }
 
 /** Opening the editor can be interrupted or restarted while it opens the
@@ -42,19 +52,16 @@ export function takeStartFolder(session: PodSession, draft: string) {
 
 function readStartFolder(session: PodSession, draft: string, consume: boolean) {
   const key = keyOf(session, draft);
-  const previous = fallback.get(session);
-  let choice: string | null;
-  if (previous?.key === key) {
-    if (consume) fallback.delete(session);
-    choice = previous.choice;
-  } else {
+  let choice: string | null = null;
+  for (const store of stores)
     try {
-      choice = localStorage.getItem(key);
-      if (consume && choice) localStorage.removeItem(key);
+      choice = store().getItem(key);
+      if (!choice) continue;
+      if (consume) store().removeItem(key);
+      break;
     } catch {
-      return;
+      // A disabled store carries no authority to add a document.
     }
-  }
   if (!choice || session.active?.() === false) return;
   try {
     const saved: unknown = JSON.parse(choice);

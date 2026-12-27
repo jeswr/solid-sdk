@@ -6,12 +6,14 @@ import {
   assertWithinPodScope,
   createPodScopedFetch,
   normalizePodBase,
-  podScopedUrl,
+  readBoundedText,
 } from "@jeswr/guarded-fetch";
-import { Container } from "@solid/object";
+import { parseContainerMembers } from "@jeswr/ldp-container";
 import { containerExists } from "@/lib/existing-container";
 import { createConcurrentMapper } from "@/lib/parallel";
 import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
+import { isStrongEtag } from "@/lib/strong-etag";
+import { ShownError } from "../errors";
 import {
   createNameComparator,
   type LibraryAlbum,
@@ -19,11 +21,10 @@ import {
   trackComparator,
 } from "../library";
 import {
-  DataFactory,
-  InvalidMusicError,
   loadMusic,
   type MusicDocument,
   MusicWriteError,
+  putConfirmed,
   readLibrary,
   Store,
   saveMusic,
@@ -112,14 +113,19 @@ export async function createPrivateContainers(
       },
       body: "",
     });
-    if (!response.ok && !containerExists(response))
+    const created = putConfirmed(response.status);
+    if (!created && !containerExists(response))
       throw new MusicWriteError(response.status, response.headers.get("etag"));
-    await requirePrivate(new URL(path, root).href, response.ok);
+    await requirePrivate(new URL(path, root).href, created);
   }
 }
 
 /** Library documents read at the same time. */
 const READS_AT_ONCE = 12;
+// A song can share a document with thousands of other songs. Limit the
+// number of documents requested, and stop an endless chain of folders.
+const MAX_MEMBERS = 50_000;
+const MAX_DEPTH = 32;
 /** A read whose failure is handled when its turn comes, not when it happens. */
 function started<T>(read: Promise<T>): Promise<T> {
   read.catch(() => {});
@@ -141,7 +147,7 @@ export async function loadLibrary(
   retained?: ReadonlyMap<string, MusicDocument>,
 ): Promise<Library> {
   const root = normalizePodBase(storage);
-  const scoped = createPodScopedFetch(root, { fetch });
+  const scoped = createPodScopedFetch(root, { fetch, maxRedirects: 0 });
   const dataset = new Store();
   const documents = new Map<string, MusicDocument>();
   /** Fold back the last readable copies of a failed document, or of everything under a failed container. */
@@ -157,14 +163,17 @@ export async function loadLibrary(
     }
   }
   const base = musicRoot(root);
-  const history = new URL("history/", base).href;
   // Audio is only read when it plays, and Music's own settings are read by themselves. What is
   // shared with others is a copy of songs that the library already has.
+  const separate = ["history/", "files/", "shared/", "playback/", "trash/"].map(
+    (name) => new URL(name, base).href,
+  );
   const apart = new Set(
-    ["files/", "shared/", "preferences.json", "smart-playlists.json", "sharing.json"].map(
+    ["preferences.json", "smart-playlists.json", "sharing.json"].map(
       (name) => new URL(name, base).href,
     ),
   );
+  const visited = new Set<string>();
   const limited = createConcurrentMapper(READS_AT_ONCE);
   /** A readable document and, for a container, its members being read. */
   type Branch = { url: string; doc: MusicDocument; members: Member[] };
@@ -184,24 +193,33 @@ export async function loadLibrary(
     return loadMusic(async () => response, url);
   }
   /** Read a document and everything below it. Reads overlap; `collect` takes them in order. */
-  async function walk(url: string, optional = false): Promise<Branch | undefined> {
+  async function walk(url: string, depth = 0): Promise<Branch | undefined> {
     let doc: MusicDocument | undefined;
     try {
       [doc] = await limited([url], read);
     } catch (error) {
-      if (error instanceof RdfFetchError && error.status === 404 && (optional || !report))
+      if (error instanceof RdfFetchError && error.status === 404 && (depth === 0 || !report))
         return undefined;
       throw error;
     }
     if (!doc) return undefined;
     const members: Member[] = [];
-    if (url.endsWith("/"))
-      for (const member of new Container(url, doc.dataset, DataFactory).contains) {
-        if (member.termType !== "NamedNode") continue;
-        const child = podScopedUrl(url, member.value, { allowRoot: false });
-        if (!child || child.startsWith(history) || apart.has(child)) continue;
-        members.push({ url: child, branch: started(walk(child)) });
+    if (url.endsWith("/")) {
+      const children = parseContainerMembers(doc.dataset, url, { scope: root }).filter(
+        ({ url }) =>
+          !visited.has(url) &&
+          !apart.has(url) &&
+          !separate.some((folder) => url.startsWith(folder)),
+      );
+      if (visited.size + children.length > MAX_MEMBERS || depth >= MAX_DEPTH)
+        throw new ShownError(
+          "Your music library has too many files or nested folders to read safely.",
+        );
+      for (const { url: child } of children) {
+        visited.add(child);
+        members.push({ url: child, branch: started(walk(child, depth + 1)) });
       }
+    }
     return { url, doc, members };
   }
   /** Fold what was read into the library in listing order, however the answers arrived. */
@@ -226,8 +244,8 @@ export async function loadLibrary(
     }
   }
   const integration = new URL("integrations/spotify/music/", root).href;
-  const imported = started(walk(integration, true));
-  await collect(await walk(base, true));
+  const imported = started(walk(integration));
+  await collect(await walk(base));
   try {
     await collect(await imported);
   } catch (error) {
@@ -298,10 +316,38 @@ export const sortTracks = (tracks: readonly MusicTrack[], by: TrackSort): MusicT
   [...tracks].sort(trackOrder(by));
 
 export function requireEtag(etag: string | null): string {
-  if (!etag)
-    throw new InvalidMusicError("This storage did not provide an ETag. Refresh before saving.");
+  if (!isStrongEtag(etag))
+    throw new ShownError(
+      "Your pod didn’t provide a version Music can use (a strong ETag). Refresh to check what was saved.",
+    );
   return etag;
 }
+/** Settings and saved rules have the same version and size requirements on write and read. */
+export async function saveMusicJson(
+  scoped: typeof globalThis.fetch,
+  url: string,
+  current: string | null,
+  value: unknown,
+  maxBytes: number,
+): Promise<string> {
+  const body = JSON.stringify(value);
+  if (new TextEncoder().encode(body).length > maxBytes)
+    throw new ShownError("This is too large for Music to read back. Nothing was saved.");
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (current === null) headers.set("If-None-Match", "*");
+  else headers.set("If-Match", requireEtag(current));
+  const response = await scoped(url, { method: "PUT", headers, body });
+  const tag = response.headers.get("etag");
+  if (!putConfirmed(response.status)) throw new MusicWriteError(response.status, tag);
+  if (isStrongEtag(tag)) return tag;
+  const saved = await scoped(url, { cache: "no-cache" });
+  const version = saved.headers.get("etag");
+  if (saved.status !== 200) throw new MusicWriteError(saved.status, version);
+  if ((await readBoundedText(saved, maxBytes)) !== body) throw new MusicWriteError(412, version);
+  return requireEtag(version);
+}
+/** A queued deletion (202) or a multi-status result (207) can still fail. */
+export const deletionConfirmed = (status: number) => [200, 204, 205].includes(status);
 export function documentUrl(storage: string, iri: string): string {
   const target = new URL(
     assertWithinPodScope(normalizePodBase(storage), iri, { allowRoot: false }),

@@ -38,6 +38,18 @@ export function closeTopLayer(root: Document = document): HTMLElement | undefine
   return top;
 }
 
+/**
+ * Calls `act` if `layer` stays in front for the next moments. A form that answered with its own
+ * question did respond, even when the person has already dismissed that question.
+ */
+export function whenIgnored(layer: HTMLElement, act: () => void, checks = 8): void {
+  setTimeout(() => {
+    if (topLayer() !== layer) return;
+    if (checks > 1) whenIgnored(layer, act, checks - 1);
+    else act();
+  }, 50);
+}
+
 const withoutSlash = (path: string) => path.replace(/\/+$/, "") || "/";
 /** Start pages that move straight on to one of their own pages. */
 const LANDS_ON: Record<string, string> = { "/drive": "/drive/my", "/tasks": "/tasks/inbox" };

@@ -1,9 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * The everyday tools on a pod whose access is managed by ACP, over a real Community Solid Server:
  * private things are saved, and the person is asked first where somebody else could see them.
  */
 import { randomUUID } from "node:crypto";
+import {
+  createFetchPodPort,
+  readSharedContext,
+  setupSharedContext,
+  sharedContextUrl,
+} from "@jeswr/solid-mcp";
 import { DataFactory, Store, Writer } from "n3";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Account, anonymous, assistant, notesApp, tasksApp } from "./apps.js";
@@ -48,6 +55,51 @@ async function share(account: Account, folder: string, who: string) {
 const day = { date: "2027-07-01", timeZone: "Europe/London" };
 
 describe("on a pod with ACP", () => {
+  it("sets up private shared context once, without changing the pod's access rules", async () => {
+    stopCss = (await startCss("acp")).stop;
+    const account = await cssAccount();
+    // CSS gives the pod's front page a public reader. The Tasks app creates the
+    // private index, so setup can use it without assuming control of the root.
+    await tasksApp(account).bootstrapInbox();
+    const { podRoot, webId } = account;
+    const writes: string[] = [];
+    const port = createFetchPodPort({
+      podRoot,
+      webId,
+      readOnly: false,
+      fetch: (input, init) => {
+        const request = new Request(input, init);
+        if (!["HEAD", "GET"].includes(request.method)) writes.push(request.url);
+        return account.fetcher(request);
+      },
+      publicFetch: (input, init) => {
+        const request = new Request(input, init);
+        if (new URL(request.url).origin !== new URL(podRoot).origin)
+          throw new Error("Anonymous check escaped local CSS");
+        return fetch(request, { redirect: "manual" });
+      },
+    });
+    const url = sharedContextUrl(podRoot);
+    const initialText = "Use short dates.";
+    expect(await setupSharedContext(port, { webId, initialText })).toEqual({
+      status: "created",
+      url,
+      registered: true,
+    });
+    await anonymous(account, url);
+    expect(await readSharedContext(port)).toMatchObject({
+      status: "ok",
+      url,
+      text: initialText,
+      aclVerified: true,
+    });
+    expect(writes).toContain(url);
+    expect(writes.filter((path) => path.endsWith(".acr") || path.endsWith(".acl"))).toEqual([]);
+    writes.length = 0;
+    expect(await setupSharedContext(port, { webId })).toMatchObject({ status: "already_exists" });
+    expect(writes).toEqual([]);
+  });
+
   it("adds, changes, moves and removes what is private, and asks before a shared place", async () => {
     stopCss = (await startCss("acp")).stop;
     const account = await cssAccount();

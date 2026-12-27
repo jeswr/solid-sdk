@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Someone's own songs on a real server: added from files, put in a playlist, downloaded, and
@@ -234,9 +235,10 @@ test.describe("two people", () => {
     const songs = theirs.locator(".mus-row");
     await expect(songs).toHaveCount(2);
     await expect(songs.getByRole("button", { name: /^Play / })).toHaveCount(2, { timeout: 30_000 });
-    // A second tap on a phone would pause the song just started.
-    if (PHONE) await songs.first().tap();
+    // As on the owner's shelf, a second tap on a phone pauses the song.
+    if (PHONE) await songs.first().locator(".mus-track-name strong").click();
     else await songs.first().dblclick();
+    await expect(songs.first()).toHaveAttribute("data-state", "playing", { timeout: 30_000 });
     await hears(theirs);
     // The next one follows by itself: each is a few seconds long.
     await expect(songs.nth(1)).toHaveAttribute("data-state", "playing", { timeout: 30_000 });

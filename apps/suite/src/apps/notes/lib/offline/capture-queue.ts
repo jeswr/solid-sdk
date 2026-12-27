@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { z } from "zod";
 import { NoteColour } from "../model/prefs";
@@ -89,27 +90,48 @@ export function listQueuedCaptures(storage: QueueStorage, webId: string): Queued
   return entries.sort((a, b) => a.queuedAt.localeCompare(b.queuedAt) || a.id.localeCompare(b.id));
 }
 
-export function removeQueuedCapture(storage: QueueStorage, entry: QueuedCapture): void {
+export function removeQueuedCapture(storage: QueueStorage, entry: QueuedCapture): boolean {
   try {
-    storage.removeItem(entryKey(entry.webId, entry.id));
+    if (!stillQueued(storage, entry)) return false;
+    const key = entryKey(entry.webId, entry.id);
+    storage.removeItem(key);
+    return storage.getItem(key) === null;
   } catch {
-    /* The idempotent create adopts it on the next drain. */
+    // After a successful send, the idempotent create adopts it on the next drain.
+    return false;
   }
 }
 
-/** Rewrite an entry that is still queued; one discarded meanwhile stays discarded. */
-export function updateQueuedCapture(storage: QueueStorage, entry: QueuedCapture): void {
+/** A later choice of storage or a discard in another tab wins over stale progress. */
+export function updateQueuedCapture(
+  storage: QueueStorage,
+  entry: QueuedCapture,
+  changes: Partial<Pick<QueuedCapture, "pictures" | "tries" | "error" | "podRoot">>,
+): boolean {
   try {
-    if (stillQueued(storage, entry))
-      storage.setItem(entryKey(entry.webId, entry.id), JSON.stringify(entry));
+    if (!stillQueued(storage, entry)) return false;
+    const key = entryKey(entry.webId, entry.id);
+    const text = JSON.stringify({ ...entry, ...changes });
+    storage.setItem(key, text);
+    return storage.getItem(key) === text;
   } catch {
-    /* The entry is retried unmarked. */
+    return false;
   }
+}
+
+export function restoreQueuedCapture(storage: QueueStorage, entry: QueuedCapture): void {
+  if (storage.getItem(entryKey(entry.webId, entry.id)) !== null)
+    throw new Error("A capture is already waiting here");
+  const { version: _version, error: _error, ...rest } = entry;
+  enqueueCapture(storage, rest);
 }
 
 function stillQueued(storage: QueueStorage, entry: QueuedCapture): boolean {
   try {
-    return storage.getItem(entryKey(entry.webId, entry.id)) !== null;
+    const text = storage.getItem(entryKey(entry.webId, entry.id));
+    return (
+      text !== null && JSON.stringify(entrySchema.parse(JSON.parse(text))) === JSON.stringify(entry)
+    );
   } catch {
     return false;
   }
@@ -159,6 +181,7 @@ export async function drainCaptureQueue(options: {
       removeQueuedCapture(options.storage, entry);
       result.created++;
     } catch (error) {
+      let attempts = entry.tries;
       if (options.unreachable(error)) {
         const picture = entry.pictures?.some(({ src }) => src === undefined);
         const blamed = !!picture && !!(await options.answers?.());
@@ -166,14 +189,14 @@ export async function drainCaptureQueue(options: {
         if (!blamed || tries < PICTURE_TRIES) {
           // A retry the person asked for goes back to waiting.
           if (blamed || entry.error !== undefined)
-            updateQueuedCapture(options.storage, { ...entry, tries, error: undefined });
+            updateQueuedCapture(options.storage, entry, { tries, error: undefined });
           result.stopped = true;
           if (blamed) continue;
           break;
         }
-        entry.tries = tries;
+        attempts = tries;
       }
-      updateQueuedCapture(options.storage, { ...entry, error: FAILED });
+      updateQueuedCapture(options.storage, entry, { tries: attempts, error: FAILED });
       result.failed++;
     }
   }

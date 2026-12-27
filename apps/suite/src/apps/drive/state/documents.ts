@@ -1,9 +1,11 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Real titles for the documents in a listing, read a few at a time and kept for the session. */
 import { useEffect, useMemo, useState } from "react";
 import { createConcurrentMapper } from "@/lib/parallel";
+import type { PodSession } from "@/lib/session/types";
 import { type DriveClient, DriveError, type DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import {
@@ -12,7 +14,7 @@ import {
   isTooLargeToRead,
   readDocumentText,
 } from "../lib/documents/documents";
-import { asPlaced, findPlaced, shortcutName } from "../lib/documents/shortcuts";
+import { asPlaced, findPlaced, foreignPlaced, shortcutName } from "../lib/documents/shortcuts";
 import { isShortcut, nameOf } from "../lib/files/paths";
 import { useDrive } from "./drive-context";
 
@@ -112,9 +114,12 @@ async function loadPlaced(
   shortcuts: readonly DriveItem[],
   isLive: () => boolean,
   onProgress: () => void,
+  foreign?: PodSession,
 ): Promise<void> {
   const known = placesFor(client);
-  const { documents, gone, unread } = await findPlaced(client, shortcuts);
+  const { documents, gone, unread } = foreign
+    ? await foreignPlaced(client, shortcuts, foreign)
+    : await findPlaced(client, shortcuts);
   const settle = () => {
     for (const shortcut of shortcuts) {
       const { url } = shortcut;
@@ -125,7 +130,7 @@ async function loadPlaced(
       else known.set(url, { version, is: gone.has(url) ? "gone" : "file" });
     }
   };
-  await loadTitles(client, [...documents.values()], isLive);
+  if (!foreign) await loadTitles(client, [...documents.values()], isLive);
   if (!isLive()) return;
   settle();
   onProgress();
@@ -182,8 +187,13 @@ export async function placedRows<T extends DriveItem>(
  */
 export function useTitledItems<T extends DriveItem>(
   items: readonly T[] | undefined,
+  folder?: string,
 ): readonly T[] | undefined {
   const { client, session } = useDrive();
+  const foreign =
+    folder && client.storageUrl === folder && !isOwnStorage(folder, session.storageUrl)
+      ? session
+      : undefined;
   const [version, setVersion] = useState(0);
   const documents = useMemo(() => {
     const mapped = items?.map((item) => asDocument(item, session.storageUrl));
@@ -193,9 +203,9 @@ export function useTitledItems<T extends DriveItem>(
   const shortcuts = useMemo(
     () =>
       documents?.filter(
-        (item) => isShortcut(item.url) && isOwnStorage(item.url, session.storageUrl),
+        (item) => isShortcut(item.url) && (foreign || isOwnStorage(item.url, session.storageUrl)),
       ) ?? [],
-    [documents, session.storageUrl],
+    [documents, session.storageUrl, foreign],
   );
   useEffect(() => {
     if (!documents?.some(isTitled) && shortcuts.length === 0) return;
@@ -205,11 +215,11 @@ export function useTitledItems<T extends DriveItem>(
     if (documents?.some(isTitled)) void loadTitles(client, documents, isLive, announce);
     if (shortcuts.length > 0)
       // After a failure they stay as they were last seen.
-      loadPlaced(client, shortcuts, isLive, announce).catch(() => {});
+      loadPlaced(client, shortcuts, isLive, announce, foreign).catch(() => {});
     return () => {
       live = false;
     };
-  }, [client, documents, shortcuts]);
+  }, [client, documents, shortcuts, foreign]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: version announces new titles
   return useMemo(() => {
     const titled = documents?.some((item) => item.app) ? withTitles(client, documents) : documents;

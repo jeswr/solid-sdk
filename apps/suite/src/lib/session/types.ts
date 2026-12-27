@@ -17,6 +17,9 @@ interface SessionAccount {
    * React commit that replaces it (its `fetch` then throws). Absent: always live.
    */
   active?(): boolean;
+  /** A save already started in this app may finish during the short closing grace.
+   * It still belongs to the same live account. Calling this never extends the grace. */
+  canFinishSave?(): boolean;
   /**
    * The person asked to try a save again after its app closed ("Try again" of `reportUnsaved`):
    * `fetch` sends for another while. False, and nothing is sent, once this session has ended.

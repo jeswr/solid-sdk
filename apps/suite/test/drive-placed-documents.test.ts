@@ -60,6 +60,7 @@ import { DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/seed";
 import { buildDemoStory } from "@/lib/demo-pod/story";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { closePlacement, currentPlacement } from "../src/apps/drive/state/placement-offers";
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -414,47 +415,29 @@ describe("what Drive's menu does to a document", () => {
     expect(appOfDocument(await createDocument(session, "slides"), DEMO_ROOT)).toBe("slides");
   });
 
-  it("says that the two people with folder access still need the document shared separately", async () => {
+  it("offers the two people with folder access the new document, once, sharing nothing itself", async () => {
     const { session } = await story();
-    toast.mockClear();
     const folder = at("drive/Harbour%20Map/");
-    await placeNewDocument(session, encodeRef(folder), BRIEF);
-    await vi.waitFor(() =>
-      expect(toast).toHaveBeenCalledWith(
-        "2 other people can open Harbour Map",
-        expect.objectContaining({
-          description: expect.stringMatching(/doesn't share the document.*Share/),
-        }),
-      ),
-    );
-    // Reopening or retrying the same link does not prompt twice.
-    toast.mockClear();
-    await placeNewDocument(session, encodeRef(folder), BRIEF);
-    expect(toast).not.toHaveBeenCalled();
-  });
-
-  it("offers to open Share on the new document without changing its access", async () => {
-    const { session } = await story();
     const send = vi.fn(session.fetch);
     const account = { ...session, fetch: send };
-    const review = vi.fn();
-    toast.mockClear();
-    await placeNewDocument(account, encodeRef(at("drive/Harbour%20Map/")), BRIEF, review);
-    await vi.waitFor(() =>
-      expect(toast).toHaveBeenCalledWith(
-        "2 other people can open Harbour Map",
-        expect.objectContaining({
-          description: expect.stringContaining("doesn't share the document"),
-          action: { label: "Share…", onClick: review },
-        }),
-      ),
+    expect(await placeNewDocument(account, encodeRef(folder), BRIEF, "Harbour map brief")).toBe(
+      "added",
     );
-    expect(review).not.toHaveBeenCalled();
+    // The offer is read afterwards, so it never holds up the placement.
+    await vi.waitFor(() => expect(currentPlacement(session)).toBeDefined());
+    const offer = currentPlacement(session);
+    expect(offer).toMatchObject({ folder, documents: [{ url: BRIEF, name: "Harbour map brief" }] });
+    expect(offer?.audience?.people).toHaveLength(2);
+    expect(offer?.retry).toBeUndefined();
+    if (offer) closePlacement(offer);
     const writes = send.mock.calls.filter(
       ([, init]) => !["HEAD", "GET", "OPTIONS"].includes(init?.method ?? "GET"),
     );
     expect(writes).toHaveLength(1);
     expect(String(writes[0]?.[0])).toMatch(/drive\/Harbour%20Map\/[^/]+\.shortcut\.ttl$/);
+    // Reopening or retrying the same link does not ask twice.
+    await placeNewDocument(session, encodeRef(folder), BRIEF, "Harbour map brief");
+    expect(currentPlacement(session)).toBeUndefined();
   });
 
   it("puts a new document into the folder it was started in, and into no other place", async () => {

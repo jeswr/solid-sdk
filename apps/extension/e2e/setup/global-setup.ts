@@ -1,6 +1,7 @@
+// AUTHORED-BY Codex GPT-6
 import { chromium } from 'playwright';
 import { startTestSiteServer } from '../../test-site/server';
-import { chromiumChannel, extensionDir } from '../fixtures';
+import { chromiumChannel, extensionArgs } from '../fixtures';
 import { startCSSServer } from './css-server';
 
 const TEST_SITE_PORT = 8080;
@@ -10,18 +11,14 @@ async function discoverExtensionId(): Promise<string> {
   const ctx = await chromium.launchPersistentContext('', {
     ...chromiumChannel,
     headless: true,
-    args: [
-      '--disable-crash-reporter',
-      '--disable-breakpad',
-      `--disable-extensions-except=${extensionDir}`,
-      `--load-extension=${extensionDir}`,
-    ],
+    args: extensionArgs(),
   });
-  let sw = ctx.serviceWorkers()[0];
-  if (!sw) sw = await ctx.waitForEvent('serviceworker');
-  const extensionId = sw.url().split('/')[2];
-  await ctx.close();
-  return extensionId;
+  try {
+    const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
+    return sw.url().split('/')[2];
+  } finally {
+    await ctx.close();
+  }
 }
 
 async function globalSetup() {

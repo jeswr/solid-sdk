@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { ExportLimitError, type ExportPlan, type ExportPodOptions } from "@jeswr/pod-export";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -44,6 +45,7 @@ it("rejects a large Blob estimate before fetching and gives actionable limit err
   await job.start();
   expect(sdk.export).not.toHaveBeenCalled();
   expect(job.snapshot().error).toMatch(/1 GiB.*Choose folders/);
+  expect(job.snapshot().error).not.toMatch(/browser/);
   sdk.plan.mockRejectedValue(new ExportLimitError("maxEntries"));
   await job.plan();
   expect(job.snapshot().error).toMatch(/limit.*Choose folders/);
@@ -60,6 +62,7 @@ it("warns for unknown sizes and enforces the actual Blob byte limit", async () =
   expect(job.snapshot().warning).toMatch(/unknown.*choose folders/i);
   await job.start();
   expect(job.snapshot().error).toMatch(/1 GiB.*Choose folders/);
+  expect(job.snapshot().error).not.toMatch(/browser/);
   expect(urls.create).not.toHaveBeenCalled();
 });
 

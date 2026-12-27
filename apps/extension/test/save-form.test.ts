@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** The two forms a person sees. Text from a page or a provider is only ever text. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountSignInForm } from '../src/popup/sign-in-form';
 import { mountSaveForm } from '../src/save/save-form';
+import type { SignInRequest } from '../src/shared/messages';
 import type {
   SaveCalendarsResponse,
   SaveCheckResponse,
@@ -25,7 +27,7 @@ let draft: SaveDraftResponse;
 let committed: SaveCommitResponse;
 let already: SaveCheckResponse;
 let calendars: SaveCalendarsResponse;
-let sent: SaveRequest[];
+let sent: (SaveRequest | SignInRequest)[];
 
 beforeEach(() => {
   document.title = 'Solid';
@@ -45,12 +47,13 @@ beforeEach(() => {
   };
   vi.stubGlobal('chrome', {
     runtime: {
-      sendMessage: (message: SaveRequest, reply: (value: unknown) => void) => {
+      sendMessage: (message: SaveRequest | SignInRequest, reply: (value: unknown) => void) => {
         sent.push(message);
         if (message.type === 'SOLID_SAVE_DRAFT') reply(draft);
         else if (message.type === 'SOLID_SAVE_CHECK') reply({ ok: true, ...already });
         else if (message.type === 'SOLID_SAVE_CALENDARS') reply(calendars);
         else if (message.type === 'SOLID_SAVE_COMMIT') reply(committed);
+        else if (message.type === 'SOLID_SIGN_IN') reply({ ok: true, webId: account('1').webId });
         else reply({ ok: true });
       },
     },
@@ -94,9 +97,81 @@ const eventDraft = () => {
     },
   };
 };
-const commits = () => sent.filter(({ type }) => type === 'SOLID_SAVE_COMMIT');
+const commits = () => sent.filter((message) => message.type === 'SOLID_SAVE_COMMIT');
 
 describe('the save form', () => {
+  it('keeps a changed form through account updates until the result or sign-out', async () => {
+    const form = await show();
+    expect(form.inProgress()).toBe(false);
+    type('title', 'What I typed');
+    expect(form.inProgress()).toBe(true);
+    committed = { error: 'We couldn’t save this.' };
+    await submit();
+    expect(form.inProgress()).toBe(true);
+    committed = { ok: true, openUrl: 'https://suite.example/bookmarks' };
+    await submit();
+    expect(form.inProgress()).toBe(false);
+    await form.load({ tabId: 1 });
+    type('note', 'Another change');
+    expect(form.inProgress()).toBe(true);
+    form.clear();
+    expect(form.inProgress()).toBe(false);
+  });
+  it.each([
+    ['offline', 'You’re offline. We’ll save this when you’re back.'],
+    ['provider', 'Your save was added to the waiting list.'],
+    ['reconnecting', 'You’re back online. We’ll try to save this now.'],
+    ['unreachable', 'Your pod didn’t answer. We’ll save this when it does.'],
+  ] as const)('says that a save waits when %s', async (waiting, words) => {
+    committed = { ok: true, waiting };
+    await show();
+    await submit();
+    const heading = root.querySelector('h2');
+    expect(heading?.textContent).toBe(words);
+    expect(document.activeElement).toBe(heading);
+    expect(root.querySelector('img')).toBeNull();
+    await expectAccessible(document);
+  });
+  it.each([
+    'bookmark',
+    'event',
+  ])('resumes the blocked %s checks without replacing typed text or submitting', async (kind) => {
+    const listener = vi.fn();
+    Object.assign(chrome.runtime, { onMessage: { addListener: listener } });
+    const paused = {
+      error: 'We couldn’t reach your sign-in provider. We’ll try again automatically.',
+      providerUnavailable: true,
+    };
+    already = paused;
+    if (kind === 'event') {
+      eventDraft();
+      calendars = paused;
+    }
+    await show();
+    const title = field('title');
+    type('title', 'Keep these words');
+    title.focus();
+    expect(root.textContent).toContain('sign-in provider');
+    const submit = () => root.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    expect(submit().disabled).toBe(kind === 'event');
+    already = { checked: true };
+    calendars = { calendars: [calendar('Mine', 'private')] };
+    const changed = () =>
+      listener.mock.calls[0][0]({ type: 'SOLID_STATE_CHANGED', webId: account('1').webId });
+    changed();
+    await settle();
+    expect(root.textContent).not.toContain('sign-in provider');
+    expect(submit().disabled).toBe(false);
+    expect(document.activeElement).toBe(title);
+    expect(title.value).toBe('Keep these words');
+    changed();
+    await settle();
+    expect(sent.filter(({ type }) => type === 'SOLID_SAVE_CHECK')).toHaveLength(2);
+    expect(sent.filter(({ type }) => type === 'SOLID_SAVE_CALENDARS')).toHaveLength(
+      kind === 'event' ? 2 : 0,
+    );
+    expect(commits()).toHaveLength(0);
+  });
   it('shows the page’s words as words, and saves only when asked', async () => {
     await show();
     expect(field('title').value).toBe(HTML);
@@ -219,10 +294,51 @@ describe('the save form', () => {
       type: 'SOLID_SIGN_IN',
       address: 'https://pod.example/1#me',
       account: true,
+      // The provider's window can close this one, so what was typed goes along.
+      next: {
+        save: 'typed',
+        draft: draft.draft,
+        typed: {
+          kind: 'bookmark',
+          values: expect.objectContaining({ bookmark: expect.objectContaining({ title: 'Mine' }) }),
+        },
+      },
     });
     expect(commits()).toHaveLength(2);
     expect(commits()[1]).toMatchObject({ profileId: '1', item: { title: 'Mine' } });
     expect(root.textContent).toContain('Saved to your bookmarks');
+  });
+
+  it('keeps the form usable when the worker stops answering during a save', async () => {
+    await show();
+    type('title', 'My changes');
+    const { sendMessage } = chrome.runtime;
+    chrome.runtime.sendMessage = () => {
+      throw new Error('Extension context invalidated');
+    };
+    await submit();
+    expect(alertText()).toContain('can’t confirm the save');
+    expect(field('title').value).toBe('My changes');
+    expect(field('title').disabled).toBe(false);
+    chrome.runtime.sendMessage = sendMessage;
+    await submit();
+    expect(commits()[0]).toMatchObject({ item: { title: 'My changes' } });
+  });
+
+  it('stays on the form if the sign-in request could not leave it', async () => {
+    committed = { error: 'That account is signed out.', signedOut: true };
+    await show();
+    type('title', 'My changes');
+    await submit();
+    chrome.runtime.sendMessage = () => {
+      throw new Error('Extension context invalidated');
+    };
+    await press('Sign in and save');
+    expect(alertText()).toContain('extension didn’t answer');
+    expect(document.activeElement?.textContent).toBe('Sign in and save');
+    expect(field('title').disabled).toBe(false);
+    expect(field('title').value).toBe('My changes');
+    expect(commits()).toHaveLength(1);
   });
 
   it('starts in the title, unless the person is already somewhere else', async () => {
@@ -284,8 +400,14 @@ describe('the save form', () => {
   it.each([
     [
       'finds it',
-      { ok: true, saved: { openUrl: 'https://solid-suite.vercel.app/bookmarks' } },
+      { ok: true, saved: { openUrl: 'https://solid-suite.vercel.app/bookmarks' }, matches: true },
       'This save reached your pod.',
+      'Save another copy',
+    ],
+    [
+      'finds a different copy of the page',
+      { ok: true, saved: { openUrl: 'https://solid-suite.vercel.app/bookmarks' } },
+      'can’t confirm the save',
       'Save another copy',
     ],
     ['finds nothing', { ok: true, checked: true }, 'isn’t in your pod', 'Save bookmark'],
@@ -310,7 +432,36 @@ describe('the save form', () => {
       'SOLID_SAVE_COMMIT',
       'SOLID_SAVE_CHECK',
     ]);
+    expect(sent.at(-1)).toMatchObject({ verify: commits()[0].item });
     await expectAccessible(document);
+  });
+
+  it('keeps a typed note when the only bookmark found after a lost reply has other content', async () => {
+    already = { ok: true, checked: true };
+    await show();
+    type('note', 'My note');
+    already = {
+      ok: true,
+      saved: {
+        openUrl: 'https://solid-suite.vercel.app/bookmarks',
+        bookmark: {
+          url: 'https://pod.example/bookmarks/other',
+          etag: '"1"',
+          title: 'From another tab',
+          description: '',
+          note: 'Other note',
+          tags: [],
+        },
+      },
+    };
+    committed = { error: 'We can’t confirm the save.', unconfirmed: true };
+    await submit();
+    expect(root.textContent).not.toContain('reached your pod');
+    expect(alertText()).toBe('We can’t confirm the save.');
+    expect(field('note').value).toBe('My note');
+    expect(sent.at(-1)).toMatchObject({ verify: { note: 'My note' } });
+    await press('Load the saved one');
+    expect(field('note').value).toBe('Other note');
   });
 
   it('does not credit an unconfirmed save with a copy that was there before', async () => {
@@ -362,6 +513,41 @@ describe('the save form', () => {
   describe('choosing a calendar', () => {
     beforeEach(eventDraft);
     const item = () => (commits().at(-1) as { item: object } | undefined)?.item;
+
+    it('signs back in to see calendars and waits for a choice before saving', async () => {
+      calendars = { signedOut: true, error: 'That account is signed out.' };
+      const form = await show();
+      type('title', 'My concert');
+      expect(form.inProgress()).toBe(true);
+      expect(alertText()).toMatch(/Sign in again/);
+      const band = calendar('Band', 'shared');
+      calendars = { ok: true, calendars: [band] };
+      await press('Sign in to see calendars');
+      expect(commits()).toEqual([]);
+      expect(field('title').value).toBe('My concert');
+      expect(document.activeElement).toBe(field('calendar'));
+      type('calendar', band.url);
+      await submit();
+      expect(item()).toMatchObject({
+        title: 'My concert',
+        calendarUrl: band.url,
+        audience: 'shared',
+      });
+    });
+
+    it('keeps the audience the person saw while signing in to finish an event', async () => {
+      const home = calendar('Home', 'private');
+      calendars = { ok: true, calendars: [home] };
+      committed = { error: 'That account is signed out.', signedOut: true };
+      await show();
+      calendars = { signedOut: true };
+      await submit();
+      expect(commits()).toHaveLength(1);
+      committed = { ok: true, openUrl: 'https://suite.example/calendar' };
+      await press('Sign in and save');
+      expect(commits()).toHaveLength(2);
+      expect(item()).toMatchObject({ calendarUrl: home.url, audience: 'private' });
+    });
 
     it('makes the first one only when there is none', async () => {
       await show();
@@ -418,6 +604,45 @@ describe('the save form', () => {
       expect(alertText()).toContain('More people');
       expect(field('calendar').value).toBe(home.url);
       expect(root.querySelector('#save-calendar-hint')?.textContent).toContain('Other people');
+      await submit();
+      expect(commits()).toHaveLength(1);
+      await press('Use this shared calendar');
+      expect(document.activeElement?.textContent).toBe('Save event');
+      expect(commits()).toHaveLength(1);
+      calendars = { ok: true, calendars: [family, { ...home, audience: 'public' }] };
+      await submit();
+      expect(item()).toMatchObject({ calendarUrl: home.url, audience: 'shared' });
+      await submit();
+      expect(commits()).toHaveLength(2);
+      await press('Use this public calendar');
+      await submit();
+      expect(item()).toMatchObject({ calendarUrl: home.url, audience: 'public' });
+    });
+
+    it.each([
+      true,
+      false,
+    ])('waits for a new choice after a calendar disappears, with another present: %s', async (another) => {
+      const home = calendar('Home', 'private');
+      const work = calendar('Work', 'private');
+      calendars = { ok: true, calendars: [home] };
+      committed = { error: 'Choose a calendar.' };
+      await show();
+      type('title', 'Orchestra at home');
+      calendars = { ok: true, calendars: another ? [work] : [] };
+      await submit();
+      expect(root.textContent).toContain('Your previous calendar isn’t available.');
+      await submit();
+      expect(commits()).toHaveLength(1);
+      if (another) {
+        expect(field('calendar').value).toBe('');
+        type('calendar', work.url);
+      } else await press('Use a new private calendar');
+      await submit();
+      expect(item()).toMatchObject({
+        title: 'Orchestra at home',
+        calendarUrl: another ? work.url : '',
+      });
     });
   });
 
@@ -446,20 +671,20 @@ describe('the sign-in form', () => {
     const { signIn, done } = mount({ ok: true });
     root.querySelector<HTMLButtonElement>('[data-provider="https://solidcommunity.net/"]')?.click();
     await settle();
-    expect(signIn).toHaveBeenCalledWith('https://solidcommunity.net/', false);
+    expect(signIn).toHaveBeenCalledWith('https://solidcommunity.net/', false, undefined);
     expect(done).toHaveBeenCalledOnce();
     await expectAccessible(document);
   });
   it('takes a typed address, asks for one when empty, and shows why it failed', async () => {
     const { signIn, done } = mount({ error: 'No provider there.' });
-    const input = root.querySelector('input') as HTMLInputElement;
+    const input = root.querySelector('#sign-in-address') as HTMLInputElement;
     await submit();
     expect(signIn).not.toHaveBeenCalled();
     expect(root.querySelector('[role=alert]')?.textContent).toContain('Enter your provider');
     expect(document.activeElement).toBe(input);
     input.value = ' pods.example ';
     await submit();
-    expect(signIn).toHaveBeenCalledWith('pods.example', false);
+    expect(signIn).toHaveBeenCalledWith('pods.example', false, undefined);
     expect(root.querySelector('[role=alert]')?.textContent).toBe('No provider there.');
     expect(input.value).toBe(' pods.example ');
     expect(input.getAttribute('aria-invalid')).toBe('true');
@@ -473,7 +698,7 @@ describe('the sign-in form', () => {
     expect(root.querySelector('img')).toBeNull();
     root.querySelector<HTMLButtonElement>('#sign-in-recent button')?.click();
     await settle();
-    expect(signIn).toHaveBeenCalledWith('https://b.example/#me', true);
+    expect(signIn).toHaveBeenCalledWith('https://b.example/#me', true, undefined);
   });
   // A profile chooses its own name, so two accounts can look the same.
   it('shows the full address where two accounts used before have the same name', () => {

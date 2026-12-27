@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
@@ -169,7 +170,15 @@ export function NoteToolbar({
     ],
     [
       ...(onImage
-        ? [{ id: "image", label: "Add image", icon: ImagePlus, first: true, run: onImage }]
+        ? [
+            {
+              id: "image",
+              label: "Add image",
+              icon: ImagePlus,
+              first: true,
+              run: onImage,
+            },
+          ]
         : []),
       ...(onPictures
         ? [{ id: "pictures", label: "Photos or Drive", icon: Images, run: onPictures }]

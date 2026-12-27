@@ -5,7 +5,7 @@ import { normaliseField } from "@/apps/home/lib/forms/field-types";
 import { saveFormEdits } from "@/apps/home/lib/forms/write";
 import { readResource, subjectOf } from "@/apps/home/lib/model/rdf";
 import { serverConfirmsStorage } from "@/lib/session/server-storage";
-import { strongETag } from "@/lib/strong-etag";
+import { isStrongEtag } from "@/lib/strong-etag";
 
 export const storageField = normaliseField({
   label: "Storage",
@@ -30,7 +30,7 @@ export async function keepStorageListed(storage: string, webId: string, send: ty
   if (actor.iris(storageField.predicate).includes(storage)) return;
   if (
     actor.objects(storageField.predicate).length ||
-    !strongETag(etag) ||
+    !isStrongEtag(etag) ||
     !(await serverConfirmsStorage(storage, send))
   )
     throw new Error("Couldn't verify your storage address");

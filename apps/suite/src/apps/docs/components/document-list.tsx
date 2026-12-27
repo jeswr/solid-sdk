@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -98,6 +99,17 @@ const choiceKey = ({ url, instanceId, etag }: DocumentEntry) =>
   JSON.stringify([url, instanceId, instanceId ? null : etag]);
 
 export function DocumentList({ session }: { session: PodSession }) {
+  // Reset the list, dialogs and selection before the first render for another pod.
+  // A reset effect would already have offered the previous titles to search.
+  return (
+    <AccountDocuments
+      key={JSON.stringify([session.mode, session.webId, session.storageUrl])}
+      session={session}
+    />
+  );
+}
+
+function AccountDocuments({ session }: { session: PodSession }) {
   const listRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
   const dialogRowIndex = useRef(0);
@@ -124,7 +136,9 @@ export function DocumentList({ session }: { session: PodSession }) {
   const [localDrafts, setLocalDrafts] = useState<{
     session: PodSession;
     entries: LocalDraft[];
+    incomplete: boolean;
   } | null>(null);
+  const [draftAttempt, setDraftAttempt] = useState(0);
   const drafts = localDrafts?.session === session ? localDrafts.entries : [];
   const [error, setError] = useState(false);
   /** The pod has answered with the list, so nothing else holds it up. */
@@ -142,13 +156,11 @@ export function DocumentList({ session }: { session: PodSession }) {
     const listed = readListed(session);
     try {
       const next = await store.list(listed);
-      if (session.active?.() === false) return;
-      if (generation === loadGeneration.current) {
-        keepListed(session, next);
-        setEntries(next);
-        void resumeListedPictures(session, store, next);
-        setSettled(true);
-      }
+      if (session.active?.() === false || generation !== loadGeneration.current) return;
+      keepListed(session, next);
+      setEntries(next);
+      void resumeListedPictures(session, store, next);
+      setSettled(true);
     } catch {
       if (generation !== loadGeneration.current) return;
       // Without a connection the last list still leads to the documents kept on this device.
@@ -160,20 +172,34 @@ export function DocumentList({ session }: { session: PodSession }) {
     // The documents of the last visit, at once; what changed since follows.
     setEntries(readListed(session) ?? null);
   }, [session]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry checks this device again
   useEffect(() => {
     let active = true;
-    void listLocalDrafts(session.webId, { session, store }).then(
+    let incomplete = false;
+    void listLocalDrafts(
+      session.webId,
+      session.storageUrl,
+      () => {
+        incomplete = true;
+      },
+      { session, store },
+    ).then(
       (local) => {
-        if (active) setLocalDrafts({ session, entries: local });
+        if (active) setLocalDrafts({ session, entries: local, incomplete });
       },
       () => {
-        if (active) setLocalDrafts({ session, entries: [] });
+        if (active)
+          setLocalDrafts((before) => ({
+            session,
+            entries: before?.session === session ? before.entries : [],
+            incomplete: true,
+          }));
       },
     );
     return () => {
       active = false;
     };
-  }, [session, store]);
+  }, [session, store, draftAttempt]);
   useEffect(() => {
     void reload();
     const online = () => void reload();
@@ -189,7 +215,7 @@ export function DocumentList({ session }: { session: PodSession }) {
       entries.filter((entry) => !leaving.includes(entry.url)),
       { filter, sort, starred, now: Date.now() },
     );
-  useListPlace(listRef, `${session.webId} ${filter}`, !!rows);
+  useListPlace(listRef, JSON.stringify([session.webId, session.storageUrl, filter]), !!rows);
   // Search reads the documents themselves, but not large ones, nor any before it has been to the
   // storage. Every one listed here is found by name at least.
   useAppSearchItems(
@@ -386,6 +412,14 @@ export function DocumentList({ session }: { session: PodSession }) {
           </div>
         </div>
         {filter === "all" && <TemplateRow session={session} />}
+        {localDrafts?.session === session && localDrafts.incomplete && (
+          <div role="alert">
+            <p>Couldn't check all drafts on this device.</p>
+            <Button variant="outline" onClick={() => setDraftAttempt((attempt) => attempt + 1)}>
+              Check drafts again
+            </Button>
+          </div>
+        )}
         {drafts.length > 0 && (
           <aside aria-label="Unsaved documents on this device">
             <h2>Unsaved documents on this device</h2>

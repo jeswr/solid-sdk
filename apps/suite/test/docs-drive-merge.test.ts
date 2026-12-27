@@ -291,16 +291,23 @@ it.each([
   let written = false;
   let originalPolicy: string | undefined;
   let archiveRead = false;
+  let destinationCache: RequestCache | undefined;
   f.intercept(async (url, init) => {
     const method = init?.method ?? "GET";
+    // The final existence check follows the archive recheck. Earlier HEADs
+    // discover access, and all of these requests now bypass the cache.
+    const previous = f.calls.at(-2);
     if (
       mode === "destination-check-failed" &&
       archiveRead &&
       url === TARGET &&
       method === "HEAD" &&
-      init?.cache !== "no-store"
-    )
+      previous?.method === "HEAD" &&
+      previous.url === policyArchiveOf(snapshot.url)
+    ) {
+      destinationCache = init?.cache;
       return new Response(null, { status: 503 });
+    }
     if (mode === "cleanup-pending" && url === TARGET && method === "DELETE")
       return new Response(null, { status: 202 });
     if (mode === "policy-unreadable" && written && url === `${TARGET}.policy` && method === "GET")
@@ -397,10 +404,13 @@ it.each([
   } else {
     expect(result.failed).toHaveLength(1);
     expect(f.pod.has(snapshot.url)).toBe(true);
-    if (mode === "destination-check-failed")
+    if (mode === "destination-check-failed") {
+      expect(destinationCache).toBe("no-store");
+      expect(f.pod.has(TARGET)).toBe(false);
       expect(result.failed[0]?.error).toMatchObject({
         cause: "Restore destination could not be checked",
       });
+    }
     if (["policy-denied", "payload-denied", "source-changed", "unknown-access"].includes(mode))
       expect(f.pod.has(TARGET)).toBe(false);
   }

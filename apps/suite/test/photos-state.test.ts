@@ -317,6 +317,52 @@ it("retains album-specific document failures and clears them after Retry", async
   expect(s.state.albumFailures).toEqual([]);
   expect(s.state.albums).toHaveLength(2);
 });
+it.each([
+  [403, "You don't have access to save here."],
+  [401, "Sign in again to save your changes."],
+  [500, "Please try again."],
+] as const)("reports a refused album write once, in the open dialog (HTTP %i)", async (status, reason) => {
+  const s = await setup();
+  const refs = s.state.photos.map((photo) => photo.ref);
+  const target = `${s.io.root}albums/garden.ttl`;
+  const failed = vi.fn();
+  let writes = 0;
+  const refuse = async (url: string, method: string) => {
+    if (url !== target || method !== "PUT") return;
+    writes++;
+    return new Response(null, { status });
+  };
+  s.intercept(refuse);
+  await act(async () => {
+    expect(await s.state.newAlbum("Garden", refs, failed)).toBeUndefined();
+  });
+  expect(writes).toBe(1);
+  expect(failed).toHaveBeenCalledExactlyOnceWith(reason);
+  expect(messages.error).not.toHaveBeenCalled();
+  expect(s.state.albums).toHaveLength(0);
+  s.intercept(undefined);
+  await act(async () => {
+    expect(await s.state.newAlbum("Garden", refs, failed)).toBe(target);
+  });
+  expect(s.state.albums[0]).toMatchObject({ name: "Garden", members: refs });
+  failed.mockClear();
+  s.intercept(refuse);
+  await act(async () => {
+    expect(
+      await s.state.editAlbum(
+        target,
+        (album) => ({ ...album, name: "Evening" }),
+        "Album saved",
+        failed,
+      ),
+    ).toBe(false);
+  });
+  expect(writes).toBe(2);
+  expect(failed).toHaveBeenCalledExactlyOnceWith(reason);
+  expect(messages.error).not.toHaveBeenCalled();
+  expect(s.state.albums[0]).toMatchObject({ name: "Garden", members: refs });
+});
+
 it("creates an album populated with the selection when PUT supplies no ETag", async () => {
   const s = await setup();
   const refs = s.state.photos.map((photo) => photo.ref);

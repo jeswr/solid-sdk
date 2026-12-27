@@ -438,13 +438,21 @@ it.each([
     });
     withdraw = undefined;
   };
-  await boards.remove(await boards.read(board.id));
-  if (!sharing) refusing.when = (method, url) => method === "DELETE" && url === folder;
-  expect((await deleteForever(client, DRIVE, await trash())).failed).toHaveLength(1);
+  const removal = boards.remove(await boards.read(board.id));
+  if (sharing) {
+    // Someone else changed the record of this move, so the board stays where it was.
+    await expect(removal).rejects.toMatchObject({ kind: "partial-failure" });
+    expect(await status(board.id)).toBe(200);
+    expect((await boards.read(board.id)).scene).toEqual(board.scene);
+  } else {
+    await removal;
+    refusing.when = (method, url) => method === "DELETE" && url === folder;
+    expect((await deleteForever(client, DRIVE, await trash())).failed).toHaveLength(1);
+    expect(await trash()).toHaveLength(1);
+  }
   expect(withdraw).toBeUndefined();
   expect([...(await read()).versions].some((part) => JSON.parse(part)[0] === folder)).toBe(false);
   expect(await status(folder)).toBe(200);
-  expect(await trash()).toHaveLength(1);
 });
 
 it.each([
@@ -1461,7 +1469,7 @@ it("respects a deletion claimed between reading and updating the Trash index", a
   changed.record(entries[0].url).status = "deleting";
   replacement = await serializeTrashIndex(changed);
   expect((await restoreItems(client, DRIVE, entries)).failed).toMatchObject([
-    { error: { kind: "conflict" } },
+    { error: { kind: "invalid-trash-record" } },
   ]);
   expect(await status(board.id)).toBe(404);
   expect(await status(board.blob)).toBe(200);

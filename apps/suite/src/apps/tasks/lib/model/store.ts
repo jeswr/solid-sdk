@@ -276,6 +276,10 @@ export class TaskStore {
     const confirmed = await (sweep ? verify(target, webId, sweep) : verify(target, webId));
     if (confirmed !== true) throw new ModelError(403, target);
   }
+  /** Whether the lists on screen stand in for ones the pod has not answered for yet. */
+  get unread(): boolean {
+    return false;
+  }
   /**
    * Reopen an Inbox whose creation finished, with reads and access checks alone. Only a tracker
    * marked ready qualifies: no creator is still working on it, so there is nothing to fence and

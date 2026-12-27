@@ -845,17 +845,20 @@ export function CaptureBar({ label }: { label?: string }) {
                 </Button>
               </>
             )}
-            <Button
-              variant="ghost"
-              className="notes-close-capture"
-              disabled={busy}
-              onClick={(event) => {
-                byKey.current = event.detail === 0;
-                void finish();
-              }}
-            >
-              Close
-            </Button>
+            <span className="notes-close-capture" role="status">
+              {busy ? "Saving…" : ""}
+            </span>
+            {!busy && (
+              <Button
+                variant="ghost"
+                onClick={(event) => {
+                  byKey.current = event.detail === 0;
+                  void finish();
+                }}
+              >
+                Close
+              </Button>
+            )}
           </div>
         </>
       )}

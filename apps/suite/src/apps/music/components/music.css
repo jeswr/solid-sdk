@@ -1288,6 +1288,27 @@ form.mus-new-list > div {
   justify-content: space-between;
   font-size: var(--text-sm);
 }
+.mus-queue-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+}
+.mus-queue-status p {
+  flex: 1 1 14rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mus-queue-alert {
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  max-height: 30dvh;
+  overflow: auto;
+  color: var(--foreground);
+}
 .mus-queue li {
   display: flex;
   align-items: center;
@@ -1761,4 +1782,30 @@ form.mus-new-list > div {
   .mus-sharing-actions button {
     min-height: 44px;
   }
+}
+
+.mus-trash-list {
+  margin-block: 0;
+  padding: 0;
+  list-style: none;
+}
+.mus-trash-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.mus-trash-list li > svg {
+  color: var(--foreground-muted);
+}
+.mus-trash-list li p {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+}
+.mus-trash-list button[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: default;
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { describe, expect, it, vi } from "vitest";
 import { chosenMusic } from "../src/apps/music/lib/data/chosen";
@@ -771,6 +772,35 @@ it("retains pre-existing identical binaries on failed retries and reuses the con
   expect(result.status).toBe("added");
   expect((await loadLibrary(pod.fetch, root)).tracks[0]?.contentUrl).toBe(url);
 });
+it.each([
+  "strong",
+  "weak",
+  "absent",
+])("never removes a replacement audio file during failed import cleanup with a %s PUT version", async (version) => {
+  const pod = createDemoPod({ root });
+  let audio = "";
+  const send: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "PUT" && url.endsWith("owned.ttl")) {
+      await pod.fetch(audio, {
+        method: "PUT",
+        body: "someone else's work",
+        headers: { "Content-Type": "audio/flac" },
+      });
+      return new Response(null, { status: 500 });
+    }
+    const reply = await pod.fetch(input, init);
+    if (init?.method === "PUT" && url.endsWith(".flac")) {
+      audio = url;
+      if (version === "weak") reply.headers.set("etag", 'W/"weak"');
+      else if (version === "absent") reply.headers.delete("etag");
+    }
+    return reply;
+  };
+  await expect(uploadMusicFile(send, root, file(), owner)).rejects.toMatchObject({ status: 500 });
+  expect(await (await pod.fetch(audio)).text()).toBe("someone else's work");
+});
+
 it("still reports the original write failure if binary cleanup fails", async () => {
   const pod = createDemoPod({ root });
   const broken: typeof fetch = async (input, init) => {
@@ -1262,4 +1292,49 @@ it("keeps the words in the song's own tags, and adds the song without them when 
   };
   expect(await add("[00:01.00]La la")).toBe("[00:01.00]La la");
   expect(await add("La ".repeat(LYRICS_LIMITS.maxCodeUnits))).toBeUndefined();
+});
+
+it("stops reading a conflicting binary as soon as it exceeds the upload size", async () => {
+  const cancel = vi.fn(async () => {
+    throw new Error("connection closed");
+  });
+  let pulls = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (++pulls > 5) controller.close();
+      else controller.enqueue(new Uint8Array(10));
+    },
+    cancel,
+  });
+  const conflict: typeof fetch = async (_input, init) =>
+    init?.method === "PUT" ? new Response(null, { status: 412 }) : new Response(stream);
+  await expect(
+    createMusicBinary(conflict, root, `${base}files/large.mp3`, new Blob(["a"]), "audio/mpeg"),
+  ).rejects.toMatchObject({ status: 412 });
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(pulls).toBeLessThan(5);
+});
+
+it("confirms a complete retry across chunk boundaries and rejects short or missing bodies", async () => {
+  for (const contents of [null, ["ab"], ["ab", "cd"], ["ab", "ef"]]) {
+    const stream =
+      contents &&
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const text of contents) controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        },
+      });
+    const conflict: typeof fetch = async (_input, init) =>
+      init?.method === "PUT" ? new Response(null, { status: 412 }) : new Response(stream);
+    const attempt = createMusicBinary(
+      conflict,
+      root,
+      `${base}files/part.mp3`,
+      new Blob(["abcd"]),
+      "audio/mpeg",
+    );
+    if (contents?.join("") === "abcd") await expect(attempt).resolves.toBe(false);
+    else await expect(attempt).rejects.toMatchObject({ status: 412 });
+  }
 });

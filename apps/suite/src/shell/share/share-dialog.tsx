@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -115,6 +116,8 @@ export interface ShareDialogProps {
   name: string;
   kind: ShareKind;
   adapter: SharingAdapter;
+  /** A stable account session for an app that replaces its adapter to reload an uncertain write. */
+  invitationSession?: object;
   caps: ShareCapabilities;
   suiteHref: string;
   /** Offered instead of the account's own contacts, which the dialog loads when it opens. */
@@ -125,6 +128,17 @@ export interface ShareDialogProps {
   /** AUTHORED-BY Claude Opus 5.6: list groups with access for removal, without adding any. */
   groupsRemoveOnly?: boolean;
   notice?: ReactNode;
+  /** An app can also change who can open related items. Keep the choice next to the
+   * people controls, and use the same save guard and read-back for a partial retry. */
+  peopleScope?:
+    | {
+        disabled: boolean;
+        render: (
+          busy: boolean,
+          retry: (work: (signal: AbortSignal) => Promise<void>) => void,
+        ) => ReactNode;
+      }
+    | undefined;
   /** `run` gets a signal the dialog aborts when it stops waiting (timeout or close). */
   additionalAction?: { label: string; run: (signal?: AbortSignal) => Promise<void> };
   onPeopleAdded?: (count: number) => void;
@@ -207,10 +221,11 @@ const focusable =
   'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
 
 export function ShareDialog(props: ShareDialogProps) {
-  // Reset account-scoped rows before committing a render with a replacement adapter.
-  const [session, setSession] = useState({ adapter: props.adapter, serial: 0 });
-  if (session.adapter !== props.adapter)
-    setSession({ adapter: props.adapter, serial: session.serial + 1 });
+  // Preserve an unsent invitation through a recovery read, never between
+  // accounts. Apps without a session identity reset when the adapter changes.
+  const owner = props.invitationSession ?? props.adapter;
+  const [session, setSession] = useState({ owner, serial: 0 });
+  if (session.owner !== owner) setSession({ owner, serial: session.serial + 1 });
   const [mobile, setMobile] = useState(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
   // A save in flight holds the dialog open: closing would abandon it before it is confirmed.
@@ -235,20 +250,16 @@ export function ShareDialog(props: ShareDialogProps) {
   }, []);
   /** Whoever is chosen and has no access yet: closing now would leave them without it. */
   const [unshared, setUnshared] = useState("");
-  const discard = useDiscardQuestion(!!unshared, `Close without sharing with ${unshared}?`, () =>
-    props.onOpenChange(false),
-  );
+  const discard = useDiscardQuestion(!!unshared, unshared, () => props.onOpenChange(false));
   const onOpenChange = (next: boolean) => {
     if (next) return props.onOpenChange(next);
     if (!guard.busy()) discard.close();
   };
   useEffect(() => {
-    const query = matchMedia("(max-width: 767px)");
-    const update = () => setMobile(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
+    // Changing between Sheet and Dialog remounts the form and aborts a
+    // grant. CSS can resize it while it is open, including on rotation.
+    if (props.open) setMobile(matchMedia("(max-width: 767px)").matches);
+  }, [props.open]);
   useEffect(() => {
     if (props.open)
       restoreFocus.current =
@@ -308,6 +319,7 @@ function SharingContent({
   useProfile,
   mobile,
   notice,
+  peopleScope,
   additionalAction,
   onSaved,
   selfWebId: suppliedSelf,
@@ -366,7 +378,7 @@ function SharingContent({
   const [expiryRevision, setExpiryRevision] = useState(0);
   const [copied, setCopied] = useState(false);
   const [asking, setAsking] = useState(false);
-  const inside = useInsideAccess();
+  const inside = useInsideAccess(session?.active);
   const alive = useRef(true);
   const generation = useRef(0);
   // Aborted when this content unmounts (the dialog closed or switched account): widening writes in
@@ -448,13 +460,17 @@ function SharingContent({
     generation.current += 1;
     setAnnouncement("");
     setSaving("");
-    setSelected([]);
     const controller = new AbortController();
     setState(undefined);
     setError("");
     void adapter.load(url, controller.signal).then(
       (loaded) => {
-        if (!controller.signal.aborted) setState(loaded);
+        if (controller.signal.aborted) return;
+        setState(loaded);
+        // A lost response may have added some recipients. Keep the others
+        // and the person's message for retrying the same invitation.
+        const shared = new Set(loaded.people.map(({ webId }) => addressOf(webId)));
+        setSelected((before) => before.filter(({ webId }) => !shared.has(addressOf(webId))));
       },
       (cause) => {
         if (controller.signal.aborted) return;
@@ -524,7 +540,7 @@ function SharingContent({
   );
   const behind = people.filter((person) => state?.behind?.people.includes(person.webId));
   const readOnly = !online || state?.readOnly || !state?.canManage;
-  const disabled = !!readOnly || !!saving || blocked;
+  const disabled = !!readOnly || !!saving || blocked || !!peopleScope?.disabled;
   const grants = sharingGrantPolicy(state);
   const grantsDisabled = disabled || grants.disabled;
   const warning =
@@ -555,12 +571,15 @@ function SharingContent({
           shortWebId(webId),
       ),
     );
-  const unshared = mayShare
-    ? namesOf(
-        selected.map((person) => person.webId),
-        selected,
-      )
-    : "";
+  const names = namesOf(
+    selected.map((person) => person.webId),
+    selected,
+  );
+  const unshared = names
+    ? `Close without sharing with ${names}?`
+    : query.trim() || message.trim() || purpose.trim()
+      ? "Discard the text you entered?"
+      : "";
   useEffect(() => {
     onUnshared(unshared);
     return () => onUnshared("");
@@ -593,6 +612,7 @@ function SharingContent({
   ) {
     if (
       guard.busy() ||
+      peopleScope?.disabled ||
       !alive.current ||
       !navigator.onLine ||
       !online ||
@@ -707,8 +727,18 @@ function SharingContent({
       person.webId,
       (signal) => adapter.setPerson(url, person.webId, null, { signal }),
       (loaded) => {
+        // Restoring the folder role on every related item could grant new access. Those
+        // roles need an explicit choice, and a person may still have link or group access.
+        if (loaded.people.some((entry) => entry.webId === person.webId))
+          return "This person still has access. Check sharing again.";
+        const name = person.name ?? person.webId;
+        if (peopleScope) return `Removed ${name} from the folder’s people list.`;
+        const message =
+          loaded.general.mode !== "restricted" || loaded.groups?.length
+            ? `Removed ${name} from the people list. Access through a link or group may still apply.`
+            : `Removed access for ${name}`;
         toasts.current.push(
-          toast(`Removed access for ${person.name ?? person.webId}`, {
+          toast(message, {
             duration: 8000,
             toasterId: SHARE_TOASTER,
             ...(!sharingGrantPolicy(loaded).disabled && {
@@ -899,6 +929,7 @@ function SharingContent({
       ]);
     // Written for these people: nobody added later gets it. Those who failed still can.
     if (complete && notify) setMessage((now) => (now === message ? "" : now));
+    if (complete && caps.grantPurpose) setPurpose((now) => (now === purpose ? "" : now));
     async function addPeople() {
       await act(
         "add",
@@ -938,7 +969,17 @@ function SharingContent({
       // Access can be saved although its answer was lost: they had none before, so look for it.
       if (attempt.webId) {
         const now = await reloadWithin(adapter, url).catch(() => undefined);
-        if (now?.people.some((entry) => addressOf(entry.webId) === addressOf(attempt.webId))) {
+        const person = now?.people.find(
+          (entry) => addressOf(entry.webId) === addressOf(attempt.webId),
+        );
+        if (
+          now?.canManage &&
+          !now.readOnly &&
+          !now.pendingAccess &&
+          person?.role === newRole &&
+          !person.inherited &&
+          person.expires?.getTime() === expires?.getTime()
+        ) {
           added.push(attempt.webId);
           if (active())
             setSelected((before) => before.filter((entry) => entry.webId !== attempt.webId));
@@ -1011,6 +1052,10 @@ function SharingContent({
         />
       </div>
       {(error || warning) && <p role="alert">{error || warning}</p>}
+      {peopleScope?.render(
+        !!readOnly || !!saving || blocked,
+        (work) => void act("additional", work),
+      )}
       <InsideNotices
         entries={inside.entries}
         onContinue={(walk, before) => void inside.start(walk, before)}

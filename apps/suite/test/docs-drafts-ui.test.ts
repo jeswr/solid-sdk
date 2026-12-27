@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex
 import { Blob as NodeBlob } from "node:buffer";
+// AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import { TooltipProvider } from "@jeswr/suite-ui";
 import { act, createElement, type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { XmlElement, XmlText } from "yjs";
+import { IndexeddbPersistence } from "y-indexeddb";
+import { Doc, XmlElement, XmlText } from "yjs";
 import { DocumentList } from "../src/apps/docs/components/document-list";
 import { listLocalDrafts, resumeFolderDocuments } from "../src/apps/docs/editor/drafts";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
@@ -44,6 +46,8 @@ beforeEach(() => {
   vi.stubGlobal("BroadcastChannel", undefined);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   navigation.params = new URLSearchParams();
+  localStorage.clear();
+  sessionStorage.clear();
   window.history.replaceState({}, "", "/docs/new");
 });
 afterEach(() => {
@@ -123,8 +127,15 @@ it.each([
   const second = new DocumentPersistence(other, id);
   second.online = false;
   try {
-    await expect(second.open()).rejects.toThrow(/another pod/);
-    expect(await listLocalDrafts(other.webId, { session: other, store: second.store })).toEqual([]);
+    // The same address in another pod is another draft, and shows nothing of this one.
+    await second.open();
+    expect(second.title).not.toBe("Private notes");
+    expect(
+      await listLocalDrafts(other.webId, other.storageUrl, undefined, {
+        session: other,
+        store: second.store,
+      }),
+    ).toEqual([]);
     expect(other.fetch).not.toHaveBeenCalled();
   } finally {
     await second.destroy();
@@ -134,6 +145,67 @@ it.each([
   await back.open();
   expect(back.title).toBe("Private notes");
   await back.destroy();
+});
+
+it("keeps other drafts visible when an older draft cannot be identified, and retries the list", async () => {
+  const account = await session();
+  const doc = new Doc();
+  const old = new IndexeddbPersistence(
+    `suite.docs.draft:${JSON.stringify([account.webId, "old"])}`,
+    doc,
+  );
+  await old.whenSynced;
+  await old.set("pending", 1);
+  await old.set("creating", "{");
+  const draft = new DocumentPersistence(account, "working");
+  await draft.open();
+  draft.online = false;
+  draft.rename("Keep my draft");
+  await vi.waitFor(async () => expect(await draft.local?.get("pending")).toBe(1));
+  await draft.destroy();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(TooltipProvider, null, createElement(DocumentList, { session: account })),
+      ),
+    );
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.textContent).toContain("Resume Keep my draft");
+    });
+    expect(host.textContent).toContain("Couldn't check all drafts on this device");
+    const retry = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Check drafts again",
+    );
+    if (!retry) throw new Error("Missing draft retry");
+    await old.del("creating");
+    await act(async () => retry.click());
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector('a[href="/docs/new?draft=old"]')).not.toBeNull();
+    });
+    expect(host.textContent).not.toContain("Couldn't check all drafts");
+  } finally {
+    await act(async () => root.unmount());
+    await old.destroy();
+    doc.destroy();
+  }
+});
+
+it("keeps a folder choice across apps when local storage is unavailable", async () => {
+  const account = await session();
+  const folder = `${DEMO_ROOT}drive/Chosen/`;
+  vi.stubGlobal("localStorage", undefined);
+  expect(startInFolder(account, "other-tab", folder, false)).toBe(false);
+  startInFolder(account, "private", folder);
+  expect(takeStartFolder({ ...account }, "private")).toBe(encodeRef(folder));
+  expect(takeStartFolder(account, "private")).toBeFalsy();
+  vi.stubGlobal("sessionStorage", undefined);
+  expect(startInFolder(account, "other", folder)).toBe(false);
+  expect(takeStartFolder(account, "other")).toBeFalsy();
 });
 
 it("keeps the URL draft on rerender and opens a fresh draft on New or account switch", async () => {
@@ -177,7 +249,10 @@ it("keeps the URL draft on rerender and opens a fresh draft on New or account sw
   }
 });
 
-it("hides the previous account's draft titles while the next account's list loads", async () => {
+it.each([
+  "WebID",
+  "pod",
+])("hides the previous account's draft titles while the next %s loads", async (change) => {
   const account = await session();
   const draft = new DocumentPersistence(account, "private-draft");
   await draft.open();
@@ -200,7 +275,13 @@ it("hides the previous account's draft titles while the next account's list load
     vi.spyOn(indexedDB, "databases").mockImplementationOnce(
       () => new Promise((resolve) => (finish = resolve)),
     );
-    await act(async () => renderList({ ...account, webId: "https://another.test/#me" }));
+    await act(async () =>
+      renderList(
+        change === "WebID"
+          ? { ...account, webId: "https://another.test/#me" }
+          : { ...account, storageUrl: `${DEMO_ROOT}other/` },
+      ),
+    );
     expect(host.textContent).not.toContain("Private title");
   } finally {
     await act(async () => finish?.([]));
@@ -323,7 +404,11 @@ it("finishes placing a document once after an interrupted folder write", async (
   expect(await shortcuts()).toEqual([]);
   expect((await settleCopies([account], { remove: true })).documents).toBe(1);
   available = true;
-  const retry = () => listLocalDrafts(account.webId, { session: account, store: runtime.store });
+  const retry = () =>
+    listLocalDrafts(account.webId, account.storageUrl, undefined, {
+      session: account,
+      store: runtime.store,
+    });
   await Promise.all([retry(), retry()]);
   expect(await shortcuts()).toEqual([runtime.stored?.url]);
   expect((await settleCopies([account], { remove: false })).documents).toBe(0);
@@ -351,7 +436,7 @@ it("finishes an offline first save only in the chosen folder of this account", a
   const placed = await shortcuts();
   expect(placed).toHaveLength(1);
   expect((await runtime.store.read(placed[0] as string))?.data.title).toBe("Walking route");
-  expect(await listLocalDrafts(account.webId)).toHaveLength(0);
+  expect(await listLocalDrafts(account.webId, account.storageUrl)).toHaveLength(0);
   // Taking a shortcut out of the folder is a decision, even if the original is kept.
   const client = createSolidDriveClient(account);
   const link = (await client.list(folder)).find(({ url }) => isShortcut(url));
@@ -403,7 +488,7 @@ it("recovers a line kept before the draft marker committed", async () => {
   expect(await runtime.local?.get("pending")).toBeFalsy();
   await leave();
   await runtime.destroy();
-  expect(await listLocalDrafts(account.webId)).toContainEqual(
+  expect(await listLocalDrafts(account.webId, account.storageUrl)).toContainEqual(
     expect.objectContaining({ id: runtime.draftId }),
   );
   expect(await resumeFolderDocuments(account, folder)).toBe(true);
@@ -445,11 +530,16 @@ it("takes the folder into the same tab when browser storage fills up", async () 
   const account = await session();
   const folder = new URL("drive/Travel/", DEMO_ROOT).href;
   const id = crypto.randomUUID();
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw new DOMException("Full", "QuotaExceededError");
+  const write = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (this === localStorage) throw new DOMException("Full", "QuotaExceededError");
+    write.call(this, key, value);
   });
-  startInFolder(account, id, folder);
-  expect(takeStartFolder({ ...account }, id)).toBeUndefined();
-  expect(takeStartFolder(account, id)).toBe(encodeRef(folder));
+  // A new tab can't read this tab's own storage, so its opener has to be told.
+  expect(startInFolder(account, id, folder, false)).toBe(false);
+  expect(takeStartFolder(account, id)).toBeUndefined();
+  expect(startInFolder(account, id, folder)).toBe(true);
+  // Drive and Docs each open their own session object.
+  expect(takeStartFolder({ ...account }, id)).toBe(encodeRef(folder));
   expect(takeStartFolder(account, id)).toBeUndefined();
 });

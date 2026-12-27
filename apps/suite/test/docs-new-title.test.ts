@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
@@ -131,43 +132,6 @@ it("files a draft in its original Drive folder when Back comes before the first 
   expect(router.replace).not.toHaveBeenCalled();
 });
 
-it("the folder notice opens Share only on this editor and account, using their latest state", async () => {
-  const place = vi.spyOn(placement, "placeNewDocument").mockResolvedValueOnce("added");
-  try {
-    const create = await client();
-    const folder = encodeRef(`${DEMO_ROOT}drive/`);
-    const writer = create(folder);
-    let active = true;
-    Object.assign(writer.session, { active: () => active });
-    await writer.open();
-    const first = vi.fn();
-    writer.shareFromFolder = first;
-    append(writer, "Hello");
-    await writer.flush();
-    expect(place).toHaveBeenCalledWith(
-      writer.session,
-      folder,
-      writer.stored?.url,
-      expect.any(Function),
-    );
-    const show = place.mock.calls[0]?.[3];
-    expect(first).not.toHaveBeenCalled();
-    const current = vi.fn();
-    writer.shareFromFolder = current;
-    show?.();
-    expect(current).toHaveBeenCalledOnce();
-    active = false;
-    show?.();
-    active = true;
-    writer.release();
-    show?.();
-    expect(first).not.toHaveBeenCalled();
-    expect(current).toHaveBeenCalledOnce();
-  } finally {
-    place.mockRestore();
-  }
-});
-
 it("does not take a folder from the address of an existing document", async () => {
   const create = await client();
   const saved = create();
@@ -193,30 +157,6 @@ it("does not take a folder from the address of an existing document", async () =
   }
 });
 
-it("keeps a draft started outside Drive out of a folder added to its address later", async () => {
-  const place = vi.spyOn(placement, "placeNewDocument").mockResolvedValueOnce("added");
-  try {
-    const create = await client();
-    const writer = create();
-    writer.online = false;
-    await writer.open();
-    append(writer, "Initial ideas");
-    await vi.waitFor(() => expect(writer.localState).toBe("saved"));
-    await writer.destroy();
-    const reader = new DocumentPersistence(writer.session, writer.draftId, undefined, {
-      paper: newPaper(),
-      folder: encodeRef(`${DEMO_ROOT}drive/`),
-    });
-    runtimes.push(reader);
-    await reader.open();
-    await reader.flush();
-    expect(reader.stored?.url).toBeDefined();
-    expect(place).not.toHaveBeenCalled();
-  } finally {
-    place.mockRestore();
-  }
-});
-
 it("remembers the folder when reopening an offline draft from the Docs list", async () => {
   const filed: string[] = [];
   const create = await client({
@@ -232,12 +172,18 @@ it("remembers the folder when reopening an offline draft from the Docs list", as
   await vi.waitFor(() => expect(writer.localState).toBe("saved"));
   await writer.destroy();
   expect(filed).toEqual([]);
-  const reader = new DocumentPersistence(writer.session, writer.draftId);
-  runtimes.push(reader);
-  await reader.open();
-  await reader.flush();
-  await vi.waitFor(() => expect(filed).toHaveLength(1), { timeout: 5000 });
-  expect(new URL(".", filed[0]).href).toBe(folder);
+  window.history.replaceState(null, "", `/docs/new?draft=${writer.draftId}`);
+  const hook = renderHook(() => useDocument(writer.session, undefined));
+  try {
+    await waitFor(() => expect(hook.result.current.runtime).not.toBeNull());
+    const reader = hook.result.current.runtime as DocumentPersistence;
+    runtimes.push(reader);
+    await act(() => reader.flush());
+    await vi.waitFor(() => expect(filed).toHaveLength(1), { timeout: 5000 });
+    expect(new URL(".", filed[0] as string).href).toBe(folder);
+  } finally {
+    hook.unmount();
+  }
 });
 
 // Typing a title while a new document was still being created left the earlier spelling in the

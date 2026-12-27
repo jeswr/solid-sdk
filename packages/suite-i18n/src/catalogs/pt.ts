@@ -172,6 +172,7 @@ export const pt = {
       "Os menus e os nomes dos aplicativos estão traduzidos. Grande parte do texto dos aplicativos ainda está em inglês. As datas e as horas seguem o seu idioma.",
     partlyTranslated: "tradução parcial",
     automatic: "Usar idioma do navegador",
+    automaticDevice: "Usar idioma do dispositivo",
     saved: "Guardado",
     visitOnly: "As alterações são guardadas apenas nesta visita",
     legacyReview: "Rever o seu plano de legado",

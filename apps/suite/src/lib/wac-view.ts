@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { createWacView, wacViewRefusal } from "@jeswr/pod-access";
+import { parseLinkHeaders } from "@jeswr/storage-capabilities";
 import { changesSoFar } from "./session/pod-changes";
 
 type Fetch = typeof globalThis.fetch;
@@ -8,6 +10,64 @@ const transports = new WeakMap<Fetch, Fetch>();
 
 /** The transport a view was made from, or `fetch` itself: what per-session state is kept under. */
 export const viewedTransport = (fetch: Fetch): Fetch => transports.get(fetch) ?? fetch;
+
+function folderAccess(folder: string, response: Response) {
+  if (response.redirected || (response.url && response.url !== folder)) return;
+  if (!response.ok && response.status !== 404) return;
+  const links = parseLinkHeaders(response.headers.get("link"), folder, {
+    onOverflow: "throw",
+    onMalformed: "throw",
+    maxResolvedBytes: 1024 * 1024,
+  }).filter(
+    ({ rel }) =>
+      rel.includes("acl") || rel.includes("http://www.w3.org/ns/solid/acp#accessControl"),
+  );
+  if (links.length === 1 && links[0]?.context === folder) return links[0].target;
+}
+
+/** The translator remembers where each folder's rules live. A fresh GET at
+ * yesterday's address, even a 404, says nothing about the rules in force now.
+ * Check the advertised address alongside reads of inherited policies. */
+function checkFolderLinks(fetch: Fetch, root: string): Fetch {
+  const folders = new Map<string, string>();
+  return async (input, init) => {
+    const request = input instanceof Request ? input : undefined;
+    const url = request?.url ?? String(input);
+    const method = init?.method ?? request?.method ?? "GET";
+    const folder = folders.get(url);
+    if (folder && method === "GET" && init?.cache === "no-store") {
+      const [rules, parent] = await Promise.allSettled([
+        fetch(input, init),
+        fetch(folder, {
+          method: "HEAD",
+          cache: "no-store",
+          redirect: "manual",
+          ...(init.signal && { signal: init.signal }),
+        }),
+      ]);
+      if (rules.status === "rejected") throw rules.reason;
+      try {
+        if (parent.status === "rejected") throw parent.reason;
+        if (folderAccess(folder, parent.value) !== url)
+          throw new Error("The folder's sharing rules may have moved. Reload and try again.");
+        return rules.value;
+      } catch (error) {
+        void rules.value.body?.cancel().catch(() => {});
+        throw error;
+      }
+    }
+    const response = await fetch(input, init);
+    if (
+      url.startsWith(root) &&
+      url.endsWith("/") &&
+      response.headers.get("link")?.includes(".acr")
+    ) {
+      const access = folderAccess(url, response);
+      if (access?.endsWith(".acr") && access.startsWith(root)) folders.set(access, url);
+    }
+    return response;
+  };
+}
 
 /**
  * The session's transport for code that reads and writes access rules as WAC documents. On a pod
@@ -24,12 +84,24 @@ export function wacView(fetch: Fetch, storageUrl: string): Fetch {
   }
   let view = byPod.get(storageUrl);
   if (!view) {
-    view = createWacView({
-      fetch,
+    let rechecks = 0;
+    const translated = createWacView({
+      fetch: checkFolderLinks(fetch, storageUrl),
       root: storageUrl,
       publicFetch: (input, init) => globalThis.fetch(input, init),
-      changes: changesSoFar,
+      changes: () => changesSoFar() + rechecks,
     });
+    view = (input, init) => {
+      // ACP's apparent ACL includes grants from every ancestor. A no-store
+      // check before writing must refresh those grants as well as the ACR.
+      const request = input instanceof Request ? input : undefined;
+      if (
+        (init?.cache ?? request?.cache) === "no-store" &&
+        /\.acl(?:#|$)/.test(request?.url ?? String(input))
+      )
+        rechecks++;
+      return translated(input, init);
+    };
     byPod.set(storageUrl, view);
     // A view given back here is already one.
     views.set(view, new Map([[storageUrl, view]]));

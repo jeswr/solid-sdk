@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,6 +19,7 @@ import {
   type QueuedPicture,
   queuedCaptureNote,
   removeQueuedCapture,
+  restoreQueuedCapture,
   updateQueuedCapture,
 } from "../lib/offline/capture-queue";
 import type { NoteCopies, NoteCopy } from "../lib/offline/copies";
@@ -70,17 +72,40 @@ export function useNotesOffline(options: {
 }) {
   const { session, store, lists, refresh, copies } = options;
   const connection = useConnectionState();
-  const online = connection === "online";
+  const accounts = useOptionalAccounts();
+  const connected = connection === "online" && !accounts?.unverified;
+  // The phone can answer a folder read from the last visit. That answer can be older
+  // than this device's last acknowledged write, even an empty list before a first PUT.
+  // Keep the Notes copy until a fresh read completes with a checked sign-in.
+  const savedOnly = session.mode !== "demo" && !connected;
+  const [recheck, setRecheck] = useState(savedOnly);
+  const cached = savedOnly || recheck;
+  useEffect(() => {
+    if (savedOnly) {
+      setRecheck(true);
+      return;
+    }
+    if (!recheck) return;
+    let current = true;
+    // Each list reports its own error. A network failure goes on to the retry below.
+    void refresh().finally(() => {
+      if (current) setRecheck(false);
+    });
+    return () => {
+      current = false;
+    };
+  }, [savedOnly, recheck, refresh]);
+  const online = connected && !cached;
   const latestOnline = useRef(online);
   latestOnline.current = online;
   const createRef = useRef(options.create);
   createRef.current = options.create;
-  const accounts = useOptionalAccounts();
   const preferences = useOptionalPreferences();
   // Settings > Offline: without a settings provider (previews, fixtures) the copy is kept.
   const keepCopy = preferences ? preferences.preferences.offline : true;
   // Until the account's settings have loaded, nothing new is written.
-  const writeCopy = preferences ? preferences.ready && preferences.preferences.offline : true;
+  const writeCopy =
+    !cached && (!preferences || (preferences.ready && preferences.preferences.offline));
   const dropCopy = !!preferences?.ready && !preferences.preferences.offline;
   const storage = useMemo(deviceStorage, []);
   const account = useMemo(
@@ -105,8 +130,8 @@ export function useNotesOffline(options: {
   const failed = Object.values(errors).some((error) => error !== undefined);
   // Read when a load fails, so a connection lost mid-session shows the latest saved copy.
   const snapshot = useMemo(
-    () => (failed && keepCopy ? readNotesSnapshot(storage, account) : undefined),
-    [storage, account, failed, keepCopy],
+    () => ((cached || failed) && keepCopy ? readNotesSnapshot(storage, account) : undefined),
+    [storage, account, failed, keepCopy, cached],
   );
   useEffect(() => {
     if (!dropCopy) return;
@@ -155,7 +180,7 @@ export function useNotesOffline(options: {
     [snapshot, partial, older],
   );
   const view = (list: NotesList, location: NoteLocation): NotesListView =>
-    device && isNetworkFailure(errors[location])
+    device && (isNetworkFailure(errors[location]) || (cached && errors[location] === undefined))
       ? {
           ...list,
           data: device.notes.filter((note) => note.location === location),
@@ -297,9 +322,8 @@ export function useNotesOffline(options: {
                 entry.id,
                 (sent) => {
                   // Whatever the drain writes about this entry next keeps the addresses too.
-                  entry.pictures = sent;
-                  entry.tries = undefined;
-                  updateQueuedCapture(storage, entry);
+                  const changes = { pictures: sent, tries: undefined };
+                  if (updateQueuedCapture(storage, entry, changes)) Object.assign(entry, changes);
                 },
               ),
             unreachable: isNetworkFailure,
@@ -412,17 +436,23 @@ export function useNotesOffline(options: {
     if (!storage) return;
     // The addresses of pictures already in the other storage are of no use here.
     const kept = entry.pictures?.map(({ src: _src, ...picture }) => picture);
-    const moved = await alone(() =>
-      updateQueuedCapture(storage, {
-        ...entry,
-        podRoot: session.storageUrl,
-        error: undefined,
-        tries: undefined,
-        ...(kept ? { pictures: kept } : {}),
-      }),
-    );
-    if (!moved) throw new Error("Another tab is sending notes");
-    reload();
+    try {
+      const moved = await alone(() => {
+        if (
+          session.active?.() === false ||
+          !updateQueuedCapture(storage, entry, {
+            podRoot: session.storageUrl,
+            error: undefined,
+            tries: undefined,
+            ...(kept ? { pictures: kept } : {}),
+          })
+        )
+          throw new Error("Couldn't change the storage for this note");
+      });
+      if (!moved) throw new Error("Another tab is sending notes");
+    } finally {
+      reload();
+    }
     if (latestOnline.current) await drain();
   };
 
@@ -431,9 +461,12 @@ export function useNotesOffline(options: {
     if (!storage || draining.current) return;
     let removed: boolean;
     try {
-      removed = await alone(() => removeQueuedCapture(storage, entry));
+      removed = await alone(() => {
+        if (session.active?.() === false || !removeQueuedCapture(storage, entry))
+          throw new Error("Couldn't remove this capture");
+      });
     } catch {
-      // The browser refused the lock: nothing was removed (review F5).
+      reload();
       toast.error("This note couldn't be discarded. Try again.");
       return;
     }
@@ -446,8 +479,13 @@ export function useNotesOffline(options: {
       action: {
         label: "Undo",
         onClick: () => {
-          const { version: _version, error: _error, ...rest } = entry;
-          enqueueCapture(storage, rest);
+          try {
+            if (session.active?.() === false) throw new Error("The account changed");
+            restoreQueuedCapture(storage, entry);
+            if (latestOnline.current) scheduleRetry();
+          } catch {
+            toast.error("Couldn't restore this note on this device.");
+          }
           reload();
         },
       },
@@ -456,6 +494,7 @@ export function useNotesOffline(options: {
 
   return {
     lists: views,
+    cached,
     writeCopy,
     dropCopy,
     fromDevice,

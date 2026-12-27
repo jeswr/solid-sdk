@@ -346,7 +346,7 @@ export function NoteCard({
               <IconButton
                 label="Delete forever"
                 variant="ghost"
-                disabled={busy || pending}
+                disabled={busy || pending || connection !== "online"}
                 onClick={() => setDeleting(note)}
               >
                 <Trash2 size={17} aria-hidden="true" />
@@ -498,6 +498,7 @@ export function NoteCard({
       )}
       {deleting && (
         <ConfirmDialog
+          permanent
           title="Delete forever"
           description="This note will be permanently deleted from your pod."
           close={() => setDeleting(undefined)}

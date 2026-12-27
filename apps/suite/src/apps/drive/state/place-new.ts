@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** For the apps: puts a document that was started from a Drive folder into that folder. */
@@ -8,15 +9,16 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../lib/client/client";
 import { mayAddTo } from "../lib/documents/rules";
 import { isAnswer, placeDocument } from "../lib/documents/shortcuts";
-import { noteFolderSharing } from "./folder-sharing";
+import { offerPlacement } from "./placement-offers";
 
 export async function placeNewDocument(
   session: PodSession,
   folderRef: string,
   url: string,
-  openShare?: () => void,
+  title?: string,
 ): Promise<"added" | "retry" | "unavailable"> {
-  if (session.active?.() === false) return "retry";
+  const mayFinish = () => (session.canFinishSave ?? session.active)?.() !== false;
+  if (!mayFinish()) return "retry";
   let valid = false;
   try {
     const folder = decodeRef(folderRef);
@@ -36,15 +38,28 @@ export async function placeNewDocument(
       webId,
       fetch: createPodScopedFetch(storageUrl, { fetch: session.fetch }),
     });
-    const { already } = await placeDocument(client, folder, { url });
-    // A link and its target have separate access rules. Reading them is optional
-    // and must never delay or repeat a successful placement.
-    if (!already && session.active?.() !== false)
-      void noteFolderSharing(session, folder, 1, openShare);
+    const made = await placeDocument(client, folder, { url, title });
+    // A link and its target have separate access rules. Offering to share the document
+    // must never delay or repeat a successful placement.
+    if (!made.already)
+      void offerPlacement(session, folder, [
+        { url, shortcut: made.url, name: title || "Untitled document", app: "docs" },
+      ]);
     return "added";
   } catch (error) {
-    if (session.active?.() === false) return "retry";
-    toast.error("Your document is saved, but couldn't be added to the folder you started it in.");
+    if (!mayFinish()) return "retry";
+    toast.error("Your document is saved, but couldn't be added to the folder you started it in.", {
+      action: {
+        label: "Try again",
+        onClick: () => {
+          if (session.active?.() === false && !session.resume?.()) {
+            toast.error("Sign in to the same account and add the document from Drive.");
+            return;
+          }
+          void placeNewDocument(session, folderRef, url, title);
+        },
+      },
+    });
     return valid && !isAnswer(error) ? "retry" : "unavailable";
   }
 }

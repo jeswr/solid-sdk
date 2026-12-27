@@ -35,7 +35,11 @@ import { OverviewScreen } from "../src/apps/money/components/overview";
 import { ReportsScreen } from "../src/apps/money/components/reports";
 import { TransactionDialog } from "../src/apps/money/components/transaction-dialog";
 import { parseMoney as budgetAmount } from "../src/apps/money/lib/budget";
-import { type AccountType, createAccount } from "../src/apps/money/lib/data/accounts";
+import {
+  type AccountType,
+  createAccount,
+  deleteAccount,
+} from "../src/apps/money/lib/data/accounts";
 import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
@@ -894,6 +898,78 @@ it.each([
   expect(saved.account).toBe(
     change === "account" ? money.accounts.find((a) => a.label === "Savings")?.id : f.id,
   );
+});
+
+it("lets a quick expense choose the one remaining account when the selected one goes away", async () => {
+  const f = await setup();
+  const spare = await createAccount(f.session, "spare", {
+    name: "Spare",
+    type: "savings",
+    currency: "GBP",
+    openingBalance: "0",
+    date: money.today,
+  });
+  await act(() => money.refresh());
+  const close = vi.fn();
+  await screen(f, h(TransactionDialog, { open: true, onOpenChange: close }));
+  await fill("Amount (GBP)", "7.20");
+  await fill("Note (optional)", "Bus fare");
+  await select("Account", "Spare");
+  await deleteAccount(f.session, spare.id);
+  await act(() => money.refresh());
+  expect(money.accounts.map(({ id }) => id)).toEqual([f.id]);
+  await submit();
+  expect(close).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "can't read that account",
+  );
+  expect(field("Account").textContent).toBe("Choose an account");
+  expect(await allTransactions(f.session)).toHaveLength(1);
+  await select("Account", "Daily spending");
+  expect(field("Account").textContent).toBe("Daily spending");
+  expect(field("Amount (GBP)").value).toBe("7.20");
+  expect(field("Note (optional)").value).toBe("Bus fare");
+  await submit();
+  expect(close).toHaveBeenCalledWith(false);
+  expect(await allTransactions(f.session)).toContainEqual(
+    expect.objectContaining({ account: f.id, amount: "-7.20", description: "Expense\nBus fare" }),
+  );
+});
+
+it("locks a pending quick expense and reopens every field after a refused save", async () => {
+  const f = await setup();
+  const close = vi.fn();
+  await screen(f, h(TransactionDialog, { open: true, onOpenChange: close }));
+  await fill("Amount (GBP)", "7.20");
+  await fill("Note (optional)", "My last words");
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  f.intercept(async (input, init) => {
+    if (init?.method === "PUT" && String(input).endsWith(".ttl")) {
+      entered.resolve();
+      await release.promise;
+      return new Response(null, { status: 403 });
+    }
+    return f.pod.fetch(input, init);
+  });
+  await act(async () => {
+    must(document.querySelector('[role="dialog"] form')).dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await entered.promise;
+  });
+  const locked = () =>
+    ["Amount (GBP)", "Paid to", "Note (optional)"].every((label) => field(label).readOnly);
+  const pending = locked();
+  await act(async () => release.resolve());
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(money.saving).toBe(false);
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(field("Note (optional)").value).toBe("My last words");
+  expect(locked()).toBe(false);
+  expect(pending).toBe(true);
 });
 
 it.each([

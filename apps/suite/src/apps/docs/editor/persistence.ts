@@ -93,7 +93,7 @@ import { CollaborativeProvider, documentServices, type Services } from "./collab
 import { copyDocument } from "./copy";
 import { documentEdit } from "./document-edit";
 import { documentScopedFetch } from "./document-fetch";
-import { claimDraftStorage, draftMirrorName, placeDraft, withDraftLock } from "./drafts";
+import { claimDraftStorage, draftLock, draftMirrorName, placeDraft, withDraftLock } from "./drafts";
 import { baseExtensions } from "./extensions";
 import { hasUnconfirmedLocalState, loadPersistedLocalState } from "./local-state";
 import { updateMirrorMetadata } from "./mirror-metadata";
@@ -262,8 +262,6 @@ export class DocumentPersistence {
   private bytes = 0;
   notify = () => {};
   onCreated: (url: string) => void = () => {};
-  /** Only the mounted editor knows whether it can open sharing. */
-  shareFromFolder: (() => void) | undefined;
   constructor(
     readonly session: PodSession,
     readonly draftId: string = crypto.randomUUID(),
@@ -347,9 +345,9 @@ export class DocumentPersistence {
     // Test doubles of the copy may have no database.
     void mirror._db?.then(
       (database) =>
-        database?.addEventListener("versionchange", ({ newVersion }) => {
-          if (newVersion === null) this.copyDeleted();
-        }),
+        // Discarding first asks this connection to close, with an upgrade it then gives up
+        // (`closeWriters`). The deletion that follows is never announced to a closed connection.
+        database?.addEventListener("versionchange", () => this.copyDeleted()),
       () => {},
     );
     const save = mirror._storeUpdate;
@@ -1009,9 +1007,11 @@ export class DocumentPersistence {
     let pending: unknown;
     let cached: { webId: string; document: StoredDocument } | undefined;
     if (!recover || !url) {
-      this.local = this.createMirror(
-        url ? this.accountMirror(url) : draftMirrorName(this.session.webId, this.draftId),
-      );
+      const mirror = url
+        ? this.accountMirror(url)
+        : await draftMirrorName(this.session.webId, this.draftId, this.session.storageUrl, recover);
+      this.assertActive();
+      this.local = this.createMirror(mirror);
       await this.local.whenSynced;
       this.assertActive();
       if (!url) {
@@ -1751,7 +1751,7 @@ export class DocumentPersistence {
     this.tail = (
       this.creation === "created"
         ? write()
-        : withDraftLock(draftMirrorName(this.session.webId, this.draftId), write)
+        : withDraftLock(draftLock(this.session.webId, this.draftId), write)
     ).finally(() => {
       this.tail = undefined;
     });
@@ -1932,13 +1932,7 @@ export class DocumentPersistence {
           this.creation = "created";
           await this.linkMirror(stored.url, this.local.name);
           if (this.draftMirror)
-            await placeDraft(
-              this.session,
-              this.store,
-              this.draftMirror,
-              stored.url,
-              this.folderAction(stored.url),
-            );
+            await placeDraft(this.session, this.store, this.draftMirror, stored.url);
           this.onCreated(stored.url);
           if (stored.data.body !== snapshot.body || stored.data.title !== title) {
             writingSnapshot = true;
@@ -2252,20 +2246,10 @@ export class DocumentPersistence {
       this.asking = false;
     }
   }
-  private folderAction(url: string) {
-    if (!this.shareFromFolder) return undefined;
-    // Permissions and even the open document may change before the notice is clicked.
-    return () => {
-      if (this.session.active?.() === false) return;
-      if (this.stored?.url === url && this.shareFromFolder) this.shareFromFolder();
-      else toast("Open the document and choose Share.");
-    };
-  }
   /** Release the editor while pending writes retain their reconnect/retry owner. */
   release() {
     this.collaboration?.leave();
     this.onCreated = () => {};
-    this.shareFromFolder = undefined;
     this.notify = () => {
       if (
         !this.opened ||
@@ -2301,7 +2285,6 @@ export class DocumentPersistence {
     this.backgroundCleanup = undefined;
     this.notify = () => {};
     this.onCreated = () => {};
-    this.shareFromFolder = undefined;
     if (this.timer) clearTimeout(this.timer);
     this.destroyed = (async () => {
       // An incomplete open must never allocate resources after this teardown.

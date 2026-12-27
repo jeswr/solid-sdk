@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
@@ -10,9 +11,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/journal/demo/sample";
 import { openJournalData } from "../src/apps/journal/lib/data/store";
 import { createJournalDrafts } from "../src/apps/journal/lib/drafts";
+import { JOURNAL_REPLAY } from "../src/apps/journal/offline/entry";
 import { JournalProvider, useDrafts, useJournal } from "../src/apps/journal/state/journal-context";
 import { RELOAD_GAP_MS } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { ConnectionContext } from "../src/shell/sync/connection-state";
+import { EditContext, type EditSession } from "../src/shell/sync/edit-context";
 
 vi.mock("../src/apps/journal/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 vi.mock("../src/apps/journal/lib/data/store", () => ({ openJournalData: vi.fn() }));
@@ -489,4 +493,129 @@ it("says a draft is not kept when the browser blocks storage", async () => {
     vi.unstubAllGlobals();
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   }
+});
+
+it("opens on the device before verification, refreshes on reconnect and follows this journal's work", async () => {
+  const rows: { id: string; guard?: { tag: string } }[] = [];
+  let changed = () => {};
+  const outbox = {
+    ready: Promise.resolve(),
+    pending: () => rows,
+    localBody: vi.fn(async () => null),
+    on(_type: string, listener: () => void) {
+      changed = listener;
+      return () => {};
+    },
+  };
+  const edits = {
+    account: session,
+    signal: new AbortController().signal,
+    outbox,
+  } as unknown as EditSession;
+  let controller!: ReturnType<typeof useJournal>["controller"];
+  function Here() {
+    controller = useJournal().controller;
+    return <Probe />;
+  }
+  const show = (online: boolean) =>
+    act(async () =>
+      root.render(
+        <ConnectionContext.Provider
+          value={{
+            subscribe: () => () => {},
+            getSnapshot: () => (online ? "online" : "reconnecting"),
+          }}
+        >
+          <EditContext.Provider value={edits}>
+            <JournalProvider session={session} fallback={() => null}>
+              <Here />
+            </JournalProvider>
+          </EditContext.Provider>
+        </ConnectionContext.Provider>,
+      ),
+    );
+  await show(false);
+  expect(host.textContent).toBe("0 entries");
+  expect(openJournalData).not.toHaveBeenCalled();
+  expect(ensureSample).not.toHaveBeenCalled();
+  await show(true);
+  expect(store.initialize).toHaveBeenCalledOnce();
+  const reload = vi.spyOn(controller, "reload");
+  rows.push({ id: "other", guard: { tag: "tasks.intent.v1" } }, { id: "plain" });
+  await act(async () => changed());
+  expect(reload).not.toHaveBeenCalled();
+  rows.push({ id: "entry", guard: { tag: JOURNAL_REPLAY } });
+  await act(async () => changed());
+  expect(outbox.localBody).toHaveBeenCalledWith("entry");
+  expect(reload).toHaveBeenCalledOnce();
+  await act(async () => {
+    controller.save({ text: "Words", created: new Date() });
+    rows.pop();
+    changed();
+    expect(reload).toHaveBeenCalledOnce();
+    await controller.settled();
+  });
+  expect(reload).toHaveBeenCalledTimes(2);
+});
+
+it("reads already waiting entries when the queue opens after the journal", async () => {
+  const localBody = vi.fn(async () => null);
+  const editSession = {
+    account: session,
+    signal: new AbortController().signal,
+    outbox: {
+      ready: Promise.resolve(),
+      pending: () => [{ id: "restored", guard: { tag: JOURNAL_REPLAY } }],
+      on: () => () => {},
+      localBody,
+    },
+  } as unknown as EditSession;
+  const show = (edits: EditSession | null) =>
+    act(async () =>
+      root.render(
+        <ConnectionContext.Provider
+          value={{ subscribe: () => () => {}, getSnapshot: () => "offline" }}
+        >
+          <EditContext.Provider value={edits}>
+            <JournalProvider session={session} fallback={() => null}>
+              <Probe />
+            </JournalProvider>
+          </EditContext.Provider>
+        </ConnectionContext.Provider>,
+      ),
+    );
+  await show(null);
+  expect(host.textContent).toBe("0 entries");
+  await show(editSession);
+  expect(localBody).toHaveBeenCalledWith("restored");
+  expect(openJournalData).not.toHaveBeenCalled();
+});
+
+it("fences cached and in-flight photos when the account signs out", async () => {
+  const loading = Promise.withResolvers<Blob>();
+  let active = true;
+  const current = { ...session, active: () => active };
+  vi.mocked(store.photo)
+    .mockResolvedValueOnce(new Blob(["cached"]))
+    .mockReturnValueOnce(loading.promise);
+  let photo!: ReturnType<typeof useJournal>["photo"];
+  function PhotoProbe() {
+    photo = useJournal().photo;
+    return null;
+  }
+  await act(async () =>
+    root.render(
+      <JournalProvider session={current} fallback={() => null}>
+        <PhotoProbe />
+      </JournalProvider>,
+    ),
+  );
+  const url = `${store.container}one.png`;
+  await photo(url);
+  const second = photo(`${store.container}two.png`);
+  active = false;
+  loading.resolve(new Blob(["in flight"]));
+  await expect(second).rejects.toThrow();
+  await expect(photo(url)).rejects.toThrow();
+  expect(store.photo).toHaveBeenCalledTimes(2);
 });

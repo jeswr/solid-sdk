@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -18,6 +19,7 @@ const fixture = vi.hoisted(() => ({
   account: {
     active: { id: "one", kind: "demo", storageUrl: "https://example.org/" },
     status: "ready",
+    unverified: false,
     isActiveAccount: (id: string): boolean => fixture.account.active.id === id,
   },
   settings: { preferences: { offline: true, offlineHintSeen: true }, ready: true, update: vi.fn() },
@@ -85,6 +87,7 @@ beforeEach(() => {
   sessionStorage.clear();
   fixture.state = "online";
   fixture.account.active.id = "one";
+  fixture.account.unverified = false;
   fixture.settings.preferences.offline = true;
   fixture.settings.ready = true;
   fixture.pathname = "/drive/my";
@@ -604,4 +607,34 @@ it("keeps a later page name when an earlier one unmounts, and absorbs a failed f
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
     { href: "/notifications", title: "Second name" },
   ]);
+});
+
+it("keeps changes waiting and refuses online-only actions while sign-in is unchecked", async () => {
+  const adapter = localOutboxFactory("unchecked");
+  const reconnect = vi.spyOn(adapter, "reconnected");
+  fixture.account.active.kind = "solid";
+  fixture.account.unverified = true;
+  fixture.session = { storage: {}, adapter };
+  const tree = () => h(OfflineProvider, { children: h(Snapshot) });
+  const view = render(tree());
+  expect(screen.getByTestId("snapshot").textContent).toBe('{"online":false,"disabled":true}');
+  await connection("offline");
+  await tick(510);
+  expect(screen.getByRole("status").textContent).toBe("You're offline");
+  await connection("online");
+  await tick(510);
+  expect(screen.getByRole("status").textContent).toBe("Reconnecting…");
+  expect(reconnect).not.toHaveBeenCalled();
+  fixture.account.unverified = false;
+  view.rerender(tree());
+  expect(reconnect).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("snapshot").textContent).toBe('{"online":true,"disabled":false}');
+});
+
+it("drops a scheduled history write if the account changes before React can clean it up", async () => {
+  render(h(OfflineProvider, { children: h(Snapshot) }));
+  fixture.account.active.id = "two";
+  await tick();
+  expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
+  expect(localStorage.getItem("suite.recent.v1.two")).toBeNull();
 });

@@ -20,11 +20,11 @@ export function useMedia(query: string) {
  * Both choices go through the same image checks and description form. */
 export function useNotePictures() {
   const input = useRef<HTMLInputElement>(null);
-  const phone = useMedia("(max-width: 639px) and (pointer: coarse)");
+  const touch = useMedia("(pointer: coarse)");
   const browse = () => chooseFiles(input.current, { maxBytes: 20 * 1024 * 1024 });
   return {
     input,
-    add: phone ? () => input.current?.click() : browse,
-    browse: phone ? browse : undefined,
+    add: touch ? () => input.current?.click() : browse,
+    browse: touch ? browse : undefined,
   };
 }

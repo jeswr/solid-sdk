@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
@@ -15,7 +16,11 @@ import { useContext, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { podCapabilities, sharePodDescription } from "../src/lib/session/pod-client";
 import type { SearchResponse, SearchSource } from "../src/shell/lib/search-results";
-import { ShellSearchProvider, useShellSearchSource } from "../src/shell/search/search-context";
+import {
+  ShellSearchProvider,
+  useAppSearchItems,
+  useShellSearchSource,
+} from "../src/shell/search/search-context";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import type { SuiteAccount } from "../src/shell/session/types";
@@ -257,6 +262,104 @@ it("disposes on account switch and sign-out, resets visible results, and fences 
     source: "local",
     serverSearch: false,
   });
+});
+
+function OpenDocs({ title }: { title: string }) {
+  useAppSearchItems(alice.webId, "docs", [
+    { id: `${alice.storageUrl}plan.ttl`, title, type: "document", app: "docs", href: "/docs" },
+  ]);
+  return null;
+}
+const withDocs = (title: string) =>
+  h(ShellSearchProvider, { children: h("div", null, h(Consumer), h(OpenDocs, { title })) });
+const docsPlans = (index = source) => index.search("plan", { signal: signal(), scope: "docs" });
+
+it("retires loaded titles, pending queries and search fetches with the provider", async () => {
+  const view = render(withDocs("Private plan"));
+  const previous = source;
+  await source.search("plan", { signal: signal() });
+  const send = vi.mocked(createPodClient).mock.calls[0]?.[0].fetch;
+  if (!send) throw new Error("Missing storage fetch");
+  const pending = docsPlans(previous);
+  view.unmount();
+  await expect(pending).rejects.toThrow();
+  await expect(docsPlans(previous)).rejects.toThrow();
+  await expect(send(alice.storageUrl)).rejects.toThrow();
+});
+
+it("checks for an ended sign-in even before React receives the account change", async () => {
+  let version = 1;
+  accounts.current = {
+    ...accounts.current,
+    sessionVersion: version,
+    isActiveAccount: (id, expected) => id === alice.id && expected === version,
+  };
+  const view = render(withDocs("Private plan"));
+  const previous = source;
+  await source.search("plan", { signal: signal() });
+  const send = vi.mocked(createPodClient).mock.calls[0]?.[0].fetch;
+  if (!send) throw new Error("Missing storage fetch");
+  const pending = docsPlans(previous);
+  ++version;
+  await expect(pending).rejects.toThrow();
+  await expect(send(alice.storageUrl)).rejects.toThrow();
+  // A sign-out and sign-in to the same storage can be batched into one render.
+  accounts.current = { ...accounts.current, sessionVersion: version };
+  view.rerender(tree());
+  await expect(docsPlans(previous)).rejects.toThrow();
+  expect((await docsPlans()).results).toEqual([]);
+});
+
+it.each([
+  true,
+  false,
+])("forgets loaded items when the same WebID changes storage (app open %s)", async (open) => {
+  const view = render(withDocs("Private plan"));
+  if (!open) view.rerender(tree());
+  expect((await docsPlans()).results.map((row) => row.title)).toEqual(["Private plan"]);
+  const previous = source;
+  const other = { ...alice, storageUrl: bob.storageUrl };
+  accounts.current = { ...accounts.current, active: other };
+  discover(storage(other));
+  view.rerender(open ? withDocs("Private plan") : tree());
+  expect((await docsPlans()).results).toEqual([]);
+  await expect(docsPlans(previous)).rejects.toThrow();
+  view.rerender(withDocs("Second plan"));
+  expect((await docsPlans()).results.map((row) => row.title)).toEqual(["Second plan"]);
+});
+
+it("a list held by a closed app cannot return after expiry or answer through its old source", async () => {
+  const view = render(withDocs("Private plan"));
+  view.rerender(tree());
+  const previous = source;
+  accounts.current = { ...accounts.current, status: "expired" };
+  view.rerender(tree());
+  expect((await docsPlans()).results).toEqual([]);
+  await expect(docsPlans(previous)).rejects.toThrow();
+  accounts.current = { ...accounts.current, status: "ready" };
+  view.rerender(tree());
+  expect((await docsPlans()).results).toEqual([]);
+});
+
+it("ignores a delete that finishes after another storage has loaded its own list", async () => {
+  let finish!: (response: Response) => void;
+  vi.mocked(accounts.current.fetch).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const view = render(withDocs("Private plan"));
+  const pending = appFetch(`${alice.storageUrl}plan.ttl`, { method: "DELETE" });
+  const other = { ...alice, storageUrl: bob.storageUrl };
+  accounts.current = { ...accounts.current, active: other };
+  discover(storage(other));
+  view.rerender(withDocs("Second plan"));
+  await act(async () => {
+    finish(new Response(null, { status: 204 }));
+    await pending;
+  });
+  expect((await docsPlans()).results.map((row) => row.title)).toEqual(["Second plan"]);
 });
 
 it("ignores a server response delivered after switching accounts even when fetch ignores abort", async () => {

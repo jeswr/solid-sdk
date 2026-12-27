@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // People with real accounts and pods on the live harness's Solid server. Nothing here injects a
 // session: signing in always goes through the suite's own button and the server's login page.
@@ -118,8 +119,9 @@ const track = (page: Page) => {
     });
 };
 
-/** The same journeys on a phone's screen, with touch: SUITE_E2E_PHONE=1. */
+/** Live journeys create their own contexts, outside Playwright's project viewport. */
 export const PHONE = process.env.SUITE_E2E_PHONE === "1";
+const phoneWidth = Number(process.env.SUITE_E2E_PHONE_WIDTH ?? 390);
 
 export async function newContext(browser: Browser, options: { width?: number } = {}) {
   const context = await browser.newContext({
@@ -129,7 +131,7 @@ export async function newContext(browser: Browser, options: { width?: number } =
     // This machine's own certificate is self-signed.
     ignoreHTTPSErrors: (HOST?.suite ?? SUITE_ORIGIN) === SUITE_ORIGIN,
     reducedMotion: "reduce",
-    viewport: { width: options.width ?? (PHONE ? 390 : 1280), height: PHONE ? 844 : 900 },
+    viewport: { width: options.width ?? (PHONE ? phoneWidth : 1280), height: PHONE ? 844 : 900 },
     ...(PHONE && { hasTouch: true, isMobile: true }),
   });
   // Tests that run side by side share the computer's clipboard, so one could paste another's link.

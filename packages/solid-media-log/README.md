@@ -181,6 +181,16 @@ The app runs imports as one cancellable job, publishes optimistic additions toge
 six items per batch, reports counts, and emits one summary toast. Cancelling stops new batches;
 already-started writes are allowed to settle and stay in the library. Formula-like review/title text stays inert.
 
+`serializeMediaListsCsv` writes a separate CSV for collections, including empty lists, list
+descriptions, positions and notes. It leaves out reviews, private notes and sharing rules.
+`parseMediaListsCsv` reads that CSV and Letterboxd list exports, with up to 50,000 rows per
+file and 2,000 titles per list. The column names identify the format. Positions restore the
+order even after a spreadsheet sorts the rows. `mediaListNameKey` ignores case and accents
+when checking for duplicates. A suffix keeps otherwise identical names apart on export.
+Choose the shelf and list files together to reconnect their titles. The app checks the
+current shelf and lists first, finishes saving the shelf, then creates each new list in turn.
+Titles without a matching work stay on the list by name. They add no entry to the shelf.
+
 `mediaStats(entries, year)` counts only dated finished logs. It groups TV episodes with TV,
 uses only rated completions in the average, and does not invent dates or distribute repeat
 counts across months. Charts and tables are app presentation.

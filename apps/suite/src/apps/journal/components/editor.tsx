@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -41,6 +42,7 @@ import { flushSync } from "react-dom";
 import { escapeSuggestionsFirst, TagField } from "@/apps/bookmarks/components/tag-field";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { chooseFiles } from "@/shell/pickers/pick";
+import { type JournalDraft, sameDraft } from "../lib/drafts";
 import { dayName, entryPlaces, entryTags, promptFor, timeOfDay } from "../lib/entries";
 import { applyStyle, continueLine, type TextEdit, type TextStyle } from "../lib/format";
 import { preparePhoto } from "../lib/prepare-photo";
@@ -141,7 +143,7 @@ export function Editor({
   const [preview, setPreview] = useState(false);
   const [dating, setDating] = useState(false);
   const [error, setError] = useState("");
-  const [found] = useState(() => (start ? drafts.stored(id)?.updated : undefined));
+  const [found] = useState(() => (start ? drafts.stored(id) : undefined));
   const [kept, setKept] = useState(start ? found !== undefined : undefined);
   /** The version of the stored draft this editor last read or wrote. */
   const written = useRef(found);
@@ -175,13 +177,18 @@ export function Editor({
       !next.images.length &&
       ![next.title, next.text, next.location, next.weather].some((text) => text.trim());
     const stored = drafts.stored(draftId.current);
-    if (stored && stored.updated !== written.current) {
+    if (stored && !sameDraft(stored, written.current)) {
       draftId.current = crypto.randomUUID();
+      written.current = undefined;
       moved(draftId.current);
       setForked(true);
     }
     if (empty || (!stale && JSON.stringify(next) === JSON.stringify(opening))) {
-      drafts.remove(draftId.current);
+      if (written.current && !drafts.remove(draftId.current, written.current)) {
+        setError("This browser couldn't remove the earlier draft. Check it before you leave.");
+        setKept(false);
+        return;
+      }
       written.current = undefined;
       setKept(undefined);
       return;
@@ -191,27 +198,28 @@ export function Editor({
     if (Number.isFinite(chosen.getTime())) created.current = chosen;
     const editing = entry?.etag ? { url: entry.url, etag: entry.etag } : undefined;
     const updated = Date.now();
-    const done = drafts.put({
+    const draft: JournalDraft = {
       ...rest,
       id: draftId.current,
       created: created.current.toISOString(),
       updated,
       ...(mood ? { mood } : {}),
       ...(editing ? { entry: editing } : {}),
-    });
-    if (done) written.current = updated;
+    };
+    const done = drafts.put(draft, stored ? (written.current ?? null) : null);
+    if (done) written.current = draft;
     setKept(done);
   };
   useEffect(() => {
     // Closed here and continued in another tab: show what that tab wrote.
-    const stored = open ? drafts.stored(draftId.current) : undefined;
-    if (!stored || stored.updated === written.current) return;
-    written.current = stored.updated;
+    const stored = open && kept !== false ? drafts.stored(draftId.current) : undefined;
+    if (!stored || sameDraft(stored, written.current)) return;
+    written.current = stored;
     created.current = new Date(stored.created);
     latest.current.fields = fieldsOf(stored, created.current);
     setFields(latest.current.fields);
     setKept(true);
-  }, [open, drafts]);
+  }, [open, drafts, kept]);
   const onlyHere = photos.length > 0 || preparing > 0 || kept === false;
   useEffect(() => (onlyHere ? warnBeforeLeaving() : undefined), [onlyHere]);
   const unfinished =
@@ -282,11 +290,11 @@ export function Editor({
       );
       // The draft stays in this browser until the pod has the entry.
       const draft = draftId.current;
-      const version = written.current;
+      const sent = written.current;
       drafts.send(draft);
-      controller.save(data, entry, photos, () => drafts.remove(draft, version), {
+      controller.save(data, entry, photos, () => drafts.remove(draft, sent ?? null), {
         draft,
-        version,
+        version: sent?.updated,
         // Written over an older version than the one shown: the pod must refuse it, so the
         // person can choose, rather than follow this page's own later save.
         exact: !!entry && entries.find((item) => item.url === entry.url)?.etag !== entry.etag,

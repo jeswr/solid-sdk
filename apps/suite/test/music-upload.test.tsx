@@ -11,6 +11,8 @@ import { createPlaybackStore, PlaybackContext } from "../src/apps/music/playback
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { AccountsContext } from "../src/shell/session/accounts-context";
+import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import { sampleWav } from "./music-wav";
 
 const push = vi.hoisted(() => vi.fn());
@@ -41,7 +43,10 @@ function wav(seed: number): ArrayBuffer {
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.useRealTimers());
 
-async function open(wrap = (fetch: typeof globalThis.fetch) => fetch) {
+async function open(
+  wrap = (fetch: typeof globalThis.fetch) => fetch,
+  accounts: AccountsContextValue | null = null,
+) {
   const pod = createDemoPod({ root });
   const session = {
     ...owner,
@@ -52,10 +57,14 @@ async function open(wrap = (fetch: typeof globalThis.fetch) => fetch) {
     subscribe: () => () => {},
   } as unknown as PodSession;
   const ui = await mount(
-    h(MusicProvider, {
-      session,
-      children: h(AddMusicProvider, { children: h("div", null, h(Probe), h(AddMusicFiles)) }),
-    }),
+    h(
+      AccountsContext,
+      { value: accounts },
+      h(MusicProvider, {
+        session,
+        children: h(AddMusicProvider, { children: h("div", null, h(Probe), h(AddMusicFiles)) }),
+      }),
+    ),
   );
   await vi.waitFor(async () => {
     await act(async () => {});
@@ -148,6 +157,52 @@ it("goes on with its window closed, and then says how it went", async () => {
     await act(async () => {});
     expect(toasts.success).toHaveBeenCalledWith("Added 1 song.");
   });
+});
+
+it.each([
+  "finish",
+  "details",
+])("ignores an upload's late %s after an account switch", async (when) => {
+  let live = true;
+  const accounts = {
+    active: { id: "owner" },
+    sessionVersion: 7,
+    isActiveAccount: (id: string, version: number) => live && id === "owner" && version === 7,
+  } as AccountsContextValue;
+  const pending = Promise.withResolvers<void>();
+  const { ui } = await open(
+    (fetch) => async (input, init) => {
+      if (init?.method === "PUT") await pending.promise;
+      return fetch(input, init);
+    },
+    accounts,
+  );
+  await click(ui.host.querySelector("button") as HTMLButtonElement);
+  await choose([
+    new File([wav(1)], "One.wav", { type: "audio/wav" }),
+    new File(["not music"], "Private.mp3", { type: "audio/mpeg" }),
+  ]);
+  await click(
+    dialog().querySelector(
+      'button[aria-label="Close"], [data-slot="dialog-close"]',
+    ) as HTMLButtonElement,
+  );
+  expect(music.adding).toBeDefined();
+  live = when === "details";
+  pending.resolve();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(music.added).toBeDefined();
+  });
+  if (when === "finish") expect(toasts.error).not.toHaveBeenCalled();
+  else {
+    expect(toasts.error).toHaveBeenCalledOnce();
+    live = false;
+    const options = toasts.error.mock.calls[0]?.[1] as { action: { onClick(): void } };
+    await act(() => options.action.onClick());
+    expect(dialog()).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+  }
 });
 
 it("goes on after Music has closed, shows how far it is, and says there how it went", async () => {
@@ -337,7 +392,144 @@ it("stores a file again that went while its song was being added", async () => {
   });
   expect(unsure).toMatchObject({ added: { length: 1 }, failed: [] });
   // Without its file the song can't be played, so that isn't a success.
-  expect((await again(true)).failed).toMatchObject([{ problem: "failed" }]);
+  const failed = await again(true);
+  expect(failed.failed).toMatchObject([{ problem: "failed" }]);
+  expect([failed.added, failed.existing]).toEqual([[], []]);
+  const retry = failed.failed.map(({ file }) => file);
+  const calls: string[] = [];
+  const repaired = await importMusic(retry, {
+    ...options,
+    needed: async ([url]) => {
+      calls.push(`needed ${url}`);
+    },
+    fetch: async (input, init) => {
+      if (init?.method === "PUT" && urls.includes(String(input))) calls.push(`write ${input}`);
+      return pod.fetch(input, init);
+    },
+  });
+  expect(repaired).toMatchObject({ added: [song?.id], existing: [], failed: [] });
+  expect(calls).toEqual(urls.flatMap((url) => [`needed ${url}`, `write ${url}`]));
+  for (const url of urls) expect((await pod.fetch(url)).status).toBe(200);
+  expect((await loadLibrary(pod.fetch, root)).tracks).toHaveLength(1);
+});
+
+it("counts neither copy as present after a failed repair, and repairs missing song, cover and words exactly once", async () => {
+  const pod = createDemoPod({ root });
+  const file = {
+    path: "Album/Tune.wav",
+    type: "audio/wav",
+    read: async () => wav(8),
+    tags: { title: "Tune", artist: "Mara", album: "Album" },
+    cover: async () => ({ type: "image/jpeg" as const, bytes: new Uint8Array([1, 2, 3]) }),
+    lyrics: async () => "[00:00.00]Another song",
+  };
+  const options = { fetch: pod.fetch, storage: root, owner };
+  const first = await importMusic([file], options);
+  const { models } = await loadLibrary(pod.fetch, root);
+  const urls = [
+    models.tracks[0]?.contentUrl,
+    models.albums[0]?.imageUrl,
+    models.tracks[0]?.lyricsUrl,
+  ] as string[];
+  expect(urls.every(Boolean)).toBe(true);
+  const { removeTracks } = await import("../src/apps/music/lib/data/catalog");
+  await removeTracks(pod.fetch, root, new Set(first.added));
+  const copies = [file, { ...file, path: "Album/Copy.wav" }];
+  let committed = false;
+  const needed = vi.fn(async (_urls: readonly string[]) => {});
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (committed && urls.includes(String(input)) && init?.method === "PUT")
+      return new Response(null, { status: 503 });
+    return pod.fetch(input, init);
+  };
+  const added = await importMusic(copies, {
+    ...options,
+    needed,
+    fetch,
+    commit: async (save) => {
+      for (const url of urls) await pod.fetch(url, { method: "DELETE" });
+      await save();
+      committed = true;
+    },
+  });
+  expect(added).toMatchObject({
+    added: [],
+    existing: [],
+    failed: [{ problem: "failed" }, { problem: "failed" }],
+  });
+  expect(needed.mock.calls.map(([urls]) => urls)).toEqual([...urls.map((url) => [url]), [urls[0]]]);
+  const retry = added.failed.map(({ file }) => file);
+  const stillMissing = await importMusic(retry, { ...options, fetch });
+  expect(stillMissing).toMatchObject({
+    added: [],
+    existing: [],
+    failed: [{ problem: "failed" }, { problem: "failed" }],
+  });
+  for (const method of ["HEAD", "PUT"]) {
+    const scheduled = await importMusic([file], {
+      ...options,
+      fetch: async (input, init) =>
+        init?.method === method && String(input) === urls[0]
+          ? new Response(null, { status: 202 })
+          : pod.fetch(input, init),
+    });
+    expect(scheduled).toMatchObject({ added: [], existing: [], failed: [{ problem: "failed" }] });
+    expect(pod.has(urls[0] as string)).toBe(false);
+  }
+  for (const problem of ["offline", "denied"]) {
+    const unavailable = await importMusic([file], {
+      ...options,
+      fetch: async (input, init) => {
+        if (init?.method === "HEAD" && String(input) === urls[0]) {
+          if (problem === "offline") throw new TypeError("no answer");
+          return new Response(null, { status: 403 });
+        }
+        return pod.fetch(input, init);
+      },
+    });
+    expect(unavailable).toMatchObject({ added: [], existing: [], failed: [{ problem }] });
+  }
+  needed.mockClear();
+  const done = await importMusic(retry, { ...options, needed });
+  expect(done).toMatchObject({ added: first.added, existing: first.added, failed: [] });
+  expect(needed.mock.calls.map(([urls]) => urls)).toEqual(urls.map((url) => [url]));
+  for (const url of urls) expect((await pod.fetch(url)).status).toBe(200);
+  const again = await importMusic([file], options);
+  expect(again).toMatchObject({ added: [], existing: first.added, failed: [] });
+  // A later copy with no sidecar (or a different format) can't replace the linked cover.
+  const { cover: _, ...withoutCover } = file;
+  for (const copy of [
+    withoutCover,
+    { ...file, cover: async () => ({ type: "image/png" as const, bytes: new Uint8Array([9]) }) },
+  ]) {
+    expect(await importMusic([copy], options)).toMatchObject({
+      added: [],
+      existing: first.added,
+      failed: [],
+    });
+  }
+  expect(new Uint8Array(await (await pod.fetch(urls[1] as string)).arrayBuffer())).toEqual(
+    new Uint8Array([1, 2, 3]),
+  );
+});
+
+it("uses the app's name for an upload in the phone app", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  const held = Promise.withResolvers<void>();
+  try {
+    const { ui } = await open((fetch) => async (input, init) => {
+      if (init?.method === "PUT" && String(input).endsWith(".wav")) await held.promise;
+      return fetch(input, init);
+    });
+    await click(ui.host.querySelector("button") as HTMLButtonElement);
+    await choose([new File([wav(1)], "One.wav", { type: "audio/wav" })]);
+    await vi.waitFor(() => expect(dialog().textContent).toContain("Keep the app open"));
+    expect(dialog().textContent).not.toMatch(/browser|this tab/iu);
+  } finally {
+    held.resolve();
+    vi.unstubAllEnvs();
+  }
+  await said("Added 1 song.");
 });
 
 it("stops when asked, and says which files are left", async () => {

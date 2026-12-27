@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button } from "@jeswr/suite-ui";
@@ -17,13 +18,20 @@ export function DraftActions({
   discard: () => void;
 }) {
   const [asking, setAsking] = useState<boolean>();
+  const reviewed = useRef(discard);
   const second = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (asking !== undefined) second.current?.focus();
   }, [asking]);
   return asking ? (
     <div key="asking" className="jn-step">
-      <Button variant="destructive" onClick={discard}>
+      <Button
+        variant="destructive"
+        onClick={() => {
+          setAsking(false);
+          reviewed.current();
+        }}
+      >
         Discard for good
       </Button>
       <Button ref={second} variant="outline" onClick={() => setAsking(false)}>
@@ -33,7 +41,14 @@ export function DraftActions({
   ) : (
     <div key="offer" className="jn-step">
       <Button onClick={resume}>{resumeLabel}</Button>
-      <Button ref={second} variant="ghost" onClick={() => setAsking(true)}>
+      <Button
+        ref={second}
+        variant="ghost"
+        onClick={() => {
+          reviewed.current = discard;
+          setAsking(true);
+        }}
+      >
         Discard
       </Button>
     </div>

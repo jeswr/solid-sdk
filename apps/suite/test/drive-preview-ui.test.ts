@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { useState } from "react";
@@ -487,6 +488,25 @@ it("offers the download when the browser can't draw a picture", async () => {
     [...view.host.querySelectorAll("button")].map((button) => button.textContent?.trim()),
   ).toEqual(["Download"]);
   await view.unmount();
+});
+
+it("offers Save on the phone app when the device can't display a picture", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  try {
+    client.read.mockResolvedValue(new Blob(["heic"], { type: "image/heic" }));
+    const view = await mount(
+      h(PreviewBody, { item: { ...item, name: "IMG_1.heic", contentType: "image/heic" } }),
+    );
+    await act(async () => {
+      view.host.querySelector("img.drv-stage-image")?.dispatchEvent(new Event("error"));
+    });
+    expect(view.host.textContent).toContain("This device can't show the picture.");
+    expect(view.host.textContent).not.toMatch(/browser|Download/i);
+    expect(view.host.querySelector("button")?.textContent?.trim()).toBe("Save");
+    await view.unmount();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 // WebKit left every PDF preview blank: a blob frame inherits the site's ban on being framed.
