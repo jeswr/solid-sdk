@@ -157,6 +157,59 @@ it("compacts during live editing and relays previously unseen log edits", async 
   expect(reopened.doc.getText().toString()).toBe("Live and logged");
 });
 
+it("keeps the selection and formatting when cursors connect and disconnect", async () => {
+  const { storage, container } = await makeStorage();
+  const local = client({ storage }, container);
+  await local.whenSynced;
+  const editor = new Editor({
+    element: document.body.appendChild(document.createElement("div")),
+    extensions: editorExtensions(local.doc, fetch),
+  });
+  editors.push(editor);
+  const session = { webId: "https://pod.example/profile#me", displayName: "Writer" };
+  const presence = () =>
+    render(
+      <DocumentPresence awareness={local.provider.awareness} session={session} editor={editor} />,
+    );
+  editor.commands.insertContent("Selected text");
+  editor.commands.selectAll();
+  const all = editor.state.selection.toJSON();
+  const view = presence();
+  expect(editor.state.selection.toJSON()).toEqual(all);
+  editor.commands.setFontFamily("Georgia, serif");
+  expect(editor.state.selection.toJSON()).toEqual(all);
+  view.unmount();
+  expect(editor.state.selection.toJSON()).toEqual(all);
+  editor.commands.setFontSize("14pt");
+  const again = presence();
+  editor.commands.setColor("red");
+  again.unmount();
+  expect(editor.state.selection.toJSON()).toEqual(all);
+  expect(editor.state.doc.firstChild?.firstChild?.marks[0]?.attrs).toMatchObject({
+    fontFamily: "Georgia, serif",
+    fontSize: "14pt",
+    color: "red",
+  });
+  editor.commands.setTextSelection({ from: 2, to: 5 });
+  const range = presence();
+  expect(editor.state.selection).toMatchObject({ from: 2, to: 5 });
+  range.unmount();
+  editor.commands.setTextSelection(3);
+  editor.commands.toggleBold();
+  const caret = presence();
+  expect(editor.isActive("bold")).toBe(true);
+  caret.unmount();
+  expect(editor.isActive("bold")).toBe(true);
+  editor.commands.setContent("<p>Map</p><hr><p>More</p>");
+  editor.commands.setNodeSelection(5);
+  const selected = editor.view.nodeDOM(5);
+  const item = presence();
+  expect(editor.view.nodeDOM(5)).toBe(selected);
+  item.unmount();
+  expect(editor.state.selection.toJSON()).toEqual({ type: "node", anchor: 5 });
+  expect(editor.view.nodeDOM(5)).toBe(selected);
+});
+
 it("8: live editors converge, undo stays local, cursors and avatars clear, socket loss persists and reconnects", async () => {
   const { storage: plain, container } = await makeStorage();
   const storage = withRealtime(plain, relay.endpoint);

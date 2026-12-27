@@ -3,10 +3,11 @@
 "use client";
 import { PresenceAvatars, presenceColour } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
-import { yCursorPlugin, yCursorPluginKey } from "@tiptap/y-tiptap";
+import { yCursorPlugin } from "@tiptap/y-tiptap";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Awareness, livePerson, presenceNews } from "@/lib/live/presence";
 import type { PodSession } from "@/lib/session/pod-session";
+import { setCursors } from "../editor/cursors";
 import { liveCursor } from "../lib/editor/live-cursor";
 
 /** How long a name stands beside a cursor that has moved. */
@@ -153,11 +154,11 @@ export function DocumentPresence({
       },
     });
     const cursors = editor && !editor.isDestroyed ? remoteCursors(awareness) : undefined;
-    if (cursors) editor?.registerPlugin(cursors.plugin);
+    if (cursors && editor) setCursors(editor, cursors.plugin);
     return () => {
       awareness.off("change", update);
       cursors?.stop();
-      if (editor && !editor.isDestroyed) editor.unregisterPlugin(yCursorPluginKey);
+      if (cursors && editor && !editor.isDestroyed) setCursors(editor, null);
       awareness.setLocalState(null);
       setPeople([]);
     };
