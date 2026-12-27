@@ -83,17 +83,18 @@ export function ImageCleanup({
   const busy = phase.kind === "scanning" || phase.kind === "deleting";
   const scan = async () => {
     const current = ++request.current;
+    const stillOpen = () => current === request.current && session.active?.() !== false;
     setPhase({ kind: "scanning" });
     setSearched(0);
     try {
       const plan = await store.imageCleanup.scan(unsaved, waiting, (files) => {
         // Often enough to show that it goes on, seldom enough to be listened to.
-        if (current === request.current && files % 100 === 0) setSearched(files);
+        if (stillOpen() && files % 100 === 0) setSearched(files);
       });
-      if (current === request.current) setPhase({ kind: "review", plan });
+      if (stillOpen()) setPhase({ kind: "review", plan });
     } catch (error) {
       const reason = reasonOf(error);
-      if (current === request.current)
+      if (stillOpen())
         setPhase({ kind: "error", deleting: false, ...(reason && { reason }) });
     }
   };
@@ -102,12 +103,13 @@ export function ImageCleanup({
     try {
       const result = await store.imageCleanup.delete(
         plan,
-        () => connection.current && navigator.onLine,
+        () => session.active?.() !== false && connection.current && navigator.onLine,
         unsaved,
         waiting,
       );
-      setPhase({ kind: "done", noun, ...result });
+      if (session.active?.() !== false) setPhase({ kind: "done", noun, ...result });
     } catch (error) {
+      if (session.active?.() === false) return;
       const reason = reasonOf(error);
       setPhase({ kind: "error", deleting: true, ...(reason && { reason }) });
     }

@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { expect, it } from "vitest";
 import { movedNote, noteAddresses, notesLinkingTo } from "../src/apps/notes/lib/links";
+import { createNotesStore } from "../src/apps/notes/lib/model/store";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 
 const ROOT = "https://pod.example/notes/";
@@ -42,4 +45,48 @@ it("follows a link to a note that was archived since", () => {
   const archived = { url: `${ROOT}archive/trip.ttl` };
   expect(movedNote([note("a"), archived], `${ROOT}trip.ttl`)).toBe(archived);
   expect(movedNote([archived], `${ROOT}other.ttl`)).toBeUndefined();
+});
+
+it.each(["archive", "trash"] as const)("keeps the address of a renamed note reserved after %s", async (action) => {
+  const pod = createDemoPod({ root: "https://pod.example/" });
+  const options = { fetch: pod.fetch, podRoot: "https://pod.example/", webId: "https://pod.example/card#me" };
+  const first = createNotesStore(options);
+  const old = await first[action](await first.create({ title: "Travel", body: "Old" }));
+  const renamed = await first.save(old, { title: "Last summer" }, old.etag);
+  const other = createNotesStore(options);
+  const current = await other.create({ title: "Travel", body: "New" });
+  const chip = `${current.url}#it`;
+  const source = await other.create({ title: "Plans", body: `<a href="${chip}">Travel</a>` });
+  const moved = await other[action](current);
+  const choices = [renamed, moved, source];
+  expect(movedNote(choices, chip)).toBe(moved);
+  expect(notesLinkingTo(choices, moved.url)).toEqual([source]);
+  expect(notesLinkingTo(choices, renamed.url)).toEqual([]);
+  expect(current.url).toBe(`${ROOT}travel-2.ttl`);
+  expect(moved.url).toBe(renamed.url.replace("travel.ttl", "travel-2.ttl"));
+});
+
+it("prefers an exact address to any possible earlier address, in either order", () => {
+  const active = note("trip");
+  const archived = note("archive/trip");
+  const source = note("link", `<a href="${archived.url}#it">First</a>`);
+  const all = [active, archived, source];
+  expect(movedNote(all, `${archived.url}#it`)).toBe(archived);
+  expect(movedNote([archived, active], active.url)).toBe(active);
+  expect(notesLinkingTo(all, active.url)).toEqual([]);
+  expect(notesLinkingTo(all, archived.url)).toEqual([source]);
+});
+
+it("does not guess which note once used a missing address", () => {
+  const url = `${ROOT}trip.ttl`;
+  const old = note("archive/trip");
+  const another = note("archive/trip-3");
+  const source = note("link", `<a href="${url}#it">Trip</a>`);
+  const all = [old, another, source];
+  expect(movedNote(all, url)).toBeUndefined();
+  expect(movedNote([old, note(".trash/trip")], url)).toBeUndefined();
+  expect(movedNote([another], url)).toBeUndefined();
+  expect(notesLinkingTo(all, old.url)).toEqual([]);
+  expect(notesLinkingTo(all, another.url)).toEqual([]);
+  expect(movedNote([old, note("archive/trip-photos")], url)).toBe(old);
 });

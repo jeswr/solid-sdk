@@ -14,6 +14,7 @@ import { DRAWING_BYTES, strokesIn, withStrokes } from "../src/apps/notes/lib/dra
 import type { Drawing } from "../src/apps/notes/lib/drawing/strokes";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, click, deferred, key, mount } from "./drive-ui-dom";
+import { nativeSheet } from "./notes-native-sheet";
 
 const root = "https://example.test/alice/";
 const src = `${root}notes/media/map.png`;
@@ -142,6 +143,29 @@ it("keeps the ink and description on a refusal and retries without the erased st
   expect(close).toHaveBeenCalledOnce();
   await ui.unmount();
   expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("offers the editable PNG on the phone and keeps the drawing and description when the sheet closes", async () => {
+  const sheet = nativeSheet();
+  sheet.share.mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"));
+  const save = vi.fn<(file: File | undefined, alt: string) => Promise<void>>().mockRejectedValue({ status: 403 });
+  const close = vi.fn();
+  await mount(<DrawingDialog onSave={save} onClose={close} />);
+  await point("pointerdown", "pen", 1, 70, 75);
+  await point("pointerup", "pen", 1, 70, 75);
+  await describeDrawing("Bridge over the river");
+  await click(button("Done"));
+  const file = save.mock.calls[0]?.[0] as File;
+  await click(button("Save drawing as a file"));
+  expect(sheet.click).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(sheet.share).toHaveBeenCalledOnce());
+  expect(sheet.begin).toHaveBeenCalledExactlyOnceWith({ name: "drawing.png", mimeType: "image/png", size: file.size });
+  expect(sheet.bytes()).toEqual(Buffer.from(await file.arrayBuffer()));
+  expect((document.querySelector(".notes-drawing-description input") as HTMLInputElement).value).toBe("Bridge over the river");
+  expect(paper().getAttribute("aria-label")).toBe("Paper, 1 stroke");
+  expect(close).not.toHaveBeenCalled();
+  await click(button("Save drawing as a file"));
+  await vi.waitFor(() => expect(sheet.share).toHaveBeenCalledTimes(2));
 });
 
 it("drops a stale download when the drawing changes and keeps Done steady above the keyboard", async () => {

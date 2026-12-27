@@ -351,6 +351,44 @@ it("retries from the toast even when no capture bar is mounted", async () => {
   expect(localStorage.getItem(key)).toBeNull();
 });
 
+it("keeps the first account's text without offering a retry to the next account", async () => {
+  let active = true;
+  mocks.context.session = { webId, active: () => active };
+  const writing = deferred<StoredNote>();
+  const create = vi.fn().mockReturnValueOnce(writing.promise);
+  mocks.context.create = create;
+  const { CaptureBar, key } = await page();
+  const ui = await mount(h(CaptureBar));
+  await enter(ui.host, "First account's words");
+  await close(ui.host);
+  expect(create).toHaveBeenCalledOnce();
+  active = false;
+  await ui.unmount();
+  await act(() => writing.reject({ status: 403 }));
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem(key) as string)).toMatchObject({
+    webId,
+    body: "First account's words",
+    submitting: false,
+  });
+});
+
+it("does not retry another session's capture from a retained action", async () => {
+  let active = true;
+  mocks.context.session = { webId, active: () => active };
+  const create = vi.fn().mockRejectedValue(new Error("Offline"));
+  mocks.context.create = create;
+  const { CaptureBar } = await page();
+  const ui = await mount(h(CaptureBar));
+  await enter(ui.host, "First account's words");
+  await close(ui.host);
+  const retry = mocks.toast.error.mock.lastCall?.[1].action;
+  expect(retry.label).toBe("Retry");
+  active = false;
+  await act(() => retry.onClick());
+  expect(create).toHaveBeenCalledOnce();
+});
+
 it("never auto-creates a capture that was in flight when its page closed, and warns when offering it", async () => {
   const base = { webId, title: "", labels: [], pinned: false, colour: "default" };
   localStorage.setItem(

@@ -63,6 +63,7 @@ export function NoteRecorder({
   const keep = async ({ file, label, id }: Recorded) => {
     const at = anchor.current;
     uploaded.current ??= await store.uploadImage(file, id);
+    if (session.active?.() === false) return;
     const src = uploaded.current;
     if (!at || at !== anchor.current || editor.isDestroyed || !editor.isEditable)
       throw new Error("The note can't be changed now");
@@ -81,6 +82,7 @@ export function NoteRecorder({
   const keepApart = async ({ file, label, id }: Recorded) => {
     const previous = separate.current;
     if (!previous || !(await pictures.read(id))) await pictures.keep(file, id);
+    if (session.active?.() === false) return;
     const key = previous?.key ?? crypto.randomUUID();
     const about = title.trim();
     const name = previous?.title ?? (about ? captureTitle(`Recording for ${about}`) : "");
@@ -92,6 +94,7 @@ export function NoteRecorder({
       [{ id, alt: label, voice: true, ...(uploaded.current ? { src: uploaded.current } : {}) }],
       key,
     );
+    if (session.active?.() === false) return;
     toast.success("The recording is a note of its own");
     close();
   };

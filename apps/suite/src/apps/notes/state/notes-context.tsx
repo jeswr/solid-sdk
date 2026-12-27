@@ -449,22 +449,29 @@ function useNotesValue(session: PodSession) {
     return move(note, change.type);
   };
   const openShare = (url: string) => {
+    if (session.active?.() === false) return;
     void store.read(url).then(
       (note) => {
+        if (session.active?.() === false) return;
         if (note) setSharing(note);
         else toast.error("This note isn't here any more");
       },
-      (error) =>
-        toast.error(accessDenied(error) ? NO_ACCESS : "Couldn't open sharing for this note"),
+      (error) => {
+        if (session.active?.() !== false)
+          toast.error(accessDenied(error) ? NO_ACCESS : "Couldn't open sharing for this note");
+      },
     );
   };
   const reportError = (error: NoteMoveBlockedError) => {
+    if (session.active?.() === false) return;
     toast.error(error.message, {
       action: { label: "Share", onClick: () => openShare(error.url) },
     });
   };
   const attempt = (work: () => Promise<unknown>, message = "Couldn't update this note") => {
+    if (session.active?.() === false) return;
     void work().catch((error) => {
+      if (session.active?.() === false) return;
       if (error instanceof NoteMoveBlockedError) reportError(error);
       // Trying again can't help until the waiting changes are saved.
       else if (error instanceof TooManyQueuedChangesError) toast.error(error.message);
@@ -484,7 +491,7 @@ function useNotesValue(session: PodSession) {
         failed.push({ url: note.url, error });
       }
     }
-    setBatchFailures(failed);
+    if (session.active?.() !== false) setBatchFailures(failed);
     return { moved, failed };
   };
   return {

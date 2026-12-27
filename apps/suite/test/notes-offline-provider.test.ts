@@ -310,6 +310,35 @@ it("queues a capture whose create can't reach the pod, but not one the pod refus
   );
 });
 
+it.each(["send", "discard", "undo"])("keeps offline capture messages and actions in their session (%s)", async (action) => {
+  const s = fixture();
+  await s.mount();
+  let active = true;
+  s.value.session.active = () => active;
+  s.setMode("network");
+  await act(() => s.value.create({ title: "Private capture" }, false, "default"));
+  const [entry] = s.value.offline.queued;
+  expect(entry).toBeDefined();
+  toasts.success.mockClear();
+  s.setMode("ok");
+  await act(async () => {
+    const operation = action === "send"
+      ? s.value.offline.retry()
+      : s.value.offline.discard(entry as NonNullable<typeof entry>);
+    if (action !== "undo") active = false;
+    await operation;
+  });
+  if (action === "undo") {
+    const undo = toasts.success.mock.lastCall?.[1].action;
+    expect(undo.label).toBe("Undo");
+    active = false;
+    await act(() => undo.onClick());
+  } else {
+    expect(toasts.success).not.toHaveBeenCalled();
+  }
+  expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
+});
+
 it("lets a failed capture be retried or discarded with undo", async () => {
   const s = fixture();
   await s.mount();

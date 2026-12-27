@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Toaster, toast } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
@@ -162,6 +163,21 @@ it("follows a link to a note that has been archived since", async () => {
   expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(`/notes/n/${encodeRef(archived)}`, {
     scroll: false,
   });
+});
+
+it("offers the possible notes instead of redirecting an ambiguous old link", async () => {
+  const first = url.replace("/notes/", "/notes/archive/");
+  const second = first.replace("idea.ttl", "idea-2.ttl");
+  mocks.context.notes = [
+    { url: first, title: "Last summer", location: "archived" },
+    { url: second, title: "Travel", location: "archived" },
+  ];
+  const ui = await mount(h(NotesApp, { children: null }));
+  expect(mocks.replace).not.toHaveBeenCalled();
+  expect(ui.host.querySelector("h1")?.textContent).toBe("Which note did you mean?");
+  const links = Array.from(ui.host.querySelectorAll("a"));
+  for (const [label, address] of [["Last summer", first], ["Travel", second]] as const)
+    expect(links.find((link) => link.textContent?.includes(label))?.getAttribute("href")).toBe(`/notes/n/${encodeRef(address)}`);
 });
 
 it("puts the caret in the box when arriving to write a new note", async () => {

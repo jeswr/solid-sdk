@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { accessDenied, NO_ACCESS } from "../lib/model/errors";
 import {
@@ -38,6 +39,11 @@ import type { RestoreBody } from "../state/use-note-draft";
 let playing: HTMLAudioElement | undefined;
 /** A delayed response must not talk over a later Play or into the microphone. */
 let cancelPending: (() => void) | undefined;
+
+function useRecordingSession() {
+  const state = usePodSessionState();
+  return state.status === "ready" ? state.session : undefined;
+}
 
 export function pausePlaying() {
   cancelPending?.();
@@ -61,6 +67,7 @@ type Read = "idle" | "loading" | "ready" | "failed" | "forbidden" | "gone" | "no
 
 /** Only the account reads the file. The sound element receives a temporary local URL. */
 function Track({ src, label, fetchImpl, preview, children }: PlayerProps) {
+  const session = useRecordingSession();
   const { name, seconds } = readLabel(label);
   const [read, setRead] = useState<Read>(preview ? "loading" : "idle");
   const [at, setAt] = useState(0);
@@ -93,7 +100,7 @@ function Track({ src, label, fetchImpl, preview, children }: PlayerProps) {
     let url: string | undefined;
     const load = async () => {
       const sound = fetchImpl ? await readRecording(src, fetchImpl, abort.signal) : preview;
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted || session?.active?.() === false) return;
       if (typeof sound === "string") return setRead(sound);
       file.current = sound;
       url = mediaBlobUrl(sound);
@@ -120,7 +127,8 @@ function Track({ src, label, fetchImpl, preview, children }: PlayerProps) {
       }
     };
     void load().catch((error) => {
-      if (!abort.signal.aborted) setRead(error?.status === 403 ? "forbidden" : "failed");
+      if (!abort.signal.aborted && session?.active?.() !== false)
+        setRead(error?.status === 403 ? "forbidden" : "failed");
     });
     return () => {
       abort.abort();
@@ -136,10 +144,11 @@ function Track({ src, label, fetchImpl, preview, children }: PlayerProps) {
         URL.revokeObjectURL(url);
       }
     };
-  }, [wanted, src, fetchImpl, preview, play, cancel]);
+  }, [wanted, src, fetchImpl, preview, play, cancel, session]);
 
   const toggle = () => {
     if (on) return audio.current?.pause();
+    if (session?.active?.() === false) return;
     if (read === "loading") return cancel();
     pausePlaying();
     if (audio.current && read === "ready") play(audio.current);
@@ -178,7 +187,7 @@ function Track({ src, label, fetchImpl, preview, children }: PlayerProps) {
               label={`Save the file of ${name}`}
               variant="ghost"
               onClick={() => {
-                if (!file.current) return;
+                if (!file.current || session?.active?.() === false) return;
                 const ending = recordingExtension(file.current.type);
                 downloadBlob(ending ? `${name}.${ending}` : name, file.current);
               }}
@@ -276,6 +285,7 @@ function RecordingInNote({
   fetchImpl,
   restoreBody,
 }: NodeViewProps & { fetchImpl: typeof fetch; restoreBody: RestoreBody | undefined }) {
+  const session = useRecordingSession();
   const label = String(node.attrs.alt ?? "");
   const { name } = readLabel(label);
   const [naming, setNaming] = useState<{ start: string; value: string }>();
@@ -394,6 +404,7 @@ function RecordingInNote({
                     label: "Undo",
                     onClick: async () => {
                       release();
+                      if (session?.active?.() === false) return;
                       if (!editor.isDestroyed && editor.isEditable && editor.view.dom.isConnected) {
                         if (count() < before) editor.commands.insertContentAt(gap, node.toJSON());
                         return;
@@ -402,6 +413,7 @@ function RecordingInNote({
                         if (!restoreBody) throw new Error("The note has closed");
                         await restoreBody(restore);
                       } catch (error) {
+                        if (session?.active?.() === false) return;
                         toast.error(
                           accessDenied(error) ? NO_ACCESS : "Couldn't restore the recording.",
                         );

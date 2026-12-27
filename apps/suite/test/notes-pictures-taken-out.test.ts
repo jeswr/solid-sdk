@@ -336,6 +336,23 @@ it("says that a picture is still open when the other notes stay unread", async (
   expect(await at.readers(src)).toEqual([]);
 });
 
+it("does not let a later session retry changes to a file's readers", async () => {
+  const at = await setup();
+  const { note, src } = await at.shared(BOB);
+  at.know(undefined);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await at.store.save(note, { body: "<p>Plan</p>" }, note.etag);
+  await picturesShared(note.url);
+  vi.advanceTimersByTime(TELL_AFTER);
+  const retry = toast.error.mock.lastCall?.[1].action;
+  expect(retry.label).toBe("Try again");
+  at.know([]);
+  at.work.session.active = () => false;
+  retry.onClick();
+  await picturesShared(note.url);
+  expect(await at.readers(src)).toEqual([BOB]);
+});
+
 it("keeps a picture open to those who have it from an earlier version or another note", async () => {
   const at = await setup();
   const { note, src } = await at.shared(BOB, CAROL);

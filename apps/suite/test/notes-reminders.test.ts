@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { LiteralFrom, OptionalAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { documentSubject } from "../src/apps/docs/lib/model/document";
+import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import { NS } from "../src/apps/docs/lib/model/vocab";
 import { buildNote, type Note, NoteDoc, parseNote, SCHED } from "../src/apps/notes/lib/model/note";
 import { notesPreferencesSchema } from "../src/apps/notes/lib/model/prefs";
@@ -283,7 +285,13 @@ describe("reminder scheduler", () => {
     });
     await store.archive(await store.create({ title: "Reminder" }));
     now = new Date(NOW.getTime() + 1);
-    const original = await store.create({ title: "Reminder", reminder: NOW.toISOString() });
+    // A note created before Notes reserved filenames across folders.
+    const address = `${store.containers.active}reminder.ttl`;
+    await writeRdf(address, buildNote(address, {
+      title: "Reminder", reminder: NOW.toISOString(), creator: "https://pod.example/#me", now,
+    }), { fetchImpl: pod.fetch, createOnly: true });
+    const original = await store.read(address);
+    assert(original);
     const s = fixture();
     await s.scheduler.tick([original], now.getTime());
     expect(s.notify).toHaveBeenCalledExactlyOnceWith(original);

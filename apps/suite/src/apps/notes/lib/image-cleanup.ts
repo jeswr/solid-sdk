@@ -14,6 +14,7 @@ import { DOCS_SLUG, isDirectChild, LEGACY_DOCS_SLUG } from "../../docs/lib/model
 import { deleteRdf, readRdf } from "../../docs/lib/model/rdf-io";
 import { NS } from "../../docs/lib/model/vocab";
 import { ByteLimitError, noteImageSource, notesMediaContainer, readCappedBlob } from "./images";
+import { accessDenied } from "./model/errors";
 import type { Note } from "./model/note";
 import { CAPTURE_QUEUE_PREFIX } from "./offline/capture-queue";
 import { isRecording } from "./recordings";
@@ -595,30 +596,13 @@ export class NoteImageCleanup {
       if (!isOnline()) return { ...result, stopped: "offline" };
       throw error; // No delete has started, so a failed rescan cannot lose partial counts.
     }
-    for (const image of plan.images) {
+    for (const [index, image] of plan.images.entries()) {
       if (!isOnline()) return { ...result, stopped: "offline" };
       if (!unused.has(image.url)) {
         result.kept++;
         continue;
       }
-      // Residual race: Solid cannot atomically test all note documents and DELETE
-      // different resources. A writer can add/move a reference during the rescan
-      // or at any point in the batch after it; avoiding that requires server-side
-      // transactions. Later deletes have a longer window since the single rescan.
-      // If-Match additionally protects replacements/changes to the scanned image.
-      // ACLs are never deleted independently: servers may remove the auxiliary ACL;
-      // otherwise it governs only this now-missing UUID URL. Uploads use fresh UUIDs
-      // and create-only writes, so leftover grants do not apply to future uploads.
       try {
-        // Immediately before each delete: unsaved drafts (any tab), changes waiting in the
-        // shell outbox, and the image's age.
-        if (
-          mentioned([...this.draftTexts(), ...inUse()], image.url) ||
-          (await this.waiting(waiting))
-        ) {
-          result.kept++;
-          continue;
-        }
         const head = await this.http(image.url, { method: "HEAD" });
         if (head.status === 403) result.denied = true;
         const age = head.ok ? this.age(head) : undefined;
@@ -626,6 +610,19 @@ export class NoteImageCleanup {
           result.kept++;
           continue;
         }
+        // The full scan covers the first file. A previous deletion may have taken
+        // long enough for another device to create a note or edit an existing one.
+        // Re-list as well as re-read so that new notes and moves are covered.
+        const docs = index ? (await this.notes(1, isOnline)).docs : [];
+        const queued = await this.waiting(waiting);
+        if (!isOnline()) return { ...result, stopped: "offline" };
+        const drafts = [...this.draftTexts(), ...inUse()];
+        if (queued || !planUnusedNoteImages(this.podRoot, [image.url], docs, drafts).length) {
+          result.kept++;
+          continue;
+        }
+        // If-Match protects the file itself. A link written between the last
+        // read of its note and this DELETE cannot be tested atomically by Solid.
         await deleteRdf(image.url, this.http, image.etag);
         result.deleted++;
       } catch (error) {
@@ -633,7 +630,7 @@ export class NoteImageCleanup {
           result.kept++;
           continue;
         }
-        if (error instanceof ResourceDeleteError && error.status === 403) result.denied = true;
+        if (accessDenied(error)) result.denied = true;
         result.failed++;
         return { ...result, stopped: isOnline() ? "failed" : "offline" };
       }

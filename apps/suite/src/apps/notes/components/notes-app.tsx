@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { LoadingSkeleton } from "@jeswr/suite-ui";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
@@ -11,7 +13,7 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { ShortcutsProvider } from "@/shell/shortcuts/provider";
-import { movedNote } from "../lib/links";
+import { noteChoices } from "../lib/links";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
 import { noteSearchHref, parseNoteSearch } from "../lib/search-filters";
 import { noteHref, noteLink } from "../lib/shared-note";
@@ -31,7 +33,7 @@ const purged = new Set<string>();
 function NotesRoutes() {
   const route = useRoutePathname();
   const search = useSearchParams().toString();
-  const { notes, active, archived, trashed, refresh } = useNotesContext();
+  const { notes, active, archived, trashed, refresh, session } = useNotesContext();
   const reference = route.startsWith("/notes/n/") ? route.slice("/notes/n/".length) : undefined;
   // The note covers its list. Switching that list to the inbox drops search filters, the
   // loaded pages and the original card that should get focus when the dialog closes.
@@ -65,11 +67,28 @@ function NotesRoutes() {
     !archived.error &&
     !trashed.error;
   // A link written before its note was archived, deleted or brought back still opens it.
-  const moved = ready && url && !selected ? movedNote(notes, url)?.url : undefined;
+  const choices = ready && url && !selected ? noteChoices(notes, url) : [];
+  const moved = choices.length === 1 ? choices[0]?.url : undefined;
   const router = useRouter();
   useEffect(() => {
-    if (moved) router.replace(noteHref(moved), { scroll: false });
-  }, [moved, router]);
+    if (moved && session.active?.() !== false) router.replace(noteHref(moved), { scroll: false });
+  }, [moved, router, session]);
+  if (choices.length > 1)
+    return (
+      <div className="notes-workspace">
+        <div className="notes-page-heading"><h1>Which note did you mean?</h1></div>
+        <p>More than one note could match this old link.</p>
+        <ul>
+          {choices.map((note) => (
+            <li key={note.url}>
+              <Link className="notes-link-choice" href={noteHref(note.url)}>
+                {note.title || "Untitled note"} · {note.location === "trashed" ? "Trash" : note.location === "archived" ? "Archive" : "Notes"}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
   if (reference && (invalid || (ready && !selected && !moved))) return <NotesMissingState />;
   if (reference && !selected)
     return (
@@ -144,6 +163,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
     }
     void store.purgeTrash(30).then(
       (result) => {
+        if (session.active?.() === false) return;
         setPurgeFailures(result.failed);
         if (result.deleted.length) void refresh();
       },
@@ -157,7 +177,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
         }
       },
     );
-  }, [store, session.webId, refresh]);
+  }, [store, session, refresh]);
   // The sidebar's New note comes here from views that have no box to write in.
   useCreateIntent({ note: focusCapture });
   return (

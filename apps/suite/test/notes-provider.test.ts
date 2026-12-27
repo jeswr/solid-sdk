@@ -2,10 +2,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3 Astra
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import { privateAcl } from "../src/apps/drive/lib/client/access";
 import { NoteMoveBlockedError, NoteMoveCleanupError } from "../src/apps/notes/lib/model/errors";
+import { buildNote } from "../src/apps/notes/lib/model/note";
 import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
 import { NoteSharingAdapter } from "../src/apps/notes/lib/sharing";
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
@@ -422,6 +423,32 @@ it("explains refused changes and sharing, and retries the same change on request
   expect(document.querySelector('[aria-label="Share"]')).toBeNull();
 });
 
+it("does not let another session retry a note change or see a late sharing response", async () => {
+  const s = await fixture();
+  let active = true;
+  s.value.session.active = () => active;
+  const first = vi.fn().mockRejectedValue({ status: 403 });
+  await act(() => s.value.attempt(first));
+  const retry = navigation.toastError.mock.lastCall?.[1].action;
+  expect(retry.label).toBe("Retry");
+  navigation.toastError.mockClear();
+  const share = deferred<StoredNote>();
+  vi.spyOn(s.value.store, "read").mockReturnValueOnce(share.promise);
+  const write = deferred<void>();
+  await act(() => {
+    s.value.openShare("https://notes.example/notes/private.ttl");
+    s.value.attempt(() => write.promise);
+  });
+  active = false;
+  await act(() => {
+    retry.onClick();
+    share.reject({ status: 403 });
+    write.reject({ status: 403 });
+  });
+  expect(first).toHaveBeenCalledOnce();
+  expect(navigation.toastError).not.toHaveBeenCalled();
+});
+
 it("names a note whose move was refused and keeps it in the list", async () => {
   const s = await fixture();
   let note!: StoredNote;
@@ -584,7 +611,13 @@ it("never lends a pin or colour to a name another listed note already has", asyn
   await act(async () => {
     first = await s.value.move(first, "archive");
   });
-  const note = await s.value.store.create({ title: "Same" });
+  // An older client could reuse the name before the move to Archive.
+  const address = `${s.value.store.containers.active}same.ttl`;
+  await writeRdf(address, buildNote(address, { title: "Same" }), {
+    fetchImpl: s.value.session.fetch, createOnly: true,
+  });
+  const note = await s.value.store.read(address);
+  assert(note);
   await act(async () => s.value.refresh());
   await act(async () => s.value.pin(note.url));
   await act(async () => s.value.colour(note.url, "teal"));

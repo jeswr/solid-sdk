@@ -117,6 +117,7 @@ export function NoteDocsActions({
             ...privacy(),
           });
         } catch (error) {
+          if (session.active?.() === false) return;
           if (!(error instanceof CopyToDocsPrivacyError)) throw error;
           // Nothing was kept, or a copy that could not be removed: say why (and where), and
           // release the editor lock the caller holds.
@@ -128,6 +129,7 @@ export function NoteDocsActions({
           onCopied?.();
           return;
         }
+        if (session.active?.() === false) return;
         const href = `/docs/d/${encodeRef(document.url)}`;
         if (mode === "copy") {
           toast.success(

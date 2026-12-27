@@ -244,7 +244,7 @@ export function useNotesOffline(options: {
       id,
     );
     const noun = kept.some(({ voice }) => voice) ? "file" : "picture";
-    if (missing)
+    if (missing && session.active?.() !== false)
       toast.error(
         missing === 1
           ? `A ${noun} for a note is no longer on this device. The note was added without it.`
@@ -324,6 +324,7 @@ export function useNotesOffline(options: {
               ),
             retryFailed,
           });
+          if (session.active?.() === false) return;
           if (result.created)
             toast.success(
               result.created === 1
@@ -400,8 +401,10 @@ export function useNotesOffline(options: {
     );
     reload();
     // Online, the create may have landed with only its answer lost: try again soon.
-    if (latestOnline.current) scheduleRetry();
-    toast.success("Saved on this device. It will be added to your notes when you're back online.");
+    if (session.active?.() !== false) {
+      if (latestOnline.current) scheduleRetry();
+      toast.success("Saved on this device. It will be added to your notes when you're back online.");
+    }
     return queuedCaptureNote(entry, store.containers.active);
   };
 
@@ -449,9 +452,10 @@ export function useNotesOffline(options: {
       removed = await alone(() => removeQueuedCapture(storage, entry));
     } catch {
       // The browser refused the lock: nothing was removed (review F5).
-      toast.error("This note couldn't be discarded. Try again.");
+      if (session.active?.() !== false) toast.error("This note couldn't be discarded. Try again.");
       return;
     }
+    if (session.active?.() === false) return;
     if (!removed) {
       toast.error("This note is being added to your notes right now, so it can't be discarded.");
       return;
@@ -461,6 +465,7 @@ export function useNotesOffline(options: {
       action: {
         label: "Undo",
         onClick: () => {
+          if (session.active?.() === false) return;
           const { version: _version, error: _error, ...rest } = entry;
           enqueueCapture(storage, rest);
           reload();
