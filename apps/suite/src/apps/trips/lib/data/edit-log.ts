@@ -44,7 +44,7 @@ export type Operation =
     }
   | { kind: "booking"; id: string; from: Reservation; to: Reservation }
   | ({ kind: "take off"; id: string; item: Reservation } & Removal)
-  | ({ kind: "delete trip"; id: string; trip: Trip; bookings?: Reservation[] } & Removal);
+  | ({ kind: "delete trip"; id: string; trip: Trip; bookings: Reservation[] } & Removal);
 
 /** A change to a trip's details, notes or packing list. */
 export type Edit = Extract<Operation, { kind: "field" | "pack" | "unpack" | "tick" }>;
@@ -192,7 +192,12 @@ export function readChanges(storage: Device, key: string): OfflineChanges | unde
   if (!base && !now)
     return Array.isArray(waiting) &&
       waiting.length &&
-      waiting.every((op) => typeof op?.id === "string" && typeof op.kind === "string")
+      waiting.every(
+        (op) =>
+          typeof op?.id === "string" &&
+          typeof op.kind === "string" &&
+          (op.kind !== "delete trip" || Array.isArray(op.bookings)),
+      )
       ? raw
       : undefined;
   if (

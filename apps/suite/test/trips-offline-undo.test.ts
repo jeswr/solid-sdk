@@ -214,3 +214,22 @@ it("does not recreate the trip if a deletion was refused after Undo", async () =
   expect(save).not.toHaveBeenCalled();
   await t.verified();
 });
+
+it("keeps the pending Undo if a stale tab queues the same trip removal during the request", async () => {
+  const t = await away();
+  const shown = t.state.getSnapshot();
+  const [sent] = t.first.read()?.waiting ?? [];
+  assert.isDefined(sent);
+  const sending = replay(t.first, t.state, new AbortController().signal);
+  await t.started.promise;
+  t.second.add(shown, { trips: [], reservations: shown.reservations });
+  t.undo();
+  await t.offline.finished();
+  // A reply from an earlier attempt cannot acknowledge a concurrent Undo.
+  t.first.settle(sent);
+  const held = t.first.read();
+  t.reply.resolve();
+  await sending;
+  expect(held?.waiting).toMatchObject([{ kind: "delete trip", sending: true, restore: true }]);
+  await t.verified();
+});

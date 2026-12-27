@@ -208,7 +208,7 @@ describe("what is kept on the device", () => {
     for (const op of differences(base, withTrip({ name: "Oporto", notes: "Card" })))
       kept.settle(op);
     expect(memory.size).toBe(0);
-    kept.settle({ kind: "delete trip", id: porto.id, trip: porto });
+    kept.settle({ kind: "delete trip", id: porto.id, trip: porto, bookings: [lunch] });
     kept.readdress("a", "b");
     expect(memory.size).toBe(0);
     kept.add(base, withTrip({ name: "Oporto" }));
@@ -670,7 +670,9 @@ it("gives a person plain details to copy without internal names and ticket URLs"
     changeText({ kind: "booking", id: lunch.id, from: lunch, to: { ...lunch, title: "Supper" } }),
   ).toBe("Edit booking\ntitle: Supper");
   expect(changeText({ kind: "take off", id: porto.id, item: lunch })).toContain("Remove booking");
-  expect(changeText({ kind: "delete trip", id: porto.id, trip: porto })).toContain("Delete trip");
+  expect(
+    changeText({ kind: "delete trip", id: porto.id, trip: porto, bookings: [lunch] }),
+  ).toContain("Delete trip");
 });
 it("waits for consent when a copy has no usable record of the previous audience", async () => {
   const t = await away();
@@ -1061,4 +1063,14 @@ describe("composing and settling individual edits", () => {
     memory.set("k", JSON.stringify({ waiting: ["old list"], at: 1 }));
     expect(keptChanges(device, "k").read()).toBeUndefined();
   });
+});
+
+it("does not replay a delete without the original booking records", () => {
+  const text = JSON.stringify({
+    at: 1,
+    waiting: [{ kind: "delete trip", id: porto.id, trip: porto }],
+  });
+  memory.set("k", text);
+  expect(keptChanges(device, "k").read()).toBeUndefined();
+  expect(memory.get("k")).toBe(text);
 });

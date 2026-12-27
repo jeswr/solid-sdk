@@ -100,7 +100,7 @@ export function apply(records: Records, op: Operation): Records {
       trips: current ? trips : [...trips, op.trip],
       reservations: [
         ...reservations,
-        ...(op.bookings ?? []).filter((item) => !byId(reservations, item.id)),
+        ...op.bookings.filter((item) => !byId(reservations, item.id)),
       ],
     };
   }
@@ -165,11 +165,11 @@ export function standing(op: Operation, latest: Records, owns?: TripsStore["owns
       const seen = new Set(was.reservations);
       // Inline bookings disappear with the trip. Their IDs survive an editor's changes.
       const changed = trip.inline?.some((item) => {
-        const original = byId(was.inline ?? op.bookings ?? [], item.id);
+        const original = byId(was.inline ?? op.bookings, item.id);
         return !original || !sameBooking(original, item);
       });
       // Cleanup can remove the trip's unused manual bookings as well.
-      const changedFile = op.bookings?.some((item) => {
+      const changedFile = op.bookings.some((item) => {
         if (!owns?.(item) || !trip.reservations.includes(item.id)) return false;
         const current = byId(latest.reservations, item.id);
         return !current || !sameBooking(item, current);
@@ -312,7 +312,7 @@ function original(
   previous: Operation[],
 ): Operation {
   let trip = op.trip;
-  const bookings = new Map(op.bookings?.map((item) => [item.id, item]));
+  const bookings = new Map(op.bookings.map((item) => [item.id, item]));
   for (const earlier of previous.reverse()) {
     if (earlier.kind === "field") trip = change(trip, { ...earlier, to: earlier.from });
     else if ("text" in earlier) {
@@ -342,11 +342,15 @@ function append(waiting: Operation[], next: Operation): Operation[] {
   const same = waiting.filter((op) => op.id === next.id);
   const rest = waiting.filter((op) => op.id !== next.id);
   const fresh = same.find((op) => op.kind === "new trip");
-  if (next.kind === "delete trip") return fresh ? rest : [...rest, original(next, same)];
+  if (next.kind === "delete trip") {
+    // Repeating a deletion must not replace the before-image already being sent.
+    if (same.some((op) => op.kind === "delete trip" && !op.restore)) return waiting;
+    return fresh ? rest : [...rest, original(next, same)];
+  }
   if (next.kind === "new trip") {
     const removal = same.find((op) => op.kind === "delete trip");
     if (removal) {
-      const reservations = removal.bookings ?? [];
+      const reservations = removal.bookings;
       return [
         ...rest,
         ...(removal.sending ? [{ ...removal, restore: true as const }] : []),
@@ -660,7 +664,7 @@ export async function send(
   else if (restoring(op))
     saved =
       op.kind === "delete trip"
-        ? state.restore(op.id, op.bookings ?? [], op.trip)
+        ? state.restore(op.id, op.bookings, op.trip)
         : state.restore(op.id, [op.item]);
   else if (op.kind === "delete trip" || op.kind === "take off") {
     const sent = kept?.sending(op, state.getSnapshot());
