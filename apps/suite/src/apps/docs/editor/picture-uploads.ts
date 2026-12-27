@@ -1,12 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import { registerOpenCopy } from "@/lib/session/open-copies";
+import { isRefusal } from "../lib/model/errors";
 import { forgetPicture, keepPicture, type PictureOwner, pictureKey } from "./picture-queue";
 
 /** A picture that is in a document while its bytes are still on their way to the pod. */
 export interface PictureUpload {
   readonly file: Blob;
   readonly failed: boolean;
+  readonly refused: boolean;
   readonly kept: boolean;
   /** Send it again. Does nothing while it is being sent. */
   send(): void;
@@ -53,7 +55,7 @@ export function watchPictureUpload(
   };
 }
 const sendAgain = () => {
-  for (const upload of [...uploads.values()]) upload.send();
+  for (const upload of [...uploads.values()]) if (!upload.refused) upload.send();
 };
 const askBeforeLeaving = (event: BeforeUnloadEvent) => {
   if ([...uploads.values()].some((task) => !task.kept && !task.removed)) event.preventDefault();
@@ -79,6 +81,7 @@ export function savePicture(
   let failures = 0;
   let requested = false;
   let failed = false;
+  let refused = false;
   let removed = false;
   let sending: AbortController | undefined;
   let writing = Promise.resolve();
@@ -114,6 +117,7 @@ export function savePicture(
     clearTimeout(again);
     sending = new AbortController();
     const { signal } = sending;
+    refused = false;
     if (failed !== quiet) {
       failed = quiet;
       changed();
@@ -132,9 +136,18 @@ export function savePicture(
       async () => {
         if (!signal.aborted) await finish();
       },
-      () => {
+      (error) => {
         if (signal.aborted) return;
         sending = undefined;
+        // Reconnecting cannot change access. Keep the bytes until a person
+        // tries again or reopens the document with permission.
+        if (isRefusal(error)) {
+          requested = false;
+          failed = true;
+          refused = true;
+          changed();
+          return;
+        }
         if (requested) {
           requested = false;
           send(quiet);
@@ -153,6 +166,9 @@ export function savePicture(
     src,
     get failed() {
       return failed;
+    },
+    get refused() {
+      return refused;
     },
     get kept() {
       return kept;

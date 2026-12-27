@@ -38,7 +38,9 @@ depend on browser support for paged media.
 Insert > Footnote or Ctrl+Alt+F creates a numbered reference. Add Shift to move
 between a reference and its note. Escape returns from the note. Notes appear
 together after the text on screen and in browser prints. Word export uses native
-footnotes. References use a single linked character that older editors understand.
+footnotes. Paste into another document to keep the notes. Inside a note,
+pasting keeps the reference numbers and words as text. References use
+a single linked character that older editors understand.
 Each note lives in its own Yjs fragment in the `footnotes` map. Deleting a sign
 leaves its text available for undo. When another tab removes a reference
 as you write, you can copy the last text you typed before closing the dialog.
@@ -74,17 +76,27 @@ lost reply and a change of title do not create two documents.
 Even if the tab closes during the first save, reopening the folder while
 online can finish the save and add a single entry. This needs a browser that
 can list its IndexedDB databases. The draft can also be resumed from Docs.
-The original account, storage and chosen folder have to match. A folder entry
+The original account, storage and chosen folder have to match. A draft stays
+with its original pod even when the same WebID uses more than one. Older
+drafts retain their device keys and any address already reserved. A folder entry
 points to the document and changes no permissions. In a shared folder a
 message explains that the people who see the link may still need access.
 
 After inserting a picture, press Tab to reach its description or carry on writing.
-Enter saves a description and Escape goes back. Docs keeps the picture in
-IndexedDB before sending it. A return to the list can resume an owned document's
+Enter saves a description and Escape goes back. For documents with a stable
+identity Docs keeps new and replacement pictures in IndexedDB before sending them.
+Connection failures retry automatically. If access is refused, use Try again
+after getting access back. If someone changes the picture while its details
+are open, you can copy your words before closing. A return to the list can resume an owned document's
 upload. Reopen a shared document to resume its uploads. The account, storage,
 document instance, picture address and edit access must still match. Pending
 pictures count as unsent edits on sign-out. When the browser cannot keep a
 local copy, stay on the page until the upload finishes.
+
+Delete waits for the last save, checks the selected document's identity where
+one is available, and pauses editing during the move. Undo can be chosen while
+the server is still moving files. The browser can ask before the tab closes.
+If the move is interrupted, check Trash for the parts already moved.
 
 ## Comment compatibility
 

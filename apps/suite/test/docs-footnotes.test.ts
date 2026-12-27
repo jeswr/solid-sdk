@@ -203,6 +203,33 @@ describe("HTML", () => {
     expect(jsonWords(json)).not.toContain("The note");
     expect(jsonWords(json)).not.toContain("[1]");
   });
+  it("keeps numbered navigation with a written return link on the page", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<p><a id="chapter" href="#fees">1</a></p><p id="fees">Details <a href="#chapter">Read the full schedule</a></p>';
+    const before = root.innerHTML;
+    expect(takeFootnotes(root).size).toBe(0);
+    expect(root.innerHTML).toBe(before);
+  });
+  it.each([
+    "Back",
+    "1",
+    "↑",
+  ])("keeps a chapter number linked to a section and its %s navigation", (returnLabel) => {
+    const root = document.createElement("div");
+    root.innerHTML = `<p>Chapter <a href="#fees" id="chapter">1</a></p><p id="fees">Tuition fees <a href="#chapter">${returnLabel}</a></p>`;
+    const before = root.innerHTML;
+    expect(takeFootnotes(root).size).toBe(0);
+    expect(root.innerHTML).toBe(before);
+  });
+  it("keeps return prose alongside the arrow in a numbered note", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<p><sup><a id="source" href="#note">1</a></sup></p><ol><li id="note">See <a href="#source">the full schedule</a> <a href="#source">↩</a></li></ol>';
+    expect([...takeFootnotes(root).values()]).toEqual([
+      'See <a href="#source">the full schedule</a>',
+    ]);
+  });
   it("keeps reciprocal navigation links and the words around them in the text", () => {
     const root = document.createElement("div");
     root.innerHTML =

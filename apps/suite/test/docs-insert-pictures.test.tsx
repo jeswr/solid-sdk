@@ -140,6 +140,32 @@ it("goes on asking before the only copy of a picture is lost, until it is taken 
   await vi.waitFor(() => expect(holdsThePage()).toBe(false));
 });
 
+it("keeps a refused picture here until the writer chooses to try again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fetchImpl.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const [picture] = (await insertPictures(editor, runtime, png())) as [UndescribedPicture];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(holdsThePage()).toBe(true);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("You don't have access");
+    expect(alert.textContent).toContain("Keep this page open");
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(400000);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(pictureUpload(picture.src)?.failed).toBe(true);
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(holdsThePage()).toBe(false);
+    expect(document.activeElement).toBe(editor.view.dom);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("sends a picture again by itself, without announcing each try", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {

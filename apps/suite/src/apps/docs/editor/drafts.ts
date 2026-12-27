@@ -8,12 +8,60 @@ import { mirrorFields } from "@/lib/session/device-databases";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { DocsStore, StoredDocument } from "../lib/model";
 import { sameIncarnation } from "../lib/model/incarnation";
+import { updateMirrorMetadata } from "./mirror-metadata";
 
 const PREFIX = "suite.docs.draft:";
 
 export { withDraftLock };
 export function draftMirrorName(webId: string, draftId: string): string {
   return `${PREFIX}${JSON.stringify([webId, draftId])}`;
+}
+
+export class DraftStorageError extends Error {
+  constructor() {
+    super("This draft belongs to another pod");
+  }
+}
+
+/** Older mirrors are named by account and draft alone. Keep their names so
+ * existing tabs still find their work. Check and record the destination in
+ * one transaction, before showing a draft or attempting to save it. */
+export async function claimDraftStorage(
+  mirror: IndexeddbPersistence,
+  storage: string,
+  container: string,
+  folder?: string,
+) {
+  const accepted = await updateMirrorMetadata(
+    mirror,
+    (fields) => {
+      if (fields.startStorage !== undefined && fields.startStorage !== storage) return;
+      const own = (url: unknown) => typeof url === "string" && isDirectChild(url, container);
+      if (fields.promoted !== undefined && !own(fields.promoted)) return;
+      try {
+        if (fields.allocatedUrl !== undefined && !own(JSON.parse(String(fields.allocatedUrl))))
+          return;
+        if (
+          !fields.promoted &&
+          fields.creating !== undefined &&
+          !own(JSON.parse(String(fields.creating))?.url)
+        )
+          return;
+      } catch {
+        return;
+      }
+      const fresh =
+        !fields.pending && !fields.creating && !fields.promoted && fields.startFolder === undefined;
+      return {
+        ...(fields.startStorage === undefined && { startStorage: storage }),
+        ...(fresh && folder && { startFolder: folder }),
+      };
+    },
+    () => true,
+    undefined,
+    { openingDraft: true },
+  );
+  if (!accepted) throw new DraftStorageError();
 }
 
 /** A fresh /new navigation gets an id; reloading its URL resumes that tab's draft. */
@@ -130,12 +178,15 @@ export async function listLocalDrafts(
   const drafts: LocalDraft[] = [];
   for (const { name, id } of await draftNames(webId)) {
     try {
-      const [promoted, folder, pending, title] = await mirrorFields(name, [
+      const [promoted, folder, pending, title, storage] = await mirrorFields(name, [
         "promoted",
         "startFolder",
         "pending",
         "title",
+        "startStorage",
       ]);
+      if (destination && storage !== undefined && storage !== destination.session.storageUrl)
+        continue;
       if (promoted) {
         if (destination?.session.webId === webId && typeof promoted === "string" && folder)
           await finishPlacement(destination.session, destination.store, name, promoted);

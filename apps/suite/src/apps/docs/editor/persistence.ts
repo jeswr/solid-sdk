@@ -35,6 +35,7 @@ import {
   UndoManager,
 } from "yjs";
 import { appFolderFetch } from "@/lib/app-folder";
+import { type LocalEdits, watchLocalEdits } from "@/lib/live/local";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
@@ -79,6 +80,7 @@ import {
   type StoredDocument,
   TitleConflictError,
 } from "../lib/model";
+import { isRefusal } from "../lib/model/errors";
 import {
   DocumentReplacedError,
   incarnationMirror,
@@ -89,7 +91,7 @@ import { CollaborativeProvider, documentServices, type Services } from "./collab
 import { copyDocument } from "./copy";
 import { documentEdit } from "./document-edit";
 import { documentScopedFetch } from "./document-fetch";
-import { draftMirrorName, placeDraft, withDraftLock } from "./drafts";
+import { claimDraftStorage, draftMirrorName, placeDraft, withDraftLock } from "./drafts";
 import { baseExtensions } from "./extensions";
 import { hasUnconfirmedLocalState, loadPersistedLocalState } from "./local-state";
 import { updateMirrorMetadata } from "./mirror-metadata";
@@ -122,10 +124,6 @@ interface PendingRecovery {
 export const REFUSED_RETRY_MS = 30_000;
 /** Someone who types without a pause for this long has a file made meanwhile. */
 const LONGEST_DRAFT_MS = 15_000;
-/** The pod answered, and said no: unlike a lost connection, asking again soon changes nothing. */
-const isRefusal = (error: unknown): boolean =>
-  error instanceof Error && (("status" in error && error.status === 403) || isRefusal(error.cause));
-
 /** One owner for the CRDT, mirrors and serial snapshot queue, independent of React mounts. */
 /** A reconnect pending this long is presumed hung and no longer shared. */
 export const RECONNECT_STALE_MS = 120_000;
@@ -206,7 +204,7 @@ export class DocumentPersistence {
   private creation: "draft" | "creating" | "created" = "draft";
   private draftMirror: IndexeddbPersistence | undefined;
   private readonly previousMirrors = new Set<IndexeddbPersistence>();
-  private readonly mirrorChannels = new WeakMap<IndexeddbPersistence, BroadcastChannel>();
+  private readonly mirrorChannels = new WeakMap<IndexeddbPersistence, LocalEdits>();
   private pendingEdit: PendingEdit | undefined;
   private pendingSource: IndexeddbPersistence | undefined;
   private readonly observedPending = new WeakMap<IndexeddbPersistence, string>();
@@ -309,12 +307,9 @@ export class DocumentPersistence {
   private createMirror(name: string) {
     const generation = this.mirrorGeneration;
     const mirror = new IndexeddbPersistence(name, this.doc);
-    if (typeof BroadcastChannel !== "undefined") {
-      const channel = new BroadcastChannel(
-        `suite.docs:${JSON.stringify([this.session.webId, name])}`,
-      );
-      this.mirrorChannels.set(mirror, channel);
-      channel.onmessage = () => {
+    const channel = watchLocalEdits(
+      `suite.docs:${JSON.stringify([this.session.webId, name])}`,
+      () => {
         if (
           !this.opened ||
           this.readOnly ||
@@ -324,17 +319,21 @@ export class DocumentPersistence {
           return;
         void this.refreshLocalState()
           .then(() => {
-            if (this.stopped) return;
+            if (this.stopped || this.session.active?.() === false) return;
             this.notify();
             return this.naming ? undefined : this.flush();
           })
           .catch((error: unknown) => {
-            if (this.stopped) return;
+            if (this.stopped || this.session.active?.() === false) return;
             this.state = error instanceof InvalidSnapshotError ? "failed" : "retrying";
             if (this.state === "retrying") this.scheduleRetry();
             this.notify();
           });
-      };
+      },
+      () => this.session.active?.() !== false,
+    );
+    if (channel) {
+      this.mirrorChannels.set(mirror, channel);
       const destroy = mirror.destroy.bind(mirror);
       mirror.destroy = () => {
         channel.close();
@@ -452,7 +451,7 @@ export class DocumentPersistence {
       this.notify();
     }
     if (edit && !this.stopped && generation === this.mirrorGeneration && this.local)
-      this.mirrorChannels.get(this.local)?.postMessage(null);
+      this.mirrorChannels.get(this.local)?.saved();
   }
   private async clearPending(title: string, confirmed: Uint8Array, copiedInstead = false) {
     const generation = this.mirrorGeneration;
@@ -994,6 +993,15 @@ export class DocumentPersistence {
       );
       await this.local.whenSynced;
       this.assertActive();
+      if (!url) {
+        await claimDraftStorage(
+          this.local,
+          this.session.storageUrl,
+          this.store.container,
+          this.draftDefaults?.folder,
+        );
+        this.assertActive();
+      }
       if (url && !(await this.local.get("nextMirror"))) {
         const legacy = await this.legacyMirror(url);
         this.assertActive();
@@ -1037,16 +1045,6 @@ export class DocumentPersistence {
       if (!url) {
         const creating = await this.metadata<StoredDocument>("creating");
         this.assertActive();
-        if (
-          !creating &&
-          !pending &&
-          this.draftDefaults?.folder &&
-          (await this.local.get("startFolder")) === undefined
-        ) {
-          await this.local.set("startStorage", this.session.storageUrl);
-          await this.local.set("startFolder", this.draftDefaults.folder);
-          this.assertActive();
-        }
         if (creating) {
           this.stored = creating;
           this.creation = "creating";

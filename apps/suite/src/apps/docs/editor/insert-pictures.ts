@@ -4,6 +4,8 @@ import type { Editor } from "@tiptap/react";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { podImageAddress, uploadPodImage } from "../lib/editor/image-upload";
 import { insertionAnchor } from "../lib/editor/insertion-anchor";
+import { validateImage } from "../lib/editor/logic";
+import type { StoredDocument } from "../lib/model";
 import { docContainerUrls } from "../lib/model/layout";
 import type { RichImageTransfer } from "./image-transfer";
 import { sendPicture } from "./pending-pictures";
@@ -31,6 +33,20 @@ export function picturePosition(editor: Editor, src: string): number | undefined
 /** What is done next is its own step to undo. */
 export function newUndoStep(editor: Editor): void {
   yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
+}
+
+/** A new picture and a replacement both get an address of their own. This
+ * starts the device copy before the document points at the new address. */
+export function queuePicture(runtime: DocumentPersistence, stored: StoredDocument, file: File) {
+  const error = validateImage(file);
+  if (error) throw new Error(error);
+  const owner = pictureOwner(runtime.session, stored);
+  const { assets } = docContainerUrls(stored.url);
+  const id = crypto.randomUUID();
+  const src = podImageAddress(file, assets, id);
+  if (owner) sendPicture(runtime.session, runtime.store, owner, src, file, id);
+  else savePicture(src, file, () => uploadPodImage(file, assets, runtime.session.fetch, id));
+  return src;
 }
 
 /** Writing goes on after the picture, and never replaces it. */
@@ -80,17 +96,11 @@ export async function insertPictures(
       if (rich) put(paste);
       return undefined;
     }
-    const { assets } = docContainerUrls(runtime.stored.url);
-    const owner = pictureOwner(runtime.session, runtime.stored);
+    const stored = runtime.stored;
+    const owner = pictureOwner(runtime.session, stored);
     const undescribed: UndescribedPicture[] = [];
     const placed = pictures.map((picture) => {
-      const id = crypto.randomUUID();
-      const src = podImageAddress(picture.file, assets, id);
-      if (owner) sendPicture(runtime.session, runtime.store, owner, src, picture.file, id);
-      else
-        savePicture(src, picture.file, () =>
-          uploadPodImage(picture.file, assets, runtime.session.fetch, id),
-        );
+      const src = queuePicture(runtime, stored, picture.file);
       for (const element of picture.elements) {
         element.setAttribute("src", src);
         if (!picture.alt.trim()) element.removeAttribute("alt");

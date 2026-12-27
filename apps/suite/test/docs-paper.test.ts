@@ -426,6 +426,13 @@ const dialog = (setup: PageSetup, languages = ["en-GB"]) => {
   return { doc, save, close };
 };
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+it("keeps page setup actions in the phone keyboard area handled by the shell", () => {
+  dialog({});
+  const actions = screen.getByRole("button", { name: "Save" }).closest("[data-form-actions]");
+  expect(actions).not.toBeNull();
+  expect(actions?.contains(screen.getByRole("button", { name: "Cancel" }))).toBe(true);
+  expect(actions?.contains(screen.getByLabelText("Footer"))).toBe(false);
+});
 it("saves nothing about paper for an older document until somebody changes it", () => {
   const { doc } = dialog({});
   expect(screen.getByRole("combobox", { name: "Paper size" }).textContent).toBe(

@@ -718,6 +718,72 @@ const menu = (view: { host: HTMLElement }, name: string) =>
     (trigger) => trigger.textContent === name,
   ) as HTMLElement;
 
+it("moves focus to a new note before an existing one from the Insert menu", async () => {
+  const view = await mountEditor();
+  const note = (number: number) =>
+    view.host.querySelector<HTMLElement>(`[aria-label="Footnote ${number}"][role="textbox"]`);
+  try {
+    const { editor } = view.body as unknown as { editor: Editor };
+    await act(async () => {
+      editor.commands.insertContent("Public transport survey");
+      view.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "f",
+          code: "KeyF",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(note(1)));
+    const field = note(1) as HTMLElement & { editor: Editor };
+    await act(async () => {
+      field.editor.commands.insertContent("Evening journeys");
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          code: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    await act(async () => {
+      editor.commands.insertContent(".");
+      editor.commands.setTextSelection(8);
+    });
+    await menuItem(menu(view, "Insert"), "Footnote");
+    await vi.waitFor(() =>
+      expect(view.body.querySelectorAll('[role="doc-noteref"]')).toHaveLength(2),
+    );
+    expect(document.activeElement).toBe(note(1));
+    expect(note(1)?.textContent).toBe("");
+    expect(note(2)?.textContent).toBe("Evening journeys");
+    const bar = view.host.querySelector('[aria-label="Footnote formatting"]') as HTMLElement;
+    const undo = bar.querySelector("button") as HTMLButtonElement;
+    await act(async () => {
+      undo.focus();
+      undo.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+      );
+    });
+    const back = bar.querySelector('[aria-label="Back to the text"]') as HTMLButtonElement;
+    expect(document.activeElement).toBe(back);
+    await act(async () => {
+      back.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    expect(editor.state.selection.from).toBe(9);
+    expect(back.textContent).toContain("Back to the text");
+  } finally {
+    await view.close();
+  }
+});
 it("round36 menu Find keeps typing focus and never edits the document", async () => {
   const view = await mountEditor();
   try {

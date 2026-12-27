@@ -47,15 +47,18 @@ function imagePrompt(src: string, alt: string, images: ImageConsent): HTMLElemen
   return prompt;
 }
 /** Says that a picture put in here is on this device only, with a way to save it. */
-function unsavedNote(retry: () => void, kept: boolean): HTMLElement {
+function unsavedNote(retry: () => void, kept: boolean, refused: boolean): HTMLElement {
   const note = document.createElement("span");
   note.className = "docs-image-prompt";
   note.contentEditable = "false";
   note.setAttribute("role", "alert");
   const text = document.createElement("span");
-  text.textContent = kept
-    ? "This picture is saved on this device. We’ll keep trying to upload it."
-    : "We couldn't save this picture. Keep this page open until it is saved.";
+  text.textContent = refused
+    ? "You don't have access to save this picture. " +
+      (kept ? "It’s saved on this device." : "Keep this page open until it is saved.")
+    : kept
+      ? "This picture is saved on this device. We’ll keep trying to upload it."
+      : "We couldn't save this picture. Keep this page open until it is saved.";
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = "Try again";
@@ -239,7 +242,17 @@ export function privateImage(
         let unsubscribe: (() => void) | undefined;
         const showUpload = () => {
           const upload = src ? pictureUpload(src, owner) : undefined;
-          unsaved = upload?.failed ? unsavedNote(upload.send, upload.kept) : undefined;
+          unsaved = upload?.failed
+            ? unsavedNote(
+                () => {
+                  // Retry removes its own button. Keep the keyboard on this page.
+                  if (unsaved?.contains(document.activeElement)) editor.view.focus();
+                  upload.send();
+                },
+                upload.kept,
+                upload.refused,
+              )
+            : undefined;
           present();
         };
         const unwatch = src ? watchPictureUpload(src, showUpload, owner) : undefined;

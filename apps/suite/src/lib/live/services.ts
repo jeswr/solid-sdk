@@ -9,6 +9,8 @@ import type { SuiteEnv } from "@/shell/lib/env";
 
 export type LiveMode = "live" | "reconnecting" | "updates" | "poll";
 export type Services = Pick<YSolidOptions, "storage" | "fetch" | "live" | "mode"> & {
+  /** Immediately false on sign-out, including before the editor is unmounted. */
+  active?(): boolean;
   notifyAgents?: boolean;
   notifications?: Pick<NotificationsClient, "subscribe">;
 };
@@ -44,6 +46,7 @@ export async function liveServices(
   const push = caps.liveUpdates !== false && available.liveUpdates;
   return {
     storage,
+    ...(session.active && { active: () => session.active?.() !== false }),
     notifyAgents: caps.notifyAgents !== false && available.notifyAgents,
     fetch: http,
     mode: caps.realtimeCollab === false ? "log" : "auto",

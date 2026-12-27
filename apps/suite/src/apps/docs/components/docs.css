@@ -1016,21 +1016,29 @@
     background: var(--primary-soft);
   }
 }
-.docs-footnote-number {
+.docs-page .docs-footnote-number {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  background: transparent;
+  border: 0;
+  min-height: 24px;
   align-self: flex-start;
   min-width: 24px;
   height: 24px;
   padding: 0 4px;
   border-radius: var(--radius-sm);
   font-size: 11px;
-  line-height: 24px;
+  line-height: 1.25;
   text-align: right;
   color: var(--primary);
   cursor: pointer;
 }
-.docs-footnote-number:hover {
+.docs-page .docs-footnote-number:is(:hover, :focus-visible) {
   text-decoration: underline;
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
 }
 .docs-footnote-text {
   position: relative;
@@ -1076,20 +1084,20 @@
     translate: -50% -50%;
     content: "";
   }
-  .docs-footnote-number {
+  .docs-page .docs-footnote-number {
     min-width: 44px;
-    height: 44px;
-    margin-block: -8px;
-    line-height: 44px;
+    min-height: 44px;
+    margin-block: -10px;
+    justify-content: center;
     text-align: center;
   }
   .docs-footnotes li {
-    padding-block: 8px;
+    padding-block: 10px;
   }
 }
 @media print {
   .docs-footnote-mark::before,
-  .docs-footnote-number {
+  .docs-page .docs-footnote-number {
     color: inherit;
     -webkit-text-fill-color: currentcolor;
   }
@@ -1345,8 +1353,52 @@
   color: var(--foreground-muted);
 }
 .docs-page-setup-dialog[data-slot] {
-  max-height: calc(100dvh - 24px);
+  width: min(660px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 24px - var(--keyboard-inset, 0px));
+  padding: 20px;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 12px;
+  overflow: hidden;
+}
+.docs-page-setup-dialog [data-slot="dialog-title"] {
+  margin: 0;
+  padding-inline-end: 28px;
+}
+.docs-page-setup {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+.docs-page-setup-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 204px;
+  align-items: start;
+  gap: 20px;
+  min-height: 0;
+  padding: 4px;
+  margin: -4px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 6px;
+}
+.docs-page-setup-fields {
+  min-width: 0;
+  gap: 10px;
+}
+.docs-page-setup-fields > label:not(.docs-checkbox) {
+  margin-bottom: -6px;
+}
+.docs-page-setup [data-slot="dialog-footer"] {
+  position: static;
+  background: transparent;
+  padding-block-end: 0;
+  flex-direction: row;
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding-block-start: 12px;
 }
 .docs-page-setup-row {
   display: flex;
@@ -1401,7 +1453,7 @@
 }
 .docs-page-setup-margins {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 12px;
 }
 .docs-page-setup-margins label {
@@ -1414,9 +1466,42 @@
 }
 /* A small sheet of paper that shows where the words and numbers go. */
 .docs-page-setup-preview {
+  --docs-page-preview: 180px;
   display: grid;
   place-items: center;
-  height: 188px;
+  position: sticky;
+  top: 0;
+  order: 1;
+  height: calc(var(--docs-page-preview) + 24px);
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+}
+@media (max-width: 639px) {
+  .docs-page-setup-dialog[data-slot] {
+    padding: 16px;
+    gap: 10px;
+  }
+  .docs-page-setup-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .docs-page-setup-preview {
+    --docs-page-preview: 124px;
+    position: static;
+    order: 0;
+  }
+}
+@media (max-height: 460px) {
+  .docs-page-setup-dialog[data-slot] {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .docs-page-setup-dialog [data-slot="dialog-description"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .docs-page-setup-preview > div {
   container-type: size;
@@ -1820,8 +1905,14 @@
     padding: 0;
     background: none;
   }
+  .docs-toolbar .docs-footnote-back[data-slot] {
+    padding-inline: 0;
+  }
+  .docs-footnote-back > :is(span, kbd) {
+    display: none;
+  }
   .docs-toolbar .docs-style-select[data-slot] {
-    width: 78px;
+    width: 88px;
     padding-inline: 4px;
   }
   .docs-toolbar .docs-mode-select[data-slot] {

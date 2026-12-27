@@ -7,7 +7,7 @@ import {
   DialogDescription,
   DialogFooter,
   DialogTitle,
-  IconButton,
+  Kbd,
   Textarea,
   toast,
 } from "@jeswr/suite-ui";
@@ -41,6 +41,7 @@ import {
   noteExtensions,
   noteSchema,
   readNote,
+  SIGN,
   sharedNote,
   takeFootnotes,
 } from "../lib/editor/footnotes";
@@ -51,13 +52,31 @@ interface Place {
   left: number;
   top: number;
 }
-/** A note has no notes: a sign pasted into one goes, and the words of its note with it. */
+/** A note can't have notes of its own. Keep the words as numbered text, as on the clipboard. */
 function withoutNotes(html: string): string {
   const page = document.createElement("template");
   page.innerHTML = html;
-  takeFootnotes(page.content);
-  for (const link of page.content.querySelectorAll("a[href]"))
-    if (footnoteId(link.getAttribute("href"))) link.remove();
+  const notes = takeFootnotes(page.content);
+  const numbers = footnoteNumbers(notes.keys());
+  for (const link of page.content.querySelectorAll("a[href]")) {
+    const id = footnoteId(link.getAttribute("href"));
+    if (!id) continue;
+    const number = numbers.get(id);
+    link.replaceWith(link.textContent.replace(SIGN, number ? `[${number}]` : ""));
+  }
+  for (const [id, words] of notes) {
+    const note = document.createElement("template");
+    note.innerHTML = words;
+    for (const hidden of note.content.querySelectorAll("script,style")) hidden.remove();
+    for (const line of note.content.querySelectorAll("br")) line.replaceWith("\n");
+    for (const block of note.content.querySelectorAll("p,div,li")) block.after("\n");
+    const lines = (note.content.textContent ?? "").trim().split("\n");
+    for (const [index, line] of lines.entries()) {
+      const paragraph = document.createElement("p");
+      paragraph.textContent = index === 0 ? `[${numbers.get(id)}] ${line}` : line;
+      page.content.append(paragraph);
+    }
+  }
   return page.innerHTML;
 }
 
@@ -465,6 +484,12 @@ export function FootnoteToolbar({
           setCurrent(Math.max(0, buttons.indexOf(event.target)));
       }}
       onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          back();
+          return;
+        }
         const buttons = [...event.currentTarget.querySelectorAll("button")];
         const next = {
           ArrowLeft: (current - 1 + buttons.length) % buttons.length,
@@ -487,15 +512,20 @@ export function FootnoteToolbar({
         </div>
       ))}
       <div className="docs-toolbar-control" data-section-start>
-        <IconButton
+        <Button
+          type="button"
           variant="ghost"
-          size="icon-sm"
-          label="Back to the text"
+          size="sm"
+          className="docs-footnote-back"
+          aria-label="Back to the text"
+          aria-keyshortcuts="Escape"
           onMouseDown={(event) => event.preventDefault()}
           onClick={back}
         >
           <CornerUpLeft aria-hidden="true" size={18} />
-        </IconButton>
+          <span>Back to the text</span>
+          <Kbd>Esc</Kbd>
+        </Button>
       </div>
     </div>
   );

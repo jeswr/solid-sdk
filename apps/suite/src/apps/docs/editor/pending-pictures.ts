@@ -4,6 +4,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { uploadPodImage } from "../lib/editor/image-upload";
 import { parseHtmlDocument } from "../lib/editor/parse-html";
 import { type DocsStore, docContainerUrls, isDirectChild, type StoredDocument } from "../lib/model";
+import { ResourceWriteError } from "../lib/model/errors";
 import { documentScopedFetch } from "./document-fetch";
 import { type PictureOwner, pendingPictures, pictureOwner, readPicture } from "./picture-queue";
 import { pictureUpload, savePicture } from "./picture-uploads";
@@ -46,12 +47,8 @@ export function sendPicture(
       };
       check();
       const current = await store.read(owner.url);
-      if (
-        !current ||
-        current.readOnly ||
-        current.url !== owner.url ||
-        current.data.instanceId !== owner.instanceId
-      )
+      if (current?.readOnly) throw new ResourceWriteError(owner.url, 403);
+      if (!current || current.url !== owner.url || current.data.instanceId !== owner.instanceId)
         throw new Error("This document cannot take changes");
       return uploadPodImage(
         file,

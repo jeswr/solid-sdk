@@ -118,10 +118,11 @@ export function DocumentList({ session }: { session: PodSession }) {
   const { view, choose: chooseView, sort, chooseSort } = useListView();
   const [chosen, setChosen] = useState<readonly string[]>([]);
   const [entries, setEntries] = useState<DocumentEntry[] | null>(null);
-  const [localDrafts, setLocalDrafts] = useState<{ webId: string; entries: LocalDraft[] } | null>(
-    null,
-  );
-  const drafts = localDrafts?.webId === session.webId ? localDrafts.entries : [];
+  const [localDrafts, setLocalDrafts] = useState<{
+    session: PodSession;
+    entries: LocalDraft[];
+  } | null>(null);
+  const drafts = localDrafts?.session === session ? localDrafts.entries : [];
   const [error, setError] = useState(false);
   /** The pod has answered with the list, so nothing else holds it up. */
   const [settled, setSettled] = useState(false);
@@ -160,10 +161,10 @@ export function DocumentList({ session }: { session: PodSession }) {
     let active = true;
     void listLocalDrafts(session.webId, { session, store }).then(
       (local) => {
-        if (active) setLocalDrafts({ webId: session.webId, entries: local });
+        if (active) setLocalDrafts({ session, entries: local });
       },
       () => {
-        if (active) setLocalDrafts({ webId: session.webId, entries: [] });
+        if (active) setLocalDrafts({ session, entries: [] });
       },
     );
     return () => {
