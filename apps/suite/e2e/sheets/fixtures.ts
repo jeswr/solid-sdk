@@ -109,7 +109,7 @@ export async function reviewSurface(page: Page, info: TestInfo, surface: string)
   await shot(info.project.name);
   if (
     !info.project.name.endsWith("-light") ||
-    !/^(answers-|area-|combined-|trend-|chart-options|cell-history|custom-margins|editing-by-touch|file-star|filter-view|header|presence|sort-several|version-)/.test(
+    !/^(answers-|area-|combined-|trend-|chart-options|chart-unavailable-|cell-history|custom-margins|editing-by-touch|file-star|filter-view|header|presence|sort-several|version-)/.test(
       surface,
     )
   )

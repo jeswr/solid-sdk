@@ -11,7 +11,13 @@ import {
   forgetOthersWorkbooks,
   showUnsentEdits,
 } from "../src/apps/sheets/lib/collaboration/device-copies";
-import { axes, cells, LOCAL_ORIGIN, sheetStates } from "../src/apps/sheets/lib/collaboration/model";
+import {
+  axes,
+  cells,
+  LOCAL_ORIGIN,
+  seedSheets,
+  sheetStates,
+} from "../src/apps/sheets/lib/collaboration/model";
 import {
   type WorkbookCollaboration,
   workbookMirrorName,
@@ -333,9 +339,20 @@ const fakeMount: MountEngine = async (_host, options) => {
     const doc = options.collaboration?.doc;
     const state = doc && sheetStates(doc).get("data");
     if (!state) return current;
-    const data = Object.values(cells(state).toJSON());
+    const { rowIds, colIds } = axes(state);
+    const data: Record<number, Record<number, unknown>> = {};
+    for (const [key, cell] of cells(state)) {
+      const [row, col] = key.split("|");
+      const index = rowIds.indexOf(row as string);
+      data[index] ??= {};
+      data[index][colIds.indexOf(col as string)] = cell;
+    }
     const sheet = (current.sheets as Record<string, object>).data;
-    return { ...current, sheets: { data: { ...sheet, cellData: { 0: { ...data } } } } } as Snapshot;
+    return {
+      ...current,
+      sheetOrder: ["data"],
+      sheets: { data: { ...sheet, cellData: data } },
+    } as Snapshot;
   };
   const engine: SheetEngine = {
     load: vi.fn(),
@@ -377,6 +394,104 @@ async function openEditor(here: Awaited<ReturnType<typeof shared>>) {
   await act(() => vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1)));
   return editor;
 }
+
+async function strandedSheet(change?: (snapshot: Snapshot) => Snapshot) {
+  const here = await shared(change);
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  await writer.flush();
+  const imported = snapshot(undefined, true);
+  here.access.writes = false;
+  writer.doc.transact(() => seedSheets(writer.doc, imported), LOCAL_ORIGIN);
+  await expect(writer.flush()).rejects.toMatchObject({ status: 403 });
+  await writer.destroy().catch(() => {});
+  return { here, imported };
+}
+
+it("shows the local sheet beside the saved sheets after write access ends", async () => {
+  const { here } = await strandedSheet();
+  const editor = await openEditor(here);
+  try {
+    const options = mocks.mount.mock.calls[0]?.[1];
+    if (!options?.collaboration) throw new Error("Expected an open workbook");
+    expect(options.snapshot.sheetOrder).toEqual(["data", "other"]);
+    expect(options?.snapshot.sheets).toMatchObject({
+      other: { id: "other", name: "Recovered sheet 1" },
+    });
+    expect(JSON.stringify(sheetStates(options.collaboration.doc).get("other")?.toJSON())).toContain(
+      "value",
+    );
+    expect((await here.visit()).opened.snapshot.sheetOrder).toEqual(["data"]);
+  } finally {
+    await editor.unmount();
+  }
+});
+
+it("chooses a distinct recovery name and checks the same revision the copy started with", async () => {
+  const { here, imported } = await strandedSheet((book) => {
+    const data = (book.sheets as Record<string, Snapshot>).data as Snapshot;
+    data.name = "recovered SHEET 1";
+    return book;
+  });
+  const { service, opened } = await here.visit();
+  const viewer = await here.collaborate(service, opened.snapshot, true);
+  expect(viewer.recoveredSnapshot?.sheets).toMatchObject({
+    other: { name: "Recovered sheet 2" },
+  });
+  const proof = viewer.copiedEdits();
+  expect(proof.included(imported)).toBe(true);
+  write(viewer, "Added while saving");
+  expect(proof.included(imported)).toBe(false);
+  await viewer.destroy();
+});
+
+it("keeps local cells until the saved copy includes their sheet", async () => {
+  const { here, imported } = await strandedSheet();
+  const { service, opened } = await here.visit();
+  const viewer = await here.collaborate(service, opened.snapshot, true);
+  const copy = (snapshot: Snapshot) => service.create({ title: "Saved", snapshot, copy: true });
+  expect(viewer.copiedEdits().included()).toBe(false);
+  await service.dropUnsent?.(opened.container, copy(opened.snapshot));
+  await viewer.destroy();
+  const again = await here.collaborate(service, opened.snapshot, true);
+  expect(again.unsent).toBe(true);
+  expect(JSON.stringify(sheetStates(again.doc).get("other")?.toJSON())).toContain("value");
+  const empty = structuredClone(imported);
+  const other = (empty.sheets as Record<string, Snapshot>).other as Snapshot;
+  other.cellData = {};
+  await service.dropUnsent?.(opened.container, copy(empty));
+  await again.destroy();
+  const complete = await here.collaborate(service, opened.snapshot, true);
+  expect(complete.unsent).toBe(true);
+  await service.dropUnsent?.(opened.container, copy(imported));
+  await complete.destroy();
+  const after = await here.collaborate(service, opened.snapshot, true);
+  expect(after.unsent).toBe(false);
+  await after.destroy();
+});
+
+it("says what stayed on the device when the grid could only copy some sheets", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const { here } = await strandedSheet();
+  // This grid serialises only the first sheet.
+  const editor = await openEditor(here);
+  const message = vi.spyOn(toast, "info");
+  try {
+    await act(() =>
+      vi.waitFor(() => expect(labelled("Keep my changes as a copy")?.disabled).toBe(false)),
+    );
+    await click(labelled("Keep my changes as a copy") as HTMLButtonElement);
+    await act(() =>
+      vi.waitFor(() =>
+        expect(message).toHaveBeenCalledWith(expect.stringContaining("still on this device")),
+      ),
+    );
+    expect(mocks.push).not.toHaveBeenCalled();
+  } finally {
+    message.mockRestore();
+    await editor.unmount();
+  }
+});
 
 it("offers edits that were never sent as a copy when the spreadsheet reopens view only", async () => {
   const here = await shared();
@@ -550,6 +665,7 @@ it("keeps a refused save pending even when its listener locks the editor straigh
 it.each([
   "abort",
   "newer key",
+  "another recovery state",
 ] as const)("retains edits and metadata when acknowledgement encounters %s", async (event) => {
   const account = BOB.webId;
   const workbook = "https://pod.example/workbook/";
@@ -579,7 +695,9 @@ it.each([
         queueMicrotask(() => tx.abort());
         return tx;
       }
-      transaction.apply(this, args).objectStore("updates").put(state, "next");
+      if (event === "another recovery state")
+        transaction.apply(this, args).objectStore("custom").put(state.buffer, "retiredBase");
+      else transaction.apply(this, args).objectStore("updates").put(state, "next");
     }
     return transaction.apply(this, args);
   });
