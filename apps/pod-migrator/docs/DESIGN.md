@@ -214,6 +214,14 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      the source proof and compare each child's effective access before and after adding the
      parent rule. A default cannot change access to a child, even if an owner made it
      private while the old pod still allowed public Read.
+     Serialize and validate the grant before the last checks. On every attempt, check
+     descendants and groups first, then read old rules from the root down, ending
+     with the folder's own rule. For a file, read back the copy, check the original
+     while discovering its rule address, then read that rule. A final destination HEAD
+     must still give the checked strong version and access address. Reject a conflicting
+     type too. This costs no extra file download. The conditional PUT protects the rule
+     version. It cannot bind the file and rule to a single transaction, so an edit after
+     the last check could receive the earlier sharing.
 6. **Verify.** Re-read each written ACL/ACR, re-parse it, and compare it with the planned rules.
    Read back each selected file, including earlier matches, with its media type in `Accept`.
    Compare its SHA-256 and type to the result of the final choices. A remaining temporary

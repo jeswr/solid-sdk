@@ -201,13 +201,14 @@ export async function executeMigration(
         type &&
         extractMediaType(type) === extractMediaType(expected.contentType)
       )
-        return;
+        return head;
       const copy = await readCopy(entry);
       if (
         extractMediaType(copy.contentType) !== extractMediaType(expected.contentType) ||
         (await contentHash(copy.bytes)) !== expected.hash
       )
         throw new SourceChanged();
+      return head;
     } catch (error) {
       throw new SourceChanged(readProblem(error));
     }
@@ -262,6 +263,7 @@ export async function executeMigration(
       const expected = entry.state.match ? entry.state.targetEtag : receipts.get(sourceUrl)?.etag;
       if ((opening && !strongTag(expected)) || (expected && tag !== expected))
         throw new SourceChanged(reasons.targetChanged, "Target changed after write");
+      return { ...copy, tag };
     } catch (error) {
       opts.signal?.throwIfAborted();
       if (pauseFor(error) || error instanceof SourceChanged) throw error;
@@ -386,6 +388,7 @@ export async function executeMigration(
     urls: string[],
     system: typeof state.sourceSystem,
     phase?: "preflight" | "check-target",
+    checkFile?: () => Promise<Response>,
   ): Promise<Map<string, AccessDocument | undefined>> {
     const docs = new Map<string, AccessDocument | undefined>();
     if (system === "unknown") return docs;
@@ -400,6 +403,11 @@ export async function executeMigration(
         next = parent(next, side.root);
       }
       for (const url of path.reverse()) {
+        // When opening a file, use the same fresh HEAD for its version
+        // and rule address. A weak version may need a full read before
+        // we check the rule itself.
+        const advertised =
+          checkFile && url === resource ? aclLink(await checkFile(), url, side.root) : undefined;
         docs.set(
           url,
           await readAccess(
@@ -407,7 +415,7 @@ export async function executeMigration(
             url,
             system,
             opts.signal,
-            undefined,
+            advertised,
             side === state.target,
             phase === "check-target" ? discovered : undefined,
           ).catch((error: Error) => {
@@ -448,6 +456,30 @@ export async function executeMigration(
       throw new TypeError("Target access document changed after write");
     return document;
   }
+  // Rediscover after creation and before changing access. A server
+  // may change its advertisement once the new resource exists.
+  async function rediscover(url: string, locking?: { etag?: string }) {
+    const acl = accessAt(url);
+    await assertSpecificAccess(url, acl, targetInventory);
+    const head = await state.target.http.head(url);
+    const advertised = aclLink(head, url, state.target.root);
+    // Even a refusal can reveal a shared rules document. Resolve that
+    // risk before treating a refusal as specific to this one file.
+    if (advertised) await assertSpecificAccess(url, advertised, targetInventory);
+    checkTargetHead(head, url);
+    if (advertised !== acl) throw new TypeError("Target access document changed before write");
+    // A lock also changes access. A competing creation must keep its rules
+    // even if the later conditional content upload would have failed.
+    if (locking?.etag && head.headers.get("etag") !== locking.etag)
+      throw new SourceChanged(reasons.targetChanged);
+    if (
+      locking &&
+      url.endsWith("/") &&
+      (await targetMembers(state.target, url, opts.signal)).length
+    )
+      throw new TypeError("The folder is no longer empty. Make a new plan.");
+    return head;
+  }
   async function writeAcl(
     url: string,
     policy: EffectivePolicy,
@@ -456,30 +488,8 @@ export async function executeMigration(
     recheck?: () => Promise<boolean>,
   ): Promise<boolean> {
     const acl = accessAt(url);
-    // Rediscover after every creation and immediately before each ACL PUT.
-    // A server may change its advertisement once the new resource exists.
-    async function rediscover(acl: string) {
-      await assertSpecificAccess(url, acl, targetInventory);
-      const head = await state.target.http.head(url);
-      const advertised = aclLink(head, url, state.target.root);
-      // Even a refusal can reveal a shared rules document. Resolve that
-      // risk before treating a refusal as specific to this one file.
-      if (advertised) await assertSpecificAccess(url, advertised, targetInventory);
-      checkTargetHead(head, url);
-      if (advertised !== acl) throw new TypeError("Target access document changed before write");
-      // A lock also changes access. A competing creation must keep its rules
-      // even if the later conditional content upload would have failed.
-      if (locking?.etag && head.headers.get("etag") !== locking.etag)
-        throw new SourceChanged(reasons.targetChanged);
-      if (
-        locking &&
-        url.endsWith("/") &&
-        (await targetMembers(state.target, url, opts.signal)).length
-      )
-        throw new TypeError("The folder is no longer empty. Make a new plan.");
-    }
     const [, document] = await Promise.all([
-      rediscover(acl),
+      rediscover(url, locking),
       readAccess(state.target, url, state.targetSystem, undefined, acl, true),
     ]);
     await assertSpecificAccess(url, acl, targetInventory, document);
@@ -505,7 +515,7 @@ export async function executeMigration(
         beforeWrite: recheck,
         beforeRetry: async () => {
           checkCancel();
-          await rediscover(acl);
+          await rediscover(url, locking);
           if (recheck && !(await recheck())) throw new TypeError("Folder changed before sharing");
           checkCancel();
         },
@@ -1054,14 +1064,6 @@ export async function executeMigration(
       resources.flatMap((entry) => (entry.keptTarget ? [entry.keptTarget] : [])),
     );
     const foldersWithKeptItems = new Set<string>();
-    // Check the original after the grant intent has committed (also on each
-    // retry), and once more after reading the copy back for the final receipt.
-    // A stale copy must not count as an arrival or unlock a parent folder.
-    async function checkCurrentCopy(entry: (typeof active)[number]) {
-      const { targetUrl } = entry.state.resource;
-      const expected = copies.get(targetUrl);
-      if (expected) await checkSource(entry, expected);
-    }
     // A new child (including one added during a pause) has never been proved.
     // WAC stops at the child's own ACL. ACP adds member controls even across
     // explicit rules, so prove the actual subtree again against the new default.
@@ -1138,6 +1140,7 @@ export async function executeMigration(
           );
           return false;
         }
+        const file = entry.opens ? await verifyContent(entry, true) : undefined;
         if (entry.opens) await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
         // The folder listing and children can take hundreds of requests.
         // Read the current rules only after those checks, also on a retry.
@@ -1146,6 +1149,8 @@ export async function executeMigration(
             state.source,
             [entry.state.resource.sourceUrl],
             state.sourceSystem,
+            undefined,
+            file && (() => checkSource(entry, file)),
           );
           const currentSource = effectivePolicy(
             state.sourceSystem,
@@ -1173,10 +1178,16 @@ export async function executeMigration(
             );
           }
         }
-        // Do not open a changed file to anyone, even before the final check.
-        if (entry.opens && entry.state.resource.kind === "resource") {
-          await verifyContent(entry, true);
-          await checkCurrentCopy(entry);
+        // The conditional grant pins the lock, not the file. After the
+        // source checks, pin the version we just downloaded one last time.
+        if (file) {
+          const head = await rediscover(current);
+          const type = head.headers.get("content-type");
+          if (
+            head.headers.get("etag") !== file.tag ||
+            (type && !finalFileType(type, file.contentType))
+          )
+            throw new SourceChanged(reasons.targetChanged, "Target changed before sharing");
         }
         checkCancel();
         return true;
@@ -1235,8 +1246,8 @@ export async function executeMigration(
           if (actual.etag && actual.etag !== aclEtags.get(current))
             throw new TypeError("Target access document changed after write");
         }
-        await verifyContent(entry);
-        await checkCurrentCopy(entry);
+        const copy = await verifyContent(entry);
+        if (copy) await checkSource(entry, copy);
       } catch (error) {
         if (!(error instanceof SourceChanged)) throw error;
         omit(entry, error.reason, error);

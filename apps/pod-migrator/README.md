@@ -119,8 +119,16 @@ If a version tag disappears after review, the app leaves that file alone.
 “Verified” applies to the copies checked in that run. If a file changes or a copy cannot
 be read back, the report says so. That copy may still be in your new pod. It is left out
 of the count while the app checks the other files. The report also lists any sharing
-still to finish. Each check covers the version the service returned. The two services
-cannot freeze both pods together while someone edits them.
+still to finish. Each check covers the version the service returned.
+
+### Limits
+
+**Avoid editing files or sharing in either pod during the move.** The app checks a
+folder’s old rules after checking its contents. For a file, it checks the new copy’s
+version again just before sharing it. The pod saves the rule in a separate request.
+An edit between that last check and the save could still get the earlier sharing.
+The two services cannot freeze both pods together. A later check can report a change
+but cannot undo access someone already had.
 
 The limit is 65,533 files and folders per pod, counting the top folder and the new pod's
 profile check. The selected copies must fit that limit too so a later plan can check them.

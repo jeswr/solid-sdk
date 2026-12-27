@@ -549,6 +549,110 @@ for (const system of ["wac", "acp"] as const)
     if (!unchanged) expect(result.failed[0]?.url).toBe(to);
   });
 
+for (const system of ["wac", "acp"] as const)
+  it.each([
+    "unchanged",
+    "new content",
+    "same bytes on resume",
+    "new type",
+    "missing version",
+    "during old download",
+    "tighter old rule",
+    "on retry",
+    "unchanged on retry",
+  ])(`checks the file version last before a ${system} grant without another download (%s)`, async (when) => {
+    const { source, target } = await pods("acp", system);
+    target.writeEtags = false;
+    const from = `${source.root}file`;
+    const to = `${target.root}file`;
+    source.store(from, "original");
+    source.setAcl(from, await acl(source, from, policy(grant())));
+    const tighter = await acl(source, from);
+    const unchanged = when.startsWith("unchanged");
+    const retry = when.endsWith("retry");
+    const weak = retry || when === "during old download" || when === "tighter old rule";
+    const rows = new Map<string, MoveRow>();
+    let sharing = false;
+    const journal = {
+      previous: rows,
+      async put(row: MoveRow) {
+        rows.set(row.sourceUrl, structuredClone(row));
+        sharing = row.stage === "sharing";
+      },
+    };
+    if (when === "same bytes on resume") {
+      const sides = { source: source.side(), target: target.side(), leaving: true, journal };
+      const plan = await planMigration(sides);
+      const stop = new AbortController();
+      const first = await executeMigration(finalizePlan(plan, resolve(plan)), {
+        ...sides,
+        signal: stop.signal,
+        onProgress({ phase }) {
+          if (phase === "copy") stop.abort();
+        },
+      });
+      expect(first).toMatchObject({ copied: [to], cancelled: true });
+    }
+    let edited = false;
+    let previous = "";
+    const grants: string[] = [];
+    let oldDownloads = 0;
+    let newDownloads = 0;
+    const wrap = (pod: typeof source) => ({
+      ...pod.side(),
+      http: createPodHttp({
+        root: pod.root,
+        fetch: async (url, init) => {
+          if (sharing && url === target.acl(to) && init?.method === "PUT") {
+            grants.push(previous);
+            if (retry && grants.length === 1) return new Response(null, { status: 429 });
+          }
+          const response = await pod.fetch(url, init);
+          if (weak && url === from) response.headers.delete("etag");
+          if (!sharing) return response;
+          previous = `${init?.method} ${url}`;
+          if (previous === `GET ${from}`) oldDownloads++;
+          if (previous === `GET ${to}`) newDownloads++;
+          if (when === "missing version" && newDownloads && previous === `HEAD ${to}`) {
+            response.headers.delete("etag");
+            edited = true;
+          } else if (
+            !unchanged &&
+            !edited &&
+            when !== "missing version" &&
+            grants.length === Number(retry) &&
+            previous === `GET ${weak ? from : to}`
+          ) {
+            edited = true;
+            if (when === "tighter old rule") source.setAcl(from, tighter);
+            else if (when === "new type") {
+              const file = target.data.get(to);
+              if (file) file.type = "image/png";
+            } else target.store(to, when === "same bytes on resume" ? "original" : "owner edit");
+          }
+          return response;
+        },
+      }),
+    });
+    const sides = { source: wrap(source), target: wrap(target), leaving: true, journal };
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(edited).toBe(!unchanged);
+    expect(grants).toEqual(Array(Number(unchanged) + Number(retry)).fill(`HEAD ${to}`));
+    expect(newDownloads).toBe(1 + Number(retry));
+    expect(oldDownloads).toBe(weak ? 1 + Number(retry) : 0);
+    expect(await target.permissions(to)).toEqual(new Set(unchanged ? ["read"] : []));
+    expect(result.verified).toBe(unchanged);
+    if (!unchanged) {
+      expect(result.copied).toEqual([]);
+      expect(result.skipped).toContainEqual({
+        url: from,
+        reason: when === "tighter old rule" ? reasons.ruleChanged : reasons.targetChanged,
+      });
+      expect(rows.get(from)?.stage).not.toBe("verified");
+    }
+  });
+
 it("rechecks the contents of a folder during a delayed sharing request", async () => {
   const { target, to, review, sides } = await shared("folder/");
   let attempts = 0;
