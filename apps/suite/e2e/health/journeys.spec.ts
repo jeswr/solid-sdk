@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -78,6 +79,11 @@ test("with nothing recorded, Health says where to start and takes the first read
   await accessible(page);
   await page.getByRole("button", { name: "Add measurement", exact: true }).first().click();
   const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
+  if ((page.viewportSize()?.width ?? 0) <= 767) {
+    await expect(sheet.locator("#hlt-value")).toBeFocused();
+    await page.keyboard.type("71");
+    await expect(sheet.locator("#hlt-value")).toHaveValue("71");
+  }
   await sheet.getByLabel("Metric", { exact: true }).selectOption("weight");
   await sheet.getByLabel("Value", { exact: true }).fill("71,4");
   await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
