@@ -224,7 +224,7 @@ function Grid({
   onFollow: (read: () => Snapshot) => void;
   onSaved: (listener: SnapshotSaved) => (() => void) | undefined;
   engineRef: { current: SheetEngine | null };
-  onReady: (engine: SheetEngine | null, log?: WorkbookCollaboration["presenceLog"]) => void;
+  onReady: (engine: SheetEngine | null, log?: WorkbookCollaboration) => void;
   /** The workbook's real access. Only this decides how collaboration is built. */
   readOnly: boolean;
   /** False when the edit log can't be used: unsaved edits kept after losing access. */
@@ -421,7 +421,7 @@ function Grid({
         return;
       }
       engineRef.current = engine;
-      onReady(engine, collaboration?.presenceLog);
+      onReady(engine, collaboration);
       engine.setDark(dark.current);
       applyLock(engine, access.current, viewOnly.current && !access.current);
       const active = engine;
@@ -539,14 +539,12 @@ export function SheetEditor({ container }: { container: string }) {
   const [cellHistory, setCellHistory] =
     useState<Pick<ComponentProps<typeof CellHistory>, "place" | "sheetName" | "now">>();
   const [chartEngine, setChartEngine] = useState<SheetEngine | null>(null);
-  const [presence, setPresence] = useState<WorkbookCollaboration["presenceLog"]>();
-  const onReady = useCallback(
-    (ready: SheetEngine | null, log?: WorkbookCollaboration["presenceLog"]) => {
-      setChartEngine(ready);
-      setPresence(log);
-    },
-    [],
-  );
+  const [collaboration, setCollaboration] = useState<WorkbookCollaboration>();
+  const presence = collaboration?.presenceLog;
+  const onReady = useCallback((ready: SheetEngine | null, log?: WorkbookCollaboration) => {
+    setChartEngine(ready);
+    setCollaboration(log);
+  }, []);
   const [answers, setAnswers] =
     useState<
       Pick<ComponentProps<typeof FormAnswersDialog>, "session" | "engine" | "initialFile">
@@ -895,7 +893,8 @@ export function SheetEditor({ container }: { container: string }) {
     action(async () => {
       if (!engine.current) return;
       const current = engine.current;
-      const snapshot = current.snapshot();
+      const grid = current.snapshot();
+      const snapshot = collaboration?.snapshotForCopy?.(grid) ?? grid;
       const finish = leaving ? state.discardAfterCopy() : undefined;
       const copying = service.create({ title: name, snapshot, copy: true });
       // Capture the local state before awaiting the pod. Later edits need their own copy.

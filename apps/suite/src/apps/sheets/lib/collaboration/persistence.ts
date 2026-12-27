@@ -39,6 +39,7 @@ import {
   sheetStates,
   snapshotAxes,
 } from "./model";
+import { differingRows, recoverySheet } from "./recovery";
 
 export { workbookMirrorName };
 
@@ -138,14 +139,26 @@ export class WorkbookCollaboration {
   private openedSheets = new Set<string>();
   /** A view-only layout for sheets found only on this device. Never published to the owner. */
   recoveredSnapshot?: Snapshot;
+  private device?: { id: string; state: Uint8Array; layout: Snapshot };
+
+  private differences() {
+    return this.device && differingRows(this.device.state, this.doc, this.device.layout);
+  }
+
+  snapshotForCopy(snapshot: Snapshot) {
+    const rows = this.differences();
+    return this.device && rows?.length ? recoverySheet(this.device.id, rows, snapshot) : snapshot;
+  }
 
   /** The part of this instance that a copy can acknowledge, before its upload starts. */
   copiedEdits() {
     const changes = this.changes;
+    const rowsOnDevice = this.differences();
+    const recoveryId = this.device?.id;
     const positions = new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]));
     return {
       id: this.instanceId,
-      state: Y.encodeStateAsUpdate(this.doc),
+      state: this.device?.state ?? Y.encodeStateAsUpdate(this.doc),
       included: (snapshot?: Snapshot) => {
         if (
           this.changes !== changes ||
@@ -155,6 +168,16 @@ export class WorkbookCollaboration {
         )
           return false;
         const copy = snapshot as unknown as IWorkbookData | undefined;
+        if (recoveryId && rowsOnDevice?.length) {
+          if (!copy?.sheetOrder.includes(recoveryId)) return false;
+          const saved = copy.sheets[recoveryId]?.cellData;
+          if (
+            !rowsOnDevice.every((row, i) =>
+              row.every((v, j) => sameCell(saved?.[i + 1]?.[j], { v, t: 1 })),
+            )
+          )
+            return false;
+        }
         for (const [id, state] of sheetStates(this.doc)) {
           // A direct acknowledgement without a separate workbook can only
           // refer to the layout that was actually opened.
@@ -701,7 +724,7 @@ export class WorkbookCollaboration {
   private async showUnsent(snapshot: Snapshot, confirmed?: Uint8Array) {
     if (!this.webId || !this.instance?.foreign || typeof snapshot.id !== "string") return;
     const logged = new Set(sheetStates(this.doc).keys());
-    this.unsent = await showUnsentEdits(
+    const local = await showUnsentEdits(
       this.webId,
       this.instance.workbook,
       snapshot.id,
@@ -710,7 +733,10 @@ export class WorkbookCollaboration {
       this.provider,
       this.skippedUpdates ? undefined : confirmed,
     );
-    if (!this.unsent || !confirmed || this.skippedUpdates) return;
+    if (!local) return;
+    this.unsent = true;
+    this.device = { id: crypto.randomUUID(), state: local, layout: snapshot };
+    if (!confirmed || this.skippedUpdates) return;
     // Only a local addition can supply a missing tab. A sheet already in the
     // owner's log may have been deliberately removed from the workbook.
     const book = snapshot as unknown as IWorkbookData;

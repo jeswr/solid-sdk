@@ -239,6 +239,9 @@ When Write is withdrawn while editing, the grid locks and the unsaved edits stay
 download. The same is offered when the workbook is opened again later and this device still holds
 edits its owner's pod never received (`showUnsentEdits` in `lib/collaboration/device-copies.ts`):
 they are shown in the view-only grid, and this device drops them once they are in a copy.
+If another edit wins the same cell, the copy starts with “On this device”. It lists the
+different local words, including formulae as text, by sheet and original cell address.
+The copy must contain those words as well as the current grid before cleanup can proceed.
 If an offline import added cells on a sheet missing from both the saved layout and the
 owner's log, it opens as “Recovered sheet 1”. The cell log lacks the original tab name.
 The saved copy must include the sheets and their cells before the local edits can be cleared.
@@ -292,6 +295,7 @@ use the remembered demo session and persistent demo pod, and import `e2e/fixture
 Delete, in the list and in the File menu, moves the workbook's folder to Drive's Trash at once and
 offers Undo (`components/trash-actions.ts`). It waits for every edit to be saved first, because
 Undo brings back what is on the pod.
+Trash is Drive's private folder. Its contents go with it when emptied.
 
 Autosave serializes all writes, debounces edits for one second, holds edits offline, retries
 on reconnection, and stops on conflicts until a version is chosen. Collaborative edits also
