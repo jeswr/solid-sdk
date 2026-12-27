@@ -564,6 +564,22 @@ describe("delete with undo", () => {
       conflict: null,
     });
   });
+  it("keeps one local snapshot when the move to Trash overlaps a save", async () => {
+    const { store, repo } = setup();
+    const { url } = item();
+    const gone = Object.assign(new Error("gone"), { code: "not-found" });
+    vi.mocked(repo.save).mockRejectedValue(gone);
+    store.edit(url, newDeck("Last words"));
+    const first = store.flush();
+    store.remove(url);
+    await first;
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(store.getSnapshot()).toMatchObject({
+      decks: [],
+      conflicts: [{ url, missing: true, local: { name: "Last words" } }],
+    });
+    expect(repo.remove).toHaveBeenCalledOnce();
+  });
   it("offers the newest words as a separate copy when a file goes away during a save", async () => {
     const { store, repo } = setup();
     const { url } = item();
