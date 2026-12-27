@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What one screen tells the others about itself, and how to read what they tell. The words come
  * from other people's browsers: anything that is not a name and a place on a sheet is left out.
  */
+import { livePerson } from "@/lib/live/presence";
 import type { Axes } from "../collaboration/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
 
@@ -36,7 +38,6 @@ type AxesOf = (sheet: string) => Axes | undefined;
 
 /** More windows than anybody could tell apart on one sheet. */
 const MOST = 50;
-const MAX_NAME = 80;
 
 const text = (value: unknown, longest: number) =>
   typeof value === "string" && value.trim() && value.length <= longest ? value : undefined;
@@ -56,14 +57,13 @@ export function peers(states: ReadonlyMap<number, Record<string, unknown>>, self
   for (const [client, state] of states) {
     if (client === self || found.length === MOST) continue;
     const { user, editing, at } = Object(state) as Record<string, unknown>;
-    const { webId, name } = Object(user) as Record<string, unknown>;
-    const id = text(webId, 2048);
-    if (!id || !/^https?:\/\//.test(id) || typeof name !== "string" || !name.trim()) continue;
+    const person = livePerson(user);
+    if (!person) continue;
     const where = place(at);
     found.push({
       client,
-      webId: id,
-      name: name.trim().slice(0, MAX_NAME),
+      webId: person.id,
+      name: person.name,
       editing: editing === true,
       ...(where && { at: where }),
     });

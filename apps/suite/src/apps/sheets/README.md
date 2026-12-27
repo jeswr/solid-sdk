@@ -492,13 +492,20 @@ a `HEAD` of `workbook.json` and the log's listing, and a `sync()` only when eith
 new. It glances every 4 seconds, every 1.5 seconds for two minutes after someone else's edit, and
 not at all once nobody has touched the screen for two minutes (`lib/attention.ts`).
 
-People who have the workbook open are shown in the header, and their cells are outlined on the
-grid with their name (`components/sheet-presence.tsx`, `lib/presence`). A selection is told by the
-lasting ids of its rows and columns, so it moves with inserted rows. What others tell is checked
-before it is shown. It travels through a `y-protocol-v1` relay on the storage's server where there
-is one, as in Docs, and between the windows of one browser. **A server without a relay, such as an
-ordinary Community Solid Server, doesn't carry it between devices.** Nothing about it is stored,
-and a workbook opened by link alone takes no part in it.
+When the workbook's storage advertises a `y-protocol-v1` relay, people with the
+workbook open can see each other's selections. The header shows who is here.
+The grid outlines their cells and gives screen readers each name and range.
+Row and column ids keep a selection on the same cells after an insertion.
+Names are self-reported and checked as plain text. They grant no access.
+
+`components/sheet-presence.tsx` uses `src/lib/live` to discover services and open
+a presence-only room for the exact edit log that the grid read. Only a name,
+WebID, editing status and the selection's sheet and axis ids travel through it.
+Opening a public link anonymously, viewing an offline copy or a snapshot without
+a readable log, and viewing history all stay out. A refused log, sign-out or a
+workbook replacement ends the room. **Without a relay no selections are sent
+or shown, even between tabs.** The saved log continues to carry cell edits.
+The browser test supplies an in-memory relay only in the demo fixture build.
 
 Sheet add, rename, delete and reorder are outside collaboration in this slice, as are
 merges, chart creation/editing, data validation, conditional formatting and comment-anchor

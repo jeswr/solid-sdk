@@ -100,11 +100,40 @@ export async function waitForEngine(page: Page, editable = true) {
 
 /** Capture the same page that passed the checks for a visual review of each layout. */
 export async function reviewSurface(page: Page, info: TestInfo, surface: string) {
-  if (process.env.SHEETS_REVIEW)
-    await page.screenshot({
-      path: `e2e/screenshots/sheets/${info.project.name}/${surface}.png`,
+  if (!process.env.SHEETS_REVIEW) return;
+  const shot = (project: string) =>
+    page.screenshot({
+      path: `e2e/screenshots/sheets/${project}/${surface}.png`,
       animations: "disabled",
     });
+  await shot(info.project.name);
+  if (
+    !info.project.name.endsWith("-light") ||
+    !/^(answers-|area-|combined-|trend-|chart-options|cell-history|custom-margins|editing-by-touch|file-star|filter-view|header|presence|sort-several|version-)/.test(
+      surface,
+    )
+  )
+    return;
+  // Review the identical selection, menu or dialog in both themes in this run.
+  const theme = async (colorScheme: "light" | "dark") => {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction(
+      (colour) => document.documentElement.classList.contains(colour),
+      colorScheme,
+    );
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+  };
+  try {
+    await theme("dark");
+    await shot(info.project.name.replace("-light", "-dark"));
+  } finally {
+    await theme("light");
+  }
 }
 
 export async function accessible(page: Page, info: TestInfo, surface: string) {

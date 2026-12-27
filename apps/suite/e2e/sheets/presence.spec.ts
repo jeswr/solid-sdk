@@ -1,8 +1,64 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
-// Who else has a spreadsheet open. Two windows of one browser meet without a server's help, which
-// is what a demo pod has; the same component meets other devices through a server's relay.
+import { Y_PROTOCOL_V1 } from "@jeswr/y-solid/presence";
 import { expect, type Page } from "@playwright/test";
+import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
+import type { Services } from "../../src/lib/live/services";
 import { accessible, chooseFrom, test, waitForEngine } from "./fixtures";
+
+// An advertised, in-memory relay. The fake socket forwards only awareness frames
+// to sockets of the same log, and asks existing peers to repeat their state on join.
+async function advertise(page: Page) {
+  await page.context().addInitScript(
+    ({ root, protocol }) => {
+      const endpoint = new URL(".sync/tickets", root).href;
+      const base = `${root.replace("https:", "wss:")}.sync/rooms/`;
+      const detail = { endpoint, protocols: [protocol], roomTemplate: `${base}{room}` };
+      window.__sheetsPresence = {
+        storage: { features: { realtimeCollab: { state: "available", detail } } },
+        fetch: async (url: string, init: RequestInit) => {
+          const { room } = JSON.parse(String(init.body)) as { room: string };
+          if (
+            url !== endpoint ||
+            init.method !== "POST" ||
+            !room.startsWith(`${root}sheets/`) ||
+            !/\/collab\/[^/]+\/$/.test(room)
+          )
+            return new Response(null, { status: 403 });
+          return Response.json({
+            url: base + encodeURIComponent(room),
+            expires: Date.now() + 60000,
+          });
+        },
+      } as unknown as Services;
+      class RelaySocket extends EventTarget {
+        readyState = 0;
+        readonly room: BroadcastChannel;
+        constructor(url: string) {
+          super();
+          this.room = new BroadcastChannel(`test-relay:${url}`);
+          this.room.onmessage = ({ data }) =>
+            this.dispatchEvent(new MessageEvent("message", { data }));
+          queueMicrotask(() => {
+            this.readyState = 1;
+            this.dispatchEvent(new Event("open"));
+            this.room.postMessage(new Uint8Array([3]));
+          });
+        }
+        send(bytes: Uint8Array) {
+          if (bytes[0] !== 1) throw new Error("Expected only awareness");
+          this.room.postMessage(bytes);
+        }
+        close() {
+          this.readyState = 3;
+          this.room.close();
+        }
+      }
+      Object.defineProperty(window, "WebSocket", { value: RelaySocket, configurable: true });
+    },
+    { root: DEMO_ROOT, protocol: Y_PROTOCOL_V1 },
+  );
+}
 
 const select = async (page: Page, range: string) => {
   const name = page.locator('[data-u-comp="defined-name"] input');
@@ -15,6 +71,7 @@ const marks = (page: Page) => page.locator("[data-person]");
 test("shows who else has the spreadsheet open and the cells they are on", async ({
   page,
 }, info) => {
+  await advertise(page);
   await page.goto("/sheets/new");
   await waitForEngine(page);
   await expect(page).toHaveURL(/workbook=|\/sheets\/(?!new)/);
@@ -31,7 +88,7 @@ test("shows who else has the spreadsheet open and the cells they are on", async 
   // Somebody arriving moves nothing: on a phone the header once grew a line for them.
   expect(await grid.boundingBox()).toEqual(before);
   if (info.project.name.startsWith("375")) {
-    // Phones have no name box: the avatar and the first cell are enough to see that it works.
+    // The phone keeps the avatar clear of the title and the grid.
     await accessible(page, info, "presence");
     return;
   }
@@ -49,4 +106,19 @@ test("shows who else has the spreadsheet open and the cells they are on", async 
   await expect(page.locator(".suite-presence")).toBeVisible();
   await other.close();
   await expect(page.locator(".suite-presence")).toHaveCount(0);
+});
+
+test("keeps selections private between tabs when the storage has no relay", async ({ page }) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await waitForEngine(other);
+  await select(other, "B4:C5");
+  await expect(other.locator('[data-u-comp="defined-name"] input')).toHaveValue("B4:C5");
+  for (const tab of [page, other]) {
+    await expect(marks(tab)).toHaveCount(0);
+    await expect(tab.locator(".suite-presence")).toHaveCount(0);
+  }
+  await other.close();
 });

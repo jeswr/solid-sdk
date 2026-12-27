@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { type PresenceRoom, Y_PROTOCOL_V1 } from "@jeswr/y-solid/presence";
@@ -8,22 +9,39 @@ import {
   render,
   screen,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import { FakeRelay } from "../../../packages/y-solid/src/testRelay";
 import { SheetPresence } from "../src/apps/sheets/components/sheet-presence";
 import type { GridLayout, SheetEngine } from "../src/apps/sheets/lib/contract";
 import { a1, cellsOf, peers, placeOf } from "../src/apps/sheets/lib/presence/people";
-import { openRoom } from "../src/apps/sheets/lib/presence/room";
+import { openRelayPresence } from "../src/lib/live/presence";
+import type { Services } from "../src/lib/live/services";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const services = vi.hoisted(() => ({ current: undefined as unknown }));
-vi.mock("@/apps/docs/editor/collaboration", () => ({
-  documentServices: async () => {
+vi.mock("@/lib/live/services", () => ({
+  liveServices: async () => {
     if (!services.current) throw new Error("Offline");
     return services.current;
   },
 }));
 vi.mock("@/shell/environment", () => ({ useSuiteEnvironment: () => ({ SUITE_TEST_CAPS: {} }) }));
 
-const container = "https://pod.example/sheets/plan/";
+const container = "https://pod.example/sheets/plan/collab/instance/";
+let relay: FakeRelay;
+let access: AbortController;
+function advertise() {
+  const detail = {
+    endpoint: relay.endpoint,
+    protocols: [Y_PROTOCOL_V1],
+    roomTemplate: relay.roomTemplate,
+  };
+  services.current = {
+    storage: { features: { realtimeCollab: { state: "available", detail } } },
+    fetch: relay.fetch,
+  };
+  vi.stubGlobal("WebSocket", relay.socketClass);
+  return services.current as Services;
+}
 const bob = { webId: "https://bob.example/#me", name: "Bob" };
 const axes = { rowIds: ["r1", "r2", "r3"], colIds: ["a", "b", "c"], initial: {} } as never;
 const axesOf = (id: string) => (id === "s1" ? axes : undefined);
@@ -53,10 +71,13 @@ beforeEach(() => {
     removeEventListener() {},
   }));
   services.current = undefined;
+  relay = new FakeRelay();
+  access = new AbortController();
 });
 afterEach(() => {
   cleanup();
   for (const room of rooms.splice(0)) room.destroy();
+  relay.destroy();
   vi.unstubAllGlobals();
 });
 
@@ -127,7 +148,9 @@ it("meets through a relay only where the spreadsheet's server offers one", async
     },
   );
   const join = async () => {
-    rooms.push(await openRoom({} as PodSession, container, {}));
+    const room = openRelayPresence(container, services.current as Services);
+    if (room) rooms.push(room);
+    expect(Channel.open.size).toBe(0);
     await new Promise((resolve) => setTimeout(resolve, 5));
   };
   const detail = { endpoint: "https://pod.example/relay", protocols: [Y_PROTOCOL_V1] };
@@ -141,9 +164,14 @@ it("meets through a relay only where the spreadsheet's server offers one", async
   offer({ state: "available", detail: { protocols: detail.protocols } });
   await join();
   expect(asked).toEqual([]);
+  expect(rooms).toHaveLength(0);
   offer({ state: "available", detail });
   await join();
   expect(asked.length + sockets.length).toBeGreaterThan(0);
+  expect(asked).toEqual([detail.endpoint]);
+  expect(sockets).toHaveLength(0);
+  expect(rooms).toHaveLength(1);
+  expect(rooms[0]?.connected).toBe(false);
 });
 
 function grid() {
@@ -201,13 +229,20 @@ const session = { webId: "https://alice.example/#me", displayName: "Alice" } as 
 const settle = (ms = 0) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
 it("shows who is here and outlines their cells, which follow their rows", async () => {
-  const other = await openRoom({} as PodSession, container, {});
+  const other = openRelayPresence(container, advertise());
+  if (!other) throw new Error("Expected a relay room");
   rooms.push(other);
   const place = { sheet: "s1", rows: ["r2", "r2"], columns: ["b", "c"] };
   other.awareness.setLocalState({ user: bob, editing: true, at: place });
   const g = grid();
   const view = render(
-    <SheetPresence session={session} container={container} engine={g.engine} editing />,
+    <SheetPresence
+      session={session}
+      signal={access.signal}
+      container={container}
+      engine={g.engine}
+      editing
+    />,
   );
   await settle(100);
   expect(g.host.children).toHaveLength(1);
@@ -215,6 +250,10 @@ it("shows who is here and outlines their cells, which follow their rows", async 
   const mark = () => g.host.querySelector<HTMLElement>("[data-person]");
   expect(mark()?.dataset.cells).toBe("B2:C2");
   expect(mark()?.textContent).toBe("Bob");
+  expect(screen.getByText("Bob selected B2:C2")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Bob is here too.");
+  expect(Array.from(relay.rooms.keys())).toEqual([container]);
+  expect(Channel.open.size).toBe(0);
   expect(mark()?.style).toMatchObject({
     left: "140px",
     top: "40px",
@@ -244,21 +283,112 @@ it("shows who is here and outlines their cells, which follow their rows", async 
   });
   expect(mark()).not.toBeNull();
   act(() => other.awareness.setLocalState({ user: bob, at: { ...place, sheet: "s2" } }));
+  await settle();
   expect(mark()).toBeNull();
   expect(screen.getByRole("list")).toBeTruthy();
   act(() => other.destroy());
+  await settle();
   expect(screen.queryByRole("list")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Bob left.");
+  expect(relay.received.every((message) => message[0] === 1)).toBe(true);
   view.unmount();
 });
 
 it("leaves the room when the spreadsheet closes, even while it is still opening", async () => {
-  const props = { session, container, engine: null, editing: false };
+  advertise();
+  const props = {
+    session,
+    container,
+    signal: access.signal,
+    engine: grid().engine,
+    editing: false,
+  };
   const view = render(<SheetPresence {...props} />);
   await settle(100);
-  expect(Channel.open.size).toBe(1);
+  expect(relay.room(container).conns.size).toBe(1);
   view.unmount();
-  expect(Channel.open.size).toBe(0);
+  await settle();
+  expect(relay.room(container).conns.size).toBe(0);
   render(<SheetPresence {...props} />).unmount();
   await settle(20);
+  expect(relay.room(container).conns.size).toBe(0);
+  expect(relay.ticketRequests).toBe(1);
+  expect(Channel.open.size).toBe(0);
+});
+
+it("keeps selections off the browser channel without a relay", async () => {
+  const g = grid();
+  render(
+    <SheetPresence
+      session={session}
+      signal={access.signal}
+      container={container}
+      engine={g.engine}
+      editing
+    />,
+  );
+  await settle(50);
+  expect(Channel.open.size).toBe(0);
+  expect(screen.queryByRole("list")).toBeNull();
+});
+
+it("shows a plain label and accepts only public identities", () => {
+  const read = (user: unknown) => peers(new Map([[2, { user }]]), 1);
+  expect(read({ ...bob, name: "Bob\u202e Jones" })[0]?.name).toBe("Bob Jones");
+  expect(read({ ...bob, webId: "https://pass@pod.example/me" })).toEqual([]);
+  expect(read({ ...bob, name: "\u2068" })).toEqual([]);
+});
+
+it("leaves as soon as the grid loses access and cancels a pending selection", async () => {
+  const g = grid();
+  const other = openRelayPresence(container, advertise());
+  if (!other) throw new Error("Expected a relay room");
+  rooms.push(other);
+  other.awareness.setLocalState({ user: bob });
+  const selection = vi.spyOn(g.engine, "selection");
+  render(
+    <SheetPresence
+      session={session}
+      signal={access.signal}
+      container={container}
+      engine={g.engine}
+      editing
+    />,
+  );
+  await settle(40);
+  expect(screen.getByRole("list").textContent).toContain("Bob");
+  expect(selection).toHaveBeenCalledOnce();
+  act(() => {
+    g.select("B2");
+    access.abort();
+  });
+  await settle(150);
+  expect(screen.queryByRole("list")).toBeNull();
+  expect(selection).toHaveBeenCalledOnce();
+  expect(relay.room(container).conns.size).toBe(1);
+  expect(peers(other.awareness.getStates(), other.awareness.clientID)).toEqual([]);
+});
+
+it("checks the active account again after discovering a relay", async () => {
+  const g = grid();
+  const found = Promise.withResolvers<Services>();
+  const offer = advertise();
+  services.current = found.promise;
+  let active = true;
+  const signedIn = { ...session, active: () => active };
+  render(
+    <SheetPresence
+      session={signedIn}
+      signal={access.signal}
+      container={container}
+      engine={g.engine}
+      editing
+    />,
+  );
+  await settle(20);
+  active = false;
+  found.resolve(offer);
+  await settle();
+  expect(relay.ticketRequests).toBe(0);
   expect(Channel.open.size).toBe(0);
 });

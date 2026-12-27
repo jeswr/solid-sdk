@@ -60,6 +60,7 @@ import { useWorkbook } from "../hooks/use-workbook";
 import { formatAge } from "../lib/age";
 import { answerSource } from "../lib/answer-source";
 import type { SaveStatus } from "../lib/autosave";
+import type { WorkbookCollaboration } from "../lib/collaboration/persistence";
 import {
   PrivateWorkbookError,
   type SheetEngine,
@@ -223,7 +224,7 @@ function Grid({
   onFollow: (read: () => Snapshot) => void;
   onSaved: (listener: SnapshotSaved) => (() => void) | undefined;
   engineRef: { current: SheetEngine | null };
-  onReady: (engine: SheetEngine | null) => void;
+  onReady: (engine: SheetEngine | null, log?: WorkbookCollaboration["presenceLog"]) => void;
   /** The workbook's real access. Only this decides how collaboration is built. */
   readOnly: boolean;
   /** False when the edit log can't be used: unsaved edits kept after losing access. */
@@ -420,7 +421,7 @@ function Grid({
         return;
       }
       engineRef.current = engine;
-      onReady(engine);
+      onReady(engine, collaboration?.presenceLog);
       engine.setDark(dark.current);
       applyLock(engine, access.current, viewOnly.current && !access.current);
       const active = engine;
@@ -538,6 +539,14 @@ export function SheetEditor({ container }: { container: string }) {
   const [cellHistory, setCellHistory] =
     useState<Pick<ComponentProps<typeof CellHistory>, "place" | "sheetName" | "now">>();
   const [chartEngine, setChartEngine] = useState<SheetEngine | null>(null);
+  const [presence, setPresence] = useState<WorkbookCollaboration["presenceLog"]>();
+  const onReady = useCallback(
+    (ready: SheetEngine | null, log?: WorkbookCollaboration["presenceLog"]) => {
+      setChartEngine(ready);
+      setPresence(log);
+    },
+    [],
+  );
   const [answers, setAnswers] =
     useState<
       Pick<ComponentProps<typeof FormAnswersDialog>, "session" | "engine" | "initialFile">
@@ -1153,15 +1162,29 @@ export function SheetEditor({ container }: { container: string }) {
               <BarChart3 aria-hidden="true" />
             </IconButton>
           )}
-          {/* A link is opened without saying who opened it, so nobody is shown there either. */}
-          {templateSession && state.workbook && (!state.shared || state.workbook.account) && (
-            <SheetPresence
-              session={templateSession}
-              container={container}
-              engine={chartEngine}
-              editing={!state.readOnly}
-            />
-          )}
+          {/* A public link is anonymous. Only join the log this grid actually read. */}
+          {presence &&
+            chartEngine &&
+            templateSession &&
+            templateSession.webId === account &&
+            state.workbook?.container === container &&
+            presence.container.startsWith(container) &&
+            (!state.shared || state.workbook.account) &&
+            !offline &&
+            !state.offlineCopy &&
+            !state.stranded &&
+            !unsent &&
+            !state.lostEditing &&
+            !viewingHistory &&
+            !refreshing && (
+              <SheetPresence
+                key={presence.container}
+                session={templateSession}
+                {...presence}
+                engine={chartEngine}
+                editing={!state.readOnly}
+              />
+            )}
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1322,7 +1345,7 @@ export function SheetEditor({ container }: { container: string }) {
                 onFollow={state.follow}
                 onSaved={state.onSaved}
                 engineRef={engine}
-                onReady={setChartEngine}
+                onReady={onReady}
                 readOnly={state.readOnly}
                 collaborative={!state.stranded}
                 locked={viewingHistory || refreshing}

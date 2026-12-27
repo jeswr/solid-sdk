@@ -5,6 +5,26 @@ import type { Services } from "./services";
 
 export type Awareness = PresenceRoom["awareness"];
 
+/** Use only the advertised relay. No room at all where the storage has none. */
+export function openRelayPresence(
+  container: string,
+  services?: Services,
+  webSocket?: PresenceRoomOptions["webSocket"],
+): PresenceRoom | undefined {
+  const feature = services?.storage.features.realtimeCollab;
+  if (services?.mode !== "log" && services?.fetch && feature?.state === "available") {
+    const { endpoint, protocols, roomTemplate } = feature.detail;
+    if (endpoint && protocols.includes(Y_PROTOCOL_V1)) {
+      return new PresenceRoom({
+        ...(webSocket && { webSocket }),
+        channel: false,
+        container,
+        relay: { endpoint, fetch: services.fetch, ...(roomTemplate && { roomTemplate }) },
+      });
+    }
+  }
+}
+
 /** For apps with their own persistence. No content flows through this room. */
 export function openPresence(
   session: Pick<PodSession, "webId" | "mode" | "storageUrl">,
@@ -15,18 +35,8 @@ export function openPresence(
   } = {},
 ): PresenceRoom {
   const { services, instance, ...transport } = options;
-  const feature = services?.storage.features.realtimeCollab;
-  if (services?.mode !== "log" && services?.fetch && feature?.state === "available") {
-    const { endpoint, protocols, roomTemplate } = feature.detail;
-    if (endpoint && protocols.includes(Y_PROTOCOL_V1)) {
-      return new PresenceRoom({
-        ...transport,
-        channel: false,
-        container,
-        relay: { endpoint, fetch: services.fetch, ...(roomTemplate && { roomTemplate }) },
-      });
-    }
-  }
+  const relay = openRelayPresence(container, services, transport.webSocket);
+  if (relay) return relay;
   // Keep a browser's accounts, storage roots and replacements of the same resource separate.
   const key = JSON.stringify([
     session.mode,

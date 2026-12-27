@@ -317,9 +317,13 @@ it("keeps legacy and initialized view-only loads read-only, including stray loca
   const empty = await t.open(true);
   expect(t.updates.size).toBe(0);
   expect(sheetStates(empty.runtime.doc).size).toBe(0);
+  expect(empty.runtime.presenceLog).toBeUndefined();
   const writer = await t.open();
   await empty.runtime.sync();
   const viewer = await t.open(true);
+  const room = viewer.runtime.presenceLog;
+  expect(room?.container).toBe(viewer.runtime.container);
+  expect(room?.signal.aborted).toBe(false);
   edit(writer.runtime, "Remote");
   await writer.runtime.flush();
   await viewer.runtime.sync();
@@ -331,6 +335,8 @@ it("keeps legacy and initialized view-only loads read-only, including stray loca
   expect(viewer.store.writes).toBe(0);
   expect(empty.store.writes).toBe(0);
   await Promise.all([empty.runtime.destroy(), viewer.runtime.destroy(), writer.runtime.destroy()]);
+  expect(room?.signal.aborted).toBe(true);
+  expect(viewer.runtime.presenceLog).toBeUndefined();
 });
 
 it("repairs failed appends with full state before a flush can acknowledge persistence", async () => {
@@ -1365,6 +1371,7 @@ it("stops background checks and writes after the workbook refuses access", async
   });
   await runtime.open(snapshot);
   const notice = vi.fn();
+  const room = runtime.presenceLog;
   const off = runtime.onRefused(notice);
   currency.mockClear();
   allowed = false;
@@ -1378,6 +1385,7 @@ it("stops background checks and writes after the workbook refuses access", async
   expect(currency).toHaveBeenCalledTimes(1);
   expect(store.writes).toBe(0);
   expect(notice).toHaveBeenCalledOnce();
+  expect(room?.signal.aborted).toBe(true);
   off();
 });
 
@@ -1633,5 +1641,34 @@ it("keeps a dirty grid connected to its local copy during cleanup", async () => 
   } finally {
     await log.destroy();
     vi.unstubAllGlobals();
+  }
+});
+
+it("closes a viewer’s selection room when the edit log becomes private", async () => {
+  const t = transport();
+  const writer = await t.open();
+  let allowed = true;
+  class Changing extends t.FakeStore {
+    override async listUpdateUrls() {
+      if (allowed) return super.listUpdateUrls();
+      throw new SolidStoreError("Private log", {
+        operation: "list",
+        reason: "status",
+        url: container,
+        status: 403,
+      });
+    }
+  }
+  const runtime = new WorkbookCollaboration(container, t.fetch, true, new Changing());
+  try {
+    await runtime.open(snapshot);
+    const room = runtime.presenceLog;
+    expect(room?.container).toBe(writer.runtime.container);
+    allowed = false;
+    await runtime.sync();
+    expect(room?.signal.aborted).toBe(true);
+    expect(runtime.presenceLog).toBeUndefined();
+  } finally {
+    await Promise.all([runtime.destroy(), writer.runtime.destroy()]);
   }
 });

@@ -175,6 +175,16 @@ export class WorkbookCollaboration {
   /** Log members that could not be read or decoded and were skipped. Non-blocking. */
   skippedUpdates = 0;
   private skipCause: Error | undefined;
+  private readonly presence = new AbortController();
+
+  /** Only a readable cell log identifies a room. Never join for a snapshot alone.
+   * A fresh grid must establish access again after a refusal or replacement. */
+  get presenceLog() {
+    const { signal } = this.presence;
+    if (signal.aborted || !sheetStates(this.doc).size) return undefined;
+    return { container: this.container, signal };
+  }
+
   readOnly: boolean;
 
   constructor(
@@ -262,6 +272,7 @@ export class WorkbookCollaboration {
         return await listUpdates(options);
       } catch (error) {
         if (listingRefused(error)) {
+          this.presence.abort();
           if (error.status === 403) {
             this.listRefusal = error;
             if (!this.readOnly) this.refuse(error);
@@ -288,6 +299,7 @@ export class WorkbookCollaboration {
   }
 
   private skipped(cause: Error) {
+    this.presence.abort();
     ++this.skippedUpdates;
     this.skipCause ??= cause;
     for (const listener of this.skipListeners) listener(this.skippedUpdates);
@@ -296,6 +308,7 @@ export class WorkbookCollaboration {
   private refuse(error: Error) {
     if (this.writeRefusal) return;
     this.writeRefusal = error;
+    this.presence.abort();
     this.unwatch?.();
     this.unwatch = undefined;
     for (const listener of this.refusedListeners) listener();
@@ -752,6 +765,7 @@ export class WorkbookCollaboration {
       this.currentUntil = Date.now() + CURRENCY_TTL_MS;
     } else if (this.instance) {
       this.retired = new Error("This spreadsheet was deleted or replaced");
+      this.presence.abort();
       this.stopped = true;
       this.unwatch?.();
       clearTimeout(this.verifyTimer);
@@ -912,6 +926,7 @@ export class WorkbookCollaboration {
   }
 
   private async close() {
+    this.presence.abort();
     this.stopped = true;
     this.unwatch?.();
     clearTimeout(this.verifyTimer);

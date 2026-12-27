@@ -33,6 +33,8 @@ room.provider.awareness.setLocalState({ user: { webId, name }, cursor: { anchor,
   updates and sends only awareness. Call `destroy()` on exit or account
   change. Without an advertised relay, only tabs of this account, storage
   and item instance meet. A refused relay ticket leaves this room offline.
+  Use `openRelayPresence(container, services)` where participation requires an
+  advertised relay, including between tabs. It returns `undefined` without one.
   Keep text and edits out of awareness and browser messages.
 
 The server must protect the log with the item's permissions. Cross-device
