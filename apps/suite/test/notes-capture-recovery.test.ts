@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
@@ -590,6 +591,39 @@ const stored = {
   labels: ["Shop"],
   location: "active",
 } satisfies Partial<StoredNote>;
+
+it.each([
+  "same page",
+  "reload",
+])("keeps an interrupted note when another account writes in the same tab (%s)", async (where) => {
+  const { ui, key } = await cutOff({ noteId: "first-account-note" });
+  await ui.unmount();
+  const first = localStorage.getItem(key);
+  if (where === "reload") {
+    await act(() => window.dispatchEvent(new Event("pagehide")));
+    vi.resetModules();
+  }
+  const { CaptureBar } = await import("../src/apps/notes/components/capture-bar");
+  mocks.context.session = { webId: "https://other.example/#me" };
+  const second = await mount(h(CaptureBar));
+  expect(second.host.querySelector("textarea")).toBeNull();
+  await enter(second.host, "Other account's shopping list");
+  await act(() => window.dispatchEvent(new Event("pagehide")));
+  expect(localStorage.getItem(key)).toBe(first);
+  await second.unmount();
+  expect(mocks.context.create).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: "Other account's shopping list" }),
+    false,
+    "default",
+    [],
+    expect.any(String),
+  );
+  mocks.context.session = { webId };
+  const back = await mount(h(CaptureBar));
+  expect(back.host.querySelector("textarea")?.value).toBe("Milk <2 pints>\nBread");
+  await back.unmount();
+  expect(mocks.context.create).toHaveBeenCalledOnce();
+});
 
 it("drops a draft that reached the pod before its page closed", async () => {
   // It used to come back as an open box that asked the person to look for the note.

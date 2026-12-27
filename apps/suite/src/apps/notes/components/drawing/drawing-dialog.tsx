@@ -3,6 +3,14 @@
 "use client";
 import { SCENE_HIGHLIGHTS, SCENE_PALETTE } from "@jeswr/excalidraw-scene";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Button,
   Dialog,
   DialogContent,
@@ -15,10 +23,11 @@ import {
 } from "@jeswr/suite-ui";
 import { Eraser, Hand, Highlighter, Pen, Redo2, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { drawn, redone, startHistory, undone } from "../../lib/drawing/history";
 import { type Drawing, paperOf } from "../../lib/drawing/strokes";
+import { accessDenied } from "../../lib/model/errors";
+import { downloadBlob } from "../../lib/ui/download";
 import { drawingFile } from "./paint";
 import { type Brush, DrawingSurface } from "./surface";
 
@@ -68,38 +77,42 @@ export function DrawingDialog({
   const [pen, setPen] = useState(false);
   const [fingers, setFingers] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<{ message: string; file?: File | undefined }>();
+  const [asking, setAsking] = useState(false);
   const [said, say] = useState("");
   const strokes = history.now;
   const changed = strokes !== first;
   const unsaved = changed || description.trim() !== described.trim();
-  const { close, question } = useDiscardQuestion(
-    unsaved,
-    drawing ? "Discard your changes to this drawing?" : "Discard this drawing?",
-    onClose,
-  );
+  const close = () => {
+    if (!unsaved) onClose();
+    else setAsking((open) => !open);
+  };
+  const copy = problem?.file;
   useEffect(() => (unsaved ? warnBeforeLeaving() : undefined), [unsaved]);
   const step = (move: typeof undone, message: string) => {
     if (busy || move(history) === history) return;
     setHistory(move);
-    setProblem("");
+    setProblem(undefined);
     say(message);
   };
   const save = async () => {
     if (busy || !strokes.length || !paper) return;
     if (!unsaved && drawing) return onClose();
     setBusy(true);
-    setProblem("");
+    setProblem(undefined);
+    // Keep the editable PNG available for download or retry if only the upload failed.
+    let file = copy;
     try {
-      const file = changed ? await drawingFile({ ...paper, strokes }) : undefined;
+      if (changed && !file) file = await drawingFile({ ...paper, strokes });
       await onSave(file, description.trim() || UNDESCRIBED);
       onClose();
     } catch (error) {
-      setProblem(
-        (error as { status?: number } | null)?.status === 403
+      setProblem({
+        message: accessDenied(error)
           ? "You don't have access. Your drawing is still here."
           : "Couldn't save your drawing. It’s still here. Try again.",
-      );
+        file,
+      });
       setBusy(false);
     }
   };
@@ -164,12 +177,21 @@ export function DrawingDialog({
             disabled={busy || !strokes.length}
             onClick={() => {
               setHistory(drawn(history, []));
+              setProblem(undefined);
               say("Cleared. Undo brings it back.");
             }}
           >
             <Trash2 size={18} aria-hidden="true" />
           </IconButton>
-          <Button disabled={busy || !strokes.length || !paper} onClick={() => void save()}>
+          <Button
+            disabled={busy || !strokes.length || !paper}
+            onMouseDown={(event) => {
+              // Keep the button in place while the phone keyboard is open.
+              if (document.documentElement.hasAttribute("data-phone-keyboard"))
+                event.preventDefault();
+            }}
+            onClick={() => void save()}
+          >
             {busy ? "Saving…" : "Done"}
           </Button>
         </div>
@@ -190,17 +212,28 @@ export function DrawingDialog({
             setPen(true);
             setFingers(false);
           }}
-          onFull={() => setProblem("This drawing is full. Save it, and go on in another one.")}
+          onFull={() =>
+            setProblem({ message: "This drawing is full. Save it, and go on in another one." })
+          }
           onDrawn={(next, erased) => {
             setHistory(drawn(history, next));
-            setProblem("");
+            setProblem(undefined);
             if (erased) say("Erased");
           }}
         />
         <p className="sr-only" aria-live="polite">
           {said}
         </p>
-        {problem && <p role="alert">{problem}</p>}
+        {problem && (
+          <div role="alert">
+            {problem.message}{" "}
+            {copy && (
+              <Button variant="outline" onClick={() => downloadBlob(copy.name, copy)}>
+                Save drawing as a file
+              </Button>
+            )}
+          </div>
+        )}
         <div className="notes-drawing-tools">
           <ToggleGroup
             type="single"
@@ -281,7 +314,25 @@ export function DrawingDialog({
             onChange={(event) => setDescription(event.target.value)}
           />
         </label>
-        {question}
+        <AlertDialog open={asking} onOpenChange={setAsking}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {drawing ? "Discard your changes to this drawing?" : "Discard this drawing?"}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {drawing && "The original drawing will stay in your note. "}
+                Discarding your changes can't be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep editing</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={onClose}>
+                Discard
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );

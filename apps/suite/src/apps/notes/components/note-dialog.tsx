@@ -45,7 +45,7 @@ import { syncBody } from "../editor/sync-body";
 import { noteRecordings, notesMediaContainer, withoutRecordings } from "../lib/images";
 import { movedNote, notesLinkingTo } from "../lib/links";
 import { noteVersion, noticesFetch } from "../lib/live-note";
-import { NoteMoveBlockedError } from "../lib/model/errors";
+import { accessDenied, NO_ACCESS, NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
@@ -324,6 +324,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       .then(work)
       .catch((error) => {
         if (error instanceof NoteMoveBlockedError) reportError(error);
+        else if (accessDenied(error)) toast.error(NO_ACCESS);
         else toast.error("Couldn't complete that action. Your note is still here.");
         unlock();
       });
@@ -501,6 +502,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           const link = (event.target as Element).closest("a");
           if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           if (editor?.isEditable && editor.view.dom.contains(link)) return;
+          // A link can replace the dialog without going through its Close button.
+          if (recording && link.target !== "_blank" && recorder.current?.hold()) {
+            event.preventDefault();
+            return;
+          }
           const target = movedNote(notes, link.href);
           if (!target) return;
           event.preventDefault();
@@ -618,7 +624,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               try {
                 return await addPicture(file);
               } catch (error) {
-                if ((error as { status?: number } | null)?.status === 403)
+                if (accessDenied(error))
                   toast.error("You don't have access. Your image and description are still here.");
                 throw error;
               }
@@ -687,7 +693,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           <div role="alert" className="notes-conflict">
             <p>
               This note was deleted or moved somewhere else. What you wrote since is only on this
-              device.
+              device. Discarding your changes can't be undone.
             </p>
             <Button ref={reviewChoice} disabled={busy} onClick={() => void letGo(true)}>
               Save as a new note
@@ -718,7 +724,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         )}
         {viewOnly && (
           <div className="notes-conflict">
-            <p>View only. Your local changes are kept on this device.</p>
+            <p>
+              You don't have access to edit this note. Your local changes are kept on this device.
+            </p>
             <Button
               variant="outline"
               onClick={async () => {

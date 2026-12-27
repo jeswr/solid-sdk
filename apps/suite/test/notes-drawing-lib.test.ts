@@ -213,6 +213,24 @@ it("rubs out the strokes the eraser crosses, however fast it goes", () => {
   expect(rub(all, [50, 120], [50, 130], 4)).toBe(all);
 });
 
+it("catches dots between eraser events, the edge of a broad marker and only actual crossings", () => {
+  const dot = line(20, { width: 0.1, points: [[10, 1.5]] });
+  const thick = line(90, { tool: "marker", width: 9 });
+  const beyond = line(40, {
+    points: [
+      [200, 40],
+      [240, 40],
+    ],
+  });
+  // One quick sweep: none of the end points of either line is near the crossing.
+  expect(rub([line(40), beyond], [80, 0], [80, 80], 1)).toEqual([beyond]);
+  expect(rub([dot], [10, 0], [10, 100], 1)).toEqual([]);
+  // A marker uses a radius of about three times its width.
+  expect(rub([thick], [40, 64], [40, 64], 1)).toEqual([]);
+  expect(rub([thick], [40, 60], [40, 60], 1)).toEqual([thick]);
+  expect(rub([line(40)], [0, 40], [120, 40], 1)).toEqual([]);
+});
+
 it("steps back and forward, and drawing again forgets what was undone", () => {
   const start = startHistory([]);
   expect(undone(start)).toBe(start);

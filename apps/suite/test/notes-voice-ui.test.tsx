@@ -5,6 +5,7 @@ import { createRef, StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dropRecording, VoiceRecorder } from "../src/apps/chat/state/recorder";
 import { CaptureBar } from "../src/apps/notes/components/capture-bar";
+import { NoteDialog } from "../src/apps/notes/components/note-dialog";
 import { insertRecording, NoteRecorder } from "../src/apps/notes/components/note-recorder";
 import { NoteToolbar } from "../src/apps/notes/components/note-toolbar";
 import { RecordingPlayer } from "../src/apps/notes/components/recording-player";
@@ -17,7 +18,7 @@ import { noteRecordings } from "../src/apps/notes/lib/images";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { createPictureStore } from "../src/apps/notes/lib/offline/pictures";
 import { MAX_VOICE_MS, useVoiceRecorder } from "../src/lib/voice/recorder";
-import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
+import { leaveBy, leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, click, deferred, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   toast: { error: vi.fn(), success: vi.fn() },
   online: true,
 }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => mocks.context }));
 vi.mock("@/shell/sync/connection-state", () => ({
   useConnectionState: () => (mocks.online ? "online" : "offline"),
@@ -63,8 +65,12 @@ class MicrophoneRecorder extends (window as unknown as typeof globalThis).EventT
   resume() {
     this.state = "recording";
   }
+  requestData = vi.fn();
+  chunk(data: Blob) {
+    this.dispatchEvent(Object.assign(new Event("dataavailable"), { data }));
+  }
   finish() {
-    this.dispatchEvent(Object.assign(new Event("dataavailable"), { data: blob() }));
+    this.chunk(blob());
     this.dispatchEvent(new Event("stop"));
   }
   stop() {
@@ -264,6 +270,111 @@ it("keeps the selected audio format even if browser support changes during the r
     await mic.start();
     expect(problem).toHaveBeenCalledWith("This browser can't record audio.");
     expect(microphone).toHaveBeenCalledOnce();
+  } finally {
+    mic.cancel();
+  }
+});
+
+it("waits for the current pause and previews every chunk in the same format that is saved", async () => {
+  const saved = vi.fn<(file: File) => void>();
+  const mic = new VoiceRecorder(saved, vi.fn());
+  const supports = vi.spyOn(MicrophoneRecorder, "isTypeSupported").mockReturnValue(true);
+  try {
+    expect(await mic.soFar()).toBeUndefined();
+    await mic.start();
+    expect(await mic.soFar()).toBeUndefined();
+    const device = MicrophoneRecorder.last;
+    mic.pause();
+    const first = mic.soFar();
+    mic.resume();
+    mic.pause();
+    const second = mic.soFar();
+    device.dispatchEvent(new Event("pause"));
+    expect(await first).toBeUndefined();
+    device.chunk(new Blob(["Earlier "]));
+    expect(device.requestData).not.toHaveBeenCalled();
+    device.dispatchEvent(new Event("pause"));
+    await Promise.resolve();
+    expect(device.requestData).toHaveBeenCalledOnce();
+    supports.mockImplementation((type) => type === "audio/mp4");
+    device.chunk(new Blob(["and later "]));
+    const preview = await second;
+    expect(preview?.type).toBe("audio/webm");
+    expect(await preview?.text()).toBe("Earlier and later ");
+    mic.resume();
+    mic.send();
+    await frame();
+    expect(saved).toHaveBeenCalledOnce();
+    expect(saved.mock.calls[0]?.[0].type).toBe(preview?.type);
+    expect(await saved.mock.calls[0]?.[0].text()).toBe("Earlier and later words");
+  } finally {
+    mic.cancel();
+  }
+});
+
+it("waits for the last bytes of an ended recording, even if the microphone stopped during a pause", async () => {
+  const mic = new VoiceRecorder(vi.fn(), vi.fn());
+  try {
+    await mic.start();
+    mic.away();
+    expect(await (await mic.soFar())?.text()).toBe("words");
+    expect(await (await mic.soFar())?.text()).toBe("words");
+    mic.cancel();
+    await mic.start();
+    mic.pause();
+    const preview = mic.soFar();
+    const device = MicrophoneRecorder.last;
+    device.stop();
+    mic.resume();
+    expect(device.state).toBe("inactive");
+    expect(await (await preview)?.text()).toBe("words");
+    expect(device.requestData).not.toHaveBeenCalled();
+    mic.cancel();
+    await mic.start();
+    MicrophoneRecorder.last.stop();
+    mic.pause();
+    expect(MicrophoneRecorder.last.state).toBe("inactive");
+  } finally {
+    mic.cancel();
+  }
+});
+
+it("drops late, empty and cancelled previews and never includes them in the next recording", async () => {
+  const saved = vi.fn<(file: File) => void>();
+  const mic = new VoiceRecorder(saved, vi.fn());
+  try {
+    await mic.start();
+    mic.pause();
+    const abandoned = mic.soFar();
+    mic.cancel();
+    await mic.start();
+    expect(await abandoned).toBeUndefined();
+    const device = MicrophoneRecorder.last;
+    mic.pause();
+    const empty = mic.soFar();
+    device.dispatchEvent(new Event("pause"));
+    await Promise.resolve();
+    device.chunk(new Blob([]));
+    expect(await empty).toBeUndefined();
+    const resumed = mic.soFar();
+    await Promise.resolve();
+    mic.resume();
+    device.chunk(new Blob(["This "]));
+    expect(await resumed).toBeUndefined();
+    mic.pause();
+    const sending = mic.soFar();
+    device.dispatchEvent(new Event("pause"));
+    await Promise.resolve();
+    mic.send();
+    expect(await sending).toBeUndefined();
+    expect(await saved.mock.calls[0]?.[0].text()).toBe("This words");
+    await mic.start();
+    mic.pause();
+    const earlySend = mic.soFar();
+    mic.send();
+    MicrophoneRecorder.last.dispatchEvent(new Event("pause"));
+    expect(await earlySend).toBeUndefined();
+    expect(saved).toHaveBeenCalledTimes(2);
   } finally {
     mic.cancel();
   }
@@ -524,6 +635,116 @@ it("keeps a refused recording in the open note until insertion succeeds, without
   editor.destroy();
 });
 
+it("retries a separate note with one identity and the same recording, leaving the original alone", async () => {
+  const editor = new Editor({
+    extensions: noteViewExtensions(fetchImpl, root),
+    content: "<p>Keep these words</p>",
+  });
+  const control = createRef<RecordingControl>();
+  const close = vi.fn();
+  create.mockRejectedValueOnce({ status: 403 });
+  const panel = (title: string) => (
+    <NoteRecorder
+      note={note}
+      title={title}
+      editor={editor}
+      control={control}
+      disabled
+      announce={vi.fn()}
+      close={close}
+    />
+  );
+  const ui = await mount(panel("Walk"));
+  await click(button("Stop"));
+  await click(button("Keep as a new note"));
+  await vi.waitFor(() => expect(ui.host.textContent).toContain("You don't have access"));
+  expect(close).not.toHaveBeenCalled();
+  expect(button("Save file").disabled).toBe(false);
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    { title: "Recording for Walk", body: "", labels: [] },
+    false,
+    "default",
+    [{ id: expect.any(String), voice: true, alt: "Voice note (0:01)" }],
+    expect.any(String),
+  );
+  const kept = await createPictureStore(webId).read(create.mock.calls[0]?.[3][0].id);
+  expect(await kept?.text()).toBe("words");
+  // The new note's address uses its title as well as its key.
+  await ui.render(panel("A longer walk"));
+  await click(button("Keep as a new note"));
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+  expect(store.uploadImage).not.toHaveBeenCalled();
+  expect(editor.getHTML()).toBe("<p>Keep these words</p>");
+  await ui.unmount();
+  editor.destroy();
+});
+
+it("reuses the uploaded recording if the note becomes read-only during the upload", async () => {
+  const editor = new Editor({
+    extensions: noteViewExtensions(fetchImpl, root),
+    content: "<p>Walk</p>",
+  });
+  const sent = deferred<string>();
+  store.uploadImage.mockReturnValueOnce(sent.promise);
+  const close = vi.fn();
+  const ui = await mount(
+    <NoteRecorder
+      note={note}
+      title=""
+      editor={editor}
+      control={createRef<RecordingControl>()}
+      disabled={false}
+      announce={vi.fn()}
+      close={close}
+    />,
+  );
+  await click(button("Stop"));
+  await click(button("Add to note"));
+  await act(() => {
+    editor.setEditable(false, false);
+    sent.resolve(src);
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(editor.getHTML()).toBe("<p>Walk</p>");
+  await click(button("Keep as a new note"));
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(store.uploadImage).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    { title: "", body: "", labels: [] },
+    false,
+    "default",
+    [{ id: expect.any(String), voice: true, alt: "Voice note (0:01)", src }],
+    expect.any(String),
+  );
+  await ui.unmount();
+  editor.destroy();
+});
+
+it("offers the original file when this browser cannot play the recording", async () => {
+  vi.mocked(window.HTMLMediaElement.prototype.play).mockRejectedValueOnce(
+    new DOMException("Codec unavailable", "NotSupportedError"),
+  );
+  const downloads: string[] = [];
+  vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads.push(this.download);
+  });
+  const ui = await mount(<RecordingPlayer src={src} label="Surf (0:12)" fetchImpl={fetchImpl} />);
+  await click(button("Play Surf"));
+  expect(ui.host.textContent).toContain("This browser can't play this recording");
+  await click(button("Save the file of Surf"));
+  expect(downloads).toEqual(["Surf.webm"]);
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  const saved = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0] as Blob;
+  expect(saved.type).toBe("audio/webm");
+  expect(await saved.text()).toBe("words");
+  await ui.unmount();
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+});
+
 it("fetches only on Play, retries a refusal and seeks or changes speed without another read", async () => {
   fetchImpl.mockResolvedValueOnce(new Response(null, { status: 403 }));
   const ui = await mount(
@@ -625,6 +846,71 @@ it("can discard a stopped preview when the note becomes read-only", async () => 
   expect(onClose).toHaveBeenCalledOnce();
 });
 
+it("keeps an open note's recording before following a link to another note", async () => {
+  const original: StoredNote = {
+    ...note,
+    location: "active",
+    title: "Bluebells",
+    body: "<p>Birds</p>",
+    format: "text/html",
+    labels: [],
+    revisions: [],
+    etag: '"1"',
+  };
+  const other = {
+    ...original,
+    url: `${root}notes/two.ttl`,
+    title: "Flowers",
+    body: `<p><a href="${original.url}">Bluebells</a></p>`,
+  };
+  Object.assign(mocks.context, {
+    notes: [original, other],
+    prefs: { pinned: [], colours: {} },
+    opener: { current: null },
+    openNote: vi.fn(),
+    closeNote: vi.fn(),
+    commit: vi.fn(),
+  });
+  await mount(<NoteDialog note={original} />);
+  await click(button("Record"));
+  expect(MicrophoneRecorder.last.state).toBe("recording");
+  const link = document.querySelector(".notes-backlinks a") as HTMLAnchorElement;
+  expect(link.textContent).toBe("Flowers");
+  const follow = new MouseEvent("click", { bubbles: true, cancelable: true });
+  await act(() => link.dispatchEvent(follow));
+  expect(follow.defaultPrevented).toBe(true);
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(recorder()?.textContent).toContain("Add or discard");
+  expect(document.activeElement).toBe(button("Add to note"));
+  expect(mocks.context.openNote).not.toHaveBeenCalled();
+  await click(button("Play Voice note"));
+  expect(playing).toHaveBeenCalledOnce();
+  expect(store.uploadImage).not.toHaveBeenCalled();
+});
+
+it.each([
+  "navigate",
+  "pagehide",
+])("keeps a recording name typed just before leaving (%s)", async (how) => {
+  const editor = new Editor({ extensions: noteViewExtensions(fetchImpl, root) });
+  const ui = await mount(<EditorContent editor={editor} />);
+  await act(() => expect(insertRecording(editor, src, "Wind (0:12)")).toBe(true));
+  await frame();
+  await click(button("Rename Wind"));
+  await fill("Name of the recording", "Wind & waves");
+  if (how === "navigate") {
+    const go = vi.fn();
+    await act(() => leaveBy(go, vi.fn()));
+    expect(go).toHaveBeenCalledOnce();
+  } else await act(() => window.dispatchEvent(new Event("pagehide")));
+  expect(noteRecordings(editor.getHTML(), root)).toEqual([
+    { src, name: "Wind & waves", seconds: 12 },
+  ]);
+  expect(leavingNeedsWarning()).toBe(false);
+  await ui.unmount();
+  editor.destroy();
+});
+
 it("keeps a name when focus moves outside the recording and cancels only on Escape", async () => {
   const editor = new Editor({ extensions: noteViewExtensions(fetchImpl, root) });
   const ui = await mount(<EditorContent editor={editor} />);
@@ -644,6 +930,15 @@ it("keeps a name when focus moves outside the recording and cancels only on Esca
   expect(editor.getHTML()).not.toContain("Unfinished");
   await click(button("Rename Coast"));
   await fill("Name of the recording", "Wave");
+  const press = new window.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  document.documentElement.setAttribute("data-phone-keyboard", "");
+  try {
+    button("Save name").dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(field());
+  } finally {
+    document.documentElement.removeAttribute("data-phone-keyboard");
+  }
   await act(() => button("Save name").focus());
   await click(button("Save name"));
   expect(noteRecordings(editor.getHTML(), root)).toEqual([{ src, name: "Wave", seconds: 12 }]);

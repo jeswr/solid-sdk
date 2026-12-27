@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { z } from "zod";
+import { accessDenied, NO_ACCESS } from "../model/errors";
 import { NoteColour } from "../model/prefs";
 import type { StoredNote } from "../model/store";
 import { escapeHtml } from "../ui/capture";
@@ -184,7 +186,10 @@ export async function drainCaptureQueue(options: {
         }
         entry.tries = tries;
       }
-      updateQueuedCapture(options.storage, { ...entry, error: FAILED });
+      updateQueuedCapture(options.storage, {
+        ...entry,
+        error: accessDenied(error) ? NO_ACCESS : FAILED,
+      });
       result.failed++;
     }
   }

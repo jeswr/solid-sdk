@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DEFAULT_FORMAT } from "@jeswr/solid-docs/vocab";
 import { z } from "zod";
-import { NoteConflictError, NoteMoveBlockedError } from "../model/errors";
+import { accessDenied, NO_ACCESS, NoteConflictError, NoteMoveBlockedError } from "../model/errors";
 import { NOTE_REVISION_BYTES, NOTE_REVISION_LIMIT } from "../model/note";
 import type { StoredNote } from "../model/store";
 import { type NoteAction, type NoteState, reduceNoteState } from "../state";
@@ -555,7 +556,7 @@ export async function drainNoteChanges(options: {
         // Changes queued while it failed stay with it; one discarded meanwhile stays discarded.
         const now = latest(current, false);
         if (!now) continue;
-        rewrite(storage, { ...now, error: FAILED });
+        rewrite(storage, { ...now, error: accessDenied(error) ? NO_ACCESS : FAILED });
         result.failed++;
       }
     }

@@ -1,7 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button } from "@jeswr/suite-ui";
-import { NoteConflictError, NoteMoveBlockedError } from "../lib/model/errors";
+import {
+  accessDenied,
+  NO_ACCESS,
+  NoteConflictError,
+  NoteMoveBlockedError,
+} from "../lib/model/errors";
 import type { NoteFailure } from "../lib/model/store";
 import { useNotesContext } from "../state/notes-context";
 
@@ -27,6 +33,8 @@ export function NoteFailures({ failures }: { failures: readonly NoteFailure[] })
               </>
             ) : error instanceof NoteConflictError ? (
               "This note changed somewhere else. The list has been refreshed."
+            ) : accessDenied(error) ? (
+              NO_ACCESS
             ) : (
               "Couldn't complete this action. Please try again."
             )}

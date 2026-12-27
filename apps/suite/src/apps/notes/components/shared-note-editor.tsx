@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { Button, toast } from "@jeswr/suite-ui";
@@ -195,6 +196,7 @@ export function SharedNoteEditor({
       />
       {stuck && (
         <KeptWordsChoice
+          denied={gone === "denied" || (!gone && !!viewOnly)}
           busy={rescuing}
           onSave={() =>
             void rescue(async (create) => {

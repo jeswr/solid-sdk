@@ -255,10 +255,11 @@ were undone, erased or cleared. Anyone who can open the picture can read them. T
 that somebody else may have written, so `parseDrawing` takes nothing but numbers, a colour and a tool
 within fixed limits; a PNG without valid strokes stays a picture.
 
-A changed drawing is a new file at a new address that takes the old one's place in the note, so the people
-who have the note get the new one and lose the old one, as with any picture. Saving in an open note needs a
-connection; without one the drawing stays on the screen. Strokes not saved yet are not kept on the device:
-closing the drawing or the page asks first.
+When a drawing changes, a new file takes the old one's place in the note. People with access to
+the picture get the new file and lose access to the old one. A new note can wait on the device
+with its drawing. In an open note, the drawing stays on screen if the upload fails. **Save drawing
+as a file** downloads the editable PNG. Add that file as an image to open its strokes again.
+The description belongs to the note. Closing the drawing or the page asks before losing changes.
 
 The paper is white in both themes. On a smaller screen it is shown smaller, never cut off. Once a pen was
 used, fingers and a resting hand don't draw until Draw with fingers is pressed. The pen strokes are
@@ -272,7 +273,9 @@ with Chat. Only one microphone session can be open at a time. Recording pauses w
 hidden and stops after 15 minutes or at the size limit. Stop opens a private preview. In a new
 note, closing the box keeps the recording with the text. In an open note, Close stops the
 microphone and waits for Add to note or Discard. A failed save keeps the preview and offers
-a file download. A new note can wait offline with its recording in the account's picture store.
+a file download. **Keep as a new note** uses the same title and identifier on each retry, even
+if the original note changes. A new note can wait offline with its recording in the account's
+picture store. Back saves a recording's new name. Escape cancels the rename.
 
 A recording is a new WebM, M4A or Ogg file in the owner's `notes/media/` folder. In the saved
 HTML it uses the existing image node, with the name and length in its description. Older editors
@@ -285,8 +288,8 @@ Sharing, revocation, history and unused-file checks follow the same rules as pic
 Recordings search filter finds notes with audio. Searching by a recording's name shows that
 name on the card and opens the note at the player, without loading the sound. Templates leave
 recordings out. Copy to Docs preserves their names and lengths in the text and leaves the
-files with Notes. Moving to Docs
-puts the original note, including its recordings, in Trash for 30 days.
+files with Notes. Moving to Docs puts the original note, including its recordings, in Trash for
+30 days.
 
 ## Two devices, long lists and long notes
 
@@ -313,6 +316,8 @@ is not in the pod yet. Drafts are written to storage at every change; a draft wi
 is hidden or left (`state/draft-registry.ts`).
 
 The box for a new note keeps the draft and its identifier on this device until storage answers.
+Each account uses its own draft in a tab. A reload checks the owner before reusing the tab's
+saved draft, so switching accounts leaves the other person's words and files intact.
 After an interrupted save, Notes checks the current lists for that identifier or for the same
 words, labels and files outside Trash (`noteOfDraft` in `lib/offline/capture-drafts.ts`). A match
 clears the draft only if the person has made no further edits. Otherwise the box stays open

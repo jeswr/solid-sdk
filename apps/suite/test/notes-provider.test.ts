@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
@@ -158,6 +159,23 @@ it("saves quick ticks on a card together, each shown at once", async () => {
     false,
     true,
   ]);
+});
+
+it("keeps a tick on this device and tells the card when a save is forbidden", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Shop", body: taskListHtml(shopping) }, false, "default");
+  });
+  const answer = s.fetchImpl.getMockImplementation() as typeof fetch;
+  s.fetchImpl.mockImplementation(async (input, init) =>
+    init?.method === "PUT" ? new Response(null, { status: 403 }) : answer(input, init),
+  );
+  await act(() => s.value.toggleItem(note, 1));
+  await vi.waitFor(() => expect(s.value.unsaved(note.url)).toBe("read-only"), 3000);
+  const pending = getPendingDrafts(s.value.session.webId);
+  expect(checklistItems(pending.get(note.url)?.draft.body as string)[1]?.checked).toBe(true);
+  await act(() => pending.discard(note.url));
 });
 
 it("keeps ticks a poor connection refused, says so, and saves them again by itself", async () => {
@@ -385,6 +403,39 @@ it.each([
   expect(alert?.textContent).toContain("Unknown: Stop sharing");
   await click(alert?.querySelector("button") as HTMLButtonElement);
   expect(document.querySelector('[aria-label="Share"]')?.textContent).toBe(shared.url);
+});
+
+it("explains refused changes and sharing, and retries the same change on request", async () => {
+  const s = await fixture();
+  const work = vi.fn().mockRejectedValueOnce({ status: 403 }).mockResolvedValue(undefined);
+  await act(() => s.value.attempt(work));
+  expect(navigation.toastError).toHaveBeenCalledWith("You don't have access.", {
+    action: { label: "Retry", onClick: expect.any(Function) },
+  });
+  await act(() => navigation.toastError.mock.calls.at(-1)?.[1].action.onClick());
+  expect(work).toHaveBeenCalledTimes(2);
+  s.fetchImpl.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await act(() => s.value.openShare("https://notes.example/notes/refused.ttl"));
+  await vi.waitFor(() =>
+    expect(navigation.toastError).toHaveBeenLastCalledWith("You don't have access."),
+  );
+  expect(document.querySelector('[aria-label="Share"]')).toBeNull();
+});
+
+it("names a note whose move was refused and keeps it in the list", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Walk" }, false, "default");
+  });
+  vi.spyOn(s.value.store, "archive").mockRejectedValueOnce({ status: 403 });
+  await act(async () => {
+    expect((await s.value.moveMany([note], "archive")).moved).toEqual([]);
+  });
+  const alert = document.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain("Walk");
+  expect(alert?.textContent).toContain("You don't have access");
+  expect(s.value.notes.some((existing) => existing.url === note.url)).toBe(true);
 });
 
 it("offers Share for a single refusal instead of retrying the move", async () => {
@@ -753,6 +804,25 @@ it("closes a picture taken out of a shared note, also one that an earlier page l
   );
   await mount(s.render());
   await vi.waitFor(async () => expect(await access(src)).toEqual([]));
+});
+
+it("returns to the same label and scroll position from a native trailing-slash route", async () => {
+  navigation.pathname = "/notes/label/Tea%20%26%20coffee/";
+  const s = await fixture(h("main", { id: "main-content" }));
+  const main = s.ui.host.querySelector("main") as HTMLElement;
+  const url = "https://notes.example/notes/menu.ttl";
+  main.scrollTop = 812;
+  await act(() => s.value.openNote({ url } as StoredNote, main));
+  navigation.pathname = `/notes/n/${encodeRef(url)}/`;
+  await s.ui.render(s.render());
+  main.scrollTop = 0;
+  await act(() => s.value.closeNote());
+  expect(navigation.push).toHaveBeenLastCalledWith("/notes/label/Tea%20%26%20coffee", {
+    scroll: false,
+  });
+  navigation.pathname = "/notes/label/Tea%20%26%20coffee/";
+  await s.ui.render(s.render());
+  expect(main.scrollTop).toBe(812);
 });
 
 it.each([

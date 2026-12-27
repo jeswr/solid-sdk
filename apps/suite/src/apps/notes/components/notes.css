@@ -1885,7 +1885,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 body:has(.notes-dialog) .notes-recording-removed [data-button] {
   pointer-events: auto;
 }
-@media (max-width: 639px), (pointer: coarse) {
+@media (max-width: 767px), (pointer: coarse) {
   .notes-capture-collapsed {
     flex-wrap: wrap;
     justify-content: space-between;

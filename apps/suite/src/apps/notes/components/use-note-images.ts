@@ -16,12 +16,15 @@ export function useMedia(query: string) {
   return matches;
 }
 
+/** The shell's phone layout, and larger touch screens with a system photo library. */
+export const usePhoneLayout = () => useMedia("(max-width: 767px), (pointer: coarse)");
+
 const IMAGES = "image/png,image/jpeg,image/gif,image/webp,image/svg+xml";
 
 /** Keep the system photo library on the first tap, even when the Suite picker is offline. */
 export function useNoteImages() {
   const input = useRef<HTMLInputElement>(null);
-  const device = useMedia("(pointer: coarse), (max-width: 639px)");
+  const device = usePhoneLayout();
   const browse = () => chooseFiles(input.current, { maxBytes: 20 * 1024 * 1024 });
   return {
     input,

@@ -75,6 +75,56 @@ test("record, listen, rename and reopen a voice note", async ({ page }) => {
   await expect(dialog.getByRole("slider", { name: "Position in Blackbird" })).toBeDisabled();
 });
 
+test("Back keeps a recording name typed with the phone keyboard open", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/notes");
+  await button(page, "Record").click();
+  await page.getByRole("textbox", { name: "Note title" }).fill("Waterside");
+  await enough(page);
+  await button(page, "Close").click();
+  await expect(card(page, "Waterside")).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
+  const dialog = await openNote(page, "Waterside");
+  await button(dialog, "Rename Voice note").click();
+  const name = dialog.getByRole("textbox", { name: "Name of the recording" });
+  await name.fill("Wind & waves");
+  await page.evaluate(() => {
+    const view = window.visualViewport as VisualViewport;
+    Object.defineProperty(view, "height", { configurable: true, value: 370 });
+    view.dispatchEvent(new Event("resize"));
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+  await expect(name).toBeFocused();
+  for (const action of ["Save name", "Close"]) {
+    await expect
+      .poll(() =>
+        button(dialog, action).evaluate((element) => {
+          const { top, bottom, left, width, height } = element.getBoundingClientRect();
+          return (
+            top >= 0 &&
+            bottom <= 370 &&
+            element.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+          );
+        }),
+      )
+      .toBe(true);
+  }
+  await page.goBack();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/notes\/?$/);
+  await page.evaluate(() => {
+    const view = window.visualViewport as VisualViewport;
+    Reflect.deleteProperty(view, "height");
+    view.dispatchEvent(new Event("resize"));
+  });
+  await openNote(page, "Waterside");
+  await expect(button(dialog, "Play Wind & waves")).toBeVisible();
+  await expect(dialog.getByRole("status").first()).toHaveText("Saved");
+  await page.reload();
+  await button(dialog, "Play Wind & waves").click();
+  await expect(button(dialog, "Pause Wind & waves")).toBeVisible();
+});
+
 test("a drawing stays editable beside a recording after a reload", async ({ page }) => {
   await page.goto("/notes");
   await button(page, "Record").click();

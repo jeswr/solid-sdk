@@ -2,10 +2,11 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { toast } from "@jeswr/suite-ui";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -20,12 +21,15 @@ import {
 } from "react";
 import { appFolderFetch } from "@/lib/app-folder";
 import { encodeRef } from "@/lib/refs";
+import { useRoutePathname } from "@/lib/route-params";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
 import {
+  accessDenied,
+  NO_ACCESS,
   NoteMoveBlockedError,
   NoteMoveCleanupError,
   NoteMoveUncertainError,
@@ -280,7 +284,7 @@ function useNotesValue(session: PodSession) {
     notes.filter((note) => note.etag !== null).map((note) => note.url),
   );
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = useRoutePathname();
   const query = useSearchParams().toString();
   const opener = useRef<HTMLElement | null>(null);
   const pendingFrom = useRef<string | undefined>(undefined);
@@ -446,7 +450,8 @@ function useNotesValue(session: PodSession) {
         if (note) setSharing(note);
         else toast.error("This note isn't here any more");
       },
-      () => toast.error("Couldn't open sharing for this note"),
+      (error) =>
+        toast.error(accessDenied(error) ? NO_ACCESS : "Couldn't open sharing for this note"),
     );
   };
   const reportError = (error: NoteMoveBlockedError) => {
@@ -460,7 +465,9 @@ function useNotesValue(session: PodSession) {
       // Trying again can't help until the waiting changes are saved.
       else if (error instanceof TooManyQueuedChangesError) toast.error(error.message);
       else
-        toast.error(message, { action: { label: "Retry", onClick: () => attempt(work, message) } });
+        toast.error(accessDenied(error) ? NO_ACCESS : message, {
+          action: { label: "Retry", onClick: () => attempt(work, message) },
+        });
     });
   };
   const moveMany = async (selected: readonly StoredNote[], action: "archive" | "trash") => {
@@ -509,7 +516,7 @@ function useNotesValue(session: PodSession) {
     /** What this device has not been able to save, by note. */
     unsaved: (url: string) => {
       const status = pending.get(url)?.status;
-      return status === "failed" || status === "conflict" ? status : undefined;
+      return status === "saving" ? undefined : status;
     },
     sharing,
     batchFailures,

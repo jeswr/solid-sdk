@@ -101,7 +101,22 @@ it("keeps the ink and description on a refusal and retries without the erased st
   expect(close).not.toHaveBeenCalled();
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("You don't have access");
   expect(leavingNeedsWarning()).toBe(true);
+  const downloads: string[] = [];
+  vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads.push(this.download);
+  });
+  await click(button("Save drawing as a file"));
+  expect(downloads).toEqual(["drawing.png"]);
+  const copy = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
+  expect(copy).toBe(save.mock.calls[0]?.[0]);
+  expect(await strokesIn(copy as Blob)).toMatchObject({
+    strokes: [expect.objectContaining({ tool: "pen" })],
+  });
+  expect(close).not.toHaveBeenCalled();
   await click(button("Cancel"));
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("can't be undone");
   await click(button("Keep editing"));
   await click(button("Done"));
   expect(save).toHaveBeenCalledTimes(2);
@@ -125,6 +140,35 @@ it("keeps the ink and description on a refusal and retries without the erased st
   expect(close).toHaveBeenCalledOnce();
   await ui.unmount();
   expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("drops a stale download when the drawing changes and keeps Done steady above the keyboard", async () => {
+  const save = vi
+    .fn(async (_file?: File, _alt?: string) => {})
+    .mockRejectedValueOnce(new Error("Offline"));
+  await mount(<DrawingDialog drawing={dot} alt="Old" onSave={save} onClose={vi.fn()} />);
+  await point("pointerdown", "mouse", 1, 15, 15);
+  await point("pointerup", "mouse", 1, 25, 25);
+  await click(button("Done"));
+  expect(button("Save drawing as a file")).toBeTruthy();
+  await click(button("Undo"));
+  expect(document.body.textContent).not.toContain("Save drawing as a file");
+  await describeDrawing("Old pier");
+  await click(button("Cancel"));
+  const warning = document.querySelector('[role="alertdialog"]')?.textContent;
+  expect(warning).toContain("original drawing");
+  expect(warning).toContain("can't be undone");
+  await click(button("Keep editing"));
+  const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  document.documentElement.setAttribute("data-phone-keyboard", "");
+  try {
+    button("Done").dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+  } finally {
+    document.documentElement.removeAttribute("data-phone-keyboard");
+  }
+  await click(button("Done"));
+  expect(save).toHaveBeenLastCalledWith(undefined, "Old pier");
 });
 
 it("keeps quick flicks and interrupted pen strokes, and drops a cancelled touch", async () => {
@@ -168,6 +212,65 @@ it("opens a captured drawing from its cover, without a second download", async (
   await click(button("Change drawing 1"));
   expect(open).toHaveBeenCalledWith({ of: image, drawing: dot });
   expect(http).toHaveBeenCalledOnce();
+});
+
+it("opens the drawing that was tapped even before a phone has moved the selection", async () => {
+  const bytes = await (await withStrokes(png, dot)).arrayBuffer();
+  const http = async () => new Response(bytes, { headers: { "content-type": "image/png" } });
+  const editor = new Editor({
+    element: document.createElement("div"),
+    content: `<img src="${src}" alt="First"><p>Words</p><img src="${src}" alt="Second">`,
+    extensions: notesExtensions(http, root),
+  });
+  function Host() {
+    return useNoteDrawing(editor, true, http, async () => changed, root).dialog;
+  }
+  editor.commands.setNodeSelection(0);
+  const ui = await mount(<Host />);
+  try {
+    await click(editor.view.dom.querySelectorAll("img")[1] as Element);
+    expect(editor.state.selection.from).toBe(8);
+    expect(
+      document.querySelector<HTMLInputElement>(".notes-drawing-description input")?.value,
+    ).toBe("Second");
+    await describeDrawing("The other map");
+    await click(button("Done"));
+    expect(editor.getHTML()).toContain('alt="First"');
+    expect(editor.getHTML()).toContain('alt="The other map"');
+  } finally {
+    await ui.unmount();
+    editor.destroy();
+  }
+});
+
+it("tries the same drawing again after a failed read without having to select something else", async () => {
+  const bytes = await (await withStrokes(png, dot)).arrayBuffer();
+  const picture = () => new Response(bytes, { headers: { "content-type": "image/png" } });
+  const http = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockImplementation(async () => picture());
+  const editor = new Editor({
+    element: document.createElement("div"),
+    content: `<p>Words</p><img src="${src}" alt="Map">`,
+    extensions: notesExtensions(async () => picture(), root),
+  });
+  function Host() {
+    return useNoteDrawing(editor, true, http, async () => changed, root).dialog;
+  }
+  const ui = await mount(<Host />);
+  try {
+    const image = editor.view.dom.querySelector("img") as Element;
+    await act(() => editor.commands.setNodeSelection(7));
+    expect(http).toHaveBeenCalledOnce();
+    expect(paper()).toBeNull();
+    await click(image);
+    expect(http).toHaveBeenCalledTimes(2);
+    expect(paper()?.getAttribute("aria-label")).toBe("Paper, 1 stroke");
+  } finally {
+    await ui.unmount();
+    editor.destroy();
+  }
 });
 
 async function writing() {

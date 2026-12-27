@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Archive, ArchiveRestore, Mic, Pin, PinOff, RotateCcw, Trash2, Users } from "lucide-react";
@@ -91,7 +92,7 @@ interface CardTextProps {
   shared: boolean;
   queued: boolean;
   changing: boolean;
-  unsaved: "failed" | "conflict" | undefined;
+  unsaved: "failed" | "conflict" | "read-only" | undefined;
   disabled: boolean;
   itemsDisabled: boolean;
   podRoot: string;
@@ -193,7 +194,11 @@ const CardText = memo(
           {props.changing && <span className="notes-device-chip">Change waiting</span>}
           {props.unsaved && (
             <span className="notes-device-chip">
-              {props.unsaved === "failed" ? "Not saved to your pod yet" : "Open to review changes"}
+              {props.unsaved === "read-only"
+                ? "You don't have access to edit this note. Your changes are on this device."
+                : props.unsaved === "failed"
+                  ? "Not saved to your pod yet"
+                  : "Open to review changes"}
             </span>
           )}
           {recordings.length > 0 && <RecordingsChip recordings={recordings} />}

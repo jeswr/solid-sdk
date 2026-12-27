@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 
 import { ResourceGrantError } from "@jeswr/pod-auth";
 import type { ReactNode } from "react";
@@ -402,6 +403,7 @@ it("keeps shared link errors clear and fences a replaced or unmounted read", asy
   await ui.render(h(SharedNote, { reference: encodeRef(second), podRoot: session.storageUrl }));
   await vi.waitFor(() => expect(document.body.textContent).toContain("This note is private"));
   expect(document.body.textContent).not.toContain("Open with your account");
+  expect(document.body.textContent).toContain("You don't have access");
   await act(() =>
     first.resolve(new Response(body, { headers: { "content-type": "text/turtle" } })),
   );
@@ -509,6 +511,7 @@ it("tells a granted reader without access to ask the owner", async () => {
   await vi.waitFor(() => expect(document.querySelectorAll("button")).toHaveLength(1));
   await click(document.querySelector("button") as HTMLButtonElement);
   await vi.waitFor(() => expect(document.body.textContent).toContain("Ask its owner"));
+  expect(document.body.textContent).toContain("You don't have access to this note");
   expect(document.querySelectorAll("button")).toHaveLength(0);
   expect(revoke).toHaveBeenCalledTimes(2);
 });

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import type { Editor } from "@tiptap/react";
 import { Parser, Store } from "n3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ import { NoteConflictError, NoteMoveBlockedError } from "../src/apps/notes/lib/m
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { formatDay } from "../src/lib/dates";
 import { encodeRef } from "../src/lib/refs";
+import { setPickerHost } from "../src/shell/pickers/pick";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -96,8 +98,8 @@ vi.mock("@tiptap/react", async (original) => {
   };
 });
 const { getPendingDrafts } = await import("../src/apps/notes/state/draft-registry");
-const captureKey = () =>
-  `notes-capture-draft:${getPendingDrafts("https://pod.example/profile/card#me").tabId}`;
+const webId = "https://pod.example/#me";
+const captureKey = () => `notes-capture-draft:${getPendingDrafts(webId).tabId}`;
 const { CaptureBar } = await import("../src/apps/notes/components/capture-bar");
 const { NoteDialog } = await import("../src/apps/notes/components/note-dialog");
 const { NotesGrid } = await import("../src/apps/notes/components/notes-grid");
@@ -167,7 +169,7 @@ beforeEach(() => {
     session: {
       fetch: vi.fn(),
       storageUrl: "https://pod.example/",
-      webId: "https://pod.example/#me",
+      webId,
     },
     prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     pin: vi.fn(),
@@ -272,7 +274,9 @@ it.each([
   await fill("Note text", raw);
   await ui.unmount();
   await act(() => writing.reject(new Error("Offline")));
-  expect(JSON.parse(localStorage.getItem(captureKey()) as string).body).toBe(raw);
+  const kept = JSON.parse(localStorage.getItem(captureKey()) as string);
+  expect(kept.webId).toBe(webId);
+  expect(kept.body).toBe(raw);
   const reopened = await mount(h(CaptureBar));
   expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Note text"]')?.value).toBe(raw);
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't create");
@@ -423,6 +427,7 @@ it.each([
   await fill("Note title", "Still wanted");
   await vi.waitFor(() => expect(document.body.textContent).toContain("deleted or moved"), 3000);
   expect(document.body.textContent).not.toContain("Keep mine");
+  expect(document.body.textContent).toContain("can't be undone");
   await click(button("Close"));
   expect(document.activeElement).toBe(button("Save as a new note"));
   await click(button(choice));
@@ -643,6 +648,7 @@ it.each([
   await fill(field, "First text");
   await act(() => vi.advanceTimersByTimeAsync(200));
   expect(JSON.parse(localStorage.getItem(captureKey()) as string)).toMatchObject({
+    webId,
     title: "Unfinished title",
     ...(list ? { items: [{ text: "First text", checked: false }] } : { body: "First text" }),
   });
@@ -863,6 +869,41 @@ it("opens read-only notes with locked title and body, recovery actions and no wr
   expect((mocks.context.store as { save: unknown }).save).not.toHaveBeenCalled();
 });
 
+it("opens pictures directly at phone widths and keeps the open note when the picker is cancelled", async () => {
+  const before = globalThis.matchMedia;
+  const host = vi.fn();
+  const release = setPickerHost(host);
+  // A wide phone using a mouse has a fine pointer, even in the shell's phone layout.
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...window.matchMedia(query),
+    matches: query.includes("max-width: 767px"),
+  }));
+  try {
+    const ui = await mount(h(NoteDialog, { note: note() }));
+    const input = document.querySelector<HTMLInputElement>(
+      '[aria-label="Choose note image"]',
+    ) as HTMLInputElement;
+    expect(input.accept).toBe("image/*");
+    expect(input.multiple).toBe(false);
+    expect(input.hasAttribute("capture")).toBe(false);
+    const picker = vi.spyOn(input, "click");
+    await fill("Note title", "On the hill");
+    await click(button("Add image"));
+    expect(picker).toHaveBeenCalledOnce();
+    expect(host).not.toHaveBeenCalled();
+    await act(() => input.dispatchEvent(new Event("cancel")));
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Note title"]')?.value).toBe(
+      "On the hill",
+    );
+    expect(mocks.editor?.getText()).toBe("Body");
+    expect(mocks.context.closeNote).not.toHaveBeenCalled();
+    await ui.unmount();
+  } finally {
+    release();
+    vi.stubGlobal("matchMedia", before);
+  }
+});
+
 it("locks the mounted editor on a 403 save and keeps the local text available", async () => {
   const { ResourceWriteError } = await import("../src/apps/docs/lib/model/errors");
   const target = note();
@@ -878,11 +919,19 @@ it("locks the mounted editor on a 403 save and keeps the local text available", 
   expect(document.querySelector<HTMLInputElement>('[aria-label="Note title"]')?.value).toBe(
     "Local work",
   );
+  expect(document.body.textContent).toContain("You don't have access to edit this note");
   const pending = getPendingDrafts((mocks.context.session as { webId: string }).webId);
   await act(() => pending.retry());
   await ui.unmount();
   expect(save).toHaveBeenCalledTimes(1);
   expect(pending.get(target.url)?.draft.title).toBe("Local work");
+});
+
+it("shows a refused save and where the changes are kept after closing the editor", async () => {
+  mocks.context.unsaved = () => "read-only";
+  const ui = await mount(h(NoteCard, { note: note() }));
+  expect(ui.host.textContent).toContain("You don't have access to edit this note");
+  expect(ui.host.textContent).toContain("Your changes are on this device");
 });
 
 it("shows the shared card indicator only for known grants", async () => {

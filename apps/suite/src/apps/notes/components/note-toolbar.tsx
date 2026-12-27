@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   DropdownMenu,
@@ -36,7 +37,7 @@ import {
 import { Fragment, type KeyboardEvent, useEffect, useReducer, useState } from "react";
 import { stepTask } from "../editor/checklist";
 import { isRecording } from "../lib/recordings";
-import { useMedia } from "./use-note-images";
+import { useMedia, usePhoneLayout } from "./use-note-images";
 
 interface Tool {
   id: string;
@@ -48,9 +49,6 @@ interface Tool {
   active?: boolean;
   disabled?: boolean;
 }
-
-/** Whether the window is a phone's, where the toolbar has room for a handful of buttons. */
-export const useNarrowWindow = () => useMedia("(max-width: 639px)");
 
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -97,7 +95,7 @@ export function NoteToolbar({
   onLink: () => void;
   announce: (message: string) => void;
 }) {
-  const narrow = useMedia("(max-width: 767px), (pointer: coarse)");
+  const narrow = usePhoneLayout();
   const compact = useMedia("(max-width: 349px)");
   // A computer's file dialog has no camera to open.
   const handheld = useMedia("(pointer: coarse)");

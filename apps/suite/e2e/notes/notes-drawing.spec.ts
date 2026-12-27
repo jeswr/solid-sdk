@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 // Drawings: made in a new note or an open one, shown like a picture, and changed again later.
+import { buffer } from "node:stream/consumers";
 import type { CDPSession, Locator, Page } from "@playwright/test";
 import { audit, capture, card, expect, noSidewaysScroll, openNote, test } from "../fixtures/notes";
 
@@ -180,6 +181,63 @@ test("a drawing that can't be saved stays open", async ({ page }) => {
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(note.getByRole("img", { name: "Drawing", exact: true })).toBeVisible();
+});
+
+test("a drawing refused with 403 can be saved as a file and edited again", async ({ page }) => {
+  await page.goto("/notes");
+  await capture(page, "Brook", "Reeds");
+  const note = await openNote(page, "Brook");
+  await page.evaluate(() => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Demo pod fixture is unavailable");
+    const send = pod.fetch;
+    // Only the first picture write fails. Adding the downloaded file uses the real pod again.
+    const refuse: typeof fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (init?.method === "PUT" && /\/notes\/media\/[^/]+\.png$/.test(url)) {
+        Object.assign(pod, { fetch: send });
+        return new Response(null, { status: 403 });
+      }
+      return send(input, init);
+    };
+    Object.assign(pod, { fetch: refuse });
+  });
+  await note.getByRole("button", { name: "Draw", exact: true }).click();
+  const dialog = studio(page);
+  await draw(page, dialog, [0.2, 0.4], [0.7, 0.6]);
+  await dialog.getByRole("textbox").fill("Footbridge");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("You don't have access");
+  const downloading = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Save drawing as a file" }).click();
+  const file = await downloading;
+  expect(file.suggestedFilename()).toBe("drawing.png");
+  const bytes = await buffer(await file.createReadStream());
+  await expect(dialog.getByRole("textbox")).toHaveValue("Footbridge");
+  await expect(paper(dialog)).toHaveAccessibleName("Paper, 1 stroke");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const discard = page.getByRole("alertdialog", { name: "Discard this drawing?", exact: true });
+  await expect(discard).toContainText("can't be undone");
+  await discard.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await note.getByLabel("Choose note image", { exact: true }).setInputFiles({
+    name: file.suggestedFilename(),
+    mimeType: "image/png",
+    buffer: bytes,
+  });
+  await page.getByRole("textbox", { name: /^Describe this image/ }).fill("Footbridge");
+  await page.getByRole("button", { name: "Insert image", exact: true }).click();
+  await expect(note.getByRole("status").first()).toHaveText("Saved");
+  await page.reload();
+  await expect(note.getByRole("textbox", { name: "Note body" })).toContainText("Reeds");
+  await note.getByRole("img", { name: "Footbridge", exact: true }).click();
+  const change = studio(page, "Change drawing");
+  await expect(paper(change)).toHaveAccessibleName("Paper, 1 stroke");
+  await draw(page, change, [0.1, 0.6], [0.9, 0.4]);
+  await expect(paper(change)).toHaveAccessibleName("Paper, 2 strokes");
+  await change.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(change).toBeHidden();
+  await expect(note.getByRole("status").first()).toHaveText("Saved");
 });
 
 test("a drawing made without a connection waits on the device with its note", async ({

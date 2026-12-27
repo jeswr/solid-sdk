@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
@@ -7,6 +8,7 @@ import { StickyNote } from "lucide-react";
 import Link from "next/link";
 import { dateLocale } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { NO_ACCESS } from "../lib/model/errors";
 
 export type NotesView = "active" | "archived" | "trashed" | "label" | "search" | "reminders";
 
@@ -223,6 +225,7 @@ export function NotesDeviceStatus({
             {failed.map((capture) => (
               <li key={capture.id}>
                 <span>{capture.input.title || "Untitled note"}</span>{" "}
+                {capture.error === NO_ACCESS && <span>{NO_ACCESS}</span>}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -253,6 +256,7 @@ export function NotesDeviceStatus({
             {unchanged.map((change) => (
               <li key={change.id}>
                 <span>{change.title || "Untitled note"}</span>{" "}
+                {change.error === NO_ACCESS && <span>{NO_ACCESS}</span>}
                 <Button
                   size="sm"
                   variant="ghost"

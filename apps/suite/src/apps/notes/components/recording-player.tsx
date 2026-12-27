@@ -10,7 +10,16 @@ import {
   ReactNodeViewRenderer,
 } from "@tiptap/react";
 import { Download, LoaderCircle, Pause, Pencil, Play, Trash2 } from "lucide-react";
-import { type FocusEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { clock, readLabel, readRecording, recordingLabel, spokenLength } from "../lib/recordings";
 import { downloadBlob } from "../lib/ui/download";
 
@@ -268,6 +277,23 @@ function RecordingInNote({
   const leaveName = (event: FocusEvent<HTMLElement>) => {
     if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) done(true, false);
   };
+  // Back can remove the whole editor without moving focus out of the name field first.
+  const changed = isNaming && recordingLabel(naming, seconds) !== label;
+  const saveName = useEffectEvent(() => {
+    if (editor.isDestroyed || !editor.isEditable) return false;
+    done(true, false);
+    return true;
+  });
+  useEffect(() => {
+    if (!changed) return;
+    const save = () => saveName();
+    const release = warnBeforeLeaving(undefined, { save: async () => save() });
+    window.addEventListener("pagehide", save);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      release();
+    };
+  }, [changed]);
   return (
     <NodeViewWrapper
       className="notes-recording"
@@ -352,7 +378,16 @@ function RecordingInNote({
               done(event.key === "Enter");
             }}
           />
-          <Button variant="outline" onClick={() => done(true)} onBlur={leaveName}>
+          <Button
+            variant="outline"
+            onMouseDown={(event) => {
+              // Hiding the keyboard on press can move Save before the click arrives.
+              if (document.documentElement.hasAttribute("data-phone-keyboard"))
+                event.preventDefault();
+            }}
+            onClick={() => done(true)}
+            onBlur={leaveName}
+          >
             Save name
           </Button>
         </span>

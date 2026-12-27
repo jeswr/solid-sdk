@@ -105,6 +105,9 @@ interface Run {
   format: (typeof FORMATS)[number];
   chunks: Blob[];
   size: number;
+  /** Pause events arrive in order, even on a quick resume and pause. */
+  pauses: (() => void)[];
+  paused?: Promise<void>;
   /** The browser has handed over everything. */
   whole?: boolean;
   started: Date;
@@ -118,6 +121,9 @@ interface Run {
   sound?: AudioContext;
   meter?: AnalyserNode | undefined;
 }
+/** The file and its preview use the type selected at the start, without the codec. */
+const fileType = (run: Run) => run.format[0].split(";")[0] as string;
+
 /** The one recording in this tab: two of them can't both listen. */
 let active: VoiceRecorder | undefined;
 
@@ -188,6 +194,7 @@ export class VoiceRecorder {
       format: selected,
       chunks: [],
       size: 0,
+      pauses: [],
       started: new Date(),
       before: 0,
       since: undefined,
@@ -213,8 +220,10 @@ export class VoiceRecorder {
         if (run.size >= MAX_VOICE_BYTES && this.run === run && this.state.phase === "recording")
           this.end(run, this.words.large);
       });
+      recorder.addEventListener("pause", () => run.pauses.shift()?.());
       recorder.addEventListener("stop", () => {
         run.whole = true;
+        for (const finish of run.pauses.splice(0)) finish();
         if (this.run !== run) return;
         if (this.state.phase === "sending") this.deliver(run);
         // Unplugged, or no longer allowed: what was said until then is kept.
@@ -269,15 +278,21 @@ export class VoiceRecorder {
       this.pause(`Paused while ${this.words.app} was out of view. Nothing was recorded then.`);
   };
   pause = (note?: string): void => {
-    if (!this.run || this.state.phase !== "recording") return;
-    this.run.recorder?.pause();
-    this.hold(this.run);
+    const { run } = this;
+    if (!run?.recorder || this.state.phase !== "recording" || run.recorder.state === "inactive")
+      return;
+    run.paused = new Promise<void>((resolve) => run.pauses.push(resolve));
+    run.recorder.pause();
+    this.hold(run);
     this.set({ phase: "paused", ...(note ? { note } : {}) });
   };
   resume = (): void => {
-    if (!this.run || this.state.phase !== "paused") return;
-    this.run.recorder?.resume();
-    this.go(this.run);
+    const { run } = this;
+    if (!run?.recorder || this.state.phase !== "paused" || run.recorder.state === "inactive")
+      return;
+    delete run.paused;
+    run.recorder.resume();
+    this.go(run);
   };
   private end(run: Run, note: string) {
     if (run.since !== undefined) this.hold(run);
@@ -285,6 +300,32 @@ export class VoiceRecorder {
     if (run.recorder && run.recorder.state !== "inactive") run.recorder.stop();
     this.silence(run);
   }
+  /** Listen to the current pause or a finished recording before sending it. */
+  soFar = async (): Promise<Blob | undefined> => {
+    const { run } = this;
+    const { phase } = this.state;
+    if (!run?.recorder || (phase !== "paused" && phase !== "ended")) return undefined;
+    const { recorder, paused } = run;
+    const current = () =>
+      this.run === run && run.paused === paused && this.state.phase !== "sending";
+    if (phase === "paused") {
+      // Wait past any one-second chunks already queued, so that the next chunk
+      // really is the one requested here. The user may have resumed meanwhile.
+      await paused;
+      if (!current()) return undefined;
+    }
+    if (!run.whole)
+      await new Promise<void>((resolve) => {
+        const ended = recorder.state === "inactive";
+        // A recorder that is stopping will hand over the rest on its own.
+        recorder.addEventListener(ended ? "stop" : "dataavailable", () => resolve(), {
+          once: true,
+        });
+        if (!ended) recorder.requestData();
+      });
+    if (!current() || !run.size) return undefined;
+    return new Blob(run.chunks, { type: fileType(run) });
+  };
   send = (): void => {
     const { run } = this;
     const { phase } = this.state;
@@ -318,15 +359,14 @@ export class VoiceRecorder {
     if (active === this) this.leave();
   };
   private deliver(run: Run) {
-    const [type, ending] = run.format;
+    const [, ending] = run.format;
     this.leave();
     if (!run.size) {
       this.problem("Nothing was recorded. Try again.");
       return;
     }
-    // Without the codec: that is how the file is stored, and what it is played as.
     const file = new File(run.chunks, recordingFileName(this.words.file, run.started, ending), {
-      type: type.split(";")[0] as string,
+      type: fileType(run),
     });
     this.recorded(file);
   }

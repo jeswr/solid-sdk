@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 /** A drawing as the strokes it is made of, and the text that keeps them inside its picture. */
-import { freedraw, hitTest, type Point, type SceneElement } from "@jeswr/excalidraw-scene";
+import { freedraw, isNear, type Point, type SceneElement } from "@jeswr/excalidraw-scene";
 import { z } from "zod";
 
 export interface Stroke {
@@ -128,9 +128,10 @@ export const inkOf = ({ tool, width, points, pressures }: Stroke): SceneElement 
 /** How many pixels wide ink of width 1 is at most. */
 const SPREAD = 4.25;
 
-/** How far apart the places are at which a quick eraser is looked at. */
-const RUB_STEP = 4;
-const elements = new WeakMap<Stroke, SceneElement>();
+/** The sign says which side of the line through a and b the point is on. */
+const sideOf = (a: Point, b: Point, point: Point) =>
+  (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0]);
+
 /** The strokes that an eraser of this radius leaves when it goes from one place to another. */
 export function rub(
   strokes: readonly Stroke[],
@@ -138,17 +139,26 @@ export function rub(
   to: Point,
   radius: number,
 ): readonly Stroke[] {
-  const steps = Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / RUB_STEP);
-  const left = strokes.filter((stroke) => {
-    const reach = radius + (stroke.width * SPREAD) / 2;
-    const element = elements.get(stroke) ?? inkOf(stroke);
-    elements.set(stroke, element);
-    for (let step = 0; step <= steps; step++) {
-      const part = steps ? step / steps : 1;
-      const at: Point = [from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part];
-      if (hitTest(element, at, reach)) return false;
-    }
-    return true;
+  const sweep = [from, to];
+  const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const left = strokes.filter(({ width, points }) => {
+    // At half pressure (the marker) inkPath gives a radius of size × sin(π/4).
+    const reach = radius + (width * SPREAD) / Math.SQRT2;
+    if (!length) return !isNear(from, points, reach);
+    // Two segments either cross or come closest at an end of one of them. Check the
+    // whole sweep once, even if the pen moved across the screen between events.
+    return !points.some((point, index) => {
+      const before = points[index - 1] ?? point;
+      const a = sideOf(from, to, before);
+      const b = sideOf(from, to, point);
+      // A whole segment outside the eraser's path needs no distance checks.
+      if (Math.min(a, b) > reach * length || Math.max(a, b) < -reach * length) return false;
+      if (a * b < 0 && sideOf(before, point, from) * sideOf(before, point, to) < 0) return true;
+      const segment = [before, point];
+      return (
+        isNear(point, sweep, reach) || isNear(from, segment, reach) || isNear(to, segment, reach)
+      );
+    });
   });
   return left.length === strokes.length ? strokes : left;
 }

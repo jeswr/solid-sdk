@@ -70,14 +70,23 @@ export function NoteRecorder({
     if (typeof matchMedia !== "function" || !matchMedia("(pointer: coarse)").matches)
       editor.commands.focus();
   };
+  // createOnce uses both title and key for the address. Keep both on retry even
+  // if the original note has been renamed. Reuse the local copy while it exists.
+  const separate = useRef<{ id: string; key: string; title: string }>(undefined);
   const keepApart = async ({ file, label }: Recorded) => {
-    const id = await pictures.keep(file);
+    const previous = separate.current;
+    const id =
+      previous && (await pictures.read(previous.id)) ? previous.id : await pictures.keep(file);
+    const key = previous?.key ?? crypto.randomUUID();
     const about = title.trim();
+    const name = previous?.title ?? (about ? captureTitle(`Recording for ${about}`) : "");
+    separate.current = { id, key, title: name };
     await create(
-      { title: about ? captureTitle(`Recording for ${about}`) : "", body: "", labels: [] },
+      { title: name, body: "", labels: [] },
       false,
       "default",
-      [{ id, alt: label, voice: true }],
+      [{ id, alt: label, voice: true, ...(uploaded.current ? { src: uploaded.current } : {}) }],
+      key,
     );
     toast.success("The recording is a note of its own");
     close();

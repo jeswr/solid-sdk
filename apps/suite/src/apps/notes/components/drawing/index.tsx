@@ -2,15 +2,15 @@
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
 /** Drawings in Notes: the button, the drawing surface, and changing a drawing that is there. */
-import { IconButton } from "@jeswr/suite-ui";
+import { IconButton, toast } from "@jeswr/suite-ui";
 import { NodeSelection } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { Brush, Pencil } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { insertionAnchor } from "@/apps/docs/lib/editor/insertion-anchor";
 import { DRAWING_BYTES, strokesIn } from "../../lib/drawing/png";
 import type { Drawing } from "../../lib/drawing/strokes";
-import { noteImageSource, readCappedBlob } from "../../lib/images";
+import { ByteLimitError, noteImageSource, readCappedBlob } from "../../lib/images";
 import type { CaptureImage } from "../../lib/ui/capture";
 import { NoteCover } from "../note-cover";
 import { DrawingDialog } from "./drawing-dialog";
@@ -31,9 +31,14 @@ export function DrawButton(props: { disabled: boolean; size: number; onClick: ()
   );
 }
 
-/** The drawing in the picture at this address. Undefined for other pictures, and until it is read. */
-function useDrawingAt(src: string | undefined, fetchImpl: typeof fetch): Drawing | undefined {
-  const [found, setFound] = useState<{ src: string; drawing: Drawing | undefined }>();
+/** The selected picture may be an ordinary PNG, or its strokes may still be on their way. */
+function useDrawingAt(src: string | undefined, fetchImpl: typeof fetch) {
+  const [found, setFound] = useState<{
+    src: string;
+    drawing?: Drawing | undefined;
+    problem?: string;
+  }>();
+  const [retrying, setRetrying] = useState<{ src: string }>();
   const http = useRef(fetchImpl);
   http.current = fetchImpl;
   useEffect(() => {
@@ -41,19 +46,43 @@ function useDrawingAt(src: string | undefined, fetchImpl: typeof fetch): Drawing
     const abort = new AbortController();
     const { signal } = abort;
     const read = async () => {
-      const response = await http.current(src, { signal, redirect: "error" });
+      const response = await http.current(src, {
+        signal,
+        redirect: "error",
+        cache: retrying?.src === src ? "reload" : "default",
+      });
       if (!response.ok) {
         void response.body?.cancel().catch(() => {});
-        return;
+        throw response;
       }
       const drawing = await strokesIn(await readCappedBlob(response, DRAWING_BYTES));
       if (!signal.aborted) setFound({ src, drawing });
     };
-    // It stays a picture. Selecting it again asks again.
-    void read().catch(() => {});
+    void read().catch((error) => {
+      if (signal.aborted) return;
+      // Notes accepts ordinary photos that are larger than a drawing can be.
+      if (error instanceof ByteLimitError) setFound({ src });
+      else
+        setFound({
+          src,
+          problem:
+            error?.status === 403
+              ? "You don't have access."
+              : "Couldn't open this picture. Press it to try again.",
+        });
+    });
     return () => abort.abort();
-  }, [src]);
-  return found?.src === src ? found?.drawing : undefined;
+  }, [src, retrying]);
+  const result = found?.src === src ? found : undefined;
+  return {
+    drawing: result?.drawing,
+    problem: result?.problem,
+    retry() {
+      if (!result?.problem || !src) return;
+      setFound(undefined);
+      setRetrying({ src });
+    },
+  };
 }
 /** Drawings are kept as PNG, so no other picture is read to look for one. */
 const mayBeDrawing = (src: string) => (/\.png$/i.test(src) ? src : undefined);
@@ -114,11 +143,11 @@ export function useNoteDrawing(
 ) {
   const [picked, setPicked] = useState<Picked>();
   /** Pressed while its strokes were not read yet. */
-  const [pressed, setPressed] = useState<string>();
+  const [pressed, setPressed] = useState<Element>();
   const [open, setOpen] = useState<OpenDrawing<Picked>>();
   const anchor = useRef<ReturnType<typeof insertionAnchor>>(undefined);
   const src = enabled && picked && noteImageSource(picked.src, podRoot);
-  const drawing = useDrawingAt(src ? mayBeDrawing(src) : undefined, fetchImpl);
+  const { drawing, problem, retry } = useDrawingAt(src ? mayBeDrawing(src) : undefined, fetchImpl);
   const start = useCallback(
     (next: OpenDrawing<Picked>) => {
       if (!editor) return;
@@ -129,31 +158,48 @@ export function useNoteDrawing(
     },
     [editor],
   );
+  const press = useEffectEvent((event: MouseEvent) => {
+    const image = event.target;
+    if (!enabled || !editor?.isEditable || !(image instanceof Element) || !image.matches("img"))
+      return;
+    // On touch screens a click can arrive before the browser moves the selection. Use
+    // the actual node, including when two pictures have the very same address.
+    const at = editor.view.posAtDOM(image, 0);
+    const node = editor.state.doc.nodeAt(at);
+    if (node?.type.name !== "image" || !mayBeDrawing(String(node.attrs.src))) return;
+    if (!(editor.state.selection instanceof NodeSelection) || editor.state.selection.from !== at)
+      editor.commands.setNodeSelection(at);
+    if (src === node.attrs.src) retry();
+    setPressed(image);
+  });
   useEffect(() => {
     if (!editor) return;
     const follow = () => {
       const next = pickedIn(editor);
       setPicked((now) => (now?.src === next?.src && now?.alt === next?.alt ? now : next));
-      if (!next) setPressed(undefined);
+      const selected = next && editor.view.nodeDOM(editor.state.selection.from);
+      setPressed((image) => (image && selected?.contains(image) ? image : undefined));
     };
     // A note that starts with a drawing opens with it selected.
     follow();
     const { dom } = editor.view;
-    const press = (event: MouseEvent) => {
-      const next = pickedIn(editor);
-      if (next && (event.target as Element).matches("img")) setPressed(next.src);
-    };
+    const clicked = (event: MouseEvent) => press(event);
     editor.on("transaction", follow);
-    dom.addEventListener("click", press);
+    dom.addEventListener("click", clicked);
     return () => {
       editor.off("transaction", follow);
-      dom.removeEventListener("click", press);
+      dom.removeEventListener("click", clicked);
       anchor.current?.release();
     };
   }, [editor]);
   useEffect(() => {
-    if (enabled && drawing && picked && pressed === picked.src) start({ drawing, of: picked });
-  }, [enabled, drawing, picked, pressed, start]);
+    if (!enabled || !pressed || !picked) return;
+    if (drawing) start({ drawing, of: picked });
+    else if (problem) {
+      setPressed(undefined);
+      toast.error(problem);
+    }
+  }, [enabled, drawing, picked, pressed, start, problem]);
   const save = async (file: File | undefined, alt: string) => {
     const at = anchor.current;
     if (!editor?.isEditable || !at) throw new Error("The note is closed");
