@@ -39,10 +39,10 @@ class Pause extends Error {
     super(reason);
   }
 }
-function merge(now: Trip, changes: OfflineChanges, mine: boolean) {
+function merge(now: Trip, waiting: Operation[], mine: boolean) {
   let latest = records(now);
   let changed = false;
-  for (const op of changes.waiting) {
+  for (const op of waiting) {
     if (!belongs(op, now.id)) throw new Pause("missing");
     const status = standing(op, latest);
     if (status === "done") continue;
@@ -96,9 +96,16 @@ export function sharedChanges(
   };
   async function open(fetch: typeof globalThis.fetch, signal?: AbortSignal, retry = false) {
     if (mode().offline) return copy(new TypeError("Offline"));
-    const waiting = changes.read();
     let denied = false;
-    if (waiting && (!waiting.paused || retry) && mode().active) {
+    while (mode().active) {
+      const changesToSend = changes.read();
+      if (!changesToSend || (changesToSend.paused && !retry)) break;
+      const { waiting, paused } = changesToSend;
+      // A shared trip is a single document. Finish an interrupted write before
+      // applying any edits appended by another tab since it went out.
+      const request = waiting[0]?.sending;
+      const batch = changes.begin(waiting.filter((op) => op.sending === request));
+      if (!batch) break;
       try {
         // changeSharedTrip rechecks write access and the document version on every attempt.
         let accepted!: Trip;
@@ -106,14 +113,14 @@ export function sharedChanges(
           fetch,
           url,
           (now) => {
-            accepted = merge(now, waiting, retry && waiting.paused === "conflict");
+            accepted = merge(now, batch, retry && paused === "conflict");
             return accepted;
           },
           signal,
         );
         // A successful change has always run the callback. The next read might fail.
         remember(accepted);
-        for (const op of waiting.waiting) changes.settle(op);
+        if (!batch.every((op) => changes.settle(op))) break;
       } catch (cause) {
         signal?.throwIfAborted();
         if (cause instanceof Pause) changes.pause(cause.reason);
@@ -122,6 +129,7 @@ export function sharedChanges(
           denied = true;
           revoke();
         }
+        break;
       }
     }
     try {
@@ -156,7 +164,7 @@ export function sharedChanges(
       const waiting = changes.read();
       if (!waiting || waiting.paused) return trip;
       try {
-        return merge(trip, waiting, false);
+        return merge(trip, waiting.waiting, false);
       } catch {
         // A competing edit is offered for a decision when the pod confirms it.
         return trip;

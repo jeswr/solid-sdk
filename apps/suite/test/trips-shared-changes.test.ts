@@ -253,3 +253,27 @@ it("keeps an oversized offline addition available to copy without repeating the 
   expect((await stored()).inline).toBeUndefined();
   expect(edits.changes.read()?.paused).toBe("size");
 });
+
+it.each([
+  "accepted",
+  "lost",
+])("sends a shared editor's reversal after the first rename is %s", async (reply) => {
+  const { trip, edits, open, stored, fetch } = await fixture();
+  const renamed = { ...trip, name: "Porto" };
+  const other = open();
+  expect(edits.add(trip, renamed)).toBe(true);
+  let reversed = false;
+  const second = await edits.open(async (input, init) => {
+    if (init?.method !== "PUT" || reversed) return fetch(input, init);
+    reversed = true;
+    expect(other.add(renamed, trip)).toBe(true);
+    const response = await fetch(input, init);
+    if (reply === "lost") throw new TypeError("Lost the rename reply");
+    return response;
+  });
+  expect(reversed).toBe(true);
+  expect(edits.overlay(second.trip).name).toBe(trip.name);
+  await open().open(fetch);
+  expect((await stored()).name).toBe(trip.name);
+  expect(edits.changes.read()).toBeUndefined();
+});
