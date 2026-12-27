@@ -1816,3 +1816,60 @@ it.each([
   if (then === "restored") expect((await boards.read(board.id)).scene).toEqual(board.scene);
   else for (const url of [board.id, ...parts]) expect(await status(url)).toBe(404);
 });
+
+it("leaves no receipt of an earlier owner when another tab takes the record over", async () => {
+  const indexUrl = `${DRIVE}.trash/index.ttl`;
+  let meanwhile: (() => Promise<unknown>) | undefined;
+  let receipt = "";
+  let checked = false;
+  const { boards, board, client, session, status, trash, refusing } = await setup(
+    async (url, method, response) => {
+      // The listing has seen the receipt, and read the index that it is about to write.
+      if (meanwhile && url === receipt) checked = true;
+      if (method === "GET" && url === indexUrl && meanwhile && checked) {
+        const act = meanwhile;
+        meanwhile = undefined;
+        await act();
+      }
+      return response;
+    },
+  );
+  let moved = false;
+  refusing.when = (method, url) => {
+    if (method === "DELETE" && url === board.id) moved = true;
+    return moved && method === "PUT" && url === indexUrl;
+  };
+  await boards.remove(await boards.read(board.id));
+  // Neither the listing nor the index knows yet that the move finished.
+  const [entry] = await trash();
+  if (!entry) throw new Error("Expected a board in Trash");
+  receipt = new URL("partial.ttl", entry.url).href;
+  expect(await status(receipt)).toBe(200);
+
+  // Another tab has its own queues and leases, and waits for the first one's to run out.
+  let later = Date.now() + 10 * 60_000;
+  vi.spyOn(Date, "now").mockImplementation(() => later);
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  vi.resetModules();
+  const [tab, { createSolidDriveClient: connect }] = await Promise.all([
+    import("../src/apps/drive/lib/operations/operations"),
+    import("../src/apps/drive/lib/client/client"),
+  ]);
+  const other = connect({ storageUrl: DEMO_ROOT, webId: DEMO_WEBID, fetch: session.fetch });
+  refusing.when = (method, url) => method === "PUT" && url === board.id;
+  let failed: unknown[] = [];
+  meanwhile = async () => {
+    failed = (await tab.restoreItems(other, DRIVE, await tab.listTrash(other, DRIVE))).failed;
+  };
+  await trash();
+  // Its write to the board's own address was refused, after it had taken the record over.
+  expect(failed).toMatchObject([{ error: { url: board.id } }]);
+  expect(await status(receipt)).toBe(404);
+
+  refusing.when = () => false;
+  later += 10 * 60_000;
+  expect((await restoreItems(client, DRIVE, await trash())).failed).toEqual([]);
+  expect((await boards.read(board.id)).scene).toEqual(board.scene);
+});

@@ -742,6 +742,16 @@ async function markRecovery(
   return recoveryIdentity(record);
 }
 
+/** Whether the index can be read, and no longer holds the record as it was captured. */
+async function takenOver(client: DriveClient, driveRoot: string, record: TrashRecord) {
+  const current = await client.readRdf(indexUrlOf(driveRoot)).catch(() => undefined);
+  return (
+    !!current &&
+    recoveryIdentity(trashIndexFrom(current.dataset).record(record.value)) !==
+      recoveryIdentity(record)
+  );
+}
+
 async function reconcilePending(
   client: DriveClient,
   driveRoot: string,
@@ -773,6 +783,9 @@ async function reconcilePending(
   } catch (error) {
     if (error instanceof DriveError && error.kind === "invalid-trash-record") return undefined;
     console.warn(new TrashIndexWarning(indexUrlOf(driveRoot), error));
+    // Another tab may have taken the record over meanwhile. A receipt written now would name its
+    // earlier owner, and stop that tab's work from ever being finished.
+    if (await takenOver(client, driveRoot, record)) return undefined;
     try {
       await markRecovery(client, driveRoot, entry, status, undefined, record.leaseOwner);
     } catch (error) {
