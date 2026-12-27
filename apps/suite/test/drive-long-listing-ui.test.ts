@@ -1,8 +1,9 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { h, mount } from "./drive-ui-dom";
+import { h, key, mount } from "./drive-ui-dom";
 
 vi.mock("../src/apps/drive/lib/client/client", async (original) => ({
   ...(await original<typeof import("../src/apps/drive/lib/client/client")>()),
@@ -20,6 +21,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { FileBrowser } from "../src/apps/drive/components/file-browser";
+import * as menus from "../src/apps/drive/components/item-menu";
 import { DriveProvider } from "../src/apps/drive/state/drive-context";
 import { DriveUiProvider } from "../src/apps/drive/state/ui";
 
@@ -42,7 +44,12 @@ const listing = h(DriveProvider, {
   children: h(
     DriveUiProvider,
     null,
-    h(FileBrowser, { title: "Long", items, columns: ["modified"], empty: { title: "Empty" } }),
+    h(FileBrowser, {
+      title: "Long",
+      items,
+      columns: ["modified"],
+      empty: { title: "Empty", icon: null },
+    }),
   ),
 });
 const prefsKey = `suite.drive.prefs.${session.webId}`;
@@ -69,7 +76,41 @@ beforeEach(() => {
 });
 afterEach(() => {
   Reflect.deleteProperty(globalThis, "IntersectionObserver");
+  vi.restoreAllMocks();
 });
+
+it.each(["list", "grid"])("only creates actions for the opened %s menu", async (view) => {
+  localStorage.setItem(prefsKey, JSON.stringify({ view }));
+  const make = vi.spyOn(menus, "useItemMenu");
+  const page = await mount(listing);
+  expect(page.host.querySelectorAll("[data-url]")).toHaveLength(200);
+  expect(make).not.toHaveBeenCalled();
+  const first = page.host.querySelector<HTMLElement>("[data-url]") as HTMLElement;
+  const second = page.host.querySelectorAll<HTMLElement>("[data-url]")[1] as HTMLElement;
+  const check = async (target: HTMLElement) => {
+    await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeTruthy());
+    expect(make).toHaveBeenCalled();
+    for (const [, targets] of make.mock.calls)
+      expect(targets.map((item) => item.url)).toEqual([target.dataset.url]);
+    await key(document.querySelector('[role="menu"]') as HTMLElement, "Escape");
+    await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+    make.mockClear();
+  };
+  await key(first, "F10", true);
+  await check(first);
+  const more = page.host.querySelectorAll<HTMLElement>(".drv-more")[1] as HTMLElement;
+  expect(more.getAttribute("aria-label")).toBe(
+    `More actions for ${second.dataset.url?.split("/").pop()}`,
+  );
+  await key(more, "Enter");
+  await check(second);
+  await act(async () => {
+    for (const seen of ends) seen();
+  });
+  expect(page.host.querySelectorAll("[data-url]")).toHaveLength(250);
+  expect(make).not.toHaveBeenCalled();
+  await page.unmount();
+}, 60000);
 
 // Every row used to be drawn at once, so each key press in a folder of thousands was slow.
 it.each([

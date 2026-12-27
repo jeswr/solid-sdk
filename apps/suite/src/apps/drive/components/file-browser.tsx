@@ -291,7 +291,14 @@ function useFilters() {
         else search.delete("app");
       }
       const query = search.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+      const href = query ? `${pathname}?${query}` : pathname;
+      // On a parameterised route a router navigation can reload the entire folder.
+      // Filters only change the current listing. Let Next's history integration and Back
+      // update useSearchParams without fetching a new page.
+      if (pathname.startsWith("/drive/f/")) {
+        if (href !== window.location.pathname + window.location.search)
+          window.history.pushState(null, "", href + window.location.hash);
+      } else router.replace(href, { scroll: false });
     },
     [params, pathname, router, types, modified, range],
   );
@@ -1312,6 +1319,7 @@ export function FileBrowser(props: FileBrowserProps) {
       ) : (
         <ItemShell
           key={item.url}
+          actions={actions}
           item={item}
           targets={targetsFor(item)}
           visible={visible}
@@ -1430,6 +1438,7 @@ export function FileBrowser(props: FileBrowserProps) {
       return (
         <ItemShell
           key={item.url}
+          actions={actions}
           item={item}
           targets={targetsFor(item)}
           visible={visible}
@@ -1886,29 +1895,28 @@ function BlankMenu({ entries }: { entries: () => readonly MenuEntry[] }) {
   return <ContextEntries entries={entries()} />;
 }
 
-/** Wraps a row/card with its context menu and supplies the `…` menu button. */
-function ItemShell({
-  item,
-  targets,
-  visible,
-  menuOpen,
-  onMenuOpenChange,
-  onSelect,
-  selected,
-  children,
-}: {
+interface ItemMenuProps {
+  actions: ReturnType<typeof useDriveActions>;
   item: BrowserItem;
   targets: readonly DriveItem[];
   visible: readonly DriveItem[];
-  menuOpen: boolean;
-  onMenuOpenChange: (open: boolean) => void;
   /** Touch has no Ctrl key: the menu starts (or changes) a selection instead. */
   onSelect?: () => void;
   selected: boolean;
-  children: (menuButton: ReactNode) => ReactNode;
-}) {
-  const actions = useDriveActions();
-  const own = useItemMenu(actions, targets, visible);
+}
+
+/** Only an open menu needs the saved items, app checks and action list. */
+function ItemActions({
+  actions,
+  targets,
+  visible,
+  selected,
+  onSelect,
+  item,
+  context,
+  keep,
+}: ItemMenuProps & { context: boolean; keep: (work: Promise<void>) => void }) {
+  const own = useItemMenu(actions, targets, visible, keep);
   const entries: readonly MenuEntry[] = onSelect
     ? [
         {
@@ -1920,6 +1928,45 @@ function ItemShell({
         ...own,
       ]
     : own;
+  const Entries = context ? ContextEntries : DropdownEntries;
+  return <Entries entries={entries} title={item.name} />;
+}
+
+/** Wraps a row/card with its context menu and supplies the `…` menu button. */
+function ItemShell({
+  menuOpen,
+  onMenuOpenChange,
+  children,
+  ...menu
+}: ItemMenuProps & {
+  menuOpen: boolean;
+  onMenuOpenChange: (open: boolean) => void;
+  children: (menuButton: ReactNode) => ReactNode;
+}) {
+  const [contextOpen, setContextOpen] = useState(false);
+  // "Open with" navigates once conversion finishes, provided its controller is still
+  // mounted. Keep that controller with this row while Radix closes the menu.
+  const [converting, setConverting] = useState<Record<"context" | "more", number>>();
+  const contents = (context: boolean) => {
+    const kind = context ? "context" : "more";
+    if (!(context ? contextOpen : menuOpen) && !converting?.[kind]) return null;
+    return (
+      <ItemActions
+        {...menu}
+        context={context}
+        keep={(work) => {
+          const change = (by: number) =>
+            setConverting((before = { context: 0, more: 0 }) => ({
+              ...before,
+              [kind]: before[kind] + by,
+            }));
+          change(1);
+          const settled = () => change(-1);
+          void work.then(settled, settled);
+        }}
+      />
+    );
+  };
   const sheetTrigger = useSheetTrigger(() => onMenuOpenChange(true));
   const menuButton = (
     <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
@@ -1927,7 +1974,7 @@ function ItemShell({
         <button
           type="button"
           className="drv-more"
-          aria-label={`More actions for ${item.name}`}
+          aria-label={`More actions for ${menu.item.name}`}
           tabIndex={-1}
           onKeyDown={(event) => event.stopPropagation()}
           {...sheetTrigger}
@@ -1936,13 +1983,13 @@ function ItemShell({
           <MoreHorizontal aria-hidden="true" size={18} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownEntries entries={entries} title={item.name} />
+      {contents(false)}
     </DropdownMenu>
   );
   return (
-    <ContextMenu>
+    <ContextMenu onOpenChange={setContextOpen}>
       <ContextMenuTrigger asChild>{children(menuButton)}</ContextMenuTrigger>
-      <ContextEntries entries={entries} title={item.name} />
+      {contents(true)}
     </ContextMenu>
   );
 }

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
 "use client";
@@ -6,6 +7,7 @@ import Link from "next/link";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { PlacementOffers } from "../../drive/components/placement-offers";
 import { DocsError, DocumentSkeleton } from "./common";
 import { DocumentEditor } from "./document-editor";
 import { DocumentList } from "./document-list";
@@ -49,6 +51,7 @@ export function DocsWorkspace() {
   return (
     <TooltipProvider>
       <Toaster />
+      <PlacementOffers session={state.session} />
       {pathname === "/docs" ? (
         <DocumentList session={state.session} />
       ) : (

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // The shell ShareDialog's adapter over Drive's snapshot sharing (`adapter.ts`). Every write
 // is a full selection applied conditionally on the snapshot the dialog showed, so Drive's
@@ -52,6 +53,7 @@ export interface DriveSharingAdapterOptions {
     session: SharingSession,
     snapshot: SharingSnapshot,
     selection: SharingSelection,
+    signal?: AbortSignal,
   ) => Promise<SharingSnapshot>;
   /** A write that may have stored access: verified, verified but not as chosen, or unconfirmed. */
   onChanged?: (outcome: "saved" | "incomplete" | "unconfirmed") => void;
@@ -162,11 +164,16 @@ export class DriveSharingAdapter implements SharingAdapter {
     const people = snapshot.state.people
       .filter((person) => person.webId !== webId)
       .map(({ webId, role }) => ({ webId, role }));
-    await this.write(url, snapshot, {
-      people: role ? [...people, { webId, role }] : people,
-      link: snapshot.state.link,
-      public: snapshot.state.public,
-    });
+    await this.write(
+      url,
+      snapshot,
+      {
+        people: role ? [...people, { webId, role }] : people,
+        link: snapshot.state.link,
+        public: snapshot.state.public,
+      },
+      this.options.apply && opts.signal,
+    );
   }
 
   async setGeneral(
@@ -218,22 +225,22 @@ export class DriveSharingAdapter implements SharingAdapter {
     this.writes += 1;
     const session = this.session;
     try {
-      const fresh = await (this.options.apply ?? applySharing)(
-        signal
-          ? {
-              ...session,
-              fetch: (input, init) => {
-                signal.throwIfAborted();
-                return session.fetch(input, {
-                  ...init,
-                  signal: AbortSignal.any([signal, init?.signal ?? signal]),
-                });
-              },
-            }
-          : session,
-        snapshot,
-        selection,
-      );
+      const transport: SharingSession = signal
+        ? {
+            ...session,
+            fetch: (input, init) => {
+              signal.throwIfAborted();
+              return session.fetch(input, {
+                ...init,
+                signal: AbortSignal.any([signal, init?.signal ?? signal]),
+              });
+            },
+          }
+        : session;
+      const pending = this.options.apply
+        ? this.options.apply(transport, snapshot, selection, signal)
+        : applySharing(transport, snapshot, selection);
+      const fresh = await pending;
       this.store(url, fresh);
       if (fresh !== snapshot) this.options.onChanged?.("saved");
     } catch (reason) {

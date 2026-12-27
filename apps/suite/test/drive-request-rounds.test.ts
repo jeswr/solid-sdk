@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * How many times in a row moving one file to Trash waits for the server. Requests that are made
  * together are answered together here, so each round is one wait: the time a deletion takes is
@@ -53,6 +54,8 @@ it("moving a file to Trash waits for the server a limited number of times", asyn
   const [nextRounds, next] = await trash("b.txt");
   // Checks that don't depend on each other are made together. One at a time they took 356 and 319
   // rounds, of 389 and 357 requests.
-  expect(firstRounds, `${first} requests`).toBeLessThanOrEqual(178);
-  expect(nextRounds, `${next} requests`).toBeLessThanOrEqual(170);
+  // Protecting the empty archive and file together, and keeping confirmed private
+  // rules, brought those waits to 164 and 136, including the final discovery checks.
+  expect(firstRounds, `${first} requests`).toBeLessThanOrEqual(172);
+  expect(nextRounds, `${next} requests`).toBeLessThanOrEqual(150);
 }, 60_000);

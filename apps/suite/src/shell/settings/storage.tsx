@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import { Button, formatBytes, PodMeter } from "@jeswr/suite-ui";
@@ -116,6 +117,12 @@ export function StorageSettings() {
           <p>Your storage doesn't report how big your items are, so usage is unknown.</p>
         )}
         {usage && "failed" in usage && <p>We couldn't measure your storage just now.</p>}
+        {active?.kind === "demo" && (
+          <p>
+            Sample files come with the demo. They don’t use your storage or appear under Largest
+            items.
+          </p>
+        )}
         {!measuring && active?.kind !== "demo" && (
           <Button className="justify-self-start" variant="outline" onClick={measure}>
             Measure again

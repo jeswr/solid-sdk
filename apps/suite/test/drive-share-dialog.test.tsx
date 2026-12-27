@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 // Drive's Share on the suite's one share dialog (shell/share) through DriveSharingAdapter.
 
@@ -143,6 +144,32 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it("keeps the app's own access checks, notice and cancellation when changing a person", async () => {
+  const notice = "Comments are shared with the document.";
+  let saved = snapshot();
+  const read = vi.fn(async () => saved);
+  const write = vi.fn<NonNullable<DriveShareDialogProps["apply"]>>(
+    async (_session, shown, selection) => {
+      expect(shown).toBe(saved);
+      saved = snapshot({
+        ...state,
+        people: selection.people.map((person) => ({ ...person, ...own })),
+      });
+      return saved;
+    },
+  );
+  show({ load: read, apply: write, collabNote: notice });
+  await ready();
+  expect(screen.getByText(notice)).toBeTruthy();
+  choose(screen.getByRole("combobox", { name: `Role for ${BOB}` }), "Editor");
+  await waitFor(() => expect(within(row(BOB)).getByText("Editor")).toBeTruthy());
+  expect(write).toHaveBeenCalledOnce();
+  expect(write.mock.calls[0]?.[3]).toBeInstanceOf(AbortSignal);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(apply).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
 });
 
 it("shows Drive access in the shared dialog with the owner locked and Commenter not offered", async () => {

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -46,6 +47,7 @@ import {
   useState,
 } from "react";
 import { type DriveItem, nameOf, parentOf } from "../lib/client/client";
+import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
 import { managedBy } from "../lib/documents/rules";
 import { wholeOf } from "../lib/documents/trashed";
@@ -57,18 +59,20 @@ import { formatModified, formatSize, friendlyType } from "../lib/view/view";
 import { useAccessLabel } from "../state/access";
 import { isUnplaced } from "../state/documents";
 import { useDrive } from "../state/drive-context";
+import { finishFolderDraft, folderDraft, saveFolderDraft } from "../state/folder-draft";
 import { useFolderFinder } from "../state/folder-finder";
 import { useDriveRules } from "../state/rules";
 import { captureDriveFocusRemoval, hrefFor, useDriveActions, useDriveUi } from "../state/ui";
 
 import { DriveShareDialog } from "./drive-share";
 import { FolderResults, folderOptionId } from "./folder-results";
+import { ShareFolder } from "./share-folder";
 
 const ShareManaged = lazy(() => import("./share-managed"));
 
 export function DriveDialogs() {
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
-  const { session, invalidate } = useDrive();
+  const { session, invalidate, client } = useDrive();
   const rules = useDriveRules();
   // However Share was asked for, an app's own files are not shared from here.
   const refused =
@@ -78,6 +82,13 @@ export function DriveDialogs() {
   // A document is shared with its comments and pictures, which its app knows about.
   const keeper = dialog?.kind === "share" ? managedBy(dialog.item, session.storageUrl) : undefined;
   const managed = keeper === "sheets" ? undefined : keeper;
+  const ShareItem =
+    dialog?.kind === "share" &&
+    dialog.item.kind === "folder" &&
+    !isWorkbookLike(dialog.item) &&
+    isOwnStorage(dialog.item.url, session.storageUrl)
+      ? ShareFolder
+      : DriveShareDialog;
   useEffect(() => {
     if (!refused) return;
     toast(refused);
@@ -124,8 +135,9 @@ export function DriveDialogs() {
         </Suspense>
       )}
       {dialog?.kind === "share" && !refused && !managed && (
-        <DriveShareDialog
+        <ShareItem
           key={dialog.id}
+          client={client}
           item={dialog.item}
           session={session}
           link={hrefFor(dialog.item)}
@@ -158,7 +170,10 @@ function NameDialog({
   // A document's title isn't a file's name, also before it is known which document this is.
   const titled = Boolean(rename && (rename.app || isUnplaced(rename, session.storageUrl)));
   const typed = dialog?.kind === "rename" ? dialog.name : undefined;
-  const initial = typed ?? rename?.name ?? "Untitled folder";
+  // The dialog is keyed by opening. Reading the draft on every render would
+  // turn each keystroke into a fresh selection of the name.
+  const [draft] = useState(() => (parent ? folderDraft(session, parent) : undefined));
+  const initial = typed ?? rename?.name ?? draft ?? "Untitled folder";
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -178,27 +193,29 @@ function NameDialog({
       if (!element) return;
       element.focus();
       const dot = rename?.kind === "file" && !titled ? initial.lastIndexOf(".") : -1;
-      element.setSelectionRange(0, dot > 0 ? dot : initial.length);
+      element.setSelectionRange(draft ? initial.length : 0, dot > 0 ? dot : initial.length);
     });
-  }, [open, initial, typed, rename, titled]);
+  }, [open, initial, typed, rename, titled, draft]);
 
   const commit = async (name: string) => {
+    if (busy) return;
     setBusy(true);
     let taken = "";
     const onTaken = (message: string) => {
       taken = message;
     };
-    if (rename) await actions.rename(rename, name, onTaken);
-    else if (parent) await actions.newFolder(parent, name, onTaken);
-    if (taken) {
+    const saved = rename
+      ? await actions.rename(rename, name, onTaken)
+      : parent && (await actions.newFolder(parent, name, onTaken));
+    if (!saved) {
       // The name stays, ready to be changed.
       setBusy(false);
       setConfirmExt(undefined);
-      setValue(name);
-      setError(taken);
-      input.current?.focus();
+      setError(taken || (rename ? "Couldn't save the new name." : "Couldn't create the folder."));
+      requestAnimationFrame(() => input.current?.focus());
       return;
     }
+    if (parent) finishFolderDraft(session, parent, value);
     setBusy(false);
     closeDialog();
   };
@@ -237,6 +254,7 @@ function NameDialog({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel
+              disabled={busy}
               onClick={(event) => {
                 event.preventDefault();
                 const stem = value.trim().replace(/\.[^.]*$/, "");
@@ -245,7 +263,15 @@ function NameDialog({
             >
               Keep .{confirmExt.from}
             </AlertDialogCancel>
-            <AlertDialogAction onClick={() => void commit(value.trim())}>Change</AlertDialogAction>
+            <AlertDialogAction
+              disabled={busy}
+              onClick={(event) => {
+                event.preventDefault();
+                void commit(value.trim());
+              }}
+            >
+              Change
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -268,7 +294,9 @@ function NameDialog({
               id={inputId}
               ref={input}
               value={value}
+              readOnly={busy}
               onChange={(event) => {
+                if (parent) saveFolderDraft(session, parent, event.target.value);
                 setValue(event.target.value);
                 setError(undefined);
               }}
@@ -283,7 +311,15 @@ function NameDialog({
             ) : null}
           </div>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={closeDialog}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                if (parent) saveFolderDraft(session, parent, undefined);
+                closeDialog();
+              }}
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={busy}>
@@ -317,7 +353,7 @@ function MoveDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
-  const { client, driveRoot } = useDrive();
+  const { client, driveRoot, session } = useDrive();
   const actions = useDriveActions();
   const items = dialog?.kind === "move" || dialog?.kind === "place" ? dialog.items : [];
   /** Documents stay where they are, and the folder shows them too. */
@@ -584,7 +620,7 @@ function MoveDialog({
 
   const startNaming = () => {
     if (finding) showInTree(target);
-    setNewName("");
+    setNewName((target && folderDraft(session, target)) ?? "");
     setNameError(undefined);
     requestAnimationFrame(() => nameInput.current?.focus());
   };
@@ -594,7 +630,7 @@ function MoveDialog({
   };
   const createHere = async (event: FormEvent) => {
     event.preventDefault();
-    if (!target || newName === undefined) return;
+    if (!target || newName === undefined || busy) return;
     const problem = validateName(newName);
     if (problem) return setNameError(problem);
     setBusy(true);
@@ -603,8 +639,8 @@ function MoveDialog({
       taken = message;
     });
     setBusy(false);
-    if (taken) return setNameError(taken);
-    if (!url) return;
+    if (!url) return setNameError(taken || "Couldn't create the folder.");
+    finishFolderDraft(session, target, newName);
     setNewName(undefined);
     setExpanded((current) => new Set(current).add(target));
     await readNodes(target, generation.current);
@@ -694,6 +730,7 @@ function MoveDialog({
             role="tree"
             aria-label="Folders"
             className="drv-tree"
+            inert={newName !== undefined}
             onKeyDown={onTreeKey}
           >
             {renderNode(driveRoot, "My Drive", 1)}
@@ -709,10 +746,12 @@ function MoveDialog({
                 id={nameId}
                 ref={nameInput}
                 value={newName}
+                readOnly={busy}
                 autoComplete="off"
                 aria-invalid={nameError ? true : undefined}
                 aria-describedby={nameError ? `${nameId}-error` : undefined}
                 onChange={(event) => {
+                  if (target) saveFolderDraft(session, target, event.target.value);
                   setNewName(event.target.value);
                   setNameError(undefined);
                 }}
@@ -754,10 +793,19 @@ function MoveDialog({
               <FolderPlus aria-hidden="true" size={16} /> New folder
             </Button>
           ) : null}
-          <Button type="button" variant="ghost" onClick={closeDialog}>
-            Cancel
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={busy}
+            onClick={newName === undefined ? closeDialog : stopNaming}
+          >
+            {newName === undefined ? "Cancel" : "Back to folders"}
           </Button>
-          <Button type="button" disabled={!canMove || busy} onClick={submit}>
+          <Button
+            type="button"
+            disabled={!canMove || busy || newName !== undefined}
+            onClick={submit}
+          >
             {placing ? "Add" : "Move"}
           </Button>
         </DialogFooter>

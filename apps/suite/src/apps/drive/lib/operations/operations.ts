@@ -19,6 +19,7 @@ import { relocateDocument, writeRestoreSnapshot } from "../../../docs/editor/rel
 import { DOCUMENT_BUDGET } from "../../../docs/lib/model/rdf-io";
 import { discardVersion, ownsEmptyContainer } from "../client/cleanup";
 import {
+  type DeleteIntent,
   type DriveClient,
   DriveError,
   type DriveItem,
@@ -73,6 +74,26 @@ function ownerIsLive(record: ReturnType<typeof transferRecord>): boolean {
 
 function transferRecord(index: ReturnType<typeof emptyTrashIndex>, url: string) {
   return index.record(url);
+}
+
+/** Heartbeats may extend the lease and unrelated transfers can change the
+ * index. Neither authorizes accepting a different intent for this slot. */
+function transferIdentity(record: TrashRecord): string {
+  return JSON.stringify([
+    [...record.types].sort(),
+    record.originalLocation,
+    record.trashedAt,
+    record.trashedBy,
+    record.title,
+    record.format,
+    record.size,
+    record.status,
+    record.leaseOwner,
+    record.pairedWith,
+    record.restoredLocation,
+    record.containerAcls,
+    [...record.sourceVersions].sort(),
+  ]);
 }
 
 export interface BatchResult<T> {
@@ -569,15 +590,16 @@ async function recoveryRecord(
     : undefined;
 }
 
-async function recoveryStatus(
+async function checkedRecoveryRecord(
   client: DriveClient,
   driveRoot: string,
   entry: TrashEntry,
-  inspect?: (record: TrashRecord) => void,
-): Promise<"partial" | "complete" | undefined> {
+  owner: string | undefined,
+) {
   const current = await recoveryRecord(client, driveRoot, entry);
-  if (current) inspect?.(current.record);
-  return current?.status;
+  if (current?.record.leaseOwner && current.record.leaseOwner !== owner)
+    throw new DriveError("conflict", 409, recoveryMarker(driveRoot, entry));
+  return current;
 }
 
 /** A slot-local receipt keeps recovery discoverable if the shared index is unavailable. */
@@ -587,8 +609,9 @@ async function markRecovery(
   entry: TrashEntry,
   status: "partial" | "complete",
   restoredLocation?: string,
+  owner?: string,
 ): Promise<void> {
-  const current = await recoveryRecord(client, driveRoot, entry);
+  const current = await checkedRecoveryRecord(client, driveRoot, entry, owner);
   if (
     current &&
     (restoredLocation === undefined || current.record.restoredLocation === restoredLocation)
@@ -602,6 +625,7 @@ async function markRecovery(
   const record = receipt.record(entry.url);
   record.status = current?.status ?? status;
   record.restoredLocation = restoredLocation;
+  if (owner) record.leaseOwner = owner;
   await client.write(
     recoveryMarker(driveRoot, entry),
     await serializeTrashIndex(receipt),
@@ -622,16 +646,20 @@ async function reconcilePending(
 ): Promise<"partial" | "complete" | undefined> {
   if (record.leaseOwner && liveTransfers.has(record.leaseOwner)) return undefined;
   if (!(await exists(client, entry.url))) return undefined;
-  const marked = await recoveryStatus(client, driveRoot, entry);
+  const receipt = await recoveryRecord(client, driveRoot, entry);
+  // A recovery receipt for an earlier transfer cannot settle a new owner's lease.
+  const marked = receipt?.record.leaseOwner === record.leaseOwner ? receipt?.status : undefined;
   if (!marked && ownerIsLive(record)) return undefined;
   if (!marked && (await holdsRecovery(client, entry.url, entry.original, record.sourceVersions)))
     return undefined;
   const status = marked ?? "partial";
   let promoted = true;
   try {
+    const owner = record.leaseOwner;
     await updateIndex(client, driveRoot, (index) => {
       const record = transferRecord(index, entry.url);
       promoted =
+        record.leaseOwner === owner &&
         record.originalLocation === entry.original &&
         record.trashedAt?.getTime() === entry.trashedAt.getTime() &&
         (record.status === "pending" || record.status === "partial") &&
@@ -641,7 +669,7 @@ async function reconcilePending(
   } catch (error) {
     console.warn(new TrashIndexWarning(indexUrlOf(driveRoot), error));
     try {
-      await markRecovery(client, driveRoot, entry, status);
+      await markRecovery(client, driveRoot, entry, status, undefined, record.leaseOwner);
     } catch (error) {
       if (durable) throw error;
       console.warn(new TrashIndexWarning(recoveryMarker(driveRoot, entry), error));
@@ -672,7 +700,7 @@ async function requireTrashEntry(
   entry: TrashEntry,
   pending = false,
   owner?: string,
-  inspect?: (record: TrashRecord) => void,
+  inspect?: (record: TrashRecord, index: Awaited<ReturnType<DriveClient["readRdf"]>>) => void,
 ): Promise<string | undefined> {
   const current = await client.readRdf(indexUrlOf(driveRoot));
   const index = current ? trashIndexFrom(current.dataset) : emptyTrashIndex();
@@ -683,11 +711,11 @@ async function requireTrashEntry(
     (pending &&
       (record.status !== "pending" ||
         record.leaseOwner !== owner ||
-        (record.leaseUntil?.getTime() ?? 0) <= Date.now()))
+        !((record.leaseUntil?.getTime() ?? 0) > Date.now())))
   )
     throw new DriveError("invalid-trash-record", 409, entry.url);
   if (!pending && record.status !== "pending" && ownerIsLive(record)) throw new TrashMovingError();
-  inspect?.(record);
+  inspect?.(record, current);
   if (!pending && record.status === "pending") {
     const reconciled = await reconcilePending(client, driveRoot, entry, record, true);
     if (reconciled) return reconciled;
@@ -863,6 +891,11 @@ async function runTrash(
     slotOf(driveRoot, entry);
     validateOriginal(client, driveRoot, entry);
   }
+  const pending = new Map<string, string>();
+  const requirePending = (record: TrashRecord) => {
+    if (transferIdentity(record) !== pending.get(record.value))
+      throw new DriveError("invalid-trash-record", 409, record.value);
+  };
   // No source may be removed until every intent is durably discoverable.
   try {
     await client.prepareTrash(trash, { kind: "owner-only", webId: options.webId });
@@ -888,6 +921,7 @@ async function runTrash(
         record.leaseOwner = owner;
         record.leaseUntil = new Date(Date.now() + LEASE_MS);
         for (const version of versions) record.sourceVersions.add(version);
+        pending.set(entry.url, transferIdentity(record));
       }
     });
   } catch (error) {
@@ -913,16 +947,38 @@ async function runTrash(
           ...(options.webId ? { privateOwner: options.webId } : {}),
           archiveContainers: (archive) =>
             updateIndex(client, driveRoot, (index) => {
-              index.record(entry.url).containerAcls = archive;
+              const record = index.record(entry.url);
+              requirePending(record);
+              record.containerAcls = archive;
+              pending.set(entry.url, transferIdentity(record));
             }),
           beforeDelete: async () => {
+            let intent!: DeleteIntent;
             await settleTogether(
               [
-                () => requireTrashEntry(client, driveRoot, entry, true, owner),
+                () =>
+                  requireTrashEntry(client, driveRoot, entry, true, owner, (record, index) => {
+                    requirePending(record);
+                    const url = indexUrlOf(driveRoot);
+                    const verify = index?.verifyHeaders;
+                    if (!index?.etag || index.etag.startsWith("W/") || !verify)
+                      throw new DriveError("missing-validator", 409, url);
+                    const until = (record.leaseUntil as Date).getTime();
+                    intent = {
+                      url,
+                      etag: index.etag,
+                      verifyHeaders: verify,
+                      verifyLease: () => {
+                        if (until <= Date.now())
+                          throw new DriveError("invalid-trash-record", 409, entry.url);
+                      },
+                    };
+                  }),
                 () => client.stat(entry.url),
               ],
               (check): Promise<unknown> => check(),
             );
+            return intent;
           },
         },
       );
@@ -942,6 +998,7 @@ async function runTrash(
       await updateIndex(client, driveRoot, (index) => {
         for (const entry of [...result.done, ...partial]) {
           const record = transferRecord(index, entry.url);
+          requirePending(record);
           record.status = partial.includes(entry) ? "partial" : "complete";
           record.leaseOwner = undefined;
           record.leaseUntil = undefined;
@@ -951,12 +1008,20 @@ async function runTrash(
       // Preserve the completed side effects, but callers must withhold Undo
       // until the index has durably recorded completion.
       for (const entry of [...result.done, ...partial]) {
+        if (
+          error instanceof DriveError &&
+          error.kind === "invalid-trash-record" &&
+          error.url === entry.url
+        )
+          continue;
         try {
           await markRecovery(
             client,
             driveRoot,
             entry,
             partial.includes(entry) ? "partial" : "complete",
+            undefined,
+            owner,
           );
         } catch (markerError) {
           console.warn(new TrashIndexWarning(recoveryMarker(driveRoot, entry), markerError));
@@ -1061,6 +1126,7 @@ async function removeRecoveryMarker(
   client: DriveClient,
   driveRoot: string,
   entry: TrashEntry,
+  owner: string | undefined,
 ): Promise<void> {
   const url = recoveryMarker(driveRoot, entry);
   const current = await client.readRdf(url);
@@ -1077,6 +1143,7 @@ async function removeRecoveryMarker(
   addTrashRecord(expected, entry);
   expected.record(entry.url).status = status;
   expected.record(entry.url).restoredLocation = record.restoredLocation;
+  if (record.leaseOwner) expected.record(entry.url).leaseOwner = owner;
   await discardVersion({
     url,
     captured: { content: current.dataset, etag: current.etag },
@@ -1437,6 +1504,7 @@ async function restoreEntriesUnlocked(
       const slot = slotOf(driveRoot, entry);
       validateOriginal(client, driveRoot, entry);
       let restoredLocation: string | undefined;
+      let leaseOwner: string | undefined;
       const status = await requireTrashEntry(
         client,
         driveRoot,
@@ -1445,12 +1513,13 @@ async function restoreEntriesUnlocked(
         undefined,
         (record) => {
           restoredLocation = record.restoredLocation;
+          leaseOwner = record.leaseOwner;
         },
       );
-      if (restoredLocation === undefined)
-        await recoveryStatus(client, driveRoot, entry, (record) => {
-          restoredLocation = record.restoredLocation;
-        });
+      if (restoredLocation === undefined) {
+        const receipt = await checkedRecoveryRecord(client, driveRoot, entry, leaseOwner);
+        restoredLocation = receipt?.record.restoredLocation;
+      }
       if (restoredLocation)
         validateOriginal(client, driveRoot, { ...entry, original: restoredLocation });
       const occupied = status !== "partial" && (await exists(client, entry.original));
@@ -1490,6 +1559,7 @@ async function restoreEntriesUnlocked(
         entry,
         slot,
         status,
+        leaseOwner,
         merge,
         resume: restoredLocation !== undefined,
         target,
@@ -1553,6 +1623,7 @@ async function restoreEntriesUnlocked(
             plan.entry,
             plan.status === "partial" ? "partial" : "complete",
             plan.target,
+            plan.leaseOwner,
           );
         } catch (error) {
           Object.assign(plan, { error });
@@ -1586,7 +1657,7 @@ async function restoreEntriesUnlocked(
         const settled =
           !owner ||
           stoppedTransfers.has(owner) ||
-          !!(await recoveryStatus(client, driveRoot, entry));
+          !!(await checkedRecoveryRecord(client, driveRoot, entry, owner));
         const remaining = await restoreMissing(
           client,
           entry.url,
@@ -1597,7 +1668,7 @@ async function restoreEntriesUnlocked(
           entry.verifyHeaders,
         );
         if (remaining.length) throw new TrashRestorePartialError(remaining);
-        await removeRecoveryMarker(client, driveRoot, entry);
+        await removeRecoveryMarker(client, driveRoot, entry, plan.leaseOwner);
         await removePolicyArchive(client, entry.url, archive);
         await removeEmptySlot(client, slot);
         outcome.done.push({ entry, url: target, renamed });
@@ -1650,7 +1721,7 @@ async function restoreEntriesUnlocked(
           confirmationOptions(entry),
         );
       // The client verifies original or owner-only ACLs on missing ancestors first.
-      await removeRecoveryMarker(client, driveRoot, entry);
+      await removeRecoveryMarker(client, driveRoot, entry, plan.leaseOwner);
       // The slot may contain another writer's resources; only remove it empty.
       await removePolicyArchive(client, entry.url, archive);
       await removeEmptySlot(client, slot);
@@ -1783,11 +1854,14 @@ async function deleteForeverUnlocked(
   for (const entry of entries) {
     try {
       slotOf(driveRoot, entry);
-      await requireTrashEntry(client, driveRoot, entry);
+      let owner: string | undefined;
+      await requireTrashEntry(client, driveRoot, entry, false, undefined, (record) => {
+        owner = record.leaseOwner;
+      });
       const archive = await capturePolicyArchive(client, entry.url);
       client.bindRecoveryPolicy?.(entry.url, archive);
       await removeTrashItem(client, entry.url, entry.etag, entry.verifyHeaders);
-      await removeRecoveryMarker(client, driveRoot, entry);
+      await removeRecoveryMarker(client, driveRoot, entry, owner);
       await removePolicyArchive(client, entry.url, archive);
       await removeEmptySlot(client, slotOf(driveRoot, entry));
       result.done.push(entry);

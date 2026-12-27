@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** For the apps: puts a document that was started from a Drive folder into that folder. */
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
@@ -7,11 +8,13 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../lib/client/client";
 import { mayAddTo } from "../lib/documents/rules";
 import { placeDocument } from "../lib/documents/shortcuts";
+import { offerPlacement } from "./placement-offers";
 
 export async function placeNewDocument(
   session: PodSession,
   folderRef: string,
   url: string,
+  title?: string,
 ): Promise<void> {
   try {
     const folder = decodeRef(folderRef);
@@ -30,8 +33,28 @@ export async function placeNewDocument(
       webId,
       fetch: createPodScopedFetch(storageUrl, { fetch: session.fetch }),
     });
-    await placeDocument(client, folder, { url });
+    const made = await placeDocument(client, folder, { url, title });
+    if (!made.already)
+      await offerPlacement(session, folder, [
+        {
+          url,
+          shortcut: made.url,
+          name: title || "Untitled document",
+          app: "docs",
+        },
+      ]);
   } catch {
-    toast.error("Your document is saved, but couldn't be added to the folder you started it in.");
+    toast.error("Your document is saved, but couldn't be added to the folder you started it in.", {
+      action: {
+        label: "Try again",
+        onClick: () => {
+          if (session.active?.() === false && !session.resume?.()) {
+            toast.error("Sign in to the same account and add the document from Drive.");
+            return;
+          }
+          void placeNewDocument(session, folderRef, url, title);
+        },
+      },
+    });
   }
 }

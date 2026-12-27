@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What the other suite apps keep in the pod, as Drive sees it: which folders belong to which
@@ -196,6 +197,7 @@ export interface DocumentList {
 export async function listDocuments(
   client: DriveClient,
   wanted: (folder: string) => boolean = () => true,
+  requireKnownWorkbooks = false,
 ): Promise<DocumentList> {
   const failed: { folder: string; error: unknown }[] = [];
   const folders = documentFolders(client.storageUrl).filter(wanted);
@@ -205,6 +207,8 @@ export async function listDocuments(
       return [];
     });
     return items.flatMap((item) => {
+      if (requireKnownWorkbooks && item.workbookUnknown)
+        throw new Error("Couldn't check every spreadsheet.");
       const document = asDocument(item, client.storageUrl);
       return document.app ? [{ ...document, folder }] : [];
     });

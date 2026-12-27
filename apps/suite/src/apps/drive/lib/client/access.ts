@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
@@ -9,6 +10,7 @@ import { AclResource, Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { readSharing } from "../sharing/sharing";
 import {
+  type AccessLink,
   assertVersion,
   type CommitChecks,
   commitHttp,
@@ -113,12 +115,17 @@ export function ownAccessGuards(own: AccessState["own"]): readonly PolicyIdentit
     : [];
 }
 
+/** A missing intermediate folder can still advertise an ACL on its 404. */
+type InheritedStep = AccessLink & { readonly acl?: string; readonly absent: boolean };
+
 /** None means a discovered own ACL's 404 (inheritance unresolved), or an explicit demo pod. */
 export type AccessState = (
   | { readonly status: "known"; readonly policy: OwnAccess }
   | { readonly status: "none"; readonly demo: boolean }
   | { readonly status: "unknown"; readonly cause: unknown }
 ) & {
+  /** The chain of folders ending at the one with the governing defaults. */
+  readonly inheritedThrough?: readonly InheritedStep[];
   readonly own?: {
     readonly url: string;
     readonly policy: OwnAccess | null;
@@ -494,6 +501,9 @@ export function accessControl(
     const saved = await read(url, written);
     if (saved.status !== "known" || !samePolicy(dataset, saved.policy.dataset))
       throw new DriveAccessError("Policy verification failed");
+    // The next walk should begin with the ACL we just confirmed. As with any
+    // other hint, it still checks the actual Link and walks upward on absence.
+    if (resource) walked.set(resource, { acl: url, own: true });
     return saved.policy;
   };
   const snapshot = async (
@@ -522,7 +532,7 @@ export function accessControl(
       return { status: "unknown", cause };
     }
   };
-  const checkAddress = (look: AccessLook | undefined, address: string) =>
+  const checkAddress = async (look: AccessLook | undefined, address: string) =>
     once(look, `item ${address}`, () => http(address, { method: "HEAD", cache: "no-store" }));
   /**
    * What the last walk over each address found: where its access document is, and whether it had
@@ -540,7 +550,9 @@ export function accessControl(
       if (!step && address !== start) break;
       ahead.set(`item ${address}`, checkAddress(look, address));
       const acl = step?.acl;
-      if (acl)
+      // More than one resource can advertise the same absent ACL. Replacing
+      // its promise here would let the first read escape the final drain.
+      if (acl && !ahead.has(`policy ${acl}`))
         ahead.set(
           `policy ${acl}`,
           once(look, `policy ${acl}`, () => read(acl)),
@@ -562,6 +574,7 @@ export function accessControl(
     try {
       let current: string | undefined = inherit ? parent(resource) : resource;
       let endpoint: AccessState["own"];
+      const inheritedThrough: InheritedStep[] = [];
       while (current?.startsWith(storageUrl)) {
         const address = current;
         const response = await ((ahead.get(`item ${address}`) as Promise<Response> | undefined) ??
@@ -574,6 +587,12 @@ export function accessControl(
           !discover(current, response.headers)
         ) {
           walked.set(current, { own: false });
+          if (current !== resource)
+            inheritedThrough.push({
+              url: current,
+              absent: true,
+              verifyHeaders: captureEndpoint(current, response.headers),
+            });
           current = parent(current);
           inherit = true;
           continue;
@@ -582,11 +601,23 @@ export function accessControl(
         if (own.own) walked.set(current, { acl: own.own.url, own: own.status === "known" });
         if (current === resource) endpoint = own.own;
         if (own.status === "unknown" || (own.status === "none" && own.demo)) return own;
+        if (current !== resource && own.own)
+          inheritedThrough.push({
+            url: current,
+            acl: own.own.url,
+            absent: !response.ok,
+            verifyHeaders: captureEndpoint(current, response.headers),
+          });
         if (own.status === "known") {
           const policy = projectAccess(own.policy, current, resource, inherit);
           // ACL existence ends WAC inheritance. An empty default projection
           // denies access; it never authorizes consulting a farther ancestor.
-          return { status: "known", policy, ...(endpoint ? { own: endpoint } : {}) };
+          return {
+            status: "known",
+            policy,
+            inheritedThrough,
+            ...(endpoint ? { own: endpoint } : {}),
+          };
         }
         current = parent(current);
         inherit = true;
@@ -602,6 +633,11 @@ export function accessControl(
   };
   return {
     looks,
+    /** A planning hint only. The provisioning lock still requires its own HEAD. */
+    async sawFolder(url: string): Promise<boolean> {
+      const seen = await (looks.recent().get(`item ${url}`) as Promise<Response> | undefined);
+      return !!seen?.ok && seen.headers.get("x-solid-demo-access-control") !== "none";
+    },
     assertContentDestination,
     recordCreation(resource: string, headers: Headers): void {
       creations.set(resource, new Headers(headers));
@@ -622,7 +658,12 @@ export function accessControl(
       if (!own) return;
       const state = await read(own.url, own.policy ?? undefined);
       if (state.status === "unknown") throw new DriveAccessError(state.cause);
-      if ((state.status === "known" ? state.policy.etag : undefined) !== own.policy?.etag)
+      if (
+        state.status === "known"
+          ? state.policy.etag !== own.policy?.etag ||
+            !samePolicy(own.policy.dataset, state.policy.dataset)
+          : own.policy !== null
+      )
         throw new DriveAccessChangedError(["The item's own ACL changed"]);
     },
     effective,
@@ -646,11 +687,8 @@ export function accessControl(
     > {
       // The document is where it was found before. If it no longer is, this answer isn't used.
       const known = guard?.knownAcl;
-      const asked = known === undefined ? undefined : read(known);
-      const [answer] = await Promise.allSettled([
-        http(to, { method: "HEAD", cache: "no-store" }),
-        asked,
-      ]);
+      const asked = known === undefined ? undefined : read(assertWithinPodScope(storageUrl, known));
+      const [answer] = await Promise.allSettled([checkAddress(undefined, to), asked]);
       if (answer.status === "rejected") throw answer.reason;
       const response = answer.value;
       if (!response.ok) throw new DriveAccessError(response.status);
@@ -787,6 +825,7 @@ export async function bindAccess(
     const resolved = {
       resource: requireAccess(state, url),
       own: state.own,
+      inheritedThrough: state.inheritedThrough ?? [],
       creation,
       defaults: defaults && requireAccess(defaults, url),
     };
@@ -864,14 +903,25 @@ export async function bindAccess(
         // final guard inputs. A later recheck must not discover an own endpoint
         // whose absence guard was omitted from that already-collected batch.
         acceptCreation(resource, baseline);
+        // Existing ancestors must keep their access links. For a missing parent
+        // check both its absence and the discovery on that response, alongside
+        // the absent ACLs, after checking the governing policy.
+        const present = baseline.inheritedThrough.filter((step) => !step.absent);
         return [
           ...ownAccessGuards(baseline.own),
+          ...baseline.inheritedThrough.flatMap(({ url, absent, verifyHeaders }) =>
+            absent ? [{ url, etag: null, verifyHeaders }] : [],
+          ),
+          ...baseline.inheritedThrough
+            .slice(0, -1)
+            .flatMap(({ acl }) => (acl ? [{ url: acl, etag: null }] : [])),
           ...[baseline.resource, baseline.defaults].flatMap((policy) =>
             policy?.etag
               ? [
                   {
                     url: policy.url,
                     etag: policy.etag,
+                    inheritedFrom: present,
                     ...(policy.verifyHeaders ? { verifyHeaders: policy.verifyHeaders } : {}),
                   },
                 ]
@@ -914,6 +964,7 @@ export async function bindAccess(
       destination = {
         creation: access.creationReceipt(to),
         own: destinationOwn,
+        inheritedThrough: inherited ? destination.inheritedThrough : [],
         resource: access.forResource(policy, to),
         defaults: to.endsWith("/") ? defaults : undefined,
       };
@@ -940,7 +991,13 @@ export async function bindAccess(
         if (!current) continue;
         if (
           before.own?.url !== current.own?.url ||
-          before.own?.policy?.etag !== current.own?.policy?.etag
+          before.own?.policy?.etag !== current.own?.policy?.etag ||
+          before.inheritedThrough.length !== current.inheritedThrough.length ||
+          before.inheritedThrough.some(
+            ({ acl, absent }, i) =>
+              acl !== current.inheritedThrough[i]?.acl ||
+              absent !== current.inheritedThrough[i]?.absent,
+          )
         )
           changed = true;
         for (const key of ["resource", "defaults"] as const) {

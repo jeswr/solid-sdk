@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // Documents from Docs, Sheets and Slides, handled in Drive like any other file: in folders, with
 // the everyday actions, and as one thing in Trash.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { searchBox } from "../header-search";
+import { historySettled } from "../history";
 
 test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
 
@@ -21,6 +23,16 @@ async function choose(page: Page, name: string, action: string | RegExp) {
     )
     .click();
 }
+async function keepAccess(page: Page, folder: string, name: string) {
+  const offer = page.getByRole("dialog", {
+    name: `Share with the 2 people who can open ${folder}?`,
+  });
+  await expect(offer.getByText(name, { exact: true })).toBeVisible();
+  await expect(offer.getByRole("checkbox")).toHaveCount(2);
+  await offer.getByRole("button", { name: "Keep existing access" }).click();
+  await expect(offer).toBeHidden();
+  await historySettled(page);
+}
 async function addTo(page: Page, name: string, folder: string) {
   await page.goto("/drive/documents");
   await expect(row(page, name)).toBeVisible();
@@ -28,6 +40,7 @@ async function addTo(page: Page, name: string, folder: string) {
   const dialog = page.getByRole("dialog", { name: `Add "${name}" to a folder` });
   await dialog.getByRole("treeitem", { name: folder }).first().click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await keepAccess(page, folder, name);
   await expect(said(page, `Added ${name} to ${folder}`)).toBeVisible();
 }
 async function openFolder(page: Page, name: string) {
@@ -44,6 +57,65 @@ async function rename(page: Page, from: string, to: string) {
   await field.fill(to);
   await field.press("Enter");
 }
+
+test("only a completed move offers the destination folder’s people for the document", async ({
+  page,
+}) => {
+  const name = "Harbour Map brief";
+  await addTo(page, name, "Lisbon");
+  // Both folders have seeded WAC rules. Exercise the move confirmation a WAC
+  // pod requires, including Cancel, before the separate choice for the document.
+  // By default the demo explicitly disables enforcement and skips that first prompt.
+  await page.addInitScript(() => {
+    let pod: typeof window.__suiteDemoPod;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      get: () => pod,
+      set(next: NonNullable<typeof pod>) {
+        if (pod === next) return;
+        const send = next.fetch;
+        const folders = ["Lisbon", "Harbour Map"].map(
+          (name) => `${next.root}drive/${encodeURIComponent(name)}/`,
+        );
+        const checked: typeof fetch = async (input, init) => {
+          const response = await send(input, init);
+          const url = input instanceof Request ? input.url : String(input);
+          if (folders.some((folder) => url.startsWith(folder)))
+            response.headers.delete("x-solid-demo-access-control");
+          return response;
+        };
+        pod = Object.assign(next, { fetch: checked });
+      },
+    });
+  });
+  await openFolder(page, "Lisbon");
+  const move = async () => {
+    await choose(page, name, "Move to… M");
+    const dialog = page.getByRole("dialog", { name: `Move "${name}"` });
+    await dialog.getByRole("treeitem", { name: "Harbour Map", exact: true }).first().click();
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    const confirm = page.getByRole("alertdialog", { name: "Change who can access?" });
+    await expect(confirm).toBeVisible();
+    return confirm;
+  };
+  const first = await move();
+  await first.getByRole("button", { name: "Cancel" }).click();
+  await expect(first).toBeHidden();
+  await historySettled(page);
+  await expect(row(page, name)).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /Share with/ })).toHaveCount(0);
+  await (await move()).getByRole("button", { name: "Move", exact: true }).click();
+  const offer = page.getByRole("dialog", {
+    name: /Share with the 2 people who can open Harbour Map/,
+  });
+  await expect(offer).toContainText("Undoing the move");
+  await expect(offer.getByRole("checkbox", { name: /sam\.demo\.pod/ })).toBeChecked();
+  await expect(offer.getByRole("checkbox", { name: /maya\.demo\.pod/ })).toHaveCount(0);
+  await keepAccess(page, "Harbour Map", name);
+  await expect(said(page, `Moved ${name} to Harbour Map`)).toBeVisible();
+  await expect(row(page, name)).toHaveCount(0);
+  await openFolder(page, "Harbour Map");
+  await expect(row(page, name)).toBeVisible();
+});
 
 test("a document is filed in a folder, renamed there, and taken out again", async ({ page }) => {
   await addTo(page, "Harbour Map brief", "Lisbon");
@@ -88,9 +160,11 @@ test("a copy of a document stands beside it, and a new spreadsheet in the open f
   await addTo(page, "Harbour Map brief", "Lisbon");
   await openFolder(page, "Lisbon");
   await choose(page, "Harbour Map brief", "Make a copy");
+  await keepAccess(page, "Lisbon", "Copy of Harbour Map brief");
   await expect(row(page, "Copy of Harbour Map brief")).toBeVisible();
   await page.getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "Spreadsheet" }).click();
+  await keepAccess(page, "Lisbon", "Untitled spreadsheet");
   await expect(page).toHaveURL(/\/sheets\/s\//);
   await openFolder(page, "Lisbon");
   await expect(row(page, "Untitled spreadsheet")).toBeVisible();

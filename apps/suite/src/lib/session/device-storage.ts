@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
  * IndexedDB databases, how to tell whose they are, and what signing out does with them. Sign-out,
@@ -108,6 +109,8 @@ const byJson: Owns = (rest, { webId }) => {
 /** `[webId, storageUrl]` */
 const byJsonAccount: Owns = (rest, { webId, storageUrl }) =>
   rest === JSON.stringify([webId, storageUrl]);
+const byDriveAccount: Owns = (rest, { webId, storageUrl }) =>
+  rest.startsWith(`${JSON.stringify([storageUrl, webId])}.`);
 /** Slides: `<kind>:<webId>:<storage>` */
 const byKindAndWebId: Owns = (rest, account, value) =>
   byWebId(rest.slice(rest.indexOf(":") + 1), account, value);
@@ -229,12 +232,9 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // Where other people's notes opened here are.
   { prefix: "suite.notes.opened.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
-  {
-    prefix: "suite.drive.upload-job.",
-    owns: (rest, { webId, storageUrl }) =>
-      rest.startsWith(`${JSON.stringify([storageUrl, webId])}.`),
-    atSignOut: "delete",
-  },
+  { prefix: "suite.drive.upload-job.", owns: byDriveAccount, atSignOut: "delete" },
+  { prefix: "suite.drive.folder-draft.", owns: byDriveAccount, atSignOut: "delete" },
+  { prefix: "suite.drive.share-retry.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "music:queue:1:", owns: byJsonAccount, atSignOut: "delete" },
   // Only announces a sign-out to other tabs, and is removed at once.
   {

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -105,6 +106,7 @@ export function useItemMenu(
   actions: DriveActions,
   targets: readonly DriveItem[],
   siblings: readonly DriveItem[],
+  keepOpenWith: (work: Promise<void>) => void = () => {},
 ): MenuEntry[] {
   const ui = useDriveUi();
   const { session } = useDrive();
@@ -122,7 +124,7 @@ export function useItemMenu(
   const allDocuments =
     documents.length === targets.length &&
     targets.every((item) => isOwnStorage(item.url, session.storageUrl));
-  const allPlaced = targets.every((item) => item.target);
+  const allPlaced = movable && targets.every((item) => item.target);
   // Another app's files are moved, renamed and deleted in that app, and Drive's folder stays.
   const kept = targets.some(
     (item) => isOwnStorage(item.url, session.storageUrl) && !rules.canDelete([item]),
@@ -158,7 +160,7 @@ export function useItemMenu(
                   icon: FileText,
                   disabled: disabledReason !== undefined || openWithDocs.pending,
                   ...(disabledReason ? { hint: disabledReason } : {}),
-                  onSelect: () => void openWithDocs.run(),
+                  onSelect: () => keepOpenWith(openWithDocs.run()),
                 },
               ]
             : []),
@@ -175,7 +177,7 @@ export function useItemMenu(
                   ...(openWithSheets.kind === "convert" && openWithSheets.disabledReason
                     ? { hint: openWithSheets.disabledReason }
                     : {}),
-                  onSelect: () => void openWithSheets.run(),
+                  onSelect: () => keepOpenWith(openWithSheets.run()),
                 },
               ]
             : []),
@@ -192,7 +194,7 @@ export function useItemMenu(
                   ...(openWithSlides.kind === "convert" && openWithSlides.disabledReason
                     ? { hint: openWithSlides.disabledReason }
                     : {}),
-                  onSelect: () => void openWithSlides.run(),
+                  onSelect: () => keepOpenWith(openWithSlides.run()),
                 },
               ]
             : []),
@@ -204,7 +206,7 @@ export function useItemMenu(
                   icon: Music,
                   disabled: openWithMusic.pending || !online,
                   ...(online ? {} : { hint: OFFLINE_REASON }),
-                  onSelect: () => void openWithMusic.run(),
+                  onSelect: () => keepOpenWith(openWithMusic.run()),
                 },
               ]
             : []),

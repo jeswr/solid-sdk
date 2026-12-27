@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Documents in folders. Docs, Sheets, Slides and Notes each keep their documents in a folder of
@@ -7,8 +8,13 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { isDirectChild } from "@jeswr/suite-sdk/shared";
 import { NS } from "@jeswr/suite-vocab";
+import { mayOpenAddress } from "@/lib/other-pods/address";
+import { mapConcurrent } from "@/lib/parallel";
+import type { PodSession } from "@/lib/session/types";
 import { type DocumentApp, type DriveClient, DriveError, type DriveItem } from "../client/client";
 import { isOwnStorage } from "../client/ownership";
+import { sameGraph } from "../client/rdf";
+import { isCheckedTag } from "../client/server-gaps";
 import { isShortcut, nameOf, SHORTCUT_ENDING } from "../files/paths";
 import { childUrl } from "../operations/operations";
 import { type AppDocument, documentApp, documentNoun, listDocuments } from "./documents";
@@ -45,6 +51,10 @@ export function appOfDocument(url: string, storageUrl: string): DocumentApp | un
 
 /** Where a shortcut points, or `undefined` when the file is no shortcut. */
 export async function readShortcut(client: DriveClient, url: string): Promise<string | undefined> {
+  return (await readBookmark(client, url))?.url;
+}
+
+async function readBookmark(client: DriveClient, url: string) {
   const read = await client.readRdf(url);
   if (!read) return undefined;
   const { parseBookmark } = await import("@jeswr/solid-bookmark");
@@ -56,7 +66,47 @@ export async function readShortcut(client: DriveClient, url: string): Promise<st
       .filter(({ termType }) => termType === "NamedNode")
       .map(({ value }) => value.split("#", 1)[0] as string),
   );
-  return parseBookmark(others.length === 0 && named ? named : url, read.dataset)?.url;
+  const bookmark = parseBookmark(others.length === 0 && named ? named : url, read.dataset);
+  return bookmark && { ...bookmark, version: read };
+}
+
+/** Remove just the pointer the person saw. A fresh HEAD alone could authorize
+ * deleting a different document's pointer placed at that address in the meantime. */
+export async function removePlacement(client: DriveClient, item: DriveItem): Promise<void> {
+  const { url, target } = item;
+  if (
+    !target ||
+    !isShortcut(url) ||
+    !isOwnStorage(url, client.storageUrl) ||
+    !appOfDocument(target, client.storageUrl)
+  )
+    throw new DriveError("failed", 400, url);
+  const bookmark = await readBookmark(client, url);
+  if (bookmark?.url !== target || (item.etag && item.etag !== bookmark.version.etag))
+    throw new DriveError("conflict", 412, url);
+  const { etag, verifyHeaders, dataset } = bookmark.version;
+  if (!etag || etag.startsWith("W/") || !verifyHeaders)
+    throw new DriveError("missing-validator", 409, url);
+  await client.remove(url, {
+    ifMatch: etag,
+    verifyHeaders: (headers) => {
+      item.verifyHeaders?.(headers);
+      return verifyHeaders(headers);
+    },
+    ...(isCheckedTag(etag)
+      ? {
+          commit: {
+            identityChecks: [
+              async () => {
+                const again = await client.readRdf(url);
+                if (again?.etag !== etag || !sameGraph(dataset, again.dataset))
+                  throw new DriveError("conflict", 412, url);
+              },
+            ],
+          },
+        }
+      : {}),
+  });
 }
 
 /** A file name that says what the document is called. */
@@ -125,6 +175,51 @@ export interface Placed {
   readonly unread: ReadonlySet<string>;
 }
 
+/**
+ * Only the bookmark itself is inside the folder the reader agreed to open. Use its title,
+ * never list the sender's app folders or follow a target to get its name. Opening it goes
+ * through Drive's foreign document page, which checks the file and asks for its own consent.
+ */
+export async function foreignPlaced(
+  client: DriveClient,
+  shortcuts: readonly DriveItem[],
+  session: Pick<PodSession, "storageUrl" | "mode">,
+): Promise<Placed> {
+  const documents = new Map<string, AppDocument>();
+  const unread = new Set<string>();
+  const folder = client.storageUrl;
+  if (!isOwnStorage(folder, session.storageUrl)) {
+    await mapConcurrent(shortcuts, async (item) => {
+      if (!isShortcut(item.url) || !isDirectChild(item.url, folder)) return;
+      const bookmark = await readBookmark(client, item.url).catch(() => {
+        unread.add(item.url);
+        return undefined;
+      });
+      if (!bookmark) return;
+      const { url, title } = bookmark;
+      if (isOwnStorage(url, session.storageUrl) || !mayOpenAddress(session, url)) return;
+      // A top-level app folder beside the sender's Drive. On a multi-user host the
+      // storage path has to match too, not just the hostname.
+      const root = new URL(url.endsWith("/") ? "../.." : "..", url).href;
+      const drive = folder.indexOf("/drive/", new URL(folder).origin.length);
+      if (!isOwnStorage(item.url, root) || (drive >= 0 && root !== folder.slice(0, drive + 1)))
+        return;
+      const app = appOfDocument(url, root);
+      if (!app) return;
+      documents.set(item.url, {
+        url,
+        app,
+        folder,
+        name: title?.trim() || shortcutName(item.url),
+        kind: app === "sheets" ? "folder" : "file",
+        ...(app === "sheets" ? { workbook: true } : {}),
+        ...(item.modified ? { modified: item.modified } : {}),
+      });
+    });
+  }
+  return { documents, unread, gone: new Set() };
+}
+
 /** What a server says when the same request may do better later, or after signing in again. */
 const PASSING = new Set([401, 408, 425, 429]);
 
@@ -145,12 +240,15 @@ export const isAnswer = (error: unknown): boolean =>
 export async function findPlaced(
   client: DriveClient,
   shortcuts: readonly DriveItem[],
+  /** A sharing decision needs every answer. A listing can show what it knows so far. */
+  { strict = false } = {},
 ): Promise<Placed> {
   const unread = new Set<string>();
   const targets = await Promise.all(
     shortcuts.map(async ({ url }) => ({
       url,
       target: await readShortcut(client, url).catch((error: unknown) => {
+        if (strict) throw error;
         if (!isAnswer(error)) unread.add(url);
         return undefined;
       }),
@@ -161,9 +259,12 @@ export async function findPlaced(
       row.target !== undefined && appOfDocument(row.target, client.storageUrl) !== undefined,
   );
   if (wanted.length === 0) return { documents: new Map(), gone: new Set(), unread };
-  const { items, failed } = await listDocuments(client, (folder) =>
-    wanted.some(({ target }) => target.startsWith(folder)),
+  const { items, failed } = await listDocuments(
+    client,
+    (folder) => wanted.some(({ target }) => target.startsWith(folder)),
+    strict,
   );
+  if (strict && failed.length) throw failed[0]?.error;
   const known = new Map(items.map((item) => [item.url, item]));
   const documents = new Map<string, AppDocument>();
   const gone = new Set<string>();
