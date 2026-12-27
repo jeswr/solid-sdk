@@ -1393,6 +1393,51 @@ it("shows what a target needs, sets aside only what is ready, and offers Undo", 
   expect(state.targets).toHaveLength(1);
 });
 
+it.each([
+  true,
+  false,
+])("explains a competing reservation without a success toast (can restore = %s)", async (restore) => {
+  const f = await open(() => <BudgetScreen />, { paid: [["Pay", "100"]] });
+  const other = { ...f.session };
+  await saveTarget(
+    other,
+    {
+      categoryId: f.id("Food"),
+      amount: amountOf("GBP", 10000),
+      start: "2026-12",
+      repeat: "P1M",
+    },
+    undefined,
+  );
+  await act(() => state.refresh());
+  let reserved = false;
+  const race: typeof other.fetch = async (input, init) => {
+    if (!String(input).endsWith("budgets/2026-12.ttl") || init?.method !== "PUT")
+      return other.fetch(input, init);
+    if (reserved) return restore ? other.fetch(input, init) : new Response(null, { status: 403 });
+    const response = await other.fetch(input, init);
+    reserved = true;
+    await saveBudgetAssignments(
+      other,
+      "2027-01",
+      [{ categoryId: f.id("Fun"), amount: amountOf("GBP", 10000) }],
+      [],
+    );
+    return response;
+  };
+  Object.assign(f.session, { fetch: race });
+  press("Set aside £100.00 for Food");
+  await shows(restore ? "The amount was put back" : "Couldn't confirm the amount set aside");
+  await settled();
+  expect(screen.queryByText("Set aside £100.00 for Food")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  const history = await loadBudgetHistory(other);
+  expect(history.map((file) => file.assignments[0]?.amount.minor)).toEqual([
+    restore ? 0 : 10000,
+    10000,
+  ]);
+});
+
 it("keeps a target draft after validation, discard and failed writes, and hides unavailable targets", async () => {
   const f = await open(() => <BudgetScreen />, { paid: [["Pay", "25"]] });
   const { fetch } = f.session;

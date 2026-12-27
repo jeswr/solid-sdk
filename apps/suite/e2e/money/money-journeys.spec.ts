@@ -432,6 +432,72 @@ async function holidayBudget(page: Page, pay: string) {
   return { button, amount };
 }
 
+async function otherTab(page: Page, path: string) {
+  const tab = await page.context().newPage();
+  await tab.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
+  await openMoney(tab, path);
+  return tab;
+}
+
+test("two months open in different tabs cannot both set aside the same £100", async ({ page }) => {
+  const { button, amount } = await holidayBudget(page, "100");
+  await button("Set target for Holiday (GBP)").press("Enter");
+  const editor = page.getByRole("dialog", { name: "Target for Holiday" });
+  await editor.getByLabel("Target amount (GBP)", { exact: true }).fill("100");
+  await button("Save target").press("Enter");
+  await expect(editor).toBeHidden();
+  await button("Next month").press("Enter");
+  await expect(page).toHaveURL(/m=2026-12/);
+  const other = await otherTab(page, "/money/budget?m=2027-01");
+  const offer = "Set aside £100.00 for Holiday";
+  const later = other.getByRole("button", { name: offer, exact: true });
+  await expect(later).toBeEnabled();
+  // Hold the pool until both tabs have submitted the full amount from the same starting balance.
+  const name = await page.evaluate(async () => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Missing demo pod");
+    const key = `money:ready:${new URL("money/", pod.root).href}:GBP`;
+    await new Promise<void>((resolve, reject) => {
+      void navigator.locks
+        .request(
+          key,
+          () =>
+            new Promise<void>((release) => {
+              window.addEventListener("release-money", () => release(), { once: true });
+              resolve();
+            }),
+        )
+        .catch(reject);
+    });
+    return key;
+  });
+  const pending = () =>
+    page.evaluate(
+      async (key) =>
+        (await navigator.locks.query()).pending?.filter((entry) => entry.name === key).length,
+      name,
+    );
+  try {
+    await button(offer).press("Enter");
+    await expect.poll(pending).toBe(1);
+    await later.press("Enter");
+    await expect.poll(pending).toBe(2);
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event("release-money")));
+  }
+  await expect(amount).toHaveValue("100.00");
+  await expect(other.getByText(/This item changed elsewhere/)).toBeVisible();
+  await saved(page);
+  await saved(other);
+  await other.reload();
+  await expect(other.getByRole("textbox", { name: "Assigned to Holiday (GBP)" })).toHaveValue(
+    "0.00",
+  );
+  await expect(other.locator(".mon-budget-ready")).toContainText("£0.00");
+  await expect(later).toHaveCount(0);
+  await noSidewaysScroll(other);
+});
+
 test("a dated target takes only what is ready, survives a reload and carries forward after Undo", async ({
   page,
 }) => {
@@ -465,6 +531,47 @@ test("a dated target takes only what is ready, survives a reload and carries for
   await saved(page);
   await button("Next month").click();
   await expect(page.getByText("£87.50 needed this month")).toBeVisible();
+  await noSidewaysScroll(page);
+});
+
+test("funding Undo leaves the balance with a category merged in another tab", async ({ page }) => {
+  const { button, amount } = await holidayBudget(page, "100");
+  await amount.fill("50");
+  await amount.press("Enter");
+  await saved(page);
+  await button("Next month").press("Enter");
+  await expect(amount).toHaveValue("0.00");
+  await amount.fill("-50");
+  await amount.press("Enter");
+  await saved(page);
+  await button("Set target for Holiday (GBP)").press("Enter");
+  const editor = page.getByRole("dialog", { name: "Target for Holiday", exact: true });
+  await editor.getByLabel("Target amount (GBP)", { exact: true }).fill("50");
+  await editor.getByRole("radio", { name: "By a date", exact: true }).press("Space");
+  await editor.getByLabel("Target date", { exact: true }).fill("2026-12-31");
+  await button("Save target").press("Enter");
+  await expect(editor).toBeHidden();
+  const other = await otherTab(page, "/money/categories");
+  await other.getByRole("button", { name: "Add category", exact: true }).first().click();
+  const add = other.getByRole("dialog", { name: "Add category" });
+  await add.getByLabel("Category name").fill("Travel");
+  await add.getByRole("button", { name: "Create category" }).click();
+  await expect(add).toBeHidden();
+  await saved(other);
+  await button("Set aside £50.00 for Holiday").press("Enter");
+  await expect(amount).toHaveValue("0.00");
+  await expect(button("Undo")).toBeVisible();
+  await other.getByRole("button", { name: "Delete Holiday", exact: true }).click();
+  await choose(other, "Move them to", "Travel");
+  await other.getByRole("button", { name: "Move and delete" }).click();
+  await expect(other.getByText("Merged “Holiday” into “Travel”")).toBeVisible();
+  await button("Undo").press("Enter");
+  await expect(page.getByText(/This item changed elsewhere/)).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await expect(page.locator(".mon-budget-ready")).toContainText("£50.00");
+  await expect(amount).toHaveCount(0);
+  await expect(page.getByText(/^Removed category/)).toHaveCount(0);
   await noSidewaysScroll(page);
 });
 
@@ -615,9 +722,7 @@ test("only the tab that wrote an assignment can undo it", async ({ page }) => {
   const undo = (tab: Page) => tab.getByRole("button", { name: "Undo assignment for Fun (GBP)" });
   await openMoney(page, next);
   await expect(amount(page)).toHaveValue("0.00");
-  const other = await page.context().newPage();
-  await other.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
-  await openMoney(other, next);
+  const other = await otherTab(page, next);
   await expect(amount(other)).toHaveValue("0.00");
   await amount(page).fill("100");
   await amount(other).fill("100");

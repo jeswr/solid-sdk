@@ -59,13 +59,13 @@ export async function loadBudgetHistory(client: MoneyClient): Promise<BudgetFile
 
 const keyOf = (row: Allocation) => JSON.stringify([row.categoryId, row.amount.currency]);
 const nonzero = (rows: readonly Allocation[]) => rows.filter((row) => row.amount.minor !== 0);
-function same(left: readonly Allocation[], right: readonly Allocation[]) {
-  return (
-    left.length === right.length &&
-    left.every((row) =>
-      right.some((other) => keyOf(row) === keyOf(other) && row.amount.minor === other.amount.minor),
-    )
+export function hasAssignments(rows: readonly Allocation[], expected: readonly Allocation[]) {
+  return expected.every((row) =>
+    rows.some((other) => keyOf(row) === keyOf(other) && row.amount.minor === other.amount.minor),
   );
+}
+function same(left: readonly Allocation[], right: readonly Allocation[]) {
+  return left.length === right.length && hasAssignments(right, left);
 }
 
 /** Patch only the edited envelopes. Only a confirmed write earns an Undo action. */

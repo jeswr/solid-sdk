@@ -1,9 +1,13 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { money } from "../src/apps/money/lib/budget";
 import type { BudgetTarget } from "../src/apps/money/lib/budget/targets";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
-import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
+import {
+  budgetView,
+  loadBudgetHistory,
+  saveBudgetAssignments,
+} from "../src/apps/money/lib/data/budget";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { type MoneyClient, provision, storeOf } from "../src/apps/money/lib/data/container";
 import { addTransaction } from "../src/apps/money/lib/data/ledger";
@@ -161,6 +165,132 @@ describe("private target file", () => {
 });
 
 describe("set aside from money ready to assign", () => {
+  it("serialises two tabs funding different months and categories from the same £100", async () => {
+    const { client, snapshot } = await setup();
+    const first: BudgetTarget = { ...row(10000), start: "2026-12", repeat: "P1M" };
+    const second = { ...first, categoryId: bus };
+    await saveTarget(client, first, undefined);
+    await saveTarget(client, second, undefined);
+    const attempts = await Promise.allSettled([
+      setAsideForTarget(client, first, "2026-12", today, 10000),
+      setAsideForTarget({ ...client }, second, "2027-01", today, 10000),
+    ]);
+    const { budgets, transactions, categories } = await snapshot();
+    const { current } = budgetView(budgets, transactions, categories, "2026-12", [], month);
+    expect(current.currencies[0]?.availableToBudget).toBe(0);
+    expect(attempts.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(budgets).toHaveLength(1);
+  });
+
+  function afterWrite(client: MoneyClient, change: () => Promise<unknown>): MoneyClient {
+    let changed = false;
+    return {
+      ...client,
+      fetch: async (input, init) => {
+        const response = await client.fetch(input, init);
+        if (!changed && init?.method === "PUT" && String(input).endsWith("/budgets/2026-12.ttl")) {
+          changed = true;
+          await change();
+        }
+        return response;
+      },
+    };
+  }
+
+  it.each([
+    ["2026-11", 10000],
+    ["2027-01", 6500],
+  ] as const)("takes the contribution back if a different device reserves money in %s during the write", async (otherMonth, reserved) => {
+    const { client } = await setup();
+    const goal: BudgetTarget = { ...row(10000), start: "2026-12", repeat: "P1M" };
+    await saveTarget(client, goal, undefined);
+    await saveBudgetAssignments(client, "2026-12", [row(500)], []);
+    const racing = afterWrite(client, () =>
+      saveBudgetAssignments(client, otherMonth, [row(reserved, bus)], []),
+    );
+    await expect(setAsideForTarget(racing, goal, "2026-12", today, 9500)).rejects.toThrow(
+      /put back/i,
+    );
+    const history = await loadBudgetHistory(client);
+    expect(history.find((file) => file.month === "2026-12")?.assignments).toEqual([row(500)]);
+    expect(history.find((file) => file.month === otherMonth)?.assignments).toEqual([
+      row(reserved, bus),
+    ]);
+  });
+
+  it("does not claim an assignment changed again while there is still money ready", async () => {
+    const { client } = await setup();
+    await saveTarget(client, target, undefined);
+    const racing = afterWrite(client, () =>
+      saveBudgetAssignments(client, "2026-12", [row(3400)], [row(9000)]),
+    );
+    await expect(setAsideForTarget(racing, target, "2026-12", today, 9000)).rejects.toThrow(
+      /check.*ready to assign/i,
+    );
+    expect((await loadBudgetHistory(client))[0]?.assignments).toEqual([row(3400)]);
+  });
+
+  it("does not promise success or retry when the answer to the write is lost", async () => {
+    const { client, seen } = await setup();
+    await saveTarget(client, target, undefined);
+    const lost = afterWrite(client, async () => {
+      throw new TypeError("Lost connection");
+    });
+    await expect(setAsideForTarget(lost, target, "2026-12", today, 9000)).rejects.toThrow(
+      /check.*ready to assign/i,
+    );
+    expect((await loadBudgetHistory(client))[0]?.assignments).toEqual([row(9000)]);
+    expect(
+      seen.filter((r) => r.url.endsWith("/budgets/2026-12.ttl") && r.method === "PUT"),
+    ).toHaveLength(1);
+  });
+
+  it("checks the pool even without Web Locks and leaves a later change in place", async () => {
+    const { client } = await setup();
+    await saveTarget(client, target, undefined);
+    const racing = afterWrite(client, async () => {
+      await saveBudgetAssignments(client, "2027-01", [row(10000, bus)], []);
+      await saveBudgetAssignments(client, "2026-12", [row(3400)], [row(9000)]);
+    });
+    vi.stubGlobal("navigator", {});
+    try {
+      await expect(setAsideForTarget(racing, target, "2026-12", today, 9000)).rejects.toThrow(
+        /check.*ready to assign/i,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect((await loadBudgetHistory(client))[0]?.assignments).toEqual([row(3400)]);
+  });
+
+  it.each([
+    "read",
+    "restore",
+  ] as const)("warns if the post-write %s fails and never promises success", async (failure) => {
+    const { client } = await setup();
+    await saveTarget(client, target, undefined);
+    let written = false;
+    const racing = afterWrite(client, async () => {
+      written = true;
+      await saveBudgetAssignments(client, "2027-01", [row(10000, bus)], []);
+    });
+    const broken: MoneyClient = {
+      ...racing,
+      fetch: (input, init) => {
+        const refuse =
+          failure === "read"
+            ? String(input).endsWith("/transactions/2026-11.ttl")
+            : String(input).endsWith("/budgets/2026-12.ttl") && init?.method === "PUT";
+        if (written && refuse) return Promise.resolve(new Response(null, { status: 403 }));
+        return racing.fetch(input, init);
+      },
+    };
+    await expect(setAsideForTarget(broken, target, "2026-12", today, 9000)).rejects.toThrow(
+      /check.*ready to assign/i,
+    );
+    expect((await loadBudgetHistory(client))[0]?.assignments).toEqual([row(9000)]);
+  });
+
   it.each([
     "merged",
     "income",
