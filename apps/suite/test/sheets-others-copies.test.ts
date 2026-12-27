@@ -395,8 +395,8 @@ async function openEditor(here: Awaited<ReturnType<typeof shared>>) {
   return editor;
 }
 
-async function strandedSheet() {
-  const here = await shared();
+async function strandedSheet(change?: (snapshot: Snapshot) => Snapshot) {
+  const here = await shared(change);
   const { service, opened } = await here.visit();
   const writer = await here.collaborate(service, opened.snapshot);
   await writer.flush();
@@ -425,6 +425,24 @@ it("shows the local sheet beside the saved sheets after write access ends", asyn
   } finally {
     await editor.unmount();
   }
+});
+
+it("chooses a distinct recovery name and checks the same revision the copy started with", async () => {
+  const { here, imported } = await strandedSheet((book) => {
+    const data = (book.sheets as Record<string, Snapshot>).data as Snapshot;
+    data.name = "recovered SHEET 1";
+    return book;
+  });
+  const { service, opened } = await here.visit();
+  const viewer = await here.collaborate(service, opened.snapshot, true);
+  expect(viewer.recoveredSnapshot?.sheets).toMatchObject({
+    other: { name: "Recovered sheet 2" },
+  });
+  const proof = viewer.copiedEdits();
+  expect(proof.included(imported)).toBe(true);
+  write(viewer, "Added while saving");
+  expect(proof.included(imported)).toBe(false);
+  await viewer.destroy();
 });
 
 it("keeps local cells until the saved copy includes their sheet", async () => {
