@@ -756,12 +756,26 @@ it("keeps the previous offers of two waiting trips separate if one address chang
   for (const trip of [a, b]) {
     const changes = kept.read();
     assert.isDefined(changes);
-    expect(kept.start(changes, trip)).toBe(true);
+    const op = changes.waiting.find((op) => op.id === trip.id);
+    assert.isDefined(op);
+    expect(kept.begin([op])).toEqual([{ ...op, sending: expect.any(String) }]);
   }
   kept.readdress(a.id, at("server"));
-  expect(kept.read()?.creating?.map(({ id }) => id)).toEqual([at("server"), b.id]);
-  kept.settle({ kind: "new trip", id: at("server"), trip: { ...a, id: at("server") } });
-  expect(kept.read()?.creating).toEqual([b]);
+  const sent = kept.read()?.waiting;
+  expect(sent).toEqual([
+    {
+      kind: "new trip",
+      sending: expect.any(String),
+      id: at("server"),
+      trip: { ...a, id: at("server") },
+    },
+    { kind: "new trip", sending: expect.any(String), id: b.id, trip: b },
+  ]);
+  const [first, second] = sent ?? [];
+  assert.isDefined(first);
+  expect(first.sending).not.toBe(second?.sending);
+  expect(kept.settle(first)).toBe(true);
+  expect(kept.read()?.waiting).toEqual([second]);
 });
 
 it.each([
@@ -896,11 +910,12 @@ describe("the information a waiting edit needs", () => {
   it("composes edits from separate tabs and rebases later typing on the exact settled value", () => {
     const kept = keptChanges(device, "k");
     kept.add(loaded, renamed);
+    const [original] = kept.begin(differences(loaded, renamed)) ?? [];
+    assert.isDefined(original);
     kept.add(loaded, withTrip({ name: "Douro" }, loaded));
     expect(queued(kept.read())).toHaveLength(1);
-    const [original] = differences(loaded, renamed);
-    assert.isDefined(original);
-    kept.settle(original);
+    expect(kept.read()?.waiting[0]).toEqual(original);
+    expect(kept.settle(original)).toBe(true);
     expect(over(kept.read(), renamed).trips[0]?.name).toBe("Douro");
     expect(JSON.parse(memory.get("k") as string).waiting).toEqual([
       { ...edit, from: "Oporto", to: "Douro" },
@@ -918,9 +933,12 @@ describe("composing and settling individual edits", () => {
     kept.add(base, brunch);
     kept.add(brunch, tea);
     expect(kept.read()?.waiting).toEqual(differences(base, tea));
-    const [sent] = differences(base, brunch);
+    kept.add(tea, brunch);
+    const [sent] = kept.begin(differences(base, brunch)) ?? [];
     assert.isDefined(sent);
-    kept.settle(sent);
+    kept.add(base, tea);
+    expect(kept.read()?.waiting).toEqual([sent, ...differences(brunch, tea)]);
+    expect(kept.settle(sent)).toBe(true);
     expect(kept.read()?.waiting).toEqual(differences(brunch, tea));
     kept.add(tea, brunch);
     expect(kept.read()).toBeUndefined();
@@ -951,10 +969,11 @@ describe("composing and settling individual edits", () => {
     const kept = keptChanges(device, "k");
     const blank = { ...withTrip({ reservations: [] }), reservations: [] };
     kept.add(blank, base);
-    const [sent] = differences(blank, base);
+    const [sent] = kept.begin(differences(blank, base)) ?? [];
     assert.isDefined(sent);
     kept.add(base, { ...base, reservations: [{ ...lunch, title: "Tea" }] });
-    kept.settle(sent);
+    expect(kept.read()?.waiting[0]).toEqual(sent);
+    expect(kept.settle(sent)).toBe(true);
     kept.readdress(lunch.id, at("accepted"));
     const id = at("accepted");
     expect(kept.read()?.waiting).toEqual([
@@ -966,21 +985,25 @@ describe("composing and settling individual edits", () => {
     const removed = withTrip({ checklist: "- [ ] Passport" });
     const unticked = withTrip({ checklist: "- [ ] Passport\n- [ ] Charger" });
     kept.add(base, removed);
-    const [sent] = differences(base, removed);
-    assert.isDefined(sent);
     kept.add(removed, unticked);
     expect(kept.read()?.waiting).toEqual(differences(base, unticked));
-    kept.settle(sent);
+    kept.add(unticked, removed);
+    const [sent] = kept.begin(differences(base, removed)) ?? [];
+    assert.isDefined(sent);
+    kept.add(removed, unticked);
+    expect(kept.read()?.waiting).toEqual([sent, ...differences(removed, unticked)]);
+    expect(kept.settle(sent)).toBe(true);
     expect(kept.read()?.waiting).toEqual(differences(removed, unticked));
     kept.add(unticked, base);
     expect(kept.read()?.waiting).toEqual(differences(removed, base));
     kept.add(base, removed);
     expect(kept.read()).toBeUndefined();
     kept.add(removed, base);
-    const [adding] = differences(removed, base);
+    const [adding] = kept.begin(differences(removed, base)) ?? [];
     assert.isDefined(adding);
     kept.add(base, unticked);
-    kept.settle(adding);
+    expect(kept.read()?.waiting[0]).toEqual(adding);
+    expect(kept.settle(adding)).toBe(true);
     expect(kept.read()?.waiting).toEqual(differences(base, unticked));
     kept.add(unticked, removed);
     expect(kept.read()?.waiting).toEqual(differences(base, removed));
@@ -1171,7 +1194,13 @@ describe("reading only what a pending edit depends on", () => {
     ]);
     const pending = kept.read();
     assert.isDefined(pending);
-    kept.start(pending, extra);
+    // Existing queues kept a separate copy of the trip sent before later typing.
+    memory.set("k", JSON.stringify({ ...pending, creating: [extra] }));
+    expect(kept.read()?.waiting).toMatchObject([
+      { kind: "new trip", sending: true, trip: extra },
+      { kind: "field", from: extra.name, to: changed.name },
+      { kind: "field", to: "First" },
+    ]);
     expect(over(kept.read(), added).trips).toEqual([before.trips[0], changed]);
   });
   it("applies repeated removals once and still checks an inline original held with the bookings", () => {
@@ -1193,12 +1222,13 @@ describe("reading only what a pending edit depends on", () => {
     kept.add(base, gone);
     const [op] = kept.read()?.waiting ?? [];
     assert(op?.kind === "delete trip");
-    kept.sending(op, base);
+    const sent = kept.begin([op]);
+    expect(sent).toEqual([{ ...op, sending: expect.any(String) }]);
     kept.add(gone, base);
     const current = withTrip({ notes: "Newer plans" });
     expect(over(kept.read(), current)).toEqual(current);
     kept.add(base, gone);
-    expect(kept.read()?.waiting).toEqual(differences(base, gone));
+    expect(kept.read()?.waiting).toEqual(sent);
   });
 });
 
@@ -1277,7 +1307,7 @@ it("asks to restore when an Undo would reach more readers", async () => {
   await t.idle();
   const [op] = t.kept.read()?.waiting ?? [];
   assert(op?.kind === "delete trip");
-  t.kept.sending(op, t.state.getSnapshot());
+  expect(t.kept.begin([op])).toEqual([{ ...op, sending: expect.any(String) }]);
   await undo();
   await t.idle();
   const result = await replay(t.kept, t.state, never, {
@@ -1296,4 +1326,105 @@ it("asks to restore when an Undo would reach more readers", async () => {
   await t.settle();
   expect(restore).toHaveBeenCalledOnce();
   expect(t.kept.read()).toBeUndefined();
+});
+
+it("refuses an old conflict decision after the field has changed in another tab", () => {
+  const kept = keptChanges(device, "k");
+  const first = withTrip({ name: "First try" });
+  const latest = withTrip({ name: "Latest name" });
+  kept.add(base, first);
+  const [prompt] = kept.read()?.waiting ?? [];
+  assert.isDefined(prompt);
+  kept.add(first, latest);
+  expect(kept.begin([prompt])).toBeUndefined();
+  expect(kept.settle(prompt, "declined")).toBe(false);
+  expect(kept.settle(prompt)).toBe(false);
+  expect(kept.read()?.waiting).toEqual(differences(base, latest));
+});
+
+it("shows the latest name once and bases it on the value in flight, even from a stale tab", () => {
+  const kept = keptChanges(device, "k");
+  const first = withTrip({ name: "First try" });
+  const latest = withTrip({ name: "Latest name" });
+  kept.add(base, first);
+  const [sent] = kept.begin(differences(base, first)) ?? [];
+  assert.isDefined(sent);
+  kept.add(base, latest);
+  expect(queued(kept.read()).map((op) => op.label)).toEqual(["Change the name of “Latest name”"]);
+  expect(kept.read()?.waiting).toEqual([sent, ...differences(first, latest)]);
+  expect(kept.settle(sent)).toBe(true);
+  expect(kept.settle(sent)).toBe(false);
+  expect(kept.read()?.waiting).toEqual(differences(first, latest));
+});
+
+it("shows a fresh Delete behind a restore being sent and leaves it waiting for its own result", () => {
+  const kept = keptChanges(device, "k");
+  const gone = { ...base, trips: [] };
+  kept.add(base, gone);
+  const [sent] = kept.begin(differences(base, gone)) ?? [];
+  assert.isDefined(sent);
+  kept.add(gone, base);
+  expect(kept.settle(sent)).toBe(true);
+  const [restore] = kept.begin(kept.read()?.waiting ?? []) ?? [];
+  assert.isDefined(restore);
+  kept.add(base, gone);
+  expect(over(kept.read(), gone).trips).toEqual([]);
+  expect(queued(kept.read()).map((op) => op.label)).toEqual(["Delete the trip “Porto”"]);
+  expect(kept.settle(restore)).toBe(true);
+  expect(kept.read()?.waiting).toEqual(differences(base, gone));
+});
+
+it("keeps a confirmed booking for another read if storage fails while matching its address", async () => {
+  const t = await away();
+  t.offline.addBooking(t.id, dinner);
+  await t.idle();
+  t.state.addBooking(t.id, dinner);
+  await t.settle();
+  const fail = () => {
+    throw new Error("Device unavailable");
+  };
+  for (const block of [{ setItem: fail }, { removeItem: fail }]) {
+    const full = keptChanges(() => ({ ...device(), ...block }), "k");
+    expect((await replay(full, t.state, never)).failed).toMatchObject([{ kind: "put", id: t.id }]);
+    expect(full.read()?.waiting).toHaveLength(1);
+  }
+  expect(await t.back()).toEqual(nothing);
+  expect(t.trip(t.id).reservations).toHaveLength(2);
+  expect(t.kept.read()).toBeUndefined();
+});
+
+it("keeps the first deletion's shown files when a second tab repeats the deletion", () => {
+  const kept = keptChanges(device, "k");
+  const unseen = { trips: [porto], reservations: [] };
+  const gone = { trips: [], reservations: [] };
+  kept.add(unseen, gone);
+  kept.add(base, gone);
+  expect(kept.read()?.waiting).toEqual(differences(unseen, gone));
+});
+
+it("lets a new Delete cancel a pending restore after the original removal settled", () => {
+  const kept = keptChanges(device, "k");
+  const gone = { ...base, trips: [] };
+  kept.add(base, gone);
+  const [sent] = kept.begin(differences(base, gone)) ?? [];
+  assert.isDefined(sent);
+  kept.add(gone, base);
+  expect(kept.settle(sent)).toBe(true);
+  expect(kept.read()?.waiting).toMatchObject([{ restore: true }]);
+  kept.add(base, gone);
+  expect(kept.read()?.waiting).toEqual(differences(base, gone));
+});
+
+it("keeps the submitted creation alone from an older queue before splitting its later edits", () => {
+  const original = { ...porto, id: at("draft"), name: "Before", reservations: [] };
+  const revised = { ...original, name: "After" };
+  const now = { ...base, trips: [porto, revised] };
+  memory.set("k", JSON.stringify({ base, now, creating: [porto, original], at: 20 }));
+  const kept = keptChanges(device, "k");
+  expect(kept.read()?.waiting).toMatchObject([
+    { kind: "new trip", trip: original, sending: true },
+    { kind: "field", from: original.name, to: revised.name },
+  ]);
+  expect(JSON.parse(memory.get("k") as string).creating).toEqual([original]);
+  expect(over(kept.read(), base)).toEqual(now);
 });

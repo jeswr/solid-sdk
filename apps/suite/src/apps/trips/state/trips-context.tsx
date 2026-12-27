@@ -230,11 +230,11 @@ export function TripsProvider({
                   store,
                   spareTickets(device, session.webId, session.storageUrl),
                 ),
-              keepUnsent: (confirmed, now) => {
+              keepUnsent: (kept, now, confirmed) => {
                 if (!keeps.current) return false;
                 const after = addressed(now, session.storageUrl);
                 const readers = seenReaders(confirmed, store, state?.wasShared);
-                if (!changes.add(confirmed, after, Date.now(), readers)) return false;
+                if (!changes.add(kept, after, Date.now(), readers)) return false;
                 report();
                 stop.abort();
                 state?.dispose();
@@ -360,7 +360,7 @@ export function TripsProvider({
           ? {
               edits: missing,
               discard: () => {
-                for (const op of missing) changes.settle(op);
+                for (const op of missing) changes.settle(op, "declined");
                 setMissing([]);
                 report();
               },

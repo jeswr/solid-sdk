@@ -87,7 +87,7 @@ type Pending = {
   /** Takes the result of a try made once Trips has closed. */
   settle?(unsaved?: Unsaved): void;
 };
-type Queued = Pending & { complete(saved: boolean): void };
+type Queued = Pending & { result: Promise<boolean>; complete(saved: boolean): void };
 /** Told why a form's changes were not saved, once the form has closed. */
 export type Refused = (message: string) => void;
 /** Puts back what was deleted. It can be called again after it fails, and adds nothing twice. */
@@ -181,10 +181,12 @@ export function createTripsState(
     earlierReaders,
   }: {
     /**
-     * Handed the records as the pod last held them and as the person left them, when the pod
-     * can't be reached. True if they were kept, and then nothing more is sent from here.
+     * Save the difference between what is already durable and what is on screen.
+     * The last confirmed records are the base for displaying the whole offline queue.
      */
-    keepUnsent?: ((confirmed: TripSnapshot, now: TripSnapshot) => boolean) | undefined;
+    keepUnsent?:
+      | ((kept: TripSnapshot, now: TripSnapshot, confirmed: TripSnapshot) => boolean)
+      | undefined;
     earlierReaders?: SeenReaders | undefined;
     /** Resolve files added offline before any reservation is written to the pod. */
     prepareTickets?: ((input: ReservationInput) => Promise<ReservationInput>) | undefined;
@@ -206,11 +208,11 @@ export function createTripsState(
   }
   /** A booking we created for this trip stays ours to share with it only for as long
    * as it stays on it. Someone else may have put it back after it left. */
-  const addedHere = new Map<string, string>();
+  const addedHere = new Map<string, { trip: string; file: Reservation }>();
   function confirm(snapshot: TripSnapshot) {
     confirmed = snapshot;
     snapshot.trips.forEach(rememberSharing);
-    for (const [id, on] of addedHere)
+    for (const [id, { trip: on }] of addedHere)
       if (!confirmed.trips.some((trip) => trip.id === on && trip.reservations.includes(id)))
         addedHere.delete(id);
   }
@@ -328,6 +330,7 @@ export function createTripsState(
   let refreshing: Promise<void> | undefined;
   // A request already sent outlives the component. Reopening waits for it even after disposal.
   let writing = Promise.resolve();
+  const onDevice = new WeakSet<Promise<boolean>>();
   async function drain(next: Queued) {
     if (refreshing) await refreshing;
     let error: string | undefined;
@@ -336,7 +339,13 @@ export function createTripsState(
     try {
       confirm(await next.persist(confirmed));
     } catch (cause) {
-      if (alive && unreachable(cause) && keepUnsent?.(confirmed, view)) {
+      // A replay already has a durable record. Queue only later typing on an
+      // outage, so the original request cannot follow a newer edit or Undo.
+      if (
+        alive &&
+        unreachable(cause) &&
+        keepUnsent?.(onDevice.has(next.result) ? next.apply(confirmed) : confirmed, view, confirmed)
+      ) {
         // They are safe on this device, and shown from there from now on.
         const kept = pending;
         pending = [];
@@ -384,7 +393,7 @@ export function createTripsState(
   function enqueue(operation: Pending) {
     // Replay needs this request's result, even if another request is already waiting.
     const { promise, resolve } = Promise.withResolvers<boolean>();
-    const next = { ...operation, complete: resolve };
+    const next = { ...operation, result: promise, complete: resolve };
     const start = !pending.length;
     pending.push(next);
     if (start) onBusy(true);
@@ -508,7 +517,7 @@ export function createTripsState(
     ),
   });
   const addedTo = (id: string, tripId?: string) => {
-    const on = addedHere.get(actual(id));
+    const on = addedHere.get(actual(id))?.trip;
     return on !== undefined && (tripId === undefined || actual(on) === actual(tripId));
   };
   const saveLinked = (trip: Trip, links: readonly Reservation[]) =>
@@ -557,7 +566,7 @@ export function createTripsState(
       }
       const saved = await saveLinked(onto(trip, [...link, ...added]), link);
       for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
-      for (const { id } of written) addedHere.set(id, saved.id);
+      for (const file of written) addedHere.set(file.id, { trip: saved.id, file });
       return {
         ...snapshot,
         trips: snapshot.trips.map((entry) => (entry.id === saved.id ? saved : entry)),
@@ -1157,6 +1166,10 @@ export function createTripsState(
   return {
     getSnapshot: () => view,
     finished: () => writing,
+    alreadyKept(result: Promise<boolean>) {
+      onDevice.add(result);
+      return result;
+    },
     resolveId: actual,
     owns: store.owns,
     replaceBooking,
@@ -1261,12 +1274,16 @@ export function createTripsState(
      * Delete a trip and the bookings kept for it alone. Bookings from mail stay where they are.
      * Returns the way back, which gives the trip and those bookings new documents.
      */
-    removeTrip(id: string, earlier?: SeenAudience): Removal {
+    removeTrip(id: string, earlier?: SeenAudience, shownFiles?: readonly Reservation[]): Removal {
       if (earlier && wasSharedWithOthers(earlier)) shared.add(actual(id));
       const shown = view.trips.find((trip) => is(trip, id));
       const bookings = view.reservations.filter((item) => shown?.reservations.includes(item.id));
       const deletion: Deletion = { before: view, unsure: false };
-      const unchanged = asSeen([{ id }, ...bookings]);
+      // Inline details live in the document being deleted. Separate files can stay
+      // behind for review, even if this read is the first time we can see them.
+      const unchanged = asSeen([{ id }, ...bookings.filter((item) => isInline(id, item.id))]);
+      const checkRetry = asSeen(bookings);
+      const known = shownFiles ?? bookings;
       const operation: Pending = {
         of: { what: tripName(id), act: "delete" },
         about: () => [id, ...bookings.map((item) => item.id)],
@@ -1277,8 +1294,11 @@ export function createTripsState(
           ...snapshot,
           trips: snapshot.trips.filter((trip) => !is(trip, id)),
         }),
-        again: async (snapshot) =>
-          snapshot.trips.some((trip) => is(trip, id)) ? operation.persist(snapshot) : snapshot,
+        again: async (snapshot) => {
+          if (!snapshot.trips.some((trip) => is(trip, id))) return snapshot;
+          checkRetry();
+          return operation.persist(snapshot);
+        },
         persist: async (snapshot) => {
           const trip = snapshot.trips.find((entry) => entry.id === actual(id));
           if (!trip) throw missing(id, "Trip no longer exists");
@@ -1307,9 +1327,18 @@ export function createTripsState(
           const removed: Reservation[] = [];
           for (const item of free) {
             if (deletion.undone) break;
+            const original = known.find((file) => is(item, file.id));
+            // Undo can recreate a shown booking at a new address and version here.
+            // Otherwise, automatic cleanup is limited to the version the owner saw.
+            const created = addedHere.get(item.id);
+            const sameVersion =
+              original?.etag === item.etag && original?.modified === item.modified;
+            const privateFile = privateTrip && !isShared(store.readers?.(item.id));
             if (
-              !addedTo(item.id, trip.id) &&
-              (!privateTrip || isShared(store.readers?.(item.id)))
+              !original ||
+              !sameBooking(original, item) ||
+              (!sameVersion && created?.file !== item) ||
+              (created?.trip !== trip.id && !privateFile)
             ) {
               offered.push(item);
               continue;

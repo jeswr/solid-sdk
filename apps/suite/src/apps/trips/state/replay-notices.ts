@@ -38,7 +38,7 @@ export function tellReplayed(
   for (const op of [...both, ...wider]) {
     const what = aboutOf(op, state.getSnapshot());
     const settle = (decision: "sent" | "declined") => {
-      changes.settle(op, decision);
+      if (decision === "declined") changes.settle(op, decision);
       report();
       // After the destination accepts a move, finish it against the latest trips.
       if (decision === "sent" && op.kind === "put" && changes.read()) retry();
