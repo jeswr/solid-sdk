@@ -62,6 +62,7 @@ import { goTo } from "./place";
 import { preparePicture } from "./prepare-picture";
 import { rememberPicture } from "./private-pictures";
 import { copyLink, PublicLink } from "./public-link";
+import { PublishWarnings } from "./publish-warnings";
 import { PreviewDialog } from "./site-preview";
 import { tellUnpublished } from "./site-view";
 
@@ -562,6 +563,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
       }
     >
       <div className="pub-editor">
+        <PublishWarnings />
         {conflict && (
           <div className="pub-conflict" role="alert">
             <p>

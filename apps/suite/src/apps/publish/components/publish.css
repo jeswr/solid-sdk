@@ -50,6 +50,15 @@
   margin: 0 0 1.25rem;
   font-size: 0.9rem;
 }
+.pub-warnings > div {
+  display: grid;
+  gap: 0.65rem;
+  flex: 1 1 20rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 35vh;
+  overflow-y: auto;
+}
 .pub-publish .pub-notice {
   margin: 0;
 }

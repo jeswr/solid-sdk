@@ -125,11 +125,15 @@ checks known picture addresses even when its storage omits them from the folder 
 
 `saveChanges(site, page, data)` keeps edits to a published page privately at
 `publish/<site>/changes/<id>.ttl`, as a draft of the same page model. `listPages` returns them
-as `page.changes`; readers see nothing until `publish`. `discardChanges` drops them. Changes
-older than their page were already published and are ignored. `unpublish` carries the newest
-writing on as the draft. `publish`, `unpublish`, `discardChanges` and `deletePage` refuse when the
-stored changes are not the ones in `page.changes`: another tab or device wrote them. Publishing a
-page exactly as it is (to finish an update) and re-ordering keep its changes.
+as `page.changes` when newer than the publication. Readers see nothing until `publish`.
+`discardChanges` drops the edits. `unpublish` carries the selected writing on as a draft.
+Operations on stale edits fail their version check. Publishing a page exactly as it is
+(to finish an update) and re-ordering keep its changes.
+
+An edit written during deletion or on a device with a slow clock can be absent from the
+draft. Restore keeps those words privately in Version history. Before replacing or clearing
+unseen edits, Publish also saves any distinct words there, even when ordinary history is
+off. If that copy fails, the operation stops with the original edits in place.
 
 ### Version history
 
@@ -159,15 +163,22 @@ words.
   from a publish or delete that stopped and may have left something public.
 - `undoTrashPage` and `undoTrashSite` take what the delete answered with and put everything back as
   it was, public again if it was public. A site its owner had closed stays closed.
-- `expired(record)` checks the 30 days (`TRASH_DAYS`) against the storage clock. A server save
-  date later than the recorded deletion starts the period later. An unavailable clock postpones
-  automatic deletion. The app checks when Publish opens.
+- `expired(record)` checks the 30 days (`TRASH_DAYS`) against the storage clock when Publish
+  opens. It reads the original version's save date from GET or HEAD and starts counting at
+  the later of that date and the recorded deletion. It never rewrites the item. A missing
+  save date or unavailable storage clock postpones automatic deletion.
 - `deletePage` and `deleteSite` conditionally claim the entry in Trash before removing its private
   files. The generated document uses a local `#deleting` subject until deletion finishes. A reader
   sees `erasing: true` and can finish the deletion. A stale Restore fails its version check. An
   older client with no support for this state will leave the source alone. The address released
   when the item went into Trash may already have new content, so this step leaves it alone.
   Callers can also delete an active item directly, which takes it off the public site first.
+- A private Turtle comment records fingerprints of each dependent file's address and strong
+  ETag in the same write that marks the deletion. A retry keeps that record. Publish finds
+  candidates within the site independently, compares each version with the record, then
+  deletes only with that version's ETag. It keeps new and replaced files and reports their
+  addresses. A legacy deletion or a server that strips comments leaves dependent files in
+  place. Empty folders can remain when deleting a child changes the folder's own version.
 
 Publish closes the site's public folder before removing the generated HTML, feed and pictures.
 It checks the saved sources are still private before listing the site in Trash. A change to

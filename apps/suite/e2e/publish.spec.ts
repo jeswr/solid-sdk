@@ -5,6 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
+import { editSavedPod, savedSnapshot } from "./demo-storage";
 import { capture, demo } from "./forms-publish";
 import { historySettled } from "./history";
 
@@ -963,4 +964,51 @@ test("returning to a site after making it private updates access and keeps it cl
   await expect(closed).toBeVisible();
   await button(page, "Make it public again").click();
   await expect(button(page, "View site")).toBeVisible();
+});
+
+test("Delete forever keeps a replacement picture and shows its address", async ({ page }) => {
+  await createSite(page, "On the hill");
+  await button(page, "Start writing").click();
+  await title(page).fill("A green hill");
+  await title(page).press("Enter");
+  await addPicture(page);
+  await page.getByLabel("Description", { exact: true }).fill("The hill");
+  await saved(page);
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted “A green hill”")).toBeVisible();
+
+  const originals = (await savedSnapshot(page)).resources.filter(
+    ([url]) => url.includes("/images/") && url.endsWith(".png"),
+  );
+  expect(originals).toHaveLength(1);
+  const address = originals[0]?.[0] as string;
+  // Another tab puts the full-sized PNG where the resized one used to be.
+  const body = new Uint8Array((await picture(page)).buffer);
+  const etag = '"full-size"';
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, file]) => [
+      url,
+      url === address ? { ...file, body, etag, modified: Date.now() } : file,
+    ]),
+  }));
+
+  await open(page, "/publish?view=trash");
+  await button(page, "Delete forever: A green hill").click();
+  await button(page.getByRole("alertdialog"), "Delete forever").click();
+  await expect(page.getByText("Deleted “A green hill” for good")).toBeVisible();
+  // The success toast must leave the warning and the full address readable.
+  const warning = page.getByRole("main").getByRole("alert").filter({ hasText: address });
+  await expect(warning).toContainText(`Publish kept ${address}`);
+  await expect(warning).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await capture(page, "kept-picture");
+  await button(warning, "Dismiss").focus();
+  await page.keyboard.press("Enter");
+  await expect(warning).toHaveCount(0);
+  await expect(site(page, "Trash")).toBeFocused();
+  const kept = (await savedSnapshot(page)).resources.find(([url]) => url === address);
+  expect(kept?.[1].etag).toBe(etag);
+  expect(kept?.[1].body).toEqual(body);
 });

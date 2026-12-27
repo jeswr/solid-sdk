@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Deleting to the trash and back: what is public, and what is kept, wherever any of it stops.
 import type { StorageClient } from "@jeswr/storage-client";
 import { describe, expect, it, vi } from "vitest";
@@ -387,17 +388,24 @@ describe("stopping part of the way", () => {
 describe("time in the trash", () => {
   it("is told by the storage's clock, never this device's", async () => {
     const { pod, repo, site, page } = await published();
-    const gone = await repo.trashPage(site, page);
+    // HTTP Date is precise to the second. The save time remains fixed as the clock advances.
+    vi.useFakeTimers({ now: at, toFake: ["Date"] });
+    const gone = await repo.trashPage(site, page).finally(() => vi.useRealTimers());
     const deleted = gone.page.data.deleted as Date;
-    const saying = (lastModified: Date | null) =>
+    const saying = (now: Date | null) =>
       open(
         pod,
         pod.wrap({
           head: async (url, options) => ({
             ...(await pod.storage.head(url, options)),
-            lastModified,
+            lastModified: deleted,
           }),
         }),
+        async (input, options) => {
+          const response = await pod.fetch(input, options);
+          if (now) response.headers.set("date", now.toUTCString());
+          return response;
+        },
       );
     let { record, over } = await saying(new Date(erasedAfter(deleted).getTime() - 1)).expired(
       gone.page,
@@ -407,6 +415,7 @@ describe("time in the trash", () => {
     expect(over).toBe(false);
     ({ record, over } = await saying(erasedAfter(deleted)).expired(record));
     expect(over).toBe(true);
+    expect(record).toEqual(gone.page);
     expect(await pageOf(repo, gone.site)).toEqual(record);
     const back = await repo.restorePage(gone.site, record);
     expect((await saying(erasedAfter(deleted)).expired(back)).over).toBe(false);
