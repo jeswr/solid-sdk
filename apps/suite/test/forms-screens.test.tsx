@@ -82,7 +82,7 @@ async function setup() {
     const key = asked(form.model)[0]?.key as string;
     const { body } = await storeModule.writeAnswer(
       form.model as FormModel,
-      `${url}#it`,
+      `${url}#response`,
       { [key]: [words] },
       sender,
     );
@@ -159,7 +159,27 @@ it("brings a form back from Trash, or deletes it for good after asking", async (
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
   await screen.findByText("Deleted “Tea” for good");
   expect(pod.has(form.url)).toBe(false);
+  expect(pod.has(`${answersFolder(form.model.shape)}a.ttl`)).toBe(false);
   expect(pod.has(answersFolder(form.model.shape))).toBe(false);
+});
+
+it("keeps the form available without an expiry date while storage cannot date its deletion", async () => {
+  const { session, store, access, form } = await setup();
+  const { stored } = await trashForm(
+    { store, access },
+    form,
+    new Date(Date.now() - 31 * 86_400_000),
+  );
+  vi.spyOn(store, "list").mockResolvedValue({
+    forms: [{ ...stored, modified: null }],
+    skipped: [],
+    pictured: new Set(),
+  });
+  at.query = "view=trash";
+  show(session);
+  await screen.findByRole("button", { name: "Restore Tea" });
+  expect(screen.queryByText(/Deleted for good on/)).toBeNull();
+  expect(screen.getByText(/at least 30 days/)).toBeTruthy();
 });
 
 it("clears out what was deleted over 30 days ago, by the storage's clock, when Forms opens", async () => {
@@ -376,6 +396,25 @@ it("makes a form when asked to by the palette or the launcher, once", async () =
   );
   expect(at.router.replace).toHaveBeenCalledWith("/forms");
   expect((await store.list()).forms).toHaveLength(2);
+});
+
+it("keeps the corrected words and reports their location when a confirmation is open", async () => {
+  const { session, access, form, answer, store, pod } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("first", "Original");
+  at.query = `form=${formParam(form.url, store.formsFolder)}&view=answers&show=each`;
+  show(session);
+  await screen.findByText("Original");
+  fireEvent.click(screen.getByRole("button", { name: "Delete this answer" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await answer("first", "Corrected");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  const url = `${answersFolder(form.model.shape)}first.ttl`;
+  await screen.findByText("Forms kept items it could not verify");
+  expect(screen.getByText(new URL(url).pathname)).toBeTruthy();
+  expect(screen.queryByText("Answer deleted")).toBeNull();
+  expect(pod.has(url)).toBe(true);
+  await screen.findByText("Corrected");
 });
 
 it("names senders without vouching for them, and deletes several answers at once", async () => {

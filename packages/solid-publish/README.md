@@ -66,8 +66,10 @@ to `console.warn`); `openPublishRepository` accepts it in `options`. An unreadab
 Index is reported once per repository instance, not on every `listSites()`. The suite routes
 these notices through its global warning toast.
 
-Sources live at `publish/<site>/site.ttl` and `publish/<site>/pages/<id>.ttl`. The
-repository uses pod-access roles to install owner-only own permissions on every source
+Sources live at `publish/<site>/site.ttl` and `publish/<site>/pages/<id>.ttl`.
+`createSite` reserves a fresh private folder and avoids existing public site folders. If a name
+is already in use, including by files kept after deletion, it adds a number. Use the returned
+site URL for navigation and new pages. The repository uses pod-access roles to install owner-only own permissions on every source
 folder and document before writing source bytes. New files start as empty placeholders.
 Permissions are sealed only on creation;
 listing and ordinary saves preserve any sharing the owner later adds. Publication and
@@ -134,6 +136,9 @@ An edit written during deletion or on a device with a slow clock can be absent f
 draft. Restore keeps those words privately in Version history. Before replacing or clearing
 unseen edits, Publish also saves any distinct words there, even when ordinary history is
 off. If that copy fails, the operation stops with the original edits in place.
+Moving the restored draft to Trash again records the recovered changes file with its history.
+A later edit stays available on restore. Once permanent deletion has started, Publish leaves
+any later edit in storage and reports its address.
 
 ### Version history
 

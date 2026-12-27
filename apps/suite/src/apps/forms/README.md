@@ -86,14 +86,21 @@ location, before they are sent (`components/prepare-picture.ts`, with Publish's 
 
 - A picture is stored before the form names it, with the form's audience on the whole folder, so
   nobody sees a form without its pictures. It never changes: a replacement has a new name.
-- The save that stops naming a picture deletes it, and isn't done until that has worked, because
-  whoever knows the address could still open it. Undo puts it back from what this tab still has.
+- Before removing a picture, Forms keeps its bytes in this tab for Undo, even when the page
+  is closing. If the picture cannot be read, it stays in storage. Choose Save now to retry or
+  Undo to put it back. The save deletes only the version it checked. A changed file stays in
+  storage and the editor says so. Anyone with access and the address may still see a kept file.
 - A copy of a form gets copies of its pictures. Closing and Trash take the audience off the folder.
-  "Delete forever" removes the form's pictures and leaves unrelated files alone.
+  On moving a form to Trash, Forms records versions of the pictures, answers, folders and
+  private key in a Turtle comment. It contains no file names or answers. Delete forever,
+  automatic expiry and interrupted deletions use that same record and conditional requests.
+  If the record is missing, a file has changed or a folder cannot be verified, Forms keeps
+  those items and shows their locations. A failed copy can remove only its own uploads.
 - Opening a form checks every file in the folder against the saved picture names and types.
   Retrying a picture upload at an existing address checks both the type and the bytes.
   An access check removes only its own temporary document, using its original version.
-- What was left by a page that closed too early is deleted after a day, when Forms opens.
+- Cleanup after a day is limited to unused uploads for which this tab can confirm both the
+  original version and the bytes. A file name and age alone cannot authorise deletion.
 
 ## Files that people send (`lib/files.ts`)
 
@@ -148,8 +155,10 @@ and makes no folders or access changes.
 
 ## Reading answers
 
-Anyone can write to an open form's folder. `FormsStore.answers` lists all of it, sorts it newest
-first, and reads one page at a time. Documents too large to be answers are set aside unread, so they
+Anyone can write to an open form's folder. `FormsStore.answers` groups retries across the whole
+listing before dividing it into pages, newest first. For other pages it can compare short keys
+without keeping the answers in memory. Deleting an answer includes all recorded copies on any
+page. Documents too large to be answers are set aside unread, so they
 take no answer's place. It keeps only the form's own questions and counts what it cannot read. A
 folder too large to list is an error of its own (`TooManyAnswersError`), never a partial list.
 
@@ -158,6 +167,10 @@ contacts, if any. Nothing that an answer mentions is ever fetched: reading the p
 address would tell its owner when the answer is read. The time is the storage's own. Retries
 count once when the answer id, sender and answers match. Answers stay readable after a question's
 choices or limits change (`readingModel`).
+
+Deleting answers uses the versions on the page where you chose them. Forms checks the selected
+uploads before asking for confirmation. If an answer has changed, its files stay with it.
+Forms shows the locations of items that changed or could not be verified.
 
 "New" counts compare with the newest answer seen on this device (`lib/seen.ts`, removed at
 sign-out), because reading never writes to the storage. The device keeps both the newest time
@@ -168,13 +181,18 @@ with the latest answers from all pages. Earlier sheets stay as they were.
 
 The notification tray uses this same device history. It starts quietly on a new device,
 then checks folder listings for new arrivals before reading the title of a form outside Trash.
-When several answer documents have the same listed size or lack sizes, Forms compares those
-possible retries privately. A match uses the first arrival time. Unreadable documents stay
+Forms compares possible retries privately even if they differ in size or have different file
+names. A match uses the first arrival time. Unreadable documents stay
 separate. Only times and the form title reach the tray. Attachments and quiz keys are never
 opened for this check. Closing a form keeps the notice until its answers are seen.
 With device storage unavailable the list of answers still works, but no new count is shown.
 
 ## Editing
+
+A save carries forward properties this reader does not understand (`lib/data/retained.ts`).
+Questions are matched by path, and choices by value, even after a reorder. The SHACL reader still
+checks the whole form. Private quiz metadata stays in the key. A picture named in another setting
+is kept when the header changes or the folder is tidied. Forms has per-tab Undo and Redo.
 
 Undo and redo take back whole changes: words typed without a pause go in one step. They last until
 the tab closes or the form changes somewhere else.
@@ -194,6 +212,10 @@ has been in Trash for 30 days is deleted when Forms opens, if the storage says t
 too (`storageTime`), because a device's clock can be wrong. Both read the form again, and keep it
 if it was restored or deleted again elsewhere. Only the tab that restored the exact deletion
 can undo its access change. A lost reply leaves the restored form private.
+
+Moving a form to Trash records the versions of its pictures, quiz key, answers and named
+uploads. Forms checks that the files belong to this form before removing them. It leaves
+unrecognised or changed files and any folder that still holds something, and lists what stayed.
 
 Before removing anything permanently, the store conditionally changes the shape subject from
 `#form` to `#deleting`. The form stays in Trash with Finish deleting if a request is interrupted.

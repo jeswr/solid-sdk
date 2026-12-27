@@ -4,7 +4,7 @@
 import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import type { FormAccess } from "../lib/data/access";
-import { restoreForm, trashForm } from "../lib/data/remove";
+import { restoreForm, TRASH_DAYS, trashForm } from "../lib/data/remove";
 import type { StoredForm } from "../lib/data/store";
 import { signalAnswers } from "../lib/seen";
 import { type FormEntry, useForms } from "./forms-context";
@@ -51,12 +51,13 @@ export function useDeleteForm(done: () => void) {
       drop(form.url);
       try {
         const { was, ...moved } = await trashForm(library, form);
-        const gone = { ...form, ...moved.stored, access: moved.access };
+        // The save used this device’s clock. Wait for the listing to date the deletion.
+        const gone = { ...form, ...moved.stored, modified: null, access: moved.access };
         restore(gone);
         signalAnswers();
         done();
         toast(`Deleted ${nameOf(form)}`, {
-          description: "It is in Trash for 30 days, with its answers.",
+          description: `It stays in Trash with its answers for at least ${TRASH_DAYS} days.`,
           action: { label: "Undo", onClick: () => void bring(gone, was) },
         });
       } catch {

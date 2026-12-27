@@ -993,6 +993,35 @@ describe("opening a form for answers", () => {
 });
 
 describe("answering", () => {
+  it("binds each selection to the versions read, across refreshes and unreadable items", async () => {
+    const { store, access, make, pod } = await setup();
+    const { model } = await make();
+    await access.open(model.shape, anyone);
+    const folder = answersFolder(model.shape);
+    const item = `${folder}reply.ttl`;
+    const other = `${folder}other.ttl`;
+    const put = (url: string, body: string) =>
+      pod.fetch(url, { method: "PUT", headers: TTL, body });
+    const original = await writeAnswer(model, `${item}#response`, values(model, "Original"));
+    await put(item, original.body);
+    await put(other, "Can’t read this");
+    const opened = await store.answers(model);
+    expect(opened.unreadable).toEqual([other]);
+    const confirm = await store.prepareAnswerDeletion([item, other], model, opened);
+    const correction = await writeAnswer(model, `${item}#response`, values(model, "Corrected"));
+    await put(item, correction.body);
+    await put(other, correction.body);
+    const refreshed = await store.answers(model);
+    expect(refreshed.answers[0]?.urls).toHaveLength(2);
+    const kept = await confirm();
+    expect(await (await pod.fetch(item)).text()).toBe(correction.body);
+    expect(await (await pod.fetch(other)).text()).toBe(correction.body);
+    expect(kept.sort()).toEqual([item, other].sort());
+    const again = await store.prepareAnswerDeletion([item, other], model, refreshed);
+    expect(await again()).toEqual([]);
+    expect(pod.has(item)).toBe(false);
+    expect(pod.has(other)).toBe(false);
+  });
   it("sends only to the form's own folder, once, with no credentials", async () => {
     const { access, make, requests, visitor, store } = await setup();
     const { model } = await make();
@@ -1014,11 +1043,13 @@ describe("answering", () => {
       expect(new Headers(init.headers).has("authorization")).toBe(false);
     }
     expect(String(requests[1]?.init.body)).not.toContain(BOB);
-    const { answers } = await store.answers(model);
+    const selection = await store.answers(model);
+    const { answers } = selection;
     expect(answers).toHaveLength(1);
     expect(answers[0]?.urls).toHaveLength(2);
     // Deleting it deletes both copies.
-    await store.deleteAnswers(answers[0]?.urls ?? [], model);
+    const confirm = await store.prepareAnswerDeletion(answers[0]?.urls ?? [], model, selection);
+    expect(await confirm()).toEqual([]);
     expect(await store.count(model)).toBe(0);
   });
   it("uses an account only once that was agreed, and without one only as a visitor", async () => {
@@ -1188,19 +1219,45 @@ describe("reading answers from anyone", () => {
       "wrong-type.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD2> "many" .`,
       "huge.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "${"x".repeat(MAX_ANSWER_BYTES)}" .`,
     });
-    const { answers, unreadable } = await store.answers(model);
+    const selection = await store.answers(model);
+    const { answers, unreadable } = selection;
     const names = answers.map(({ values: given }) => given[firstOf(model)]).sort();
     expect(names).toEqual([["Ash"], ["Robin"], undefined, undefined]);
     for (const { values: given } of answers)
       for (const key of Object.keys(given))
         expect(model.fields.some((field) => field.key === key)).toBe(true);
     expect(unreadable).toHaveLength(5);
-    await store.deleteAnswers(unreadable, model);
+    const confirm = await store.prepareAnswerDeletion(unreadable, model, selection);
+    expect(await confirm()).toEqual([]);
     expect(await store.count(model)).toBe(4);
-    await expect(store.deleteAnswers([formDocument(model.shape)], model)).rejects.toThrow(
-      "Not an answer",
-    );
+    await expect(
+      store.prepareAnswerDeletion([formDocument(model.shape)], model, selection),
+    ).rejects.toThrow("Not an answer");
     expect(unreadable.every((url) => url.startsWith(folder))).toBe(true);
+  });
+  it.each([
+    "reports",
+    "omits",
+  ])("keeps a readable replacement when storage %s its size", async (size) => {
+    const { alice, model, folder, pod } = await received({ "one.ttl": "Not ready" });
+    const url = `${folder}one.ttl`;
+    const { body } = await writeAnswer(model, `${url}#response`, values(model, "Ready"));
+    const { store } = await openForms({
+      ...alice,
+      fetch: (async (input, init) => {
+        const response = await alice.fetch(input, init);
+        if (String(input) === url && init?.method === "HEAD" && size === "omits")
+          response.headers.delete("content-length");
+        if (String(input) === url && (init?.method ?? "GET") === "GET")
+          await pod.fetch(url, { method: "PUT", headers: TTL, body });
+        return response;
+      }) as typeof fetch,
+    } as PodSession);
+    const selection = await store.answers(model);
+    expect(selection.unreadable).toEqual([url]);
+    const confirm = await store.prepareAnswerDeletion(selection.unreadable, model, selection);
+    expect(await confirm()).toEqual([url]);
+    expect(await (await pod.fetch(url)).text()).toBe(body);
   });
   it("believes a name only when it is one web address", async () => {
     const say = (creator: string) => `<#a> <${Dct}conformsTo> <FORM>; <${Dct}creator> ${creator} .`;
@@ -1415,6 +1472,67 @@ describe("storages of other kinds", () => {
         buildForm("https://x.example/a.ttl#form", { label: "Tea" }, [["text", "Name"]]),
       )
     ).model;
+  it("groups retries before paging and deletes just the recorded copies", async () => {
+    const entries = Array.from({ length: ANSWERS_PER_PAGE + 1 }, (_, index) => ({
+      kind: "resource",
+      url: `${Answers}${index}.ttl`,
+      modified: new Date(1_000_000 - index * 1000),
+    }));
+    const removed = vi.fn(async (url: string, options: { ifMatch: string }) => {
+      expect(options.ifMatch).toBe(`"${url}"`);
+      entries.splice(
+        entries.findIndex((entry) => entry.url === url),
+        1,
+      );
+    });
+    const { store, files, storage } = await plain(entries, { delete: removed });
+    const model = await tea(store);
+    const first = entries[0]?.url as string;
+    const last = entries.at(-1)?.url as string;
+    for (const { url } of entries) {
+      const { body } = await writeAnswer(model, `${url === last ? first : url}#response`, {
+        [firstOf(model)]: "The same words",
+      });
+      files.set(url, url === last ? `${body}\n` : body);
+    }
+    const read = storage.readRdf;
+    vi.spyOn(storage, "readRdf").mockImplementation(async (url) => ({
+      ...(await read(url)),
+      etag: `"${url}"`,
+    }));
+    const page = await store.answers(model);
+    const urls = page.answers[0]?.urls ?? [];
+    const confirm = await store.prepareAnswerDeletion(urls, model, page);
+    expect(await confirm()).toEqual([]);
+    expect(entries.some(({ url }) => url === last)).toBe(false);
+    expect(entries.some(({ url }) => url === first)).toBe(false);
+    expect(removed).toHaveBeenCalledTimes(2);
+    expect(page).toMatchObject({ total: ANSWERS_PER_PAGE, pages: 1 });
+    expect(urls).toEqual([first, last]);
+    expect((await store.answers(model)).answers).toHaveLength(ANSWERS_PER_PAGE - 1);
+  }, 20_000);
+  it.each([
+    "saved again",
+    "removed",
+  ])("asks for a fresh list when an answer is %s as pages change", async (change) => {
+    const at = `${Answers}first.ttl`;
+    const { store, files, storage } = await plain([{ kind: "resource", url: at }]);
+    const model = await tea(store);
+    const words = async (value: string) =>
+      (await writeAnswer(model, `${at}#response`, { [firstOf(model)]: value })).body;
+    files.set(at, await words("Original"));
+    const read = storage.readRdf;
+    let calls = 0;
+    vi.spyOn(storage, "readRdf").mockImplementation(async (url) => {
+      if (++calls === 2) {
+        if (change === "removed") files.delete(url);
+        else files.set(url, await words("Later"));
+      }
+      return read(url);
+    });
+    await expect(store.answers(model, 99)).rejects.toThrow("The answers changed during the read");
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
   it("reads every page of answers, the newest first, however they are listed", async () => {
     const count = 6 * ANSWERS_PER_PAGE + 1;
     const { store, files } = await plain([
@@ -1480,6 +1598,19 @@ describe("storages of other kinds", () => {
     expect((await store.answers(model)).answers).toHaveLength(1);
     expect(await store.count(model)).toBe(1);
     expect(await store.arrivals(model)).toEqual([undefined]);
+  });
+  it("keeps unrecorded and unversioned answers", async () => {
+    const at = `${Answers}first.ttl`;
+    const later = `${Answers}second.ttl`;
+    const { store, files, storage } = await plain([{ kind: "resource", url: at }]);
+    const model = await tea(store);
+    const { body } = await writeAnswer(model, `${at}#response`, {});
+    files.set(at, body);
+    const selection = await store.answers(model);
+    files.set(later, body);
+    const confirm = await store.prepareAnswerDeletion([at, later], model, selection);
+    expect(await confirm()).toEqual([at, later]);
+    expect(storage.delete).not.toHaveBeenCalled();
   });
   it("says so when too much was sent to list it all", async () => {
     const many = await plain(

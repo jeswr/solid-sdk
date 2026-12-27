@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { erasedAfter, type StoredPage, type StoredSite, TRASH_DAYS } from "@jeswr/solid-publish";
+import { type StoredPage, type StoredSite, TRASH_DAYS } from "@jeswr/solid-publish";
 import { Button, EmptyState, toast } from "@jeswr/suite-ui";
 import { Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
@@ -86,7 +86,7 @@ export function TrashView() {
         Trash
       </AppHeading>
       <p className="pub-muted">
-        What you delete stays here for {TRASH_DAYS} days. Only you can see it.
+        Items stay here for at least {TRASH_DAYS} days. Only you can see them.
       </p>
       {items.length === 0 ? (
         <EmptyState
@@ -104,7 +104,7 @@ export function TrashView() {
                   {item.kind} ·{" "}
                   {item.erasing
                     ? "Deletion started. Finish deleting this item."
-                    : `Kept until ${formatDay(erasedAfter(item.deleted))}`}
+                    : `Deleted ${formatDay(item.deleted)}`}
                 </p>
               </div>
               <div className="pub-actions">

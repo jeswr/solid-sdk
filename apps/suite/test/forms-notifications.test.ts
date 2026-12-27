@@ -250,6 +250,27 @@ it("recognises a retry when storage assigns an unrelated document name", async (
   expect(await library.store.count(model)).toBe(1);
 });
 
+it("counts equivalent retries once regardless of serialised length", async () => {
+  const { source, form, session, library, folder, pod } = await fixture();
+  const { model, url } = form;
+  markSeen(ALICE, url, []);
+  const values = toValues(model, { [model.fields[0]?.key as string]: "Original" });
+  await sendAnswer(model, values, { id: "order", session, route: "own" });
+  const first = await library.store.arrivals(model);
+  const copy = await (await pod.fetch(`${folder}order.ttl`)).text();
+  await pod.fetch(`${folder}another.ttl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `${copy}\n`,
+  });
+  expect((await library.store.answers(model)).answers).toHaveLength(1);
+  expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+  expect(await library.store.count(model)).toBe(1);
+  expect(await library.store.arrivals(model)).toEqual(first);
+  markSeen(ALICE, url, first);
+  expect(await source.list(signal())).toEqual([]);
+});
+
 it("keeps equally sized unreadable arrivals separate and out of the notice text", async () => {
   const { source, form, library, folder, pod } = await fixture();
   markSeen(ALICE, form.url, []);

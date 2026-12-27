@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import { refuseRedirects } from "@jeswr/guarded-fetch";
-import { createPodClient, type StorageClient } from "@jeswr/storage-client";
+import { createPodClient } from "@jeswr/storage-client";
+import { folderReceipt } from "@/apps/drive/lib/client/server-gaps";
 import { containerExists } from "@/lib/existing-container";
 import { ownerOnlyContainers } from "@/lib/private-container";
 import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
@@ -35,20 +36,25 @@ function privateFolders(session: PodSession) {
   };
 }
 export type FormReaderSession = Pick<PodSession, "mode" | "storageUrl" | "webId" | "fetch">;
-async function openStorage(session: FormReaderSession): Promise<StorageClient> {
-  const { storage } = await createPodClient({
-    fetch: session.fetch,
-    storage: session.storageUrl,
-    capabilities: await sessionCapabilitiesCache(session),
-  });
-  return storage;
-}
 
 /** Read-only callers need no setup writes, sample data, or access to quiz keys. */
 export async function formReader(session: FormReaderSession) {
   const viewed = { ...session, fetch: wacView(session.fetch, session.storageUrl) };
-  const storage = await openStorage(viewed);
-  return { storage, access: createFormAccess(storage, viewed) };
+  // Share the session's access and capabilities caches. Only the storage
+  // transport needs the optional receipt from a child deletion.
+  const parentVersions = new Map<string, string | undefined>();
+  const { storage } = await createPodClient({
+    storage: session.storageUrl,
+    capabilities: await sessionCapabilitiesCache(viewed),
+    async fetch(input, init) {
+      const response = await viewed.fetch(input, init);
+      const url = String(input);
+      if (init?.method === "DELETE" && response.ok && parentVersions.has(url))
+        parentVersions.set(url, folderReceipt(response.headers, new URL(".", url).href));
+      return response;
+    },
+  });
+  return { storage, access: createFormAccess(storage, viewed), parentVersions };
 }
 
 /** One opening per session: a second screen must not see a folder that is still being set up. */
@@ -71,10 +77,10 @@ export function openForms(session: PodSession): Promise<FormsLibrary> {
 async function openLibrary(session: PodSession): Promise<FormsLibrary> {
   const ensure = privateFolders(session);
   const { url: formsFolder, created } = await ensure("forms/");
-  // On a pod with ACP, its access rules are read and written as Web Access Control.
-  const { storage, access } = await formReader(session);
+  const { storage, access, parentVersions } = await formReader(session);
   const store = createFormsStore({
     storage,
+    parentVersions,
     formsFolder,
     copiesFolder: async () => (await ensure("forms/responses/")).url,
     keysFolder: async () => (await ensure("forms/marks/")).url,

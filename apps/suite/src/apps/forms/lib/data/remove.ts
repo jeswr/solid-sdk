@@ -128,6 +128,7 @@ export async function restoreForm(
 export async function eraseForm(
   library: FormsLibrary,
   form: StoredForm,
+  onKept?: (urls: string[]) => void,
 ): Promise<StoredForm | undefined> {
   const now = await library.store.read(form.url).catch((error) => {
     // Its document goes last, so when that is gone there is nothing left.
@@ -136,7 +137,8 @@ export async function eraseForm(
   });
   if (!now?.model.deleted || now.model.deleted !== form.model.deleted) return now;
   await close(library, now);
-  await library.store.remove(now);
+  if (onKept) await library.store.remove(now, onKept);
+  else await library.store.remove(now);
   return undefined;
 }
 
@@ -149,6 +151,7 @@ export async function eraseExpired(
   library: FormsLibrary,
   listed: StoredForm,
   going: () => void,
+  onKept?: (urls: string[]) => void,
 ): Promise<StoredForm | undefined> {
   const form = await library.store.read(listed.url);
   const { deleted } = form.model;
@@ -156,5 +159,5 @@ export async function eraseExpired(
   const now = await library.store.storageTime(form);
   if (!now || !hasExpired(listed, now)) return form;
   going();
-  return eraseForm(library, form);
+  return eraseForm(library, form, onKept);
 }

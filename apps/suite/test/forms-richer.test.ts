@@ -716,7 +716,8 @@ describe("files", () => {
     await sendAnswer(model, ready.values, { ...options, files: ready.files });
     expect(await store.count(model)).toBe(1);
     expect(await store.arrivals(model)).toHaveLength(1);
-    const { answers, unreadable } = await store.answers(model);
+    const selection = await store.answers(model);
+    const { answers, unreadable } = selection;
     expect(unreadable).toEqual([]);
     const [answer] = answers;
     expect(answer?.files?.size).toBe(3);
@@ -733,8 +734,60 @@ describe("files", () => {
     expect((await as(BOB)(at as string)).ok).toBe(false);
     await expect(store.file(url, model)).rejects.toThrow("Not a file sent to this form");
     // Deleting the answer takes its files too.
-    await store.deleteAnswers([...(answer?.urls ?? []), ...(answer?.files?.keys() ?? [])], model);
+    const confirm = await store.prepareAnswerDeletion(
+      [...(answer?.urls ?? []), ...(answer?.files?.keys() ?? [])],
+      model,
+      selection,
+    );
+    expect(await confirm()).toEqual([]);
     expect((await as(ALICE)(at as string)).status).toBe(404);
+  });
+  it("keeps the attachments of a corrected answer and protects a replacement file", async () => {
+    const { store, model, pod, values, options } = await sending(1);
+    const ready = await sendFiles(model, values, options);
+    await sendAnswer(model, ready.values, { ...options, files: ready.files });
+    const page = await store.answers(model);
+    const at = page.answers[0]?.urls[0] as string;
+    const files = [...ready.files.keys()];
+    const confirm = await store.prepareAnswerDeletion([at, ...files], model, page);
+    const { body } = await writeAnswer(model, `${at}#response`, ready.values, BOB, ready.files);
+    await pod.fetch(at, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    const kept = await confirm();
+    expect(pod.has(at)).toBe(true);
+    expect(files.every((url) => pod.has(url))).toBe(true);
+    expect(kept.sort()).toEqual([at, ...files].sort());
+    const next = await store.answers(model);
+    const again = await store.prepareAnswerDeletion([at, ...files], model, next);
+    const changed = files[0] as string;
+    await pod.fetch(changed, {
+      method: "PUT",
+      headers: { "content-type": "text/plain" },
+      body: "Later",
+    });
+    expect(await again()).toEqual([changed]);
+    expect(await (await pod.fetch(changed)).text()).toBe("Later");
+    expect(pod.has(files[1] as string)).toBe(false);
+  });
+  it("keeps an upload with an unselected answer or an unconfirmed version", async () => {
+    const { store, model, pod, values, options } = await sending(1);
+    const ready = await sendFiles(model, values, options);
+    await sendAnswer(model, ready.values, { ...options, files: ready.files });
+    const selected = await store.answers(model);
+    const at = selected.answers[0]?.urls[0] as string;
+    const [upload, other] = [...ready.files.keys()] as [string, string];
+    const alone = await store.prepareAnswerDeletion([upload], model, selected);
+    expect(await alone()).toEqual([upload]);
+    const real = pod.fetch;
+    vi.spyOn(pod, "fetch").mockImplementation(async (input, init) =>
+      init?.method === "HEAD" && String(input) === upload
+        ? new Response(null, { status: 503 })
+        : real(input, init),
+    );
+    const confirm = await store.prepareAnswerDeletion([at, upload, other], model, selected);
+    expect(await confirm()).toEqual([upload]);
+    expect(pod.has(upload)).toBe(true);
+    expect(pod.has(other)).toBe(false);
+    expect(pod.has(at)).toBe(false);
   });
   it("are not sent twice when only some arrived", async () => {
     const { model, values, options, pod, tokens } = await sending();

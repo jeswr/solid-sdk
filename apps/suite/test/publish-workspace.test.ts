@@ -149,6 +149,21 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 describe("Publish optimistic workspace", () => {
+  it("opens the fresh address returned for a new site and writes its pages there", async () => {
+    const { repo, workspace, site } = fixture();
+    await workspace.load();
+    const url = new URL("../new-2/site.ttl", site.url).href;
+    vi.mocked(repo.createSite).mockResolvedValueOnce({ url, etag: '"created"', data: siteData });
+    const made = workspace.createSite("new", siteData);
+    expect(await made.saved).toBe(true);
+    expect(made.url).toBe(url);
+    expect(await workspace.createPage(made.url, "first", pageData).saved).toBe(true);
+    expect(repo.createPage).toHaveBeenCalledWith(
+      expect.objectContaining({ url }),
+      "first",
+      pageData,
+    );
+  });
   it("loads sites and pages, creates them optimistically, and keeps returned validators", async () => {
     const { repo, workspace, site } = fixture();
     const listener = vi.fn();

@@ -12,6 +12,7 @@ import {
   forgetDraft,
   freshPage,
   keepDraft,
+  openPageDraft,
   publishProblem,
   recoverDraft,
   sameDraft,
@@ -20,6 +21,7 @@ import {
   undescribedPictures,
   working,
 } from "../src/apps/publish/lib/editor";
+import { allowDeviceWrites, discardUnsavedKeys } from "../src/lib/session/device-storage";
 
 const at = new Date("2026-11-10T10:00:00Z");
 const page: PageData = {
@@ -225,4 +227,100 @@ it("starts a copy as a private draft with an address and a place of its own", ()
   expect(first).not.toHaveProperty("published");
   const second = copyOf(original, [stored(original, { ...original, slug: "copy-of-tides" })]);
   expect(second.slug).toBe("copy-of-tides-2");
+});
+
+describe("copies kept while several tabs are writing", () => {
+  const id = [
+    "https://one.example/#me",
+    "solid:https://pod.example/",
+    "https://pod.example/p",
+  ] as const;
+  const saved = editorDraft(page);
+  const first = { ...saved, body: "Morning" };
+  const second = { ...saved, body: "Evening" };
+  function device() {
+    const data = new Map<string, string>();
+    return {
+      get length() {
+        return data.size;
+      },
+      key: (i: number) => [...data.keys()][i] ?? null,
+      getItem: (name: string) => data.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        data.set(name, value);
+      },
+      removeItem: (name: string) => {
+        data.delete(name);
+      },
+      clear: () => data.clear(),
+    };
+  }
+  it("recovers each saved copy separately within the right page and account", () => {
+    const storage = device();
+    const a = openPageDraft(storage, ...id, saved, "a");
+    const b = openPageDraft(storage, ...id, saved, "b");
+    expect(a.keep(first, at)).toBe(true);
+    expect(b.keep(second, at)).toBe(true);
+    expect(openPageDraft(storage, ...id, saved, "b").recovered?.draft).toEqual(second);
+    expect(openPageDraft(storage, ...id, second, "b").recovered?.draft).toEqual(first);
+    expect(openPageDraft(storage, id[0], id[1], `${id[2]}2`, saved).recovered).toBeUndefined();
+    expect(openPageDraft(storage, "other", id[1], id[2], saved).recovered).toBeUndefined();
+    const reopened = openPageDraft(storage, ...id, saved, "c");
+    expect(reopened.recovered?.draft).toEqual(first);
+    reopened.forget();
+    const last = openPageDraft(storage, ...id, saved);
+    expect(last.recovered?.draft).toEqual(second);
+    last.forget();
+    expect(storage.length).toBe(0);
+  });
+  it("retires a shared copy only if its contents still match, including after later typing", () => {
+    const storage = device();
+    const legacy = `publish:editor:1:${JSON.stringify(id)}`;
+    keepDraft(storage, legacy, first, at);
+    const editor = openPageDraft(storage, ...id, saved);
+    expect(editor.recovered?.draft).toEqual(first);
+    keepDraft(storage, legacy, second, at);
+    keepDraft(storage, draftKey(...id), second, at);
+    expect(editor.keep({ ...first, title: "After lunch" }, at)).toBe(true);
+    expect(storage.length).toBe(3);
+    editor.forget();
+    expect(recoverDraft(storage, legacy)?.draft).toEqual(second);
+    expect(recoverDraft(storage, draftKey(...id))?.draft).toEqual(second);
+    expect(storage.length).toBe(2);
+  });
+  it("leaves unreadable copies alone and reports when the device cannot keep the words", () => {
+    const missing = openPageDraft(undefined, ...id, saved);
+    expect(missing.keep(first, at)).toBe(false);
+    missing.forget();
+    const storage = device();
+    storage.setItem(draftKey(...id), "{");
+    const editor = openPageDraft(storage, ...id, saved);
+    expect(editor.recovered).toBeUndefined();
+    expect(editor.keep(first, at)).toBe(true);
+    expect(storage.getItem(draftKey(...id))).toBe("{");
+    storage.getItem = () => {
+      throw new Error("Blocked");
+    };
+    expect(openPageDraft(storage, ...id, saved).recovered).toBeUndefined();
+    expect(editor.keep(second, at)).toBe(false);
+    editor.forget();
+    expect(storage.length).toBe(2);
+  });
+  it("discards every tab's copy on request at sign-out and stops late writes", () => {
+    const storage = device();
+    const a = openPageDraft(storage, ...id, saved, "a");
+    const b = openPageDraft(storage, ...id, saved, "b");
+    a.keep(first, at);
+    b.keep(second, at);
+    keepDraft(storage, draftKey("other", id[1], id[2]), second, at);
+    try {
+      discardUnsavedKeys(id[0], storage);
+      expect(storage.length).toBe(1);
+      expect(a.keep(first, at)).toBe(false);
+      expect(b.keep(second, at)).toBe(false);
+      expect(openPageDraft(storage, "other", id[1], id[2], saved).recovered?.draft).toEqual(second);
+    } finally {
+      allowDeviceWrites({ webId: id[0] });
+    }
+  });
 });

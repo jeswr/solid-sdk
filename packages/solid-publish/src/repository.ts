@@ -85,6 +85,7 @@ export interface PublishRepository {
   listPages(site: StoredSite): Promise<ListingWithTrash<StoredPage>>;
   /** The earlier contents of one page, kept privately as WebPage documents. */
   listVersions(site: StoredSite, page: StoredPage, before?: string): Promise<VersionListing>;
+  /** The requested key is a preference. Open the returned URL after the folder is reserved. */
   createSite(key: string, data: SiteData): Promise<StoredSite>;
   saveSite(site: StoredSite, data: SiteData): Promise<StoredSite>;
   saveLook(site: StoredSite, data: LookData): Promise<StoredSite>;
@@ -374,18 +375,22 @@ export function publishRepository(
           .join("; ")}. Check this resource's access rules before publishing.`,
       );
   }
+  async function newContainer(
+    parent: string,
+    name: string,
+    privateSource: boolean,
+  ): Promise<string> {
+    const url = new URL(`${name}/`, parent).href;
+    const made = await storage.create(parent, null, { name, kind: "container" });
+    if (made.url !== url) throw new PublicationError("The pod returned a different file path.");
+    if (privateSource) await permissions(url, false);
+    return url;
+  }
   async function container(parent: string, name: string, privateSource = false): Promise<string> {
     const url = new URL(`${name}/`, parent).href;
+    if (await exists(url)) return url;
     try {
-      await storage.head(url);
-      return url;
-    } catch (error) {
-      if (!missing(error)) throw error;
-    }
-    try {
-      const made = await storage.create(parent, null, { name, kind: "container" });
-      if (made.url !== url) throw new PublicationError("The pod returned a different file path.");
-      if (privateSource) await permissions(url, false);
+      return await newContainer(parent, name, privateSource);
     } catch (error) {
       if (!(error instanceof StorageError && error.code === "conflict")) throw error;
       await storage.head(url);
@@ -820,12 +825,38 @@ export function publishRepository(
       invalid,
     });
   }
+  // The site document can be gone while a newer draft, a picture or public
+  // files remain. Reserve a new folder even if the listing missed a race.
+  async function newSiteFolder(key: string): Promise<string> {
+    const publicRoot = new URL("public/sites/", storage.root).href;
+    const taken = [
+      ...(await sourceMembers()).map(({ url }) => childKey(sourceRoot, url)),
+      ...(await members(publicRoot, async () => [])).map(({ url }) => childKey(publicRoot, url)),
+    ].filter((name) => name !== undefined);
+    // Recheck both addresses. A listing may be incomplete or another
+    // writer may just have taken the name. Try one fresh name in that case.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const name = uniqueSlug(key, taken);
+      taken.push(name);
+      const url = new URL(`${name}/`, sourceRoot).href;
+      if (await exists(url)) {
+        await assertOwnerOnly(url);
+        continue;
+      }
+      if (await exists(new URL(`${name}/`, publicRoot).href)) continue;
+      try {
+        return await newContainer(sourceRoot, name, true);
+      } catch (error) {
+        if (!(error instanceof StorageError && error.code === "conflict")) throw error;
+      }
+    }
+    throw changedElsewhere();
+  }
   async function createSite(key: string, data: SiteData): Promise<StoredSite> {
     assertSlug(key);
     assertKept({ data });
     validateSite(data);
-    await initialise();
-    const root = await container(sourceRoot, key, true);
+    const root = await newSiteFolder(key);
     const url = new URL("site.ttl", root).href;
     const made = await privateCreate(
       root,
@@ -1691,10 +1722,13 @@ export function publishRepository(
     assertKept(site, page);
     const open = Boolean(site.data.publicUrl) && !(await isClosed(site));
     await assertOwnerOnly(page.url);
-    if (page.changes) await assertOwnerOnly(changesUrl(site, page));
+    // A restored draft may still have the changes file that Restore copied
+    // into history. Only a fresh deletion can record that version.
+    const changes = await seenChanges(site, page);
+    if (changes) await assertOwnerOnly(changesUrl(site, page));
     const was = { page, open };
     const deleted = new Date();
-    const note = await receipt(page.url, await pageFiles(site, page));
+    const note = await receipt(page.url, await pageFiles(site, page, changes));
     if (page.data.status === "published")
       return { ...(await unpublish(site, page, { deleted, note })), was };
     await assertDraftIsPrivate(site, page);
@@ -1870,12 +1904,12 @@ export function publishRepository(
     });
     return files.filter((file) => file !== undefined);
   }
-  async function pageFiles(site: StoredSite, page: StoredPage) {
+  async function pageFiles(site: StoredSite, page: StoredPage, changes = page.changes) {
     const versions = await readAll<PageData>(await versionUrls(site, page), parsePage);
     if (versions.invalid.length)
       onWarning("Some earlier versions could not be read. They were kept in your storage.");
     const sources = [...versions.items];
-    if (page.changes) sources.push({ ...page.changes, url: changesUrl(site, page) });
+    if (changes) sources.push({ ...changes, url: changesUrl(site, page) });
     const own = new URL("images/", site.url).href;
     const pictures = new Set(
       [page, ...sources]
@@ -1918,10 +1952,15 @@ export function publishRepository(
     const note = page.data.deleted ? await recordedFiles(page) : await receipt(page.url, files);
     if (page.data.status === "published") current = await unpublish(site, page);
     else await assertDraftIsPrivate(site, page);
-    const left = await readChanges(changesUrl(site, page));
+    let left = await readChanges(changesUrl(site, page));
     // The original edits may still be here after a lost reply. A new edit must stay.
     const eligible = await recorded(page.url, note, left ? [...files, left] : files);
-    if (left && !eligible.includes(left)) throw changedElsewhere();
+    if (left && !eligible.includes(left)) {
+      // Before the claim, Restore can still recover the edit. After it,
+      // finish the recorded deletion and leave the reported file in place.
+      if (!page.erasing) throw changedElsewhere();
+      left = undefined;
+    }
     const removing = await claim(current.page, note);
     const images = new URL("images/", site.url).href;
     const pictures = eligible.filter(({ url }) => url.startsWith(images));

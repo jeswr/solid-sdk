@@ -5,6 +5,8 @@
 
 The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm workspace.
 
+Drive’s Trash is a private folder. Permanently deleting a Trash entry removes everything in its slot.
+
 ## Forms and Publish
 
 - In [Forms](src/apps/forms/README.md), add a picture to a question or to the top of a form.
@@ -18,11 +20,15 @@ The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm wor
   Permissions stays closed until you choose to make it public again.
 - In the editor, use Link or Button to add a web address or choose one of your forms that
   anyone can already answer. More opens Version history. Restoring an earlier version
-  saves a private draft. Update is a separate action.
-- Deleted pages and sites stay in Trash for 30 days. Restore brings back pages as drafts and
+  saves a private draft. Update is a separate action. Each tab keeps its own unsaved
+  writing on the device. Reopen the page to recover a copy. If the page changed in the
+  meantime, choose which version to keep. The previous saved draft remains in Version history.
+- Deleted pages and sites stay in Trash for at least 30 days. Automatic deletion waits for
+  storage to confirm that time has passed. Restore brings back pages as drafts and
   sites closed to readers. If permanent deletion is interrupted, use Finish deleting.
   Publish keeps files it cannot match to the versions recorded on deletion and reports their
-  addresses. Edits saved during deletion remain available in Version history after a restore.
+  addresses. A new site with the same name takes a fresh address if files remain.
+  Edits saved during deletion remain available in Version history after a restore.
   See [the publishing package](../../packages/solid-publish/README.md) for storage, version
   and access rules.
 

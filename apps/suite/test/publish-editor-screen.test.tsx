@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PageEditor } from "../src/apps/publish/components/page-editor";
 import { pageUrlFor } from "../src/apps/publish/lib/address";
-import { draftKey } from "../src/apps/publish/lib/editor";
+import { draftKey, editorDraft, keepDraft, recoverDraft } from "../src/apps/publish/lib/editor";
 import { PublishProvider, usePublish } from "../src/apps/publish/state/publish-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -26,7 +26,10 @@ vi.mock("@/shell/app-frame", () => ({
     </div>
   ),
 }));
-vi.mock("../src/apps/publish/components/site-preview", () => ({ PreviewDialog: () => null }));
+vi.mock("../src/apps/publish/components/site-preview", () => ({
+  PreviewDialog: () => null,
+  useSiteHtml: () => "<p>Preview</p>",
+}));
 vi.mock("../src/apps/publish/components/body-editor", () => ({ BodyEditor: BodyStandIn }));
 /** The real editor needs a layout; the browser specs drive it. */
 function BodyStandIn(props: {
@@ -456,4 +459,63 @@ it("takes the last words into Trash with the page, or deletes nothing", async ()
     expect(await trash()).toEqual([0, ["One, two"]]);
   });
   expect(localStorage.getItem(key())).toBeNull();
+});
+
+it("restores a version while keeping another tab's offline words and the prior saved draft", async () => {
+  await open();
+  await write("First version");
+  await flush();
+  await saved();
+  await write("Second version");
+  await flush();
+  await saved();
+  const before = await storedPage();
+  if (!before) throw new Error("Expected a saved page");
+  await choose("Version history");
+  const original = () =>
+    [...document.querySelectorAll<HTMLButtonElement>(".pub-history-list button")].find((one) =>
+      one.textContent?.includes("First version"),
+    );
+  await vi.waitFor(async () => {
+    await settle();
+    expect(original()).toBeTruthy();
+  });
+  await act(async () => original()?.click());
+  // The second tab finishes typing while the first tab is reading the history.
+  const offline = { ...editorDraft(before.data), body: "Still on the train" };
+  expect(keepDraft(localStorage, key(), offline, before.data.modified)).toBe(true);
+  await press("Restore as draft");
+  await vi.waitFor(async () => {
+    await settle();
+    expect(title().value).toBe("First version");
+  });
+  expect(recoverDraft(localStorage, key())?.draft.body).toBe(offline.body);
+  const [site] = (await repository.listSites()).items;
+  const restored = await storedPage();
+  if (!site || !restored) throw new Error("Expected the restored page");
+  const versions = await repository.listVersions(site, restored);
+  expect(versions.items.map(({ data }) => data.title)).toContain("Second version");
+  await close();
+  await open();
+  await conflict();
+  expect(host.querySelector("output")?.textContent).toBe(offline.body);
+  await press("Keep this version");
+  await saved();
+  expect((await storedPage())?.data.body).toBe(offline.body);
+});
+
+it("finishes a save without clearing a later draft placed on the device", async () => {
+  await open();
+  await write("Before");
+  await flush();
+  await saved();
+  const before = await storedPage();
+  if (!before) throw new Error("Expected a page");
+  await write("Changed here");
+  const offline = { ...editorDraft(before.data), title: "Changed in a different tab" };
+  expect(keepDraft(localStorage, key(), offline, before.data.modified)).toBe(true);
+  await flush();
+  await saved();
+  expect((await storedPage())?.data.title).toBe("Changed here");
+  expect(recoverDraft(localStorage, key())?.draft).toEqual(offline);
 });

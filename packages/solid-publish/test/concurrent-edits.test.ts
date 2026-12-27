@@ -19,6 +19,46 @@ async function opened(keepVersions: boolean) {
 }
 
 describe.each([true, false])("private changes with ordinary history enabled %s", (keepVersions) => {
+  it("records recovered changes on a fresh deletion and keeps later edits for restore", async () => {
+    const { repo, site, page, open, wrap, storage, warning } = await opened(keepVersions);
+    const before = await repo.saveChanges(site, page, {
+      ...page.data,
+      body: "Selected words",
+      modified: offsetDate(1000),
+    });
+    const url = before.changes?.url as string;
+    const first = open(
+      wrap({
+        async write(at, body, options) {
+          if (at === page.url)
+            await repo.saveChanges(site, before, {
+              ...page.data,
+              body: privateWords,
+              modified: offsetDate(2000),
+            });
+          return storage.write(at, body, options);
+        },
+      }),
+    );
+    const gone = await first.trashPage(site, before);
+    const current = gone.site;
+    const retained = (await storage.head(url)).etag;
+    await expect(open().deletePage(current, gone.page)).rejects.toThrow(/another tab/);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining(url));
+    expect((await storage.head(url)).etag).toBe(retained);
+    const draft = await open().restorePage(current, gone.page);
+    const history = (await open().listVersions(current, draft)).items;
+    expect(history.map(({ data }) => data.body)).toContain(privateWords);
+    expect(draft.data.body).toBe("Selected words");
+    const next = await open().trashPage(current, draft);
+    const reopened = open();
+    const [again] = (await reopened.listPages(current)).trash;
+    expect(again?.etag).toBe(next.page.etag);
+    await reopened.deletePage(current, again as StoredPage);
+    expect((await open().listPages(current)).trash).toEqual([]);
+    for (const at of [page.url, url, ...history.map(({ url }) => url)])
+      await expect(storage.head(at)).rejects.toMatchObject({ code: "not-found" });
+  });
   it.each([
     "trashPage",
     "unpublish",

@@ -4,7 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fadedIn } from "./axe-results";
-import { savedSnapshot } from "./demo-storage";
+import { editSavedPod, savedSnapshot } from "./demo-storage";
 import { capture, demo, localOnly } from "./forms-publish";
 import { historySettled } from "./history";
 
@@ -208,7 +208,8 @@ test("the list copies and deletes forms, and the samples have answers", async ({
     await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
   }
   await page.goto("/forms?view=trash");
-  await expect(help).toContainText("3 answers · Deleted for good on");
+  await expect(help).toContainText("3 answers · Deleted for good on or after");
+  await capture(page, "forms-trash-dates");
   await accessible(page);
   await button(page, "Delete forever: Copy of Can you help at the open day?").click();
   await expect(page.getByRole("alertdialog")).toContainText("This can't be undone");
@@ -860,4 +861,109 @@ test("Enter chooses a single matching contact and the author still decides wheth
   await accessible(page);
   await fits(page);
   await capture(page, "people");
+});
+
+test("keeps the picture available for Undo while the picture cannot be read", async ({ page }) => {
+  await start(page, /^Blank form/);
+  await page.getByTestId("picture-top of the form").setInputFiles(await phonePhoto(page));
+  await page.getByLabel("What the picture shows", { exact: true }).fill("A teal banner");
+  await saved(page);
+
+  // The demo pod runs in this tab. Fail only its picture GET, leaving HEAD
+  // and DELETE as well as the form and its permission checks available.
+  await page.addInitScript(() => {
+    window.Response = class extends Response {
+      constructor(body?: BodyInit | null, init?: ResponseInit) {
+        const headers = new Headers(init?.headers);
+        if (
+          body &&
+          headers.has("x-solid-demo-access-control") &&
+          headers.get("content-type")?.startsWith("image/") &&
+          sessionStorage.getItem("picture-read") !== "ready"
+        ) {
+          super(null, { status: 503 });
+        } else super(body, init);
+      }
+    };
+  });
+  await page.reload();
+  await expect(button(page, "Try the picture again")).toBeVisible();
+  await button(page, "Remove picture: top of the form").click();
+  const notice = page.getByText("The picture is still in storage.", { exact: false });
+  await expect(notice).toBeVisible();
+  await capture(page, "picture-undo");
+  await fits(page);
+  await accessible(page);
+  await page.evaluate(() => sessionStorage.setItem("picture-read", "ready"));
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await saved(page);
+  await expect(notice).toBeHidden();
+  await expect(page.getByAltText("A teal banner")).toBeVisible();
+  await page.reload();
+  await expect(page.getByAltText("A teal banner")).toBeVisible();
+});
+
+test("shows where a newer picture stayed after permanent deletion", async ({ page }) => {
+  await start(page, /^Blank form/);
+  await page.getByLabel("Form title", { exact: true }).fill("Bird count");
+  await page.getByTestId("picture-top of the form").setInputFiles(await phonePhoto(page));
+  await page.getByLabel("What the picture shows", { exact: true }).fill("Teal");
+  await saved(page);
+  await list(page);
+  await button(page, "More for Bird count").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText(/^(Moved|Deleted) “Bird count”/)).toBeVisible();
+  const found = (await savedSnapshot(page)).resources.find(
+    ([url]) => url.includes("-pictures/") && !url.endsWith(".acl"),
+  );
+  if (!found) throw new Error("Expected a stored picture");
+  const address = found[0];
+  const etag = '"new-picture"';
+  const body = new Uint8Array((await phonePhoto(page, "red")).buffer);
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, file]) => [
+      url,
+      url === address ? { ...file, body, etag, modified: Date.now() } : file,
+    ]),
+  }));
+  await page.goto("/forms?view=trash");
+  await button(page, "Delete forever: Bird count").click();
+  await button(page, "Delete forever").click();
+  await expect(page.getByText("Forms kept items it could not verify")).toBeVisible();
+  await expect(page.getByText(new URL(address).pathname, { exact: true })).toBeInViewport();
+  expect((await savedSnapshot(page)).resources.find(([url]) => url === address)?.[1].etag).toBe(
+    etag,
+  );
+  await fits(page);
+  await capture(page, "forms-kept-picture");
+});
+
+test("keeps the corrected answer when another tab saves during confirmation", async ({ page }) => {
+  await list(page);
+  await page.goto("/forms?form=open-day-helpers.ttl&view=answers&show=table");
+  const row = page.getByRole("row").filter({ hasText: "Priya" });
+  await row.getByRole("button", { name: /^Delete answer/ }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toBeVisible();
+  const path = "/forms/open-day-helpers-answers/answer-2.ttl";
+  const etag = '"corrected-answer"';
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, file]) => {
+      if (!url.endsWith(path)) return [url, file];
+      const text = new TextDecoder().decode(file.body);
+      const body = new TextEncoder().encode(text.replace("Priya", "Priti"));
+      return [url, { ...file, body, etag }];
+    }),
+  }));
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Forms kept items it could not verify")).toBeVisible();
+  await expect(page.getByText(/open-day-helpers-answers\/answer-2\.ttl$/)).toBeInViewport();
+  await expect(page.getByRole("table")).toContainText("Priti");
+  expect((await savedSnapshot(page)).resources.find(([url]) => url.endsWith(path))?.[1].etag).toBe(
+    etag,
+  );
+  await fits(page);
+  await capture(page, "forms-kept-answer");
 });

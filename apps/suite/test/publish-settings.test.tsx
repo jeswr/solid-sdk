@@ -13,12 +13,14 @@ import { preparePicture } from "../src/apps/publish/components/prepare-picture";
 import { SiteCard } from "../src/apps/publish/components/publish-app";
 import { lookValue, startLook } from "../src/apps/publish/components/site-look";
 import { SiteDialog } from "../src/apps/publish/components/site-settings";
+import { TrashView } from "../src/apps/publish/components/trash-view";
+import { formatDay } from "../src/lib/dates";
 
 const pod = vi.hoisted(() => ({
   repository: { publicUrl: () => "https://storage.example/public/sites/test/" },
-  session: { displayName: "Author", fetch: vi.fn() },
-  snapshot: { closed: [], sites: [], trash: { sites: [] } },
-  workspace: { settings: vi.fn(), addPicture: vi.fn() },
+  session: { displayName: "Author", storageUrl: "https://storage.example/", fetch: vi.fn() },
+  snapshot: { closed: [], sites: [], trash: { sites: [] as StoredSite[] } },
+  workspace: { settings: vi.fn(), addPicture: vi.fn(), createSite: vi.fn() },
 }));
 vi.mock("../src/apps/publish/state/publish-context", () => ({ usePublish: () => pod }));
 vi.mock("../src/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
@@ -42,9 +44,21 @@ const site: StoredSite = {
 };
 afterEach(() => {
   cleanup();
+  pod.snapshot.trash.sites = [];
   vi.resetAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("shows the recorded deletion and the minimum stay when the device was a month behind", () => {
+  const deleted = new Date(Date.now() - 31 * 86_400_000);
+  pod.snapshot.trash.sites = [{ ...site, data: { ...site.data, deleted } }];
+  render(<TrashView />);
+  const trash = screen.getByRole("list", { name: "Trash" });
+  expect(trash.textContent).toContain(`Site · Deleted ${formatDay(deleted)}`);
+  expect(trash.textContent).not.toContain("Kept until");
+  expect(screen.getByText(/at least 30 days/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Restore Winter" })).toBeTruthy();
 });
 
 it("shows completed links during editing and accepts ordinary web, email and phone addresses", () => {
@@ -70,6 +84,26 @@ it("shows completed links during editing and accepts ordinary web, email and pho
   expect(ready.problem).toBe("pub-link-3-href");
   draft.links[3] = { id: 3, label: "", href: "example.org" };
   expect(lookValue(draft).problem).toBe("pub-link-3-label");
+});
+
+it("opens a new site only at the reserved address and keeps the name through a retry", async () => {
+  const created = vi.fn();
+  const result = Promise.withResolvers<boolean>();
+  const reserved = { url: site.url, saved: result.promise };
+  pod.workspace.createSite
+    .mockReturnValueOnce({ url: site.url, saved: Promise.resolve(false) })
+    .mockReturnValueOnce(reserved);
+  render(<SiteDialog created={created} open close={vi.fn()} />);
+  const name = screen.getByLabelText("Site name") as HTMLInputElement;
+  fireEvent.change(name, { target: { value: "Winter" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create site" }));
+  await screen.findByText(/Couldn't create the site/);
+  expect(name.value).toBe("Winter");
+  fireEvent.click(screen.getByRole("button", { name: "Create site" }));
+  expect(created).not.toHaveBeenCalled();
+  reserved.url = new URL("../winter-2/site.ttl", site.url).href;
+  result.resolve(true);
+  await waitFor(() => expect(created).toHaveBeenCalledWith(reserved.url));
 });
 
 it("keeps all the author's settings on a failed save and retries the same appearance", async () => {

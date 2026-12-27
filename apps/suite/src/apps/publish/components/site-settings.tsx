@@ -100,11 +100,14 @@ export function SiteDialog({
             siteUrl={site?.url ?? siteUrlFor(session.storageUrl, "new-site")}
             label={site ? "Save settings" : "Create site"}
             cancel={close}
-            submit={(data) => {
+            submit={async (data) => {
               const used = [...snapshot.sites, ...snapshot.trash.sites].map((entry) =>
                 siteKeyOf(entry.url),
               );
-              created?.(workspace.createSite(uniqueSlug(data.name, used), data).url);
+              const site = workspace.createSite(uniqueSlug(data.name, used), data);
+              if (!(await site.saved)) return false;
+              created?.(site.url);
+              return true;
             }}
           />
         )}
@@ -134,7 +137,7 @@ function SiteFields({
   initial: SiteData;
   pages: readonly StoredPage[];
   siteUrl: string;
-  submit: (value: SiteData) => void;
+  submit: (value: SiteData) => Promise<boolean>;
   label: string;
   cancel: () => void;
 }) {
@@ -188,9 +191,12 @@ function SiteFields({
     }
     try {
       const data = validateSite({ ...value, name: value.name.trim(), modified: new Date() });
-      if (!from) return submit(data);
       setSaving(true);
-      if (await workspace.settings(siteUrl, data, { from, ...(edited && { look }) })) cancel();
+      if (!from) {
+        if (!(await submit(data)))
+          setError("Couldn't create the site. Your settings are still here.");
+      } else if (await workspace.settings(siteUrl, data, { from, ...(edited && { look }) }))
+        cancel();
       else setError("Couldn't save all your settings. Your changes are still here.");
     } catch {
       setError("Check the name and who it is written by, then try again.");
