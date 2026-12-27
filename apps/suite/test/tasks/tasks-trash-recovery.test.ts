@@ -922,3 +922,63 @@ it("gives a surviving original a new version when its old one isn't known", asyn
   // Trying again after a lost reply finds that version and leaves it alone.
   expect((await createOnce(io, document, revision)).etag).toBe(saved.etag);
 });
+
+describe("a tab closed between the deletes", () => {
+  async function abandoned(kind: "task" | "project") {
+    const made = await home();
+    const { pod, store, task, project, root } = made;
+    const source = await store.readTask(task.url);
+    const tracker = await store.readProject(project.url);
+    let late: { url: string; etag: string | null } | undefined;
+    pod.intercept = ({ method, url, headers }) => {
+      if (!late && method === "DELETE" && url === root.url)
+        late = { url, etag: new Headers(headers).get("if-match") };
+      return late ? new Promise<Response>(() => {}) : undefined;
+    };
+    void (
+      kind === "task"
+        ? store.deleteTask(source, { trash: true })
+        : store.deleteProject(tracker, { trash: true })
+    ).catch(() => {});
+    await vi.waitFor(() => expect(late).toBeDefined());
+    pod.intercept = undefined;
+    return { ...made, late: () => late };
+  }
+  /** A new visit, by a device's clock and the pod's own. */
+  function visit(pod: Awaited<ReturnType<typeof home>>["pod"], device: number, server = device) {
+    const at = (count: number) => new Date(+now + count * 60_000);
+    for (const url of pod.files.keys()) if (url.startsWith(bin)) pod.modified.set(url, now);
+    pod.intercept = ({ method, url }) => {
+      if (method === "PUT" && url.startsWith(`${bin}.clock-`)) pod.modified.set(url, at(server));
+      return undefined;
+    };
+    return frameStore(pod, () => at(device));
+  }
+
+  it.each(["task", "project"] as const)("gives the %s back once it is clear", async (kind) => {
+    const { pod, task, root, late } = await abandoned(kind);
+    // The device says an hour has passed. The pod's own clock doesn't agree yet.
+    const soon = visit(pod, 60, 1);
+    expect((await soon.loadTrash()).items[0]?.phase).toBe("deleting");
+    const fresh = visit(pod, 20);
+    const [item] = (await fresh.loadTrash()).items;
+    if (!item) throw new Error("Missing backup");
+    expect(item.phase).toBe("interrupted");
+    await fresh.restoreFromTrash(item);
+    // The first tab's last DELETE can still arrive: it no longer matches.
+    const { url, etag } = late() ?? { url: "", etag: null };
+    expect(url).toBe(root.url);
+    await pod.fetch(url, { method: "DELETE", headers: { "if-match": etag ?? "" } });
+    expect(pod.files.get(task.url)?.body).toContain("Order seeds");
+    expect(pod.files.has(root.url)).toBe(true);
+  });
+
+  it("lets the project be deleted again", async () => {
+    const { pod, project } = await abandoned("project");
+    const fresh = visit(pod, 20);
+    await fresh.loadTrash();
+    await fresh.deleteProject(await fresh.readProject(project.url), { trash: true });
+    expect(pod.files.has(project.url)).toBe(false);
+    expect((await fresh.loadTrash()).items).toHaveLength(1);
+  });
+});

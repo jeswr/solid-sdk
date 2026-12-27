@@ -24,7 +24,8 @@ for (const locale of ["ar", "en-GB"])
       const dialog = await openNote(page, "Book club");
       const tools = dialog.getByRole("toolbar", { name: "Note formatting" });
       const first = tools.getByRole("button", { name: "Checklist", exact: true });
-      const next = tools.getByRole("button", { name: "Bullet list", exact: true });
+      // A phone has no room for every button, so which one is second differs.
+      const next = tools.locator("button:enabled").nth(1);
       const last = tools.locator("button:enabled").last();
       const rtl = locale === "ar";
       await expect(page.locator("html")).toHaveAttribute("dir", rtl ? "rtl" : "ltr");

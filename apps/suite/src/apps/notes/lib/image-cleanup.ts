@@ -596,7 +596,7 @@ export class NoteImageCleanup {
       if (!isOnline()) return { ...result, stopped: "offline" };
       throw error; // No delete has started, so a failed rescan cannot lose partial counts.
     }
-    for (const [index, image] of plan.images.entries()) {
+    for (const image of plan.images) {
       if (!isOnline()) return { ...result, stopped: "offline" };
       if (!unused.has(image.url)) {
         result.kept++;
@@ -610,10 +610,11 @@ export class NoteImageCleanup {
           result.kept++;
           continue;
         }
-        // The full scan covers the first file. A previous deletion may have taken
-        // long enough for another device to create a note or edit an existing one.
+        if (!isOnline()) return { ...result, stopped: "offline" };
+        // The walk through the pod, or a previous deletion, may have taken long
+        // enough for another device to create a note or edit an existing one.
         // Re-list as well as re-read so that new notes and moves are covered.
-        const docs = index ? (await this.notes(1, isOnline)).docs : [];
+        const { docs } = await this.notes(1, isOnline);
         const queued = await this.waiting(waiting);
         if (!isOnline()) return { ...result, stopped: "offline" };
         const drafts = [...this.draftTexts(), ...inUse()];

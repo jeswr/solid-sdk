@@ -37,6 +37,9 @@ export function noCopy(error: unknown) {
   throw error;
 }
 
+/** A deletion still unfinished after this long has lost the tab it ran in. */
+const ABANDONED_MS = 15 * 60 * 1000;
+
 export type TrashContents = NonNullable<Awaited<ReturnType<typeof readTrashCopy>>>;
 type SavedCopy = Resource & { fresh?: boolean };
 
@@ -472,10 +475,11 @@ export class TrashStore {
         if (read.reason instanceof ModelError && read.reason.status === 403) forbidden = true;
       }
     }
+    await this.releaseAbandoned(items);
     const old = items.filter(({ deletedAt, phase }) => !phase && isExpired(deletedAt, +this.now()));
     const removed = new Set<string>();
     if (old.length) {
-      const expired = await this.longThere(old).catch(() => []);
+      const expired = await this.longThere(old, isExpired).catch(() => []);
       for (const item of expired) {
         try {
           await this.purge(item, clean);
@@ -494,9 +498,29 @@ export class TrashStore {
     };
   }
 
+  /** A tab closed between its deletes leaves a copy nobody can finish, restore or
+   * purge. Reopen it. It is not settled: a delete may still be on its way, so a
+   * restore gives every document a new version. */
+  private async releaseAbandoned(items: DeletedItem[]) {
+    const abandoned = (at: Date, now: number) => now - +at >= ABANDONED_MS;
+    const stuck = items.filter(
+      ({ deletedAt, phase }) => phase === "deleting" && abandoned(deletedAt, +this.now()),
+    );
+    if (!stuck.length) return;
+    for (const item of await this.longThere(stuck, abandoned).catch(() => [])) {
+      try {
+        const { resource } = await this.read(item.url, item);
+        const saved = await changeTrashState(this.io, resource, { phase: "interrupted" });
+        Object.assign(item, { etag: saved.etag, phase: "interrupted" });
+      } catch {
+        // Its own tab finished after all, or the pod is away. Look again next time.
+      }
+    }
+  }
+
   /** Compare two times from the same pod listing. Neither a fast device nor a clock
    * correction on its own can erase a recently deleted task. */
-  private async longThere(old: DeletedItem[]) {
+  private async longThere(old: DeletedItem[], passed: (at: Date, now: number) => boolean) {
     const clock = `${this.folder}.clock-${crypto.randomUUID()}.ttl`;
     await this.protect(this.folder);
     const marker = await this.io.write(clock, new Store(), { create: true });
@@ -507,7 +531,7 @@ export class TrashStore {
       const now = times.get(clock);
       return old.filter(({ url }) => {
         const at = times.get(url);
-        return at !== undefined && now !== undefined && isExpired(new Date(at), now);
+        return at !== undefined && now !== undefined && passed(new Date(at), now);
       });
     } finally {
       await this.drop(marker).catch(() => {});

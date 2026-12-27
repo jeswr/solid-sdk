@@ -43,6 +43,10 @@ export function NewLabelField({
         <Button
           type="button"
           variant="outline"
+          // Leaving the field would add the label first, and move this button.
+          onMouseDown={(event) => {
+            if (event.button === 0 && name.trim()) event.preventDefault();
+          }}
           onClick={() => {
             onAdd();
             input.current?.focus();

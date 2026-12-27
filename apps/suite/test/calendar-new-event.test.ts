@@ -76,6 +76,11 @@ describe("an event made from an email", () => {
     onTestFinished(() => void vi.unstubAllGlobals());
     const mine = { name: "Lunch", description: `At noon?\n\n${line}` };
     expect(withoutEmail(mine)).toEqual({ name: "Lunch", description: undefined });
+    // A note typed under Mail's line used to send the whole email to the guests.
+    expect(withoutEmail({ ...mine, description: `At noon?\n\n${line}\nBring a coat` })).toEqual({
+      name: "Lunch",
+      description: undefined,
+    });
     const plain = { name: "Lunch", description: "Bring a coat" };
     expect(withoutEmail(plain)).toBe(plain);
   });

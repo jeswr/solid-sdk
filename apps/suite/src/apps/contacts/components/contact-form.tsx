@@ -28,7 +28,7 @@ import {
 import { Link2, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { type FieldErrors, type FieldPath, useFieldArray, useForm } from "react-hook-form";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
@@ -304,6 +304,11 @@ function ContactDraft({
     pendingLabel.current = text.trim();
     setLabelText(text);
     setLabelError("");
+  };
+  /** Leaving the label field adds its label, which moves these buttons away from under a press. */
+  const holdLabelField = (event: MouseEvent<HTMLButtonElement>) => {
+    if (event.button === 0 && pendingLabel.current) event.preventDefault();
+    else keepKeyboard(event);
   };
   const addLabel = () => {
     const name = pendingLabel.current;
@@ -950,12 +955,12 @@ function ContactDraft({
             )}
             <Button
               type="submit"
-              onMouseDown={keepKeyboard}
+              onMouseDown={holdLabelField}
               aria-disabled={form.formState.isSubmitting}
             >
               {form.formState.isSubmitting ? "Saving…" : "Save contact"}
             </Button>
-            <Button variant="outline" type="button" onMouseDown={keepKeyboard} onClick={cancel}>
+            <Button variant="outline" type="button" onMouseDown={holdLabelField} onClick={cancel}>
               Cancel
             </Button>
           </div>

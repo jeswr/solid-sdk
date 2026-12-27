@@ -441,6 +441,9 @@ test.describe("organising and being invited", () => {
     await expect(replies).toContainText("Guests can see who's coming");
     await saved(page);
     await page.getByRole("button", { name: "Add yourself", exact: true }).click();
+    // Servers date replies to the second. One from the very second the list began may be from
+    // before guests were told of it, so it is left out.
+    await page.waitForTimeout(1_500);
     await page.getByRole("button", { name: "Add me", exact: true }).click();
     await expect(page.getByText("You're on the list", { exact: true })).toBeVisible();
     await expect(replies).toContainText("Alice Wilder");

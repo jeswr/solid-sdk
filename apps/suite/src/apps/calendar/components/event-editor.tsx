@@ -1158,6 +1158,7 @@ function EventEditor({
     </Button>
   );
   const mailLink = mailSource && emailSource(data.description);
+  const fromEmail = withoutEmail(data) !== data;
   const description = (
     <div className="cal-field">
       <label htmlFor="cal-event-description">Description</label>
@@ -1261,7 +1262,7 @@ function EventEditor({
           <div className="cal-field">
             <p id="cal-email-text-hint" className="cal-muted">
               Anyone who can see your calendar can read this text and see the link.{" "}
-              {mailLink && "Guests don't get them. "}
+              {fromEmail && "Guests don't get them. "}
               {!item.url && message.endsWith("…") && "Only the start of the email is here."}
             </p>
             <label htmlFor="cal-email">Email text</label>
@@ -1302,7 +1303,7 @@ function EventEditor({
             focusGuests={focusGuests}
             message={guestNote}
             byEmail={byEmail}
-            fromEmail={Boolean(mailLink)}
+            fromEmail={fromEmail}
           />
         )}
         <details

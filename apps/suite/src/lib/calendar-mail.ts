@@ -19,7 +19,13 @@ export function emailSource(description = "", origin = window.location.origin) {
   };
 }
 
-/** An email is for the person's calendar. Guests get neither its words nor the link to it. */
+/** Mail's line, wherever the person's own notes have moved it. */
+const FROM_MAIL = /^(?:From this email|Open the email): \S*\/mail\/t\/[\w-]+\s*$/m;
+
+/**
+ * An email is for the person's calendar. Guests get neither its words nor the link to it. Notes
+ * typed around the email can't be told from it, so they stay in the calendar too.
+ */
 export function withoutEmail<T extends { description?: string | undefined }>(event: T): T {
-  return emailSource(event.description) ? { ...event, description: undefined } : event;
+  return FROM_MAIL.test(event.description ?? "") ? { ...event, description: undefined } : event;
 }

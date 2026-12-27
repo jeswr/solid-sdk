@@ -266,7 +266,8 @@ it("dry-runs count/size without mutations, then conditionally deletes an unrefer
       },
     ],
   ]);
-  // The strict look at Notes and Docs, then the walk over every folder there is in the pod.
+  // The strict look at Notes and Docs, the walk over every folder there is in the pod, then
+  // Notes and Docs once more right before the file goes.
   expect(http.mock.calls.map(([url]) => String(url)).filter((url) => url.endsWith("/"))).toEqual([
     `${POD}notes/`,
     `${POD}notes/archive/`,
@@ -279,6 +280,11 @@ it("dry-runs count/size without mutations, then conditionally deletes an unrefer
     `${POD}notes/.trash/`,
     `${POD}notes/archive/`,
     MEDIA,
+    `${POD}notes/`,
+    `${POD}notes/archive/`,
+    `${POD}notes/.trash/`,
+    `${POD}docs/`,
+    `${POD}pod-docs/`,
   ]);
   for (const [, init] of http.mock.calls) expect(init?.redirect).toBe("manual");
 });
@@ -583,7 +589,7 @@ it("rescans every note once before the batch and only deletes images from the pl
   expect(await store.imageCleanup.delete(plan)).toEqual({ deleted: 2, kept: 0, failed: 0 });
   expect(deletes(http).map(([url]) => url)).toEqual(plan.images.map((image) => image.url));
   // Keep the exact whole-pod pass before the batch. Require a fresh pass over
-  // the five Notes and Docs folders and all three notes before the next DELETE.
+  // the five Notes and Docs folders and all three notes before every DELETE.
   const reads = http.mock.calls.slice(
     0,
     http.mock.calls.findIndex(([, init]) => init?.method === "HEAD"),
@@ -595,6 +601,7 @@ it("rescans every note once before the batch and only deletes images from the pl
   expect(http.mock.calls).toEqual([
     ...reads,
     heads[0],
+    ...reads.slice(0, 8),
     removals[0],
     heads[1],
     ...reads.slice(0, 8),
@@ -1329,4 +1336,22 @@ it("asks nothing of files that their folder lists as pictures", async () => {
   );
   expect(urls(await store.imageCleanup.scan())).toEqual([IMAGE]);
   expect(http.mock.calls.filter(([url]) => String(url).startsWith(`${photos}`))).toHaveLength(1);
+});
+
+it("keeps a picture that a note starts using during the walk through the pod", async () => {
+  const { store, pod, override, addNote } = await fixture();
+  const other = `${POD}other/readme.txt`;
+  await pod.fetch(other, { method: "PUT", headers: { "content-type": "text/plain" }, body: "Hi" });
+  const plan = await store.imageCleanup.scan();
+  let linked = false;
+  override.mockImplementation(async (url, init) => {
+    if (!linked && url === other && (init?.method ?? "GET") === "GET") {
+      linked = true;
+      await addNote(`${POD}notes/album.ttl`, img(IMAGE));
+    }
+    return undefined;
+  });
+  expect(await store.imageCleanup.delete(plan)).toMatchObject({ deleted: 0, kept: 1 });
+  expect(linked).toBe(true);
+  expect((await pod.fetch(IMAGE)).status).toBe(200);
 });

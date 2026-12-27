@@ -116,6 +116,8 @@ export function EventGuests({
         className="cal-email-guest"
         size="sm"
         variant="outline"
+        // Leaving the field closes its suggestions, and would move this button from under a press.
+        onMouseDown={(event) => event.button === 0 && event.preventDefault()}
         onClick={() => {
           if (!listed) setGuests({ people, emails: [...emails, email] });
           setQuery("");

@@ -209,7 +209,9 @@ export function Composer({
     if (hasWords(own)) return { fields: own };
     const [returned] = readReturned(unsavedKey);
     if (returned) return { fields: returned };
-    const key = modal && suggestionKey(place, false);
+    // Mail opens its suggestions over the Inbox, so what was typed there is found from both.
+    const inInbox = project.url === cache.inboxUrl && !parent && !sectionId && !day;
+    const key = (modal || inInbox) && suggestionKey(draftKey(webId, "quick-add"), false);
     return key ? { key, fields: readDraft(key) } : { fields: {} };
   });
   const restored = opened.fields;
