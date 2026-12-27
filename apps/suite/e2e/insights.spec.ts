@@ -54,6 +54,12 @@ const chooseComparison = async (page: Page, label: string, option: string) => {
   await expect.poll(entry).toBe(before);
 };
 
+/** A saved Health dialog can still be closing its phone history entry. */
+const healthSaved = async (page: Page) => {
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  await historySettled(page);
+};
+
 test("a source turned off is not read, stays off after a reload, and comes back", async ({
   page,
 }) => {
@@ -387,7 +393,7 @@ for (const [choice, pattern] of [
     await dialog.getByRole("button", { name: "Save units", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator(".hlt-latest")).toContainText(pattern);
-    await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+    await healthSaved(page);
     await page.goto("/insights");
     const tile = page
       .getByRole("listitem")
@@ -400,8 +406,7 @@ for (const [choice, pattern] of [
     await expect(trend).not.toContainText(" kg");
     await noOverflow(page);
     await page.goto("/insights/explore");
-    await page.getByRole("combobox", { name: "With", exact: true }).click();
-    await page.getByRole("option", { name: "Weight", exact: true }).click();
+    await chooseComparison(page, "With", "Weight");
     const plot = page.getByRole("group", { name: /and Weight plot/ });
     await plot.getByRole("button").first().focus();
     await page.keyboard.press("End");
@@ -518,6 +523,7 @@ test("Overview and Trends count recorded days against the goals saved in Health"
   await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByText(/to go to 30,007/)).toBeVisible();
+  await healthSaved(page);
   await page.goto("/insights");
   const week = page.getByRole("region", { name: "Last seven days" });
   await expect(week).toContainText("Current goal of 30,007 steps");
@@ -628,7 +634,7 @@ test("reads older Health days on request and opens the same year offline", async
     await dialog.getByRole("button", { name: "Save measurement", exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText("Measurement saved", { exact: true }).last()).toBeVisible();
-    await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+    await healthSaved(page);
   }
   await page.goto("/insights/trends?period=150&health.weight=2026-02-02");
   const chart = page.getByRole("region", { name: "Weight", exact: true });
