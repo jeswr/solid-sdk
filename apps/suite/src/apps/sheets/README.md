@@ -236,8 +236,11 @@ When Write is withdrawn while editing, the grid locks and the unsaved edits stay
 "Keep my changes as a copy", which writes a new workbook in the person's own storage, and a
 download. The same is offered when the workbook is opened again later and this device still holds
 edits its owner's pod never received (`showUnsentEdits` in `lib/collaboration/device-copies.ts`):
-they are shown in the view-only grid, and this device drops them once they are in a copy. Only
-cells are held between visits. A workbook the account can no longer read at all shows an error,
+they are shown in the view-only grid, and this device drops them once they are in a copy.
+If an offline import added cells on a sheet missing from both the saved layout and the
+owner's log, it opens as “Recovered sheet 1”. The cell log lacks the original tab name.
+The saved copy must include the sheets and their cells before the local edits can be cleared.
+A workbook the account can no longer read at all shows an error,
 and its edits stay on the device until it can.
 
 Opening someone else's workbook does not change its file. One made before workbooks had an instance

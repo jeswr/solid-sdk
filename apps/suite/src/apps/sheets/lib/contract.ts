@@ -181,8 +181,8 @@ export interface WorkbookService {
     snapshot: Snapshot,
     readOnly: boolean,
   ): Promise<WorkbookCollaboration | undefined>;
-  /** Only the edits present at the start of a copy, once the copy has succeeded. */
-  dropUnsent?(container: string, copied?: Promise<OpenedWorkbook>): Promise<void>;
+  /** Only the edits present at the start of a successful copy. False if edits had to stay here. */
+  dropUnsent?(container: string, copied?: Promise<OpenedWorkbook>): Promise<boolean | undefined>;
   /** `<storage>/sheets/` */
   readonly root: string;
   /** The signed-in account, which scopes this browser's offline copies. */

@@ -105,14 +105,17 @@ export async function clearCopiedEdits(
       return new Promise<boolean>((resolve, reject) => {
         const tx = db.transaction(["updates", "custom"], "readwrite");
         const updates = tx.objectStore("updates");
+        const notes = tx.objectStore("custom");
+        const metadata = notes.getAllKeys();
         const all = updates.getAll();
         const keys = updates.getAllKeys();
         let cleared = false;
         keys.onsuccess = () => {
+          // A replacement or a newer editor may now own a recovery state here.
+          if (metadata.result.some((key) => key !== "confirmed" && key !== "pending")) return;
           if (keys.result.some((key) => !Number.isSafeInteger(key) || Number(key) <= 0)) return;
           if (!coversUpdates(state, all.result)) return;
           updates.clear();
-          const notes = tx.objectStore("custom");
           notes.delete("confirmed");
           notes.delete("pending");
           cleared = true;

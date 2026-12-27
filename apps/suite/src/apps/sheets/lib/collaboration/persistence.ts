@@ -16,6 +16,7 @@ import {
   prepareLocalMirror,
   retireLocalMirror,
 } from "@jeswr/y-solid/local";
+import type { IWorkbookData } from "@univerjs/core";
 import * as Y from "yjs";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import { THERE_FOR_MS, watchAttention } from "../attention";
@@ -23,9 +24,21 @@ import type { Snapshot } from "../contract";
 import { SheetStorageError } from "../model/storage";
 import { holdCopy, whenCopyClosed } from "./copy-guard";
 import { showUnsentEdits } from "./device-copies";
+import { decodeCell } from "./formulas";
 import { type MergedSnapshot, mergeSnapshots } from "./merge";
 import { workbookInstances, workbookMirrorName } from "./mirror-name";
-import { type Axes, checkpoint, SEED_ORIGIN, seedSheets, sheetStates, snapshotAxes } from "./model";
+import {
+  type Axes,
+  axes,
+  axisIndex,
+  cells,
+  checkpoint,
+  SEED_ORIGIN,
+  sameCell,
+  seedSheets,
+  sheetStates,
+  snapshotAxes,
+} from "./model";
 
 export { workbookMirrorName };
 
@@ -122,10 +135,55 @@ export class WorkbookCollaboration {
   private rewatch: (() => void) | undefined;
   private mirror: IndexeddbPersistence | undefined;
   private instanceId: string | undefined;
+  private openedSheets = new Set<string>();
+  /** A view-only layout for sheets found only on this device. Never published to the owner. */
+  recoveredSnapshot?: Snapshot;
 
   /** The part of this instance that a copy can acknowledge, before its upload starts. */
   copiedEdits() {
-    return { id: this.instanceId, state: Y.encodeStateAsUpdate(this.doc) };
+    const changes = this.changes;
+    const positions = new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]));
+    return {
+      id: this.instanceId,
+      state: Y.encodeStateAsUpdate(this.doc),
+      included: (snapshot?: Snapshot) => {
+        if (
+          this.changes !== changes ||
+          this.doc.store.pendingStructs ||
+          this.doc.store.pendingDs ||
+          this.skippedUpdates
+        )
+          return false;
+        const copy = snapshot as unknown as IWorkbookData | undefined;
+        for (const [id, state] of sheetStates(this.doc)) {
+          // A direct acknowledgement without a separate workbook can only
+          // refer to the layout that was actually opened.
+          if (!copy) {
+            if (!this.openedSheets.has(id)) return false;
+            continue;
+          }
+          if (!copy.sheetOrder.includes(id) || !Object.hasOwn(copy.sheets, id)) return false;
+          const { rowIds, colIds } = positions.get(id) as Axes;
+          const rows = axisIndex(rowIds);
+          const cols = axisIndex(colIds);
+          for (const [key, stored] of cells(state)) {
+            const [r, c] = key.split("|");
+            const row = rows.get(r as string);
+            const col = cols.get(c as string);
+            if (
+              row === undefined ||
+              col === undefined ||
+              !sameCell(
+                copy.sheets[id]?.cellData?.[row]?.[col],
+                decodeCell(stored, copy, positions),
+              )
+            )
+              return false;
+          }
+        }
+        return true;
+      },
+    };
   }
   private confirmedVector = "AA==";
   /** Counts what the document takes in, so a flush with nothing new does not write it out again. */
@@ -484,6 +542,7 @@ export class WorkbookCollaboration {
   async open(snapshot: Snapshot) {
     this.requireOpen();
     if (typeof snapshot.id === "string") this.instanceId = snapshot.id;
+    this.openedSheets = new Set((snapshot as unknown as IWorkbookData).sheetOrder);
     // Sign-out can happen before the initial read or Web Lock resolves. Register
     // now so it can stop the open and wait for any local transactions to settle.
     if (this.webId) this.closed = registerOpenCopy(this.webId, () => this.destroy());
@@ -645,6 +704,7 @@ export class WorkbookCollaboration {
   /** Someone who could edit this workbook before may have edits here that it now refuses. */
   private async showUnsent(snapshot: Snapshot, confirmed?: Uint8Array) {
     if (!this.webId || !this.instance?.foreign || typeof snapshot.id !== "string") return;
+    const logged = new Set(sheetStates(this.doc).keys());
     this.unsent = await showUnsentEdits(
       this.webId,
       this.instance.workbook,
@@ -654,6 +714,24 @@ export class WorkbookCollaboration {
       this.provider,
       this.skippedUpdates ? undefined : confirmed,
     );
+    if (!this.unsent || !confirmed || this.skippedUpdates) return;
+    // Only a local addition can supply a missing tab. A sheet already in the
+    // owner's log may have been deliberately removed from the workbook.
+    const book = snapshot as unknown as IWorkbookData;
+    const sheets = { ...book.sheets };
+    const sheetOrder = [...book.sheetOrder];
+    const names = new Set(Object.values(sheets).map((sheet) => sheet.name?.toLowerCase()));
+    let number = 1;
+    for (const [id, state] of sheetStates(this.doc)) {
+      if (logged.has(id) || id in sheets) continue;
+      const { rowIds, colIds } = axes(state);
+      let name = `Recovered sheet ${number++}`;
+      while (names.has(name.toLowerCase())) name = `Recovered sheet ${number++}`;
+      sheetOrder.push(id);
+      sheets[id] = { id, name, rowCount: rowIds.length, columnCount: colIds.length, cellData: {} };
+    }
+    if (sheetOrder.length > book.sheetOrder.length)
+      this.recoveredSnapshot = { ...snapshot, sheets, sheetOrder } as unknown as Snapshot;
   }
 
   private async openMirror(snapshot: Snapshot) {
