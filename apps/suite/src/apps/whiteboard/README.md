@@ -25,6 +25,11 @@ A saved link opens its board directly, even if it is on a later page.
   second for a minute. Five quiet minutes slow this to ten seconds. The next wait starts
   when the previous check finishes. Returning to the tab checks immediately.
   A missing comments folder is checked again after ten seconds, sooner for an unsent post.
+- If the drawing's pod offers a [live relay](../../lib/live/README.md) and grants access,
+  people who opened the board with their accounts can see each other's pointers and
+  selections. The relay carries names, WebIDs, positions in board coordinates and a save
+  counter. A save prompts an immediate check of the drawing on the pod. Regular checks
+  continue. Anonymous visits, the demo and pods without a relay use no presence.
 - A commenter can start a conversation or reply. The folder grants read and append access.
   A name in a posted file cannot prove authorship. Whiteboard keeps those permissions
   and offers no way for a commenter to overwrite or remove a posted comment.

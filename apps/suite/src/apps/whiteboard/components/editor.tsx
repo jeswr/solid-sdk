@@ -84,6 +84,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type MouseEvent as ReactMouseEvent,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -91,6 +92,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { arrivedShapes } from "../lib/arrivals";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
@@ -182,6 +184,7 @@ import { ArrivalMarks } from "./arrival-marks";
 import { BoardMap } from "./board-map";
 import { BoardMarks } from "./board-marks";
 import { BoardMenu } from "./board-menu";
+import { BoardPresence } from "./board-presence";
 import { BoardComments, type OpenComment } from "./comments";
 import { EditorHeader, type ExportFormat } from "./editor-header";
 import { FindBar } from "./find-bar";
@@ -344,6 +347,7 @@ export function BoardEditor({
   readOnly = false,
   onShare,
   watch,
+  liveSession,
   joined,
   made,
   me,
@@ -383,6 +387,8 @@ export function BoardEditor({
   made?: Scene | undefined;
   /** Calls back when the board may have changed in the pod. */
   watch?: ((check: () => void) => () => void) | undefined;
+  /** Only after reading this drawing with the active account. */
+  liveSession?: PodSession | undefined;
   /** The WebID that comments are written as. Without one they can only be read. */
   me?: string | undefined;
   /** Whether the board is this person's own. */
@@ -523,8 +529,21 @@ export function BoardEditor({
     return () => clearTimeout(timer);
   }, []);
 
-  const callbacks = useRef({ onChange, retain, onCopy, onDeleted, onFailed });
-  callbacks.current = { onChange, retain, onCopy, onDeleted, onFailed };
+  const [saves, setSaves] = useState(0);
+  const [accessLost, setAccessLost] = useState(false);
+  const failed = (error: unknown) => {
+    if (
+      (error instanceof StorageError &&
+        ["forbidden", "unauthenticated", "not-found"].includes(error.code)) ||
+      (error instanceof Error &&
+        "status" in error &&
+        (error.status === 401 || error.status === 403))
+    )
+      setAccessLost(true);
+    onFailed?.(error);
+  };
+  const callbacks = useRef({ onChange, retain, onCopy, onDeleted, onFailed: failed });
+  callbacks.current = { onChange, retain, onCopy, onDeleted, onFailed: failed };
   // The pod may open while the board is already being drawn on.
   const pod = useRef(repository);
   pod.current = repository;
@@ -532,7 +551,12 @@ export function BoardEditor({
     const access: BoardAccess = {
       read: (url) => pod.current.read(url),
       version: async (board) => (await pod.current.version?.(board)) ?? board.etag,
-      save: (...args) => pod.current.save(...args),
+      save: async (...args) => {
+        const saved = await pod.current.save(...args);
+        // A refresh can also report "saved". Only an actual write should ask others to look.
+        setSaves((count) => count + 1);
+        return saved;
+      },
       replaced: (...args) => pod.current.replaced?.(...args),
     };
     return new BoardAutosave(
@@ -622,8 +646,13 @@ export function BoardEditor({
   }, [lasting]);
   // Another person's or tab's version of the board, when nothing here is waiting to be saved.
   useEffect(
-    () => watch?.(() => writer.refresh().catch((e) => callbacks.current.onFailed?.(e))),
+    () => watch?.(() => writer.refresh().catch((e) => callbacks.current.onFailed(e))),
     [watch, writer],
+  );
+  // A check already on its way back may predate the save that prompted this one.
+  const checkAfterSave = useCallback(
+    () => writer.confirm().catch((e) => callbacks.current.onFailed(e)),
+    [writer],
   );
   useLayoutEffect(() => {
     if (!joined) return;
@@ -2371,6 +2400,22 @@ export function BoardEditor({
                   />
                 </g>
               </svg>
+              {liveSession &&
+                liveSession.mode !== "demo" &&
+                board.blob &&
+                !accessLost &&
+                !foreign && (
+                  <BoardPresence
+                    session={liveSession}
+                    drawing={board.blob}
+                    canvas={root}
+                    view={view}
+                    size={size}
+                    selection={marquee ?? (selected.length ? sceneBounds(scene, selection) : null)}
+                    saved={saves}
+                    check={checkAfterSave}
+                  />
+                )}
               {!readOnly && !scene.elements.some(isRenderable) && !textEntry && (
                 <p className="wb-canvas-hint" aria-hidden="true">
                   Choose a tool and drag to draw, or {touch ? "tap twice" : "double-click"} to

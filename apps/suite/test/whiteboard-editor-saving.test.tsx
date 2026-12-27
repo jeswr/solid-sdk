@@ -23,6 +23,7 @@ import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/white
 import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
 import { BoardRemarks, remarksOf } from "../src/apps/whiteboard/lib/remarks";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
+import { liveServices } from "../src/lib/live/services";
 import { closeOpenCopies } from "../src/lib/session/open-copies";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { ShortcutsProvider } from "../src/shell/shortcuts/provider";
@@ -48,6 +49,11 @@ const pod = vi.hoisted(() => ({
   read: vi.fn(),
 }));
 const connection = vi.hoisted(() => ({ state: "online" }));
+vi.mock("@/lib/live/services", () => ({
+  liveServices: vi.fn(async () => {
+    throw new Error("Discovery unavailable");
+  }),
+}));
 vi.mock("../src/apps/whiteboard/lib/repository", async (original) => ({
   ...(await original<typeof import("../src/apps/whiteboard/lib/repository")>()),
   openWhiteboards: async () => pod,
@@ -78,6 +84,7 @@ const { act, cleanup, fireEvent, render, screen, within } = createRequire(
 ) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
 // The open board is kept in the address, which the shared DOM harness leaves out.
 beforeEach(() => {
+  vi.mocked(liveServices).mockClear();
   vi.stubGlobal("location", window.location);
   vi.stubGlobal("history", window.history);
 });
@@ -686,6 +693,7 @@ it("offers the suite's actions on a board's menu, in the suite's order", async (
   menu();
   fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
   expect(canvas()).toBeTruthy();
+  expect(liveServices).toHaveBeenCalledWith(session, expect.any(Object), plan.blob);
 });
 
 it("starts a new board with C on the list, and leaves C to the open board", async () => {
@@ -1194,6 +1202,7 @@ it("sends the last edit to someone else's board before letting go of their pod",
   );
   fireEvent.click(await screen.findByRole("button", { name: /with (my|your) account/i }));
   await screen.findByRole("application", { name: "Whiteboard canvas" });
+  expect(liveServices).toHaveBeenCalledWith(other, expect.any(Object), files[1]);
   expect(shapes()).toBe(1);
   draw();
   expect(shapes()).toBe(2);
@@ -1283,6 +1292,7 @@ it("can only be looked at when its owner lets anyone read it, and is never saved
   expect(shapes()).toBe(1);
   expect(screen.queryByRole("button", { name: "Rectangle" })).toBeNull();
   expect(http.mock.calls.every(([, init]) => (init?.method ?? "GET") !== "PUT")).toBe(true);
+  expect(liveServices).not.toHaveBeenCalled();
 });
 
 it("styles what a tool will draw, not what was chosen before it", () => {

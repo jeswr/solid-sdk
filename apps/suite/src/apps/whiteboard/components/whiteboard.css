@@ -373,6 +373,61 @@
 .wb-selection {
   pointer-events: none;
 }
+.wb-peer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--wb-peer-colour);
+}
+.wb-peer-pointer,
+.wb-peer-selection {
+  position: absolute;
+}
+.wb-peer-selection {
+  outline: 2px dashed currentColor;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, white 70%, transparent);
+  border-radius: 2px;
+}
+.wb-peer-arrow {
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 35%));
+}
+.wb-peer-name {
+  position: absolute;
+  left: 12px;
+  top: 18px;
+  max-width: 128px;
+  width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: color-mix(in oklch, var(--wb-peer-colour) 75%, black);
+  border: 1px solid white;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: white;
+}
+.wb-peer-pointer[data-left] .wb-peer-name {
+  right: 20px;
+  left: auto;
+}
+.wb-peer-pointer[data-above] .wb-peer-name {
+  top: -24px;
+}
+.wb-peer-selection .wb-peer-name {
+  top: -28px;
+  left: -5px;
+}
+@media print {
+  .wb-peer {
+    display: none;
+  }
+}
 .wb-canvas[data-tool="select"]
   .wb-selection
   :is([data-resize], [data-point], [data-rotate], [data-middle], [data-grow]) {
