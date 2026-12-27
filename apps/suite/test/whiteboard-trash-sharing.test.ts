@@ -1,6 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { emptyScene, rectangle } from "@jeswr/excalidraw-scene";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { policyArchiveOf } from "../src/apps/drive/lib/client/ancestors";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash, purgeExpired, restoreItems } from "../src/apps/drive/lib/operations/operations";
@@ -187,9 +187,11 @@ it.each(
   const { boards, board, visible, files, owner, client, trash } = await shared(serve);
   await boards.remove(await boards.read(board.id));
   expect(await visible()).toEqual([false, false, false, false]);
-  const { failed, done } = await purgeExpired(client, drive, {
-    now: new Date(Date.now() + 31 * 86_400_000),
-  });
+  // Advance the pod as well as the client.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  vi.setSystemTime(Date.now() + 31 * 86_400_000);
+  const { failed, done } = await purgeExpired(client, drive);
   expect(failed).toEqual([]);
   expect(done).toHaveLength(1);
   for (const url of files) expect((await owner.fetch(url, { method: "HEAD" })).status).toBe(404);

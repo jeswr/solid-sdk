@@ -19,7 +19,7 @@ import { wacView } from "@/lib/wac-view";
 import { wacOnlyFetch } from "../../../shell/share/verified-wac-adapter";
 import { privateAcl } from "../../drive/lib/client/access";
 import { createSolidDriveClient, DriveError } from "../../drive/lib/client/client";
-import { slotOf, trashFolderOf, trashItems } from "../../drive/lib/operations/operations";
+import { podTime, slotOf, trashFolderOf, trashItems } from "../../drive/lib/operations/operations";
 import { trashEntries, trashIndexFrom } from "../../drive/lib/operations/trash-index";
 import { drawingDemoTransport } from "../demo/transport";
 import { type Board, boundedText } from "./drawing-io";
@@ -232,8 +232,20 @@ export async function trashBoard(
         if (error instanceof DriveError && error.kind === "not-found") return undefined;
         throw error;
       });
-    const [item, drawing] = await Promise.all([client.stat(descriptor), canvas()]);
-    if (item.etag !== version || (drawing && !/^"[^"]*"$/.test(drawing.etag ?? "")))
+    // Prefer the pod's clock for the date shown in Trash. Purge separately
+    // checks the age of the recovery file, including for older entries.
+    let now = new Date();
+    const [item, drawing] = await Promise.all([
+      client.stat(descriptor, {
+        ifMatch: version,
+        verifyHeaders: (headers) => {
+          const time = podTime(headers);
+          if (Number.isFinite(time)) now = new Date(time);
+        },
+      }),
+      canvas(),
+    ]);
+    if (drawing && !/^"[^"]*"$/.test(drawing.etag ?? ""))
       throw new DriveError("conflict", 412, descriptor);
     if (drawing && !etag) {
       // A HEAD alone cannot tell whether this is the drawing the owner saw.
@@ -280,7 +292,7 @@ export async function trashBoard(
           },
         },
       ],
-      { webId: session.webId, now: new Date() },
+      { webId: session.webId, now },
     );
     if (failed[0]) throw failed[0].error;
     if (!done.length) throw new Error("The board wasn't moved to Trash");

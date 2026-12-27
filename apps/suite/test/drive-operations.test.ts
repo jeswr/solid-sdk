@@ -669,6 +669,10 @@ describe("app-managed trash against the demo pod", () => {
     const oldest = await trashOne(client, NOTES, NOW - 32 * DAY);
     const old = await trashOne(client, `${DRIVE}data.ttl`, NOW - 31 * DAY);
     const boundary = await trashOne(client, `${DRIVE}Photos/hills.png`, NOW - 30 * DAY);
+    expect(await purgeExpired(client, DRIVE, { now: new Date(Number.NaN) })).toEqual({
+      done: [],
+      failed: [],
+    });
     expect(await purgeExpired(client, DRIVE, { now: new Date(NOW), limit: 1 })).toEqual({
       done: [{ ...old, verifyHeaders: expect.any(Function) }],
       failed: [],

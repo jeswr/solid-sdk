@@ -36,9 +36,11 @@ const setup = async (
   filter?: (url: string, method: string, answer: Response) => Response | Promise<Response>,
   elsewhere = false,
 ) => {
+  const server: { now?: number } = {};
   const pod = createDemoPod({
     root: DEMO_ROOT,
     seed: await buildDemoSeed(Date.now(), { calendar: false }),
+    now: () => server.now ?? Date.now(),
   });
   const refusing: { when: Refusal } = { when: () => false };
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -90,6 +92,7 @@ const setup = async (
   const commentRules = () => status(`${remarksOf(board.descriptor)}.acl`);
   const trash = () => listTrash(client, DRIVE);
   return {
+    server,
     pod,
     refusing,
     session,
@@ -139,11 +142,12 @@ it.each([
   "deleted forever",
   "purged after 30 days",
 ])("leaves nothing in the pod of a board that is %s", async (way) => {
-  const { boards, board, client, status, parts, share, trash } = await setup();
+  const { boards, board, client, status, parts, share, trash, server } = await setup();
   const other = await boards.create("Other", drawing("x"), "plan-2");
   await share();
   await boards.remove(board);
   for (const url of parts) expect(await status(url)).toBe(200);
+  server.now = Date.now() + 31 * 86_400_000;
   const { failed, done } =
     way === "deleted forever"
       ? await deleteForever(client, DRIVE, await trash())
@@ -452,11 +456,86 @@ it("keeps the Trash copy at its own address while the original address is in use
   expect(await (await pod.fetch(board.descriptor)).text()).toBe("");
 });
 
+it("dates a board from the pod even when the deleting device is a month behind", async () => {
+  const { boards, board, trash, client, status, server } = await setup();
+  server.now = Date.UTC(2026, 10, 15, 12);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  vi.setSystemTime(server.now - 31 * 86_400_000);
+  await boards.remove(board);
+  vi.setSystemTime(server.now);
+  const [entry] = await trash();
+  expect(await purgeExpired(client, DRIVE)).toEqual({ done: [], failed: [] });
+  expect(entry?.trashedAt.getTime()).toBe(server.now);
+  expect(await status(board.blob)).toBe(200);
+  expect(await trash()).toHaveLength(1);
+});
+
+it.each([
+  "fast device",
+  "old index",
+  "no date",
+  "no last change",
+  "no tag",
+  "unreadable date",
+  "exactly thirty days",
+])("keeps a board until the pod confirms more than thirty days (%s)", async (reason) => {
+  let cleared = false;
+  const { boards, board, trash, client, pod, server, status } = await setup(
+    (url, method, response) => {
+      if (reason === "no date") response.headers.delete("date");
+      if (cleared && method === "HEAD" && url.includes("/.trash/") && url.endsWith("/plan.ttl")) {
+        if (reason === "unreadable date") response.headers.set("date", "unknown");
+        if (reason === "no last change") response.headers.delete("last-modified");
+        if (reason === "no tag") response.headers.delete("etag");
+      }
+      return response;
+    },
+  );
+  const first = Date.now();
+  server.now = first;
+  await boards.remove(board);
+  const [entry] = await trash();
+  if (!entry) throw new Error("Expected a board in Trash");
+  let now = new Date(first + 32 * 86_400_000);
+  if (reason === "old index") {
+    const url = `${DRIVE}.trash/index.ttl`;
+    const current = await client.readRdf(url);
+    if (!current) throw new Error("Expected an index");
+    const index = trashIndexFrom(current.dataset);
+    index.record(entry.url).trashedAt = new Date(first - 31 * 86_400_000);
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTrashIndex(index),
+    });
+    now = new Date(first);
+  } else if (reason !== "fast device") {
+    server.now += (reason === "exactly thirty days" ? 30 : 31) * 86_400_000;
+  }
+  cleared = true;
+  const result = await purgeExpired(client, DRIVE, { now });
+  expect(result.done).toEqual([]);
+  if (["no date", "no last change", "no tag", "unreadable date"].includes(reason))
+    expect(result.failed).toMatchObject([
+      {
+        error: {
+          message:
+            "Couldn't confirm when “Quarterly plan” went to Trash. The board stays in Trash.",
+        },
+      },
+    ]);
+  expect(await status(entry.url)).toBe(200);
+  expect(await status(board.blob)).toBe(200);
+  expect(await trash()).toHaveLength(1);
+});
+
 it("keeps a board for thirty whole days and checks the drawing before disposal", async () => {
-  const { boards, board, trash, client, pod, status } = await setup();
+  const { boards, board, trash, client, pod, server, status } = await setup();
   await boards.remove(board);
   const [entry] = await trash();
   const last = (entry?.trashedAt.getTime() as number) + 30 * 86_400_000;
+  server.now = last;
   expect(await purgeExpired(client, DRIVE, { now: new Date(last) })).toEqual({
     done: [],
     failed: [],
@@ -466,6 +545,8 @@ it("keeps a board for thirty whole days and checks the drawing before disposal",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(drawing("c")),
   });
+  // HTTP dates are recorded to the second. Both clocks must have crossed the boundary.
+  server.now += 1000;
   const result = await purgeExpired(client, DRIVE, { now: new Date(last + 1) });
   expect(result.failed).toHaveLength(1);
   expect(await status(board.blob)).toBe(200);
@@ -621,12 +702,13 @@ it("requires a fresh drawing check before permanent deletion", async () => {
   expect((await restoreItems(client, DRIVE, await trash())).failed).toEqual([]);
 });
 it("honours the choice to restore before a 30-day purge can start", async () => {
-  const { boards, board, trash, client, refusing, status } = await setup();
+  const { boards, board, trash, client, refusing, server, status } = await setup();
   await boards.remove(board);
   const entries = await trash();
   refusing.when = (method, url) => method === "PUT" && url === board.id;
   expect((await restoreItems(client, DRIVE, entries)).failed).toHaveLength(1);
   refusing.when = () => false;
+  server.now = Date.now() + 31 * 86_400_000;
   expect(
     (await purgeExpired(client, DRIVE, { now: new Date(Date.now() + 31 * 86400000) })).failed,
   ).toHaveLength(1);

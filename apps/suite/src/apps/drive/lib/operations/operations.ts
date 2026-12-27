@@ -114,9 +114,11 @@ export class TrashTraversalChangedError extends Error {
 }
 
 export class BoardFilesKeptError extends DriveError {
-  constructor(url: string) {
+  constructor(url: string, undatedBoard?: string) {
     super("conflict", 412, url);
-    this.message = `Couldn't confirm “${nameOf(url)}”. The board stays in Trash.`;
+    this.message = undatedBoard
+      ? `Couldn't confirm when “${undatedBoard}” went to Trash. The board stays in Trash.`
+      : `Couldn't confirm “${nameOf(url)}”. The board stays in Trash.`;
   }
 }
 
@@ -2024,6 +2026,34 @@ async function removeTrashItem(
 
 const DAY = 86_400_000;
 
+/** Only an unambiguous HTTP date can establish a retention interval. */
+export function podTime(headers: Headers, field: "date" | "last-modified" = "date"): number {
+  const value = headers.get(field);
+  const time = Date.parse(value ?? "");
+  return new Date(time).toUTCString() === value ? time : Number.NaN;
+}
+
+/** The device can prompt a check. The pod must independently confirm both
+ * ends of the interval on the very recovery file selected for deletion. */
+async function boardExpired(
+  client: DriveClient,
+  entry: TrashEntry,
+  days: number,
+): Promise<boolean> {
+  let age = Number.NaN;
+  if (entry.etag)
+    await client.stat(entry.url, {
+      ifMatch: entry.etag,
+      verifyHeaders: (headers) => {
+        entry.verifyHeaders?.(headers);
+        const start = Math.max(entry.trashedAt.getTime(), podTime(headers, "last-modified"));
+        age = podTime(headers) - start;
+      },
+    });
+  if (!Number.isFinite(age)) throw new BoardFilesKeptError(entry.url, entry.name);
+  return age > Math.max(30, days) * DAY;
+}
+
 /** Missing members are stale traversal entries; other read failures remain retryable. */
 async function aggregateListing(
   client: DriveClient,
@@ -2053,15 +2083,24 @@ export async function purgeExpired(
   options: { now?: Date; days?: number; limit?: number } = {},
 ): Promise<BatchResult<TrashEntry>> {
   const now = (options.now ?? new Date()).getTime();
-  const cutoff = now - (options.days ?? 30) * DAY;
+  const days = options.days ?? 30;
+  const cutoff = now - days * DAY;
   const invalid: BatchResult<TrashEntry>["failed"] = [];
-  const expired = (
-    await listTrash(client, driveRoot, {
-      onInvalid: (error) => invalid.push({ url: error.url, error }),
-    })
-  )
-    .filter((entry) => entry.status !== "partial" && entry.trashedAt.getTime() < cutoff)
-    .slice(0, options.limit ?? 50);
+  const expired: TrashEntry[] = [];
+  const entries = await listTrash(client, driveRoot, {
+    onInvalid: (error) => invalid.push({ url: error.url, error }),
+  });
+  for (const entry of entries.filter(
+    (entry) => entry.status !== "partial" && entry.trashedAt.getTime() < cutoff,
+  )) {
+    if (expired.length >= (options.limit ?? 50)) break;
+    try {
+      if (!isBoardOriginal(client, entry.original) || (await boardExpired(client, entry, days)))
+        expired.push(entry);
+    } catch (error) {
+      invalid.push({ url: entry.url, error });
+    }
+  }
   if (expired.length === 0) return { done: [], failed: invalid };
   const result = await deleteForever(client, driveRoot, expired);
   result.failed.push(...invalid);
