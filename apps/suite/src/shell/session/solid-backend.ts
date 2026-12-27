@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -192,13 +193,15 @@ const refusesVisitors = (status: number) => status === 401 || status === 403;
 
 /**
  * The profile of the account just signed in to answered 401 or 403 when pod-auth read it to check
- * the provider. The library gives the status only in the text of its error, which it raises for
- * profiles alone; any other text stays a plain failure.
+ * the provider. Only the profile error starts with its address. The library's
+ * "Client ID document" failure ends the same way and says nothing about the profile.
  */
 function profileRefused(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
-    const status = / could not be retrieved \((\d{3})\)$/u.exec(current.message)?.[1];
+    const status = /^https?:\/\/\S+ could not be retrieved \((\d{3})\)$/u.exec(
+      current.message,
+    )?.[1];
     if (current.name === "ReactiveAuthenticationError" && status && refusesVisitors(Number(status)))
       return true;
     current = current.cause;
@@ -1225,7 +1228,10 @@ export class SolidBackend implements SessionBackend {
           fetch: async (request, init) => {
             const response = await this.#publicFetch(request, init);
             if (profile !== undefined && documentOf(requestUrl(request)) === profile)
-              profileClosed = refusesVisitors(response.status);
+              profileClosed =
+                !response.redirected &&
+                (!response.url || documentOf(response.url) === profile) &&
+                refusesVisitors(response.status);
             return response;
           },
           signal: AbortSignal.any([attempt.signal, AbortSignal.timeout(15_000)]),

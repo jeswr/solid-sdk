@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -2183,6 +2184,25 @@ describe("Solid shell over the account manager", () => {
       "cancelled",
     ],
     [Object.assign(new Error("broken"), { error: "server_error" }), "failed"],
+    // The library uses the same ending for the app's client ID and the user's profile.
+    ...[401, 403].map(
+      (status) =>
+        [
+          new Error("sign-in", {
+            cause: Object.assign(
+              new Error(`Client ID document could not be retrieved (${status})`),
+              { name: "ReactiveAuthenticationError" },
+            ),
+          }),
+          "failed",
+        ] as const,
+    ),
+    [
+      Object.assign(new Error(`${alice.webId} could not be retrieved (403)`), {
+        name: "ReactiveAuthenticationError",
+      }),
+      "profile-closed",
+    ],
     [new Error("secret access_token=must-not-be-shown"), "failed"],
   ] as const)("maps protocol failures safely: %s", async (error, code) => {
     const h = harness();
@@ -2234,6 +2254,21 @@ describe("Solid shell over the account manager", () => {
       ["the profile is missing", notFound],
       ["the server is failing", () => new Response(null, { status: 503 })],
       ["the page is no profile", () => new Response("hello")],
+      [
+        "the refusal is a redirect's final response",
+        () =>
+          Object.defineProperties(new Response(null, { status: 403 }), {
+            redirected: { value: true },
+            url: { value: "https://issuer.example/login" },
+          }),
+      ],
+      [
+        "the refusal is about a different document",
+        () =>
+          Object.defineProperty(new Response(null, { status: 401 }), "url", {
+            value: "https://issuer.example/login",
+          }),
+      ],
       ["there is no answer", () => Promise.reject(new TypeError("offline"))],
     ])("does not say so when %s", async (_case, answer) => {
       expect(await lookUp({ webId: alice.webId }, answer)).toBe("invalid-url");
