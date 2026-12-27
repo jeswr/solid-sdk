@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -36,6 +37,16 @@ describe("ICS fixture round-trips", () => {
   });
 });
 describe("ICS compatibility and validation", () => {
+  it("warns and skips a mix of every Monday and the first Tuesday", () => {
+    const text = ics("RRULE:FREQ=MONTHLY;BYDAY=MO,1TU;UNTIL=20270331T235959Z").replace(
+      "20260301",
+      "20270301",
+    );
+    const parsed = importICal(text);
+    expect(parsed.events).toEqual([]);
+    expect(parsed.skipped).toBe(1);
+    expect(parsed.warnings).toEqual([expect.stringMatching(/numbered weekdays/)]);
+  });
   it.each([
     ["Europe/London", "20260329T013000"],
     ["America/New_York", "20260308T023000"],
