@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   EVENT_STATUS,
   type EventData,
@@ -10,7 +11,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { EventForm, GuestChanges } from "../../src/apps/events/components/event-form";
 import { EventsApp } from "../../src/apps/events/components/events-app";
 import { eventsHref, readNewEvent, readPlace } from "../../src/apps/events/lib/links";
-import { act, h, mount } from "../drive-ui-dom";
+import { act, deferred, h, mount } from "../drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   query: new URLSearchParams(),
@@ -158,6 +159,75 @@ it("stays where the person went after closing the form while it saved", async ()
   await expect(save(event, changes, () => false)).resolves.toBeUndefined();
   expect(router.push).not.toHaveBeenCalled();
 });
+it.each([
+  "failed",
+  "saved",
+  "newer",
+  "both unfinished",
+  "failed before typing again",
+])("keeps a closed form until its background save is settled (%s)", async (outcome) => {
+  const props = () => mocks.form as Parameters<typeof EventForm>[0];
+  const view = await mount(show([]));
+  const create = () =>
+    act(async () => {
+      [...view.host.querySelectorAll("button")]
+        .find((button) => button.textContent?.includes("New event"))
+        ?.click();
+    });
+  await create();
+  const written = { template: { name: "Kitchen choir" }, invitees: [] };
+  await act(async () => props().onEdit?.(written));
+  const pending = deferred<Invitation>();
+  controller.submit.mockReturnValueOnce(pending.promise);
+  const saving = props().onSave(event, changes, () => false);
+  await act(async () => props().onClose());
+  expect(sessionStorage.getItem("events:form:undefined")).toContain("Kitchen choir");
+  if (
+    outcome === "newer" ||
+    outcome === "both unfinished" ||
+    outcome === "failed before typing again"
+  ) {
+    await create();
+    expect(props().kept).toBeUndefined();
+    if (outcome === "failed before typing again") {
+      pending.reject(new Error("offline"));
+      await expect(saving).rejects.toThrow("offline");
+    }
+    await act(async () => props().onEdit?.({ template: { name: "Another night" }, invitees: [] }));
+    if (outcome === "both unfinished") {
+      pending.reject(new Error("offline"));
+      await expect(saving).rejects.toThrow("offline");
+    }
+    if (outcome !== "newer") {
+      await view.unmount();
+      // The retry message has gone with the page. Both drafts still have to be there.
+      await form();
+      expect(props().template?.name).toBe("Another night");
+      await act(async () => props().onClose());
+      await form();
+      expect(props().template?.name).toBe("Kitchen choir");
+      await act(async () => props().onClose());
+      expect(sessionStorage.getItem("events:form:undefined")).toBeNull();
+      return;
+    }
+    pending.resolve(event);
+    await saving;
+    expect(sessionStorage.getItem("events:form:undefined")).toContain("Another night");
+    expect(sessionStorage.getItem("events:form:undefined")).not.toContain("Kitchen choir");
+    return;
+  }
+  if (outcome === "failed") {
+    pending.reject(new Error("offline"));
+    await expect(saving).rejects.toThrow("offline");
+    await create();
+    expect(props().template).toMatchObject(written.template);
+    expect(props().kept).toBeDefined();
+  } else {
+    pending.resolve(event);
+    await saving;
+    expect(sessionStorage.getItem("events:form:undefined")).toBeNull();
+  }
+});
 it("opens the draft that a failed publication left, instead of offering to make it twice", async () => {
   const save = await form();
   const half = new PublicationError(false, new Error("offline"));
@@ -253,6 +323,10 @@ it("leaves what was being written alone while another event is duplicated", asyn
   expect(props().template?.name).toBe("Dinner");
   expect(props().kept).toBeUndefined();
   await act(async () => props().onEdit?.({ template: { name: "Dinner again" }, invitees: [] }));
+  // The copy can be recovered too, without displacing the first unfinished form.
+  const saved = sessionStorage.getItem("events:form:undefined");
+  expect(saved).toContain("Dinner again");
+  expect(saved).toContain("Supper");
   await act(async () => props().onClose());
   mocks.query = new URLSearchParams();
   await form();

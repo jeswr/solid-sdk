@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -9,7 +10,8 @@ import { contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
 import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
 import { HOME_TODAY_PREFIX } from "../src/apps/home/state/today-copy-key";
 import { CACHE_PREFIX as TASKS_CACHE_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
-import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
+import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
+import { walletArchiveKey, walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import {
   DEVICE_DATABASES,
   discardCopies,
@@ -227,6 +229,15 @@ describe("purging and counting", () => {
     expect(Object.keys(localStorage)).toEqual([`suite.notes.labels.${alice.webId}`]);
   });
 
+  it("clears the Wallet archive only for the signed-out account and storage", () => {
+    const now = walletArchiveKey(alice.webId, alice.storageUrl);
+    const other = walletArchiveKey(alice.webId, "https://other.example/");
+    const theirs = walletArchiveKey(bob.webId, alice.storageUrl);
+    for (const id of [now, other, theirs]) localStorage.setItem(id, "[]");
+    purgeDeviceKeys(alice, [{ webId: alice.webId, storageUrl: "https://other.example/" }]);
+    expect(Object.keys(localStorage).sort()).toEqual([other, theirs].sort());
+  });
+
   // One person's two storages: signing out of one used to leave its cards for the other's sake.
   it("removes the copies of the storage that is signed out of, not of the person's other one", () => {
     const second = "https://second.example/";
@@ -372,6 +383,12 @@ describe("purging and counting", () => {
     expect(countUnsavedKeys([alice.webId], localStorage).formAnswers).toBe(1);
     purgeDeviceKeys(alice, [], [localStorage]);
     expect(localStorage.getItem(answers(alice.webId))).not.toBeNull();
+    // Changes to trips made offline wait too, and go only when they are discarded.
+    const trips = tripChangesKey(alice.webId, alice.storageUrl);
+    localStorage.setItem(trips, JSON.stringify({ waiting: ["a", "b"] }));
+    expect(countUnsavedKeys([alice.webId], localStorage).trips).toBe(2);
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(localStorage.getItem(trips)).not.toBeNull();
     // The names of other people's spreadsheets go with the unsent edits they were kept for.
     localStorage.setItem(`suite.sheets.opened.v1:${alice.webId}`, "[]");
     discardUnsavedKeys(alice.webId, localStorage);
@@ -552,6 +569,53 @@ it("closes an account's open documents, waiting for a slow one only so long", as
   stop();
   await closeOpenCopies(alice.webId, 10);
   expect(closed).toHaveBeenCalledOnce();
+});
+
+it("can count Trips and Places changes without loading either app's model", async () => {
+  vi.resetModules();
+  const model = vi.fn(() => ({}));
+  vi.doMock("@jeswr/solid-trips", model);
+  vi.doMock("@jeswr/solid-places", model);
+  try {
+    const { countUnsavedKeys } = await import("../src/lib/session/device-storage");
+    await import("../src/lib/session/device-databases");
+    const account = "https://example.com/profile#me";
+    const root = "https://example.com/";
+    localStorage.setItem(tripChangesKey(account, root), JSON.stringify({ waiting: ["a"] }));
+    localStorage.setItem(`places:changes:${account}\u0000${root}\u0000short-walk`, "{}");
+    expect(countUnsavedKeys([account], localStorage)).toMatchObject({ trips: 1, places: 1 });
+    expect(model).not.toHaveBeenCalled();
+  } finally {
+    vi.doUnmock("@jeswr/solid-places");
+    vi.doUnmock("@jeswr/solid-trips");
+    vi.resetModules();
+    localStorage.clear();
+  }
+});
+
+it.each([
+  "sign out",
+  "clear copies",
+])("compacts old trip edits on %s, even with no saved copy", (how) => {
+  const trip = { id: "it", name: "Faro", notes: "Private directions", reservations: [] };
+  const base = { trips: [trip], reservations: [{ id: "other", reservationNumber: "PRIVATE42" }] };
+  const now = { ...base, trips: [{ ...trip, name: "New name" }] };
+  const key = tripChangesKey(alice.webId, alice.storageUrl);
+  const theirs = tripChangesKey(bob.webId, bob.storageUrl);
+  const raw = JSON.stringify({ base, now, waiting: ["field it name"], at: 32 });
+  for (const name of [key, key + "\u0000shared", theirs]) localStorage.setItem(name, raw);
+  if (how === "sign out") purgeDeviceKeys(alice);
+  else clearCopiedKeys([alice.webId]);
+  for (const name of [key, key + "\u0000shared"]) {
+    const kept = localStorage.getItem(name) as string;
+    expect(kept).not.toMatch(/PRIVATE42|directions/);
+    expect(JSON.parse(kept)).toEqual({
+      at: 32,
+      waiting: [{ kind: "field", id: trip.id, field: "name", from: "Faro", to: "New name" }],
+    });
+  }
+  expect(localStorage.getItem(theirs)).toBe(raw);
+  expect(countUnsavedKeys([alice.webId]).trips).toBe(2);
 });
 
 it("knows an account is signed out only from the list this device keeps", () => {

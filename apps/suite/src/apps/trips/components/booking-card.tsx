@@ -128,6 +128,7 @@ export function BookingCard({
   reader,
   highlight,
   mark,
+  tickets,
   actions,
 }: {
   moment: TripMoment;
@@ -136,6 +137,8 @@ export function BookingCard({
   highlight?: string | undefined;
   /** A warning about the booking, beside its type. */
   mark?: ReactNode;
+  /** Opens its tickets, for their owner. */
+  tickets?: ReactNode;
   actions?: ReactNode;
 }) {
   const { item, phase } = moment;
@@ -179,6 +182,7 @@ export function BookingCard({
           <p>Booked under {item.underName}</p>
         )}
         {!brief && item.reservationNumber && <Confirmation value={item.reservationNumber} />}
+        {!brief && tickets}
         {!brief && item.price !== undefined && item.currency && (
           <p>
             <span className="sr-only">Costs </span>

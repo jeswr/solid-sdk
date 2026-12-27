@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -18,14 +19,18 @@ import {
 } from "../lib/data/records";
 import { diaryDay, localZone } from "../lib/diary-time";
 import { clockLabel } from "../lib/format";
+import { HealthPrivacyError } from "../lib/model/privacy";
 import { useHealth } from "../state/health-context";
+import { HealthForm } from "./health-form";
 import { HealthSheet, useFinish } from "./health-sheet";
 
 export const SINGULAR = {
-  medications: "medication",
+  medications: "medicine",
   conditions: "condition",
   immunisations: "immunisation",
 };
+export const DOSE_TIMES =
+  "Dose times appear on your summary when Health is open. Health doesn't send notifications.";
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 /** `kept` is the date a record already has, which may stay as another app wrote it. */
 export const recordSchema = (kind: ClinicalKind, kept?: string) =>
@@ -109,6 +114,7 @@ export function RecordSheet({
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [writing, setWriting] = useState(false);
   const form = useForm<RecordDraft>({
     resolver: resolverFor(kind, record?.date),
     defaultValues: record ?? {
@@ -163,18 +169,22 @@ export function RecordSheet({
       discard={record ? "Discard your changes?" : `Discard this ${SINGULAR[kind]}?`}
     >
       {(close) => (
-        <form
-          className="hlt-form"
+        <HealthForm
+          saving={writing || deleting}
           onSubmit={form.handleSubmit(async (values) => {
             setError("");
+            setWriting(true);
             try {
               await save(kind, values, record, operation);
               finish();
-            } catch {
+            } catch (cause) {
+              setWriting(false);
               setError(
-                record
-                  ? "Couldn't save this record. It may have changed elsewhere. Close this form and reopen the refreshed record before trying again."
-                  : "Couldn't save this record. Check your connection and try again.",
+                cause instanceof HealthPrivacyError
+                  ? cause.message
+                  : record
+                    ? "Couldn't save this record. It may have changed elsewhere. Close this form and reopen the refreshed record before trying again."
+                    : "Couldn't save this record. Check your connection and try again.",
               );
             }
           }, showTime)}
@@ -202,14 +212,17 @@ export function RecordSheet({
               </select>
               {frequency === "other" && (
                 <p className="hlt-muted hlt-small">
-                  Another app set a schedule Health can't show or remind you about. It stays as it
-                  is unless you choose another.
+                  Another app set a schedule Health can't show. It stays as it is unless you choose
+                  another.
                 </p>
               )}
               {(frequency === "daily" || frequency === "weekly") && (
                 <>
+                  <p className="hlt-muted hlt-small" id="hlt-dose-note">
+                    {DOSE_TIMES}
+                  </p>
                   <label htmlFor="hlt-time">
-                    {times.length > 1 ? "Reminder times" : "Reminder time"}
+                    {times.length > 1 ? "Dose times" : "Dose time"}
                     {place}
                   </label>
                   {times.map((time, index) => {
@@ -224,10 +237,10 @@ export function RecordSheet({
                             type="time"
                             value={time}
                             {...(times.length > 1
-                              ? { "aria-label": `Reminder time ${index + 1}${place}` }
+                              ? { "aria-label": `Dose time ${index + 1}${place}` }
                               : {})}
                             aria-invalid={!!problem}
-                            aria-describedby={`${id}-error`}
+                            aria-describedby={`${id}-error hlt-dose-note`}
                             onChange={({ target }) =>
                               setTimes(times.map((was, at) => (at === index ? target.value : was)))
                             }
@@ -236,7 +249,7 @@ export function RecordSheet({
                             <IconButton
                               type="button"
                               variant="ghost"
-                              label={`Remove reminder time ${index + 1}`}
+                              label={`Remove dose time ${index + 1}`}
                               onClick={() => {
                                 focusNext.current = "hlt-add-time";
                                 setTimes(times.filter((_, at) => at !== index));
@@ -267,7 +280,7 @@ export function RecordSheet({
                   )}
                   {elsewhere && (
                     <p className="hlt-muted hlt-small">
-                      This medication keeps {zoneName(timeZone)} time.{" "}
+                      This medicine keeps {zoneName(timeZone)} time.{" "}
                       <button
                         type="button"
                         className="hlt-text-button"
@@ -356,7 +369,7 @@ export function RecordSheet({
               {form.formState.isSubmitting ? "Saving…" : "Save record"}
             </Button>
           </div>
-        </form>
+        </HealthForm>
       )}
     </HealthSheet>
   );

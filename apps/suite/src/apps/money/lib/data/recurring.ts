@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import type { Transaction } from "@jeswr/solid-money";
 import type { Recurrence } from "../forecast";
 import { formatMoney, minorUnits, parseMoney } from "../reports";
-import { titleOf } from "./figures";
+import { titleOf, unnamedExpense } from "./figures";
 
 export interface RecurringPayment {
   /** Unique within one result. */
@@ -431,7 +432,7 @@ export function recurringPayments(
     { accountId: string; currency: string; payee: string; payments: (Payment & { id: string })[] }
   >();
   for (const row of transactions) {
-    if (row.debitAccount || row.creditAccount) continue;
+    if (row.debitAccount || row.creditAccount || unnamedExpense(row)) continue;
     // The person's note is below the first line, and says nothing about who was paid.
     const payee = row.payee?.trim() || titleOf(row);
     const date = row.postingTime.slice(0, 10);

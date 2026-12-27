@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -54,7 +55,8 @@ import {
 import { currencies, likelyCurrency } from "../lib/cost";
 import { readWords, unticked, writeText } from "../lib/packing";
 import { useTrips } from "../state/trips-context";
-import { bookingInput } from "../state/trips-state";
+import { bookingInput, type TripsState } from "../state/trips-state";
+import { TicketField } from "./tickets";
 
 /** Takes the keyboard to a field, also when the part of the form it is in was closed. */
 function goTo(form: HTMLFormElement | null, name: string) {
@@ -64,10 +66,28 @@ function goTo(form: HTMLFormElement | null, name: string) {
   field?.focus();
 }
 /** Why the form stays open, with what was typed still in it. */
+const viewOnly = "You can’t save changes to this trip. Copy what you want to keep before closing.";
 const refusals = (what: "trip" | "booking") => ({
   changed: `This ${what} was changed somewhere else while you had it open, so nothing was saved. Copy what you want to keep, then close this and edit the latest version.`,
   deleted: `This ${what} isn't in your pod any more, so nothing was saved. Copy what you want to keep before you close this.`,
 });
+
+/** A version number only means something to the state that issued it. The form can outlive
+ * that state across reconnects, including when there was no other work waiting to be sent. */
+function useFormCheck(state: TripsState, record?: Trip | Reservation) {
+  const [opened] = useState(() => ({
+    read: state.getSnapshot,
+    version: record ? state.version(record.id) : 0,
+    record,
+  }));
+  return (id: string) => {
+    const original = opened.read === state.getSnapshot ? undefined : opened.record;
+    return {
+      refusal: state.refusal(id, original ?? opened.version),
+      version: original ? state.version(id) : opened.version,
+    };
+  };
+}
 
 /** What a form held when its changes were refused, and why. It opens again with this in it. */
 export interface Unkept<T> {
@@ -113,6 +133,7 @@ function Field({ label, children }: { label: string; children: (id: string) => R
 export function TripEditor({
   trip,
   copyOf,
+  blocked,
   unkept,
   close,
   created,
@@ -121,6 +142,7 @@ export function TripEditor({
   trip?: Trip | undefined;
   /** Start a new trip with what this one says, for other days and without its bookings. */
   copyOf?: Trip | undefined;
+  blocked?: boolean;
   unkept?: Unkept<TripDraft> | undefined;
   close: () => void;
   /** Told when the changes can't be saved after the form has closed. */
@@ -153,7 +175,7 @@ export function TripEditor({
     (field) => draft[field] !== saved[field],
   );
   useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
-  const [opened] = useState(() => (trip ? state.version(trip.id) : 0));
+  const check = useFormCheck(state, trip);
   const discard = useDiscardQuestion(
     dirty,
     trip ? "Discard your changes?" : "Discard this trip?",
@@ -169,7 +191,7 @@ export function TripEditor({
             The notes and the packing list come along, with nothing ticked off. Bookings don't.
           </p>
         )}
-        {unkept && <Refusal message={unkept.message} replaces={!!trip} />}
+        {unkept && <Refusal message={unkept.message} replaces={!!trip && !blocked} />}
         <form
           ref={form}
           className="tr-form"
@@ -177,6 +199,7 @@ export function TripEditor({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
+            if (blocked) return;
             const place = destination.trim();
             const title = name.trim() || (place && `Trip to ${place}`);
             if (!title) return refuse("destination", "Give the trip a destination or a name.");
@@ -197,9 +220,9 @@ export function TripEditor({
             const refused =
               onRefused && ((message: string) => onRefused({ typed: draft, message }));
             if (trip) {
-              const refusal = state.refusal(trip.id, opened);
+              const { refusal, version } = check(trip.id);
               if (refusal) return setProblem({ message: refusals("trip")[refusal] });
-              state.edit(trip.id, patch, opened, refused);
+              state.edit(trip.id, patch, version, refused);
             } else {
               const id = `pending:${crypto.randomUUID()}`;
               state.add({ ...patch, id, reservations: [] }, refused);
@@ -297,8 +320,15 @@ export function TripEditor({
               {problem.message}
             </p>
           )}
+          {blocked && (
+            <p role="alert" className="tr-error">
+              {viewOnly}
+            </p>
+          )}
           <div className="tr-form-actions">
-            <Button type="submit">{trip ? "Save changes" : "Create trip"}</Button>
+            <Button type="submit" disabled={blocked}>
+              {trip ? "Save changes" : "Create trip"}
+            </Button>
           </div>
         </form>
       </DialogContent>
@@ -367,6 +397,7 @@ export function BookingForm({
   typed,
   original,
   fixedKind = false,
+  blocked,
   action,
   more = false,
   seen = false,
@@ -381,6 +412,7 @@ export function BookingForm({
   original?: ReservationInput | undefined;
   /** A stored booking keeps its type. */
   fixedKind?: boolean | undefined;
+  blocked?: boolean | undefined;
   action: string;
   /** Other people can open this booking. */
   seen?: boolean | undefined;
@@ -400,6 +432,8 @@ export function BookingForm({
   useLayoutEffect(() => onDirty?.(dirty), [dirty, onDirty]);
   const [error, setError] = useState<{ message: string; field?: string }>();
   const form = useRef<HTMLFormElement>(null);
+  /** A ticket is on its way to the pod. */
+  const sending = useRef(false);
   const list = useId();
   const problemId = `${list}-problem`;
   const invalid = (field: string) =>
@@ -490,6 +524,9 @@ export function BookingForm({
       className="tr-form"
       onSubmit={(event) => {
         event.preventDefault();
+        if (blocked) return;
+        if (sending.current)
+          return setError({ message: "Wait for your ticket to be added, then save." });
         const { submitter } = event.nativeEvent as SubmitEvent;
         const another = (submitter as HTMLButtonElement | null)?.value === "another";
         const result = bookingOf(draft, trip, original);
@@ -519,6 +556,7 @@ export function BookingForm({
                     text: draft.text,
                     price: draft.price,
                     notes: draft.notes,
+                    tickets: draft.tickets,
                     undated: draft.undated && canWait(kind),
                   });
                 }}
@@ -543,6 +581,14 @@ export function BookingForm({
         </p>
       )}
       {text(["reservationNumber", "Confirmation number"])}
+      <TicketField
+        tickets={draft.tickets}
+        onBusy={(busy) => {
+          sending.current = busy;
+          if (!busy) setError(undefined);
+        }}
+        onChange={(next) => setDraft((old) => ({ ...old, tickets: next(old.tickets) }))}
+      />
       <details
         className="tr-more"
         open={!!shown.price || !!shown.notes || layout.more.some(([field]) => !!shown.text[field])}
@@ -607,6 +653,11 @@ export function BookingForm({
           {error.message}
         </p>
       )}
+      {blocked && (
+        <p role="alert" className="tr-error">
+          {viewOnly}
+        </p>
+      )}
       <div className="tr-form-actions">
         {cancel && (
           <Button variant="ghost" onClick={cancel.run}>
@@ -614,11 +665,13 @@ export function BookingForm({
           </Button>
         )}
         {more && (
-          <Button type="submit" variant="outline" name="then" value="another">
+          <Button type="submit" disabled={blocked} variant="outline" name="then" value="another">
             Save and add another
           </Button>
         )}
-        <Button type="submit">{action}</Button>
+        <Button type="submit" disabled={blocked}>
+          {action}
+        </Button>
       </div>
     </form>
   );
@@ -628,6 +681,7 @@ export function BookingEditor({
   booking,
   day,
   idea = false,
+  blocked,
   unkept,
   close,
   onRefused,
@@ -635,6 +689,7 @@ export function BookingEditor({
   trip: Trip;
   booking?: Reservation | undefined;
   unkept?: Unkept<BookingDraft> | undefined;
+  blocked?: boolean;
   /** Told when the booking can't be saved after the form has closed. */
   onRefused?: OnRefused<BookingDraft> | undefined;
   /** The day whose "add" was pressed. */
@@ -659,7 +714,7 @@ export function BookingEditor({
   const [added, setAdded] = useState<string[]>([]);
   const body = useRef<HTMLDivElement>(null);
   const record = booking ?? trip;
-  const [opened] = useState(() => state.version(record.id));
+  const check = useFormCheck(state, record);
   useEffect(() => {
     if (!added.length) return;
     body.current?.scrollTo?.({ top: 0 });
@@ -679,7 +734,9 @@ export function BookingEditor({
         <DialogDescription>
           Use the times on your confirmation. Leave a time empty if you don't know it yet.
         </DialogDescription>
-        {unkept && !added.length && <Refusal message={unkept.message} replaces={!!booking} />}
+        {unkept && !added.length && (
+          <Refusal message={unkept.message} replaces={!!booking && !blocked} />
+        )}
         <p className="tr-added" role="status">
           {added.length > 0 && `Added ${added.at(-1)}. Here is an empty form for the next one.`}
         </p>
@@ -689,6 +746,7 @@ export function BookingEditor({
           initial={initial}
           typed={added.length ? undefined : unkept?.typed}
           more={!booking}
+          blocked={blocked}
           seen={!!readers && !includes(NOBODY, readers)}
           original={original}
           fixedKind={!!booking}
@@ -696,13 +754,13 @@ export function BookingEditor({
           onDirty={setDirty}
           save={(input, typed, another) => {
             const refused = onRefused && ((message: string) => onRefused({ typed, message }));
-            const refusal = state.refusal(record.id, opened);
+            const { refusal, version } = check(record.id);
             // Adding to a trip that was renamed since writes over nothing.
             if (refusal && (booking || refusal === "deleted"))
               return refusals(booking ? "booking" : "trip")[refusal];
             // A booking typed here makes no email-markup trust claim; the owner-only manual
             // container is what makes it trusted (see isTrusted).
-            if (booking) state.editBooking(booking.id, input, opened, refused);
+            if (booking) state.editBooking(booking.id, input, version, refused);
             else state.addBooking(trip.id, input, refused);
             if (another) {
               setAdded([...added, bookingName(input)]);

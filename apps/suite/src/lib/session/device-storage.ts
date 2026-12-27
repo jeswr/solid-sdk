@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
  * IndexedDB databases, how to tell whose they are, and what signing out does with them. Sign-out,
@@ -15,8 +17,10 @@ import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
 import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
 import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
+import { HEALTH_PENDING_PREFIX } from "@/apps/health/lib/browser/pending-key";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
+import { INSIGHTS_CACHE_PREFIX } from "@/apps/insights/state/offline-cache-key";
 import { ENDINGS_PREFIX, FILES_PREFIX } from "@/apps/music/state/unfinished";
 import {
   CAPTURE_QUEUE_PREFIX,
@@ -24,12 +28,22 @@ import {
   NOTES_SNAPSHOT_PREFIX,
 } from "@/apps/notes/lib/offline/keys";
 import { forgetSavedPeople, PHOTO_ACCESS_PREFIX } from "@/apps/photos/state/access-saved";
+import { NEW_PLACES_PREFIX, SAVED_PLACES_PREFIX } from "@/apps/places/lib/offline-key";
 import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
-import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
-import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
+import { readChanges as compactTrips } from "@/apps/trips/lib/data/edit-log";
+import {
+  SAVED_TRIPS_PREFIX,
+  SPARE_TICKETS_PREFIX,
+  TRIP_CHANGES_PREFIX,
+} from "@/apps/trips/lib/data/offline-key";
+import {
+  removeWalletCopy,
+  WALLET_ARCHIVE_PREFIX,
+  WALLET_CACHE_PREFIX,
+} from "@/apps/wallet/state/offline-cache-key";
 import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
 
@@ -42,11 +56,14 @@ export type UnsavedKind =
   | "calendar"
   | "contacts"
   | "deletions"
+  | "health"
   | "boards"
   | "presentations"
   | "pages"
   | "formAnswers"
-  | "shopping";
+  | "shopping"
+  | "places"
+  | "trips";
 export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
 
 /** Whether the rest of a key (after the entry's prefix) names this account. */
@@ -76,6 +93,8 @@ interface Unsaved extends Base {
   atSignOut: "unsaved";
   /** Counted by the app's own code when absent. */
   counts?: UnsavedKind;
+  /** Drop cached records stored alongside older edits. Keep the edits themselves. */
+  compact?: (storage: DeviceStorage, key: string) => void;
   /** What one key holds, as names that are equal for the same piece of work. */
   items?: (rest: string, value: string | null) => string[];
 }
@@ -188,8 +207,23 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
     copy: true,
   },
+  // Field hashes used to recognise edits to an event added from another app.
+  {
+    prefix: "suite:calendar:offered:v1:",
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: true,
+  },
   {
     prefix: CALENDAR_CACHE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+  },
+  {
+    prefix: INSIGHTS_CACHE_PREFIX,
     owns: byWebId,
     shared: "storage",
     atSignOut: "delete",
@@ -201,6 +235,13 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     shared: "storage",
     atSignOut: "delete",
     copy: "offline",
+    remove: removeWalletCopy,
+  },
+  {
+    prefix: WALLET_ARCHIVE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
   },
   {
     prefix: HOME_TODAY_PREFIX,
@@ -285,6 +326,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Starred places, without visits or journeys.
+  {
+    prefix: SAVED_PLACES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: true,
+  },
+  // Own trips and editable shared trips (extra NUL and the trip URL). No separate bookings from other pods.
   {
     prefix: SAVED_TRIPS_PREFIX,
     owns: byWebId,
@@ -292,6 +342,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
     copy: true,
   },
+  // Files of tickets that may be on no booking any more (`trips/lib/data/tickets.ts`).
+  { prefix: SPARE_TICKETS_PREFIX, owns: byWebId, shared: "storage", atSignOut: "delete" },
   // Other people's trips and presentations opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
@@ -301,7 +353,14 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Links still being saved, there too (`bookmarks/lib/unsent-links.ts`).
   { prefix: "suite.bookmarks.unsent.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
-  { prefix: "events:form:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // New event forms and unsent replies, including a guest's separate replies to individual dates.
+  {
+    prefix: "events:form:",
+    owns: (rest, { webId }) => rest.split("\0", 1)[0] === webId,
+    signedOut: (rest) => rest.startsWith("anonymous\0"),
+    shared: true,
+    atSignOut: "delete",
+  },
   {
     prefix: "events:reply:",
     owns: byWebId,
@@ -350,6 +409,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       return Object.values(inputs ?? {}).some((input) => input.length > 0) ? [rest] : [];
     },
   },
+  // Health asks before keeping a reading or dose until this account can send it.
+  {
+    prefix: HEALTH_PENDING_PREFIX,
+    owns: byJson,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "health",
+    items: (rest) => [rest],
+  },
   // Changes to the shopping list that Recipes hasn't saved to the pod yet.
   {
     prefix: "recipes:list-changes:",
@@ -358,6 +426,25 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "unsaved",
     counts: "shopping",
     items: (rest, value) => listItems(rest, value),
+  },
+  // One entry per new place, kept until confirmed or explicitly discarded.
+  {
+    prefix: NEW_PLACES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "unsaved",
+    counts: "places",
+    items: (rest) => [rest],
+  },
+  // Own and shared trip changes (extra NUL and the shared trip URL), until the pod has them.
+  {
+    prefix: TRIP_CHANGES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "unsaved",
+    counts: "trips",
+    compact: compactTrips,
+    items: (rest, value) => listItems(rest, value, "waiting"),
   },
   // A note typed on a recipe, until Recipes has saved it. Removed when it is.
   {
@@ -569,7 +656,9 @@ export function purgeDeviceKeys(
   for (const storage of storages) {
     eachKey(
       storage,
-      (entry) => entry.atSignOut === "delete" && !(entry.shared === true && inUse),
+      (entry) =>
+        (entry.atSignOut === "delete" || (entry.atSignOut === "unsaved" && !!entry.compact)) &&
+        !(entry.shared === true && inUse),
       (entry, key, rest) => {
         if (entry.shared === "storage" && listed.some((other) => rest === webIdAndStorage(other)))
           return;
@@ -577,6 +666,7 @@ export function purgeDeviceKeys(
           ? entry.owns(rest, account, () => storage.getItem(key))
           : !entry.signedOut?.(rest);
         if (!mine) return;
+        if (entry.atSignOut === "unsaved") return entry.compact?.(storage, key);
         const { remove } = entry as Deleted;
         if (remove) remove(storage, key);
         else storage.removeItem(key);
@@ -601,10 +691,13 @@ export function clearCopiedKeys(
   for (const webId of new Set(webIds))
     eachKey(
       storage,
-      (entry) => entry.atSignOut === "delete" && !!entry.copy,
+      (entry) =>
+        (entry.atSignOut === "delete" && !!entry.copy) ||
+        (entry.atSignOut === "unsaved" && !!entry.compact),
       (entry, key, rest) => {
         const account = { id: "", webId, storageUrl: "", kind: "solid" } as const;
-        if (!entry.owns(rest, account, () => storage?.getItem(key) ?? null)) return;
+        if (!storage || !entry.owns(rest, account, () => storage.getItem(key))) return;
+        if (entry.atSignOut === "unsaved") return entry.compact?.(storage, key);
         const { remove } = entry as Deleted;
         if (remove && storage) remove(storage, key);
         else storage?.removeItem(key);
@@ -620,8 +713,11 @@ export function clearOfflineCopies(
   eachKey(
     storage,
     (entry) => entry.atSignOut === "delete" && entry.copy === "offline",
-    (_entry, key, rest) => {
-      if (rest === webIdAndStorage(account)) storage?.removeItem(key);
+    (entry, key, rest) => {
+      if (!storage || rest !== webIdAndStorage(account)) return;
+      const { remove } = entry as Deleted;
+      if (remove) remove(storage, key);
+      else storage.removeItem(key);
     },
   );
 }

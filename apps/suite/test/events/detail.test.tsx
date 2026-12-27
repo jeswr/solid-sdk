@@ -734,6 +734,7 @@ it("can be closed while it saves, and says afterwards how that ended", async () 
   const [message, offer] = notices.error.mock.lastCall as [string, Undo & { description: string }];
   expect(message).toContain("Couldn't save the event");
   expect(offer).toMatchObject({ description: "Dinner", action: { label: "Try again" } });
+  expect(offer).toMatchObject({ duration: Number.POSITIVE_INFINITY, closeButton: true });
   await act(async () => offer.action.onClick());
   expect(controller.submit.mock.calls[1]?.[0]).toMatchObject({ name: "Dinner" });
   expect(notices.success).toHaveBeenCalledWith("'Dinner' is saved");
@@ -753,6 +754,26 @@ it("doesn't close the next form when an earlier one has finished saving", async 
   await act(async () => saving.resolve(event));
   expect(onClose).toHaveBeenCalledOnce();
   expect(notices.success).toHaveBeenCalledWith("'Supper' is published");
+});
+it.each([
+  "saved",
+  "failed",
+])("doesn't show the event after switching accounts while it %s", async (result) => {
+  let active = true;
+  const saving = deferred<Invitation>();
+  const session = solid({ webId: event.organizer, active: () => active });
+  const template = { name: "Private supper", visibility: "link" as const };
+  const view = await mount(
+    h(EventForm, { session, template, onClose: vi.fn(), onSave: () => saving.promise }),
+  );
+  await submitForm(view.host, "Publish");
+  await press(view.host, "Close");
+  await view.unmount();
+  active = false;
+  if (result === "saved") await act(async () => saving.resolve({ ...event, name: template.name }));
+  else await act(async () => saving.reject(new Error("offline")));
+  expect(notices.success).not.toHaveBeenCalled();
+  expect(notices.error).not.toHaveBeenCalled();
 });
 it("saves an edit against the version its form opened with, whatever is read meanwhile", async () => {
   const controller = organise();
@@ -1230,6 +1251,31 @@ it("doesn't tell somebody invited after a change, or taken off since, that it ch
   await click(off);
   await press([...view.host.querySelectorAll('[role="dialog"]')].at(-1) as Element, "Remove");
   await vi.waitFor(() => expect(telling(view.host)?.textContent).toContain("Tell 1 guest"));
+});
+it("says which dates a deletion affects before the host removes a reply", async () => {
+  const removeReply = vi.fn();
+  const controller = organise();
+  Object.assign(controller.repository, { removeReply });
+  const all = reply("Kit");
+  const one = reply("Lou", { onDate: new Date("2099-02-01") });
+  vi.mocked(readReplies).mockResolvedValue({ ...page, total: 2, replies: [all, one] });
+  const view = await mount(
+    detail({
+      ...event,
+      visibility: "link",
+      repeats: "FREQ=WEEKLY;COUNT=5",
+      timeZone: "Europe/London",
+    }),
+  );
+  const ask = async (name: string) => {
+    await click(
+      view.host.querySelector(`button[aria-label="Delete the reply from ${name}"]`) as Element,
+    );
+    return view.host.querySelector('[role="dialog"]')?.textContent;
+  };
+  expect(await ask("Kit")).toContain("This reply covers every date.");
+  expect(await ask("Lou")).toMatch(/This reply is only for [^.]+February/);
+  expect(removeReply).not.toHaveBeenCalled();
 });
 it("lets the host delete a reply after asking, and says when that couldn't be confirmed", async () => {
   const controller = organise();

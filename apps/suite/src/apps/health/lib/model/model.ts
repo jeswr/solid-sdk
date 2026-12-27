@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol — ported from apps/pod-health/src/model.ts
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 //
 // Typed RDF model — TermWrapper / DatasetWrapper accessors over the fse health
@@ -207,7 +208,7 @@ export class Instant extends HealthTerm {
     OptionalAs.object(this, TimeTerm.inXSDDateTimeStamp, value, LiteralFrom.dateTime);
   }
 
-  /** The day (YYYY-MM-DD) when another app stored a date and no time. */
+  /** The calendar day (YYYY-MM-DD) when no time was recorded. */
   get day(): string | undefined {
     const day = OptionalFrom.subjectPredicate(this, TimeTerm.inXSDDateTimeStamp, (term) =>
       term.termType === "Literal" && term.datatype.value === `${NS.XSD}date`
@@ -215,6 +216,12 @@ export class Instant extends HealthTerm {
         : undefined,
     );
     return day && Number.isFinite(Date.parse(day)) ? day : undefined;
+  }
+  set day(value: string | undefined) {
+    // Keep the validated xsd:date lexical form. LiteralFrom.date emits an ISO timestamp.
+    OptionalAs.object(this, TimeTerm.inXSDDateTimeStamp, value, (day, factory) =>
+      factory.literal(day, factory.namedNode(`${NS.XSD}date`)),
+    );
   }
 
   /** Stamp this node as a `time:Instant` (call once when minting). */

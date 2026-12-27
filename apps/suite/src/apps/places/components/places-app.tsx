@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -29,8 +30,10 @@ import { reloadOnChange } from "@/lib/pod-reloads";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { reportAppQueue } from "@/shell/lib/app-queues";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { reportUnsaved } from "@/shell/lib/unsaved";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useShortcut } from "@/shell/shortcuts/provider";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import {
@@ -46,6 +49,7 @@ import {
 import { openPlaces } from "../lib/data";
 import { brief, plural } from "../lib/format";
 import { allLists, inList, sameList } from "../lib/lists";
+import { localPlace, onDevice, placeCopies } from "../lib/offline";
 import { type PlacesController, placesController } from "../state/controller";
 import { ImportView } from "./import-view";
 import { PlaceDetail } from "./place-detail";
@@ -54,6 +58,7 @@ import { MapView, PlacesList } from "./places-list";
 import { StatsView } from "./stats-view";
 import { TimelineView } from "./timeline-view";
 import { VisitDialog } from "./visit-dialog";
+import { WaitingPlace } from "./waiting-place";
 
 const NAV = [
   { id: "timeline", label: "Timeline", Icon: CalendarDays },
@@ -193,14 +198,50 @@ function UndoKey({ latest }: { latest: () => (() => void) | undefined }) {
   });
   return null;
 }
-function Connected({ controller, session }: { controller: PlacesController; session: PodSession }) {
+function Connected({
+  controller,
+  session,
+  canWait,
+  online,
+}: {
+  controller: PlacesController;
+  session: PodSession;
+  canWait: boolean;
+  online: boolean;
+}) {
   useDateRefresh();
   const state = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
     controller.getSnapshot,
   );
-  const offline = useConnectionState() !== "online";
+  const waiting = state.pending.filter((entry) => !entry.conflict).length;
+  const away = !online || state.copy;
+  useEffect(
+    () =>
+      reportAppQueue(
+        "places",
+        state.pending.map(({ key, data, created, conflict }) => ({
+          id: "place " + key,
+          label: (conflict ? "Review " : "Add ") + data.name,
+          where: "Places",
+          queuedAt: created,
+          state: "pending" as const,
+        })),
+      ),
+    [state.pending],
+  );
+  useEffect(() => {
+    if (!online || (!state.copy && !waiting) || state.saving || state.status !== "ready") return;
+    const retry = () => void controller.reconnect();
+    if (!state.syncFailed) retry();
+    const timer = window.setInterval(retry, 30000);
+    window.addEventListener("focus", retry);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", retry);
+    };
+  }, [online, controller, state.copy, state.saving, state.syncFailed, state.status, waiting]);
   const pathname = usePathname();
   const route = readRoute(useSearchParams());
   const { view } = route;
@@ -222,10 +263,23 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     return () => clearTimeout(timer);
   }, [closed]);
   const { snapshot } = state;
+  // Visits and imports need a pod address. Device entries can still be read on the map.
+  const inPod = useMemo(
+    () => ({ ...snapshot, places: snapshot.places.filter((item) => !onDevice(item.url)) }),
+    [snapshot],
+  );
   const { webId } = session;
-  const place = route.place
-    ? snapshot.places.find(({ url }) => placeKey(url) === route.place)
+  const resolved = route.place && placeKey(controller.resolve(route.place));
+  const place = resolved
+    ? snapshot.places.find(({ url }) => placeKey(url) === resolved)
     : undefined;
+  useEffect(() => {
+    if (resolved && route.place !== resolved) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("place", resolved);
+      window.history.replaceState(null, "", url.href);
+    }
+  }, [route.place, resolved]);
   // The version that is being edited, so that no refresh or change elsewhere takes the form away.
   const [edited, setEdited] = useState<RecordValue<PlaceData> | null>(null);
   const [unsaved, setUnsaved] = useState(false);
@@ -389,11 +443,16 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     });
   };
   const ready = state.status === "ready";
-  const locked = !ready || offline;
-  const logVisit = () => setTask({ kind: "visit", place });
+  const locked = !ready || away;
+  const logVisit = () =>
+    setTask({ kind: "visit", place: place && onDevice(place.url) ? undefined : place });
   const newPlace = (start: Pick<PlaceStart, "query" | "position"> = {}) =>
     setTask({ kind: "add-place", ...start });
   const filter = filterOf(route);
+  if (state.copy) {
+    filter.visited = "all";
+    if (filter.sort === "recent" || filter.sort === "visits") filter.sort = "name";
+  }
   // A place that is added while a list is shown goes into it.
   const intoList = view === "places" || view === "map" ? route.list : undefined;
   const listProps = {
@@ -410,7 +469,10 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     select,
     newPlace,
     showImport: () => goTo("import"),
-    offline,
+    offline: away,
+    listPending: state.pending.some((entry) => filter.list && inList(entry.data, filter.list)),
+    canWait,
+    historyMissing: state.copy,
   };
   return (
     <AppFrame
@@ -436,7 +498,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
         <Button
           variant="outline"
           className="pl-new-place"
-          disabled={locked}
+          disabled={!ready || (away && !canWait)}
           onClick={() => newPlace()}
         >
           <MapPinPlus size={16} aria-hidden="true" />
@@ -459,7 +521,8 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 ...routeFilter({ ...NO_FILTER, list }),
               })
             }
-            offline={offline}
+            offline={away || onDevice(shown.url)}
+            historyMissing={state.copy}
             editing={
               edited
                 ? {
@@ -489,10 +552,51 @@ function Connected({ controller, session }: { controller: PlacesController; sess
       <UndoKey latest={latest} />
       <div className="pl-page">
         <ViewLinks view={view} href={hrefTo} go={goTo} className="pl-tabs" />
-        {offline && (
-          <p role="status" className="pl-notice">
-            You’re offline. You can look at your places, and change them once you reconnect.
-          </p>
+        {ready &&
+          state.pending.map(
+            (entry) =>
+              entry.conflict && (
+                <WaitingPlace
+                  key={entry.key}
+                  entry={entry}
+                  disabled={locked || !!state.saving}
+                  decide={(choice) =>
+                    void controller.decide(entry, choice).then(() => {
+                      if (
+                        choice === "discard" &&
+                        route.place === localPlace(entry).url &&
+                        !controller.getSnapshot().pending.some((other) => other.key === entry.key)
+                      )
+                        move({ place: undefined }, true);
+                    })
+                  }
+                />
+              ),
+          )}
+        {(away || waiting > 0) && ready && (
+          <div role="status" className="pl-notice">
+            {state.copy
+              ? "Showing starred places from this device. Visit history needs a connection. "
+              : !online && "You’re offline. "}
+            {waiting
+              ? waiting === 1
+                ? "One place is waiting on this device. "
+                : "These " + waiting + " places are waiting on this device. "
+              : canWait
+                ? "You can add a place on this device. "
+                : "Reconnect to make changes. "}
+            {waiting > 0 &&
+              !online &&
+              "Places will try to send changes when you reconnect with this page open. "}
+            {online && state.syncFailed && (
+              <>
+                <span>Couldn’t reach your pod or confirm access. </span>
+                <Button size="sm" variant="outline" onClick={() => void controller.reconnect()}>
+                  Try again
+                </Button>
+              </>
+            )}
+          </div>
         )}
         <div className="pl-heading">
           <AppHeading>{HEADINGS[view]}</AppHeading>
@@ -510,7 +614,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           </ErrorState>
         ) : (
           <>
-            {state.error && !offline && (
+            {state.error && !away && (
               <div role="status" className="pl-notice">
                 {state.error}
                 <Button variant="outline" size="sm" onClick={() => void controller.refresh()}>
@@ -539,7 +643,12 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                   </Button>
                 </div>
               )}
-            {view === "timeline" && (
+            {state.copy && (view === "timeline" || view === "stats") && (
+              <Button variant="outline" onClick={() => goTo("places")}>
+                Show saved places
+              </Button>
+            )}
+            {view === "timeline" && !state.copy && (
               <TimelineView
                 webId={webId}
                 snapshot={snapshot}
@@ -547,7 +656,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 setDay={(day) => go({ day })}
                 selected={place?.url}
                 select={select}
-                offline={offline}
+                offline={away}
                 editVisit={(visit) => setTask({ kind: "visit", visit })}
                 removeVisit={(...visit) => void deleteVisit(...visit)}
                 showImport={() => goTo("import")}
@@ -556,7 +665,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
             )}
             {view === "map" && <MapView {...listProps} webId={webId} />}
             {view === "places" && <PlacesList {...listProps} />}
-            {view === "stats" && (
+            {view === "stats" && !state.copy && (
               <StatsView
                 snapshot={snapshot}
                 period={route.period}
@@ -567,10 +676,10 @@ function Connected({ controller, session }: { controller: PlacesController; sess
             {view === "import" && (
               <ImportView
                 controller={controller}
-                offline={offline}
+                offline={away}
                 showDay={(day) => go({ view: "timeline", day, place: undefined })}
                 showMap={() => goTo("map")}
-                places={snapshot.places}
+                places={inPod.places}
                 find={(known) =>
                   setTask({ kind: "add-place", query: known.name, ...known, stay: true })
                 }
@@ -603,9 +712,10 @@ function Connected({ controller, session }: { controller: PlacesController; sess
             setTask(null);
             go({ place: placeKey(url) });
           }}
-          offline={offline}
+          offline={away}
+          canWait={canWait}
           submit={async (data) => {
-            const added = await controller.addPlace(placeFrom(data, true));
+            const added = await controller.addPlace(placeFrom(data, true), { canWait });
             if (!added) return;
             setTask(null);
             if (!task.stay)
@@ -616,7 +726,9 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 query: undefined,
                 ...routeFilter({ ...NO_FILTER, list: intoList, sort: filter.sort }),
               });
-            toast.success(`Added ${brief(added.data.name)}`);
+            if (onDevice(added.url))
+              toast(`${brief(added.data.name)} is on this device. It hasn’t reached your pod yet.`);
+            else toast.success(`Added ${brief(added.data.name)}`);
           }}
         />
       )}
@@ -624,11 +736,11 @@ function Connected({ controller, session }: { controller: PlacesController; sess
         <VisitDialog
           key={task.visit?.url ?? "new"}
           webId={webId}
-          snapshot={snapshot}
+          snapshot={inPod}
           controller={controller}
           visit={task.visit}
           place={task.place}
-          offline={offline}
+          offline={away}
           close={() => setTask(null)}
           saved={({ data }) => {
             setTask(null);
@@ -643,51 +755,43 @@ function Connected({ controller, session }: { controller: PlacesController; sess
 }
 function AccountPlaces({ session }: { session: PodSession }) {
   const [controller, setController] = useState<PlacesController | null>(null);
-  const [error, setError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries opening the selected storage
+  const preferences = useOptionalPreferences();
+  const loaded = !preferences || preferences.ready;
+  const keep = !preferences || preferences.preferences.offline;
+  const online = useConnectionState() === "online";
+  const mode = useRef({ offline: !online, keep });
+  mode.current = { offline: !online, keep };
+  const device = useMemo(
+    () => placeCopies(session, () => ({ ...mode.current, active: session.active?.() !== false })),
+    [session],
+  );
   useEffect(() => {
+    if (loaded && !keep) device.forget();
+  }, [device, loaded, keep]);
+  useEffect(() => {
+    if (!loaded) return;
     let active = true;
-    let store: PlacesController | undefined;
-    setError(false);
-    setController(null);
-    void openPlaces(session, (message) => {
+    const warn = (message: string) => {
       if (active) toast.warning(message);
-    }).then(
-      (repo) => {
-        if (!active) return;
-        store = placesController(
-          repo,
-          session.mode === "demo",
-          (message) => toast.error(message),
-          (message) => toast.warning(message),
-          askWhileSaving(),
-          (unsaved) => reportUnsaved(session, unsaved),
-        );
-        setController(store);
-        void store.open();
-      },
-      () => {
-        if (active) setError(true);
-      },
+    };
+    const store = placesController(
+      () => openPlaces(session, warn),
+      session.mode === "demo",
+      (message) => toast.error(message),
+      warn,
+      askWhileSaving(),
+      (unsaved) => reportUnsaved(session, unsaved),
+      device,
     );
+    setController(store);
+    void store.open();
     return () => {
       active = false;
-      store?.dispose();
+      store.dispose();
     };
-  }, [session, attempt]);
-  if (error)
-    return (
-      <div className="pl-page">
-        <AppHeading>Can’t open Places</AppHeading>
-        <ErrorState
-          error="unreachable"
-          actions={{ retry: () => setAttempt((value) => value + 1) }}
-        />
-      </div>
-    );
+  }, [session, device, loaded]);
   return controller ? (
-    <Connected controller={controller} session={session} />
+    <Connected controller={controller} session={session} canWait={keep} online={online} />
   ) : (
     <div className="pl-page">
       <LoadingSkeleton preset="list" label="Opening Places" />

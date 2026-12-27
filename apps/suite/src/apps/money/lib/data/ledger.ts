@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 
@@ -140,7 +141,11 @@ export function matchesFilters(
 ) {
   if (filters.category) {
     const { category } = filters;
-    if (category === "uncategorised" && (row.debitAccount || row.creditAccount)) return false;
+    if (
+      (category === "uncategorised" || category === "unassigned") &&
+      (row.debitAccount || row.creditAccount)
+    )
+      return false;
     if (!portionsOf(row).some((part) => isIn(part.category, category, categories))) return false;
   }
   const names = [row.debitAccount, row.creditAccount].flatMap(
@@ -698,12 +703,12 @@ export async function restoreRecords(
   );
 }
 /** Saves a changed document over the version it was read at; a lost answer is looked up. */
-export function saveDocument(
+export async function saveDocument(
   store: MoneyStore,
   loaded: Awaited<ReturnType<MoneyStore["read"]>>,
   isDone: (document: MoneyDocument) => boolean,
 ): Promise<void> {
-  return reconcileMutation(
+  await reconcileMutation(
     loaded,
     (value) => isDone(value.document),
     () => store.write(loaded.url, loaded.document, loaded.condition),

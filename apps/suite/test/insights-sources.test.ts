@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { buildTask, Task, taskSubject } from "@jeswr/solid-task-model";
 import { DataFactory } from "n3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({
   health: vi.fn(),
+  units: vi.fn(),
+  goals: vi.fn(),
   money: vi.fn(),
   music: vi.fn(),
   projects: vi.fn(),
@@ -21,6 +24,11 @@ vi.mock("@/apps/health/lib/data/metrics", async (original) => ({
 }));
 vi.mock("@/apps/health/lib/data/store", () => ({
   createHealthDataStore: () => ({ base: "https://insights.test/health/" }),
+}));
+vi.mock("@/apps/health/lib/data/unit-settings", () => ({ loadUnits: mock.units }));
+vi.mock("@/apps/health/lib/data/goals", async (original) => ({
+  ...(await original<typeof import("@/apps/health/lib/data/goals")>()),
+  createGoalStore: () => ({ read: mock.goals }),
 }));
 vi.mock("@/apps/insights/sources/adapters/money", () => ({
   readMoneyTransactions: mock.money,
@@ -65,6 +73,8 @@ const context = { session, now, timeZone: "Europe/London" };
 beforeEach(() => {
   vi.clearAllMocks();
   mock.health.mockResolvedValue([]);
+  mock.units.mockResolvedValue({});
+  mock.goals.mockResolvedValue({});
   mock.money.mockResolvedValue([]);
   mock.music.mockResolvedValue([]);
   mock.moods.mockResolvedValue([]);
@@ -74,6 +84,67 @@ beforeEach(() => {
   mock.range.mockResolvedValue({ events: [], warnings: [] });
 });
 describe("source adapters", () => {
+  it("reads Health goals only with measures that use them and keeps the measurements when goals fail", async () => {
+    mock.goals.mockResolvedValue({ steps: 8001, sleep: 27000 });
+    await loadSources(context, [healthSource]);
+    mock.health.mockResolvedValue([
+      { kind: "steps", value: 8765, at: now, source: "Watch" },
+      { kind: "sleep", value: 27000, at: now, source: "Watch" },
+    ]);
+    await loadSources({ ...context, off: ["health"] }, [healthSource]);
+    expect(mock.goals).not.toHaveBeenCalled();
+    const [source] = await loadSources(context, [healthSource]);
+    expect(source?.series[0]).toMatchObject({ id: "health.steps", goal: 8001 });
+    expect(source?.series[1]).toMatchObject({ id: "health.sleep", goal: 450 });
+    expect(source?.series[2]).not.toHaveProperty("goal");
+    mock.goals.mockRejectedValue(new Error("unavailable"));
+    const [still] = await loadSources(context, [healthSource]);
+    expect(still).toMatchObject({ status: "found" });
+    expect(still?.series[0]).not.toHaveProperty("goal");
+    expect(still?.series[1]).not.toHaveProperty("goal");
+  });
+  it("keeps a refusal distinct from a connection problem even if the reader wraps the error", async () => {
+    const [source] = await loadSources(
+      {
+        ...context,
+        session: { ...session, fetch: async () => new Response(null, { status: 403 }) },
+      },
+      [
+        {
+          id: "health",
+          label: "Health",
+          read: async ({ session }) => {
+            await session.fetch("https://insights.test/health/");
+            throw new Error("private URL");
+          },
+        },
+      ],
+    );
+    expect(source).toMatchObject({
+      denied: true,
+      status: "error",
+      message: expect.stringContaining("access"),
+    });
+  });
+  it("reads weight units only for a wanted Health source and keeps the series in kg", async () => {
+    mock.health.mockResolvedValue([{ kind: "weight", value: 73, at: now }]);
+    mock.units.mockResolvedValue({ weight: "st" });
+    await loadSources({ ...context, off: ["health"] }, [healthSource]);
+    expect(mock.units).not.toHaveBeenCalled();
+    const [health] = await loadSources(context, [healthSource]);
+    expect(health?.series.find((s) => s.id === "health.weight")).toMatchObject({
+      unit: "kg",
+      weightUnit: "st",
+      points: [{ value: 73 }],
+    });
+    expect(mock.units).toHaveBeenCalledWith(
+      expect.objectContaining({ base: "https://insights.test/health/" }),
+    );
+    mock.units.mockRejectedValueOnce(new Error("No setting"));
+    const [fallback] = await loadSources(context, [healthSource]);
+    expect(fallback?.status).toBe("found");
+    expect(fallback?.series.find((s) => s.id === "health.weight")).not.toHaveProperty("weightUnit");
+  });
   it("takes a day's steps and sleep from one source, as Health does", async () => {
     const at = (time: string) => new Date(`2026-10-02T${time}:00Z`);
     mock.health.mockResolvedValue(
@@ -360,4 +431,28 @@ it("asks for nothing from a source that is turned off", async () => {
   ]);
   expect(sources.map((s) => s.status)).toEqual(["empty", "off"]);
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("requests a full year only on demand, keeps the first complete day and respects apps turned off", async () => {
+  mock.health.mockResolvedValue([
+    { kind: "weight", value: 70, at: new Date("2025-11-10T23:59:59Z") },
+    { kind: "weight", value: 71, at: new Date("2025-11-11T00:00:00Z") },
+    { kind: "weight", value: 72, at: new Date("2026-06-14T23:59:59Z") },
+    { kind: "weight", value: 73, at: new Date("2026-11-11T12:00:00Z") },
+  ]);
+  const weights = (s: Awaited<ReturnType<typeof loadSources>>) =>
+    s[0]?.series.find((m) => m.id === "health.weight")?.points.map((p) => p.value);
+  expect(weights(await loadSources(context, [healthSource]))).toEqual([72, 73]);
+  const all = await loadSources({ ...context, year: true, off: ["calendar"] }, [
+    healthSource,
+    moneySource,
+    musicSource,
+    calendarSource,
+  ]);
+  expect(weights(all)).toEqual([71, 72, 73]);
+  expect(mock.health.mock.calls.at(-1)?.[1].start.toISOString()).toBe("2025-11-10T15:00:00.000Z");
+  expect(mock.money.mock.calls.at(-1)?.[1].start.toISOString()).toBe("2025-11-09T15:00:00.000Z");
+  expect(mock.music.mock.calls.at(-1)?.[3]).toBe(13);
+  expect(mock.discover).not.toHaveBeenCalled();
+  expect(all.at(-1)?.status).toBe("off");
 });

@@ -24,8 +24,8 @@ Suite-only predicates use `https://jeswr.org/ns/events#`.
 
 | Entity | Class | Fields / predicates |
 | --- | --- | --- |
-| Event | schema:Event | schema:name, description, startDate, endDate, location (text), address (text), url (onlineUrl), image, organizer, eventStatus, maximumAttendeeCapacity (capacity); dct:created, modified; ev:visibility (`invitees`/`link`), guestListVisible, publication (`draft`/`published`), rsvpDeadline |
-| Rsvp | schema:RsvpAction | schema:agent, object (`event`), rsvpResponse, additionalNumberOfGuests, comment, startTime (`repliedAt`), name (`displayName`); ev:guestKey |
+| Event | schema:Event | schema:name, description, startDate, endDate, location (text), address (text), url (onlineUrl), image, organizer, eventStatus, maximumAttendeeCapacity (capacity); dct:created, modified; ev:visibility (`invitees`/`link`), guestListVisible, publication (`draft`/`published`), rsvpDeadline, repeats, timeZone, skippedDate (`skippedDates`) |
+| Rsvp | schema:RsvpAction | schema:agent, object (`event`), rsvpResponse, additionalNumberOfGuests, comment, startTime (`repliedAt`), name (`displayName`); ev:guestKey, onDate |
 | Invitee | schema:InviteAction | schema:recipient (`webId`), name (`displayName`), object (`event`), startTime (`invitedAt`) |
 
 Event status and RSVP responses retain the schema.org **IRI** enums. The generator supports these;
@@ -34,9 +34,46 @@ The generated accessor name `event` maps to schema:object because `object` is re
 
 The model starts from the scheduling sector's CalendarEvent/Attendance constraints, maps them to
 schema.org invitation terms, narrows `sh:or` date/dateTime to dateTime, requires an organiser IRI,
-omits external-agent `sh:class` assertions, and omits recurrence, calendars, tasks, reminders and
-availability. Additional guests are narrowed to 0–20. All-day invitations are deferred. Agent-or-name
+omits external-agent `sh:class` assertions, and omits calendars, tasks, reminders and availability.
+Recurrence is the text of an iCalendar rule (see [Repeating events](#repeating-events)). Additional guests are narrowed to 0–20. All-day invitations are deferred. Agent-or-name
 validation and date ordering are facade policy because closed admission cannot express that `sh:or`.
+
+Version 0.2.0 of the ontology added `repeats`, `timeZone` and `skippedDates` to Event and `onDate` to Rsvp. All are
+optional: documents written before it read as they did.
+
+## Repeating events
+
+An event that repeats is still one document with one link. `startDate`, `endDate` and `rsvpDeadline` are those of its
+first date. `repeats` is an iCalendar (RFC 5545) rule, `timeZone` the IANA zone whose clock the dates keep to,
+and `skippedDates` the dates that the host has called off. A date is known by the day it starts on in that zone, stored
+as an `xsd:date` and given in the data as midnight UTC of that day, so a reply to one survives a new starting time.
+
+`src/repeat.ts` works out the dates:
+
+- `repeatRule` writes a rule and `repeatOf` reads one. It understands `FREQ=DAILY`, `WEEKLY` or `MONTHLY` with
+  `INTERVAL` (up to 99), `COUNT` (up to 730) or `UNTIL` (UTC, inclusive), and for a month `BYDAY` with one numbered weekday that
+  the first date is on, such as `2TU` or `-1FR`. An event with any other rule, or a time zone that the device doesn't know, is shown as its first date only.
+- `eventDates(event, { from, most, skipped, only })` lists dates. Pass a set of day keys in `only` to find specific dates.
+  `nextDate` gives the one that is on or comes next.
+  `lastDate` finds the last date, leaving out those called off unless given `{ skipped: true }`.
+  `currentDate` gives the event as it is on its next date, or on its last. `onDate` gives the event as it is on a given date. Each date keeps the
+  clock time, the length and the reply deadline of the first. The first start and deadline keep their exact instants.
+  Later dates move a missing time forward by the clock change and use the first occurrence of a repeated time.
+  If that would put a deadline after the start, the deadline keeps its original lead time instead.
+- A month without the day (the 31st) has no date. `COUNT` includes dates that are skipped.
+- No event is followed for more than 20,000 dates, or past the year 9998.
+- `hasClockGap` checks that schedule for missing local starts. Calendar leaves these out and can add a later date
+  to reach the count, so Events blocks copying or exporting such a series.
+- A reply with `onDate` is about that date, and one without is about every date. Pass `repliesOn(replies, day)` to
+  `summariseRsvps` to count a date. Pass `undefined` for a one-off invitation, even if it used to repeat.
+  Only undated answers count then. The replies themselves stay on the pod.
+
+`validateEvent` refuses a new rule that `repeatOf` can't read, a date that ends after the next actual start
+(including dates that can be restored), and a time zone or skipped dates on an event that doesn't repeat.
+Existing schedules that overlap across a clock change remain readable and can be cancelled.
+On read or edit, `validateEvent(data, stored)` lets an unfamiliar rule,
+its zone and its skipped dates pass through together unchanged. The repository checks these against the version on the
+pod. The host can also replace an unfamiliar rule with a supported one or stop repeating.
 
 ## Storage and access
 
@@ -207,8 +244,10 @@ contacts nobody. Every reader of the event downloads it, hence the limit. Writin
 link. It is off unless asked for. `events/<id>/guest-list.ttl` is then a public, read-only document that only
 the organiser's app writes: `dct:created`, and one `schema:RsvpAction` for each guest with the event
 (`schema:object`), the answer and a name. It has no WebID, email address, note, number of extra guests, reply
-address or time of an answer; a name that looks like an address is left out (`publicName`). It uses the generated
-accessors and adds no vocabulary. Terms are made with the `factory` option (an RDF/JS `DataFactory`, such as n3's);
+address or time of an answer. When the event repeats, the list says who comes on each of its next four dates (at most 300
+guests each), or the last date that went ahead when the series is over. Each entry has the day it is about
+(`ev:onDate`, `day` in `ListedGuest`). An event that doesn't repeat lists at most 500. A name that looks like an address is left out (`publicName`). It uses the generated
+accessors and no terms of its own. Terms are made with the `factory` option (an RDF/JS `DataFactory`, such as n3's);
 without one there are no such lists, and a requested one is stored hidden.
 
 - The invitation says that there is a list before there is one, so guests are told before they answer.
@@ -220,8 +259,15 @@ without one there are no such lists, and a requested one is stored hidden.
   says what failed. `unshare`, a failed publication and `remove` delete it too, and none reports success otherwise.
 - Anyone with the link chooses the name on their reply. `removeReply(event, replyUrl)` deletes one reply from the
   organiser's pod; the next `updateGuestList` then leaves it out. Don't update the list while `readReplies` reports `missed`.
-- `updateGuestList` writes conditionally and never creates, so a tab that still shows an old state can't bring back a list that was hidden.
-  Hiding wins over it: a deletion that meets a newer version looks again, up to five times.
+- `updateGuestList(event, guests, ensureCurrent)` checks the invitation version before returning an
+  unchanged list or writing with the list's own version. On a conflict, the app reads the invitation
+  and replies again to build the list for the current schedule. The optional
+  `ensureCurrent` callback can throw just before the write if the host has since deleted a reply
+  or begun a newer update. Before publishing changed names it receives an uncached listing of the
+  reply URLs. If a reply has arrived or gone, the app reads the replies again before retrying the update.
+  Hiding the list retries a deletion that meets a newer version up to five times.
+  If a server creates the document despite the version condition, Events checks whether the list
+  is still meant to be public and removes it if it was hidden.
 - `reshare` makes a missing list again. If publishing succeeds but its list can't be opened, the event stays published
   and `guestList(event)` is undefined until `showGuestList` or `reshare` is repeated.
 - Guests read it with `readGuestList(fetch, eventUrl, factory)`, which bounds the size, the number of guests and each name.
@@ -267,7 +313,10 @@ do not affect either current tally. Historical reply files may
 contain plaintext keys; readers never use those keys to authenticate anyone. Capacity is advisory.
 
 Replies are created by POST to `rsvps/` with a Slug hint and the server's scoped Location is used
-as the receipt URL. The subject is generated independently of the final document name. No guest
+as the receipt URL. The default hint puts the submission time in milliseconds before a random UUID.
+This keeps quick changes from one device in order when a server honours Slug and reports the same
+`Last-Modified` second for both. A server that chooses its own name still breaks ties by URL.
+The subject is generated independently of the final document name. No guest
 child Write or inherited Append is needed. `readReplies` returns `{ replies, invalid, missed, total, nextOffset, listingLimited, members }`: individual
 malformed, unrelated or over-64-KiB resources increment `invalid`, and files that couldn't be fetched (no answer, or a
 server error) increment `missed`, since each may hold somebody's latest answer; container denial

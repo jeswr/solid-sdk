@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
@@ -132,6 +133,19 @@ describe("monthly budget RDF", () => {
 });
 
 describe("budget persistence against the demo pod", () => {
+  it("confirms a write only to the caller that changed the assignment", async () => {
+    const { client } = setup();
+    await provision(client);
+    await expect(saveBudgetAssignments(client, "2026-11", [assignment()], [])).resolves.toBe(
+      "written",
+    );
+    await expect(
+      saveBudgetAssignments(client, "2026-11", [assignment()], []),
+    ).resolves.toBeUndefined();
+    await expect(
+      saveBudgetAssignments(client, "2026-12", [assignment()], [], "unchanged"),
+    ).resolves.toBe("written");
+  });
   it("loads missing months, validates ranges, discovers shards and creates then updates conditionally", async () => {
     const { client, pod } = setup();
     expect(await loadBudgetHistory(client)).toEqual([]);

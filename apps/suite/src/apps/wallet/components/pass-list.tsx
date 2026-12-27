@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { inputDate, type WalletItemData, type WalletRecord } from "@jeswr/solid-wallet";
 import { Button } from "@jeswr/suite-ui";
@@ -8,6 +9,7 @@ import type { CodedItem } from "../lib/card-code";
 import { CARD_TYPES, type CardType } from "../lib/card-types";
 import { longDate } from "../lib/dates";
 import { PASS_FILES, type PassCard } from "../lib/pass-file";
+import { writeAccessProblem } from "./access-denied";
 import { CardIcon, cardColour } from "./card-face";
 
 export const passType = (pass: PassCard) =>
@@ -126,12 +128,13 @@ export function PassList({
         done.set(pass, await save(passData(pass)));
         if (live.current) setAdded(new Map(done));
       }
-    } catch {
+    } catch (reason) {
       if (!live.current) return done.size ? finish([...done.values()]) : undefined;
       setBusy(false);
-      return setError(
-        `${done.size ? `Added ${done.size} so far. ` : ""}Couldn't save the rest. Check your connection and try again.`,
-      );
+      const problem =
+        writeAccessProblem(reason) ??
+        "Couldn't save the rest. Check your connection and try again.";
+      return setError(`${done.size ? `Added ${done.size} so far. ` : ""}${problem}`);
     }
     finish([...done.values()]);
   }

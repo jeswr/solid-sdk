@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { historySettled } from "../history";
@@ -190,6 +191,8 @@ test("the shopping list and a lunch each get a card to add", async ({ page }) =>
 test("a task and an event asked for are added by the owner, with a button", async ({
   page,
 }, info) => {
+  // Start midweek so Monday is neither today nor tomorrow in the Calendar answer.
+  await page.clock.setFixedTime(new Date("2026-12-02T12:00:00Z"));
   // The agent used to search the pod for these words and answer that it found nothing.
   await page.goto("/agent/chat?new=1");
   await say(page, "Add a task to buy milk tomorrow");

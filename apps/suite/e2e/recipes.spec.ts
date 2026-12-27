@@ -1,9 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import AxeBuilder from "@axe-core/playwright";
 import { serializeRecipe } from "@jeswr/solid-recipe";
 import { expect, type Page, test } from "@playwright/test";
 import { encodeRef } from "../src/lib/refs";
+import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
 
 const STEW = "Roasted tomato & butter bean stew";
@@ -51,6 +54,8 @@ async function view(page: Page, name: "Recipes" | "Meal plan" | "Shopping list")
 async function checkPage(page: Page) {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    // Even with reduced motion, a newly opened picker fades in for 80 ms.
+    await fadedIn(page);
     const { violations } = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
@@ -183,6 +188,7 @@ test("plans a week, moves a meal beside another and undoes it", async ({ page })
   await page.getByRole("menuitem", { name: "Move" }).press("Enter");
   const days = page.getByRole("dialog", { name: "Move to which day?" });
   await expect(days.getByRole("button", { name: /^Tue.*Here now/ })).toBeDisabled();
+  await expect(days).toHaveCSS("opacity", "1");
   await checkPage(page);
   await days.getByRole("button", { name: /^Fri.*Lemon & herb traybake/ }).press("Enter");
   // Both are for dinner now: nothing was swapped.
@@ -494,6 +500,82 @@ test("adds a recipe that isn't planned to the shopping list, for as many as want
   await expect(page.getByText("Not in the meal plan")).toBeVisible();
 });
 
+test("a single recipe and this week's list share matching amounts and keep household items", async ({
+  page,
+}) => {
+  await open(page);
+  await addRecipe(page, "Rhubarb salad", "200 g rhubarb\n1 tbsp olive oil");
+  await page.locator(".recipes-app").getByRole("button", { name: "Shopping list" }).click();
+  await expect(page).toHaveURL(/[?&]view=shopping(?:&|$)/);
+  const recipeList = page.url();
+  await expect(shelf(page, "Herbs, spices and oils").getByText("olive oil")).toBeVisible();
+  await item(page, "200 g rhubarb").click();
+  await page.getByRole("button", { name: "Add to shopping list" }).click();
+  await page.getByRole("button", { name: "Open this week's list" }).click();
+  await expect(item(page, "200 g rhubarb")).toBeChecked();
+  const extra = page.getByRole("textbox", { name: "Add an item" });
+  await extra.fill("Hand soap");
+  await extra.press("Enter");
+  await expect(item(page, "Hand soap")).toBeVisible();
+  await item(page, "200 g rhubarb").click();
+  await expect(item(page, "200 g rhubarb")).not.toBeChecked();
+  await page.goto(recipeList);
+  await expect(item(page, "200 g rhubarb")).not.toBeChecked();
+  await item(page, "200 g rhubarb").click();
+  await page.getByRole("button", { name: "Open this week's list" }).click();
+  await expect(item(page, "Hand soap")).toBeVisible();
+  await expect(item(page, "200 g rhubarb")).toBeChecked();
+});
+
+test("Undo without an offline list keeps the other recipe's matching tick", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  const preview = page.locator(".recipes-app").getByRole("button", { name: "Shopping list" });
+  const add = page.getByRole("button", { name: "Add to shopping list" });
+  const waiting = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).some((key) => key.startsWith("recipes:list-changes:")),
+    );
+  await addRecipe(page, "Parsnip stew", "2 parsnips");
+  await preview.click();
+  await item(page, "2 parsnips").click();
+  await add.click();
+  await expect(page.getByRole("button", { name: "Open this week's list" })).toBeVisible();
+  await expect.poll(waiting).toBe(false);
+  await open(page, "/recipes?view=shopping");
+  await expect(item(page, "2 parsnips")).toBeChecked();
+
+  await view(page, "Recipes");
+  await addRecipe(page, "Parsnip soup", "2 parsnips\n1 onion");
+  await saved(page);
+  // Reopen the recipe without a cached shopping list, then lose the connection.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("recipes:copy:") && key.includes(":list:")) localStorage.removeItem(key);
+  });
+  await page.reload();
+  await expect(preview).toBeVisible();
+  await context.setOffline(true);
+  await preview.click();
+  await expect(page.getByText(/Couldn't read your shopping list/)).toBeVisible();
+  await item(page, "2 parsnips").press("Space");
+  await expect(item(page, "2 parsnips")).toBeChecked();
+  await add.press("Enter");
+  await expect(page.getByText("Added Parsnip soup to your shopping list")).toBeVisible();
+  expect(await waiting()).toBe(true);
+  await page.getByRole("button", { name: "Undo", exact: true }).first().press("Enter");
+  await expect(add).toBeVisible();
+  await expect(item(page, "2 parsnips")).toBeChecked();
+  expect(await waiting()).toBe(false);
+  await checkPage(page);
+  await context.setOffline(false);
+  await open(page, "/recipes?view=shopping");
+  await expect(item(page, "2 parsnips")).toBeChecked();
+  await expect(item(page, "4 parsnips")).toHaveCount(0);
+});
+
 test("prints the shopping list with what is still to get", async ({ page }) => {
   await open(page, "/recipes?view=shopping");
   await item(page, "Washing-up liquid").click();
@@ -550,6 +632,56 @@ test("keeps notes with a recipe: on its page, in the form, at the end of cooking
   await expect(page.getByRole("heading", { level: 1, name: "Recipes" })).toBeVisible();
   await page.goBack();
   await expect(region.getByText("Halve it")).toBeVisible();
+});
+
+test("the offline notice leaves a recipe note's Save button reachable", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await addRecipe(
+    page,
+    "Mint sauce",
+    "1 bunch mint\n1 tsp sugar\n2 tbsp vinegar",
+    "Chop finely.\nMix.\nLeave to stand.",
+  );
+  await page.getByRole("button", { name: "Add a note" }).click();
+  const note = page.getByRole("textbox", { name: "Notes" });
+  const save = page
+    .getByRole("region", { name: "Notes" })
+    .getByRole("button", { name: "Save", exact: true });
+  // Check before a click or scroll can move the button out from under a notice.
+  const clear = () =>
+    save.evaluate((button) => {
+      const b = button.getBoundingClientRect();
+      return Array.from(document.querySelectorAll("[data-sonner-toast]")).every((toast) => {
+        const t = toast.getBoundingClientRect();
+        return t.top >= b.bottom || t.bottom <= b.top || t.left >= b.right || t.right <= b.left;
+      });
+    });
+  await context.setOffline(true);
+  await note.fill("Use the garden mint");
+  await expect(page.getByText(/saved on this device and sync/i)).toHaveCount(0);
+  const hint = page.getByText(/Reconnect to save recipes/);
+  await expect(hint).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  expect(await clear()).toBe(true);
+  await page.getByRole("link", { name: "All recipes" }).click();
+  const notice = page.getByText(/^Your note is kept on this device/);
+  await expect(notice).toBeVisible();
+  await context.setOffline(false);
+  await page.goBack();
+  await expect(note).toHaveValue("Use the garden mint");
+  await expect(save).toBeEnabled();
+  await expect(notice).toBeVisible();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  expect(await clear()).toBe(true);
+  await save.click();
+  await expect(page.locator(".recipes-note")).toHaveText("Use the garden mint");
+  await saved(page);
+  await page.reload();
+  await expect(page.locator(".recipes-note")).toHaveText("Use the garden mint");
 });
 
 test("keeps a note without a connection, and asks when the notes changed meanwhile", async ({

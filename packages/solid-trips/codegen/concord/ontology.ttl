@@ -13,17 +13,17 @@
 #################################################################
 
 <https://jeswr.org/ns/trips> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/trips/1.0.0> ;
-    owl:versionInfo "1.0.0" ;
-    owl:priorVersion <https://jeswr.org/ns/trips/0.1.0> ;
-    owl:incompatibleWith <https://jeswr.org/ns/trips/0.1.0> ;
+    owl:versionIRI <https://jeswr.org/ns/trips/2.0.0> ;
+    owl:versionInfo "2.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/trips/1.0.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/trips/1.0.0> ;
     dcterms:title "Trips"@en ;
     dcterms:description "Journeys and the bookings that belong to them: flights, trains, buses, stays, meals, events and car hire."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Trips. Version 1.0.0. https://jeswr.org/ns/trips" ;
-    dcterms:issued "2026-12-24"^^xsd:date ;
+    dcterms:bibliographicCitation "Trips. Version 2.0.0. https://jeswr.org/ns/trips" ;
+    dcterms:issued "2026-12-25"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-24"^^xsd:date ;
+    dcterms:modified "2026-12-25"^^xsd:date ;
     vann:preferredNamespacePrefix "trips" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/trips#"^^xsd:anyURI .
 
@@ -74,6 +74,9 @@ sdo:BusReservation a owl:Class ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservedTicket ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -214,6 +217,9 @@ sdo:EventReservation a owl:Class ;
             owl:onProperty sdo:reservationFor ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:reservedTicket ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
@@ -322,6 +328,9 @@ sdo:FlightReservation a owl:Class ;
             owl:onProperty sdo:reservationFor ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:reservedTicket ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
@@ -416,6 +425,9 @@ sdo:FoodEstablishmentReservation a owl:Class ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservedTicket ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -518,6 +530,9 @@ sdo:LodgingReservation a owl:Class ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservedTicket ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -646,6 +661,9 @@ sdo:RentalCarReservation a owl:Class ;
             owl:onProperty sdo:reservationFor ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:reservedTicket ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
@@ -703,6 +721,21 @@ sdo:RentalCarReservation a owl:Class ;
             owl:onProperty <https://jeswr.org/fedcon#emailMarkupTrust> ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
 
+sdo:Ticket a owl:Class ;
+    rdfs:label "Ticket"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:ticketToken ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:ticketToken ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
 sdo:TrainReservation a owl:Class ;
     rdfs:label "Train reservation"@en ;
     rdfs:subClassOf [ a owl:Restriction ;
@@ -731,6 +764,9 @@ sdo:TrainReservation a owl:Class ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationFor ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:reservedTicket ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -911,8 +947,14 @@ sdo:provider a owl:ObjectProperty ;
 sdo:reservationFor a owl:ObjectProperty ;
     rdfs:label "reservation for"@en .
 
+sdo:reservedTicket a owl:ObjectProperty ;
+    rdfs:label "reserved ticket"@en .
+
 sdo:subjectOf a owl:ObjectProperty ;
     rdfs:label "subject of"@en .
+
+sdo:ticketToken a owl:ObjectProperty ;
+    rdfs:label "ticket token"@en .
 
 sdo:underName a owl:ObjectProperty ;
     rdfs:label "under name"@en .
