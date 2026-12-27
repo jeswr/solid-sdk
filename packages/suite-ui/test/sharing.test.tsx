@@ -177,19 +177,21 @@ describe("people validation", () => {
     expect(input.getAttribute("aria-expanded")).toBe("false");
     expect((input as HTMLInputElement).value).toBe("");
   });
-  it.each(["", "bram@", "https://", "bram"])(
-    "does not guess when a name is empty, looks like an address or the list was closed (%s)",
-    (value) => {
-      render(<Picker />);
-      const input = screen.getByRole("combobox");
-      fireEvent.focus(input);
-      if (value) fireEvent.change(input, { target: { value } });
-      if (value === "bram") fireEvent.keyDown(input, { key: "Escape" });
-      fireEvent.keyDown(input, { key: "Enter" });
-      expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
-      expect(screen.getByRole("alert")).toBeDefined();
-    },
-  );
+  it.each([
+    "",
+    "bram@",
+    "https://",
+    "bram",
+  ])("does not guess when a name is empty, looks like an address or the list was closed (%s)", (value) => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    if (value) fireEvent.change(input, { target: { value } });
+    if (value === "bram") fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.getByRole("alert")).toBeDefined();
+  });
   it("selects a contact using keyboard and renders the supplied profile and Account ID", () => {
     render(<Picker />);
     const input = screen.getByRole("combobox");

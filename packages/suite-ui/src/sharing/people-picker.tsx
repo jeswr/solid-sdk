@@ -357,7 +357,13 @@ export function PeoplePicker({
     if (only?.without) return explain(only.without);
     // Enter on a typed name can take its one visible match. If a highlighted
     // person just disappeared during a profile update, never substitute another.
-    if (only?.person && expanded && activeKey === null && !result.valid && result.code === "noContact")
+    if (
+      only?.person &&
+      expanded &&
+      activeKey === null &&
+      !result.valid &&
+      result.code === "noContact"
+    )
       return add(only.person);
     const code = result.valid ? "choosePerson" : result.code;
     const several = code === "chooseContact" || options.length > 0;
