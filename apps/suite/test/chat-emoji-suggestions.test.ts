@@ -105,6 +105,19 @@ it("suggests by name while it is typed, points at the marked one, and Enter writ
   expect(outer).toHaveBeenCalledWith("Enter");
 });
 
+it("offers both shorter names before :smiley: when the prefix is :smi", async () => {
+  const view = await open();
+  await view.write("See you at 10:30 :smi");
+  expect(view.marked()).toBe("😄:smile:");
+  await key(view.node, "ArrowDown");
+  expect(view.marked()).toBe("😏:smirk:");
+  await key(view.node, "ArrowDown");
+  expect(view.marked()).toBe("😃:smiley:");
+  await key(view.node, "Enter");
+  expect(view.node.value).toBe("See you at 10:30 😃 ");
+  expect(outer).not.toHaveBeenCalled();
+});
+
 it("finds emoji by other words too, and Tab writes one in the middle of a line", async () => {
   const view = await open();
   await view.write("A :pizz for two", 7);

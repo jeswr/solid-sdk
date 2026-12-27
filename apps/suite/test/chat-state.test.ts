@@ -75,19 +75,21 @@ it.each([
   "available",
   "missing",
   "denied",
+  "inaccessible",
 ])("preserves a newer poll already in storage when a different tab starts its send (locks %s)", async (locks) => {
   const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
   if (locks !== "available")
     Object.defineProperty(navigator, "locks", {
       configurable: true,
-      value:
-        locks === "missing"
-          ? undefined
-          : {
-              request: async () => {
-                throw new Error("Denied");
-              },
-            },
+      get() {
+        if (locks === "inaccessible") throw new DOMException("Blocked", "SecurityError");
+        if (locks === "missing") return undefined;
+        return {
+          request: async () => {
+            throw new Error("Denied");
+          },
+        };
+      },
     });
   try {
     const key = pollDraftKey(`${ROOT}chat/rooms/tea/`);

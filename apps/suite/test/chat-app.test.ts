@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
+import { pollText } from "../src/apps/chat/lib/model";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { ShortcutsProvider } from "../src/shell/shortcuts/provider";
@@ -72,8 +74,64 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   mocks.push.mockClear();
   localStorage.clear();
+});
+it.each([
+  ["web", true, true],
+  ["web", false, false],
+  ["native", true, false],
+] as const)("tracks the keyboard in Chat on %s with a coarse pointer set to %s", async (target, coarse, tracks) => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", target);
+  vi.stubGlobal("HTMLTextAreaElement", window.HTMLTextAreaElement);
+  const matchMedia = window.matchMedia;
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: coarse && query === "(pointer: coarse)",
+  }));
+  const viewport = Object.assign(new window.EventTarget(), {
+    height: window.innerHeight,
+    offsetTop: 0,
+  });
+  const previous = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
+  const root = document.documentElement;
+  try {
+    const client = setup();
+    const room = await client.createRoom({ name: "Phone", members: [] });
+    const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
+    const field = view.host.querySelector("textarea") as HTMLTextAreaElement;
+    await act(() => field.focus());
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
+    viewport.height = 380;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(tracks);
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe(
+      tracks ? `${window.innerHeight - 380}px` : "",
+    );
+    await view.unmount();
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe("");
+  } finally {
+    if (previous) Object.defineProperty(window, "visualViewport", previous);
+    else Reflect.deleteProperty(window, "visualViewport");
+  }
+});
+it("keeps each answer and its vote count distinct in the visible and spoken poll labels", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Colours", members: [] });
+  const poll = { question: "Which colour?", answers: ["Red", "Blue"], multiple: false };
+  await client.send(room.url, pollText(poll), { poll });
+  const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
+  const card = view.host.querySelector(".chat-poll") as HTMLElement;
+  const [red, blue] = card.querySelectorAll("button");
+  await click(red as HTMLButtonElement);
+  expect(red?.getAttribute("aria-label")).toBe("Red, 1 vote, including yours");
+  expect(blue?.getAttribute("aria-label")).toBe("Blue, 0 votes");
+  await accessible(card);
+  expect(red?.textContent).toBe("Red 1");
+  expect(blue?.textContent).toBe("Blue 0");
 });
 it("wires the actual session, frame, empty sidebar and empty main with valid heading order", async () => {
   setup();

@@ -42,6 +42,7 @@ vi.mock("@/lib/session/pod-session", () => ({
 }));
 
 import { ChatApp } from "../src/apps/chat/components/chat-app";
+import { PollCard } from "../src/apps/chat/components/poll";
 import { RoomView } from "../src/apps/chat/components/room";
 
 const ROOT = "https://alice.example/";
@@ -165,8 +166,8 @@ it("keeps a second tab's newer question when the first tab finishes sending", as
   const draft = JSON.parse(other.draft(key));
   expect(draft.attempt.id).toBe(send.mock.calls[0]?.[2]?.id);
   const newer = JSON.stringify({ ...draft, question: "Dinner?", attempt: undefined });
-  await other.savePollDraft(key, newer);
-  expect(new ChatLocalState(ME).draft(key)).toBe(newer);
+  other.setDraft(key, newer);
+  await vi.waitFor(() => expect(new ChatLocalState(ME).draft(key)).toBe(newer));
   await act(async () => sent.resolve(await me.send(room.url, pollText(lunch), { poll: lunch })));
   await settle();
   expect(dialog()).toBeNull();
@@ -502,6 +503,31 @@ it.each([
   );
   await refresh();
   expect(alerts).toHaveBeenCalledOnce();
+});
+
+it("warns if the closed result arrives after the temporary tick has expired", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const alerts = vi.spyOn(toast, "error");
+  const open = await ask(lunch, bob);
+  const show = (message: typeof open) =>
+    h(ChatApp, null, h(PollCard, { url: room.url, message, poll: message.poll, own: false }));
+  const view = await mount(show(open));
+  // The author's day closes before our write completes. The refresh is slow.
+  await bob.closePoll(room.url, open.id);
+  const closed = await read(me);
+  const vote = vi.spyOn(ChatClient.prototype, "vote").mockResolvedValueOnce(undefined);
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  await click(button(/^Pizza/));
+  expect(vote).toHaveBeenCalledOnce();
+  expect(button(/^Pizza/).getAttribute("aria-pressed")).toBe("true");
+  await act(() => vi.advanceTimersByTimeAsync(5_100));
+  expect(button(/^Pizza/).getAttribute("aria-pressed")).toBe("false");
+  expect(alerts).not.toHaveBeenCalled();
+  await view.render(show(closed));
+  expect(button(/^Pizza/).getAttribute("aria-pressed")).toBe("false");
+  expect(alerts).toHaveBeenCalledExactlyOnceWith(
+    "This poll was closed. Your last change wasn't counted.",
+  );
 });
 
 it("warns if a change was visible before the author published an older count", async () => {
