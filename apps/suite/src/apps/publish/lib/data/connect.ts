@@ -8,11 +8,14 @@ import { lendFirstLoad } from "@/lib/lend-first-load";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../../demo/sample";
 
-export async function connectPublish(session: PodSession) {
+export async function connectPublish(
+  session: PodSession,
+  onWarning: (message: string) => void = (message) => toast.warning(message),
+) {
   const opened = await openPublishRepository(session.fetch, session.storageUrl, session.webId, {
     protocol: "solid",
     keepVersions: true,
-    onWarning: (message) => toast.warning(message),
+    onWarning,
   });
   const { store: repository, take } = lendFirstLoad(opened, "listSites");
   await ensureSample(session, repository);

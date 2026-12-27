@@ -25,6 +25,7 @@ import { usePublishSearchItems } from "../state/use-search-items";
 import { PageEditor } from "./page-editor";
 import { goTo, PlaceLink, usePlace } from "./place";
 import { copyLink } from "./public-link";
+import { PublishWarnings } from "./publish-warnings";
 import { PreviewDialog, SiteThumbnail } from "./site-preview";
 import { SiteDialog } from "./site-settings";
 import { changed, SiteView, siteStatus, startPage, When } from "./site-view";
@@ -213,6 +214,7 @@ function Workspace() {
       }
     >
       <div className="pub-workspace">
+        <PublishWarnings />
         {connection !== "online" && (
           <p className="pub-notice" role="status">
             You're offline. You can keep writing; reconnect to save or publish.

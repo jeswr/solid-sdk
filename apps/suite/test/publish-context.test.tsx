@@ -487,3 +487,35 @@ it("checks the public site when the author returns or changes its sharing in a d
   await act(async () => root.render(null));
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
+
+it("keeps distinct storage warnings visible until dismissed or the account changes", async () => {
+  vi.mocked(connectPublish).mockResolvedValue(repository());
+  let current!: ReturnType<typeof usePublish>;
+  function Reader() {
+    current = usePublish();
+    return null;
+  }
+  const show = (active: PodSession) =>
+    act(async () => {
+      root.render(
+        <PublishProvider session={active} fallback={fallback}>
+          <Reader />
+        </PublishProvider>,
+      );
+    });
+  await show(session);
+  const report = vi.mocked(connectPublish).mock.calls.at(-1)?.[1];
+  expect(report).toBeTypeOf("function");
+  await act(async () => {
+    report?.("Kept the picture");
+    report?.("Kept the picture");
+    report?.("Kept the page");
+  });
+  expect(current.warnings).toEqual(["Kept the picture", "Kept the page"]);
+  await act(async () => current.dismissWarnings());
+  expect(current.warnings).toEqual([]);
+  await act(async () => report?.("Kept the picture"));
+  await show({ ...session, webId: "https://another.example/me" });
+  await act(async () => report?.("An earlier save finished"));
+  expect(current.warnings).toEqual([]);
+});

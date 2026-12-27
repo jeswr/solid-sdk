@@ -831,7 +831,10 @@ test("sending the same saved response twice gives one notice and one answer", as
     ),
   ).toHaveLength(2);
   await page.goto("/notifications");
-  await page.getByRole("link", { name: /Open 1 new answer to “Garden shifts”/ }).click();
+  const notice = page.getByRole("link", { name: /Open 1 new answer to “Garden shifts”/ });
+  await expect(notice).toBeVisible();
+  await capture(page, "retry-notice");
+  await notice.click();
   await expect(page.getByRole("heading", { name: "1 answer", exact: true })).toBeVisible();
   await page.goto("/forms");
   await expect(
