@@ -301,8 +301,10 @@ test("removing an offline editor keeps their draft and sends only the owner's pr
   };
   expect(await currentRole()).toBe("edit");
   const original = await readSharedTrip(fetch, trip);
-  const flight = original.bookings.find((item) => item.reservationNumber === "EX4Q8R");
+  // Both legs share the same confirmation number. Check the flight the owner edits.
+  const flight = original.bookings.find((item) => item.number === "EX204");
   if (!flight) throw new Error("Expected the Lisbon booking");
+  expect(flight.reservationNumber).toBe("EX4Q8R");
   const booking = new URL(flight.id);
   booking.hash = "";
   expect(await others(booking.href)).toEqual([
