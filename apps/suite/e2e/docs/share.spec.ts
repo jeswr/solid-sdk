@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -57,6 +58,51 @@ test.beforeEach(async ({ page }) => {
   await page.unroute("**/__docs-share-reset");
 });
 
+test("shows the link role, message and Done together on a new document", async ({ page }) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 1280, height: 800 });
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Quay plan");
+  await page.getByRole("textbox", { name: "Document body", exact: true }).fill("Our plan");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Quay plan" });
+  const control = dialog.getByRole("combobox", { name: "General access", exact: true });
+  await expect(control).toBeEnabled();
+  if ((page.viewportSize()?.width ?? 0) >= 1280) {
+    expect(
+      await dialog.evaluate((node) => node.scrollHeight - node.clientHeight),
+    ).toBeLessThanOrEqual(1);
+  }
+  const input = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await input.fill("bob");
+  await dialog.getByRole("option", { name: /Bob Meadow/ }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByText(/Bob Meadow can open this, but isn't told/)).toBeInViewport({
+    ratio: 1,
+  });
+  await control.click();
+  await page.getByRole("option", { name: "Anyone with the link", exact: true }).click();
+  const message = dialog.getByText("Anyone with the link now has access");
+  await expect(message).toBeInViewport();
+  const role = dialog.getByRole("combobox", { name: "General access role" });
+  await expect(role).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole("button", { name: "Done", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+  const toast = dialog
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Anyone with the link now has access" });
+  await expect(toast).toHaveAttribute("data-mounted", "true");
+  const shown = await toast.boundingBox();
+  const box = await role.boundingBox();
+  if (!shown || !box) throw new Error("The message and the role must both be visible");
+  expect(shown.y + shown.height <= box.y || shown.y >= box.y + box.height).toBe(true);
+  await role.click({ timeout: 2_000 });
+  await expect(page.getByRole("option", { name: "Editor", exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Commenter", exact: true })).toHaveCount(0);
+  await expect(message).toBeVisible();
+});
+
 test("shares a saved document from its header and File menu, persisting document and companion access", async ({
   page,
   context,
@@ -83,6 +129,7 @@ test("shares a saved document from its header and File menu, persisting document
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(BOB);
   await picker.press("Enter");
+  await expect(dialog.getByRole("radio", { name: "Commenter", exact: true })).toBeVisible();
   await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
   await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
   await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Editor");

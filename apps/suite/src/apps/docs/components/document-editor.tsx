@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
@@ -113,6 +114,14 @@ function offerFormatting({ view, element }: { view: EditorView; element: HTMLEle
   if (!view.hasFocus() && !element.contains(document.activeElement)) return false;
   if (to - from === 1 && $from.nodeAfter?.type.name === "chip") return false;
   return !(selection instanceof TextSelection) || doc.textBetween(from, to).length > 0;
+}
+/** A reader allowed to comment gets one action on selected text. */
+function offerComment({ view, element }: { view: EditorView; element: HTMLElement }) {
+  const { from, to } = view.state.selection;
+  return (
+    (view.hasFocus() || element.contains(document.activeElement)) &&
+    !!view.state.doc.textBetween(from, to).trim()
+  );
 }
 /** Page-level shortcuts stand down for handled keys and keys typed in a dialog or menu. */
 export function behindOverlay(event: KeyboardEvent): boolean {
@@ -1044,9 +1053,13 @@ function HydratedEditor({
             <p>
               {openWithAccount
                 ? "View only. If its owner made you an editor, open it with your account to edit."
-                : runtime.stored?.url.startsWith(runtime.session.storageUrl)
-                  ? "View only. This document was made in an older version of Docs. Make a copy to edit it."
-                  : "View only. You can read, copy and download it. Ask its owner if you need to edit."}
+                : comments.canPost
+                  ? "You can comment. Select some text to add a comment."
+                  : comments.offerPost
+                    ? "You can read this document. Select text to try adding a comment."
+                    : runtime.stored?.url.startsWith(runtime.session.storageUrl)
+                      ? "View only. This document was made in an older version of Docs. Make a copy to edit it."
+                      : "View only. You can read, copy and download it. Ask its owner if you need to edit."}
             </p>
             {openWithAccount && (
               <Button size="sm" onClick={() => setAskingAccount(true)}>
@@ -1128,16 +1141,18 @@ function HydratedEditor({
           )}
           {!history && comments.sidebar}
         </div>
-        {editor && !runtime.readOnly && !history && (
+        {editor && (!runtime.readOnly || comments.offerPost) && !history && (
           <BubbleMenu
             editor={editor}
             updateDelay={160}
             className="docs-bubble"
-            shouldShow={offerFormatting}
+            shouldShow={runtime.readOnly ? offerComment : offerFormatting}
             options={smallScreen() ? BUBBLE_BELOW : BUBBLE_ABOVE}
           >
             <div role="toolbar" aria-label="Selection formatting">
-              {editor.isActive("image") ? (
+              {runtime.readOnly ? (
+                <CommentButton label="Comment" run={controls.comment} reason={comments.reason} />
+              ) : editor.isActive("image") ? (
                 <>
                   {["Align left", "Align centre", "Align right"].map(selectionTool)}
                   {selectionTool("Link")}

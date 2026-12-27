@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // The shell ShareDialog's adapter over Drive's snapshot sharing (`adapter.ts`). Every write
 // is a full selection applied conditionally on the snapshot the dialog showed, so Drive's
@@ -47,6 +48,8 @@ const RANK: Record<SharingRole | "none", number> = {
 };
 
 export interface DriveSharingAdapterOptions {
+  /** Opt in only with an app-specific reader and writer for a comments folder. */
+  supportsCommenter?: boolean;
   load?: (session: SharingSession, resource: string) => Promise<SharingSnapshot>;
   apply?: (
     session: SharingSession,
@@ -93,8 +96,9 @@ export function toShellState(snapshot: SharingSnapshot): ShellSharingState {
 }
 
 export class DriveSharingAdapter implements SharingAdapter {
-  /** Drive items have no comments resource, so Commenter is never offered (A-11). */
-  readonly supportsCommenter = false;
+  get supportsCommenter(): boolean {
+    return !!(this.options.supportsCommenter && this.options.load && this.options.apply);
+  }
   readonly supportsGeneralCommenter = false;
   private readonly snapshots = new Map<string, SharingSnapshot>();
   private writes = 0;
@@ -153,7 +157,12 @@ export class DriveSharingAdapter implements SharingAdapter {
     role: ShareRole | null,
     opts: ShareWriteOptions & { expires?: Date; purpose?: string } = {},
   ): Promise<void> {
-    if (opts.expires || opts.purpose || role === "manager" || role === "commenter")
+    if (
+      opts.expires ||
+      opts.purpose ||
+      role === "manager" ||
+      (role === "commenter" && !this.supportsCommenter)
+    )
       throw new ShareError("unsupported");
     const snapshot = this.current(url);
     const before = snapshot.state.people.find((person) => person.webId === webId);

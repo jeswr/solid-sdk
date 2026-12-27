@@ -78,6 +78,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
         : undefined,
     [resource, runtime.session, canManage],
   );
+  const [posting, setPosting] = useState<{ store: DocumentCommentStore; confirmed: boolean }>();
   const [open, setOpen] = useState(false);
   const [owner, setOwner] = useState(false);
   useEffect(() => {
@@ -150,19 +151,28 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     const sequence = ++request.current;
     if (!store || !editor) return;
     try {
-      const rows = await store.list((comment) =>
-        comment.anchor
-          ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
-          : undefined,
+      // Use the permissions returned with this listing. An older answer must
+      // never restore the button after a refusal or a change of document.
+      let permission: typeof posting;
+      const rows = await store.list(
+        (comment) =>
+          comment.anchor
+            ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
+            : undefined,
+        (canPost) => {
+          if (canPost !== false) permission = { store, confirmed: canPost === true };
+        },
       );
       if (sequence > settled.current) {
         settled.current = sequence;
+        setPosting(permission);
         setThreads(rows);
         setLoadError(undefined);
       }
     } catch (cause) {
       if (sequence > settled.current) {
         settled.current = sequence;
+        setPosting(undefined);
         setLoadError(commentsLoadError(cause));
       }
     }
@@ -446,6 +456,8 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     toggle,
     step,
     reason: selectionReason,
+    offerPost: !!posting && store === posting.store && !reason,
+    canPost: !!posting?.confirmed && store === posting.store && !reason,
     controls: (
       <CommentsToggle
         count={threads.filter(({ root }) => !root.resolved).length}
