@@ -546,5 +546,6 @@ it("offers commenting only where the document's own sharing says that it can", a
     expect.objectContaining({
       people: expect.arrayContaining([{ webId: BOB, role: "commenter" }]),
     }),
+    undefined, // Nobody asked to hear about progress.
   );
 });

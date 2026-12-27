@@ -400,12 +400,12 @@ test("explains access when the document is added to a shared folder", async ({ p
   await newInFolder(page);
   await page.keyboard.insertText("Afternoon walks");
   await expect(page).toHaveURL(/\/docs\/d\//);
-  const message = page
-    .locator("[data-sonner-toast]")
-    .filter({ hasText: /other (person|people) can open/ });
-  await expect(message).toBeVisible();
-  await expect(message).toContainText("doesn't share the document");
+  const offer = page.getByRole("dialog", { name: /^Share with .* who can open Lisbon\?$/ });
+  await expect(offer).toContainText("Added to Lisbon. People who can open the folder can see the");
   await page.screenshot({ path: `e2e/screenshots/docs-in-folder-${info.project.name}.png` });
+  await offer.getByRole("button", { name: "Keep existing access" }).click();
+  await expect(offer).toHaveCount(0);
+  await expect(bodyOf(page)).toContainText("Afternoon walks");
   await page.getByRole("button", { name: "Share", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Share Afternoon walks" });
   await expect(dialog.getByRole("combobox", { name: "General access", exact: true })).toContainText(
