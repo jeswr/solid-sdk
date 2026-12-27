@@ -132,6 +132,25 @@ function currencyQueue() {
   return { answers, currency };
 }
 
+it("requires a successful check before treating an append as current", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const log = memoryLog();
+  let answer: WorkbookCurrency | "offline" = "current";
+  const runtime = log.open(async () => {
+    if (answer === "offline") throw new Error("Offline");
+    return answer;
+  });
+  await runtime.open(snapshot);
+  edit(runtime, "Late change");
+  await runtime.flush();
+  answer = "offline";
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(runtime.isRetired).toBe(false);
+  answer = "replaced";
+  await runtime.destroy();
+  expect(runtime.isRetired).toBe(true);
+});
+
 it("confirms appends with one check per cache period and re-arms for appends that land mid-check (sst-47g8)", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const log = memoryLog();

@@ -475,7 +475,9 @@ suite shell's undo tray never takes Ctrl/Cmd+Z from it (sst-vl7p); portalled dia
 are outside that scope.
 
 A log retires when `workbook.json` names another instance or is gone. Appends reuse a
-positive currency check for two seconds, then the check repeats, also at teardown. Deletion
+positive currency check for two seconds. Before confirming an upload on this device,
+Sheets checks the workbook again. A failed check leaves the edits unconfirmed.
+Outstanding appends are also checked at teardown. Deletion
 removes `workbook.json` first, so other tabs retire from its first request. A tab whose
 appends raced a deletion (the server recreates the containers around a PUT) deletes those
 appends and then any empty log, `collab/` and workbook containers; a container that still
