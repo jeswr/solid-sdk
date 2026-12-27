@@ -355,6 +355,23 @@ it("a document that isn't shared shows signs with their numbers only", () => {
   expect(footnotesOf(editor.getJSON())).toEqual({});
 });
 
+it("opens a new footnote for typing in the same action as inserting its sign", () => {
+  const page = shared("<p>Map</p>");
+  const active = vi.fn();
+  render(
+    createElement(Footnotes, { editor: page.editor, document: page.doc, editable: true, active }),
+  );
+  const errors = vi.spyOn(console, "error");
+  try {
+    act(() => {
+      expect(insertFootnote(page.editor)).toBe(true);
+      expect(active).toHaveBeenCalledTimes(1);
+    });
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("flushSync");
+  } finally {
+    errors.mockRestore();
+  }
+});
 function writingNote() {
   const page = shared("<p>Map</p>");
   const id = add(page, 4, "First line");
