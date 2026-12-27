@@ -82,11 +82,12 @@ The options ask “Are you leaving this service?”. A pod or WebID under `inrup
 A fresh pod at solidcommunity.net comes with `public/`, `inbox/`, `settings/`, `profile/` and a README. The plan handles clashes according to what is already there.
 
 - A folder already there keeps its rules. Each new file gets its own rules. If more people can look into the folder, the plan says that they will see the names. Folders that the move locked can finish sharing in one pass, starting with the deepest. The app checks for unexpected children and for changes to who can open them.
+- If you leave out a file that was already copied, or keep the version in the new pod, sharing its folder could reveal it. The move can finish with that folder and the folders above it private. The report names the folders it checked and explains why.
 - If others could change or add things in a folder such as `inbox/`, the app places the old folder next to it under a name like `inbox-from-old-pod/`.
 - A different file usually gets a name like `README-from-old-pod`. The plan shows both dates when available. It suggests replacing the last verified copy only when the recorded versions of both the file and its rules still match. You choose before it writes. Replacing an existing file keeps its rules. A change to either file after review stops the replacement.
 - A matching copy needs no upload. If choosing **Keep both** changes where a link should go, the app asks before updating the page that links to it. Keeping the earlier page leaves its links unchanged and the report says so.
 - A private copy can finish sharing automatically when the receipt still identifies the copy and its lock. The app preserves changed rules. With uncertain evidence, it asks or leaves the item alone. “Still private” lists only items checked again and found open only to the new owner.
-- If the tab closed before the app could confirm a lock, check that the empty item belongs to this move before choosing **Finish the move here**. Even saving the same rules again can change their version.
+- If the tab closed while a new folder’s lock was being saved and the app can’t confirm it, the plan suggests **Leave it as it is**. This leaves out the whole folder. If you’re sure the earlier move made the empty item, choose **Finish the move here** to continue. Even saving the same rules again can change their version.
 - PodSpaces keeps rules at `?ext=acr`. Personal files there can end in `.acl`, `.acr` or `.meta`. Other servers reserve those endings, so `backup.meta` becomes `backup.meta.txt` and a folder gets `-from-old-pod`.
 
 The rules are in `src/engine/planner.ts` and `src/engine/places.ts`, the reasons in [`docs/DESIGN.md`](docs/DESIGN.md).
@@ -95,6 +96,11 @@ The rules are in `src/engine/planner.ts` and `src/engine/places.ts`, the reasons
 locked, including while the move is stopped. A reader can see the name and an empty
 response with a neutral type and a random identifier. Only the locked upload carries
 the file’s type and contents. This also applies to files that were empty to start with.
+
+Some pods give no usable version when they create an empty file and drop the mark
+that identifies it. If the app cannot tell which empty item it made, it stops at the
+first such item. It leaves the item untouched and lists the name to check in your new
+pod. Ask your new pod’s service for help before trying again.
 
 A damaged, missing, refused or changed file is listed under “Files that were left out” with its
 own reason. Other files can still move. If a folder cannot be listed or the sharing cannot be
@@ -166,6 +172,11 @@ again before a replacement or a change to existing sharing. If your saved choice
 be loaded, the move cannot continue. A failure to save pauses the move. These records
 contain no tokens, file bodies or permission documents. **Remove move record** clears
 the local record without touching either pod. Keep it to recognise copies on a later move.
+
+If you repeat a finished move with the same accounts, pods, destination and options,
+the plan starts with the same files and folders left out. Review **Staying behind**
+and tick anything you want to include under **Choose what to move**. The app asks
+again about replacements and changes to sharing.
 
 Use **Save this report** for the full report. A small summary can also appear in this tab after a reload. It is separate from the receipts that let the move continue.
 

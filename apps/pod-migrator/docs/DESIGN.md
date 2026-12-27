@@ -214,6 +214,10 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      the source proof and compare each child's effective access before and after adding the
      parent rule. A default cannot change access to a child, even if an owner made it
      private while the old pod still allowed public Read.
+     A listed item the person excluded or chose to keep can block the grant on its
+     folder and on enclosing folders. Finish those folders without granting access or
+     leaving the grant pending. Report the reason only for folders confirmed private
+     at the end. A skipped file absent from the listing cannot block the folder.
      Serialize and validate the grant before the last checks. On every attempt, check
      descendants and groups first, then read old rules from the root down, ending
      with the folder's own rule. For a file, read back the copy, check the original
@@ -262,6 +266,9 @@ cannot start a move. Keep explicit exclusions, including clashes the person skip
 even if the clash disappears. Preserve answers for temporarily absent items. A new plan
 inventories both pods and restores safe answers. Show prior replacements and sensitive
 sharing choices for fresh approval. Starting always requires a new confirmation.
+Repeating a finished move with the same settings checks the saved exclusion count
+and offers those exclusions as editable defaults. Keep the new selection across a
+tab conflict. Prior approvals from a completed move never answer new questions.
 
 The execution record covers folders and files. It records an intent before creation or
 sharing, so a missing response never authorizes a blind repeat. A new plan inspects the
@@ -277,7 +284,8 @@ no validator. Its unique lock identifier, unchanged lock version and fresh membe
 checks cover that case. A missing folder ETag is represented consistently as `undefined`.
 Equal permissions alone cannot establish authorship. Losing the lock response leaves
 no recorded lock version, so even an identical saved lock requires a choice. The default
-leaves it alone. Pending paths without receipts confer no authority.
+leaves it alone, including the contents of a folder. **Finish the move here** lets the
+person approve completing a recognized item. Pending paths without receipts confer no authority.
 
 ## 3. Neutral model
 
@@ -753,15 +761,19 @@ Resource `acp:Control` is inactive and is never emitted.
 
 CSS 7.2's `PutOperationHandler` returns 201/205 without an ETag for content and access
 documents. Recover an empty file's ETag by HEAD only with zero length and the exact
-neutral type and random identifier saved before creation. An intervening empty file
-without this identifier belongs to someone else. The locked fill uses the original
-content type, even for an empty source.
+neutral type and random identifier saved before creation. If the pod also strips the
+identifier from the neutral empty file, stop at the first unconfirmed creation. Add
+its address to `cleanup` and leave it untouched. A different type, another identifier
+or new bytes indicate a possible intervening edit to one file. Leave it alone and
+continue with its siblings. The locked fill uses the original content type, even for
+an empty source.
 
 CSS generates a folder listing and discards media type parameters on folders. A
 live 201 with the exact folder Location after conditional creation permits an attempt
 to install its first uniquely marked lock, only while it is empty and has no access
-document. The response alone cannot authorize deletion or later sharing. A lost
-response or closed tab requires a fresh review.
+document. The response alone cannot authorize deletion or later sharing. Without
+that evidence, a version or a marker, report the possible empty folder and stop.
+A lost response or closed tab requires a fresh review.
 
 Every access PUT uses distinct rule identifiers. Read back the owner lock, verify its
 identifier, resource and member rules, and pin a strong validator before filling.
