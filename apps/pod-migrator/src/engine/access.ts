@@ -34,7 +34,7 @@ export async function readPublicGroups(
   try {
     const graph = await download(async () => {
       const response = await http.get(url, { accept: "text/turtle", signal });
-      if (isTemporary(response.status))
+      if (response.status !== 500 && isTemporary(response.status))
         throw new PauseError("busy", "The group list is unavailable.");
       return parse(requireOk(response), url, http, signal, true);
     }, signal);

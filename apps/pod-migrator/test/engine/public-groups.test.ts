@@ -91,6 +91,30 @@ it.each([
   expect(target.requests.every((r) => ["GET", "HEAD"].includes(r.method))).toBe(true);
 });
 
+it("isolates a single broken group document without treating it as an outage", async () => {
+  const { source, target, sides, list, requests, respond } = await example();
+  source.store(`${source.root}unrelated`, "healthy");
+  respond(500);
+  const plan = await planMigration(sides);
+  expect(requests).toEqual([list, list, list]);
+  for (const item of plan.report.filter((i) => i.kind === "group-unsupported"))
+    expect(item.options.map((o) => o.id)).toEqual(["skip", "abort"]);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result.paused).toBeUndefined();
+  expect(result.copied).toContain(`${target.root}unrelated`);
+  for (const i of [0, 1, 2])
+    expect(await target.permissions(target.root + i, { agent: stranger })).toEqual(new Set());
+});
+
+it("pauses when a public transport reports a gateway timeout directly", async () => {
+  const { sides } = await example();
+  sides.source.publicHttp = {
+    ...sides.source.publicHttp,
+    get: async () => new Response(null, { status: 504 }),
+  };
+  await expect(planMigration(sides)).rejects.toMatchObject({ reason: "busy" });
+});
+
 it.each([
   401,
   "offline",

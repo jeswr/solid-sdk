@@ -8,6 +8,46 @@ import type { MoveRow } from "../../src/engine/record.js";
 import { acl, grant, pods, policy, resolve, stranger } from "./helpers.js";
 import { RdfNode } from "./rdf-node.js";
 
+it.each([
+  "strong",
+  "weak",
+] as const)("rejects a changed media type after upload with an unchanged %s tag", async (tag) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}file`,
+    to = `${target.root}file`;
+  source.store(from, "shared", "text/plain");
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  const file = source.data.get(from);
+  if (!file) throw new Error("Missing source");
+  if (tag === "weak") file.etag = 'W/"same"';
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+    ...sides,
+    onProgress({ phase }) {
+      if (phase === "copy") file.type = "text/html";
+    },
+  });
+  expect(await target.permissions(to)).toEqual(new Set());
+  expect(result.verified).toBe(false);
+  expect(result.skipped).toContainEqual({ url: from, reason: reasons.changed });
+});
+
+it("refuses a narrower source folder grant before creating its children", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}folder/`;
+  source.store(from, "", "text/turtle");
+  source.store(`${from}file`, "private");
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  source.setAcl(from, await acl(source, from));
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result.verified).toBe(false);
+  expect(result.failed[0]?.error).toMatch(/widens/);
+  expect(target.requests.every((r) => r.method !== "PUT")).toBe(true);
+});
+
 it("does not create a folder whose only child was left out in preflight", async () => {
   const { source, target } = await pods("acp", "wac");
   const folder = `${source.root}folder/`,

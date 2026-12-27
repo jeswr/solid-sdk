@@ -180,11 +180,13 @@ export async function executeMigration(
         await state.source.http.head(resource.sourceUrl, { signal: opts.signal }),
       );
       if (sourceVersion && versionOf(head) !== sourceVersion) throw new SourceChanged();
-      if (strongTag(sourceVersion)) return;
-      const copy = await readCopy(entry);
+      // A tag can identify the same bytes after a metadata-only edit.
+      // If HEAD omits the type we still have the one from the original GET.
+      const copy = strongTag(sourceVersion) ? undefined : await readCopy(entry);
+      const type = copy?.contentType ?? head.headers.get("content-type") ?? expected.contentType;
       if (
-        extractMediaType(copy.contentType) !== extractMediaType(expected.contentType) ||
-        (await contentHash(copy.bytes)) !== expected.hash
+        extractMediaType(type) !== extractMediaType(expected.contentType) ||
+        (copy && (await contentHash(copy.bytes)) !== expected.hash)
       )
         throw new SourceChanged();
     } catch (error) {
