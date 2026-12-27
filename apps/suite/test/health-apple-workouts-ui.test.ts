@@ -70,6 +70,7 @@ it("asks separately on every ZIP, names the location risk and amount, and can un
   await ready(BOTH);
   expect(box("Import the routes").checked).toBe(false);
   expect(host.textContent).toContain("A route can show where you live.");
+  expect(host.textContent).toContain("Undo leaves the GPX files on your pod.");
   expect(host.textContent).toContain(`1 route · ${track.length} bytes`);
   await click(box("Import the routes"));
   await click(box("Import the workouts"));
@@ -102,7 +103,8 @@ it("asks separately on every ZIP, names the location risk and amount, and can un
   await press("Undo the workouts");
   await says(host, "Undid the workout changes from this import.");
   expect(await store.loadWorkouts()).toEqual(before);
-  expect(pod.has(route)).toBe(false);
+  expect(host.textContent).toContain("Route files stay on your pod.");
+  expect(pod.has(route)).toBe(true);
   await choose(await zipped());
   await ready(BOTH);
   expect(box("Import the routes").checked).toBe(false);
@@ -166,14 +168,13 @@ it("counts a broken route without dropping the workout", async () => {
   await unmount();
 });
 
-it("explains recovery and offers Undo if a route landed but the year's entry failed", async () => {
-  let refuse = true;
+it("explains recovery without offering Undo when only a route landed", async () => {
   let file = "";
   const { show, pod } = await healthUi(
     "https://apple-interrupted.test/",
     (inner) => async (input, init) => {
       if (init?.method === "PUT" && String(input).endsWith("route.gpx")) file = String(input);
-      if (refuse && init?.method === "PUT" && String(input).endsWith("apple-2026.ttl"))
+      if (init?.method === "PUT" && String(input).endsWith("apple-2026.ttl"))
         return new Response(null, { status: 503 });
       return inner(input, init);
     },
@@ -185,14 +186,15 @@ it("explains recovery and offers Undo if a route landed but the year's entry fai
   await click(control("Import 1 measurement, 3 workouts and 1 route"));
   await says(host, "Route files may already be in your pod.");
   expect(pod.has(file)).toBe(true);
-  refuse = false;
-  await click(control("Undo the workouts"));
-  await says(host, "Removed the workouts from this import.");
-  expect(pod.has(file)).toBe(false);
+  expect(host.textContent).toContain("Retry with routes selected");
+  expect(host.textContent).toContain("couldn't confirm");
+  expect(host.textContent).not.toContain("Nothing was saved");
+  expect(host.textContent).not.toContain("Undo the workouts");
+  expect(control("Retry preview")).toBeDefined();
   await unmount();
 });
 
-it("can take back a route file after retrying without routes", async () => {
+it("warns that route files remain after retrying without routes", async () => {
   let refuse = true;
   let path = "";
   const { show, pod, store } = await healthUi(
@@ -220,8 +222,9 @@ it("can take back a route file after retrying without routes", async () => {
   await says(host, "3 workouts saved.");
   expect(host.textContent).toContain("An earlier attempt may have saved route files.");
   await click(control("Undo the workouts"));
-  await says(host, "Removed the workouts from this import.");
-  expect(pod.has(path)).toBe(false);
+  await says(host, "Removed 3 workouts.");
+  expect(host.textContent).toContain("Route files stay on your pod.");
+  expect(pod.has(path)).toBe(true);
   expect(await store.loadWorkouts()).toHaveLength(0);
   await unmount();
 });
@@ -281,13 +284,15 @@ it("shows the calories of a workout that came with them, and no gap for one with
   await swim.unmount();
 });
 
-it("explains a refused calorie edit without offering to undo somebody else's work", async () => {
+it.each([
+  403, 503,
+])("explains a failed calorie edit without offering to undo somebody else's work (%s)", async (status) => {
   let refused = false;
   const { show } = await healthUi(
     "https://apple-denied.test/",
     (inner) => async (input, init) =>
       refused && init?.method === "PUT" && String(input).endsWith("apple-2026.ttl")
-        ? new Response(null, { status: 403 })
+        ? new Response(null, { status })
         : inner(input, init),
   );
   const { host, unmount } = await show(h(ImportView));
@@ -302,7 +307,9 @@ it("explains a refused calorie edit without offering to undo somebody else's wor
   refused = true;
   await click(control(BOTH));
   await says(host, "Import stopped.");
-  expect(host.textContent).toContain("Check your write access");
+  expect(host.textContent).toContain(
+    status === 403 ? "Check your write access" : "couldn't confirm",
+  );
   expect(host.textContent).not.toContain("Undo the workouts");
   expect(host.textContent).not.toContain("workout update saved");
   await unmount();
@@ -369,7 +376,7 @@ it("offers to undo what an import saved before it stopped, and to try that again
   await says(host, "Undo didn't finish.");
   refuse = "";
   await click(control("Undo the workouts"));
-  await says(host, "Removed the workouts from this import.");
+  await says(host, "Removed 2 workouts.");
   expect(host.textContent).not.toContain("2 workouts saved.");
   expect(await store.loadWorkouts()).toEqual([]);
   await unmount();
@@ -426,16 +433,13 @@ it("undoes both tries with a file that was picked again, and counts each workout
   await ready(BOTH);
   await click(control(BOTH));
   await says(host, "1 workout saved.");
-  // Both tries list this one, and it used to be counted as two that were left alone.
+  // Only the confirmed retry can be undone, and later edits still win.
   const again = (await store.loadWorkouts()).find(
     ({ iri }) => iri === climb?.iri,
   ) as WorkoutSummary;
   await labelImportedWorkout(store, again, { ...kindOf(again), note: "Steep" });
   await click(control("Undo the workouts"));
-  await says(
-    host,
-    "Removed the workouts from this import. 1 that you changed or deleted since was left as it is.",
-  );
+  await says(host, "Removed 2 workouts. 1 that you changed or deleted since was left as it is.");
   expect(await store.loadWorkouts()).toHaveLength(1);
   await unmount();
 });

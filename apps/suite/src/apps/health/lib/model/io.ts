@@ -56,8 +56,6 @@ export interface WriteOptions {
   readonly onAttempt?: (() => void) | undefined;
   /** The pod acknowledged this PUT, even if the original session now rejects its reply. */
   readonly onAccepted?: () => void;
-  /** Only a PUT that might have landed despite the error needs an Undo receipt. */
-  readonly onUnconfirmed?: (() => void) | undefined;
 }
 export class HealthIoError extends Error {
   constructor(
@@ -232,16 +230,12 @@ export function createHealthStore(
         }),
         "write",
       );
-      if (completedPut(written)) options.onAccepted?.();
+      if (!completedPut(written)) throw new HealthIoError(written.status, "write");
+      options.onAccepted?.();
       if (options.confirm !== false) await confirm(url, written);
       return written;
     } catch (error) {
       if (error instanceof PutCompletedAfterSignOut) options.onAccepted?.();
-      if (
-        !(error instanceof HealthIoError && error.status < 500) &&
-        !(error instanceof HealthPrivacyError && error.removed)
-      )
-        options.onUnconfirmed?.();
       throw error;
     }
   }
@@ -488,26 +482,18 @@ export function createHealthStore(
     };
   }
   /** The caller initialises Health once for its batch. Check every route's own folder and file. */
-  async function saveRoute(key: string, xml: string, onUnconfirmed?: () => void) {
+  async function saveRoute(key: string, xml: string) {
     const path = `workouts/${id(key)}/`;
     await verifyDestination(resolve(path));
     await createContainer(path);
     try {
-      await put(
-        `${path}route.gpx`,
-        xml,
-        "application/gpx+xml",
-        { create: true },
-        { onUnconfirmed },
-      );
-      return "created" as const;
+      await put(`${path}route.gpx`, xml, "application/gpx+xml", { create: true });
     } catch (error) {
       if (!(error instanceof HealthIoError && error.operation === "write" && error.status === 412))
         throw error;
       // Resume only an identical upload, with the same privacy check as a new one.
       if ((await readRoute(key))?.xml !== xml) throw error;
       await confirm(resolve(`${path}route.gpx`), undefined);
-      return "reused" as const;
     }
   }
   /** Saves a route and its entry, which is made from the route unless there is one to put back. */

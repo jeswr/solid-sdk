@@ -21,8 +21,8 @@ export function ownRoute(store: Pick<HealthStore, "base">, iri: string) {
 export interface RouteReceipt {
   iri: string;
   gpx: string;
-  /** Only a file we created (or whose PUT reply was lost) can be removed by Undo. */
-  routeDigest?: string;
+  /** If someone replaces the file, Undo keeps the link to their version. */
+  routeDigest: string;
 }
 export interface RouteCounts {
   linked: number;
@@ -46,23 +46,20 @@ export async function removeRoute(store: HealthStore, iri: string, etag: string 
   await store.remove(ownRoute(store, iri).path, etag);
 }
 
-/** False for a file somebody replaced. A missing one is already undone. */
-export async function removeMatchingRoute(
+/** Keep a changed attachment, even when its link still looks like ours. */
+export async function routeMatches(
   store: HealthStore,
   receipt: { iri: string; routeDigest: string },
 ): Promise<boolean> {
   const route = ownRoute(store, receipt.iri);
   const file = await store.readRoute(route.key);
-  if (!file) return true;
-  if ((await fingerprint(file.xml)) !== receipt.routeDigest) return false;
-  await removeRoute(store, receipt.iri, file.etag);
-  return true;
+  return !file || (await fingerprint(file.xml)) === receipt.routeDigest;
 }
 
 /**
  * Decode and validate one GPX at a time. Only this small batch of uploads is in memory.
- * A failure is reported after every started write settles. Keep a receipt even for a lost
- * reply so an interrupted import can remove the file without having to download the ZIP again.
+ * Keep successful uploads across retries of the year. Even a new file can already be
+ * linked elsewhere, so neither a retry nor Undo deletes it.
  */
 export async function attachRoutes(
   store: HealthStore,
@@ -86,11 +83,6 @@ export async function attachRoutes(
     if (!link || file.specified) {
       if (link && file.gpx === gpx) counts.known++;
       else counts.leftOut++;
-      // A yearly write raced a deletion or an edit. Don't leave our new file unattached.
-      const prior = uploaded.get(iri);
-      if (prior?.routeDigest && file.gpx !== gpx)
-        await removeMatchingRoute(store, { iri, routeDigest: prior.routeDigest });
-      uploaded.delete(iri);
       continue;
     }
     let receipt = uploaded.get(iri);
@@ -118,8 +110,7 @@ export async function attachRoutes(
       pending,
       async ({ receipt, key, xml }) => {
         if (choice.signal?.aborted) return;
-        const result = await store.saveRoute(key, xml, () => uploaded.set(receipt.iri, receipt));
-        if (result === "reused") delete receipt.routeDigest;
+        await store.saveRoute(key, xml);
         uploaded.set(receipt.iri, receipt);
       },
       AT_ONCE,

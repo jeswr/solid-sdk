@@ -540,7 +540,7 @@ export function WorkoutView({ reference }: { reference: string }) {
             <p className="hlt-muted hlt-small" id="hlt-delete-route">
               {loaded.workout.gpx
                 ? "Deleting this workout also removes its route file."
-                : "Deleting this workout also removes any route file left by an interrupted import."}
+                : "Unlinked route files stay on your pod."}
             </p>
           )}
           <dl className="hlt-stats hlt-workout-stats">

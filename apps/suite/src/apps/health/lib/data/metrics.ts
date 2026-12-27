@@ -318,10 +318,9 @@ export async function changeShard(
   {
     folder,
     ...options
-  }: WriteChecks &
-    Pick<WriteOptions, "onUnconfirmed"> & {
-      folder?: "doses/";
-    } = {},
+  }: WriteChecks & {
+    folder?: "doses/";
+  } = {},
 ): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     options.onAttempt?.();
