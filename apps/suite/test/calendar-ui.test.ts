@@ -747,6 +747,9 @@ it("shows a named link when turning a message into an event, even when editing i
   expect(editor.querySelector<HTMLInputElement>("#cal-event-title")?.value).toBe("Lunch");
   expect(editor.querySelector<HTMLInputElement>("#cal-guests")?.value).toBe("hi@example.org");
   expect(editor.querySelector<HTMLTextAreaElement>("#cal-email")?.value).toBe("At noon?");
+  const emailField = editor.querySelector<HTMLTextAreaElement>("#cal-email");
+  expect(emailField?.labels?.[0]?.textContent?.trim()).toBe("Email text");
+  expect(emailField?.labels?.[0]?.control).toBe(emailField);
   expect(editor.querySelector("a")?.textContent).toBe("Open the email");
   await changeField(editor.querySelector("#cal-guests") as HTMLInputElement, "");
   await submitForm(editor);

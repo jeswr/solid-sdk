@@ -1139,16 +1139,14 @@ function EventEditor({
               Anyone who can see the event can read this text and see the link.{" "}
               {mail?.truncated && "Only the start of the email is here."}
             </p>
-            <label htmlFor="cal-email">
-              Email text
-              <Textarea
-                id="cal-email"
-                dir="auto"
-                value={message}
-                aria-describedby="cal-email-hint"
-                onChange={(e) => setMessage(e.target.value)}
-              />
-            </label>
+            <label htmlFor="cal-email">Email text</label>
+            <Textarea
+              id="cal-email"
+              dir="auto"
+              value={message}
+              aria-describedby="cal-email-hint"
+              onChange={(e) => setMessage(e.target.value)}
+            />
             {email && (
               <a href={email.link} target="_blank" rel="noopener noreferrer">
                 Open the email
