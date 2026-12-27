@@ -414,6 +414,29 @@ describe("choosing what to move", () => {
     expect(screen.getByText("Files that were left out (1)")).toBeVisible();
   });
 
+  it("explains the missing mark and names the empty item without suggesting another attempt", async () => {
+    const url = `${fresh}photos/me.jpg`;
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [],
+      verified: false,
+      failed: [{ url, error: reasons.unconfirmed }],
+      skipped: [{ url: `${old}notes.txt`, reason: reasons.unfinished }],
+      stopped: "unconfirmed",
+      cleanup: [url],
+    });
+    await review();
+    await run();
+    expect(screen.getByText(/our mark is missing/)).toBeVisible();
+    expect(screen.getByText(/An empty file may still be here/)).toBeVisible();
+    expect(screen.getByText(/1 file was not tried/)).toBeVisible();
+    expect(screen.queryByText(/Make a new plan to go on/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("region", { name: "What stopped the move" })).toHaveTextContent(
+      "photos/me.jpg",
+    );
+  });
+
   it("explains a full pod and what can be done", async () => {
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,

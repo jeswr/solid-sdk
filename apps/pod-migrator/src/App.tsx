@@ -342,6 +342,18 @@ function resultTitle(
   return "No files were copied";
 }
 
+function canContinue({ result, status }: RunReport) {
+  if (result?.stopped === "unconfirmed") return false;
+  return (
+    status === "interrupted" ||
+    !result?.verified ||
+    result.cancelled ||
+    !!result.paused ||
+    !!result.stopped ||
+    !!result.unshared?.length
+  );
+}
+
 function ResultView({ report }: { report: RunReport }) {
   const { result, source } = report;
   const after = result && outcome(report, result);
@@ -369,8 +381,10 @@ function ResultView({ report }: { report: RunReport }) {
           {after.notTried.length > 0
             ? `${were(after.notTried.length)} not tried.`
             : "Every file was reached."}{" "}
-          Your old pod still has everything. Make a new plan to go on: it finds the files that
-          arrived and copies the rest.
+          Your old pod still has everything.{" "}
+          {result.stopped === "unconfirmed"
+            ? "Check the name below. Ask your new pod’s service for help before trying again."
+            : "Make a new plan to go on: it finds the files that arrived and copies the rest."}
         </p>
       ) : (
         <p>
@@ -402,16 +416,20 @@ function ResultView({ report }: { report: RunReport }) {
                 <strong>The move stopped at </strong>
                 <span className="report-path">{after.failed}</span>
               </p>
-              <details>
-                <summary>Details</summary>
-                <ul>
-                  {result.failed.map((failure) => (
-                    <li key={failure.url}>
-                      <span className="resource-url">{failure.url}</span>: {failure.error}
-                    </li>
-                  ))}
-                </ul>
-              </details>
+              {result.stopped === "unconfirmed" ? (
+                <p>{reasons.unconfirmed} We stopped to protect your files.</p>
+              ) : (
+                <details>
+                  <summary>Details</summary>
+                  <ul>
+                    {result.failed.map((failure) => (
+                      <li key={failure.url}>
+                        <span className="resource-url">{failure.url}</span>: {failure.error}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </section>
           )}
           <dl className="stats">
@@ -1724,12 +1742,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             <>
               <ResultView report={report} />
               <div className="actions">
-                {(report.result?.paused ||
-                  report.result?.stopped ||
-                  report.result?.cancelled ||
-                  !report.result?.verified ||
-                  report.result.unshared?.length ||
-                  report.status === "interrupted") && (
+                {canContinue(report) && (
                   <button
                     type="button"
                     className="primary"

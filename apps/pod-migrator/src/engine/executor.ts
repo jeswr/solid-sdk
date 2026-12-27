@@ -309,21 +309,25 @@ export async function executeMigration(
   let created: { entry: (typeof active)[number]; etag: string | undefined } | undefined;
   /** Whether the bytes of a file are on their way, and not the small things around it. */
   let filling = false;
+  function reportEmpty(item: string, refused = false) {
+    result.cleanup ??= [];
+    result.cleanup.push(item);
+    log("warn", refused ? `An empty item stays at ${item}` : `Check for an empty item at ${item}`);
+  }
+  // There is no safe lock, fill or removal. Trying each remaining name
+  // could leave one more unidentifiable item for every file in the plan.
+  function stopUnconfirmed(): never {
+    reportEmpty(current);
+    result.stopped = "unconfirmed";
+    throw new TypeError(reasons.unconfirmed);
+  }
   /** Takes back the empty item that was being filled. */
   async function takeBack(): Promise<void> {
     const saved = created;
     created = undefined;
     if (!saved) return;
     const { sourceUrl, targetUrl: item } = saved.entry.state.resource;
-    const unconfirmed = (refused = false) => {
-      result.cleanup ??= [];
-      result.cleanup.push(item);
-      log(
-        "warn",
-        refused ? `An empty item stays at ${item}` : `Check for an empty item at ${item}`,
-      );
-    };
-    if (!strongTag(saved.etag)) return unconfirmed();
+    if (!strongTag(saved.etag)) return reportEmpty(item);
     const createdTag = saved.etag;
     const receipt = receipts.get(sourceUrl);
     const ownedAndEmpty = async (head: Response) => {
@@ -349,7 +353,7 @@ export async function executeMigration(
     try {
       const head = await state.target.http.head(item);
       if (head.status !== 404) {
-        if (!(await ownedAndEmpty(requireOk(head)))) return unconfirmed();
+        if (!(await ownedAndEmpty(requireOk(head)))) return reportEmpty(item);
         const response = await state.target.http.delete(item, {
           ifMatch: createdTag,
           recheck: ownedAndEmpty,
@@ -357,7 +361,7 @@ export async function executeMigration(
         if (response.status !== 404) requireOk(response);
       }
     } catch (error) {
-      unconfirmed(error instanceof PodResponseError && error.status === 403);
+      reportEmpty(item, error instanceof PodResponseError && error.status === 403);
       if (pauseFor(error)) throw error;
       return;
     }
@@ -808,7 +812,7 @@ export async function executeMigration(
             .marked &&
           !(response.status === 201 && response.headers.get("location") === current)
         )
-          throw new TypeError("The new pod could not confirm the folder. Make a new plan.");
+          stopUnconfirmed();
         const tag = issued ?? head.headers.get("etag") ?? undefined;
         created = { entry, etag: tag };
         const acl =
@@ -865,13 +869,24 @@ export async function executeMigration(
         // belong to another writer. Recover a tag only from our unique marker.
         let acl = aclLink(placeholder, current, state.target.root);
         let marked = false;
-        if (!etag || !acl) {
+        if (!strongTag(etag) || !acl) {
           const head = await state.target.http.head(current);
           marked =
             head.ok &&
             ownership(receipts.get(entry.state.resource.sourceUrl), head, undefined, undefined)
               .marked;
-          if (!etag && marked) etag = head.headers.get("etag") ?? undefined;
+          if (!strongTag(etag) && head.ok && !marked) {
+            // A different type, marker or non-empty file is evidence of
+            // an intervening edit to this one file. Leave that edit alone.
+            const type = head.headers.get("content-type");
+            const length = head.headers.get("content-length");
+            if (
+              (!length || length === "0") &&
+              (!type || finalFileType(type, "application/octet-stream"))
+            )
+              stopUnconfirmed();
+          }
+          if (!strongTag(etag) && marked) etag = head.headers.get("etag") ?? undefined;
           acl ??= aclLink(head, current, state.target.root);
         }
         if (acl) {
@@ -1307,11 +1322,12 @@ export async function executeMigration(
       )
         result.skipped.push({
           url: entry.state.resource.sourceUrl,
-          reason: result.stopped
-            ? reasons.full
-            : result.cancelled
-              ? reasons.cancelled
-              : reasons.unfinished,
+          reason:
+            result.stopped === "quota"
+              ? reasons.full
+              : result.cancelled
+                ? reasons.cancelled
+                : reasons.unfinished,
         });
   const mentions = oldLinks.filter((url) => copies.has(url));
   if (mentions.length) result.oldLinks = mentions;

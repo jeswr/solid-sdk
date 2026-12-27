@@ -249,6 +249,60 @@ it("does not adopt an independent unmarked folder when the response cannot ident
 });
 
 it.each([
+  "file",
+  "folder",
+  "no metadata",
+  "versioned",
+] as const)("stops at the first unidentified empty item when the new pod drops the mark (%s)", async (kind) => {
+  const { source, target } = await pods("acp", "wac");
+  const folder = kind === "folder" ? "photos/" : "";
+  if (folder) source.store(source.root + folder, "", "text/turtle");
+  for (const name of ["a", "b", "c"]) source.store(source.root + folder + name, name, "image/png");
+  target.writeEtags = kind === "versioned";
+  const side = target.side();
+  const http = side.http;
+  side.http = {
+    ...http,
+    put: (url, body, init) =>
+      http.put(url, body, { ...init, contentType: init.contentType.split(";")[0] as string }),
+    head: async (url, init) => {
+      const head = await http.head(url, init);
+      if (kind === "no metadata" && url !== target.root) {
+        head.headers.delete("content-type");
+        head.headers.delete("content-length");
+      }
+      return head;
+    },
+  };
+  const options = { source: source.side(), target: side, leaving: true };
+  const plan = await planMigration(options);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), options);
+  if (kind === "versioned") {
+    expect(result.copied).toHaveLength(3);
+    expect(result.verified).toBe(true);
+    expect(result.cleanup).toBeUndefined();
+    return;
+  }
+  const first = target.root + (folder || "a");
+  expect(result.copied).toEqual([]);
+  expect(result.verified).toBe(false);
+  expect(result.cleanup).toEqual([first]);
+  expect(result.stopped).toBe("unconfirmed");
+  expect(result.failed).toEqual([{ url: first, error: reasons.unconfirmed }]);
+  expect(result.skipped.filter(({ url }) => !url.endsWith("/"))).toEqual(
+    (folder ? ["a", "b", "c"] : ["b", "c"]).map((name) => ({
+      url: source.root + folder + name,
+      reason: reasons.unfinished,
+    })),
+  );
+  expect(
+    target.requests.filter((r) => ["PUT", "DELETE"].includes(r.method)).map((r) => r.url),
+  ).toEqual([first]);
+  expect(target.data.get(first)?.bytes).toHaveLength(0);
+  expect(target.access.has(target.acl(first))).toBe(false);
+});
+
+it.each([
   "created",
   "updated",
   "elsewhere",

@@ -116,14 +116,14 @@ export interface MigrationResult {
   skipped: { url: string; reason: string }[];
   /** `sharing`: the item arrived, and what failed is sharing it. */
   failed: { url: string; error: string; sharing?: true }[];
-  /** The new pod ran out of room (413 or 507) and the run stopped there. */
-  stopped?: "quota";
+  /** The new pod ran out of room, or we could not identify the empty item we just created. */
+  stopped?: "quota" | "unconfirmed";
   paused?: import("./retry.js").PauseReason;
   /** With `stopped`: what arrived, but whose sharing did not fit. Only the new owner can open it. */
   sharingLeft?: string[];
   /** New or existing items confirmed private instead of receiving the old sharing. */
   stillPrivate?: string[];
-  /** Empty items whose removal the new pod did not confirm. */
+  /** Possible empty items we could not safely remove or confirm gone. */
   cleanup?: string[];
   /** Copies whose planned sharing is not set yet. The next run in this browser may finish it. */
   unshared?: string[] | undefined;
