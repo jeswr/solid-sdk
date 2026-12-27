@@ -148,7 +148,14 @@ describe("bringing a deleted conversation back", () => {
     await say("Plan the garden");
     const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
     const fresh = await appendOwnerTurn(
-      connect(), "garden", DEMO_WEBID, "From my phone", undefined, [], {}, [note("Peas")],
+      connect(),
+      "garden",
+      DEMO_WEBID,
+      "From my phone",
+      undefined,
+      [],
+      {},
+      [note("Peas")],
     );
     const url = String(fresh.attachments?.[0]);
     const late = new Map<string, ConversationTurn>();
@@ -171,15 +178,17 @@ describe("bringing a deleted conversation back", () => {
     const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
     const late = new Map<string, ConversationTurn>();
     const look = (urls: readonly string[]) => keepLate(client, kept, late, urls);
-    const turn = await appendOwnerTurn(
-      connect(), "garden", DEMO_WEBID, "More", undefined, [], {}, [{ ...note(), key: "b".repeat(32) }],
-    );
+    const turn = await appendOwnerTurn(connect(), "garden", DEMO_WEBID, "More", undefined, [], {}, [
+      { ...note(), key: "b".repeat(32) },
+    ]);
     vi.spyOn(Blob.prototype, "size", "get").mockReturnValue(KEEP_BYTES / 2 + 1);
     await expect(look([turn.id])).rejects.toThrow();
     vi.restoreAllMocks();
     expect(late.size).toBe(0);
     expect(kept.files).toHaveLength(1);
-    await expect(keepLate(client, { ...kept, turns: Array(KEEP_TURNS).fill(kept.turns[0]) }, late, [turn.id])).rejects.toThrow();
+    await expect(
+      keepLate(client, { ...kept, turns: Array(KEEP_TURNS).fill(kept.turns[0]) }, late, [turn.id]),
+    ).rejects.toThrow();
     await client.createContainer(`${GARDEN}extra/`);
     await expect(deleteConversation(client, GARDEN, look)).rejects.toThrow();
     expect(asked.filter((request) => request.startsWith("DELETE"))).toEqual([]);
@@ -192,7 +201,9 @@ describe("bringing a deleted conversation back", () => {
     await other.discard(first.id);
     await appendOwnerTurn(other, "garden", DEMO_WEBID, "Replacement");
     const late = new Map<string, ConversationTurn>();
-    await expect(deleteConversation(client, GARDEN, (urls) => keepLate(client, kept, late, urls))).rejects.toThrow();
+    await expect(
+      deleteConversation(client, GARDEN, (urls) => keepLate(client, kept, late, urls)),
+    ).rejects.toThrow();
     expect(await texts(connect())).toEqual(["Replacement"]);
   });
   it("does not treat a replacement message at the same address as a successful restore", async () => {
@@ -205,6 +216,26 @@ describe("bringing a deleted conversation back", () => {
     await say("Different words");
     await expect(restoreConversation(client, kept)).rejects.toThrow();
     expect(await texts(connect())).toEqual(["Different words"]);
+  });
+  it("stops when a message changes hands between looking and writing", async () => {
+    const { client, say, through } = await garden();
+    await say("Plan the garden");
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    await deleteConversation(client, GARDEN);
+    let writing = false;
+    through((method, url) => {
+      if (!url.endsWith("/0.ttl")) return undefined;
+      writing ||= method === "PUT";
+      return writing && method === "PUT" ? new Response(null, { status: 412 }) : undefined;
+    });
+    const { read } = client;
+    client.read = (async (url: string, type: "conversation-turn") => {
+      const [turn] = kept.turns;
+      return url === turn?.id
+        ? { url, record: { ...turn, text: "Other" }, etag: null, verified: "unchecked" }
+        : read(url, type);
+    }) as typeof client.read;
+    await expect(restoreConversation(client, kept)).rejects.toThrow("Another message");
   });
   it("never binds an old message to a different file at its former address", async () => {
     const { client, connect, say } = await garden();

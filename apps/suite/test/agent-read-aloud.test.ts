@@ -65,7 +65,7 @@ it("says sentences one by one, without the marks of a list", () => {
   const long = spokenPieces(`${"word ".repeat(60)}\n${"x".repeat(250)}`);
   expect(long.map((piece) => piece.length)).toEqual([199, 99, 200, 50]);
   expect(long.slice(0, 2).join(" ")).toBe("word ".repeat(60).trim());
-  const together = "a".repeat(199) + "🌿more";
+  const together = `${"a".repeat(199)}🌿more`;
   const spoken = spokenPieces(together);
   expect(spoken.join("")).toBe(together);
   expect(spoken.every((piece) => piece.length <= 200 && piece.isWellFormed())).toBe(true);
@@ -142,7 +142,9 @@ describe("reading", () => {
     expect(reader.get()).toEqual({ available: false });
     speech.voices = [voice("en-GB")];
     speech.change();
-    speech.speak = () => { throw new Error("audio stopped"); };
+    speech.speak = () => {
+      throw new Error("audio stopped");
+    };
     reader.toggle("b", "Three.", failed);
     expect(reader.get()).toEqual({ available: true });
     expect(failed).toHaveBeenCalledOnce();

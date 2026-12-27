@@ -38,6 +38,8 @@ export interface ChatWork {
   subscribe(listener: () => void): () => void;
   /** Run after everything queued before it, so messages are saved in the order they were sent. */
   queue(job: () => Promise<void>): Promise<void>;
+  /** Once nothing that was queued is still on its way. */
+  settled(): Promise<void>;
   /** The conversation in the pod, once a first message has made one. */
   slug: string | undefined;
   /** The conversation was deleted: nothing more is saved in it. */
@@ -56,6 +58,9 @@ export function createChatWork(slug?: string): ChatWork {
   let state: ChatState = { text: "", files: [], pending: [], saved: [] };
   let tail = Promise.resolve();
   let queued = 0;
+  let dropped = false;
+  /** Goes up with each deletion: what was queued before one is never saved after it. */
+  let life = 0;
   const ask = askWhileSaving();
   const listeners = new Set<() => void>();
   return {
@@ -72,13 +77,25 @@ export function createChatWork(slug?: string): ChatWork {
     },
     queue(job) {
       if (!queued++) ask(true);
-      tail = tail.then(job).finally(() => {
-        if (!--queued) ask(false);
-      });
-      return tail;
+      const queuedIn = dropped ? undefined : life;
+      const done = tail
+        .then(() => (queuedIn === life ? job() : undefined))
+        .finally(() => {
+          if (!--queued) ask(false);
+        });
+      // One that fails must not keep the next from being saved.
+      tail = done.catch(() => {});
+      return done;
     },
+    settled: () => tail,
     slug,
-    dropped: false,
+    get dropped() {
+      return dropped;
+    },
+    set dropped(gone) {
+      if (gone && !dropped) life++;
+      dropped = gone;
+    },
     link: undefined,
   };
 }
@@ -101,6 +118,8 @@ export function chatWork(session: object, slug: string | undefined, link?: strin
 }
 /** A new conversation now has its place in the pod: its work moves there with it. */
 export function openChatWork(session: object, work: ChatWork, slug: string) {
+  // It was deleted while its first message was on its way.
+  if (work.dropped) return;
   const known = works(session);
   for (const [key, value] of known) if (value === work) known.delete(key);
   known.set(slug, work);
@@ -113,26 +132,31 @@ export const dropChatWork = (session: object, slug: string): ChatWork => {
   works(session).delete(slug);
   return work;
 };
+/** What has joined the words on another screen of its conversation, so that it does so once. */
+const joined = new WeakSet<ChatWork>();
 /**
  * The deletion was undone, and what was being written comes back. A message that was still on its
  * way waits for "Try again", because it may have been given up meanwhile.
  */
 export function bringBackChatWork(session: object, slug: string, work: ChatWork) {
+  if (joined.has(work)) return;
   const known = works(session);
   const { text, about, files, pending, saved } = work.get();
   const waiting = pending.map((turn) => ({ ...turn, failed: true }));
-  work.dropped = false;
   // Its empty screen may be open, and have been written on.
   const opened = known.get(slug);
   if (!opened) {
+    work.dropped = false;
     work.set({ pending: waiting });
     known.set(slug, work);
-  } else if (opened !== work)
+  } else if (opened !== work) {
+    joined.add(work);
     opened.set((current) => ({
       ...takenBack(current, text, about, files),
       pending: [...waiting, ...current.pending],
       saved: [...saved, ...current.saved],
     }));
+  }
 }
 
 /** What is searched for in the list of conversations, kept while a result is being read. */

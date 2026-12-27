@@ -38,7 +38,7 @@ const MEANS: readonly (readonly [said: RegExp, heading: RegExp])[] = [
   [/\b(?:left|remaining|remains?|unspent)\b/gu, /\b(?:left|remaining|remains|balance)\b/iu],
   [
     /\bhow much (?:is|are|was|were)\b|\b(?:prices?|priced|costs?|expensive|cheap|cheaper|cheapest|dearer|dearest|pay|sell(?:s|ing)?|sold|charg(?:e|ing))\b/gu,
-    /\b(?:price|cost|amount)\b/iu,
+    /\b(?:price|cost|amount)\b(?! paid)|^total$/iu,
   ],
   [/\bopen(?:s|ing|ed)?(?: (?:hours|times))?\b/gu, /^(?:opens?|opening|open from)\b/iu],
   [
@@ -1221,6 +1221,17 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   }
   if (rows.length > 12) return undefined;
   const shown = columns.length ? columns : others;
+  /** "INV-2 (Boiler repair)": the cell that says it is what was asked for, beside a number. */
+  const what = (row: Row) => {
+    if (!/\d/u.test(row.label)) return "";
+    const missing = need.filter((term) => !row.labelStems.includes(term));
+    const column = others.find((other) => {
+      const own = other.holds === "text" && !shown.includes(other) ? cell(row, other) : "";
+      const said = stems(own);
+      return own.length < 60 && missing.some((term) => said.includes(term));
+    });
+    return column ? ` (${cell(row, column)})` : "";
+  };
   const [one] = rows as [Row];
   // "How much water since the fifth reading?" is what came after it.
   if (/\bsince\b/u.test(full)) {
@@ -1285,7 +1296,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
           more.some((row, other) => other !== at && row.label === label),
         ))
         ? ` (${which[0]})`
-        : "";
+        : what(one);
     return finish("fact", `${stated} for ${name(one)}${apart}: ${text}.`, number);
   }
   if (filters.length && !columns.length)
@@ -1296,7 +1307,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   // A row with nothing there is no answer.
   const parts = rows
     .filter((row) => !columns.length || labelled(row, shown))
-    .map((row) => `${name(row)}, ${labelled(row, shown)}`);
+    .map((row) => `${name(row)}${what(row)}, ${labelled(row, shown)}`);
   return finish("list", `${stated.replace(/,$/u, "")}${on}: ${parts.join("; ")}.`);
 }
 const same = (one: string, two: string) => stems(one).join(" ") === stems(two).join(" ");

@@ -10,11 +10,10 @@ import { onDay } from "../calendar.js";
 import type { Corpus, Entry } from "../corpus.js";
 import { isDraft } from "../corpus.js";
 import type { PodAnswer } from "../items.js";
-import { readPeriod } from "../period.js";
 import { clean, quote, result, titleOf } from "../phrases.js";
 import type { Reading } from "../reading.js";
 import { fold, isStop, stem, stems } from "../words.js";
-import { inPeriod } from "./common.js";
+import { isOfTime, MOMENT, PRICE } from "./moments.js";
 import { ended, linesOf } from "./passage.js";
 import { isWary } from "./wary.js";
 
@@ -59,13 +58,6 @@ const SAME = [
   "treatment physio tablets",
 ].map((group) => new Set(group.split(" ").map(stem)));
 
-const DAY =
-  "(?:\\d{1,2}(?:st|nd|rd|th)|\\d{1,2} \\p{L}{3,9}|(?:mon|tue|wed|thu|fri|sat|sun)\\p{L}*|today|tomorrow|tonight|january|february|march|april|may|june|july|august|september|october|november|december)";
-const TIME =
-  "(?:\\d{1,2}(?::|\\.)\\d\\d|\\d{1,2} ?[ap]m|(?:past|to|at|about|by) \\d{1,2}|noon|midnight)";
-const MOMENT = new RegExp(`\\b(?:${DAY}|${TIME}|within \\d+)\\b`, "iu");
-const PRICE = /[£$€]\s?\d/u;
-
 interface Wording {
   /** The question, and which of its words this accounts for. */
   readonly asks: RegExp;
@@ -76,6 +68,18 @@ const WORDINGS: readonly Wording[] = [
   {
     asks: /\b(?:arriv\w+|get here|turn(?:ing)? up|here|come|coming|late)\b/u,
     says: /\b(?:be with you|running (?:a bit |very )?(?:late|behind)|on (?:my|our) way|there (?:by|at|in|about))\b/iu,
+  },
+  {
+    asks: /\bexpect\b/u,
+    says: /\b(?:be (?:there|here|with you)|arriv\w+) (?:at|by|about|around|from|between)\b/iu,
+  },
+  {
+    asks: /\b(?:set sail|sail|set off|depart|leave)\b/u,
+    says: /\b(?:departs?|leaves?|sails?|sets? (?:off|sail)|(?:departure|sailing) (?:is|at))\b/iu,
+  },
+  {
+    asks: /\b(?:leave|left|put|stash(?:ed)?|hide|hidden)\b/u,
+    says: /\b(?:left|put|stashed|hid|popped)\b.{1,60}\b(?:in|on|under|behind|by|at|with|inside|next to)\b/iu,
   },
   { asks: /\b(?:collected|collect|picked up)\b/u, says: /\bpicked up\b|\bcollected\b/iu },
   {
@@ -247,6 +251,8 @@ export function said(reading: Reading, corpus: Corpus): PodAnswer | undefined {
   for (const entry of corpus.entries) {
     const { item, title, side } = entry;
     if ((item.kind !== "chat" && item.kind !== "email") || !item.text || !entry.date) continue;
+    // Nothing is known yet of what is written after the time that this is asked at.
+    if (entry.date.at > corpus.calendar.now.at) continue;
     if (isDraft(entry) || isWary(item, corpus) || ADVERT.test(`${item.title} ${item.text}`))
       continue;
     const has = (found: { has(term: string): boolean }, term: string) =>
@@ -275,14 +281,7 @@ export function said(reading: Reading, corpus: Corpus): PodAnswer | undefined {
       const shown = led && at > 0 ? `${sentences[at - 1]} ${said}` : said;
       // "On New Year's Eve" is not answered by who is coming on Boxing Day.
       if (period) {
-        const meant = readPeriod(fold(shown), corpus.calendar, false).period;
-        const { from = "", to = "9999" } = period;
-        if (
-          meant
-            ? (meant.to ?? "9999") < from || (meant.from ?? "") > to
-            : !inPeriod(entry.date, period)
-        )
-          return;
+        if (!isOfTime(entry, shown, period, corpus)) return;
       }
       if (asksWhen && !MOMENT.test(shown)) return;
       if (asksPrice && !/\d|\bhalf\b/u.test(shown)) return;

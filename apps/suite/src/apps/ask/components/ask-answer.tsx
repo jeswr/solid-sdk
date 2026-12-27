@@ -282,6 +282,9 @@ export function AskAnswer({
           <Bot size={16} aria-hidden="true" />
           Ask your agent instead
         </a>
+        <p className="ask-agent-note">
+          Only your question opens in Chat. You choose whether to send it.
+        </p>
       </section>
     </>
   );

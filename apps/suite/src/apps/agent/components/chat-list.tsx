@@ -28,7 +28,7 @@ import { CalendarClock, MoreHorizontal, SquarePen, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { askWhileSaving } from "../../../lib/ask-while-saving";
-import { keepSearch, searchedFor, takeFocusNew } from "../lib/chat-work";
+import { chatWork, keepSearch, searchedFor, takeFocusNew } from "../lib/chat-work";
 import type { Row } from "../lib/client";
 import { collection, metadataOf } from "../lib/collections";
 import { type ConversationSummary, isConversationUnread } from "../lib/conversation";
@@ -69,6 +69,10 @@ const optionsId = (slug: string) => `agent-chat-options-${slug}`;
 export interface LeftConversation {
   /** The messages saved from there, of which the last may have come after it was read. */
   saved(): readonly ConversationTurn[];
+  /** Once nothing sent from there is still on its way. */
+  settled(): Promise<void>;
+  /** What was being written there is wanted after all. */
+  keep(): void;
   back(): void;
 }
 /** Long enough to read a name and think again. */
@@ -191,7 +195,12 @@ export function ConversationList({
     const left = deleted(resourceSlug(id) as string);
     const late = new Map<string, ConversationTurn>();
     const going = whileSaving(
-      deleteConversation(client, id, (urls) => keepLate(client, kept, late, urls)),
+      // A message still being saved from here goes first: it would make the folder again.
+      left
+        .settled()
+        .then(() =>
+          deleteConversation(client, id, (urls) => keepLate(client, kept, late, urls), kept),
+        ),
     );
     const ask = askWhileSaving();
     let undone = false;
@@ -201,7 +210,11 @@ export function ConversationList({
       // What is still being deleted would go after it had come back.
       await going.catch(() => {});
       try {
-        await restoreConversation(client, kept, [...left.saved(), ...late.values()]);
+        const limit = await restoreConversation(client, kept, [...left.saved(), ...late.values()]);
+        if (limit)
+          toast.error(
+            `“${title}” is back, but its question no longer repeats. You have as many repeating questions as your agent takes.`,
+          );
         ask(false);
         left.back();
       } catch {
@@ -224,6 +237,8 @@ export function ConversationList({
       },
       () => {
         if (undone) return;
+        // What was being written there is still the owner's.
+        left.keep();
         hidden.show(id);
         invalidate(id, true);
         toast.error(`“${title}” wasn't deleted completely. Delete it again, or undo.`, {
@@ -377,6 +392,7 @@ export function ConversationList({
           remove={async () => {
             const { id } = asked.row;
             try {
+              await chatWork(session, resourceSlug(id) as string).settled();
               await deleteConversation(client, id);
             } catch (error) {
               // Some of its messages may be gone.

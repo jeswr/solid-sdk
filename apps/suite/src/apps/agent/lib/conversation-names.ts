@@ -22,7 +22,7 @@ import {
 } from "./conversation";
 import { metadataNode, resourceSlug } from "./paths";
 import { loadedRecords } from "./readers";
-import { stopRepeat } from "./repeats";
+import { type Repeat, stopRepeat } from "./repeats";
 
 export const NAME_LIMIT = 80;
 const TRIES = 4;
@@ -60,7 +60,11 @@ export async function deleteConversation(
   client: AgentClient,
   conversation: string,
   look?: (urls: readonly string[]) => Promise<void>,
+  /** The copy for Undo. It gets the question that repeated here when that was taken out. */
+  kept?: { repeat: Repeat | undefined },
 ): Promise<void> {
+  // Until then the question still repeats, or was stopped elsewhere: Undo has nothing to do.
+  if (kept) kept.repeat = undefined;
   for (let attempt = 1; ; attempt++) {
     try {
       await emptyConversation(client, conversation, look);
@@ -73,7 +77,9 @@ export async function deleteConversation(
   forgetFiles(client, conversation);
   // It is gone whether or not its name could be taken out of the file.
   await renameConversation(client, conversation, "").catch(() => {});
-  await stopRepeat(client, conversation).catch(() => {});
+  await stopRepeat(client, conversation, undefined, (repeat) => {
+    if (kept) kept.repeat = repeat;
+  }).catch(() => {});
 }
 
 const folded = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();

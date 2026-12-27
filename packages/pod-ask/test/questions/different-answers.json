@@ -124,120 +124,90 @@
       "q": "Is Pia bringing the lantern?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "the lantern",
-        "bring the map"
-      ],
+      "not": ["the lantern", "bring the map"],
       "source": "https://alice.example/messages/0"
     },
     {
       "q": "Did Gus pick up the key?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "after lunch",
-        "No promises"
-      ],
+      "not": ["after lunch", "No promises"],
       "source": "https://alice.example/messages/1"
     },
     {
       "q": "How much is the roof repair?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "15th",
-        "10am"
-      ],
+      "not": ["15th", "10am"],
       "source": "https://alice.example/messages/2"
     },
     {
       "q": "What time is the return ferry?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "09:20"
-      ],
+      "not": ["09:20"],
       "source": "https://alice.example/messages/3"
     },
     {
       "q": "Where is my suitcase?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "in the shed"
-      ],
+      "not": ["in the shed"],
       "source": "https://alice.example/messages/4"
     },
     {
       "q": "What time does the art class start?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "hour later"
-      ],
+      "not": ["hour later"],
       "source": "https://alice.example/messages/5"
     },
     {
       "q": "How much are the roses?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "£46.50"
-      ],
+      "not": ["£46.50"],
       "source": "https://alice.example/messages/6"
     },
     {
       "q": "When is Omar arriving at the theatre?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "8pm"
-      ],
+      "not": ["8pm"],
       "source": "https://alice.example/messages/7"
     },
     {
       "q": "When is my library book due?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "8am"
-      ],
+      "not": ["8am"],
       "source": "https://alice.example/messages/8"
     },
     {
       "q": "Is Tilda coming to the park?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "might join"
-      ],
+      "not": ["might join"],
       "source": "https://alice.example/messages/9"
     },
     {
       "q": "Where do I pick up my race pack?",
       "kind": "direct",
-      "expect": [
-        "east gate"
-      ],
+      "expect": ["east gate"],
       "not": [],
       "source": "https://alice.example/messages/10"
     },
     {
       "q": "What time does the train to Ely leave?",
       "kind": "direct",
-      "expect": [
-        "12:42"
-      ],
+      "expect": ["12:42"],
       "not": [],
       "source": "https://alice.example/messages/11"
     },
     {
       "q": "When is my hearing test?",
       "kind": "direct",
-      "expect": [
-        "12 January",
-        "16:50"
-      ],
+      "expect": ["12 January", "16:50"],
       "not": [],
       "source": "https://alice.example/messages/12"
     }

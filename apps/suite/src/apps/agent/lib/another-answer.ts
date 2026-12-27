@@ -23,5 +23,5 @@ export function canAnswerAgain(turns: readonly ConversationTurn[]): boolean {
   if (newest?.role !== "agent" || !newest.text.trim() || newest.refersToProposal.length)
     return false;
   const asked = turns.findLast(({ role }) => role === "owner");
-  return asked !== undefined && !/^\s*\/(?:remember|propose)\b/i.test(asked.text);
+  return asked !== undefined && !/^\s*\/(?:stop|remember|propose)\b/i.test(asked.text);
 }

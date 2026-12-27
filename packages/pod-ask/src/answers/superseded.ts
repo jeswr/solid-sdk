@@ -39,9 +39,12 @@ const CHANGES = new RegExp(
 const TITLED =
   /^(?:(?:re|fwd?): ?)?(?:cancell?ed|rescheduled|postponed) ?[:–-]|^(?:your |the )?[^,;?]{2,60} (?:cancell?ed|rescheduled|postponed)$/u;
 const ENDS_IT = /\b(?:cancel|cancell?ed|called off|call off)\b/u;
-/** What makes a sentence a condition or a rumour, and not news. */
+/** What makes a sentence a condition or a rumour, and not news, before or after the change. */
 const UNSURE =
   /\b(?:if|unless|whether|might|wonder(?:ing)?|perhaps|maybe|once|whenever|heard|think|hope|hoping)\b/u;
+/** "Is cancelled if it snows" and "has been moved, I think" are no news either. */
+const HINGES =
+  /\b(?:unless|only if|or so|supposedly|apparently)\b|\bif\b(?! (?:that|this|it) (?:does not|doesn't|isn't|is not|suits|works)\b)|\b(?:i|we) (?:think|heard|hear|believe|guess|hope|suppose)\b/u;
 /** "We could do 20 January" offers a day and says of none that it is the new one. */
 const OFFERS =
   /\b(?:can|could|would|should|shall|may (?!\d)|want|like to|if|whether|perhaps|maybe)\b/u;
@@ -144,15 +147,24 @@ const timesIn = (text: string): { time: string; at: number }[] =>
   });
 
 const plain = (text: string) => fold(text).replace(/’/gu, "'").replace(/\s+/gu, " ").trim();
+/** The line above an earlier message that an email programme has put under the answer to it. */
+const EARLIER = /^(?:on .{3,120}\bwrote:$|-{2,} ?(?:original|forwarded) message|_{10,}$)/iu;
+/** "Your check-up is not cancelled" takes back what the title of the same email still says. */
+const DENIED =
+  /\b(?:not|never|isn't|hasn't|wasn't) (?:now |actually |been |being )*(?:cancell?ed|called off|moved|postponed|rescheduled)\b/u;
 /** The sentences of a message, without what it quotes of an earlier one. */
-const sentencesOf = (entry: Entry): string[] =>
-  linesOf(entry)
+const sentencesOf = (entry: Entry): string[] => {
+  const lines = linesOf(entry);
+  const quoted = lines.findIndex((line) => EARLIER.test(line));
+  return lines
+    .slice(0, quoted < 0 ? undefined : quoted)
     .filter((line) => !line.startsWith(">"))
     .flatMap((line) =>
       line
         .split(/(?<=[.!?…])(?<!\b(?:Dr|Mr|Mrs|Ms|St|No)\.) /u)
         .map((sentence) => sentence.slice(0, 600)),
     );
+};
 
 /** The words that say which event this is, and those that any event could have. */
 function namesOf({ item }: Entry) {
@@ -253,7 +265,11 @@ function newsIn(message: Entry, event: Entry, isFrom: boolean): News | "on" | un
     const found = CHANGES.exec(text);
     if (!found) return [];
     const before = text.slice(0, found.index);
-    if (UNSURE.test(before) || (WHICH_WAS.test(before) && !/^(?:we|i|they)\b/u.test(found[0])))
+    if (
+      UNSURE.test(before) ||
+      HINGES.test(text.slice(found.index)) ||
+      (WHICH_WAS.test(before) && !/^(?:we|i|they)\b/u.test(found[0]))
+    )
       return [];
     // "Our phone number has changed" and "I've changed the menu" are about no time.
     if (
@@ -267,9 +283,10 @@ function newsIn(message: Entry, event: Entry, isFrom: boolean): News | "on" | un
   });
   if (sentences.some((text) => AFTER_ALL.test(text) && !/\bnot\b|n't\b|\?$/u.test(text)))
     return "on";
+  const denied = sentences.some((text, index) => index > 0 && DENIED.test(text) && named(text));
   // The body says more than the title does.
-  const first = changes.find(({ index }) => index > 0) ?? changes[0];
-  if (!first) return undefined;
+  const first = changes.find(({ index }) => index > 0) ?? (denied ? undefined : changes[0]);
+  if (!first) return denied ? "on" : undefined;
   const old: Told[] = [];
   const now: Told[] = [];
   const times: string[] = [];

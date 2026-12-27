@@ -7,7 +7,7 @@ import { quote, result, titleOf } from "../phrases.js";
 import type { Reading } from "../reading.js";
 import { isStop, stem, stemmed, stems } from "../words.js";
 import { type Answerer, during, inPeriod, nameWords, typed } from "./common.js";
-import { ended, excerptOf, LIMIT, linesOf, prose } from "./passage.js";
+import { ended, excerptOf, isNearMiss, LIMIT, linesOf, nearestOf, prose } from "./passage.js";
 
 /** Below this share of the question's words, weighed by how rare they are, nothing is shown. */
 const ENOUGH = 0.6;
@@ -156,6 +156,14 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
   const [first] =
     spoken.length && (ranked[0]?.score ?? 0) < (spoken[0]?.score ?? 0) * 2 ? spoken : ranked;
   if (!first) return undefined;
+  // Somebody's question, guess or other price is named as the closest, and not quoted as if it told.
+  if (isNearMiss(first.entry, reading, terms, corpus))
+    return result(
+      "not-found",
+      nearestOf(first.entry, corpus),
+      [first.entry],
+      `The closest message about ${quote(typed(reading, terms), 120)}`,
+    );
   const limit = first.score * 0.45;
   const sources = [
     first.entry,
@@ -276,6 +284,13 @@ export function pointer(
   // One word alone has to be a rare one: half the pod may mention "work".
   if (!first || (known.length < 2 && !names.length && ranked.length > 3)) return undefined;
   const shown = [first, ...(second && second.score > first.score * 0.75 ? [second] : [])];
+  if (shown.some(({ entry }) => isNearMiss(entry, { full, period }, [...known, ...names], corpus)))
+    return {
+      kind: "not-found",
+      text: nearestOf(first.entry, corpus),
+      sources: [first.entry.item],
+      understood: "The closest message",
+    };
   const texts = [...new Set(shown.map(({ entry }) => excerptOf(entry, known, corpus)))];
   return {
     kind: "excerpt",

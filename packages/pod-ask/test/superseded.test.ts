@@ -146,17 +146,37 @@ describe("a message that changes nothing", () => {
     ]);
   });
   it("does not take a quoted cancellation in a thread for a change", () => {
-    silent(WHEN, [checkUp(), mail("That was a mistake. Your check-up is not cancelled.", {
-      title: "Re: Cancelled: Dentist check-up",
-    })]);
+    silent(WHEN, [
+      checkUp(),
+      mail("That was a mistake. Your check-up is not cancelled.", {
+        title: "Re: Cancelled: Dentist check-up",
+      }),
+    ]);
     silent(WHEN, [checkUp(), mail("The desk opens at 8.\n> Your check-up has been cancelled.")]);
-    silent(WHEN, [checkUp(), mail("Your appointment is not cancelled.", { title: "Cancelled: Dentist check-up" })]);
-    silent(WHEN, [checkUp(), mail("The desk opens at 8.\nOn Wednesday, Chris wrote:\nYour check-up has been cancelled.")]);
-    check(answer(WHEN, [checkUp(), mail("Your check-up has been moved to 25 January.", {
-      title: "Re: Cancelled: Dentist check-up",
-    })]).text, ["25 January", "Dental wrote"]);
-    check(answer(WHEN, [checkUp(), mail("Your check-up is not cancelled. It has been moved to 25 January.")]).text,
-      ["25 January", "Dental wrote"]);
+    silent(WHEN, [
+      checkUp(),
+      mail("Your appointment is not cancelled.", { title: "Cancelled: Dentist check-up" }),
+    ]);
+    silent(WHEN, [
+      checkUp(),
+      mail("The desk opens at 8.\nOn Wednesday, Chris wrote:\nYour check-up has been cancelled."),
+    ]);
+    check(
+      answer(WHEN, [
+        checkUp(),
+        mail("Your check-up has been moved to 25 January.", {
+          title: "Re: Cancelled: Dentist check-up",
+        }),
+      ]).text,
+      ["25 January", "Dental wrote"],
+    );
+    check(
+      answer(WHEN, [
+        checkUp(),
+        mail("Your check-up is not cancelled. It has been moved to 25 January."),
+      ]).text,
+      ["25 January", "Dental wrote"],
+    );
   });
 
   it("is about somebody or something else", () => {

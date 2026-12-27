@@ -400,9 +400,10 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     }
   };
   const drop = useFileDrop((dropped) => void addFiles(dropped));
-  const send = (words = text) => {
-    // A suggestion is sent as it is. Anything typed stays in the box.
-    const typed = words === text;
+  const send = (suggestion?: string) => {
+    // A suggestion is sent as it is. Anything typed stays in the box, be it the same words.
+    const typed = suggestion === undefined;
+    const words = suggestion ?? text;
     const brings = typed ? files : [];
     if ((!words.trim() && !brings.length) || words.length > TURN_TEXT_LIMIT) return;
     if (brings.length && /^\s*\/remember\b/i.test(words)) {
@@ -633,6 +634,8 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           }
           return {
             saved: () => written.get().saved,
+            settled: written.settled,
+            keep: () => bringBackChatWork(session, slug, written),
             back: () => {
               bringBackChatWork(session, slug, written);
               // Someone who has gone on to something else stays there.
@@ -730,7 +733,9 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           </div>
         ) : started ? (
           <>
-            {id && <RepeatStrip conversation={`${client.paths.conversations}${id}/`} />}
+            {id && (
+              <RepeatStrip conversation={`${client.paths.conversations}${id}/`} turns={turns} />
+            )}
             <Thread
               key={threadKey}
               turns={turns}

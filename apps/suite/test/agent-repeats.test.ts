@@ -66,7 +66,9 @@ describe("keeping what repeats", () => {
       { id: repeat("trip").question },
       { role: "agent" as const },
     ]) {
-      await expect(saveRepeat(client, next, { ...choice, shown: { ...shown, ...changed } })).rejects.toThrow();
+      await expect(
+        saveRepeat(client, next, { ...choice, shown: { ...shown, ...changed } }),
+      ).rejects.toThrow();
     }
     expect(await readRepeats(client)).toEqual([]);
     await saveRepeat(client, next, choice);
@@ -126,6 +128,33 @@ describe("keeping what repeats", () => {
     );
     await expect(saveRepeat(broken, repeat("garden"))).rejects.toThrow();
   });
+  it("changes nothing when the pod gives no version to hold it to", async () => {
+    const client = await agentPod();
+    await saveRepeat(client, repeat("garden"));
+    const { graph } = client;
+    client.graph = async (url) => ({ ...(await graph(url)), etag: null });
+    await expect(saveRepeat(client, repeat("trip"))).rejects.toThrow("validator");
+    client.graph = graph;
+    expect(await readRepeats(client)).toEqual([repeat("garden")]);
+  });
+  it("says that a question couldn't be set to repeat again", async () => {
+    let refuse = false;
+    const client = await agentPod((method, url) =>
+      refuse && method === "PUT" && url.endsWith("repeats.ttl")
+        ? new Response(null, { status: 500 })
+        : undefined,
+    );
+    const { conversation } = repeat("garden");
+    await saveRepeat(client, repeat("garden"));
+    const kept = await keepConversation(client, conversation);
+    if (!kept) throw new Error("It wasn't kept");
+    await deleteConversation(client, conversation, undefined, kept);
+    refuse = true;
+    await expect(restoreConversation(client, kept)).rejects.toThrow("500");
+    refuse = false;
+    await restoreConversation(client, kept);
+    expect(await readRepeats(client)).toEqual([repeat("garden")]);
+  });
   it("takes no more than the agent reads", async () => {
     const client = await agentPod();
     for (let n = 0; n < MAX_REPEATS; n++) await saveRepeat(client, repeat(`c${n}`));
@@ -136,7 +165,8 @@ describe("keeping what repeats", () => {
     let failed = false;
     const client = await agentPod((method, url) =>
       failed && method === "PUT" && url.endsWith("repeats.ttl")
-        ? new Response(null, { status: 500 }) : undefined,
+        ? new Response(null, { status: 500 })
+        : undefined,
     );
     await fill(client, MAX_REPEATS);
     failed = true;
@@ -160,7 +190,7 @@ describe("keeping what repeats", () => {
     const before = await readRepeats(client);
     const list = client.list;
     client.list = async (folder) =>
-      (await list(folder)).filter(({url}) => url !== repeat("c1").conversation);
+      (await list(folder)).filter(({ url }) => url !== repeat("c1").conversation);
     await expect(saveRepeat(client, repeat("garden"))).rejects.toThrow(TooManyRepeats);
     expect(await readRepeats(client)).toEqual(before);
   });
@@ -204,7 +234,10 @@ describe("keeping what repeats", () => {
     await restoreConversation(client, kept);
     expect(await readRepeats(client)).toEqual([repeat("garden")]);
   });
-  it.each(["stopped", "changed"])("Undo respects a repeat %s elsewhere during deletion", async (other) => {
+  it.each([
+    "stopped",
+    "changed",
+  ])("Undo respects a repeat %s elsewhere during deletion", async (other) => {
     const client = await agentPod();
     const chosen = repeat("garden");
     const { conversation } = chosen;

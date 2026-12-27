@@ -9,39 +9,11 @@
       "text": "EW-17, Norris Hall, Boiler service, £182.50, 2026-12-15, Yes\nEW-18, Neil West, Shower valve, £91.00, 2026-12-23, No\nEW-19, East Mill, Window repair, £730.25, 2027-01-15, No",
       "tables": [
         {
-          "columns": [
-            "Invoice",
-            "Customer",
-            "Job",
-            "Amount",
-            "Due",
-            "Paid"
-          ],
+          "columns": ["Invoice", "Customer", "Job", "Amount", "Due", "Paid"],
           "rows": [
-            [
-              "EW-17",
-              "Norris Hall",
-              "Boiler service",
-              "£182.50",
-              "2026-12-15",
-              "Yes"
-            ],
-            [
-              "EW-18",
-              "Neil West",
-              "Shower valve",
-              "£91.00",
-              "2026-12-23",
-              "No"
-            ],
-            [
-              "EW-19",
-              "East Mill",
-              "Window repair",
-              "£730.25",
-              "2027-01-15",
-              "No"
-            ]
+            ["EW-17", "Norris Hall", "Boiler service", "£182.50", "2026-12-15", "Yes"],
+            ["EW-18", "Neil West", "Shower valve", "£91.00", "2026-12-23", "No"],
+            ["EW-19", "East Mill", "Window repair", "£730.25", "2027-01-15", "No"]
           ]
         }
       ]
@@ -180,127 +152,71 @@
     {
       "q": "How much is the boiler?",
       "kind": "direct",
-      "expect": [
-        "£182.50",
-        "Boiler service"
-      ],
-      "not": [
-        "Shower",
-        "£91",
-        "£730",
-        "bar"
-      ],
+      "expect": ["£182.50", "Boiler service"],
+      "not": ["Shower", "£91", "£730", "bar"],
       "source": "https://alice.example/ledger"
     },
     {
       "q": "How much was the shower valve?",
       "kind": "direct",
-      "expect": [
-        "£91.00"
-      ],
-      "not": [
-        "Boiler",
-        "£182",
-        "£730"
-      ],
+      "expect": ["£91.00"],
+      "not": ["Boiler", "£182", "£730"],
       "source": "https://alice.example/ledger"
     },
     {
       "q": "How much is the window repair?",
       "kind": "direct",
-      "expect": [
-        "£730.25"
-      ],
-      "not": [
-        "Shower",
-        "£91",
-        "£182"
-      ],
+      "expect": ["£730.25"],
+      "not": ["Shower", "£91", "£182"],
       "source": "https://alice.example/ledger"
     },
     {
       "q": "How much am I still owed?",
       "kind": "direct",
-      "expect": [
-        "£821.25"
-      ],
-      "not": [
-        "£182"
-      ],
+      "expect": ["£821.25"],
+      "not": ["£182"],
       "source": "https://alice.example/ledger"
     },
     {
       "q": "How much is the boiler replacement?",
       "kind": "cannot-tell",
       "expect": [],
-      "not": [
-        "£182.50",
-        "£91.00",
-        "£730.25"
-      ],
+      "not": ["£182.50", "£91.00", "£730.25"],
       "source": "https://alice.example/ledger"
     },
     {
       "q": "When is my dentist check-up?",
       "kind": "direct",
-      "expect": [
-        "18 January",
-        "3pm"
-      ],
-      "not": [
-        "Rose, Reception",
-        "Best wishes"
-      ],
+      "expect": ["18 January", "3pm"],
+      "not": ["Rose, Reception", "Best wishes"],
       "source": "https://alice.example/checkup"
     },
     {
       "q": "When is the Pilates lesson?",
       "kind": "direct",
-      "expect": [
-        "26 December"
-      ],
-      "not": [
-        "cancelled",
-        "snows"
-      ],
+      "expect": ["26 December"],
+      "not": ["cancelled", "snows"],
       "source": "https://alice.example/shift"
     },
     {
       "q": "When was I last paid?",
       "kind": "direct",
-      "expect": [
-        "Canopy",
-        "£2,010.00"
-      ],
-      "not": [
-        "Pet supplies",
-        "£8.00"
-      ],
+      "expect": ["Canopy", "£2,010.00"],
+      "not": ["Pet supplies", "£8.00"],
       "source": "https://alice.example/wages"
     },
     {
       "q": "How many steps did I take last night?",
       "kind": "direct",
-      "expect": [
-        "6,620",
-        "only by the day"
-      ],
-      "not": [
-        "1,450"
-      ],
+      "expect": ["6,620", "only by the day"],
+      "not": ["1,450"],
       "source": "https://alice.example/counter"
     },
     {
       "q": "Is my oxygen okay?",
       "kind": "direct",
-      "expect": [
-        "couldn't take",
-        "okay"
-      ],
-      "not": [
-        "Yes.",
-        "No."
-      ],
+      "expect": ["couldn't take", "okay"],
+      "not": ["Yes.", "No."],
       "source": "https://alice.example/oxygen"
     }
   ]

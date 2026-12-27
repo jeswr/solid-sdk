@@ -3,7 +3,9 @@
 import { onDay } from "../calendar.js";
 import { type Corpus, type Entry, fact, isDraft, passages } from "../corpus.js";
 import { clean, quote, titleOf } from "../phrases.js";
+import type { Reading } from "../reading.js";
 import { fold, stem, stems, words } from "../words.js";
+import { isOfTime, MOMENT, PRICE } from "./moments.js";
 import { spent } from "./money.js";
 
 export const LIMIT = 300;
@@ -240,4 +242,61 @@ export function wrote(entry: Entry, terms: readonly string[], corpus: Corpus): s
   return ended(
     `${author} wrote${place}${when}: ${quote(bestPassage(entry, terms, corpus) || titleOf(item), 320)}`,
   );
+}
+
+/** What asks, offers or guesses is no answer to anything. */
+const GUESS =
+  /\?["”']?$|\b(?:maybe|perhaps|might|may (?!\d)|not sure|no promises|who knows|hopefully|fingers crossed|only heard)\b/iu;
+/**
+ * Whether what somebody else wrote only comes near to an answer: it asks the same, guesses, or has
+ * a price or a time of something else. Quoting that beside the question reads as the answer.
+ */
+export function isNearMiss(
+  entry: Entry,
+  { full, period }: Pick<Reading, "full" | "period">,
+  terms: readonly string[],
+  corpus: Corpus,
+): boolean {
+  const { item, title, body } = entry;
+  if (!["email", "chat"].includes(item.kind) || !item.from || corpus.isOwner(item.from))
+    return false;
+  const kind = /^(?:and )?how much (?:is|are|was|were|does|do|did|will|would)\b/u.test(full)
+    ? PRICE
+    : /^(?:and )?(?:when|what (?:time|day|date))\b/u.test(full)
+      ? MOMENT
+      : undefined;
+  const wanted = terms.filter((term) => body.has(term) || title.has(term));
+  const passage = bestPassage(entry, terms, corpus);
+  if (period && MOMENT.test(passage) && !isOfTime(entry, passage, period, corpus)) return true;
+  const sentences = passage.split(/(?<=[.!?])\s+/u);
+  const has = (sentence: string | undefined, term: string) =>
+    !!sentence && stems(sentence).includes(term);
+  // What is only asked about is not told.
+  const told = sentences.filter((sentence) => !GUESS.test(sentence)).join(" ");
+  if (wanted.some((term) => !title.has(term) && has(passage, term) && !has(told, term)))
+    return true;
+  const about = sentences.map((sentence) => wanted.some((term) => has(sentence, term)));
+  return !sentences.some((sentence, at) => {
+    if (GUESS.test(sentence) || (kind && !kind.test(sentence))) return false;
+    // "It is ready. Collect it at 4pm": the sentence before says what this one is about.
+    if (about[at] || (about[at - 1] && !sentences[at - 1]?.endsWith("?")))
+      // "The return is still being arranged" tells of another one than "It leaves at 09:20".
+      return (
+        !kind ||
+        wanted.every(
+          (term) =>
+            title.has(term) ||
+            has(sentence, term) ||
+            has(sentences[at - 1], term) ||
+            !sentences.some((other) => has(other, term)),
+        )
+      );
+    return !about.includes(true) && (!wanted.length || wanted.some((term) => title.has(term)));
+  });
+}
+/** Who wrote what comes near, without the words that could be taken for the answer. */
+export function nearestOf({ item, date }: Entry, corpus: Corpus): string {
+  const place = item.kind === "email" ? ` in ${quote(titleOf(item), 100)}` : "";
+  const when = date ? ` ${onDay(date.day, corpus.calendar.today)}` : "";
+  return `Nothing in your pod answers that. The closest is what ${clean(item.from ?? "somebody", 80)} wrote${place}${when}.`;
 }

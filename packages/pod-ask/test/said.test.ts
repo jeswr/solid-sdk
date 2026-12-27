@@ -53,17 +53,23 @@ describe("what a message says in other words", () => {
   });
   it("uses the local date on both sides of midnight", () => {
     const sent = chat("Ravi Shah", "Count me in for tomorrow", "2026-12-22T23:30:00Z");
-    const local = (word: string) => answerQuestion(`Is Ravi coming ${word}?`, [sent], {
-      now: NOW, timeZone: "Asia/Tokyo", owner: "Alice Moreau",
-    });
+    const local = (word: string) =>
+      answerQuestion(`Is Ravi coming ${word}?`, [sent], {
+        now: NOW,
+        timeZone: "Asia/Tokyo",
+        owner: "Alice Moreau",
+      });
     expect(local("yesterday").text).not.toContain("Count me in");
     expect(local("today").text).toContain("Count me in");
   });
   it("never answers from a draft or a message after the supplied clock", () => {
     const later = chat("Rob Tan", "should be with you about 9pm", "2026-12-23T20:00:00Z");
     expect(ask("When will Rob arrive?", later).text).not.toContain("9pm");
-    const draft = { ...chat("Rob Tan", "should be with you at 6pm"), kind: "email" as const,
-      facts: [{ label: "status", value: "draft" }] };
+    const draft = {
+      ...chat("Rob Tan", "should be with you at 6pm"),
+      kind: "email" as const,
+      facts: [{ label: "status", value: "draft" }],
+    };
     expect(ask("When will Rob arrive?", draft).text).not.toContain("6pm");
   });
 });

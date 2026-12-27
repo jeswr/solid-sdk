@@ -42,18 +42,23 @@ describe("invoices in a table", () => {
     for (const wrong of [other, more, "412", "2026-12", "Bell"])
       expect(reply.text).not.toContain(wrong);
   });
-  it("distinguishes the price from a deposit or balance and asks which job when needed", () => {
-    const work = table("Invoices", ["Ref", "Description", "Total", "Paid so far", "Balance", "Paid"], [
-      ["W12", "Shelf brackets", "£64.50", "£20", "£44.50", "No"],
-      ["W13", "Shelf repair", "£35.00", "£35", "£0", "Yes"],
-      ["W14", "Fence repair", "£165.00", "£0", "£165", "No"],
-    ]);
+  it("distinguishes the price from a deposit or balance and names each job it could be", () => {
+    const work = table(
+      "Invoices",
+      ["Ref", "Description", "Total", "Paid so far", "Balance", "Paid"],
+      [
+        ["W12", "Shelf brackets", "£64.50", "£20", "£44.50", "No"],
+        ["W13", "Shelf repair", "£35.00", "£35", "£0", "Yes"],
+        ["W14", "Fence repair", "£165.00", "£0", "£165", "No"],
+      ],
+    );
     const one = answer("How much are the shelf brackets?", [work]);
     expect(one.text).toContain("£64.50");
     expect(one.text).not.toMatch(/£(?:20|44|35|165)/);
     const both = answer("How much is the shelf?", [work]);
-    expect(both.text).toMatch(/which|more than one|two|2/i);
-    expect(both.text).not.toContain("£");
+    expect(both.text).toContain("W12 (Shelf brackets), Total £64.50");
+    expect(both.text).toContain("W13 (Shelf repair), Total £35.00");
+    expect(both.text).not.toMatch(/£(?:20|44|165)|Fence/);
     expect(both.sources).toEqual([work]);
     expect(answer("How much is the fence painting?", [work]).text).not.toContain("£");
   });

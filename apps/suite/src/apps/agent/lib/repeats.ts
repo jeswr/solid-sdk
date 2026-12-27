@@ -2,6 +2,7 @@
 /** The owner's side of questions that the agent answers again by itself, at a set time. */
 import {
   type ConversationTurn,
+  digestOf,
   dropRepeat,
   MAX_REPEATS,
   putRepeat,
@@ -13,7 +14,8 @@ import {
 import { serialize } from "@jeswr/rdf-serialize";
 import { Store } from "n3";
 import { dateLocale } from "../../../lib/dates";
-import { type AgentClient, ConflictError } from "./client";
+import { type AgentClient, AgentReadError, ConflictError } from "./client";
+import { mapBounded } from "./collections";
 
 export { type Repeat, WEEKDAYS, type Weekday };
 export const WORKDAYS = WEEKDAYS.slice(0, 5);
@@ -28,12 +30,15 @@ export async function readRepeats(client: AgentClient): Promise<Repeat[]> {
   const known = await stored(client);
   return known ? repeatsIn(known.dataset, client.paths.conversationRepeats) : [];
 }
-async function change(client: AgentClient, edit: (dataset: Store) => boolean): Promise<void> {
+async function change(
+  client: AgentClient,
+  edit: (dataset: Store) => boolean | Promise<boolean>,
+): Promise<void> {
   const file = client.paths.conversationRepeats;
   for (let attempt = 0; attempt < TRIES; attempt++) {
     const known = await stored(client);
     const dataset = new Store(known ? [...known.dataset] : []);
-    if (!edit(dataset)) return;
+    if (!(await edit(dataset))) return;
     const body = await serialize([...dataset], { format: "text/turtle" });
     try {
       if (known) await client.replace(file, body, known.etag ?? "");
@@ -48,22 +53,95 @@ async function change(client: AgentClient, edit: (dataset: Store) => boolean): P
 }
 /** There are as many as the agent reads. */
 export class TooManyRepeats extends Error {}
-/** Put one in, in place of what its conversation had. */
-export function saveRepeat(client: AgentClient, repeat: Repeat): Promise<void> {
+/** What the owner had in front of them when they chose. */
+export interface RepeatChoice {
+  /** The question, as it was shown. */
+  shown: ConversationTurn;
+  /** What repeated in its conversation then. */
+  previous: Repeat | undefined;
+}
+const same = (one: Repeat | undefined, other: Repeat | undefined) =>
+  one && other ? digestOf(one) === digestOf(other) : one === other;
+
+/** The digest of the question, once the pod still has the one that was shown. */
+async function checkedQuestion(client: AgentClient, repeat: Repeat, shown: ConversationTurn) {
+  if (
+    shown.role !== "owner" ||
+    shown.id !== repeat.question ||
+    shown.conversation !== repeat.conversation ||
+    shown.attributedTo !== repeat.owner
+  )
+    throw new Error("This isn't the question that was shown");
+  const { record } = await client.read(repeat.question, "conversation-turn");
+  const digest = digestOf(record);
+  if (digest !== digestOf(shown)) throw new ConflictError();
+  return digest;
+}
+/** Whether the pod itself says that a conversation is no longer there. */
+async function isGone(client: AgentClient, conversation: string): Promise<boolean> {
+  try {
+    await client.graph(conversation);
+    return false;
+  } catch (error) {
+    return error instanceof AgentReadError && (error.status === 404 || error.status === 410);
+  }
+}
+/** Of the owner's own, those whose conversation was deleted although they couldn't be then. */
+async function leftBehind(client: AgentClient, repeat: Repeat, others: readonly Repeat[]) {
+  if (await isGone(client, repeat.conversation)) return [];
+  const listed = new Set((await client.list(client.paths.conversations)).map(({ url }) => url));
+  const missing = others.filter(
+    ({ conversation, owner }) => owner === repeat.owner && !listed.has(conversation),
+  );
+  const gone = await mapBounded(missing, ({ conversation }) => isGone(client, conversation));
+  return missing.filter((_, at) => gone[at]);
+}
+/**
+ * Put one in, in place of what its conversation had. With a choice, only while the question and
+ * what repeated are still what the owner saw. "restore" leaves anything chosen since as it is.
+ */
+export function saveRepeat(
+  client: AgentClient,
+  repeat: Repeat,
+  choice?: RepeatChoice | "restore",
+): Promise<void> {
   const file = client.paths.conversationRepeats;
-  return change(client, (dataset) => {
-    const others = repeatsIn(dataset, file).filter(
-      ({ conversation }) => conversation !== repeat.conversation,
-    );
-    if (others.length >= MAX_REPEATS) throw new TooManyRepeats();
-    putRepeat(dataset, file, repeat);
+  return change(client, async (dataset) => {
+    const all = repeatsIn(dataset, file);
+    const others = all.filter(({ conversation }) => conversation !== repeat.conversation);
+    const known = all.find(({ conversation }) => conversation === repeat.conversation);
+    let next = repeat;
+    if (choice === "restore") {
+      if (known) return false;
+    } else if (choice) {
+      const questionDigest = await checkedQuestion(client, repeat, choice.shown);
+      if (!same(known, choice.previous)) throw new ConflictError();
+      next = { ...repeat, questionDigest };
+    }
+    if (others.length >= MAX_REPEATS) {
+      const gone = await leftBehind(client, repeat, others);
+      if (others.length - gone.length >= MAX_REPEATS) throw new TooManyRepeats();
+      for (const { conversation } of gone) dropRepeat(dataset, file, conversation);
+    }
+    putRepeat(dataset, file, next);
     return true;
   });
 }
-export function stopRepeat(client: AgentClient, conversation: string): Promise<void> {
+/** With `shown`, only while that is still what repeats. */
+export function stopRepeat(
+  client: AgentClient,
+  conversation: string,
+  shown?: Repeat,
+  /** Told what is taken out, before it is. */
+  taking?: (repeat: Repeat | undefined) => void,
+): Promise<void> {
+  const file = client.paths.conversationRepeats;
   return change(client, (dataset) => {
+    const known = repeatsIn(dataset, file).find((repeat) => repeat.conversation === conversation);
+    if (shown && !same(known, shown)) throw new ConflictError();
+    taking?.(known);
     const { size } = dataset;
-    dropRepeat(dataset, client.paths.conversationRepeats, conversation);
+    dropRepeat(dataset, file, conversation);
     return dataset.size < size;
   });
 }

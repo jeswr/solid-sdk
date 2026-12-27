@@ -16,6 +16,7 @@ import {
 } from "@jeswr/suite-ui";
 import { CalendarClock } from "lucide-react";
 import { useState } from "react";
+import { ConflictError } from "../lib/client";
 import { useAgentInvalidate, useAgentQuery, useAgentWorkspace } from "../lib/hooks";
 import {
   canRepeat,
@@ -61,36 +62,49 @@ export function RepeatQuestion({
       >
         <CalendarClock size={14} aria-hidden="true" />
       </IconButton>
-      {open && <RepeatDialog question={turn.id} known={known} close={() => setOpen(false)} />}
+      {open && <RepeatDialog question={turn} known={known} close={() => setOpen(false)} />}
     </>
   );
 }
 
 /** Above a conversation whose question repeats: when, and a way to change or stop it. */
-export function RepeatStrip({ conversation }: { conversation: string }) {
+export function RepeatStrip({
+  conversation,
+  turns,
+}: {
+  conversation: string;
+  turns: readonly ConversationTurn[];
+}) {
   const { client } = useAgentWorkspace();
   const invalidate = useAgentInvalidate();
   const known = useRepeats().find((repeat) => repeat.conversation === conversation);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!known) return null;
+  const question = turns.find(({ id }) => id === known.question);
   const stop = async () => {
     setBusy(true);
     const again = async () => {
       try {
-        await whileSaving(saveRepeat(client, { ...known, since: new Date().toISOString() }));
+        await whileSaving(
+          saveRepeat(client, { ...known, since: new Date().toISOString() }, "restore"),
+        );
       } catch {
         toast.error("The question doesn't repeat again. Set it once more.");
       }
       invalidate(client.paths.conversationRepeats, true);
     };
     try {
-      await whileSaving(stopRepeat(client, conversation));
+      await whileSaving(stopRepeat(client, conversation, known));
       toast("The question no longer repeats", {
         action: { label: "Undo", onClick: () => void again() },
       });
-    } catch {
-      toast.error("The question still repeats. Try again.");
+    } catch (error) {
+      toast.error(
+        error instanceof ConflictError
+          ? "This was changed somewhere else. Look at it again first."
+          : "The question still repeats. Try again.",
+      );
     }
     invalidate(client.paths.conversationRepeats, true);
     setBusy(false);
@@ -101,14 +115,16 @@ export function RepeatStrip({ conversation }: { conversation: string }) {
       <p>
         Your agent answers a question here {daysInWords(known.days)} at {timeInWords(known, here())}
       </p>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(true)}>
-        Change
-      </Button>
+      {question && (
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(true)}>
+          Change
+        </Button>
+      )}
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => void stop()}>
         Stop repeating
       </Button>
-      {open && (
-        <RepeatDialog question={known.question} known={known} close={() => setOpen(false)} />
+      {open && question && (
+        <RepeatDialog question={question} known={known} close={() => setOpen(false)} />
       )}
     </section>
   );
@@ -119,39 +135,51 @@ function RepeatDialog({
   known,
   close,
 }: {
-  question: string;
+  question: ConversationTurn;
   known: Repeat | undefined;
   close(): void;
 }) {
   const { client, session } = useAgentWorkspace();
   const invalidate = useAgentInvalidate();
-  const conversation = question.slice(0, question.lastIndexOf("/") + 1);
-  const other = useRepeats().some(
-    (repeat) => repeat.conversation === conversation && repeat.question !== question,
-  );
+  const { conversation } = question;
+  const current = useRepeats().find((repeat) => repeat.conversation === conversation);
+  // What the owner saw when this opened. Anything newer isn't replaced without their knowing.
+  const [choice] = useState({ shown: question, previous: current });
+  const other = choice.previous !== undefined && choice.previous.question !== question.id;
   const [days, setDays] = useState<readonly string[]>(known?.days ?? WORKDAYS);
   const [time, setTime] = useState(known?.time ?? "08:00");
-  const [state, setState] = useState<"" | "saving" | "failed" | "full">("");
+  const [state, setState] = useState<"" | "saving" | "failed" | "full" | "changed">("");
   const save = async () => {
     setState("saving");
     try {
       await whileSaving(
-        saveRepeat(client, {
-          conversation,
-          question,
-          owner: session.webId,
-          days: WEEKDAYS.filter((day) => days.includes(day)),
-          time,
-          // Other days for a time that was set elsewhere leave that time where it was.
-          timeZone: known && known.time === time ? known.timeZone : here(),
-          // A new time counts from now, so that it is never answered for one already past.
-          since: new Date().toISOString(),
-        }),
+        saveRepeat(
+          client,
+          {
+            conversation,
+            question: question.id,
+            owner: session.webId,
+            days: WEEKDAYS.filter((day) => days.includes(day)),
+            time,
+            // Other days for a time that was set elsewhere leave that time where it was.
+            timeZone: known && known.time === time ? known.timeZone : here(),
+            // A new time counts from now, so that it is never answered for one already past.
+            since: new Date().toISOString(),
+          },
+          choice,
+        ),
       );
       invalidate(client.paths.conversationRepeats, true);
       close();
     } catch (error) {
-      setState(error instanceof TooManyRepeats ? "full" : "failed");
+      if (error instanceof ConflictError) invalidate(client.paths.conversationRepeats, true);
+      setState(
+        error instanceof TooManyRepeats
+          ? "full"
+          : error instanceof ConflictError
+            ? "changed"
+            : "failed",
+      );
     }
   };
   return (
@@ -198,6 +226,9 @@ function RepeatDialog({
           />
           {!days.length && <p role="alert">Choose at least one day.</p>}
           {state === "failed" && <p role="alert">This wasn't saved. Try again.</p>}
+          {state === "changed" && (
+            <p role="alert">This was changed somewhere else. Close this and look at it again.</p>
+          )}
           {state === "full" && (
             <p role="alert">
               You have as many repeating questions as your agent takes. Stop one first.

@@ -49,6 +49,20 @@ vi.stubGlobal("removeEventListener", remove);
 const waiting = (at: string): PendingTurn => ({ key: at, text: "Hello", at, failed: false });
 
 describe("what is being written in a conversation", () => {
+  it("is settled once nothing queued is on its way, saved or not", async () => {
+    const work = createChatWork("trip");
+    await work.settled();
+    const sending = Promise.withResolvers<void>();
+    const ended = vi.fn();
+    const failed = work.queue(() => sending.promise);
+    const settled = work.settled().then(ended);
+    await Promise.resolve();
+    expect(ended).not.toHaveBeenCalled();
+    sending.reject(new Error("offline"));
+    await expect(failed).rejects.toThrow("offline");
+    await settled;
+    expect(ended).toHaveBeenCalledOnce();
+  });
   it("goes when the conversation is deleted", () => {
     const session = {};
     chatWork(session, "trip").set({ text: "Half a thou" });
@@ -67,7 +81,9 @@ describe("what is being written in a conversation", () => {
   it("keeps the next save in order after a failed delete and ignores stale work", async () => {
     const alice = {};
     const current = chatWork(alice, "trip");
-    const failed = current.queue(async () => { throw new Error("offline"); });
+    const failed = current.queue(async () => {
+      throw new Error("offline");
+    });
     const write = vi.fn(async () => {});
     const next = current.queue(write);
     await expect(failed).rejects.toThrow("offline");

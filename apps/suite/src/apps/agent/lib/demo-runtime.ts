@@ -489,6 +489,8 @@ export function createDemoRuntime({
     const turns = loadedRecords(await readTurns(client, slug));
     const asked = turns.find(({ id }) => id === question);
     if (!asked || !isOwners(asked) || !canRepeat(asked) || turns.some(done)) return;
+    // Another message at that address isn't the one that was chosen.
+    if (entry.questionDigest !== undefined && entry.questionDigest !== digestOf(asked)) return;
     // Named after its time as well, so that a request from an earlier day is not taken for this one.
     const turn = {
       ...asked,

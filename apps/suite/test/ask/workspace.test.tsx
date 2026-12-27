@@ -210,7 +210,8 @@ it("links the question to the agent, and shows a source in Drive when no app ope
 });
 it("separates a booking from a price and explains what the agent will receive", async () => {
   const mail = make("email", "mail", "Roof repair", {
-    from: "Valley Roofing", date: "2026-12-20T13:00:00Z",
+    from: "Valley Roofing",
+    date: "2026-12-20T13:00:00Z",
     text: "The roof repair is booked for the 15th at 10am.",
   });
   const query = "How much is the roof repair?";
@@ -221,14 +222,18 @@ it("separates a booking from a price and explains what the agent will receive", 
   expect(answer).toMatch(/can't|couldn't|nothing|didn't|found no/iu);
   const link = screen.getByRole("link", { name: "Ask your agent instead" });
   expect(link.getAttribute("href")).toBe(`/agent/chat#q=${encodeURIComponent(query)}`);
-  expect(screen.getByText("Only your question opens in Chat. You choose whether to send it.")).toBeTruthy();
+  expect(
+    screen.getByText("Only your question opens in Chat. You choose whether to send it."),
+  ).toBeTruthy();
 });
 it("shows a changed time with both sources, without the email sign-off", async () => {
   const checkup = make("event", "calendar", "Dentist check-up", {
-    start: "2027-01-13T12:00:00Z", end: "2027-01-13T12:30:00Z",
+    start: "2027-01-13T12:00:00Z",
+    end: "2027-01-13T12:30:00Z",
   });
   const mail = make("email", "mail", "Your check-up", {
-    from: "Firbank Dental", date: "2026-12-22T13:00:00Z",
+    from: "Firbank Dental",
+    date: "2026-12-22T13:00:00Z",
     text: "Your check-up has been moved to Monday 18 January at 3pm.\nBest wishes,\nRose, Reception",
   });
   await open({}, { items: [checkup, mail] });
@@ -245,15 +250,19 @@ it("shows one invoice job and never treats a discount as the latest pay", async 
     ["A1", "Bishop Hall", "Lift repair", "£450.00", "Yes"],
     ["A2", "River House", "Boiler repair", "£132.50", "No"],
   ];
-  const bill = (title: string, value: number) => make("transaction", "money", title, {
-    amount: { value, currency: "GBP" }, part: { payment: "urn:groceries" }, date: "2026-12-20",
-  });
+  const bill = (title: string, value: number) =>
+    make("transaction", "money", title, {
+      amount: { value, currency: "GBP" },
+      part: { payment: "urn:groceries" },
+      date: "2026-12-20",
+    });
   const sheet = make("sheet", "sheets", "Invoices", {
     text: rows.map((row) => row.join(", ")).join("\n"),
-    tables: [{columns: ["Invoice", "Customer", "Job", "Amount", "Paid"], rows}],
+    tables: [{ columns: ["Invoice", "Customer", "Job", "Amount", "Paid"], rows }],
   });
   const earnings = make("transaction", "money", "Mill Studio", {
-    date: "2026-12-10", amount: { value: 540, currency: "GBP" },
+    date: "2026-12-10",
+    amount: { value: 540, currency: "GBP" },
   });
   await open({}, { items: [sheet, bill("Food", -50), bill("Discount", 12), earnings] });
   const answer = () => screen.getByRole("region", { name: "Answer" }).textContent;

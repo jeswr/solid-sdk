@@ -46,7 +46,9 @@ export function spokenPieces(text: string): string[] {
       let rest = segment.trim();
       while (rest.length > LONGEST) {
         const space = rest.lastIndexOf(" ", LONGEST);
-        const end = space > 0 ? space : LONGEST;
+        let end = space > 0 ? space : LONGEST;
+        // Two halves of one sign, an emoji for instance, stay together.
+        if (/[\uD800-\uDBFF]/.test(rest.charAt(end - 1))) end--;
         pieces.push(rest.slice(0, end));
         rest = rest.slice(end).trim();
       }
@@ -84,7 +86,11 @@ export function createReader(
   // The list of voices often arrives after the page.
   engine.onvoiceschanged = () => {
     const available = find() !== undefined;
-    if (available !== reading.available) set({ ...reading, available });
+    if (available === reading.available) return;
+    reading = { ...reading, available };
+    // The voice that was reading may be the one that went.
+    if (!available && reading.message !== undefined) halt();
+    else set(reading);
   };
   const halt = () => {
     end();
@@ -99,12 +105,17 @@ export function createReader(
     toggle(message, text, failed) {
       const same = reading.message === message;
       if (reading.message !== undefined) halt();
-      const voice = find();
-      if (same || !voice) return;
+      if (same || !find()) return;
       const pieces = spokenPieces(text);
       const next = () => {
         const piece = pieces.shift();
         if (piece === undefined) return end();
+        // Looked for each time, so that no sentence goes to a voice that isn't on this device.
+        const voice = find();
+        if (!voice) {
+          reading = { available: false };
+          return halt();
+        }
         const one = utter(piece);
         spoken = one;
         one.voice = voice;
@@ -118,7 +129,12 @@ export function createReader(
           halt();
           failed();
         };
-        engine.speak(one);
+        try {
+          engine.speak(one);
+        } catch {
+          halt();
+          failed();
+        }
       };
       set({ ...reading, message });
       next();
