@@ -6,15 +6,44 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
 import { capture, demo } from "./forms-publish";
+import { historySettled } from "./history";
 
 test.beforeEach(demo);
-async function audit(page: Page) {
-  await fadedIn(page);
-  const result = await new AxeBuilder({ page }).analyze();
+async function checkPage(page: Page, separateFrames = false) {
+  const builder = new AxeBuilder({ page });
+  if (separateFrames) builder.setLegacyMode(true).options({ iframes: false });
+  const result = await builder.analyze();
   expect(
     result.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
   ).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+async function audit(page: Page) {
+  await fadedIn(page);
+  const preview = page.getByRole("dialog").locator('iframe[sandbox="allow-same-origin"]');
+  if (!(await preview.count())) return checkPage(page);
+
+  // The preview sandbox blocks timers used by axe. Check the dialog in place and
+  // run the same rules on the rendered document at the frame's actual size.
+  const { html, width, height } = await preview.evaluate((frame: HTMLIFrameElement) => {
+    if (!frame.contentDocument) throw new Error("The preview is not ready");
+    return {
+      html: frame.contentDocument.documentElement.outerHTML,
+      width: frame.clientWidth,
+      height: frame.clientHeight,
+    };
+  });
+  expect(html).not.toMatch(/<script/i);
+  await checkPage(page, true);
+  const copy = await page.context().newPage();
+  try {
+    await copy.setViewportSize({ width, height });
+    const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`;
+    await copy.setContent(`<!doctype html>${html.replace("<head>", `<head>${policy}`)}`);
+    await checkPage(copy);
+  } finally {
+    await copy.close();
+  }
 }
 const button = (page: Page | Locator, name: string | RegExp) =>
   page.getByRole("button", { name, exact: typeof name === "string" });
@@ -231,7 +260,7 @@ test("what is deleted goes to Trash, and comes back by Undo or from there", asyn
     await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
   };
   const trash = async () => {
-    if ((page.viewportSize()?.width ?? 0) < 768) await button(page, "Open sidebar").click();
+    if ((page.viewportSize()?.width ?? 0) < 768) await button(page, "Toggle sidebar").click();
     await page.getByRole("link", { name: "Trash", exact: true }).click();
     await expect(site(page, "Trash")).toBeVisible();
   };
@@ -513,6 +542,8 @@ test("a site of pages alone opens on its first page, with a table readers can us
   await expect(preview(page).getByRole("heading", { name: "Opening hours" })).toBeVisible();
   await expect(preview(page).getByRole("cell", { name: "17:00", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(button(page, "Preview Village hall")).toBeFocused();
+  await historySettled(page);
   await open(page);
 
   // The next page can start from this one, and stays private until it is published.
@@ -761,6 +792,7 @@ test("restores earlier words as a draft and keeps both versions after reloading"
   await expect(dialog).toBeHidden();
   await expect(title(page)).toHaveValue("A slower Sunday");
   await expect(page.getByText("Unpublished changes", { exact: true })).toBeVisible();
+  await historySettled(page);
   await open(page);
   await expect(title(page)).toHaveValue("A slower Sunday");
   await button(await history(), /The longer walk/).click();
@@ -807,6 +839,7 @@ test("previews a site colour, a header and ordered footer links before saving an
   await audit(page);
   await button(settings, "Save settings").click();
   await expect(settings).toBeHidden();
+  await historySettled(page);
   await expect(page.getByText("Updating your public site…")).toHaveCount(0);
   await open(page);
   await button(page, "View site").click();
@@ -925,6 +958,7 @@ test("returning to a site after making it private updates access and keeps it cl
   await page.getByLabel("Tagline", { exact: true }).fill("A quiet day");
   await button(page, "Save settings").click();
   await expect(page.getByRole("dialog")).toBeHidden();
+  await historySettled(page);
   await open(page);
   await expect(closed).toBeVisible();
   await button(page, "Make it public again").click();
