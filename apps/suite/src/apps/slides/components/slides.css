@@ -418,7 +418,7 @@
   min-height: 1px;
   outline: 2px dashed;
   outline-offset: 3px;
-  box-shadow: 0 0 0 5px color-mix(in srgb, white 48%, transparent);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--surface) 48%, transparent);
 }
 .sld-peer-point {
   position: absolute;
@@ -427,9 +427,9 @@
   position: absolute;
   left: -3px;
   top: -3px;
-  stroke: white;
+  stroke: var(--surface);
   stroke-width: 1.5;
-  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 30%));
+  filter: drop-shadow(0 1px 1px var(--overlay));
 }
 .sld-peer-point bdi {
   position: absolute;
