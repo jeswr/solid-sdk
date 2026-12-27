@@ -236,8 +236,9 @@ it("matches full replay across generated inheritance, replacements, denials, gro
 }, 30000);
 
 /** Fast, typed folder listings without the fake's per-request RDF access evaluation. */
-async function largePod(count: number) {
-  const { source, target } = await pods("acp", "wac");
+async function largePod(count: number, system: "wac" | "acp" = "wac") {
+  const { source, target } = await pods("acp", system);
+  if (system === "acp") target.store(`${target.root}photos/`, "", "text/turtle");
   const listings = new Map<string, Store>();
   function add(folder: string, name: string) {
     const graph = new Store();
@@ -275,15 +276,45 @@ async function largePod(count: number) {
   };
 }
 
-it("plans and proves 3,000 files in nested folders in seconds while timers and cancellation run", async () => {
+it.each([
+  "wac",
+  "acp",
+] as const)("plans and proves 3,000 files in nested folders in seconds while timers and cancellation run (%s)", async (system) => {
   expect(finalizePlanInSteps).toBeTypeOf("function");
-  const sides = await largePod(3000);
+  const sides = await largePod(3000, system);
   const start = performance.now();
   let planningTick = false;
   setTimeout(() => {
     planningTick = true;
   }, 0);
-  const plan = await planMigration(sides);
+  // One tick near the end misses a long unbroken crawl or handoff to
+  // the proof. Count the longest interval, including the work at both ends.
+  async function responsive<T>(work: (onProgress: (p: Progress) => void) => Promise<T>) {
+    let last = performance.now(),
+      longest = 0,
+      phase = "start",
+      worst = phase;
+    const tick = () => {
+      const now = performance.now();
+      if (now - last > longest) {
+        longest = now - last;
+        worst = phase;
+      }
+      last = now;
+    };
+    const timer = setInterval(tick, 5);
+    try {
+      const value = await work((p) => {
+        phase = p.phase;
+      });
+      tick();
+      expect(longest, `Longest timer gap during ${worst}`).toBeLessThan(85);
+      return value;
+    } finally {
+      clearInterval(timer);
+    }
+  }
+  const plan = await responsive((onProgress) => planMigration({ ...sides, onProgress }));
   expect(plan.stats.resources).toBe(3000);
   expect(planningTick).toBe(true);
   const progress: Progress[] = [];
@@ -291,9 +322,14 @@ it("plans and proves 3,000 files in nested folders in seconds while timers and c
   setTimeout(() => {
     proofTick = true;
   }, 0);
-  const executable = await finalizePlanInSteps(plan, resolve(plan), [], {
-    onProgress: (p) => progress.push(p),
-  });
+  const executable = await responsive((onProgress) =>
+    finalizePlanInSteps(plan, resolve(plan), [], {
+      onProgress: (p) => {
+        onProgress(p);
+        progress.push(p);
+      },
+    }),
+  );
   expect(proofTick).toBe(true);
   expect(progress.some((p) => p.phase === "prove" && p.done > 0 && p.done < p.total)).toBe(true);
   expect(progress.at(-1)?.done).toBe(progress.at(-1)?.total);

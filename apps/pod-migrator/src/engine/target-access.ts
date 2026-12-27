@@ -7,6 +7,7 @@ import { DataFactory } from "n3";
 import { checkCapacity, MAX_ITEMS } from "./inventory-limit.js";
 import { ACL, ACP, aclLink, links, parent, parse, requireOk } from "./rdf.js";
 import { ResourceReadError } from "./resource-body.js";
+import { pageBreaks } from "./slices.js";
 import type { AccessDocument, PodSide, Progress } from "./types.js";
 
 /** Index both directions. A conflicting advertisement remains unsafe for this whole sweep. */
@@ -48,12 +49,13 @@ export async function targetAccessLinks(
   onProgress?: (progress: Progress) => void,
 ): Promise<AccessInventory> {
   const found = new AccessInventory();
+  const pauseIfDue = pageBreaks(signal);
   const seen = found.checked;
   const profile = side.ownerWebId.split("#")[0] as string;
   const queue = new Set([side.root]);
   if (isWithinPodScope(side.root, profile)) queue.add(profile);
   for (const url of queue) {
-    if (seen.size % 128 === 127) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await pauseIfDue();
     signal?.throwIfAborted();
     seen.add(url);
     checkCapacity(seen.size, limit);

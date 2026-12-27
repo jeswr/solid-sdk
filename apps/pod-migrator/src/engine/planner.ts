@@ -44,6 +44,7 @@ import { type MoveJournal, ownership, pendingMoves } from "./record.js";
 import { contentHash, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { pauseFor } from "./retry.js";
 import { linkedDocuments } from "./rewrite.js";
+import { pageBreaks, SLICE_MS, yieldToPage } from "./slices.js";
 import { type AcpDialect, isPolicyTooComplex } from "./systems/acp.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
 import {
@@ -175,9 +176,6 @@ function changesOnly(policy: EffectivePolicy): EffectivePolicy {
   }));
   return { ...policy, grants };
 }
-/** A task boundary lets the browser paint and deliver Stop, including with cached responses. */
-const yieldToPage = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-
 interface WorkOptions {
   signal?: AbortSignal;
   onProgress?: (progress: Progress) => void;
@@ -187,7 +185,7 @@ export async function runInSlices<T>(
   steps: Generator<Progress, T>,
   options: WorkOptions,
 ): Promise<T> {
-  let deadline = performance.now() + 8;
+  let deadline = performance.now() + SLICE_MS;
   let count = 0;
   let progress: Progress | undefined;
   for (;;) {
@@ -201,7 +199,7 @@ export async function runInSlices<T>(
     if (++count % 128 === 0 || performance.now() >= deadline) {
       options.onProgress?.(progress);
       await yieldToPage();
-      deadline = performance.now() + 8;
+      deadline = performance.now() + SLICE_MS;
     }
   }
 }
@@ -225,6 +223,7 @@ async function buildPlan(opts: {
   const target = bound(opts.target);
   const destination = checkedDestination(target.root, opts.targetContainer ?? target.root);
   assertDisjoint(source.root, target.root);
+  const pauseIfDue = pageBreaks(opts.signal);
   const report: MigrationPlan["report"] = [];
   const aclUrls = new Map<string, string | undefined>();
   const unmovable: string[] = [];
@@ -252,6 +251,7 @@ async function buildPlan(opts: {
   const inventory = await inventoryPod({
     root: source.root,
     fetch: async (input, init) => {
+      await pauseIfDue();
       // The shared inventory transport passes only checked primitive URL strings.
       const url = names.real(input as string);
       const head = await source.http.head(url, { signal: init?.signal ?? undefined });
@@ -326,7 +326,9 @@ async function buildPlan(opts: {
       skippedAuxiliary(url, true);
       return false;
     });
-  const resources = listed.map((item) => {
+  const resources: { resource: PlannedResource; acl: string | undefined }[] = [];
+  for (const item of listed) {
+    await pauseIfDue();
     const resource: PlannedResource = {
       sourceUrl: item.url,
       targetUrl: assertWithinPodScope(
@@ -337,8 +339,8 @@ async function buildPlan(opts: {
     };
     if (item.contentType) resource.contentType = item.contentType;
     if (item.size !== undefined) resource.size = item.size;
-    return { resource, acl: aclUrls.get(item.url) };
-  });
+    resources.push({ resource, acl: aclUrls.get(item.url) });
+  }
   const sourceSystem = await detectAccessSystem(source, opts.signal);
   const detectedTargetSystem = await detectAccessSystem(target, opts.signal);
   // ACP dialect changes Control enforcement; RDF vocabulary cannot identify the server.
@@ -368,7 +370,7 @@ async function buildPlan(opts: {
   const accessGrants: string[] = [];
   const inherited: string[] = [];
   for (const [index, item] of resources.entries()) {
-    if (index % 128 === 127) await yieldToPage();
+    await pauseIfDue();
     if (sourceSystem !== "unknown")
       try {
         const doc = await readAccess(
@@ -540,7 +542,7 @@ async function buildPlan(opts: {
    * change more in it than before, and each item must be able to have its own rules. That others
    * can see the names in it is for the person to accept.
    */
-  const canHold = (folder: string, url: string): boolean => {
+  const canHold = async (folder: string, url: string): Promise<boolean> => {
     // Rules that can't be read are a question of their own.
     if (hasError(url, target.root, targetErrors)) return true;
     // In WAC an item's own rules replace the folder's, which count only while the item is new and
@@ -553,6 +555,7 @@ async function buildPlan(opts: {
     const folders = [folder];
     for (const current of folders) {
       for (const item of held.get(current) ?? []) {
+        await pauseIfDue();
         if (!admits(sourceAccess(item.sourceUrl), passedOn, proof)) return false;
         if (!replaced && item.kind === "container") folders.push(item.sourceUrl);
       }
@@ -561,7 +564,7 @@ async function buildPlan(opts: {
   };
   // Folders first: what is in them follows.
   for (const [index, resource] of planned.entries()) {
-    if (index % 128 === 127) await yieldToPage();
+    await pauseIfDue();
     const holder = parent(resource.sourceUrl, source.root);
     if (holder !== undefined) {
       const place = (placeOf.get(holder) as PlannedResource).targetUrl;
@@ -589,7 +592,10 @@ async function buildPlan(opts: {
     if (resource.targetUrl === target.root) continue;
     const wanted = resource.targetUrl;
     const beside = namesBeside(resource);
-    while ((await visit(resource.targetUrl)).ok && !canHold(resource.sourceUrl, resource.targetUrl))
+    while (
+      (await visit(resource.targetUrl)).ok &&
+      !(await canHold(resource.sourceUrl, resource.targetUrl))
+    )
       resource.targetUrl = beside.next().value;
     if (resource.targetUrl !== wanted)
       report.push(
@@ -756,6 +762,7 @@ async function buildPlan(opts: {
       !hasError(resource.targetUrl, target.root, targetErrors),
   );
   for (const [index, resource] of comparisons.entries()) {
+    await pauseIfDue();
     opts.onProgress?.({
       phase: "compare",
       done: index,
@@ -767,6 +774,7 @@ async function buildPlan(opts: {
     if (found === "same") resource.already = true;
     const beside = namesBeside(resource, besideCopies.get(resource.sourceUrl));
     while (!resource.already && !resource.besideUrl) {
+      await pauseIfDue();
       const url = beside.next().value;
       if (!(await visit(url)).ok) resource.besideUrl = url;
       else if ((await compare(resource.sourceUrl, url)) === "same") {
@@ -778,21 +786,21 @@ async function buildPlan(opts: {
   }
   if (comparisons.length)
     opts.onProgress?.({ phase: "compare", done: comparisons.length, total: comparisons.length });
+  const protectedAuxiliaries = new Set(targetInventory.values());
   for (const [url, head] of targetHeads) {
+    await pauseIfDue();
     const acl = aclLink(head, url, target.root);
-    if (acl) targetInventory.set(url, acl);
+    if (acl) {
+      targetInventory.set(url, acl);
+      protectedAuxiliaries.add(acl);
+    }
+    for (const extra of links(head, url, "describedby")) protectedAuxiliaries.add(extra);
   }
-  const protectedAuxiliaries = new Set([
-    ...targetInventory.values(),
-    ...[...targetHeads].flatMap(([url, response]) => [
-      ...links(response, url, "acl"),
-      ...links(response, url, "describedby"),
-    ]),
-  ]);
   const folders = new Set(resources.map((item) => item.resource.targetUrl));
   const taken = new Set<string>();
   const conflicted = new Set<string>();
   for (const { resource } of resources) {
+    await pauseIfDue();
     const { sourceUrl, targetUrl, kind } = resource;
     // Everything inside a folder that can't be copied goes with it, without another question.
     if (isUnder(sourceUrl, conflicted)) continue;
@@ -826,6 +834,7 @@ async function buildPlan(opts: {
   const otherChildren = new Set<string>();
   const parents = new Set([...present].map((url) => parent(url, target.root)));
   for (const url of present) {
+    await pauseIfDue();
     if (folders.has(url)) continue;
     let ancestor = parent(url, target.root);
     while (ancestor !== undefined && !otherChildren.has(ancestor)) {
@@ -839,6 +848,7 @@ async function buildPlan(opts: {
   const sourceRules = new Map<string, string>();
   for (const doc of sourceDocs.values()) if (doc) sourceRules.set(doc.url, doc.turtle);
   for (const [index, { resource }] of resources.entries()) {
+    await pauseIfDue();
     if (index % 128 === 127) {
       opts.onProgress?.({
         phase: "plan",
@@ -846,7 +856,6 @@ async function buildPlan(opts: {
         total: resources.length,
         current: resource.sourceUrl,
       });
-      await yieldToPage();
       opts.signal?.throwIfAborted();
     }
     const unreadable = hasError(resource.sourceUrl, source.root, sourceErrors);
@@ -1338,14 +1347,15 @@ function* review(
       throw new PlanBlock("choice", item.resourceUrl, `Resolve report item: ${item.id}`);
   }
   const unknown = plan.sourceSystem === "unknown";
-  // Take a private snapshot before yielding to the browser. Neither the caller's
-  // report nor the downloadable plan can mutate the records the executor uses.
-  const placed = withPlaces(JSON.parse(state.snapshot), resolutions);
   const decisions = new Map<string, OptionId>();
   for (const item of report)
     if (item.severity === "needs-decision")
       decisions.set(`${item.kind}:${item.resourceUrl}`, resolutions[item.id] as OptionId);
   const out = notCopied(plan, resolutions, leaveOut, state.target.root);
+  // The caller may change the report or answers at any yield. From this
+  // point on, use only the private snapshot and the copied decisions.
+  yield { phase: "review", done: 0, total: state.resources.length };
+  const placed = withPlaces(JSON.parse(state.snapshot), resolutions);
   const selected: ExecutionState["resources"] = [];
   for (const [index, planned] of state.resources.entries()) {
     const resource = placed.resources[index] as PlannedResource;
