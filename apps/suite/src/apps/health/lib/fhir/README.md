@@ -17,8 +17,11 @@ no private record notes. It cannot serve as a complete pod backup.
 `lib/data/fhir-import.ts` compares readings in the same units and precision as the export.
 It gives equal observations in one file distinct, repeatable addresses. A blood pressure pair
 uses one address stem and is added together. Edited and deleted imports keep their addresses.
+Readings without a time keep their original calendar day when opened in another time zone.
 Within each kind, an existing clinical record with the same name and date is left unchanged.
-No prescription is updated by an import.
+When prescriptions in the file share a name and start date but their dose, schedule, time
+zone or end date differs, the preview lists the whole group for review. The group stays out
+of the import and its unchanged count. No prescription is updated by an import.
 
 ## Export
 
