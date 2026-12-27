@@ -25,8 +25,9 @@ for (const locale of ["ar", "en-GB"])
       const tools = dialog.getByRole("toolbar", { name: "Note formatting" });
       const first = tools.getByRole("button", { name: "Checklist", exact: true });
       // A phone has no room for every button, so which one is second differs.
-      const next = tools.locator("button:enabled").nth(1);
-      const last = tools.locator("button:enabled").last();
+      const usable = tools.locator('button:enabled:not([aria-disabled="true"])');
+      const next = usable.nth(1);
+      const last = usable.last();
       const rtl = locale === "ar";
       await expect(page.locator("html")).toHaveAttribute("dir", rtl ? "rtl" : "ltr");
       await first.press(rtl ? "ArrowLeft" : "ArrowRight");

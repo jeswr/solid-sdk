@@ -73,7 +73,8 @@ function bringBack(key: string, top: number) {
       // The browser would move the place along with whatever appears above it.
       if (main !== held) main.style.overflowAnchor = "none";
       held = main;
-      if (main.scrollHeight !== height) since = now;
+      // A page that says it is still loading isn't at its height yet, however long that takes.
+      if (main.scrollHeight !== height || main.querySelector('[aria-busy="true"]')) since = now;
       height = main.scrollHeight;
       const furthest = main.scrollHeight - main.clientHeight;
       const wanted = Math.min(top, Math.max(0, furthest));
