@@ -727,7 +727,7 @@ async function removeCompletedRecords<T>(
 export async function listTrash(
   client: DriveClient,
   driveRoot: string,
-  options: { onInvalid?: (error: DriveError) => void } = {},
+  options: { onInvalid?: (error: DriveError) => void; forPurge?: boolean } = {},
 ): Promise<TrashEntry[]> {
   const current = await client.readRdf(indexUrlOf(driveRoot));
   if (!current) return [];
@@ -759,10 +759,21 @@ export async function listTrash(
         ...(identity.etag ? { etag: identity.etag } : {}),
         ...discoveryOptions(identity),
       };
+      // Only a person viewing Trash can choose to remove the entry alone.
+      // Automatic cleanup checks drawings at deletion, after the age check.
+      const boardIssue =
+        !options.forPurge && isBoardOriginal(client, entry.original)
+          ? await boardDrawing(client, displayed, index.record(entry.url)).then(
+              ({ issue }) => issue,
+              () => "unchecked" as const,
+            )
+          : undefined;
       entries.push(
-        status === "partial"
-          ? { ...displayed, status, remaining: await recoveryItems(client, entry.url) }
-          : displayed,
+        boardIssue
+          ? { ...displayed, boardIssue }
+          : status === "partial"
+            ? { ...displayed, status, remaining: await recoveryItems(client, entry.url) }
+            : displayed,
       );
     } catch (error) {
       if (!isMissingItem(error)) throw error;
@@ -1921,18 +1932,20 @@ async function boardDrawing(client: DriveClient, entry: TrashEntry, record: Tras
   )
     throw new DriveError("invalid-trash-record", 409, url);
   checkRecoveryVersion(record, file.etag);
+  const versions = record.sourceVersions;
+  const prefix = `[${JSON.stringify(drawing)},`;
+  if (![...versions].some((version) => version.startsWith(prefix)))
+    throw new BoardFilesKeptError(drawing);
   const current = await client.stat(drawing).catch((error: unknown) => {
     if (!isMissingItem(error)) throw error;
     return undefined;
   });
-  if (!current) return { drawing };
+  // An interrupted permanent deletion can already have removed the drawing.
+  if (!current)
+    return { drawing, issue: record.status === "deleting" ? undefined : ("missing" as const) };
   const { etag } = current;
-  if (
-    !etag ||
-    !/^"[^"]*"$/.test(etag) ||
-    !record.sourceVersions.has(JSON.stringify([drawing, etag]))
-  )
-    throw new BoardFilesKeptError(drawing);
+  if (!etag || !/^"[^"]*"$/.test(etag)) throw new BoardFilesKeptError(drawing);
+  if (!versions.has(JSON.stringify([drawing, etag]))) return { drawing, issue: "changed" as const };
   return { drawing, canvas: { url: drawing, etag, ...discoveryOptions(current) } };
 }
 
@@ -2002,7 +2015,11 @@ async function removeBoardParts(
     checkRecoveryVersion(captured, entry.etag);
     return;
   }
-  const { drawing, canvas } = await boardDrawing(client, entry, captured);
+  const { drawing, canvas, issue } = await boardDrawing(client, entry, captured);
+  // Only a fresh choice from the labelled row can discard the recovery
+  // copy alone. Never extend that confirmation to any files beside the board.
+  if (issue !== entry.boardIssue) throw new BoardFilesKeptError(drawing);
+  if (issue) return;
   const approved = new Set(captured.sourceVersions);
   const clear = await prepareBoardFolders(client, original, approved, async (previous, next) => {
     await updateIndex(client, driveRoot, (index) => {
@@ -2180,6 +2197,7 @@ export async function purgeExpired(
   const failed: BatchResult<TrashEntry>["failed"] = [];
   const warnings: TrashIndexWarning[] = [];
   const entries = await listTrash(client, driveRoot, {
+    forPurge: true,
     onInvalid: (error) => failed.push({ url: error.url, error }),
   });
   let remaining = options.limit ?? 50;

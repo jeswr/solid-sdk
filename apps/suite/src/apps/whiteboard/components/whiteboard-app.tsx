@@ -894,7 +894,7 @@ function Boards({ session }: { session: PodSession }) {
               if (!recoverable) create(local.title, local.scene);
               // One that couldn't be moved is back on the list.
               else if (!latest.current.some((b) => b.id === id))
-                toast(`“${board.title}” is already in Trash. You can restore it from Drive.`);
+                toast(`“${board.title}” is already in Trash. Open Trash in Drive to check it.`);
               return;
             }
             removals.current.delete(id);
@@ -1351,7 +1351,7 @@ function Boards({ session }: { session: PodSession }) {
             headingLevel={2}
             icon={<Trash2 size={24} aria-hidden="true" />}
             title="This board is in Trash"
-            body={`Restore “${absent.title}” in Drive up to 30 days after deletion. Share it again to let others open it.`}
+            body={`Restore “${absent.title}” in Drive up to 30 days after deletion if the original drawing is still available. Share it again to let others open it.`}
             primaryAction={
               <Button asChild>
                 <Link href="/drive/trash" prefetch={false}>

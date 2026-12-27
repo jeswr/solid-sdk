@@ -765,6 +765,56 @@ it("moves a board whose drawing is missing, and one whose move is refused stays"
   expect(await trash()).toHaveLength(1);
 });
 
+it.each([
+  "missing",
+  "changed",
+] as const)("offers to remove only the Trash entry for a board whose drawing is %s", async (issue) => {
+  const { boards, board, client, pod, trash, status, server, parts, share } = await setup();
+  await share();
+  const comments = remarksOf(board.id);
+  const note = `${comments}question.json`;
+  expect((await pod.fetch(note, { method: "PUT", body: comment })).ok).toBe(true);
+  const seen = await boards.read(board.id);
+  if (issue === "missing")
+    expect((await pod.fetch(board.blob, { method: "DELETE" })).ok).toBe(true);
+  await boards.remove(seen);
+  const replacement = JSON.stringify(drawing("later"));
+  if (issue === "changed") {
+    const stale = await trash();
+    expect(stale[0]?.boardIssue).toBeUndefined();
+    expect((await pod.fetch(board.blob, { method: "PUT", body: replacement })).ok).toBe(true);
+    expect((await deleteForever(client, DRIVE, stale)).done).toEqual([]);
+  }
+  const entries = await trash();
+  expect(entries[0]?.boardIssue).toBe(issue);
+  expect((await restoreItems(client, DRIVE, entries)).done).toEqual([]);
+  server.now = Date.now() + 31 * 86400000;
+  expect((await purgeExpired(client, DRIVE, { now: new Date(server.now) })).done).toEqual([]);
+  expect(await trash()).toHaveLength(1);
+  expect((await deleteForever(client, DRIVE, entries)).failed).toEqual([]);
+  expect(await trash()).toEqual([]);
+  expect(await status(board.id)).toBe(404);
+  if (issue === "changed") expect(await (await pod.fetch(board.blob)).text()).toBe(replacement);
+  else expect(await status(board.blob)).toBe(404);
+  expect(await status(parts[1] as string)).toBe(200);
+  expect(await (await pod.fetch(note)).text()).toBe(comment);
+});
+
+it("checks the drawing again before removing a lone Trash entry", async () => {
+  const { boards, board, client, pod, trash, status, parts } = await setup();
+  await boards.remove(board);
+  const stale = await trash();
+  const original = await (await pod.fetch(board.blob)).text();
+  expect((await pod.fetch(board.blob, { method: "DELETE" })).ok).toBe(true);
+  expect((await deleteForever(client, DRIVE, stale)).done).toEqual([]);
+  const missing = await trash();
+  expect(missing[0]?.boardIssue).toBe("missing");
+  expect((await pod.fetch(board.blob, { method: "PUT", body: original })).ok).toBe(true);
+  expect((await deleteForever(client, DRIVE, missing)).done).toEqual([]);
+  for (const url of parts) expect(await status(url)).toBe(200);
+  expect(await trash()).toHaveLength(1);
+});
+
 it("deletes for good where Trash can't take a board", async () => {
   const { boards, board, status, parts, trash } = await setup();
   boards.toTrash = undefined;
@@ -911,15 +961,21 @@ it.each([
 });
 
 it("keeps a board for thirty whole days and checks the drawing before disposal", async () => {
-  const { boards, board, trash, client, pod, server, status } = await setup();
+  const { boards, board, trash, client, pod, server, status, refusing } = await setup();
   await boards.remove(board);
   const [entry] = await trash();
   const last = (entry?.trashedAt.getTime() as number) + 30 * 86_400_000;
   server.now = last;
+  const reads: string[] = [];
+  refusing.when = (_, url) => {
+    reads.push(url);
+    return false;
+  };
   expect(await purgeExpired(client, DRIVE, { now: new Date(last) })).toEqual({
     done: [],
     failed: [],
   });
+  expect(reads).not.toContain(board.blob);
   await pod.fetch(board.blob, {
     method: "PUT",
     headers: { "content-type": "application/json" },
@@ -991,6 +1047,11 @@ it.each([
   expect(await status(parts[1] as string)).toBe(200);
   if (["replaced", "during restore"].includes(condition))
     expect(await (await pod.fetch(board.blob)).text()).toBe(replacement);
+  if (condition === "unrecorded" || condition === "without a version") {
+    const unchecked = await trash();
+    expect(unchecked[0]?.boardIssue).toBe("unchecked");
+    expect((await deleteForever(client, DRIVE, unchecked)).done).toEqual([]);
+  }
   expect(await trash()).toHaveLength(1);
 });
 

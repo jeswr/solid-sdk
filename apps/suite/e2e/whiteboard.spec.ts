@@ -1306,6 +1306,10 @@ test("Trash keeps a replacement drawing separate when restoring a board", async 
   page,
 }, info) => {
   const { pod, descriptor, drawing } = await trashedBoard(page, "Floor plan");
+  await page.goto("/drive/trash");
+  const restore = page.getByRole("button", { name: "Restore: Floor plan" });
+  await expect(restore).toBeVisible();
+  // Another tab changes the drawing after this tab has offered Restore.
   const body = JSON.stringify(emptyScene());
   const put = await pod.fetch(drawing, {
     method: "PUT",
@@ -1314,16 +1318,46 @@ test("Trash keeps a replacement drawing separate when restoring a board", async 
   });
   expect(put.ok).toBe(true);
   await editSavedPod(page, () => pod.snapshot());
-  await page.goto("/drive/trash");
-  const restore = page.getByRole("button", { name: "Restore: Floor plan" });
+  await page.evaluate((url) => {
+    const changes = new BroadcastChannel("solid-suite-demo-changes");
+    changes.postMessage(url);
+    changes.close();
+  }, drawing);
   await restore.click();
   await expect(
     page.getByText(/Couldn't confirm “.+\.excalidraw”. The board stays in Trash\./),
   ).toBeVisible();
   await expect(restore).toBeVisible();
+  await page.reload();
+  const note = page.getByRole("note").filter({ hasText: "The drawing has changed" });
+  await expect(note).toBeVisible();
+  await expect(restore).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Select Floor plan" }).check();
+  await expect(page.getByRole("button", { name: "Restore", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("drawing.png") });
+  await page.getByRole("button", { name: "Delete for ever: Floor plan" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("Any drawing, versions and comments stay in your pod.");
+  await confirm.getByRole("button", { name: "Delete for ever" }).click();
+  await expect(note).toHaveCount(0);
   expect(await savedText(page, drawing)).toBe(body);
   expect(await savedText(page, descriptor)).toBeNull();
+});
+
+test("Trash explains when a board's original drawing is missing", async ({ page }, info) => {
+  const { pod, drawing } = await trashedBoard(page, "Outline");
+  expect((await pod.fetch(drawing, { method: "DELETE" })).ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/drive/trash");
+  await expect(page.getByRole("note").filter({ hasText: "The drawing is missing" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore: Outline" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Empty trash", exact: true }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("Any drawing, versions and comments stay in your pod.");
+  await page.screenshot({ path: info.outputPath("missing.png") });
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: "Delete for ever: Outline" })).toBeVisible();
 });
 
 test("an interrupted permanent deletion can be finished from Trash", async ({ page }, info) => {
