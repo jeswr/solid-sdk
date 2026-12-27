@@ -95,8 +95,10 @@ document instance, picture address and edit access must still match. Pending
 pictures count as unsent edits on sign-out. When the browser cannot keep a
 local copy, stay on the page until the upload finishes.
 
-Delete waits for the last save, checks the selected document's identity where
-one is available, and pauses editing during the move. Undo can be chosen while
+Delete waits for the last save, checks the selected document's identity and
+pauses editing during the move. Older files without a document ID need the
+exact version listed. A replacement at the same address starts unselected.
+Undo can be chosen while
 the server is still moving files. The browser can ask before the tab closes.
 If the move is interrupted, check Trash for the parts already moved.
 

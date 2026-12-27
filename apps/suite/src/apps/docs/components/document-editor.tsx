@@ -816,7 +816,12 @@ function HydratedEditor({
             toast.error("Check that your changes are saved before deleting this document.");
             return;
           }
-          const document = { url, title: runtime.title, instanceId: data?.instanceId };
+          const document = {
+            url,
+            title: runtime.title,
+            instanceId: data?.instanceId,
+            etag: runtime.stored.etag ?? null,
+          };
           const moved = await trashDocumentsWithUndo([document], runtime.session, (restored) => {
             const back = restored.get(url);
             if (back) router.push(`/docs/d/${encodeRef(back)}`);

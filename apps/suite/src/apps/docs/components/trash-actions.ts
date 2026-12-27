@@ -29,7 +29,12 @@ function completed<T>(result: BatchResult<T>, failure: string): boolean {
  * Returns the documents that moved whole.
  */
 export async function trashDocumentsWithUndo(
-  documents: readonly { url: string; title: string; instanceId?: string | undefined }[],
+  documents: readonly {
+    url: string;
+    title: string;
+    instanceId?: string | undefined;
+    etag?: string | null;
+  }[],
   session: PodSession,
   onRestored: (restored: ReadonlyMap<string, string>) => void | Promise<void>,
 ): Promise<string[]> {
@@ -79,14 +84,15 @@ export async function trashDocumentsWithUndo(
       },
     },
   });
-  for (const { url, title, instanceId } of documents) {
+  for (const { url, title, instanceId, etag } of documents) {
     if (regretted || !active()) break;
     const name = title || "Untitled document";
     try {
+      const expected = instanceId ?? (etag === undefined ? undefined : { etag });
       const result = await moving(() =>
-        instanceId === undefined
+        expected === undefined
           ? deleteDocument(url, session, name)
-          : deleteDocument(url, session, name, instanceId),
+          : deleteDocument(url, session, name, expected),
       );
       if (!active()) break;
       // What did move is brought back, also when the rest of it could not be moved.

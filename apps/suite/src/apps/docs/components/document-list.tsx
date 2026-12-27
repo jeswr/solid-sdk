@@ -94,6 +94,10 @@ function SharedWith({
     </span>
   );
 }
+// Keep a checkbox and an open menu with the selected file across refreshes.
+const choiceKey = ({ url, instanceId, etag }: DocumentEntry) =>
+  JSON.stringify([url, instanceId, instanceId ? null : etag]);
+
 export function DocumentList({ session }: { session: PodSession }) {
   const listRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
@@ -140,8 +144,8 @@ export function DocumentList({ session }: { session: PodSession }) {
     try {
       const next = await store.list(listed);
       if (session.active?.() === false) return;
-      keepListed(session, next);
       if (generation === loadGeneration.current) {
+        keepListed(session, next);
         setEntries(next);
         void resumeListedPictures(session, store, next);
         setSettled(true);
@@ -204,9 +208,9 @@ export function DocumentList({ session }: { session: PodSession }) {
     true,
   );
   // A document that has left the view is no longer part of the selection.
-  const selected = (rows ?? []).filter((entry) => chosen.includes(entry.url));
-  const choose = (url: string, on: boolean) =>
-    setChosen((current) => (on ? [...current, url] : current.filter((item) => item !== url)));
+  const selected = (rows ?? []).filter((entry) => chosen.includes(choiceKey(entry)));
+  const choose = (key: string, on: boolean) =>
+    setChosen((current) => (on ? [...current, key] : current.filter((item) => item !== key)));
   const act = async (task: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -223,9 +227,11 @@ export function DocumentList({ session }: { session: PodSession }) {
       const stars = urls.filter((url) => starred.includes(url));
       removing.current = true;
       setLeaving((current) => [...current, ...urls]);
-      setChosen((current) => current.filter((url) => !urls.includes(url)));
+      const keys = new Set(gone.map(choiceKey));
+      setChosen((current) => current.filter((key) => !keys.has(key)));
       try {
-        const moved = await trashDocumentsWithUndo(gone, session, async (restored) => {
+        const documents = gone.map((entry) => ({ ...entry, etag: entry.etag ?? null }));
+        const moved = await trashDocumentsWithUndo(documents, session, async (restored) => {
           for (const url of stars) {
             const back = restored.get(url);
             if (back) toggle(back);
@@ -246,7 +252,7 @@ export function DocumentList({ session }: { session: PodSession }) {
     if (!leaving.length) removing.current = false;
   }, [leaving]);
   const rowActions = (entry: DocumentEntry) => (
-    <ActionsMenu label={`Actions for ${entry.title || "Untitled document"}`}>
+    <ActionsMenu key={choiceKey(entry)} label={`Actions for ${entry.title || "Untitled document"}`}>
       {(choose) => (
         <>
           <DropdownMenuItem asChild>
@@ -503,7 +509,7 @@ export function DocumentList({ session }: { session: PodSession }) {
                     checked={
                       selected.length === rows.length || (selected.length ? "indeterminate" : false)
                     }
-                    onCheckedChange={(on) => setChosen(on ? rows.map((entry) => entry.url) : [])}
+                    onCheckedChange={(on) => setChosen(on ? rows.map(choiceKey) : [])}
                   />
                 </th>
                 <th scope="col">Name</th>
@@ -523,12 +529,15 @@ export function DocumentList({ session }: { session: PodSession }) {
             </thead>
             <tbody>
               {rows.map((entry) => (
-                <tr key={entry.url} data-selected={chosen.includes(entry.url) || undefined}>
+                <tr
+                  key={choiceKey(entry)}
+                  data-selected={chosen.includes(choiceKey(entry)) || undefined}
+                >
                   <td className="docs-pick">
                     <Checkbox
                       aria-label={`Select ${entry.title || "Untitled document"}`}
-                      checked={chosen.includes(entry.url)}
-                      onCheckedChange={(on) => choose(entry.url, on === true)}
+                      checked={chosen.includes(choiceKey(entry))}
+                      onCheckedChange={(on) => choose(choiceKey(entry), on === true)}
                     />
                   </td>
                   <td className="docs-name">

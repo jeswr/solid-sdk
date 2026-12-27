@@ -51,6 +51,25 @@ async function fixture(companion = true) {
 }
 
 describe("Docs uses Drive trash records", () => {
+  it("moves an older document only with the exact version shown in the list", async () => {
+    const { pod, session, client } = await fixture();
+    const etag = (await pod.fetch(DOC)).headers.get("etag");
+    await pod.fetch(DOC, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTurtle(buildDocument(DOC, { title: "Plan", body: "Another document" })),
+    });
+    for (const expected of [etag, null]) {
+      await expect(deleteDocument(DOC, session, "Plan", { etag: expected })).rejects.toThrow(
+        /replaced/,
+      );
+      expect(await listTrash(client, DRIVE)).toEqual([]);
+      expect((await pod.fetch(`${TREE}assets/chart.png`)).ok).toBe(true);
+    }
+    const current = (await pod.fetch(DOC)).headers.get("etag");
+    expect((await deleteDocument(DOC, session, "Plan", { etag: current })).done).toHaveLength(2);
+  });
+
   it("moves only the document selected before its address was reused", async () => {
     const { pod, session, client } = await fixture();
     const current = crypto.randomUUID();
