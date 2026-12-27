@@ -20,8 +20,10 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
   EditableText,
   IconButton,
+  Textarea,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -624,6 +626,7 @@ export function SheetEditor({ container }: { container: string }) {
     if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);
   }, [loadedTitle]);
   const account = service.webId;
+  const earlier = collaboration?.earlierCopy;
   const [prefs, updatePrefs] = useDrivePreferences(account ?? "");
   const canStar = !!account && !state.shared && state.workbook?.container === container;
   const starred = prefs.starred.includes(container);
@@ -1304,6 +1307,35 @@ export function SheetEditor({ container }: { container: string }) {
             </div>
           )}
         </SheetsAccessNotice>
+        {earlier &&
+          earlier.webId === account &&
+          earlier.webId === templateSession?.webId &&
+          earlier.workbook === container && (
+            <div className="sht-access-notice">
+              <p role="status">This device has edits from an earlier version.</p>
+              <Dialog>
+                <DialogTrigger asChild>
+                  <Button size="sm" variant="outline">
+                    View earlier copy
+                  </Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Earlier copy on this device</DialogTitle>
+                    <DialogDescription>
+                      Select and copy any words you need. The current spreadsheet stays unchanged.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <Textarea
+                    aria-label="Earlier cells"
+                    className="max-h-[50dvh] min-h-40"
+                    readOnly
+                    value={earlier.text}
+                  />
+                </DialogContent>
+              </Dialog>
+            </div>
+          )}
         {state.workbook && (
           <SheetToolbar
             engine={chartEngine}

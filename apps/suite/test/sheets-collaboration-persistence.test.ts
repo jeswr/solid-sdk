@@ -666,6 +666,19 @@ it.each([
       expect(JSON.stringify((await other.open(book.container)).snapshot)).not.toContain(
         "After the restore",
       );
+      const reopened = (await other.collaborate?.(
+        book.container,
+        restored,
+        false,
+      )) as WorkbookCollaboration;
+      try {
+        expect(reopened.earlierCopy?.text).toContain("After the restore");
+        expect(JSON.stringify(sheetStates(reopened.doc).toJSON())).not.toContain(
+          "After the restore",
+        );
+      } finally {
+        await reopened.destroy();
+      }
     } finally {
       await archive.destroy();
       doc.destroy();

@@ -307,8 +307,10 @@ other snapshot-only features retain best-effort teardown saves; the contract has
 
 When another tab opens a replacement, the old mirror keeps the confirmed state needed
 to recover late cell edits. Those edits stay with the original workbook instance.
-Its recovery copy can open on its own, even if the old tab finished a save to the
-superseded log. Sign-out keeps the copy if an edit arrived before it could be archived.
+After reopening, “View earlier copy” lists the earlier cells by sheet number and
+address. Select and copy words from there, even with view-only access. This reads
+only this account's copies of this workbook. It leaves them on the device and never
+merges them into the restored workbook. Sign-out keeps edits made before archival too.
 
 `window.__sheetsEngine` exists only in builds with `NEXT_PUBLIC_DEV_FIXTURES=1` for browser
 round-trip tests. The list route never imports the Univer preset or its facade at runtime.

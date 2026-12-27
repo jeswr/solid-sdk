@@ -1,6 +1,8 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
+import { axes, cells, sheetStates } from "../../src/apps/sheets/lib/collaboration/model";
 import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
 import { decodeRef, encodeRef } from "../../src/lib/refs";
 import { accessible, openMenu, test, waitForEngine } from "./fixtures";
@@ -215,6 +217,111 @@ test("a copy keeps an uploaded tab when its layout still needs saving after relo
   await page.reload();
   await waitForEngine(page);
   expect(await page.evaluate((id) => window.__sheetsEngine?.exportCsv(id), imported)).toBe(csv);
+});
+
+async function refusedDraft(page: Page) {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  const container = decodeRef(new URL(page.url()).pathname.split("/").at(-1) as string);
+  const log = await page.evaluate((url) => {
+    const log = `${url}collab/${window.__sheetsEngine?.snapshot().id}/`;
+    sessionStorage.setItem("sheets-refused-log", log);
+    return log;
+  }, container);
+  await page
+    .getByTestId("univer-container")
+    .locator('canvas[data-u-comp="render-canvas"][id^="univer-sheet-main-canvas"]')
+    .first()
+    .click({ position: { x: 80, y: 32 } });
+  await page.keyboard.type("Words kept here");
+  await page.keyboard.press("Enter");
+  await waitForEngine(page, false);
+  return { container, log };
+}
+
+test("a private copy lists the device value alongside a concurrent edit", async ({
+  page,
+}, info) => {
+  const { container, log } = await refusedDraft(page);
+  const seed = await page.evaluate(async (log) => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Expected demo storage");
+    return [...new Uint8Array(await (await pod.fetch(`${log}seed`)).arrayBuffer())];
+  }, log);
+  const other = new Doc();
+  applyUpdate(other, new Uint8Array(seed));
+  const [state] = sheetStates(other).values();
+  if (!state) throw new Error("Expected a sheet");
+  other.clientID = 0xffffffff;
+  const { rowIds, colIds } = axes(state);
+  cells(state).set(`${rowIds[0]}|${colIds[0]}`, { v: "Other edit", t: 1 });
+  const data = [...encodeStateAsUpdate(other)];
+  other.destroy();
+  await page.evaluate(
+    async ({ container, log, data }) => {
+      const pod = window.__suiteDemoPod;
+      if (!pod) throw new Error("Expected demo storage");
+      sessionStorage.removeItem("sheets-refused-log");
+      sessionStorage.setItem("sheets-read-only", container);
+      const response = await pod.fetch(`${log}another-edit`, {
+        method: "PUT",
+        headers: { "content-type": "application/octet-stream", "if-none-match": "*" },
+        body: new Uint8Array(data),
+      });
+      if (!response.ok) throw new Error("Expected a concurrent edit");
+    },
+    { container, log, data },
+  );
+  const original = page.url();
+  await page.reload();
+  await waitForEngine(page, false);
+  await page.getByRole("button", { name: "Keep my changes as a copy" }).click();
+  await expect(page).not.toHaveURL(original);
+  await waitForEngine(page);
+  await page.reload();
+  await waitForEngine(page);
+  const sheets = await page.evaluate(() => {
+    const engine = window.__sheetsEngine;
+    if (!engine) throw new Error("Expected the private copy");
+    return (engine.snapshot().sheetOrder as string[]).map((id) => engine.exportCsv(id));
+  });
+  expect(sheets[0]).toContain("A1,Words kept here");
+  expect(sheets[1]).toContain("Other edit");
+  await accessible(page, info, "recovery-differences");
+});
+
+test("earlier cells stay readable separately from the restored spreadsheet", async ({
+  page,
+}, info) => {
+  const { container } = await refusedDraft(page);
+  await page.evaluate(async (url) => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Expected demo storage");
+    const file = `${url}workbook.json`;
+    const snapshot = await (await pod.fetch(file)).json();
+    const response = await pod.fetch(file, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...snapshot, id: crypto.randomUUID() }),
+    });
+    if (!response.ok) throw new Error("Expected the restored spreadsheet");
+  }, container);
+  await page.reload();
+  await waitForEngine(page);
+  const view = page.getByRole("button", { name: "View earlier copy" });
+  await expect(view).toBeVisible();
+  await accessible(page, info, "recovery-notice");
+  await view.focus();
+  await page.keyboard.press("Enter");
+  const earlier = page.getByRole("textbox", { name: "Earlier cells" });
+  await expect(earlier).toHaveValue(/A1\s+Words kept here/);
+  await expect(earlier).toHaveAttribute("readonly");
+  await accessible(page, info, "recovery-cells");
+  await page.keyboard.press("Escape");
+  await expect(view).toBeFocused();
+  expect(await page.evaluate(() => window.__sheetsEngine?.exportCsv())).not.toContain(
+    "Words kept here",
+  );
 });
 
 test("a refused list only reads again on request and shows no old titles", async ({

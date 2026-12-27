@@ -23,7 +23,7 @@ import { THERE_FOR_MS, watchAttention } from "../attention";
 import type { Snapshot } from "../contract";
 import { SheetStorageError } from "../model/storage";
 import { holdCopy, whenCopyClosed } from "./copy-guard";
-import { showUnsentEdits } from "./device-copies";
+import { earlierCopy, showUnsentEdits } from "./device-copies";
 import { decodeCell } from "./formulas";
 import { type MergedSnapshot, mergeSnapshots } from "./merge";
 import { workbookInstances, workbookMirrorName } from "./mirror-name";
@@ -154,6 +154,7 @@ export class WorkbookCollaboration {
   }
   /** A view-only layout for sheets found only on this device. Never published to the owner. */
   recoveredSnapshot?: Snapshot;
+  earlierCopy?: Awaited<ReturnType<typeof earlierCopy>>;
   private device?: { id: string; state: Uint8Array; layout: Snapshot };
 
   private differences() {
@@ -581,7 +582,14 @@ export class WorkbookCollaboration {
     // Sign-out can happen before the initial read or Web Lock resolves. Register
     // now so it can stop the open and wait for any local transactions to settle.
     if (this.webId) this.closed = registerOpenCopy(this.webId, () => this.destroy());
-    this.opening = this.load(snapshot);
+    this.opening = this.load(snapshot).then(async () => {
+      if (this.webId && this.instance && this.instanceId)
+        this.earlierCopy = await earlierCopy(
+          this.webId,
+          this.instance.workbook,
+          this.instanceId,
+        ).catch(() => undefined);
+    });
     try {
       await this.opening;
       this.requireOpen();
@@ -773,7 +781,7 @@ export class WorkbookCollaboration {
 
   private async openMirror(snapshot: Snapshot) {
     this.requireOpen();
-    const changes = this.changes;
+    let changes = this.changes;
     this.confirmedVector = checkpoint(this.doc).stateVector;
     // A viewer can only see this account's local edits.
     if (this.readOnly) return this.showUnsent(snapshot, Y.encodeStateAsUpdate(this.doc));
@@ -806,6 +814,24 @@ export class WorkbookCollaboration {
       this.requireOpen();
       await prepareLocalMirror(namespace, name, workbookInstances(this.webId, workbook));
       this.requireOpen();
+      // A shared pod may only reveal the loss of Write on the first append.
+      // Attaching the owner's log would already write its winning cells into
+      // the local mirror. Keep that mirror separate until the retry succeeds.
+      if (this.instance?.foreign) {
+        const pending = await showUnsentEdits(
+          this.webId,
+          workbook,
+          instanceId,
+          this.doc,
+          this.provider,
+        );
+        if (pending && this.changes !== changes) {
+          changes = this.changes;
+          await this.persistFullState();
+          await this.assertCurrent();
+        }
+        this.requireOpen();
+      }
       const opened = await openLocalMirrorWithState(name, this.doc);
       confirmed = opened.state;
       this.mirror = opened.mirror;
