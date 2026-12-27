@@ -259,7 +259,9 @@ without one there are no such lists, and a requested one is stored hidden.
   says what failed. `unshare`, a failed publication and `remove` delete it too, and none reports success otherwise.
 - Anyone with the link chooses the name on their reply. `removeReply(event, replyUrl)` deletes one reply from the
   organiser's pod; the next `updateGuestList` then leaves it out. Don't update the list while `readReplies` reports `missed`.
-- `updateGuestList(event, guests, ensureCurrent)` checks the version when writing. The optional
+- `updateGuestList(event, guests, ensureCurrent)` checks the invitation version before returning an
+  unchanged list or writing with the list's own version. On a conflict, the app reads the invitation
+  and replies again to build the list for the current schedule. The optional
   `ensureCurrent` callback can throw just before the write if the host has since deleted a reply
   or begun a newer update. Before publishing changed names it receives an uncached listing of the
   reply URLs. If a reply has arrived or gone, the app reads the replies again before retrying the update.

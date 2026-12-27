@@ -13,6 +13,7 @@ import {
   readGuestList,
   readReplies,
 } from "@jeswr/solid-events";
+import { StorageError } from "@jeswr/storage-client";
 import { DataFactory } from "n3";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -402,6 +403,69 @@ it("asks before it shows the list, and says who isn't on it", async () => {
   expect(retry).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  true,
+  false,
+])("regenerates the list on the latest schedule in an old tab (newer list already written: %s)", async (written) => {
+  const real = await vi.importActual<typeof import("@jeswr/solid-events")>("@jeswr/solid-events");
+  vi.mocked(readReplies).mockImplementation(real.readReplies);
+  const root = "https://host.example/";
+  const pod = createDemoPod({ root });
+  const tab = () =>
+    createEventsRepository({
+      fetch: pod.fetch,
+      storageRoot: root,
+      owner: event.organizer,
+      demo: true,
+      factory: DataFactory,
+    });
+  const repository = tab();
+  const other = tab();
+  const { url: _url, etag: _etag, ...details } = event;
+  const old = await repository.create(
+    {
+      ...details,
+      repeats: "FREQ=DAILY;COUNT=5",
+      timeZone: "UTC",
+    },
+    [],
+    "e",
+  );
+  vi.setSystemTime(Date.now() + 60_000);
+  await real.appendRsvp(pod.fetch, old, { ...reply("Bo"), repliedAt: new Date() }, "one");
+  const state = loaded(await real.readReplies(pod.fetch, old.url));
+  const refresh = (repo: typeof repository, version: Invitation) =>
+    bringUpToDate({ repository: repo } as never, pod.fetch, version, state);
+  await refresh(repository, old);
+  const newest = await other.update(old, { ...old, skippedDates: [dayDate("2099-02-01")] });
+  if (written) await refresh(other, newest);
+  expect(await refresh(repository, old)).toMatchObject({ status: "shown" });
+  const publicList = await real.readGuestList(pod.fetch, old.url, DataFactory);
+  expect(publicList?.guests.map(({ day }) => day)).toEqual([
+    "2099-02-02",
+    "2099-02-03",
+    "2099-02-04",
+    "2099-02-05",
+  ]);
+});
+it("stops a refresh when reloading the invitation shows the host hid the list", async () => {
+  const updateGuestList = vi.fn().mockRejectedValue(
+    new StorageError("precondition-failed", {
+      url: event.url,
+      method: "PUT",
+      status: 412,
+    }),
+  );
+  const read = vi.fn().mockResolvedValue({ ...event, guestListVisible: false });
+  const controller = { repository: { updateGuestList, read } } as never;
+  await expect(bringUpToDate(controller, fetch, event, loaded())).resolves.toEqual({
+    status: "off",
+    earlier: 0,
+  });
+  expect(read).toHaveBeenCalledWith(event.url);
+  expect(updateGuestList).toHaveBeenCalledOnce();
+  expect(readReplies).not.toHaveBeenCalled();
+});
 it("works from the host's switch to the guest's page on one pod", async () => {
   const real = await vi.importActual<typeof import("@jeswr/solid-events")>("@jeswr/solid-events");
   vi.mocked(readReplies).mockImplementation(real.readReplies);

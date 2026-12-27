@@ -913,6 +913,41 @@ describe("when something fails", () => {
     expect(write).not.toHaveBeenCalled();
     expect((await pod.repository.guestList(shown))?.guests).toEqual([]);
   });
+  it("checks the invitation version after reading reply URLs, before the public write", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const other = tab(pod);
+    vi.mocked(readContainerMembers).mockImplementationOnce(async () => {
+      await other.update(shown, { ...shown, repeats: "FREQ=DAILY;COUNT=5", timeZone: "UTC" });
+      return [];
+    });
+    const write = vi.spyOn(pod.storage, "write");
+    await expect(
+      pod.repository.updateGuestList(
+        shown,
+        () => [{ name: "Cleo", response: yes }],
+        () => {},
+      ),
+    ).rejects.toMatchObject({ code: "precondition-failed", url });
+    expect(write.mock.calls.filter(([at]) => at === list)).toEqual([]);
+  });
+  it.each([
+    { publication: "draft" },
+    { guestListVisible: false },
+  ] as const)("never refreshes an orphaned public list when the stored invitation says %j", async (patch) => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    await pod.storage.write(url, await entities.Event.serialize(url, { ...shown, ...patch }), {
+      contentType: "text/turtle",
+      ifMatch: shown.etag as string,
+    });
+    const current = await pod.repository.read(url);
+    const write = vi.spyOn(pod.storage, "write");
+    await expect(
+      pod.repository.updateGuestList(current, () => [{ name: "Cleo", response: yes }]),
+    ).resolves.toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+  });
   it("an update that was under way when hiding began writes nothing", async () => {
     const { pod, event } = await broken();
     const shown = await pod.repository.showGuestList(event);
