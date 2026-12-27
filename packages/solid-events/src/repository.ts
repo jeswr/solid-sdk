@@ -1229,15 +1229,25 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       contentType: "text/turtle",
       ifMatch: there.etag,
     });
-    if (!created) return list;
     // Hidden from another tab since it was read? Some servers (Community Solid Server) take a
     // write that asks for a certain version when the document is gone, and make it anew. Others
     // say the same of any write: then the event still says that there is a list, and it is open.
+    let now: Invitation | undefined;
+    let shown = false;
     try {
-      const now = await readInvitation(fresh, event.url);
-      if (showsGuestList(now) && (await storedGuestList(storage, event.url))?.open) return list;
-    } catch {
-      // The event may be gone too. Nothing says that the list should be there.
+      now = await readInvitation(fresh, event.url);
+      shown =
+        !created ||
+        (showsGuestList(now) && (await storedGuestList(storage, event.url))?.open === true);
+    } catch (cause) {
+      // The event may be gone too. Nothing says that a list made anew should be there.
+      if (!created) throw cause;
+    }
+    if (now && shown) {
+      // The invitation may have changed while the list was on its way, and an update that ran
+      // in between can have found nothing to correct. Then the caller makes the list again.
+      if (now.etag !== stored.etag) throw changed(event.url);
+      return list;
     }
     await removeGuestList(storage, event.url);
     return undefined;

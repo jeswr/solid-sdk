@@ -931,7 +931,23 @@ describe("when something fails", () => {
     ).rejects.toMatchObject({ code: "precondition-failed", url });
     expect(write.mock.calls.filter(([at]) => at === list)).toEqual([]);
   });
-  it.each([true, false])("reports a schedule change during the list PUT (created %s)", async (created) => {
+  it("reports an update that can't be checked against the invitation afterwards", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const write = pod.storage.write.bind(pod.storage);
+    pod.storage.write = async (at, body, options) => {
+      const saved = await write(at, body, options);
+      if (at === list) await pod.storage.delete(url);
+      return { ...saved, created: false };
+    };
+    await expect(
+      pod.repository.updateGuestList(shown, () => [{ name: "Cleo", response: yes }]),
+    ).rejects.toThrow();
+  });
+  it.each([
+    true,
+    false,
+  ])("reports a schedule change during the list PUT (created %s)", async (created) => {
     const { pod, event } = await broken();
     const shown = await pod.repository.showGuestList(event);
     const other = tab(pod);
