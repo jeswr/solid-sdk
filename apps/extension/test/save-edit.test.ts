@@ -3,7 +3,6 @@
 /** Changing a bookmark that is already in the pod: what is written, and what stays as it was. */
 import { parseBookmarkTtl, serializeBookmark } from '@jeswr/solid-bookmark';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { appItemPage } from '../../suite/src/lib/app-item';
 import { editedTags, knownTags } from '../src/background/save/edit';
 import type { Seen } from '../src/background/save/library';
 import type { SavePod } from '../src/background/save/pod';
@@ -95,6 +94,12 @@ const undo = (undoId = '') => ask<SaveEditResponse>({ type: 'SOLID_SAVE_UNDO', u
 const body = () => pod.files.get(FILE)?.body ?? '';
 const writes = () =>
   pod.requests.filter(({ method, url }) => url === FILE && !/GET|HEAD/.test(method));
+
+// Named by a string, so that checking types here doesn't need every app of the suite built.
+const suiteLinks: string = '../../suite/src/lib/app-item';
+const { appItemPage } = await vi.importActual<{
+  appItemPage(url: string, storageUrl: string): { href: string } | undefined;
+}>(suiteLinks);
 
 describe('changing a stored bookmark', () => {
   it('gives the form what is stored, and the version it read', async () => {

@@ -156,7 +156,7 @@ export async function cleanupPrivateResource(
     signal,
   });
   void response.body?.cancel().catch(() => {});
-  if (![200, 204, 205, 404, 410].includes(response.status)) return false;
+  if (![200, 204, 404, 410].includes(response.status)) return false;
   signal.throwIfAborted();
   const head = await fetch(url, { method: "HEAD", redirect: "error", cache: "no-cache", signal });
   return head.status === 404 || head.status === 410;
