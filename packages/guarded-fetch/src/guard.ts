@@ -140,6 +140,14 @@ export interface GuardOptions {
    * A refusal is propagated unchanged; no request has been issued for that hop. */
   readonly beforeDispatch?: () => void;
   /**
+   * Shows the body of a successful final response while it is still arriving: a copy of each
+   * chunk, and the bare lower-cased content-type. Redirects, errors, a content-type outside
+   * {@link GuardOptions.allowedContentTypes} and bytes past {@link GuardOptions.maxBytes} are
+   * never shown. What was shown can still be followed by a refusal, so act only on the returned
+   * response. Must be synchronous; a throw cancels the read. Only an own property counts.
+   */
+  readonly onResponseChunk?: (chunk: Uint8Array, contentType: string) => void;
+  /**
    * The underlying `fetch` to issue the (guarded, `redirect:"manual"`) requests with.
    * Defaults to a lazily loaded undici fetch for DNS-pinned Node hostname requests and
    * `globalThis.fetch` otherwise. A custom/authenticated fetch does not establish DNS
@@ -283,7 +291,11 @@ export function guardedFetch(
   input: RequestInfo | URL,
   init?: RequestInit & GuardOptions,
 ): Promise<Response> {
-  return new SsrfGuard(init ?? {}).fetch(input, init);
+  const guard = new SsrfGuard(init ?? {});
+  if (!init || !Object.hasOwn(init, "onResponseChunk")) return guard.fetch(input, init);
+  // The observer is for the guard alone: the transport must not get hold of it.
+  const { onResponseChunk: _observer, ...request } = init;
+  return guard.fetch(input, request);
 }
 
 /**
@@ -344,6 +356,7 @@ class SsrfGuard {
   // Track the first cause without forwarding caller reasons or changing the transport signal.
   private readonly callerAborts = new WeakSet<AbortController>();
   private readonly beforeDispatch: (() => void) | undefined;
+  private readonly onResponseChunk: GuardOptions["onResponseChunk"];
   private readonly fetcher: typeof globalThis.fetch;
   private readonly injectedLookup: DnsLookup | undefined;
   private readonly maxBytes: number;
@@ -364,6 +377,9 @@ class SsrfGuard {
 
   constructor(options: GuardOptions, validateOnly = false) {
     this.beforeDispatch = options.beforeDispatch;
+    this.onResponseChunk = Object.hasOwn(options, "onResponseChunk")
+      ? options.onResponseChunk
+      : undefined;
     this.havePinningFetch = options.pinningFetch !== undefined;
     this.haveCustomFetch = options.fetch !== undefined;
     this.explicitRequireDnsPinning = !validateOnly && options.requireDnsPinning === true;
@@ -584,10 +600,7 @@ class SsrfGuard {
   ): Promise<Response> {
     try {
       if (this.allowedContentTypes && isBodyBearingStatus(res.status)) {
-        const contentType = (res.headers.get("content-type") ?? "")
-          .split(";")[0]
-          ?.trim()
-          .toLowerCase();
+        const contentType = bareContentType(res);
         if (!contentType || !this.allowedContentTypes.includes(contentType)) {
           throw new GuardError(
             `Disallowed content-type "${contentType || "(none)"}" for ${sanitizeUrl(url)}; expected one of ${this.allowedContentTypes.join(", ")}.`,
@@ -662,6 +675,7 @@ class SsrfGuard {
             );
           }
           chunks.push(value);
+          if (res.ok) this.onResponseChunk?.(value.slice(), bareContentType(res));
         }
       }
     } catch (error) {
@@ -911,6 +925,11 @@ class SsrfGuard {
 }
 
 // --- small helpers ----------------------------------------------------------
+
+/** The media type of a response without its parameters, in lower case. */
+function bareContentType(res: Response): string {
+  return (res.headers.get("content-type") ?? "").replace(/;.*$/s, "").trim().toLowerCase();
+}
 
 /**
  * Whether a status code is a "null body status" per the Fetch spec — `new Response` MUST be

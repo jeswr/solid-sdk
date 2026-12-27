@@ -100,6 +100,11 @@ propagated unchanged and that hop is never dispatched. For request-specific auth
 construct a separate guard for each request; never share mutable authority state across
 requests. The Node entry forwards this option to its inner destination guard.
 
+`onResponseChunk?: (chunk, contentType) => void` shows a copy of each part of a successful
+final response as it arrives, for example to show words while they are written. Redirects,
+errors, refused content-types and bytes past the cap are never shown. A response can still be
+refused after parts of it were shown, so act only on what the fetch returns.
+
 ## Key API
 
 - General guard: `createGuardedFetch`, `guardedFetch`, `assertSafeUrl`.

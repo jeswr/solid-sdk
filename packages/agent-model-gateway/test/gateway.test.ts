@@ -1432,66 +1432,129 @@ describe("Proposer conversation input", () => {
       const data = (event: unknown) => "data: " + JSON.stringify(event) + "\r\n\r\n";
       const sse = (body: BodyInit | null) => new Response(body, { headers });
       const started = (name: string, id = "r", index = 0) =>
-        data({ type: "response.output_item.added", output_index: index,
-          item: { type: "function_call", name, id, arguments: "", call_id: "call-" + name } });
+        data({
+          type: "response.output_item.added",
+          output_index: index,
+          item: { type: "function_call", name, id, arguments: "", call_id: "call-" + name },
+        });
       const delta = (words: string, id = "r", index = 0) =>
-        data({ type: "response.function_call_arguments.delta", output_index: index,
-          item_id: id, delta: words });
+        data({
+          type: "response.function_call_arguments.delta",
+          output_index: index,
+          item_id: id,
+          delta: words,
+        });
       const ended = (items: unknown[] = [], status = "completed") =>
         data({ type: "response." + status, response: { status, output: items, usage } });
       const answer = call("reply", { text: "Hi there 🌿" });
       const bytes = (words: string) => new TextEncoder().encode(words);
-      it.each(["injected", "guarded"])("shows only reply words before completion through %s fetch", async (transport) => {
+      it.each([
+        "injected",
+        "guarded",
+      ])("shows only reply words before completion through %s fetch", async (transport) => {
         let controller!: ReadableStreamDefaultController<Uint8Array>;
-        const body = new ReadableStream<Uint8Array>({ start(c) { controller = c; } });
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            controller = c;
+          },
+        });
         const responses = [new Response(null, { status: 429 }), sse(body), sse(ended())];
         const realGuard = guarded.guardedFetch;
         const fake = fakeFetch(responses);
         if (transport === "guarded") {
           vi.spyOn(guarded, "guardedFetch").mockImplementation((url, init) =>
-            realGuard(url, { ...init, dnsLookup: async () => [{ address: "1.1.1.1", family: 4 }],
-              pinningFetch: fake.fetch }),
+            realGuard(url, {
+              ...init,
+              dnsLookup: async () => [{ address: "1.1.1.1", family: 4 }],
+              pinningFetch: fake.fetch,
+            }),
           );
         }
         const s = setup({ maxRetries: 1, fetch: transport === "guarded" ? undefined : fake.fetch });
         const onProgress = vi.fn();
         const pending = s.gateway.proposer.converse?.(input(), { ...context(), onProgress });
-        const prefix = ": keep-alive\r\n\r\nevent: response.output_item.added\r\n" + started("reply") +
+        const prefix =
+          ": keep-alive\r\n\r\nevent: response.output_item.added\r\n" +
+          started("reply") +
           delta('{"text":"Hi') +
-          delta(" hidden tool input", "other") + delta(" also private", "r", 1) +
+          delta(" hidden tool input", "other") +
+          delta(" also private", "r", 1) +
           data({ type: "response.output_text.delta", delta: "NEVER" }) +
           data({ type: "response.reasoning_text.delta", delta: "NEVER" }) +
           delta(" there 🌿");
         for (const byte of bytes(prefix)) controller.enqueue(Uint8Array.of(byte));
         try {
-          await vi.waitFor(() => expect(onProgress).toHaveBeenCalledWith({ step: "writing", text: "Hi there 🌿" }));
+          await vi.waitFor(() =>
+            expect(onProgress).toHaveBeenCalledWith({ step: "writing", text: "Hi there 🌿" }),
+          );
           expect(fake.requests).toHaveLength(2);
         } finally {
-          controller.enqueue(bytes(delta('"}') +
-            data({ type: "response.function_call_arguments.done", item_id: "r", output_index: 0, arguments: answer.arguments }) +
-            delta("more private text") + ended([answer]) + "data: [DONE]\n\n"));
+          controller.enqueue(
+            bytes(
+              delta('"}') +
+                data({
+                  type: "response.function_call_arguments.done",
+                  item_id: "r",
+                  output_index: 0,
+                  arguments: answer.arguments,
+                }) +
+                delta("more private text") +
+                ended([answer]) +
+                "data: [DONE]\n\n",
+            ),
+          );
           controller.close();
         }
         expect(await pending).toMatchObject({
-          reply: "Hi there 🌿", proposals: [],
-          calls: [{ tokens: { input: 11, output: 7 }, retries: 1, toolCalls: 1 }, { retries: 0, toolCalls: 0 }],
+          reply: "Hi there 🌿",
+          proposals: [],
+          calls: [
+            { tokens: { input: 11, output: 7 }, retries: 1, toolCalls: 1 },
+            { retries: 0, toolCalls: 0 },
+          ],
         });
         expect(onProgress.mock.calls).toEqual([
-          [{ step: "writing" }], [{ step: "writing", text: "Hi" }], [{ step: "writing", text: "Hi there 🌿" }],
+          [{ step: "writing" }],
+          [{ step: "writing", text: "Hi" }],
+          [{ step: "writing", text: "Hi there 🌿" }],
         ]);
         for (const { init } of fake.requests)
-          expect(JSON.parse(String(init?.body))).toMatchObject({ stream: true, store: false, parallel_tool_calls: false });
+          expect(JSON.parse(String(init?.body))).toMatchObject({
+            stream: true,
+            store: false,
+            parallel_tool_calls: false,
+          });
       });
       it("does not treat tool arguments or other output as words, and preserves provenance", async () => {
         const s = setup({}, [
-          sse(started("memory_recall") + delta('{"text":"my memories"}') +
-            ended([call("memory_recall", { query: "books" })])),
-          sse(started("propose") + delta('{"text":"private"}') +
-            ended([call("propose", { action: proposal })])),
-          sse(data({ type: "response.output_item.added", output_index: 0, item: { type: "reasoning" } }) +
-            data({ type: "response.output_item.added", output_index: 1, item: { type: "message" } }) +
-            started("reply") + delta('{"te') + delta('xt":"Hel') + delta('lo \\ud83d') + delta('\\ude00"}') +
-            ended([answer])),
+          sse(
+            started("memory_recall") +
+              delta('{"text":"my memories"}') +
+              ended([call("memory_recall", { query: "books" })]),
+          ),
+          sse(
+            started("propose") +
+              delta('{"text":"private"}') +
+              ended([call("propose", { action: proposal })]),
+          ),
+          sse(
+            data({
+              type: "response.output_item.added",
+              output_index: 0,
+              item: { type: "reasoning" },
+            }) +
+              data({
+                type: "response.output_item.added",
+                output_index: 1,
+                item: { type: "message" },
+              }) +
+              started("reply") +
+              delta('{"te') +
+              delta('xt":"Hel') +
+              delta("lo \\ud83d") +
+              delta('\\ude00"}') +
+              ended([answer]),
+          ),
           sse(ended()),
         ]);
         const onProgress = vi.fn();
@@ -1501,18 +1564,29 @@ describe("Proposer conversation input", () => {
         expect(ctx.memoryRecall).toHaveBeenCalledExactlyOnceWith("books");
         expect(result?.reply).toBe("Hi there 🌿");
         expect(onProgress.mock.calls).toEqual([
-          [{ step: "remembering" }], [{ step: "proposing" }], [{ step: "writing" }],
-          [{ step: "writing", text: "Hel" }], [{ step: "writing", text: "Hello " }],
+          [{ step: "remembering" }],
+          [{ step: "proposing" }],
+          [{ step: "writing" }],
+          [{ step: "writing", text: "Hel" }],
+          [{ step: "writing", text: "Hello " }],
           [{ step: "writing", text: "Hello 😀" }],
         ]);
       });
       it("preserves counters, no tool actions and no provider text on an interrupted stream", async () => {
         for (const status of ["incomplete", "failed"]) {
           const ctx = context();
-          const s = setup({}, [sse(started("memory_recall") +
-            ended([call("memory_recall", { query: "private" })], status))]);
-          const error = await failure(s.gateway.proposer.converse!(input(), { ...ctx, onProgress: vi.fn() }));
-          expect(error.calls).toMatchObject([{ tokens: { input: 11, output: 7 }, failed: true, toolCalls: 1 }]);
+          const s = setup({}, [
+            sse(
+              started("memory_recall") +
+                ended([call("memory_recall", { query: "private" })], status),
+            ),
+          ]);
+          const error = await failure(
+            s.gateway.proposer.converse!(input(), { ...ctx, onProgress: vi.fn() }),
+          );
+          expect(error.calls).toMatchObject([
+            { tokens: { input: 11, output: 7 }, failed: true, toolCalls: 1 },
+          ]);
           expect(error.calls[0]?.refused).toBeUndefined();
           expect(JSON.stringify(error)).not.toContain("private");
           expect(ctx.memoryRecall).not.toHaveBeenCalled();
@@ -1522,9 +1596,13 @@ describe("Proposer conversation input", () => {
         const onProgress = vi.fn();
         const final = ended([answer]).replace(',"response"', ',\ndata: "response"');
         const s = setup({}, [
-          sse(started("unknown") + started("constructor") +
-            data({ type: "response.output_item.added", item: { type: "function_call" } }) +
-            delta('{"text":"PRIVATE"}') + final),
+          sse(
+            started("unknown") +
+              started("constructor") +
+              data({ type: "response.output_item.added", item: { type: "function_call" } }) +
+              delta('{"text":"PRIVATE"}') +
+              final,
+          ),
           sse(ended().replaceAll("\r\n", "\r")),
         ]);
         const result = await s.gateway.proposer.converse?.(input(), { ...context(), onProgress });
@@ -1534,11 +1612,19 @@ describe("Proposer conversation input", () => {
       it("stops displaying after a tool closes and never follows anonymous item deltas", async () => {
         const onProgress = vi.fn();
         const s = setup({}, [
-          sse(started("reply", "") + delta('{"text":"PRIVATE"}', "") +
-            data({ type: "response.output_item.added", item: { type: "function_call", name: "reply", id: "r" } }) +
-            delta('{"text":"PRIVATE"}') + started("reply") +
-            data({ type: "response.output_item.done" }) +
-            delta('{"text":"PRIVATE"}') + ended([answer])),
+          sse(
+            started("reply", "") +
+              delta('{"text":"PRIVATE"}', "") +
+              data({
+                type: "response.output_item.added",
+                item: { type: "function_call", name: "reply", id: "r" },
+              }) +
+              delta('{"text":"PRIVATE"}') +
+              started("reply") +
+              data({ type: "response.output_item.done" }) +
+              delta('{"text":"PRIVATE"}') +
+              ended([answer]),
+          ),
           sse(ended()),
         ]);
         await s.gateway.proposer.converse?.(input(), { ...context(), onProgress });
@@ -1546,19 +1632,36 @@ describe("Proposer conversation input", () => {
       });
       it("does not act on partial, ill-formed, duplicate or oversized responses", async () => {
         for (const body of [
-          null, bytes(""), Uint8Array.of(0xff), "data: {\n\n", "data: [DONE]\n\n",
+          null,
+          bytes(""),
+          Uint8Array.of(0xff),
+          "data: {\n\n",
+          "data: [DONE]\n\n",
           started("reply") + delta('{"text":"Hi"}'),
           data({ type: "error", message: "private" }) + ended([answer]),
-          ended([answer]) + ended([answer]), ended([answer]) + "data: unfinished",
+          ended([answer]) + ended([answer]),
+          ended([answer]) + "data: unfinished",
           ended([answer]) + "data: unfinished\n",
           ended([answer]) + "data: [DONE]\n\ndata: [DONE]\n\n",
-          data({ type: "response.completed", response: { status: "failed", usage, output: [answer] } }),
+          data({
+            type: "response.completed",
+            response: { status: "failed", usage, output: [answer] },
+          }),
           data({ type: "response.completed", response: { status: "completed", output: [answer] } }),
-          started("reply") + data({ type: "response.function_call_arguments.delta", item_id: "r", output_index: 0, delta: 1 }) + ended([answer]),
+          started("reply") +
+            data({
+              type: "response.function_call_arguments.delta",
+              item_id: "r",
+              output_index: 0,
+              delta: 1,
+            }) +
+            ended([answer]),
           ended([answer]).repeat(18000),
         ]) {
           const s = setup({ maxRetries: 3 }, [sse(body)]);
-          const error = await failure(s.gateway.proposer.converse!(input(), { ...context(), onProgress: vi.fn() }));
+          const error = await failure(
+            s.gateway.proposer.converse!(input(), { ...context(), onProgress: vi.fn() }),
+          );
           expect(error.calls).toMatchObject([{ failed: true, retries: 0 }]);
           expect(error.calls[0]?.refused).toBeUndefined();
           expect(JSON.stringify(error)).not.toContain("private");
@@ -1568,7 +1671,9 @@ describe("Proposer conversation input", () => {
       it("cancels an injected stream that never ends and keeps the attempted call", async () => {
         const cancel = vi.fn();
         const s = setup({ timeoutMs: 25 }, [sse(new ReadableStream({ cancel }))]);
-        const error = await failure(s.gateway.proposer.converse!(input(), { ...context(), onProgress: vi.fn() }));
+        const error = await failure(
+          s.gateway.proposer.converse!(input(), { ...context(), onProgress: vi.fn() }),
+        );
         expect(error.calls).toMatchObject([{ failed: true }]);
         expect(cancel).toHaveBeenCalledOnce();
       });
