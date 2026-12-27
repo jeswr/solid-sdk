@@ -65,6 +65,8 @@ export interface StoredForm {
 }
 export interface ReceivedAnswers {
   answers: Answer[];
+  /** Versions belonging to this view, including its unreadable items and named uploads. */
+  versions?: ReadonlyMap<string, string | null>;
   /** The store's exact retry keys in answer order, for readers joining several pages. */
   retryKeys?: readonly string[];
   /** Documents that hold no answer to this form that can be read. */
@@ -308,7 +310,12 @@ export interface FormsStore {
   arrivals(form: FormModel): Promise<(Date | undefined)[]>;
   /** One page of answers, newest first. A page past the end gives the last one. */
   answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
-  deleteAnswers(urls: readonly string[], form: FormModel): Promise<void>;
+  /** Bind the selection before asking for confirmation. Confirming returns the addresses kept. */
+  prepareAnswerDeletion(
+    urls: readonly string[],
+    form: FormModel,
+    selection: ReceivedAnswers,
+  ): Promise<() => Promise<string[]>>;
   /** A file that came with an answer. It can be anything, whatever its name says. */
   file(url: string, form: FormModel, options?: { maxBytes?: number }): Promise<Blob>;
   /** Keep the person's own copy of an answer they sent, in a folder only they can open. */
@@ -328,8 +335,8 @@ export function createFormsStore(options: {
   const { storage, formsFolder } = options;
   /** The last thing this tab tried to save, to recognise its own save after a lost reply. */
   const attempts = new Map<string, Store>();
-  /** What an answer said does not change, so refreshing reads only the new ones. */
-  const read = new Map<string, { dataset: DatasetCore; stamp: string }>();
+  /** A cached answer and its version must always come from the same read. */
+  const read = new Map<string, { dataset: DatasetCore; stamp: string; etag: string | null }>();
   /** Pictures that were shown or added in this tab, so that Undo can put a deleted one back. */
   const held = new Map<string, { blob: Blob; etag: string | null }>();
   const uploads = new Map<string, { etag: string; blob: Blob }>();
@@ -967,6 +974,7 @@ export function createFormsStore(options: {
       const { answers: listed, files } = await listAnswers(storage, form);
       const filesOf = Map.groupBy(files, ({ url }) => fileOwner(url));
       const readAnswer = answerReader(form);
+      const observed = new Map<string, string | null>();
       const tooLarge = ({ size }: { size: number }) => size > MAX_ANSWER_BYTES;
       // Things too large to be answers are known without reading them, and take no answer's place.
       const unreadable = listed.filter(tooLarge).map(({ url }) => url);
@@ -983,13 +991,18 @@ export function createFormsStore(options: {
         possible.slice(page * ANSWERS_PER_PAGE, (page + 1) * ANSWERS_PER_PAGE),
         async ({ url, sent, stamp }) => {
           try {
-            let dataset = read.get(url)?.stamp === stamp ? read.get(url)?.dataset : undefined;
-            if (!dataset) {
-              ({ dataset } = await storage.readRdf(url, { maxBytes: MAX_ANSWER_BYTES }));
-              read.set(url, { dataset, stamp });
+            let file = read.get(url);
+            if (file?.stamp !== stamp) {
+              const { dataset, etag } = await storage.readRdf(url, {
+                maxBytes: MAX_ANSWER_BYTES,
+                revalidate: true,
+              });
+              file = { dataset, stamp, etag };
+              read.set(url, file);
             }
+            const { dataset, etag } = file;
+            observed.set(url, etag);
             const { subject, sender, values, id } = readAnswer(dataset);
-            // Everything that came with it, also what it doesn't mention, goes when it is deleted.
             const own = filesOf.get(nameOf(subject.split("#")[0] as string));
             const answer = {
               urls: [url],
@@ -998,7 +1011,11 @@ export function createFormsStore(options: {
               values,
               ...(own && {
                 files: new Map(
-                  own.map((file) => [file.url, fileName(readFileName(dataset, file.url) ?? "")]),
+                  own.map(({ url }) => {
+                    const name = readFileName(dataset, url);
+                    if (name) observed.set(url, null);
+                    return [url, fileName(name ?? "")];
+                  }),
                 ),
               }),
             };
@@ -1026,9 +1043,30 @@ export function createFormsStore(options: {
           twin.urls.push(...answer.urls);
         } else found.set(id, answer);
       }
+      // Keep the version of each unreadable item before showing it.
+      await mapConcurrent(unreadable, async (url) => {
+        if (observed.has(url)) return;
+        const head = await storage.head(url, { revalidate: true }).catch(() => undefined);
+        if (!head?.etag) return;
+        if (!fileOwner(url) && (head.contentLength ?? 0) <= MAX_ANSWER_BYTES) {
+          // A failed GET gave us no version. The HEAD could already be for
+          // a readable replacement, so check again with the same byte limit.
+          const invalid = await storage
+            .readRdf(url, { maxBytes: MAX_ANSWER_BYTES, revalidate: true })
+            .then(
+              () => false,
+              (error: unknown) =>
+                error instanceof StorageError &&
+                ["not-rdf", "payload-too-large"].includes(error.code),
+            );
+          if (!invalid) return;
+        }
+        observed.set(url, head.etag);
+      });
       const arrivals = listed.filter(({ url }) => !copies.has(url));
       return {
         answers: [...found.values()],
+        versions: observed,
         retryKeys: [...found.keys()],
         ...(vanished ? { vanished: true } : {}),
         unreadable,
@@ -1040,14 +1078,40 @@ export function createFormsStore(options: {
           .length,
       };
     },
-    async deleteAnswers(urls, form) {
+    async prepareAnswerDeletion(urls, form, selection) {
       const folder = answersFolder(form.shape);
       if (!urls.every((url) => url.startsWith(folder)))
         throw new Error("Not an answer to this form");
-      await mapConcurrent(urls, async (url) => {
-        await discard(storage, url);
-        read.delete(url);
+      const selected = new Set(urls);
+      const versions = new Map(selection.versions);
+      // Browsing answers must not request all the files. Check only uploads
+      // named by the selected answers, before the confirmation opens.
+      await mapConcurrent([...selected], async (url) => {
+        if (!fileOwner(url) || !versions.has(url) || selection.unreadable.includes(url)) return;
+        const head = await storage.head(url, { revalidate: true }).catch(() => undefined);
+        versions.set(url, head?.etag ?? null);
       });
+      return async () => {
+        const kept = new Set<string>();
+        const remove = async (url: string) => {
+          const etag = versions.get(url) ?? null;
+          read.delete(url);
+          if (!strongVersion(etag) || !(await deleteVersion(storage, url, etag))) kept.add(url);
+        };
+        await mapConcurrent(
+          [...selected].filter((url) => !fileOwner(url)),
+          remove,
+        );
+        // A correction or an unselected answer may still need its attachments.
+        for (const answer of selection.answers)
+          if (answer.files && answer.urls.some((url) => !selected.has(url) || kept.has(url)))
+            for (const url of answer.files.keys()) if (selected.has(url)) kept.add(url);
+        await mapConcurrent(
+          [...selected].filter((url) => fileOwner(url) && !kept.has(url)),
+          remove,
+        );
+        return [...kept];
+      };
     },
     async file(url, form, { maxBytes = 5 * MAX_FILE_BYTES } = {}) {
       if (!url.startsWith(answersFolder(form.shape)))

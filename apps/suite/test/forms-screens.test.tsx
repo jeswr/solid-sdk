@@ -379,6 +379,25 @@ it("makes a form when asked to by the palette or the launcher, once", async () =
   expect((await store.list()).forms).toHaveLength(2);
 });
 
+it("keeps the corrected words and reports their location when a confirmation is open", async () => {
+  const { session, access, form, answer, store, pod } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("first", "Original");
+  at.query = `form=${formParam(form.url, store.formsFolder)}&view=answers&show=each`;
+  show(session);
+  await screen.findByText("Original");
+  fireEvent.click(screen.getByRole("button", { name: "Delete this answer" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await answer("first", "Corrected");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  const url = `${answersFolder(form.model.shape)}first.ttl`;
+  await screen.findByText("Forms kept items it could not verify");
+  expect(screen.getByText(new URL(url).pathname)).toBeTruthy();
+  expect(screen.queryByText("Answer deleted")).toBeNull();
+  expect(pod.has(url)).toBe(true);
+  await screen.findByText("Corrected");
+});
+
 it("names senders without vouching for them, and deletes several answers at once", async () => {
   const { session, access, form, answer, store } = await setup();
   await access.open(form.model.shape, { kind: "anyone" });

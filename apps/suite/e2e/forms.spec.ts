@@ -937,3 +937,32 @@ test("shows where a newer picture stayed after permanent deletion", async ({ pag
   await fits(page);
   await capture(page, "forms-kept-picture");
 });
+
+test("keeps the corrected answer when another tab saves during confirmation", async ({ page }) => {
+  await list(page);
+  await page.goto("/forms?form=open-day-helpers.ttl&view=answers&show=table");
+  const row = page.getByRole("row").filter({ hasText: "Priya" });
+  await row.getByRole("button", { name: /^Delete answer/ }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toBeVisible();
+  const path = "/forms/open-day-helpers-answers/answer-2.ttl";
+  const etag = '"corrected-answer"';
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, file]) => {
+      if (!url.endsWith(path)) return [url, file];
+      const text = new TextDecoder().decode(file.body);
+      const body = new TextEncoder().encode(text.replace("Priya", "Priti"));
+      return [url, { ...file, body, etag }];
+    }),
+  }));
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Forms kept items it could not verify")).toBeVisible();
+  await expect(page.getByText(/open-day-helpers-answers\/answer-2\.ttl$/)).toBeInViewport();
+  await expect(page.getByRole("table")).toContainText("Priti");
+  expect((await savedSnapshot(page)).resources.find(([url]) => url.endsWith(path))?.[1].etag).toBe(
+    etag,
+  );
+  await fits(page);
+  await capture(page, "forms-kept-answer");
+});

@@ -48,7 +48,7 @@ import { type Scores, score, scores } from "../lib/quiz";
 import { markSeen } from "../lib/seen";
 import { answersWorkbook } from "../state/answers-workbook";
 import { FormPicture } from "./form-picture";
-import { type FormEntry, useForms, useLibrary } from "./forms-context";
+import { type FormEntry, reportKept, useForms, useLibrary } from "./forms-context";
 import { Mark, rightText } from "./marks";
 import { SentFile } from "./sent-file";
 import { useContactNames } from "./use-contact-names";
@@ -138,7 +138,11 @@ export function AnswersView({
   const { store } = useLibrary();
   const [wanted, setWanted] = useState(0);
   const { received, status, refresh } = useAnswers(entry, wanted);
-  const [removing, setRemoving] = useState<{ urls: string[]; what: string }>();
+  const [removing, setRemoving] = useState<{
+    count: number;
+    what: string;
+    confirm: () => Promise<string[]>;
+  }>();
   const [chosen, setChosen] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
   const form = entry.model;
@@ -164,12 +168,21 @@ export function AnswersView({
   const { answers, unreadable, page, pages, total } = received;
   const unopened =
     typeof entry.access === "object" && entry.access.status === "closed" && entry.access.unopened;
+  const ask = async (urls: string[], what: string) => {
+    try {
+      const confirm = await store.prepareAnswerDeletion(urls, form, received);
+      setRemoving({ count: urls.length, what, confirm });
+    } catch {
+      toast.error("Couldn’t check these answers. Try again.");
+    }
+  };
   const remove = async () => {
     if (!removing) return;
-    const note = removing.urls.length > 8 ? toast.loading("Deleting…") : undefined;
+    const note = removing.count > 8 ? toast.loading("Deleting…") : undefined;
     try {
-      await store.deleteAnswers(removing.urls, form);
-      toast.success(`${removing.what} deleted`);
+      const kept = await removing.confirm();
+      if (kept.length) reportKept(kept);
+      else toast.success(`${removing.what} deleted`);
     } catch {
       toast.error("Couldn't delete all of that. Try again.");
     }
@@ -269,9 +282,7 @@ export function AnswersView({
           <Button
             size="sm"
             variant="outline"
-            onClick={() =>
-              setRemoving({ urls: unreadable, what: plural(unreadable.length, "unreadable item") })
-            }
+            onClick={() => void ask(unreadable, plural(unreadable.length, "unreadable item"))}
           >
             Delete {unreadable.length === 1 ? "it" : "them"}
           </Button>
@@ -338,7 +349,7 @@ export function AnswersView({
                   <IconButton
                     variant="ghost"
                     label="Delete this answer"
-                    onClick={() => setRemoving({ urls: allOf(current), what: "Answer" })}
+                    onClick={() => void ask(allOf(current), "Answer")}
                   >
                     <Trash2 />
                   </IconButton>
@@ -354,10 +365,10 @@ export function AnswersView({
               form={form}
               answers={answers}
               remove={(chosen) =>
-                setRemoving({
-                  urls: chosen.flatMap(allOf),
-                  what: chosen.length === 1 ? "Answer" : plural(chosen.length, "answer"),
-                })
+                void ask(
+                  chosen.flatMap(allOf),
+                  chosen.length === 1 ? "Answer" : plural(chosen.length, "answer"),
+                )
               }
             />
           </TabsContent>

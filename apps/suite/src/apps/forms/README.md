@@ -166,6 +166,10 @@ address would tell its owner when the answer is read. The time is the storage's 
 count once when the answer id, sender and answers match. Answers stay readable after a question's
 choices or limits change (`readingModel`).
 
+Deleting answers uses the versions on the page where you chose them. Forms checks the selected
+uploads before asking for confirmation. If an answer has changed, its files stay with it.
+Forms shows the locations of items that changed or could not be verified.
+
 "New" counts compare with the newest answer seen on this device (`lib/seen.ts`, removed at
 sign-out), because reading never writes to the storage. The device keeps both the newest time
 and the number of answers received at that time. This works even if the storage rounds its

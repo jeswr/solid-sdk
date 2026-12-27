@@ -993,6 +993,35 @@ describe("opening a form for answers", () => {
 });
 
 describe("answering", () => {
+  it("binds each selection to the versions read, across refreshes and unreadable items", async () => {
+    const { store, access, make, pod } = await setup();
+    const { model } = await make();
+    await access.open(model.shape, anyone);
+    const folder = answersFolder(model.shape);
+    const item = `${folder}reply.ttl`;
+    const other = `${folder}other.ttl`;
+    const put = (url: string, body: string) =>
+      pod.fetch(url, { method: "PUT", headers: TTL, body });
+    const original = await writeAnswer(model, `${item}#response`, values(model, "Original"));
+    await put(item, original.body);
+    await put(other, "Can’t read this");
+    const opened = await store.answers(model);
+    expect(opened.unreadable).toEqual([other]);
+    const confirm = await store.prepareAnswerDeletion([item, other], model, opened);
+    const correction = await writeAnswer(model, `${item}#response`, values(model, "Corrected"));
+    await put(item, correction.body);
+    await put(other, correction.body);
+    const refreshed = await store.answers(model);
+    expect(refreshed.answers[0]?.urls).toHaveLength(2);
+    const kept = await confirm();
+    expect(await (await pod.fetch(item)).text()).toBe(correction.body);
+    expect(await (await pod.fetch(other)).text()).toBe(correction.body);
+    expect(kept.sort()).toEqual([item, other].sort());
+    const again = await store.prepareAnswerDeletion([item, other], model, refreshed);
+    expect(await again()).toEqual([]);
+    expect(pod.has(item)).toBe(false);
+    expect(pod.has(other)).toBe(false);
+  });
   it("sends only to the form's own folder, once, with no credentials", async () => {
     const { access, make, requests, visitor, store } = await setup();
     const { model } = await make();
@@ -1014,11 +1043,13 @@ describe("answering", () => {
       expect(new Headers(init.headers).has("authorization")).toBe(false);
     }
     expect(String(requests[1]?.init.body)).not.toContain(BOB);
-    const { answers } = await store.answers(model);
+    const selection = await store.answers(model);
+    const { answers } = selection;
     expect(answers).toHaveLength(1);
     expect(answers[0]?.urls).toHaveLength(2);
     // Deleting it deletes both copies.
-    await store.deleteAnswers(answers[0]?.urls ?? [], model);
+    const confirm = await store.prepareAnswerDeletion(answers[0]?.urls ?? [], model, selection);
+    expect(await confirm()).toEqual([]);
     expect(await store.count(model)).toBe(0);
   });
   it("uses an account only once that was agreed, and without one only as a visitor", async () => {
@@ -1188,19 +1219,40 @@ describe("reading answers from anyone", () => {
       "wrong-type.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD2> "many" .`,
       "huge.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "${"x".repeat(MAX_ANSWER_BYTES)}" .`,
     });
-    const { answers, unreadable } = await store.answers(model);
+    const selection = await store.answers(model);
+    const { answers, unreadable } = selection;
     const names = answers.map(({ values: given }) => given[firstOf(model)]).sort();
     expect(names).toEqual([["Ash"], ["Robin"], undefined, undefined]);
     for (const { values: given } of answers)
       for (const key of Object.keys(given))
         expect(model.fields.some((field) => field.key === key)).toBe(true);
     expect(unreadable).toHaveLength(5);
-    await store.deleteAnswers(unreadable, model);
+    const confirm = await store.prepareAnswerDeletion(unreadable, model, selection);
+    expect(await confirm()).toEqual([]);
     expect(await store.count(model)).toBe(4);
-    await expect(store.deleteAnswers([formDocument(model.shape)], model)).rejects.toThrow(
-      "Not an answer",
-    );
+    await expect(
+      store.prepareAnswerDeletion([formDocument(model.shape)], model, selection),
+    ).rejects.toThrow("Not an answer");
     expect(unreadable.every((url) => url.startsWith(folder))).toBe(true);
+  });
+  it("keeps a readable answer when an earlier request could not read it", async () => {
+    const { alice, model, folder, pod } = await received({ "one.ttl": "Not ready" });
+    const url = `${folder}one.ttl`;
+    const { body } = await writeAnswer(model, `${url}#response`, values(model, "Ready"));
+    const { store } = await openForms({
+      ...alice,
+      fetch: (async (input, init) => {
+        const response = await alice.fetch(input, init);
+        if (String(input) === url && (init?.method ?? "GET") === "GET")
+          await pod.fetch(url, { method: "PUT", headers: TTL, body });
+        return response;
+      }) as typeof fetch,
+    } as PodSession);
+    const selection = await store.answers(model);
+    expect(selection.unreadable).toEqual([url]);
+    const confirm = await store.prepareAnswerDeletion(selection.unreadable, model, selection);
+    expect(await confirm()).toEqual([url]);
+    expect(await (await pod.fetch(url)).text()).toBe(body);
   });
   it("believes a name only when it is one web address", async () => {
     const say = (creator: string) => `<#a> <${Dct}conformsTo> <FORM>; <${Dct}creator> ${creator} .`;
@@ -1480,6 +1532,19 @@ describe("storages of other kinds", () => {
     expect((await store.answers(model)).answers).toHaveLength(1);
     expect(await store.count(model)).toBe(1);
     expect(await store.arrivals(model)).toEqual([undefined]);
+  });
+  it("keeps unrecorded and unversioned answers", async () => {
+    const at = `${Answers}first.ttl`;
+    const later = `${Answers}second.ttl`;
+    const { store, files, storage } = await plain([{ kind: "resource", url: at }]);
+    const model = await tea(store);
+    const { body } = await writeAnswer(model, `${at}#response`, {});
+    files.set(at, body);
+    const selection = await store.answers(model);
+    files.set(later, body);
+    const confirm = await store.prepareAnswerDeletion([at, later], model, selection);
+    expect(await confirm()).toEqual([at, later]);
+    expect(storage.delete).not.toHaveBeenCalled();
   });
   it("says so when too much was sent to list it all", async () => {
     const many = await plain(
