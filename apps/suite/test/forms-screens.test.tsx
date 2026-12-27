@@ -82,7 +82,7 @@ async function setup() {
     const key = asked(form.model)[0]?.key as string;
     const { body } = await storeModule.writeAnswer(
       form.model as FormModel,
-      `${url}#it`,
+      `${url}#response`,
       { [key]: [words] },
       sender,
     );
@@ -159,6 +159,7 @@ it("brings a form back from Trash, or deletes it for good after asking", async (
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
   await screen.findByText("Deleted “Tea” for good");
   expect(pod.has(form.url)).toBe(false);
+  expect(pod.has(`${answersFolder(form.model.shape)}a.ttl`)).toBe(false);
   expect(pod.has(answersFolder(form.model.shape))).toBe(false);
 });
 
