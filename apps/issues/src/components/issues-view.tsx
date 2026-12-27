@@ -1,4 +1,5 @@
 "use client";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -191,14 +192,17 @@ function automationToast(a: RuleAction): string {
 }
 
 export function IssuesView() {
-  const { profile, trackerUrl, storageUrl, logout } = useSolidSession();
+  const { profile, trackerUrl, storageUrl, logout, selectSharedTracker } = useSolidSession();
   const ownTracker: TrackerLocation = { ownerWebId: profile!.webId, trackerUrl: trackerUrl! };
 
   const [tracker, setTracker] = useState<TrackerLocation>(() => {
     // Re-open the project/tracker this account had open last time.
     try {
       const saved = localStorage.getItem(`${PROJECT_KEY}:${profile!.webId}`);
-      if (saved) return JSON.parse(saved) as TrackerLocation;
+      if (saved) {
+        const last = JSON.parse(saved) as TrackerLocation;
+        if (last.ownerWebId === profile!.webId) return last;
+      }
     } catch {
       /* private mode / corrupt entry */
     }
@@ -206,14 +210,17 @@ export function IssuesView() {
   });
   const switchTracker = useCallback(
     (t: TrackerLocation) => {
+      const own = t.ownerWebId === profile!.webId;
+      selectSharedTracker(own ? null : t.trackerUrl);
       setTracker(t);
+      if (!own) return;
       try {
         localStorage.setItem(`${PROJECT_KEY}:${profile!.webId}`, JSON.stringify(t));
       } catch {
         /* private mode */
       }
     },
-    [profile],
+    [profile, selectSharedTracker],
   );
   const isOwn = tracker.ownerWebId === profile?.webId;
   // The user's own pod storage root — the live-sync SSRF allow-list. A live
