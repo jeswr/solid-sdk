@@ -595,45 +595,186 @@ test("a private trip deletes its unused manual files after a reload and Undo put
   await expect(button(page, "Actions for Casa da Aurora (fictional)")).toBeVisible();
 });
 
-test("an Undo in another tab waits for a slow delete and restores the original booking files", async ({
+test("an unreadable booking at Delete stays in Drive when the file becomes readable", async ({
+  page,
+  context,
+}) => {
+  const hotel = "Casa da Aurora (fictional)";
+  const file = await page.evaluate(
+    (name) =>
+      window.__suiteDemoPod
+        ?.snapshot()
+        .resources.find(
+          ([url, file]) =>
+            url.includes("/trips/reservations/") &&
+            new TextDecoder().decode(file.body).includes(name),
+        )?.[0],
+    hotel,
+  );
+  if (!file) throw new Error("Missing hotel booking fixture");
+  const before = await bookingFiles(page);
+  await page.addInitScript((file) => {
+    let readable = false;
+    window.addEventListener("read-trip-booking", () => {
+      readable = true;
+    });
+    let pod: typeof window.__suiteDemoPod;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      get: () => pod,
+      set(next: NonNullable<typeof pod>) {
+        if (next === pod) return;
+        const fetch = next.fetch;
+        const read: typeof fetch = async (input, init) => {
+          const request = new Request(input, init);
+          if (!readable && request.url === file && request.method === "GET")
+            return new Response(null, { status: 403 });
+          return fetch(request);
+        };
+        pod = Object.assign(next, { fetch: read });
+      },
+    });
+  }, file);
+  await page.reload();
+  await lisbon(page);
+  await expect(button(page, `Actions for ${hotel}`)).toHaveCount(0);
+  await disconnect(page);
+  await choose(page, "More actions for this trip", "Delete");
+  await expect.poll(() => pending(page)).toBe(1);
+  await page.evaluate(() => void dispatchEvent(new Event("read-trip-booking")));
+  await context.setOffline(false);
+  await caughtUp(page);
+  const notice = page.getByRole("region", { name: "Kept bookings" });
+  await expect(notice).toContainText(`Kept 1 booking from “${lisbonName}” in Drive`);
+  await expect(notice).toContainText(hotel);
+  expect(await bookingFiles(page)).toBe(before - 2);
+  expect(
+    await page.evaluate(
+      (file) => window.__suiteDemoPod?.snapshot().resources.some(([url]) => url === file),
+      file,
+    ),
+  ).toBe(true);
+});
+
+for (const reply of ["confirmed", "lost"] as const) {
+  test(`an Undo in another tab restores the original booking files after a slow delete (reply ${reply})`, async ({
+    page,
+    context,
+  }) => {
+    await lisbon(page);
+    const another = await context.newPage();
+    await seedDemoSession(another);
+    await another.goto("/trips");
+    await expect(button(another, "New trip")).toBeEnabled();
+    const before = await bookingFiles(another);
+    const reconnectSender = await disconnectTab(another);
+    await expect(message(another)).toBeVisible();
+    const reconnect = await disconnectTab(page);
+    await expect(message(page)).toBeVisible();
+    const held = await holdTripRequest(another, reply === "lost" ? "lost delete" : "delete");
+    await choose(page, "More actions for this trip", "Delete");
+    await expect.poll(() => pending(page)).toBe(1);
+    await reconnectSender();
+    try {
+      await held.started();
+      await press(page, "Undo");
+      await expect(
+        page.locator("[data-sonner-toast]").filter({ hasText: /Undo for .* on this device/ }),
+      ).toBeVisible();
+      await expect.poll(() => pending(page)).toBe(1);
+    } finally {
+      await held.finish();
+    }
+    if (reply === "lost") {
+      await expect(message(another)).toContainText("Your changes are on this device");
+      expect(await pending(another)).toBe(1);
+      await another.reload();
+    }
+    await caughtUp(another);
+    await another.reload();
+    await lisbon(another);
+    expect(await bookingFiles(another)).toBe(before);
+    await expect(button(another, "Actions for Casa da Aurora (fictional)")).toBeVisible();
+    await reconnect();
+    await caughtUp(page);
+  });
+}
+
+test("a second tab can change the name back while the first rename is being sent", async ({
   page,
   context,
 }) => {
   await lisbon(page);
-  const another = await context.newPage();
-  await seedDemoSession(another);
-  await another.goto("/trips");
-  await expect(button(another, "New trip")).toBeEnabled();
-  const before = await bookingFiles(another);
-  const reconnectSender = await disconnectTab(another);
-  await expect(message(another)).toBeVisible();
+  const sender = await context.newPage();
+  await seedDemoSession(sender);
+  await sender.goto("/trips");
+  await expect(button(sender, "New trip")).toBeEnabled();
+  const start = await disconnectTab(sender);
+  await expect(message(sender)).toBeVisible();
   const reconnect = await disconnectTab(page);
   await expect(message(page)).toBeVisible();
-  const held = await holdTripRequest(another, "delete");
-  await choose(page, "More actions for this trip", "Delete");
+  await rename(page, "This name should be replaced");
   await expect.poll(() => pending(page)).toBe(1);
-  await reconnectSender();
+  const held = await holdTripRequest(sender, "update");
+  await start();
   try {
     await held.started();
-    await press(page, "Undo");
-    await expect(
-      page.locator("[data-sonner-toast]").filter({ hasText: /Undo for .* on this device/ }),
-    ).toBeVisible();
-    await expect.poll(() => pending(page)).toBe(1);
+    await rename(page, lisbonName);
+    await expect(message(page)).toContainText("Your changes are on this device");
   } finally {
     await held.finish();
   }
-  await caughtUp(another);
-  await another.reload();
-  await lisbon(another);
-  expect(await bookingFiles(another)).toBe(before);
-  await expect(button(another, "Actions for Casa da Aurora (fictional)")).toBeVisible();
+  await caughtUp(sender);
+  await sender.reload();
+  await lisbon(sender);
   await reconnect();
   await caughtUp(page);
+  await expect(page.getByRole("heading", { level: 1, name: lisbonName })).toBeVisible();
+});
+
+test("a refused move holds the source trip and its bookings until the retry succeeds", async ({
+  page,
+  context,
+}) => {
+  const hotel = "Casa da Aurora (fictional)";
+  const destination = "Ghent by train";
+  await lisbon(page);
+  const before = await bookingFiles(page);
+  await disconnect(page);
+  await press(page, `Actions for ${hotel}`);
+  await page.getByRole("menuitem", { name: "Move to another trip" }).press("ArrowRight");
+  await page.getByRole("menuitem", { name: destination, exact: true }).press("Enter");
+  await expect(page.getByRole("article", { name: hotel, exact: true })).toHaveCount(0);
+  await choose(page, "More actions for this trip", "Delete");
+  await expect(page.getByRole("link", { name: lisbonName, exact: true })).toHaveCount(0);
+  await expect.poll(() => pending(page)).toBe(1);
+  const held = await holdTripRequest(page, "refuse update");
+  await context.setOffline(false);
+  try {
+    await held.started();
+  } finally {
+    await held.finish();
+  }
+  const retry = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: /changes you made offline aren't in your pod/ })
+    .getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await expect(page.getByRole("link", { name: lisbonName, exact: true })).toBeVisible();
+  expect(await bookingFiles(page)).toBe(before);
+  await retry.press("Enter");
+  await caughtUp(page);
+  await expect(page.getByRole("link", { name: lisbonName, exact: true })).toHaveCount(0);
+  await page.goto("/trips?view=past");
+  await page.getByRole("link", { name: destination, exact: true }).click();
+  await expect(button(page, `Actions for ${hotel}`)).toBeVisible();
+  expect(await bookingFiles(page)).toBe(before - 2);
 });
 
 /** Pause only the demo trip request participating in the race, after navigation is ready. */
-async function holdTripRequest(page: Page, when: "delete" | "refuse rename" | "after update") {
+async function holdTripRequest(
+  page: Page,
+  when: "delete" | "lost delete" | "update" | "refuse update" | "refuse archive" | "after update",
+) {
   await page.evaluate((when) => {
     const pod = window.__suiteDemoPod;
     if (!pod) throw new Error("Missing demo pod");
@@ -646,30 +787,89 @@ async function holdTripRequest(page: Page, when: "delete" | "refuse rename" | "a
     const held: typeof fetch = async (input, init) => {
       const request = new Request(input, init);
       const { method, url } = request;
-      if (next && /\/trips\/[^/]+$/.test(url) && !url.endsWith(".acl")) {
+      const itinerary = /\/trips\/[^/]+$/.test(url) && !url.endsWith(".acl");
+      if (itinerary && when === "refuse archive" && !next && method === "PUT" && url !== updated)
+        return new Response(null, { status: 403 });
+      if (next && itinerary) {
         if (method === "PUT") updated = url;
         if (
-          when === "delete"
+          when === "delete" || when === "lost delete"
             ? method === "DELETE"
-            : when === "refuse rename"
-              ? method === "PUT"
-              : method === "GET" && url === updated
+            : when === "after update"
+              ? method === "GET" && url === updated
+              : method === "PUT"
         ) {
           next = false;
           document.body.dataset.requestHeld = "yes";
           await resume;
-          if (when === "refuse rename") return new Response(null, { status: 403 });
+          if (when === "refuse update") return new Response(null, { status: 403 });
+          if (when === "lost delete") {
+            const response = await send(request);
+            if (response.ok) throw new TypeError("Lost delete reply");
+            return response;
+          }
         }
       }
       return send(request);
     };
     Object.assign(pod, { fetch: held });
+    window.addEventListener("allow-trip-writes", () => Object.assign(pod, { fetch: send }), {
+      once: true,
+    });
   }, when);
   return {
     started: () => expect(page.locator("body")).toHaveAttribute("data-request-held", "yes"),
     finish: () => page.evaluate(() => void dispatchEvent(new Event("finish-trip-request"))),
+    allow: () => page.evaluate(() => void dispatchEvent(new Event("allow-trip-writes"))),
   };
 }
+
+async function archiveGhent(page: Page) {
+  await page.getByRole("link", { name: "Upcoming", exact: true }).first().click();
+  await page.getByRole("link", { name: "Past trips", exact: true }).first().click();
+  await page.getByRole("link", { name: "Ghent by train", exact: true }).click();
+  await choose(page, "More actions for this trip", "Archive");
+}
+
+test("a matching archive on screen cannot confirm a queued archive after a refusal", async ({
+  page,
+  context,
+}) => {
+  await lisbon(page);
+  await disconnect(page);
+  const name = "Lisbon before our train";
+  await rename(page, name);
+  await archiveGhent(page);
+  await expect(page.getByText("Trip archived", { exact: true })).toBeVisible();
+  const held = await holdTripRequest(page, "refuse archive");
+  await context.setOffline(false);
+  try {
+    await held.started();
+    // Reconnection keeps the detail page open. The link now reflects the
+    // unarchived version read from the pod while the other trip is saving.
+    await expect(page.getByRole("heading", { name: "Ghent by train", level: 1 })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Past trips", exact: true })).toBeVisible();
+    await choose(page, "More actions for this trip", "Archive");
+    await press(page, "More actions for this trip");
+    await expect(page.getByRole("menuitem", { name: "Restore from archive" })).toBeVisible();
+    await page.keyboard.press("Escape");
+  } finally {
+    await held.finish();
+  }
+  const retry = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: /changes you made offline aren't in your pod/ })
+    .getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  expect(await pending(page)).toBe(1);
+  await held.allow();
+  await retry.press("Enter");
+  await caughtUp(page);
+  await page.goto("/trips?view=archive");
+  await expect(page.getByRole("link", { name: "Ghent by train", exact: true })).toBeVisible();
+  await page.goto("/trips");
+  await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
+});
 
 test("a refused rename stays on this device when an archive on a different trip succeeds", async ({
   page,
@@ -680,14 +880,11 @@ test("a refused rename stays on this device when an archive on a different trip 
   const name = "Waiting for my name";
   await rename(page, name);
   await expect.poll(() => pending(page)).toBe(1);
-  const held = await holdTripRequest(page, "refuse rename");
+  const held = await holdTripRequest(page, "refuse update");
   await context.setOffline(false);
   try {
     await held.started();
-    await page.getByRole("link", { name: "Upcoming", exact: true }).first().click();
-    await page.getByRole("link", { name: "Past trips", exact: true }).first().click();
-    await page.getByRole("link", { name: "Ghent by train", exact: true }).click();
-    await choose(page, "More actions for this trip", "Archive");
+    await archiveGhent(page);
     await expect(page.getByText("Trip archived", { exact: true })).toBeVisible();
   } finally {
     await held.finish();
