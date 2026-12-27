@@ -789,6 +789,32 @@ it("marks chosen colours for the screen and leaves them out of the document's HT
   expect(editor.getHTML()).not.toContain("docs-");
 });
 
+it("offers separate sheets in supporting browsers and explains pageless view elsewhere", async () => {
+  const editor = create();
+  const setPageView = vi.fn();
+  const menu = (supported: boolean) =>
+    h(EditorMenubar, props(editor, { pageView: { view: "pageless", supported }, setPageView }));
+  const view = render(menu(false));
+  await openMenu("View");
+  const pages = () => screen.getByRole("menuitemradio", { name: "Pages" });
+  expect(pages().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText(/can’t show separate pages/)).toBeTruthy();
+  view.rerender(menu(true));
+  expect(pages().hasAttribute("data-disabled")).toBe(false);
+  fireEvent.click(pages());
+  expect(setPageView).toHaveBeenCalledWith("pages");
+});
+
+it("keeps unavailable commands disabled while editing a footnote", async () => {
+  const editor = create();
+  render(h(EditorMenubar, props(editor, { note: create(), actions: [] })));
+  await openMenu("Format");
+  expect(menuitem("Paragraph styles").hasAttribute("data-disabled")).toBe(true);
+  expect(menuitem("Text").hasAttribute("data-disabled")).toBe(false);
+  await openSub("Text");
+  expect(menuitem("Bold").hasAttribute("data-disabled")).toBe(true);
+});
+
 it("offers a light page in the View menu only while the suite is dark", async () => {
   const setLightPage = vi.fn();
   const options = props(create());

@@ -169,7 +169,12 @@ export function EditorMenubar(props: EditorMenubarProps) {
   const command = (label: string) => {
     const action = actions.find((action) => action.label === label);
     // What a footnote can't have stays in its place, and can't be chosen.
-    if (!action) return props.note ? item(label, () => {}, "", true) : null;
+    if (!action)
+      return props.note ? (
+        <DropdownMenuItem key={label} textValue={label} disabled>
+          {label}
+        </DropdownMenuItem>
+      ) : null;
     return item(
       label,
       action.run,
