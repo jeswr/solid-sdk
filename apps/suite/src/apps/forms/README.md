@@ -176,6 +176,11 @@ With device storage unavailable the list of answers still works, but no new coun
 
 ## Editing
 
+A save carries forward properties this reader does not understand (`lib/data/retained.ts`).
+Questions are matched by path, and choices by value, even after a reorder. The SHACL reader still
+checks the whole form. Private quiz metadata stays in the key. A picture named in another setting
+is kept when the header changes or the folder is tidied. Forms has per-tab Undo and Redo.
+
 Undo and redo take back whole changes: words typed without a pause go in one step. They last until
 the tab closes or the form changes somewhere else.
 

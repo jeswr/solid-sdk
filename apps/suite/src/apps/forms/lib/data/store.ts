@@ -32,6 +32,7 @@ import {
 } from "../questions";
 import { addEnvelope, addFileName, readEnvelope, readFileName } from "./envelope";
 import { addExtras, addRightAnswers, readRightAnswers } from "./extras";
+import { preserveProperties } from "./retained";
 
 export const validate = (form: FormModel, values: FormValues) =>
   validateShape(shapeOf(form), values);
@@ -50,6 +51,8 @@ export interface StoredForm {
   etag: string | null;
   modified: Date | null;
   model: FormModel;
+  /** The admitted document as read, before adding any private quiz answers. */
+  source?: { dataset: DatasetCore; model: FormModel };
   /** The form is reserved for permanent deletion. Only finishing it is safe. */
   erasing?: true;
   /**
@@ -116,6 +119,17 @@ export async function discard(storage: StorageClient, url: string, recursive = f
     if (!missing(error)) throw error;
   }
 }
+/** Unknown settings can still name a file. These values may prevent a deletion,
+ * but can never supply an address to read, share or delete. */
+function referencedPictures({ model, source }: StoredForm) {
+  const names = picturesOf(model);
+  for (const { object } of source?.dataset ?? []) {
+    const name = object.value.slice(object.value.lastIndexOf("/") + 1);
+    if (PICTURE_NAME.test(name)) names.add(name);
+  }
+  return names;
+}
+
 /** Only a file of the expected picture type can be shared or taken away with a form. */
 export function isPictureFile(name: string, contentType: string | null) {
   return PICTURE_NAME.test(name) && contentType?.split(";")[0] === pictureType(name);
@@ -392,6 +406,7 @@ export function createFormsStore(options: {
     const stored: StoredForm = {
       url,
       etag: result.etag,
+      source: { dataset: result.dataset, model },
       ...(erasing && { erasing: true as const }),
       modified: null,
       model: right
@@ -460,6 +475,11 @@ export function createFormsStore(options: {
     }
     const graph = new Store();
     addRightAnswers(graph, at, storable(model));
+    if (key && before) {
+      const original = new Store();
+      addRightAnswers(original, at, storable(before));
+      preserveProperties(key.graph, original, graph);
+    }
     if (key ? same(graph, key.graph) : !graph.size) return true;
     if (key) return putOver(at, key.etag, graph, keepalive);
     const folder = await options.keysFolder();
@@ -601,6 +621,10 @@ export function createFormsStore(options: {
         keyGone = !latest && !model.quiz;
       }
       const graph = documentOf(model);
+      if (stored.source) {
+        preserveProperties(stored.source.dataset, documentOf(stored.source.model), graph);
+        compileForm(graph, model.shape);
+      }
       const back = (async () => {
         for (const name of onlyIn(model, stored.model)) {
           const address = pictureUrl(model.shape, name);
@@ -628,7 +652,9 @@ export function createFormsStore(options: {
       if (!same(graph, dataset)) throw new FormChangedError(saved);
       await back;
       // Until they are gone the form doesn't count as saved, so that this is tried again.
+      const used = referencedPictures(saved);
       for (const name of onlyIn(stored.model, model)) {
+        if (used.has(name)) continue;
         // Undo may want it back, also when it was never on screen here.
         if (!keepalive) await picture(model, name).catch(() => {});
         if ((await storage.head(url, { revalidate: true })).etag !== saved.etag)
@@ -661,7 +687,8 @@ export function createFormsStore(options: {
         }
       return found;
     },
-    async tidyPictures({ url, model }) {
+    async tidyPictures(stored) {
+      const { url, model } = stored;
       const left: string[] = [];
       const waited = Date.now() - FILE_WAITS_MS;
       const folder = picturesFolder(model.shape);
@@ -674,13 +701,13 @@ export function createFormsStore(options: {
           Number(entry.modified) < waited
         )
           left.push(entry.url);
-      const loose = (form: FormModel) => {
-        const shown = new Set([...picturesOf(form)].map((name) => pictureUrl(form.shape, name)));
-        return left.filter((address) => !shown.has(address));
+      const loose = (form: StoredForm) => {
+        const used = referencedPictures(form);
+        return left.filter((address) => !used.has(address.slice(folder.length)));
       };
-      if (!loose(model).length) return;
+      if (!loose(stored).length) return;
       // The form as it is now decides: it may have changed since it was listed.
-      for (const address of loose((await readForm(url)).stored.model))
+      for (const address of loose((await readForm(url)).stored))
         await discardPicture(storage, address);
     },
     async remove({ url, model, etag, erasing }) {
