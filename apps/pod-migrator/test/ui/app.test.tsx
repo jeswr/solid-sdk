@@ -608,6 +608,74 @@ describe("a move kept after closing the tab", () => {
     rewriteIris: false,
     rewriteWebId: false,
   };
+  it("checks the saved choices before offering Continue after reload", async () => {
+    const { stores } = browserHistory();
+    const first = await openMove(pair, settings);
+    await first.run([`${sourceRoot}private`], async () => false);
+    stores.get("items")?.clear();
+    render(<App connections={fakeConnections()} />);
+    const saved = await screen.findByRole("region", { name: "Saved move" });
+    expect(saved).toHaveTextContent(/couldn’t load your saved choices/i);
+    expect(within(saved).queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(within(saved).getByRole("button", { name: "Remove move record" })).toBeEnabled();
+    expect(executeMigration).not.toHaveBeenCalled();
+  });
+
+  it("keeps current review choices if a second tab blocks starting the resumed move", async () => {
+    const first = await openMove(pair, settings);
+    await first.run([], async () => false);
+    render(<App connections={fakeConnections()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const start = await screen.findByRole("button", { name: "Start the move" });
+    chooseAll();
+    accept();
+    const other = await openMove(pair, { ...settings, destination: `${targetRoot}elsewhere/` });
+    await other.run([], async () => {
+      fireEvent.click(start);
+      expect(await screen.findByRole("alert")).toHaveTextContent(/Another tab is moving files/);
+      expect(executeMigration).not.toHaveBeenCalled();
+      return true;
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const retry = await screen.findByRole("button", { name: "Start the move" });
+    expect(screen.getByRole("radio", { name: /Leave out the group/ })).toBeChecked();
+    expect(retry).toBeDisabled();
+    accept();
+    fireEvent.click(retry);
+    await screen.findByRole("heading", { name: "Your move is finished" });
+    const recorded = await openMove(pair, settings);
+    expect(recorded.choices.answers.get(`${sourceRoot}friends/`)).toEqual({ friends: "skip" });
+  });
+
+  it("retains a saved answer when that question is missing from an intermediate plan", async () => {
+    const first = await openMove(pair, settings);
+    const resource = `${sourceRoot}friends/`;
+    await first.run([], async () => false, {
+      account: { registrations: false, profile: false },
+      answers: new Map([[resource, { friends: "skip" }]]),
+    });
+    const next = structuredClone(samplePlan);
+    next.report = next.report.filter((i) => i.id !== "friends");
+    vi.mocked(planMigration).mockResolvedValueOnce(next);
+    vi.mocked(executeMigration).mockResolvedValueOnce({
+      ...result,
+      verified: false,
+      cancelled: true,
+    });
+    render(<App connections={fakeConnections()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const start = await screen.findByRole("button", { name: "Start the move" });
+    chooseAll();
+    accept();
+    fireEvent.click(start);
+    await screen.findByRole("heading", { name: "You stopped the move" });
+    expect((await openMove(pair, settings)).choices.answers.get(resource)).toEqual({
+      friends: "skip",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await screen.findByRole("button", { name: "Start the move" });
+    expect(screen.getByRole("radio", { name: /Leave out the group/ })).toBeChecked();
+  });
   it.each([
     false,
     true,

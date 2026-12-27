@@ -30,6 +30,8 @@ export interface SavedMove {
   account: AccountChoice;
   exclusions: number;
   decisions: number;
+  /** Only on the listing, never persisted. */
+  unavailable?: true;
 }
 interface Item {
   sourceUrl: string;
@@ -66,9 +68,7 @@ export interface PreparedMove {
 export class RecordConflict extends Error {}
 export class MissingChoices extends Error {
   constructor() {
-    super(
-      "We couldn’t load your saved choices. Nothing was copied. Review what to move in a new plan.",
-    );
+    super("We couldn’t load your saved choices. Check what arrived before making a new plan.");
   }
 }
 const storageError = () =>
@@ -157,13 +157,57 @@ async function exclusive<T>(pair: Pair, action: (db: IDBDatabase) => Promise<T>)
   );
 }
 
+/** Validate the choices before offering Continue and again under the lock
+ * when making the plan. Only the planner needs to retain the receipts. */
+async function readItems(
+  db: IDBDatabase,
+  found: SavedMove,
+  previous?: Map<string, MoveRow>,
+  excluded = new Set<string>(),
+  answers = new Map<string, Resolutions>(),
+) {
+  if (!found.id) throw new MissingChoices();
+  const limit = 512;
+  let after: string | undefined;
+  while (previous || found.exclusions || found.decisions) {
+    const batch = await transact<Item[]>(db, ["items"], "readonly", (tx) =>
+      tx.objectStore("items").getAll(scope(found.id, after), limit),
+    );
+    for (const item of batch) {
+      if (item.row) previous?.set(item.sourceUrl, item.row);
+      if (item.excluded) excluded.add(item.sourceUrl);
+      if (item.answers) answers.set(item.sourceUrl, item.answers);
+    }
+    if (batch.length < limit) break;
+    after = (batch[limit - 1] as Item).sourceUrl;
+  }
+  if (
+    !found.done &&
+    (excluded.size !== found.exclusions ||
+      decisionCount(answers) !== found.decisions ||
+      typeof found.account?.registrations !== "boolean" ||
+      typeof found.account.profile !== "boolean")
+  )
+    throw new MissingChoices();
+}
+
 export async function listMoves(pair: Pair): Promise<SavedMove[]> {
-  const moves = await database((db) =>
-    transact<SavedMove[]>(db, ["moves"], "readonly", (tx) =>
+  return database(async (db) => {
+    const moves = await transact<SavedMove[]>(db, ["moves"], "readonly", (tx) =>
       tx.objectStore("moves").getAll(scope(pair.key)),
-    ),
-  );
-  return moves.filter((move) => move.pair === pair.key).sort((a, b) => b.updatedAt - a.updatedAt);
+    );
+    const here = moves.filter((move) => move.pair === pair.key);
+    for (const move of here) {
+      if (move.done) continue;
+      try {
+        await readItems(db, move);
+      } catch (error) {
+        if (!(error instanceof MissingChoices)) throw error;
+        move.unavailable = true;
+      }
+    }
+    return here.sort((a, b) => b.updatedAt - a.updatedAt);
+  });
 }
 
 function current(db: IDBDatabase, pair: Pair, options: MoveOptions) {
@@ -230,29 +274,8 @@ export async function openMove(
     // plan with all files selected.
     if (expectedId && (found?.id !== expectedId || found.done)) throw new MissingChoices();
     if (!found) return;
-    if (found.pair !== pair.key || !found.id) throw new MissingChoices();
-    const limit = 512;
-    let after: string | undefined;
-    for (;;) {
-      const batch = await transact<Item[]>(db, ["items"], "readonly", (tx) =>
-        tx.objectStore("items").getAll(scope(found.id, after), limit),
-      );
-      for (const item of batch) {
-        if (item.row) previous.set(item.sourceUrl, item.row);
-        if (item.excluded) excluded.add(item.sourceUrl);
-        if (item.answers) answers.set(item.sourceUrl, item.answers);
-      }
-      if (batch.length < limit) break;
-      after = (batch[limit - 1] as Item).sourceUrl;
-    }
-    if (
-      !found.done &&
-      (excluded.size !== found.exclusions ||
-        decisionCount(answers) !== found.decisions ||
-        typeof found.account?.registrations !== "boolean" ||
-        typeof found.account.profile !== "boolean")
-    )
-      throw new MissingChoices();
+    if (found.pair !== pair.key) throw new MissingChoices();
+    await readItems(db, found, previous, excluded, answers);
     return found;
   });
   const id = prior?.id ?? crypto.randomUUID();

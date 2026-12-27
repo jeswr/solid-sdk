@@ -632,6 +632,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   const [saved, setSaved] = useState<SavedMove | null>(null);
   const prepared = useRef<PreparedMove | null>(null);
   const continuing = useRef<{ id: string; options: MoveOptions } | undefined>(undefined);
+  const retryReview = useRef(false);
   const [priorAnswers, setPriorAnswers] = useState<Resolutions>({});
   const [accepted, setAccepted] = useState(false);
   // A run that an account change ended, until its last request has settled.
@@ -751,6 +752,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     operation.current = null;
     prepared.current = null;
     continuing.current = undefined;
+    retryReview.current = false;
     setPriorAnswers({});
     setSaved(null);
     setMoves([]);
@@ -875,6 +877,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     )
       return;
     const resume = resuming ? (selected ?? continuing.current) : undefined;
+    if (!resuming || selected) retryReview.current = false;
     continuing.current = resume;
     const place = resume?.options.destination ?? destination;
     if (!place) return;
@@ -919,7 +922,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       if (restoring) {
         continuing.current = move.prior;
         setLeftOut([...new Set([...move.excluded, ...(resuming && !selected ? leftOut : [])])]);
-        setAccountChoice(move.choices.account);
+        if (!retryReview.current) setAccountChoice(move.choices.account);
       }
       let painted: Progress["phase"] | undefined;
       let paint = 0;
@@ -964,11 +967,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             answers[item.id] = item.recommended;
           continue;
         }
-        const choice = restoring
-          ? move.choices.answers.get(item.resourceUrl)?.[item.id]
-          : resuming && !selected
-            ? resolutions[item.id]
-            : undefined;
+        const draft = retryReview.current ? resolutions[item.id] : undefined;
+        const choice =
+          draft ?? (restoring ? move.choices.answers.get(item.resourceUrl)?.[item.id] : undefined);
         if (!choice || !item.options.some((o) => o.id === choice)) continue;
         // Never apply a past replacement or permission grant to a fresh
         // version. Show the earlier answer and ask the person again.
@@ -984,6 +985,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       }
       setPriorAnswers(prior);
       setResolutions(answers);
+      retryReview.current = false;
     } catch (error) {
       if (generation.current === current) {
         const pause = pauseFor(error);
@@ -1146,6 +1148,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       if (!saveReport(journal)) setStorageWarning(true);
     };
     let entered = false;
+    const omitted = new Set(leftOut);
     try {
       const answers = new Map<string, Record<string, OptionId>>();
       for (const item of questions) {
@@ -1155,9 +1158,12 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         values[item.id] = choice;
         answers.set(item.resourceUrl, values);
       }
+      // A temporarily missing file or rule may return on the next Continue.
+      if (move.prior && !move.prior.done)
+        for (const [url, before] of move.choices.answers)
+          answers.set(url, { ...before, ...answers.get(url) });
       // A file deliberately skipped in a clash stays excluded even if the
       // clash disappears and there is no longer a question to answer.
-      const omitted = new Set(leftOut);
       for (const resource of plan.resources)
         if (resource.targetUrl !== target.root && excluded.has(resource.sourceUrl))
           omitted.add(resource.sourceUrl);
@@ -1207,6 +1213,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     } catch (error) {
       if (!entered) {
         if (generation.current === current && !controller.signal.aborted) {
+          retryReview.current = true;
+          setLeftOut([...omitted]);
           setError(error instanceof RecordConflict ? error.message : pauseWords.storage);
           setPlan(null);
           setPausedPlan(true);
@@ -1342,12 +1350,14 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               .map((move) => (
                 <section className="notice" key={move.id} aria-label="Saved move">
                   <p>
-                    {move.done
-                      ? "This browser remembers the files you moved."
-                      : "You have a move to finish."}{" "}
+                    {move.unavailable
+                      ? new MissingChoices().message
+                      : move.done
+                        ? "This browser remembers the files you moved."
+                        : "You have a move to finish."}{" "}
                     {move.options.destination}
                   </p>
-                  {move.done ? (
+                  {move.done || move.unavailable ? (
                     <button type="button" onClick={() => void forget(move)}>
                       Remove move record
                     </button>
