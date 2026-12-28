@@ -125,6 +125,7 @@ import type {
   RepresentationAssessment,
   VerificationResult,
 } from "../core/types.js";
+import { REASON_CODES } from "../core/types.js";
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
 import { resultSupportsSubject, SPARQ_ZK_RESULT } from "../derive/adapters/sparq-zk-result.js";
 import { evaluateRule, isBooleanRule, queryFor } from "../derive/rules.js";
@@ -774,6 +775,15 @@ export interface RecordAuditResult {
 
 /** CORE-K-4: the saved-state entry naming the principal the state was written for. */
 const PRINCIPAL_KEY = "_principal";
+
+/** The reason recorded for an effect that did not come out as asked, whoever says so. */
+const UNSUCCESSFUL = { "not-executed": "execution-failed", uncertain: "result-uncertain" } as const;
+/** How an effect came out. The words of its adapter are the `detail`, never the reason. */
+type EffectEnding =
+  | Extract<EffectResult, { conclusion: "completed" }>
+  | (Exclude<EffectResult, { conclusion: "completed" }> & { readonly detail?: string });
+const isReasonCode = (reason: string | undefined): reason is ReasonCode =>
+  (REASON_CODES as readonly (string | undefined)[]).includes(reason);
 
 /** What a gate row is about, which the entries that follow from it repeat. */
 const ROW_ABOUT = [
@@ -10981,11 +10991,15 @@ export class AgentRuntime {
     };
   }
 
-  private async callAdapter(op: () => Promise<EffectResult>, what: string): Promise<EffectResult> {
+  private async callAdapter(op: () => Promise<EffectResult>, what: string): Promise<EffectEnding> {
     const ms = this.options.effectTimeoutMs ?? DEFAULT_EFFECT_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const inItsWords = (result: EffectResult): EffectEnding =>
+      result.conclusion === "completed"
+        ? result
+        : { ...result, reason: UNSUCCESSFUL[result.conclusion], detail: result.reason };
     try {
-      return await Promise.race([
+      const result = await Promise.race([
         op(),
         new Promise<EffectResult>((resolve) => {
           timer = setTimeout(
@@ -10994,8 +11008,10 @@ export class AgentRuntime {
           );
         }),
       ]);
+      return inItsWords(result);
     } catch (error) {
-      return { conclusion: "uncertain", reason: `${what} error: ${(error as Error).message}` };
+      const reason = `${what} error: ${(error as Error).message}`;
+      return inItsWords({ conclusion: "uncertain", reason });
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -11811,20 +11827,28 @@ export class AgentRuntime {
    */
   private async conclude(
     effect: EffectState,
-    result: EffectResult,
+    result: EffectEnding,
     method: "direct-response" | "reconciliation" | "recovery",
     final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
     const at = this.now();
     if (result.conclusion === "not-executed") this.endUnfinishedRun(effect.key, undefined);
+    const about = this.decidedOn(effect);
+    // The reason is a registered code (CORE-R-2). What was said in other words is kept beside it.
+    const ending = (said: Exclude<EffectEnding, { conclusion: "completed" }>) => {
+      const given = [said.reason, effect.attempts === 0 ? about.reason : undefined];
+      return {
+        reason: given.find(isReasonCode) ?? UNSUCCESSFUL[said.conclusion],
+        ...(isReasonCode(said.reason) ? {} : { detail: said.reason }),
+        ...(said.detail ? { detail: said.detail } : {}),
+      };
+    };
     const entry = this.record({
       type: "outcome",
       activity: effect.activity,
-      ...this.decidedOn(effect),
+      ...about,
       conclusion: result.conclusion,
-      ...(result.conclusion === "completed"
-        ? { observed: result.observed }
-        : { reason: result.reason }),
+      ...(result.conclusion === "completed" ? { observed: result.observed } : ending(result)),
       method,
       at,
     });
@@ -11834,7 +11858,7 @@ export class AgentRuntime {
       this.options.gates?.sink?.emit({
         part: "record",
         kind: "record",
-        reason: result.conclusion === "uncertain" ? "result-uncertain" : "execution-failed",
+        reason: UNSUCCESSFUL[result.conclusion],
         actionDigest: effect.intentDigest,
         ...this.linkedRecord(entry),
         caption:

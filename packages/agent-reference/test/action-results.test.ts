@@ -57,6 +57,11 @@ it.each([
   // The result is no gate decision: the run still ends in the go it gave.
   expect(trace.events().filter(({ kind }) => kind === "decision")).toHaveLength(1);
   expect(conclusions({ ledger })).toEqual([conclusion]);
+  expect(ledger.entries().at(-1)?.record).toMatchObject({
+    type: "outcome",
+    reason,
+    detail: "The deployment tool answered in its own words.",
+  });
 });
 
 it("keeps a completed and a refused action's result in the record only", async () => {

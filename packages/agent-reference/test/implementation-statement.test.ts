@@ -405,7 +405,8 @@ it("records a refusal when reconciling an effect whose adapter was removed", asy
     .filter(({ record }) => record.type === "outcome" && record.conclusion === "uncertain");
   expect(outcomes.at(-1)?.record).toMatchObject({
     method: "reconciliation",
-    reason: expect.stringMatching(/^adapter-removed/),
+    reason: "result-uncertain",
+    detail: expect.stringMatching(/^adapter-removed/),
   });
   const recorded = f.ledger.entries().length;
   expect((await narrowed.reconcile()).decisions).toEqual([]);
