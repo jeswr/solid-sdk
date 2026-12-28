@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import type { MediaEntry, MediaRecord } from "@jeswr/solid-media-log";
@@ -140,6 +141,23 @@ it("tells a failure, a conflict and an item that has gone apart, and tries again
   await drafts.putBack({ ...draft, focused: false, state: "conflict" });
   expect(drafts.find(item)?.state).toBe("conflict");
 });
+it("keeps a failed restore for copying without attaching it to a replacement at the old address", async () => {
+  const { item, state, drafts, change, close, library } = setup();
+  drafts.type(item, "Words to keep");
+  const taken = drafts.take(item);
+  if (!taken) throw new Error("Missing review");
+  const copy = drafts.keepForCopy(taken);
+  state.records = [{ ...item, data: { ...item.data, title: "A replacement" } }];
+  close();
+  drafts.open(library);
+  drafts.saveAll();
+  await pause();
+  expect(drafts.find(item)).toBeUndefined();
+  expect(drafts.hasUnsaved()).toBe(true);
+  expect(drafts.take(copy)).toMatchObject({ text: "Words to keep", state: "gone" });
+  expect(change).not.toHaveBeenCalled();
+});
+
 it("finds a draft by its item's address once the item has a new identifier", async () => {
   const { item, state, drafts, change } = setup();
   state.records = [{ ...item, id: "new:1", url: null }];
@@ -226,4 +244,23 @@ it("keeps each account's drafts apart", () => {
   const mine = reviewDraftsFor("me");
   expect(reviewDraftsFor("me")).toBe(mine);
   expect(reviewDraftsFor("someone else")).not.toBe(mine);
+  expect(reviewDraftsFor("me", "privateNote")).not.toBe(mine);
+});
+
+it("keeps a private note apart from the review", async () => {
+  const item = record({ review: "For all", privateNote: "Old" });
+  const change = vi.fn(async () => {});
+  const drafts = new ReviewDrafts("privateNote");
+  drafts.open({
+    records: () => [item],
+    loaded: () => true,
+    offline: () => false,
+    change,
+    onUnsaved: vi.fn(),
+  });
+  drafts.focus(item);
+  expect(drafts.find(item)?.text).toBe("Old");
+  drafts.type(item, "A present from Sam");
+  await drafts.leave(item);
+  expect(change).toHaveBeenCalledExactlyOnceWith(item, { privateNote: "A present from Sam" });
 });

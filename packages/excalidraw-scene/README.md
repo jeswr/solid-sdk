@@ -38,7 +38,27 @@ estimate. `attachArrow` links an arrow's end to a shape and `followArrows` re-ro
 label with it. Moving a shape re-routes its arrows; moving an arrow alone releases it. Deleting a shape
 releases its arrows, and deleting the last image that shows a file drops that file.
 `alignElements`, `distributeElements`, `scaleElements`, `rotateElements` and `movePoint` arrange shapes, and
-`snapGuides` with `snapBox` line a moving box up with others.
+`snapGuides` with `snapBox` line a moving box up with others. `tidyElements` lays shapes out in rows and
+columns. `insertPoint` adds a corner to a path, and `shapeArrow` makes an arrow straight, curved or
+elbowed. An elbow arrow drawn here carries Excalidraw's own fields plus `customData.route`; one that
+Excalidraw drew keeps the route it came with.
+
+`polygon(kind, …)` makes the shapes Excalidraw has no element for (`POLYGONS`: triangle, star, speech bubble,
+cloud and others). Each is a closed `line`, so Excalidraw draws it the same, with `customData.shape` naming its
+kind. `polygonOf` reads that back; such a shape holds a label and takes arrows like a rectangle does. A line
+fill follows every edge of a closed line, and a filled one is hit anywhere inside.
+
+Sections are Excalidraw's `frame` elements. `settleFrames` works out which section each shape is in,
+`withMembers` adds a section's shapes to a selection, and moving or duplicating a section takes them with
+it. Deleting a section leaves its shapes. A frame or `embeddable` whose fields are not valid stays opaque
+JSON (`isKnown`). Embeds are drawn as a box naming the site and are never fetched.
+
+Freehand strokes are drawn as ink with Excalidraw's proportions (`inkPath`), from recorded pressure when
+there is any. Strokes without roughness or pressure, as this package used to write them, stay plain lines
+(`isInk`).
+
+`checkEdited` applies the limits to a scene that is being edited and gives its size in bytes. It remembers
+each shape it has checked, so an edit to a large board costs only what changed.
 
 `elementBounds`, `sceneBounds`, `elementsInBox`, `hitTest`, `hitElement` and `rotatePoint` share
 geometry between the editor and reusable `sceneToSvg`. `sceneToSvgContent` supplies safe fragments

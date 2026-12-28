@@ -6,6 +6,8 @@ import {
   type CommentAnchor,
   commentDisabledReason,
   commentError,
+  commentGone,
+  commentsLoadError,
   DocumentCommentStore,
 } from "../../src/apps/docs/lib/model/comments";
 import { ResourceDeleteError, ResourceWriteError } from "../../src/apps/docs/lib/model/errors";
@@ -244,6 +246,11 @@ it("rejects foreign URLs before I/O, surfaces conditional and permission errors"
   );
   expect(commentError(new Error("network"))).toBe("network");
   expect(commentError(null)).toContain("connected");
+  // A second try finds the comment already deleted when only the first answer was lost.
+  expect(
+    [404, 410, 412].map((status) => commentGone(new ResourceDeleteError(container, status))),
+  ).toEqual([true, true, false]);
+  expect([new Error("network"), null].map(commentGone)).toEqual([false, false]);
   expect(commentDisabledReason(false, true)).toContain("Save this document");
   expect(commentDisabledReason(true, false)).toContain("Reconnect");
   expect(commentDisabledReason(true, true)).toBeUndefined();
@@ -409,4 +416,59 @@ it("allows a freshly verified owner to delete another person's comment but not e
   await manager.delete(comment, actor);
   expect(await store.list()).toEqual([]);
   expect(canManage).toHaveBeenCalledTimes(2);
+});
+
+// Commenters on documents shared under older rules may add a comment but not see the others. The
+// check before it was refused, so nothing they wrote was ever sent.
+it("lets the server decide when the check before a comment says nothing about rights", async () => {
+  const { store, http, pod } = setup();
+  await store.create("First", actor, anchor);
+  http.mockImplementation(async (input, init) =>
+    (init?.method ?? "GET") === "POST"
+      ? pod.fetch(input, init)
+      : new Response(null, { status: 403 }),
+  );
+  await store.create("Second", other, anchor);
+  expect(await new DocumentCommentStore(container, document, pod.fetch).list()).toHaveLength(2);
+  expect(commentsLoadError(new RdfFetchError("Forbidden", { status: 403 }))).toContain(
+    "Ask its owner",
+  );
+  expect(commentsLoadError(new Error("Offline"))).toBe(commentError(new Error("Offline")));
+});
+it.each([
+  200, 403,
+])("sends nothing when a %d says that the reader may only read", async (status) => {
+  const { store, http } = setup();
+  http.mockImplementation(
+    async () => new Response(null, { status, headers: { "WAC-Allow": 'user="read",public=""' } }),
+  );
+  await expect(store.create("No", actor, anchor)).rejects.toMatchObject({ status: 403 });
+  expect(http.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
+it("addresses a reply only to the conversation that was open when it was written", async () => {
+  const { http, store } = setup();
+  const root = await store.create("Original", actor, anchor);
+  http.mockClear();
+  await expect(store.reply({ ...root, creator: other }, "Reply", actor)).rejects.toThrow(
+    "This comment changed",
+  );
+  await expect(
+    store.reply({ ...root, created: "2025-01-01T12:00:00.000Z" }, "Reply", actor),
+  ).rejects.toThrow("This comment changed");
+  expect(http.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
+it("keeps a cancelled post cancelled and a missing answer unconfirmed", async () => {
+  const { http, pod, store } = setup();
+  const abort = new DOMException("Closed", "AbortError");
+  for (const failure of [abort, new TypeError("Offline"), "No connection"]) {
+    http.mockClear();
+    http.mockImplementation((url, init) =>
+      init?.method === "POST" ? Promise.reject(failure) : pod.fetch(url, init),
+    );
+    await expect(store.create("Waiting", actor, anchor)).rejects.toBe(failure);
+    expect(http.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(http.mock.calls.some(([url]) => String(url).endsWith(".ttl"))).toBe(failure !== abort);
+  }
 });

@@ -7,6 +7,7 @@ import {
   uniqueSlug,
   validatePage,
 } from "@jeswr/solid-publish";
+import { deviceWritesEnded } from "@/lib/session/device-storage";
 
 export interface EditorDraft {
   title: string;
@@ -43,8 +44,23 @@ export function freshPage(kind: PageData["kind"], others: readonly StoredPage[])
     modified: new Date(),
   };
 }
+/** A new draft that starts from the words, pictures and topics of another page. */
+export function copyOf(page: PageData, others: readonly StoredPage[]): PageData {
+  const title = `Copy of ${page.title}`;
+  const { published: _published, ...words } = page;
+  const { position, modified, status } = freshPage(page.kind, others);
+  const taken = others.flatMap(({ data, changes }) => [
+    data.slug,
+    ...(changes ? [changes.data.slug] : []),
+  ]);
+  return { ...words, title, slug: uniqueSlug(title, taken), position, modified, status };
+}
 /** What the author is working on: private edits to a published page, or else the page itself. */
 export const working = (page: StoredPage): PageData => page.changes?.data ?? page.data;
+export function nameOf(page: StoredPage): string {
+  const { title, kind } = working(page);
+  return title || UNTITLED[kind];
+}
 
 export function editorDraft(page: PageData): EditorDraft {
   return {
@@ -137,8 +153,10 @@ export function undescribedPictures(body: string): number {
   return body.match(/!\[\s*\]\(/g)?.length ?? 0;
 }
 
-export function draftKey(webId: string, root: string, page: string): string {
-  return `publish:editor:1:${JSON.stringify([webId, root, page])}`;
+const prefix = "publish:editor:1:";
+const tabId = crypto.randomUUID();
+export function draftKey(webId: string, root: string, page: string, tab: string = tabId): string {
+  return prefix + JSON.stringify([webId, root, page, tab]);
 }
 export interface KeptDraft {
   draft: EditorDraft;
@@ -182,10 +200,13 @@ export function keepDraft(
   key: string,
   draft: EditorDraft,
   base: Date,
+  seen?: Map<string, string>,
 ): boolean {
   try {
     if (!storage) return false;
-    storage.setItem(key, JSON.stringify({ key, draft, base: base.toISOString() }));
+    const raw = JSON.stringify({ key, draft, base: base.toISOString() });
+    storage.setItem(key, raw);
+    seen?.set(key, raw);
     return true;
   } catch {
     return false;
@@ -200,3 +221,64 @@ export function forgetDraft(storage: Pick<Storage, "removeItem"> | undefined, ke
 }
 export const sameDraft = (a: EditorDraft, b: EditorDraft): boolean =>
   FIELDS.every((field) => a[field] === b[field]);
+
+/** Each tab writes separately. Recover one copy at a time, including older shared copies.
+ * Only retire the exact words we opened or wrote, even when a save finishes much later. */
+export function openPageDraft(
+  storage: Storage | undefined,
+  webId: string,
+  root: string,
+  page: string,
+  saved: EditorDraft,
+  tab: string = tabId,
+) {
+  const legacy = prefix + JSON.stringify([webId, root, page]);
+  const start = `${legacy.slice(0, -1)},`;
+  let own = draftKey(webId, root, page, tab);
+  const seen = new Map<string, string>();
+  function recover() {
+    if (!storage) return;
+    try {
+      const keys = new Set([own, legacy]);
+      for (let i = 0; i < storage.length; i++) {
+        const name = storage.key(i);
+        if (name?.startsWith(start)) keys.add(name);
+      }
+      for (const name of keys) {
+        const raw = storage.getItem(name);
+        if (!raw) continue;
+        const copy = recoverDraft({ getItem: () => raw }, name);
+        if (!copy || sameDraft(copy.draft, saved)) continue;
+        seen.set(name, raw);
+        return copy;
+      }
+    } catch {
+      // Device storage is optional.
+    }
+  }
+  return {
+    recovered: recover(),
+    keep(draft: EditorDraft, base: Date) {
+      if (!storage || deviceWritesEnded({ webId })) return false;
+      try {
+        const current = storage.getItem(own);
+        if (current !== null && current !== seen.get(own))
+          own = draftKey(webId, root, page, crypto.randomUUID());
+      } catch {
+        return false;
+      }
+      return keepDraft(storage, own, draft, base, seen);
+    },
+    forget() {
+      if (!storage) return;
+      try {
+        for (const [name, raw] of seen) {
+          if (storage.getItem(name) === raw) forgetDraft(storage, name);
+        }
+      } catch {
+        // Leave any copy we cannot check on the device.
+      }
+      seen.clear();
+    },
+  };
+}

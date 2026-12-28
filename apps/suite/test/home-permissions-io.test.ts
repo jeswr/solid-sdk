@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/noNonNullAssertion: Explicit fixtures and cardinality assertions establish these entries.
@@ -19,6 +20,7 @@ import {
   isClientIdDocument,
 } from "../src/apps/home/lib/permissions/client";
 import { mergeRecord, recordForGrant, recordsFrom } from "../src/apps/home/lib/permissions/records";
+import { lineRole } from "../src/apps/home/lib/permissions/view";
 import { UnsupportedAccessError } from "../src/apps/home/lib/permissions/vocab";
 import { accessSystem, aclLink, acpHeaders } from "../src/apps/home/lib/permissions/walk";
 
@@ -115,6 +117,36 @@ describe("bounded Home permission discovery", () => {
     const budget = await pod.load({ maxRequests: 5 });
     expect(budget.truncated).toBe(true);
     expect(budget.unchecked).toContain(book);
+  });
+  it("doesn't claim someone can only read a chat room when their folder there couldn't be read", async () => {
+    const room = `${ROOT}chat/rooms/team/`;
+    const mine = `${room}members/${"a".repeat(32)}/`;
+    const share = (url: string, rule: string, modes: string) => ({
+      body: acl(
+        url,
+        `<#${rule}> a acl:Authorization; acl:agent <${BOB}>; acl:accessTo <${url}>; acl:default <${url}>; acl:mode ${modes}.`,
+      ),
+    });
+    const pod = fixture({
+      [ROOT]: { body: listing(ROOT, [room]) },
+      [room]: { body: listing(room, [`${room}members/`]) },
+      [`${room}.acl`]: share(room, "members", "acl:Read"),
+      [`${room}members/`]: { body: listing(`${room}members/`, [mine]) },
+      [mine]: { body: listing(mine) },
+      [`${mine}.acl`]: share(mine, "writer", "acl:Read, acl:Write"),
+    });
+    const role = async () => {
+      const { rows, truncated } = await pod.load();
+      expect(truncated).toBe(false);
+      return lineRole(rows.find((row) => row.id === BOB)!.lines[0]!);
+    };
+    expect(await role()).toBe("Can read and send messages");
+    for (const url of [`${mine}.acl`, `${room}members/`]) {
+      const before = pod.docs.get(url)!;
+      pod.docs.set(url, { status: 500 });
+      expect(await role(), url).toBe("Can read, and may be able to send messages");
+      pod.docs.set(url, before);
+    }
   });
   it("resolves a detail resource at its nearest ACL without ancestor public bleed", async () => {
     const folder = `${ROOT}contacts/`;
@@ -362,7 +394,8 @@ describe("bounded Home permission discovery", () => {
     });
     const snapshot = await pod.load();
     expect(snapshot.rows.map((r) => r.kind)).toEqual(["public", "authenticated", "app"]);
-    expect(snapshot.summary).toEqual({ apps: 1, people: 0, publicItems: 1 });
+    // Every account's top folder may be listed by anyone, which the person didn't choose.
+    expect(snapshot.summary).toEqual({ apps: 1, people: 0, publicItems: 1, publicSetUp: 1 });
   });
   it("counts CSS public Read with acl:origin as public exposure and warns for unknown enforcement", async () => {
     const pod = fixture({
@@ -623,17 +656,19 @@ describe("bounded Home permission discovery", () => {
       headers: { link: '<policy.acr>; rel="acl"' },
     });
     pod.docs.set(`${ROOT}sub/`, { body: listing(`${ROOT}sub/`) });
-    expect((await pod.load()).failures).toContainEqual({
+    // Folders add to what is inside them on Community Solid Server. Elsewhere that isn't known.
+    expect((await pod.load()).failures).toEqual([]);
+    expect((await pod.load({ implementation: "ess" })).failures).toContainEqual({
       url: `${ROOT}policy.acr`,
       reason: "unsupported",
     });
   });
-  it("reads ESS ACP modes and a typed ACR without acp:resource only with an established ESS dialect", async () => {
+  it("reads the modes of ESS and a typed ACR without acp:resource only with an established ESS dialect", async () => {
     const endpoint = `${ROOT}policy.acr`;
     const pod = fixture({
       [ROOT]: { body: listing(ROOT), headers: { link: `<${endpoint}>; rel="acl"` } },
       [endpoint]: {
-        body: `${PREFIX} <> a acp:AccessControlResource; acp:accessControl <#access>. <#access> acp:apply <#policy>. <#policy> acp:allow acp:Read; acp:anyOf <#match>. <#match> acp:agent <${BOB}>.`,
+        body: `${PREFIX} <> a acp:AccessControlResource; acp:accessControl <#access>. <#access> acp:apply <#policy>. <#policy> acp:allow acl:Read; acp:anyOf <#match>. <#match> acp:agent <${BOB}>.`,
       },
     });
     for (const implementation of [undefined, "css", "nss"] as const) {
@@ -669,6 +704,28 @@ describe("bounded Home permission discovery", () => {
     expect(aclLink(new Headers({ link: '<other>; rel="type"' }), ROOT)).toBeUndefined();
     expect(aclLink(new Headers(), ROOT)).toBeUndefined();
     expect(aclLink(new Headers({ link: '<other>; type="text/turtle"' }), ROOT)).toBeUndefined();
+  });
+  it("uses only an unambiguous access document for this resource", () => {
+    const link = (link: string) => aclLink(new Headers({ link }), ROOT);
+    expect(link('<other>; rel="acl"; anchor="sibling", <.acl>; rel="ACL"')).toBe(`${ROOT}.acl`);
+    expect(link('<other>; title="some; rel=acl"; rel="type", <.acl>; rel="acl"')).toBe(
+      `${ROOT}.acl`,
+    );
+    expect(link(`<.acr>; rel="${ACP}accessControl", <.acr>; rel=acl`)).toBe(`${ROOT}.acr`);
+    expect(link(`<.acr>; rel="${ACP}accessControl"`)).toBe(`${ROOT}.acr`);
+    expect(link('<other>; rel="acl"; anchor="sibling"')).toBeUndefined();
+  });
+  it.each([
+    "<.acl>; rel=acl, <other>; rel=acl",
+    `<.acl>; rel=acl, <.acr>; rel="${ACP}accessControl"`,
+    '<.acl>; rel="acl"; rel="type"',
+    '<.acl>; rel="acl"; anchor="./"; anchor="sibling"',
+    "<.acl#rule>; rel=acl",
+    "<./>; rel=acl",
+    "<.acl>; rel=acl, <bad address>; rel=acl",
+    `<.acl>; rel=acl, ${"<other>; rel=type, ".repeat(65)}<.acr>; rel=acl`,
+  ])("refuses ambiguous or incomplete access headers (%#)", (link) => {
+    expect(() => aclLink(new Headers({ link }), ROOT)).toThrow(UnsupportedAccessError);
   });
   it("reports inactive ACP credential matchers and ACP hints without a discoverable endpoint", async () => {
     const body = `${PREFIX} <> a acp:AccessControlResource; acp:resource <${ROOT}>; acp:accessControl <#access>. <#access> acp:apply <#policy>. <#policy> acp:allow acl:Read; acp:anyOf <#match>. <#match> acp:vc <urn:credential>.`;

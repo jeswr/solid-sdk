@@ -1134,6 +1134,43 @@ describe("MCP chat tools over the scoped fetch port", () => {
   });
 
   it.each([
+    "before",
+    "during",
+  ] as const)("reports access changes %s a message PUT without exposing its text", async (when) => {
+    const pod = fakePod();
+    const target = `${ROOT}private/chats/claude/session-1/m-m1.ttl`;
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      const response = await pod.fetch(url, init);
+      if (init?.method === "PUT" && String(url) === (when === "before" ? `${target}.acl` : target))
+        pod.aclLinks.set(target, `<${target}.acr>; rel="acl"`);
+      return response;
+    };
+    const client = await connect({ fetch, podRoot: ROOT, webId: OWNER, readOnly: false });
+    try {
+      const result = await client.callTool({ name: "chat_save", arguments: input });
+      expect(result.isError).toBe(true);
+      const message = JSON.stringify(result.content);
+      expect(message).not.toContain("Question");
+      const writes = pod.requests
+        .filter((request) => request.method === "PUT")
+        .map(({ url }) => url);
+      expect(writes).toContain(`${target}.acl`);
+      if (when === "before") expect(writes).not.toContain(target);
+      else {
+        expect(writes).toContain(target);
+        expect(message).toMatch(/others may have read.*removed/i);
+        expect(
+          pod.requests.find(({ method }) => method === "DELETE")?.headers.get("if-match"),
+        ).toBe('"chat"');
+      }
+      expect(pod.resources.has(target)).toBe(false);
+      expect(writes).not.toContain(target.replace("m-m1", "m-m2"));
+    } finally {
+      await client.close();
+    }
+  });
+
+  it.each([
     "",
     '<.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl"',
     '<.acl>; rel="acl", <.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl"',

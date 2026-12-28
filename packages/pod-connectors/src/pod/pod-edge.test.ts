@@ -190,6 +190,58 @@ describe("Type Index documents", () => {
       .sort();
     expect(containers).toEqual([`${TEST_POD_ROOT}health/`, `${TEST_POD_ROOT}kept/`]);
   });
+  // The app beside an import sets up the same profile and index. Losing that race failed the
+  // whole import: on a new pod, the first one a person tried.
+  it.each(["the profile", "the index"])("starts again when %s changes meanwhile", async (which) => {
+    const pod = createMemoryPod();
+    const register = (forClass: string, name: string, fetchImpl: typeof fetch) =>
+      ensureTypeRegistrations({
+        webId: TEST_WEBID,
+        profileDocumentUrl: TEST_PROFILE_DOC,
+        podRoot: TEST_POD_ROOT,
+        registrations: [{ forClass, container: `${TEST_POD_ROOT}${name}/` }],
+        fetchImpl,
+      });
+    let raced = false;
+    const racing: typeof fetch = async (input, init) => {
+      const conditional = new Headers(init?.headers).has("if-match");
+      const target = which === "the profile" ? TEST_PROFILE_DOC : Index;
+      if (!raced && conditional && input === target) {
+        raced = true;
+        await register(CLASSES.Dataset, "other", pod.fetch);
+      }
+      return pod.fetch(input, init);
+    };
+    if (which === "the index") await register(CLASSES.Book, "books", pod.fetch);
+    await register(CLASSES.ExerciseAction, "health", racing);
+    expect(raced).toBe(true);
+    const containers = new TypeIndexDataset(pod.dataset(Index), DataFactory)
+      .all()
+      .map(({ container }) => container);
+    expect(containers).toEqual(
+      expect.arrayContaining([`${TEST_POD_ROOT}health/`, `${TEST_POD_ROOT}other/`]),
+    );
+  });
+  it("gives up, writing nothing, when the profile never stays as it was read", async () => {
+    const pod = createMemoryPod();
+    let refused = 0;
+    const before = pod.get(TEST_PROFILE_DOC);
+    await expect(
+      ensureTypeRegistrations({
+        webId: TEST_WEBID,
+        profileDocumentUrl: TEST_PROFILE_DOC,
+        podRoot: TEST_POD_ROOT,
+        registrations: [{ forClass: CLASSES.ExerciseAction, container: `${TEST_POD_ROOT}health/` }],
+        fetchImpl: async (input, init) => {
+          if (init?.method !== "PUT" || input !== TEST_PROFILE_DOC) return pod.fetch(input, init);
+          refused++;
+          return new Response(null, { status: 412 });
+        },
+      }),
+    ).rejects.toMatchObject({ status: 412 });
+    expect(refused).toBe(5);
+    expect(pod.get(TEST_PROFILE_DOC)).toBe(before);
+  });
   it("refuses a storage-backed index update when the read carried no ETag", async () => {
     const calls: string[] = [];
     const profile = parseTurtle(

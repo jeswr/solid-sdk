@@ -13,7 +13,8 @@ import {
 import { Plus, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ContactGroupData, Snapshot } from "../lib/model";
-import { useContactMutations } from "../state/contacts-context";
+import { useContactMutations, useStarred } from "../state/contacts-context";
+import { isStarredName } from "../state/data";
 
 const ignoreFailure = () => {}; // The controller reports and reconciles write errors.
 
@@ -28,6 +29,7 @@ export function ContactLabels({
   groups: readonly Snapshot<ContactGroupData>[];
 }) {
   const mutations = useContactMutations();
+  const { stars, toggle } = useStarred();
   const heading = useId();
   const field = useId();
   const [creating, setCreating] = useState(false);
@@ -60,7 +62,7 @@ export function ContactLabels({
           <ul ref={chips} aria-labelledby={heading}>
             {own.map((group, index) => (
               <li key={group.url} className="con-label-chip">
-                <span>{group.data.name}</span>
+                <span dir="auto">{group.data.name}</span>
                 <button
                   type="button"
                   aria-label={`Remove label ${group.data.name}`}
@@ -84,6 +86,12 @@ export function ContactLabels({
               event.preventDefault();
               const title = draft.trim();
               if (!title || saving.current) return;
+              // Starred is a label too, which its own view and buttons look after.
+              if (isStarredName(title)) {
+                if (!stars.has(id)) toggle(id);
+                close();
+                return;
+              }
               const existing = groups.find(
                 (group) => group.data.name.toLocaleLowerCase() === title.toLocaleLowerCase(),
               );
@@ -116,6 +124,7 @@ export function ContactLabels({
               New label name
             </label>
             <Input
+              dir="auto"
               id={field}
               ref={input}
               value={draft}

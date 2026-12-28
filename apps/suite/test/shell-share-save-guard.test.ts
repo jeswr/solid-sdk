@@ -46,13 +46,9 @@ const { cleanup, fireEvent, render, screen, waitFor, within } = requireUi(
 ) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
 
 import type { GroupsSession } from "../src/shell/groups/client";
-import { SAVE_WRITE_TIMEOUT_MS } from "../src/shell/share/bounded";
+import { SAVE_RELOAD_TIMEOUT_MS, SAVE_WRITE_TIMEOUT_MS } from "../src/shell/share/bounded";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
-import {
-  SAVE_RELOAD_TIMEOUT_MS,
-  ShareDialog,
-  type ShareDialogProps,
-} from "../src/shell/share/share-dialog";
+import { ShareDialog, type ShareDialogProps } from "../src/shell/share/share-dialog";
 import type { ShareCapabilities, SharingState } from "../src/shell/share/types";
 
 const caps: ShareCapabilities = {
@@ -179,6 +175,55 @@ it("holds the dialog open while a group save is in flight", async () => {
   await waitFor(() => expect(done().disabled).toBe(false));
   fireEvent.click(done());
   expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it("undoes link sharing once the save that was running has ended", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const pending = deferred<void>();
+  const write = adapter.setPerson.bind(adapter);
+  vi.spyOn(adapter, "setPerson").mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return write(...args);
+  });
+  const setGeneral = vi.spyOn(adapter, "setGeneral");
+  render(h(ShareDialog, props(adapter)));
+  await loaded();
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "General access" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "Anyone with the link" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await waitFor(() => expect(done().disabled).toBe(false));
+  chooseRole("Ash Reed", "Editor");
+  await waitFor(() => expect(done().disabled).toBe(true));
+  fireEvent.click(undo);
+  expect(setGeneral).toHaveBeenCalledOnce();
+  await act(async () => pending.resolve());
+  await waitFor(() =>
+    expect(setGeneral).toHaveBeenLastCalledWith(url, { mode: "restricted" }, expect.anything()),
+  );
+});
+
+it("gives a removed person back once a group save has ended and the list is there again", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const setPerson = vi.spyOn(adapter, "setPerson");
+  render(h(ShareDialog, props(adapter)));
+  await loaded();
+  chooseRole("Kit Lane", "Remove access");
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await waitFor(() => expect(done().disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Start group save" }));
+  await waitFor(() => expect(done().disabled).toBe(true));
+  fireEvent.click(undo);
+  expect(setPerson).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Finish group save" }));
+  await waitFor(() =>
+    expect(setPerson).toHaveBeenLastCalledWith(
+      url,
+      "https://example.org/kit#me",
+      "viewer",
+      expect.anything(),
+    ),
+  );
+  await screen.findByText("Shared with 2 people");
 });
 
 it("gives up on a hung confirming reload so the dialog can close", async () => {

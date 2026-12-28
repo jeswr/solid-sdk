@@ -1,11 +1,11 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
+import { usePageText } from "@/lib/page-text";
 import { durationLabel, emptyManifest, type MediaEntry, mediaUrl, parseManifest } from "./media";
-
-const pending =
-  "This video isn't ready yet. The guided walkthrough covers the same ground in the meantime.";
+import { messages } from "./messages";
 
 function VideoCard({
   id,
@@ -22,6 +22,7 @@ function VideoCard({
   loading: boolean;
   unavailable: boolean;
 }) {
+  const t = usePageText(messages);
   const [duration, setDuration] = useState<number>();
   const [failed, setFailed] = useState(false);
   return (
@@ -46,7 +47,7 @@ function VideoCard({
               <track
                 kind="captions"
                 srcLang="en"
-                label="English"
+                label={t("english")}
                 src={mediaUrl(entry.captions)}
                 default
               />
@@ -54,11 +55,7 @@ function VideoCard({
           </video>
         ) : (
           <p data-testid={`${id}-pending`}>
-            {loading
-              ? "Checking for the video..."
-              : unavailable
-                ? "This video can't be loaded right now. The guided walkthrough covers the same ground."
-                : pending}
+            {t(loading ? "videoChecking" : unavailable ? "videoFailed" : "videoPending")}
           </p>
         )}
       </div>
@@ -66,8 +63,9 @@ function VideoCard({
         <h3 id={`${id}-title`}>{title}</h3>
         {duration !== undefined && (
           <p className="welcome-note">
-            {durationLabel(duration)}
-            {entry?.captions ? ", with captions" : ""}
+            {entry?.captions
+              ? t("withCaptions", { duration: durationLabel(duration, t) })
+              : durationLabel(duration, t)}
           </p>
         )}
         <p>{summary}</p>
@@ -85,6 +83,15 @@ export function FeatureClips({
   loading?: boolean;
   unavailable?: boolean;
 }) {
+  const t = usePageText(messages);
+  // A deployment can replace the clips or edit the manifest. Only translate the bundled copy.
+  const copy = (clip: MediaEntry, part: "Title" | "Summary") => {
+    const value = part === "Title" ? clip.title : clip.summary;
+    const { id } = clip;
+    if (id !== "notes" && id !== "chat" && id !== "search") return value;
+    const key = `${id}${part}` as const;
+    return value === messages.english[key] ? t(key) : value;
+  };
   const [picked, setPicked] = useState("");
   const [autoplay, setAutoplay] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
@@ -116,7 +123,7 @@ export function FeatureClips({
   };
   return (
     <section ref={section} id="clips" className="welcome-section" aria-labelledby="clips-title">
-      <h2 id="clips-title">More features</h2>
+      <h2 id="clips-title">{t("featureTitle")}</h2>
       {current?.file ? (
         <article className="welcome-card welcome-playlist">
           {/* biome-ignore lint/a11y/useMediaCaption: The manifest's captions track is rendered conditionally below. */}
@@ -138,14 +145,14 @@ export function FeatureClips({
               <track
                 kind="captions"
                 srcLang="en"
-                label="English"
+                label={t("english")}
                 src={mediaUrl(current.captions)}
                 default
               />
             )}
           </video>
           <div className="welcome-video-copy">
-            <label htmlFor="clip-picker">Choose a feature</label>
+            <label htmlFor="clip-picker">{t("feature")}</label>
             <select
               id="clip-picker"
               value={current.id}
@@ -153,26 +160,22 @@ export function FeatureClips({
             >
               {available.map((clip) => (
                 <option key={clip.id} value={clip.id}>
-                  {clip.title}
+                  {copy(clip, "Title")}
                 </option>
               ))}
             </select>
-            <h3 id="clip-title">{current.title}</h3>
-            <p>{current.summary}</p>
+            <h3 id="clip-title">{copy(current, "Title")}</h3>
+            <p>{copy(current, "Summary")}</p>
             {next && (
               <Button variant="outline" size="sm" onClick={() => choose(next.id, true)}>
-                Next: {next.title}
+                {t("nextVideo", { title: copy(next, "Title") })}
               </Button>
             )}
           </div>
         </article>
       ) : (
         <div className="welcome-card welcome-pending" data-testid="clips-pending">
-          {loading
-            ? "Checking for the clips..."
-            : unavailable
-              ? "The feature clips can't be loaded right now. The guided walkthrough covers the same ground."
-              : "The feature clips aren't ready yet. The guided walkthrough covers the same ground in the meantime."}
+          {t(loading ? "clipsChecking" : unavailable ? "clipsFailed" : "clipsPending")}
         </div>
       )}
     </section>
@@ -180,6 +183,7 @@ export function FeatureClips({
 }
 
 export function WelcomeVideos() {
+  const t = usePageText(messages);
   const [manifest, setManifest] = useState(emptyManifest);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
@@ -202,31 +206,31 @@ export function WelcomeVideos() {
   return (
     <>
       <section className="welcome-section" aria-labelledby="videos-title">
-        <h2 id="videos-title">Watch first, if you like</h2>
-        <p>These videos are optional. The guided walkthrough covers the same ground.</p>
+        <h2 id="videos-title">{t("watch")}</h2>
         <div className="welcome-video-grid">
           <VideoCard
             id="tour"
-            title="A tour of the Solid Suite"
+            title={t("tour")}
             summary={
-              manifest.videos.tour?.summary ??
-              "Meet the apps and see how to decide who can see your data."
+              manifest.videos.tour?.summary &&
+              manifest.videos.tour.summary !== messages.english.tourSummary
+                ? manifest.videos.tour.summary
+                : t("tourSummary")
             }
             entry={manifest.videos.tour}
             loading={loading}
             unavailable={unavailable}
           />
-          <VideoCard
-            id="feedback"
-            title="How to give feedback"
-            summary={
-              manifest.videos.feedback?.summary ??
-              "See how to share what worked and what got in the way."
-            }
-            entry={manifest.videos.feedback}
-            loading={loading}
-            unavailable={unavailable}
-          />
+          {manifest.videos.feedback && (
+            <VideoCard
+              id="feedback"
+              title={t("feedbackVideo")}
+              summary={manifest.videos.feedback.summary}
+              entry={manifest.videos.feedback}
+              loading={loading}
+              unavailable={unavailable}
+            />
+          )}
         </div>
       </section>
       <FeatureClips clips={manifest.clips} loading={loading} unavailable={unavailable} />

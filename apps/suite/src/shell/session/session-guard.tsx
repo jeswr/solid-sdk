@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Alert, AlertDescription, AlertTitle, Button, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Alert, AlertDescription, AlertTitle, Button } from "@jeswr/suite-ui";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { BootFrame } from "../boot-frame";
 import { useOnline } from "../lib/use-online";
 import { useAccounts } from "./accounts-provider";
 import { ReauthDialog } from "./reauth-dialog";
@@ -64,7 +65,14 @@ function UncheckedNotice() {
   );
 }
 
-export function SessionGuard({ children }: { children: ReactNode }) {
+/** `loading` stands in until the session is known; by default the outline of the shell. */
+export function SessionGuard({
+  children,
+  loading = <BootFrame />,
+}: {
+  children: ReactNode;
+  loading?: ReactNode;
+}) {
   const { status, active } = useAccounts();
   const nested = useContext(Guarded);
   const pathname = usePathname();
@@ -76,12 +84,7 @@ export function SessionGuard({ children }: { children: ReactNode }) {
     if (status === "signed-out")
       router.replace(`/signin?next=${encodeURIComponent(pathname + (search ? `?${search}` : ""))}`);
   }, [status, pathname, search, router]);
-  if (status === "loading" || status === "signed-out")
-    return (
-      <main id="main-content" className="shell-loading">
-        <LoadingSkeleton label="Loading Solid Suite" />
-      </main>
-    );
+  if (status === "loading" || status === "signed-out") return loading;
   return (
     <Guarded value={true}>
       <div inert={status === "expired"}>{children}</div>

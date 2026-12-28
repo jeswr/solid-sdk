@@ -20,7 +20,7 @@
     <p>Prefix <code>sched:</code> · a gUFO-based ontology in the @jeswr Solid federation; imports the <a href="../core.html">Solid Core</a>.</p>
     <p class="warn">⚠️ <strong>Experimental</strong> — AI-agent-generated (Claude Opus 4.8, @jeswr PSS agent); under active development, not production-hardened.</p>
     <p>Other representations: <a href="scheduling.ttl">Turtle</a> · <a href="scheduling-context.jsonld">JSON-LD context</a> · <a href="../">index</a></p>
-    <h2>Terms (37)</h2>
+    <h2>Terms (38)</h2>
     <table>
       <tr><th>Term</th><th>Label</th><th>Comment / definition</th></tr>
       <tr><td><code>sched:Accepted</code></td><td>Accepted</td><td>The attendee has accepted the invitation. iCalendar PARTSTAT=ACCEPTED; schema RsvpResponseYes.</td></tr>
@@ -31,6 +31,7 @@
       <tr><td><code>sched:AttendanceStatus</code></td><td>Attendance Status</td><td>A controlled-vocabulary value for an RSVP state (accepted, declined, tentative, needs-action). Roots in core:Category (the federation's shared coded-value root, equivalent to skos:Concept) so values come from a managed scheme; the sched:AttendanceScheme provides the canonical set. Mirrors iCalendar PARTSTAT and schema RsvpResponseType.</td></tr>
       <tr><td><code>sched:attendee</code></td><td>attendee</td><td>An agent invited to / participating in an event (the direct shortcut). Specialises core:hadParticipant; aligns to iCalendar ATTENDEE and schema:attendee. The reified RSVP-bearing form is sched:Attendance.</td></tr>
       <tr><td><code>sched:Attendee</code></td><td>Attendee</td><td>The role an agent plays when invited to / participating in an event, as captured by an Attendance relator. Anti-rigid and cross-kind (any Agent kind may play it). Specialises core:RelationshipParty in usage; aligns to iCalendar ATTENDEE.</td></tr>
+      <tr><td><code>sched:bySetPos</code></td><td>by set position</td><td>Which of a period's by-day matches the rule keeps: 1 to 5 for the first to the fifth, or -1 for the last, so that a monthly rule by Friday with -1 repeats on the last Friday. Optional; without it every match counts. Aligns to iCalendar BYSETPOS.</td></tr>
       <tr><td><code>sched:Calendar</code></td><td>Calendar</td><td>A named collection of calendar entries (events, tasks) — an information resource the Calendar app manages. Aligns to iCalendar VCALENDAR and schema:Schedule's host context.</td></tr>
       <tr><td><code>sched:CalendarEvent</code></td><td>Calendar Event</td><td>A scheduled occurrence located in time and (optionally) place that agents participate in — a meeting, appointment, concert. The gufo:Event sub-type the Calendar app holds; aligns to iCalendar VEVENT and schema:Event.</td></tr>
       <tr><td><code>sched:completed</code></td><td>completed</td><td>Whether a task has been completed.</td></tr>

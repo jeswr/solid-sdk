@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -91,6 +92,7 @@ export function Editor({
           )}
           <Label htmlFor="bkm-title">Title</Label>
           <Input
+            dir="auto"
             id="bkm-title"
             value={draft.title}
             onChange={(event) => setDraft({ ...draft, title: event.target.value })}
@@ -104,6 +106,7 @@ export function Editor({
           />
           <Label htmlFor="bkm-notes">Notes</Label>
           <Textarea
+            dir="auto"
             id="bkm-notes"
             rows={3}
             value={draft.notes}
@@ -111,6 +114,7 @@ export function Editor({
           />
           <Label htmlFor="bkm-description">Description</Label>
           <Textarea
+            dir="auto"
             id="bkm-description"
             rows={2}
             value={draft.description}
@@ -131,7 +135,7 @@ export function Editor({
           )}
           {!online && <p role="status">You're offline. Reconnect to save your changes.</p>}
           {leaving && changed ? (
-            <DialogFooter>
+            <DialogFooter data-form-actions="">
               <p role="alert" className="bkm-leaving">
                 Close without saving your changes?
               </p>
@@ -143,7 +147,7 @@ export function Editor({
               </Button>
             </DialogFooter>
           ) : (
-            <DialogFooter>
+            <DialogFooter data-form-actions="">
               <Button type="button" variant="outline" onClick={close}>
                 Cancel
               </Button>

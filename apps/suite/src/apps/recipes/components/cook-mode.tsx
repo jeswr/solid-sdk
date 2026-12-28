@@ -23,9 +23,9 @@ import { ArrowLeft, ArrowRight, ListChecks, Sun, SunDim, Timer, X } from "lucide
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clearProgress, goToStep, progressOf, startTimer, toggleIngredient } from "../lib/kitchen";
 import { methodSteps } from "../lib/method";
-import { useRecipes } from "../state/recipes-context";
 import { prepareSound } from "./alarm";
 import { StarInput } from "./bits";
+import { CookNote, type Notes } from "./recipe-notes";
 import { Timers, useKitchen } from "./timers";
 import { useWakeLock } from "./use-wake-lock";
 
@@ -37,16 +37,21 @@ export function CookMode({
   factor,
   units,
   disabled,
+  onRate,
+  notes,
   onClose,
 }: {
-  record: RecipeRecord;
+  record: Pick<RecipeRecord, "url" | "data">;
   factor: number;
   units: UnitSystem | undefined;
   disabled: boolean;
+  /** Absent for someone else's recipe. */
+  onRate?: ((rating: number | undefined) => void) | undefined;
+  /** Absent for someone else's recipe. */
+  notes?: Notes | undefined;
   onClose: () => void;
 }) {
   const { url, data } = record;
-  const { actions } = useRecipes();
   const [kitchen, change] = useKitchen();
   const steps = useMemo(() => methodSteps(data.instructions), [data.instructions]);
   const progress = progressOf(kitchen, url);
@@ -90,7 +95,7 @@ export function CookMode({
         }}
         onKeyDown={(event) => {
           if (event.altKey || event.ctrlKey || event.metaKey) return;
-          if ((event.target as Element).closest("input")) return;
+          if ((event.target as Element).closest("input, textarea")) return;
           if (event.key === "ArrowRight") move(at + 1);
           else if (event.key === "ArrowLeft") move(at - 1);
         }}
@@ -150,7 +155,7 @@ export function CookMode({
               {lines.map((line, index) =>
                 isHeading(line) ? (
                   // biome-ignore lint/suspicious/noArrayIndexKey: positions tell repeated lines apart
-                  <li key={index} className="recipes-part">
+                  <li dir="auto" key={index} className="recipes-part">
                     {line.trim().slice(0, -1)}
                   </li>
                 ) : (
@@ -163,7 +168,9 @@ export function CookMode({
                         change((current) => toggleIngredient(current, url, index))
                       }
                     />
-                    <Label htmlFor={`cook-ingredient-${index}`}>{line}</Label>
+                    <Label dir="auto" htmlFor={`cook-ingredient-${index}`}>
+                      {line}
+                    </Label>
                   </li>
                 ),
               )}
@@ -192,7 +199,7 @@ export function CookMode({
                   Step {at + 1} of {steps.length}
                   {step.part && ` · ${step.part}`}
                 </p>
-                <p ref={heading} tabIndex={-1} className="recipes-cook-text">
+                <p dir="auto" ref={heading} tabIndex={-1} className="recipes-cook-text">
                   {convertTemperatures(step.text, units)}
                 </p>
                 {waits.length > 0 && (
@@ -228,7 +235,9 @@ export function CookMode({
                 {needed.length > 0 && (
                   <ul className="recipes-cook-needed" aria-label="For this step">
                     {needed.map((index) => (
-                      <li key={index}>{lines[index]}</li>
+                      <li dir="auto" key={index}>
+                        {lines[index]}
+                      </li>
                     ))}
                   </ul>
                 )}
@@ -238,12 +247,11 @@ export function CookMode({
                 <p ref={heading} tabIndex={-1} className="recipes-cook-text">
                   {steps.length ? "All done. Enjoy your meal." : "This recipe has no method yet."}
                 </p>
-                {steps.length > 0 && (
-                  <StarInput
-                    value={data.rating}
-                    disabled={disabled}
-                    onChange={(rating) => actions.rate(url, rating)}
-                  />
+                {steps.length > 0 && onRate && (
+                  <StarInput value={data.rating} disabled={disabled} onChange={onRate} />
+                )}
+                {steps.length > 0 && notes && (
+                  <CookNote notes={notes} offline={disabled} disabled={url.startsWith("local:")} />
                 )}
               </>
             )}
@@ -252,22 +260,26 @@ export function CookMode({
         <Timers />
         <footer className="recipes-cook-footer">
           <Button variant="outline" disabled={at === 0} onClick={() => move(at - 1)}>
-            <ArrowLeft aria-hidden="true" />
+            <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" />
             Back
           </Button>
           {finished ? (
             <Button
-              onClick={() => {
+              disabled={notes?.saving}
+              onClick={async () => {
+                // A note that couldn't be saved stays on the screen. One that has to wait for a
+                // connection or a choice is on the recipe's page.
+                if (notes && !(await notes.finish())) return;
                 change((current) => clearProgress(current, url));
                 onClose();
               }}
             >
-              Finish
+              {notes?.saving ? "Saving…" : "Finish"}
             </Button>
           ) : (
             <Button onClick={() => move(at + 1)}>
               {at === steps.length - 1 ? "Last step done" : "Next step"}
-              <ArrowRight aria-hidden="true" />
+              <ArrowRight className="suite-rtl-mirror" aria-hidden="true" />
             </Button>
           )}
         </footer>

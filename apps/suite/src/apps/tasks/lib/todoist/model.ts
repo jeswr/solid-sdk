@@ -70,6 +70,8 @@ export interface TodoistTaskDraft {
   readonly dateLang: string;
   readonly due?: TodoistDue;
   readonly dueText?: string;
+  /** Todoist's separate deadline, as written. */
+  readonly deadline?: string;
   readonly duration?: { readonly amount: number; readonly unit: "minute" | "day" };
   readonly comments: TodoistCommentDraft[];
 }
@@ -82,4 +84,6 @@ export interface TodoistProjectDraft {
 
 export interface TodoistImportOptions {
   readonly defaultTimeZone: string;
+  /** Keep a date that cannot be read as text with a warning, rather than refuse the file. */
+  readonly keepUnreadDates?: boolean;
 }

@@ -74,6 +74,8 @@ export type {
   SessionStore,
   TokenEndpointAuthMethod,
 } from "./session-store.js";
+// ── The refusal of an answer that does not name its provider (RFC 9207) ──────
+export { ProviderNotIdentifiedError } from "./sign-in-answer.js";
 // ── The seam types ──────────────────────────────────────────────────────────
 export {
   type BeginRedirectLoginOptions,

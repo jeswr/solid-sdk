@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { readFileSync } from "node:fs";
@@ -38,6 +39,7 @@ import {
   DEMO_APP_LOGO,
   seedPermissionApp,
 } from "../src/lib/demo-pod/seed-permission-app";
+import { encodeRef } from "../src/lib/refs";
 
 vi.mock("../src/apps/home/components/home-app", () => ({
   useHomeSession: () => ({ storageUrl: "https://pod.test/" }),
@@ -83,6 +85,7 @@ function binding(): PermissionsBinding {
     clients: {},
     refresh: vi.fn(async () => {}),
     checking: false,
+    thorough: false,
     checkRest: vi.fn(async () => {}),
     revoke: vi.fn(async () => {}),
     undo: vi.fn(async () => {}),
@@ -157,6 +160,45 @@ it("keeps inherited toggles behind the parent-name confirmation and restores key
   if (!confirm) throw new Error("Missing inherited confirmation");
   await click(confirm);
   expect(state.revoke).toHaveBeenCalledWith(inherited.lines[0]);
+});
+
+it("asks before an album is closed, because photos shared on their own go with it", async () => {
+  const state = binding();
+  const [files] = row.lines;
+  const [place] = files?.resources ?? [];
+  if (!files || !place) throw new Error("Missing line");
+  const at = (path: string) => ({ ...place, url: `https://pod.test/${path}`, isContainer: false });
+  const url = "https://pod.test/photos/albums/trip.ttl";
+  const line = {
+    ...files,
+    resources: [at("photos/albums/trip.ttl"), at("photos/items/a.ttl")],
+    item: { kind: "album" as const, url, name: "Trip" },
+  };
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: { ...row, lines: [line] },
+      binding: state,
+      storage: "https://pod.test/",
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  await click(
+    view.host.querySelector(".hm-permission-line [role=switch]") as unknown as HTMLButtonElement,
+  );
+  expect(state.revoke).not.toHaveBeenCalled();
+  const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain("Remove access to Trip?");
+  expect(dialog?.textContent).toContain(
+    "Photos in this album that you also shared on their own are included.",
+  );
+  await click(
+    [...(dialog?.querySelectorAll("button") ?? [])].find(
+      (button) => button.textContent === "Remove access",
+    ) as HTMLButtonElement,
+  );
+  expect(state.revoke).toHaveBeenCalledWith(line);
 });
 
 it.each([
@@ -590,8 +632,45 @@ it("puts Requests beside the tabs as a link and counts unchecked items once", as
   expect(state.refresh).toHaveBeenCalledOnce();
 });
 
+it("checks the rest of a large pod by itself, once, and says so while it does", async () => {
+  const early = { ...binding(), truncated: true, unchecked: ["https://pod.test/docs/a/b"] };
+  const view = await mount(h(PermissionNotices, { binding: { ...early, checking: true } }));
+  expect(early.checkRest).not.toHaveBeenCalled();
+  await view.render(h(PermissionNotices, { binding: early }));
+  expect(early.checkRest).toHaveBeenCalledOnce();
+  const now = { ...early, thorough: true, checking: true };
+  await view.render(h(PermissionNotices, { binding: now }));
+  expect(view.host.querySelector("[role=status]")?.textContent).toContain("Still checking");
+  expect(view.host.querySelector("button")).toBeNull();
+  // It went as far as it can go, and must not start over for ever.
+  await view.render(h(PermissionNotices, { binding: { ...now, checking: false } }));
+  expect(early.checkRest).toHaveBeenCalledOnce();
+  await view.unmount();
+  for (const state of [{ online: false }, { busy: true }])
+    await (await mount(h(PermissionNotices, { binding: { ...early, ...state } }))).unmount();
+  expect(early.checkRest).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { saveData: true },
+  { effectiveType: "2g" },
+])("leaves checking the rest to the person when the connection asks for little: %o", async (connection) => {
+  Object.defineProperty(navigator, "connection", { value: connection, configurable: true });
+  const state = { ...binding(), truncated: true };
+  const notices = await mount(h(PermissionNotices, { binding: state }));
+  Reflect.deleteProperty(navigator, "connection");
+  expect(state.checkRest).not.toHaveBeenCalled();
+  await click(notices.host.querySelector("button") as HTMLButtonElement);
+  expect(state.checkRest).toHaveBeenCalledOnce();
+});
+
 it("names what a large pod's check left out and offers to check it", async () => {
-  const state = { ...binding(), truncated: true, unchecked: ["https://pod.test/docs/a/b"] };
+  const state = {
+    ...binding(),
+    truncated: true,
+    thorough: true,
+    unchecked: ["https://pod.test/docs/a/b"],
+  };
   const notices = await mount(h(PermissionNotices, { binding: state }));
   expect(notices.host.querySelector("[role=status]")?.textContent).toContain(
     "Not everything in docs was checked",
@@ -600,9 +679,6 @@ it("names what a large pod's check left out and offers to check it", async () =>
   expect(button.textContent).toBe("Check the rest");
   await click(button);
   expect(state.checkRest).toHaveBeenCalledOnce();
-  const busy = await mount(h(PermissionNotices, { binding: { ...state, checking: true } }));
-  expect(busy.host.textContent).toContain("Checking the rest of your pod");
-  expect(busy.host.querySelector("button")?.disabled).toBe(true);
 });
 
 it("shows the groups folder's public access as a note, with no switch and nothing to make private", async () => {
@@ -836,10 +912,60 @@ it("names the shared folder on each line, and in the control names when a type r
     [...view.host.querySelectorAll(".hm-permission-places")].map((node) => node.textContent),
   ).toEqual(["Work", "Lisbon"]);
   expect(
+    [...view.host.querySelectorAll(".hm-permission-places a")].map((node) =>
+      node.getAttribute("href"),
+    ),
+  ).toEqual(
+    ["Work", "Lisbon"].map(
+      (folder) => `/drive/f/${encodeRef(`https://pod.test/drive/${folder}/`)}`,
+    ),
+  );
+  expect(
     [...view.host.querySelectorAll('.hm-permission-lines [role="switch"]')].map((node) =>
       node.getAttribute("aria-label"),
     ),
   ).toEqual(["Files · Work for Bob", "Files · Lisbon for Bob"]);
+});
+
+it("opens shared items in the suite, including several on a line, only inside this storage", async () => {
+  const [first] = row.lines;
+  const [place] = first?.resources ?? [];
+  if (!first || !place) throw new Error("Missing place");
+  const storage = "https://pod.test/alice/";
+  const plan = `${storage}docs/plan.ttl`;
+  const resource = (url: string) => ({ ...place, url, isContainer: false });
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: {
+        ...row,
+        lines: [
+          { ...first, resources: [resource(plan)] },
+          {
+            ...first,
+            key: "both",
+            resources: [resource(`${storage}drive/start.txt`), resource(`${storage}drive/end.txt`)],
+          },
+          {
+            ...first,
+            key: "elsewhere",
+            resources: [resource("https://pod.test/alice-two/private.ttl")],
+          },
+        ],
+      },
+      binding: binding(),
+      storage,
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  const links = [...view.host.querySelectorAll(".hm-permission-lines a")];
+  expect(links.map((a) => a.getAttribute("href"))).toEqual([
+    `/docs/d/${encodeRef(plan)}`,
+    `/drive/p/${encodeRef(`${storage}drive/start.txt`)}`,
+    `/drive/p/${encodeRef(`${storage}drive/end.txt`)}`,
+  ]);
+  expect(links.map((a) => a.textContent)).toEqual(["plan", "start.txt", "end.txt"]);
 });
 
 it("changes a line's duration through the binding when expiry is supported", async () => {

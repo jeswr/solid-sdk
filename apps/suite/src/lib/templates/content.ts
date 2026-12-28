@@ -8,8 +8,10 @@ import {
   type TemplateBody,
   templatePreview,
 } from "@jeswr/suite-templates";
-import { generateHTML, generateJSON, getSchema, type JSONContent } from "@tiptap/react";
+import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import { baseExtensions } from "../../apps/docs/editor/extensions";
+import { embedFootnotes, footnotesOf, withoutSigns } from "../../apps/docs/lib/editor/footnotes";
+import { parseDocumentHtml } from "../../apps/docs/lib/editor/parse-html";
 import { buildDocument, parseDocument } from "../../apps/docs/lib/model/document";
 import { serializeTurtle } from "../../apps/docs/lib/model/rdf-io";
 import { notesExtensions } from "../../apps/notes/editor/extensions";
@@ -48,11 +50,11 @@ export async function prepareTemplateContent(
   const extensions =
     app === "docs" ? baseExtensions(session.fetch) : notesExtensions(session.fetch);
   const json = await assets.copyImages(
-    generateJSON(document.body, baseExtensions(session.fetch)),
+    parseDocumentHtml(document.body, baseExtensions(session.fetch)),
     imagesFrom,
   );
-  const node = getSchema(extensions).nodeFromJSON(json);
-  const body = generateHTML(json, extensions);
+  const node = getSchema(extensions).nodeFromJSON(withoutSigns(json));
+  const body = embedFootnotes(generateHTML(json, extensions), footnotesOf(json));
   return {
     body: await serializeTurtle(
       app === "docs"

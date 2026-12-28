@@ -9,6 +9,8 @@ export class DelayedDeletes {
   private pending = new Map<string, { commit: () => unknown; restore: () => void }>();
   /** Committed writes not yet landed, including those `flush` started; each resolves its outcome. */
   private writing = new Set<Promise<boolean>>();
+  /** Either the Undo window is open or a move to Trash still needs this page. */
+  hasWork = () => this.pending.size > 0 || this.writing.size > 0;
   /**
    * `commit` returns the write's outcome, or a promise of it, which `settle` waits for. Only
    * `true` counts as deleted: a commit that fails, keeps the task or returns nothing does not.
@@ -51,7 +53,7 @@ export class DelayedDeletes {
   settle = async (): Promise<boolean> => {
     let deleted = true;
     for (let round = 0; ; round++) {
-      if (!this.pending.size && !this.writing.size) return deleted;
+      if (!this.hasWork()) return deleted;
       if (round === SETTLE_ROUNDS) return false;
       this.flush();
       for (const outcome of await Promise.all(this.writing)) deleted &&= outcome;

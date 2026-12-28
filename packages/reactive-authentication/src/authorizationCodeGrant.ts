@@ -3,6 +3,7 @@ import type { CodeProvider } from "./CodeProvider.js";
 import { ensureDisposeSymbols } from "./disposeSymbols.js";
 import { withDPoPNonceRetry } from "./dpopNonce.js";
 import { clientAuthFor, expectedNonce, isEssMissingIssInteractionNeeded } from "./serverQuirks.js";
+import { assertTokenBound, validateAuthorizationResponse } from "./signInAnswer.js";
 import { assertSecureUrl, type HttpOptions, oauthOptions } from "./transport.js";
 
 export interface AuthorizationCodeGrantOptions {
@@ -27,6 +28,14 @@ export interface AuthorizationCodeGrantOptions {
 
   /** Apply the compatibility exceptions in `serverQuirks.ts` for the listed issuers. @defaultValue true */
   readonly serverQuirks?: boolean;
+
+  /**
+   * The application itself names the one authorization server its client is registered with, so no other server
+   * can take part in the sign-in. An answer without the RFC 9207 `iss` parameter is then accepted, unless the
+   * server's metadata announces it. Never set this for a provider that a person, a link or a profile can choose.
+   * @defaultValue false
+   */
+  readonly fixedAuthorizationServer?: boolean;
 
   /**
    * Try `prompt=none` first and fall back to an interactive attempt (OpenID Connect behaviour).
@@ -151,7 +160,10 @@ async function attempt(
     using response = await options.codeProvider.getCode(url, signal);
     const callback = new URL(response.value);
     assertRedirectUri(callback, options.redirectUri);
-    callbackParameters = oauth.validateAuthResponse(as, client, callback, state);
+    callbackParameters = validateAuthorizationResponse(as, client, callback, state, {
+      serverQuirks: options.serverQuirks ?? true,
+      fixedAuthorizationServer: options.fixedAuthorizationServer ?? false,
+    });
   }
 
   const requestOptions = {
@@ -161,7 +173,7 @@ async function attempt(
       ? {}
       : { additionalParameters: options.tokenParameters }),
   };
-  return await withDPoPNonceRetry(async () => {
+  const processed = await withDPoPNonceRetry(async () => {
     const response = await oauth.authorizationCodeGrantRequest(
       as,
       client,
@@ -178,6 +190,9 @@ async function attempt(
       requireIdToken: openid,
     });
   });
+  if (options.dpop !== undefined)
+    await assertTokenBound(as.issuer, processed, options.dpop, options.serverQuirks ?? true);
+  return processed;
 }
 
 /**

@@ -67,11 +67,14 @@ export function SlidePicture({
   alt,
   kind,
   mode,
+  onSize,
 }: {
   url: string;
   alt: string;
   kind: PictureKind;
   mode: PictureMode;
+  /** Told how large the picture is by itself, once it is known. */
+  onSize?: ((size: { width: number; height: number }) => void) | undefined;
 }) {
   const session = useContext(SlideSessionContext);
   const shared = useContext(SharedDeckContext);
@@ -126,6 +129,9 @@ export function SlidePicture({
         src={source}
         alt={mode === "thumbnail" ? "" : kind === "drawing" && title ? `Drawing: ${title}` : alt}
         className={kind === "drawing" ? "sld-drawing" : undefined}
+        onLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) => {
+          if (width && height) onSize?.({ width, height });
+        }}
         onError={() => setFailure("failed")}
       />
     );

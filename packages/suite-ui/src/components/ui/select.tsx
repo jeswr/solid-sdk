@@ -5,14 +5,23 @@
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
 import type * as React from "react";
+import { type BackLayerProps, useBackLayerRoot } from "../../lib/back-layer.js";
 import { DensityProvider, useDensity } from "../../lib/density.js";
 import { InertOutside } from "../../lib/inert-outside.js";
+import { screenEdges, underSystemBars } from "../../lib/screen-edges.js";
 import { cn } from "../../lib/utils.js";
 
-function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+function Select({
+  open,
+  defaultOpen,
+  onOpenChange,
+  backLayer,
+  ...props
+}: React.ComponentProps<typeof SelectPrimitive.Root> & BackLayerProps) {
+  const layer = useBackLayerRoot({ open, defaultOpen, onOpenChange, backLayer });
   return (
     <DensityProvider>
-      <SelectPrimitive.Root data-slot="select" {...props} />
+      <SelectPrimitive.Root data-slot="select" {...props} {...layer} />
     </DensityProvider>
   );
 }
@@ -54,7 +63,8 @@ function SelectTrigger({
 function SelectContent({
   className,
   children,
-  position = "item-aligned",
+  // Lying over its trigger, a list takes no notice of the system bars.
+  position = underSystemBars() ? "popper" : "item-aligned",
   align = "center",
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
@@ -63,6 +73,7 @@ function SelectContent({
       <SelectPrimitive.Content
         data-slot="select-content"
         data-density={useDensity()}
+        collisionPadding={screenEdges()}
         className={cn(
           "relative z-50 max-h-(--radix-select-content-available-height) min-w-[8rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border bg-popover text-popover-foreground           ",
           position === "popper" &&
@@ -109,14 +120,14 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm  select-none   data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        "relative flex w-full cursor-default items-center gap-2 rounded-sm py-1.5 pe-8 ps-2 text-sm  select-none   data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
         className,
       )}
       {...props}
     >
       <span
         data-slot="select-item-indicator"
-        className="absolute right-2 flex size-3.5 items-center justify-center"
+        className="absolute end-2 flex size-3.5 items-center justify-center"
       >
         <SelectPrimitive.ItemIndicator>
           <CheckIcon aria-hidden="true" strokeWidth={1.75} className="size-4" />

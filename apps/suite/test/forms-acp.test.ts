@@ -4,6 +4,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Audience } from "../src/apps/forms/lib/data/access";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { eraseForm, trashForm } from "../src/apps/forms/lib/data/remove";
 import { answersFolder, formDocument } from "../src/apps/forms/lib/form-url";
 import { buildForm } from "../src/apps/forms/lib/templates";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -13,7 +14,15 @@ import { ALICE, BOB, createWacPod, overAcp } from "./forms-pod";
 vi.mock("../src/lib/private-container", () => ({
   ownerOnlyContainers: () => ({ require: async () => {} }),
 }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+/** Folder rules changed elsewhere are seen two seconds later (see `createWacView`). */
+const later = () => {
+  const now = Date.now() + 2_000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+};
 
 const anyone: Audience = { kind: "anyone" };
 const TTL = { "content-type": "text/turtle" };
@@ -46,8 +55,29 @@ async function setup({
   const { model } = await store.create(
     buildForm("https://x.example/new.ttl#form", { label: "Tea" }, [["text", "Name", {}]]),
   );
-  return { access, shape: model.shape, visitor: pod.as(), server, alice };
+  return { access, store, pod: pod.pod, shape: model.shape, visitor: pod.as(), server, alice };
 }
+
+it("keeps notes added to a closed answers folder after deletion", async () => {
+  const library = await setup();
+  const { access, store, shape, pod } = library;
+  await access.open(shape, anyone);
+  const form = await store.read(formDocument(shape));
+  const { stored } = await trashForm(library, form);
+  const folder = answersFolder(shape);
+  const note = `${folder}notes.txt`;
+  await pod.fetch(note, {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body: "Notes",
+  });
+  const kept: string[] = [];
+  await eraseForm(library, stored, (urls) => kept.push(...urls));
+  expect(pod.has(form.url)).toBe(false);
+  expect(await (await pod.fetch(note)).text()).toBe("Notes");
+  expect(pod.has(folder)).toBe(true);
+  expect(kept).toEqual(expect.arrayContaining([note, folder]));
+});
 
 it("opens a form for answers that only its owner can read, and closes it", async () => {
   const { access, shape, visitor } = await setup();
@@ -116,6 +146,7 @@ it("says so when the folder forms are kept in is what is shared", async () => {
         acl:mode acl:Read.`,
   });
   expect(shared.ok).toBe(true);
+  later();
   await expect(access.close(shape)).rejects.toMatchObject({ problem: "folder-shared" });
 });
 
@@ -126,6 +157,7 @@ it("takes a form for open when its answers folder can't be looked for either", a
   });
   await access.open(shape, anyone);
   Object.assign(server, { above: 404, asked: false });
+  later();
   // The server stops answering once it has shown that everyone can read the pod.
   gone = () => server.asked;
   await expect(access.read(shape)).rejects.toMatchObject({ problem: "unknown" });

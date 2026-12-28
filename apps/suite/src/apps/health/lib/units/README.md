@@ -19,11 +19,11 @@ const reading = normaliseObservation({
 
 | Measure | Canonical unit | Accepted UCUM codes |
 | --- | --- | --- |
-| `mass` | `kg` | `kg`, `g`, `mg`, `[lb_av]`, `[oz_av]` |
+| `mass` | `kg` | `kg`, `g`, `mg`, `[lb_av]`, `[oz_av]`, `[stone_av]` |
 | `length`, `distance` | `m` | `mm`, `cm`, `m`, `km`, `[in_i]`, `[ft_i]`, `[yd_i]`, `[mi_i]` |
 | `temperature` | `Cel` | `Cel`, `[degF]`, `K` |
 | `blood-glucose` | `mmol/L` | `mg/dL`, `mmol/L` |
-| `blood-pressure` | `mm[Hg]` | `mm[Hg]` |
+| `blood-pressure` | `mm[Hg]` | `mm[Hg]`, `kPa` |
 | `energy` | `kJ` | `J`, `kJ`, `kcal` |
 | `duration` | `s` | `ms`, `s`, `min`, `h`, `d` |
 
@@ -37,7 +37,7 @@ conversions. This is a bounded UCUM subset, not a general UCUM parser.
 
 `convertUnit(value, from, to, measure)` requires the measure explicitly, checks both
 units against it, and returns a number without display rounding. Length and distance
-share the same dimension. Blood pressure supports scalar mmHg values (e.g. systolic
+share the same dimension. Blood pressure supports scalar mmHg and kPa values (e.g. systolic
 and diastolic as separate observations); it does not parse `120/80` strings.
 Temperature conversions are affine absolute scales, not temperature differences.
 This library performs algebraic conversion of signed scalar values, not clinical
@@ -45,6 +45,7 @@ plausibility checks or interpretation; callers validate the measurement domain.
 
 The scale table stores integer ratios: 1 international pound = 0.45359237 kg,
 1 international inch = 0.0254 m, 1 international mile = 1609.344 m,
+1 stone = 14 pounds, 1 conventional millimetre of mercury = 133.322387415 Pa,
 1 thermochemical kcal = 4.184 kJ, and 1 day = 86400 elapsed seconds. Temperature
 uses the exact Celsius/Kelvin offset 273.15 and Fahrenheit formula `(F - 32) × 5/9`.
 These definitions follow the [UCUM specification](https://ucum.org/ucum).

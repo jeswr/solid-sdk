@@ -15,15 +15,55 @@ const root = "https://pod.example/";
 const lost = new Error("connection reset");
 const unavailable = (method: string, url: string) =>
   new StorageError("network", { status: 503, method, url });
+/** Requests to the pod so far, and those not answered yet. */
+let [asked, waiting] = [0, 0];
+function watched(pod: StorageClient): StorageClient {
+  return Object.fromEntries(
+    Object.entries(pod).map(([name, member]) => [
+      name,
+      typeof member !== "function"
+        ? member
+        : (...args: unknown[]) => {
+            const answer = (member as (...args: unknown[]) => unknown)(...args);
+            if (!(answer instanceof Promise)) return answer;
+            asked++;
+            waiting++;
+            return answer.finally(() => {
+              waiting--;
+            });
+          },
+    ]),
+  ) as unknown as StorageClient;
+}
+/** Until the pod has had no request for a while: a fixed wait was too short on a busy machine. */
 async function settle() {
-  for (let turn = 0; turn < 40; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let quiet = 0, seen = asked; quiet < 40; quiet++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (waiting || asked !== seen) quiet = 0;
+    seen = asked;
+  }
 }
 const flight = { kind: "FlightReservation", number: "EX 9", provider: "Example Air" } as const;
 const stay = { kind: "LodgingReservation", title: "Casa Azul" } as const;
 
+/** Stops the store at its next `method`; what is returned lets it go on. */
+function hold(storage: StorageClient, pod: StorageClient, method: "write" | "list" | "delete") {
+  let go = () => {};
+  const gate = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  const original = pod[method] as (...args: unknown[]) => Promise<unknown>;
+  const held = vi.fn(async (...args: unknown[]) => {
+    await gate;
+    return original(...args);
+  });
+  Object.assign(storage, { [method]: held });
+  return { go, held };
+}
+
 /** A trip with two bookings, opened by one page; `other` is the same pod on another device. */
 async function setup(protocol: "solid" | "lws" = "solid", kept?: Partial<Trip>) {
-  const pod = createMemoryStorage({ protocol, root });
+  const pod = watched(createMemoryStorage({ protocol, root }));
   const storage: StorageClient = { ...pod };
   const open = (client: StorageClient) =>
     createTripsStore({
@@ -128,20 +168,6 @@ describe.each(["solid", "lws"] as const)("undo on a %s pod", (protocol) => {
 // The deletion used to run to its end first: until Undo had written the booking again it was only on
 // the page, and closing the page lost it although it was on screen.
 describe("undo while the deletion is still on its way", () => {
-  /** Stops the store at its next `method`; what is returned lets it go on. */
-  function hold(storage: StorageClient, pod: StorageClient, method: "write" | "list" | "delete") {
-    let go = () => {};
-    const gate = new Promise<void>((resolve) => {
-      go = resolve;
-    });
-    const original = pod[method] as (...args: unknown[]) => Promise<unknown>;
-    const held = vi.fn(async (...args: unknown[]) => {
-      await gate;
-      return original(...args);
-    });
-    Object.assign(storage, { [method]: held });
-    return { go, held };
-  }
   // The trip without its booking is being saved, or the other trips are being checked for it.
   it.each(["write", "list"] as const)("keeps the booking's document (%s)", async (method) => {
     const { pod, storage, state, failure, trip, booking, stored } = await setup();
@@ -187,9 +213,9 @@ describe("undo while the deletion is still on its way", () => {
     undo();
     go();
     await settle();
-    // The trip's own document had gone, and it has a new one. Its bookings never left.
+    // The trip's own document had gone, and is back where it was. Its bookings never left.
     expect(held).toHaveBeenCalledOnce();
-    expect(trip().id).not.toBe(id);
+    expect(trip().id).toBe(id);
     expect(trip().reservations).toContain(kept);
     expect(await stored()).toEqual(whole);
     expect(failure).not.toHaveBeenCalled();
@@ -328,19 +354,25 @@ describe("undo", () => {
     expect(await stored()).toEqual(whole);
   });
   it("says where a booking is that it kept but can't put back without its trip", async () => {
-    const { state, failure, trip, booking, stored } = await setup();
+    const { pod, storage, state, failure, trip, booking, stored } = await setup();
     const { id } = trip();
+    // Undo is pressed while the booking is off its trip and not deleted yet.
+    const { go, held } = hold(storage, pod, "list");
     const one = state.removeBooking(booking("Casa Azul").id, id);
     const all = state.removeTrip(id);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(held).toHaveBeenCalled());
     one();
+    go();
+    // Putting it back takes more turns on a busy machine than `settle` waits for.
+    await vi.waitFor(async () =>
+      expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] }),
+    );
     await settle();
     expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] });
     expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("in Drive"));
     all();
     one();
-    await settle();
-    expect(await stored()).toEqual(whole);
+    await vi.waitFor(async () => expect(await stored()).toEqual(whole));
   });
   it("adds nothing while it can't tell what an earlier try put back", async () => {
     const { pod, storage, state, trip, booking, stored } = await setup();

@@ -42,6 +42,47 @@ const KINDS: readonly { label: string; folder?: string; classes: readonly string
       (name) => NS.HEALTH + name,
     ),
   },
+  // Other apps' things, by the suite's own folder names. A label says how a folder is laid out
+  // where that saves the model from looking.
+  { label: "bank accounts", folder: "money/accounts/", classes: [] },
+  {
+    label: "spending and income, one file for each month",
+    folder: "money/transactions/",
+    classes: [],
+  },
+  { label: "budgets", folder: "money/budgets/", classes: [] },
+  { label: "email", folder: "mail/", classes: [`${NS.SCHEMA}EmailMessage`] },
+  {
+    label: "chat conversations",
+    folder: "chat/rooms/",
+    classes: [`${NS.POD_CHAT}ChatRoom`, `${NS.MEETING}LongChat`],
+  },
+  { label: "trips and bookings", folder: "trips/", classes: [`${NS.SCHEMA}Trip`] },
+  { label: "events to go to or host", folder: "events/", classes: [] },
+  { label: "journal", folder: "journal/", classes: ["https://jeswr.org/ns/journal#Entry"] },
+  { label: "recipes", folder: "recipes/", classes: [`${NS.SCHEMA}Recipe`] },
+  {
+    label: "spreadsheets",
+    folder: "sheets/",
+    classes: [`${NS.SCHEMA}SpreadsheetDigitalDocument`],
+  },
+  {
+    label: "presentations",
+    folder: "slides/",
+    classes: [`${NS.SCHEMA}PresentationDigitalDocument`],
+  },
+  { label: "passports, cards and memberships", folder: "wallet/", classes: [] },
+  { label: "saved places", folder: "places/", classes: [] },
+  { label: "photos and albums", folder: "photos/", classes: [`${NS.SCHEMA}ImageGallery`] },
+  {
+    label: "films, series and books, and when they were finished",
+    folder: "media/",
+    classes: ["https://jeswr.org/ns/media-log#LogEntry"],
+  },
+  { label: "music", folder: "music/", classes: [] },
+  { label: "whiteboards", folder: "whiteboards/", classes: [] },
+  { label: "published pages", folder: "publish/", classes: [] },
+  { label: "forms and their answers", folder: "forms/", classes: [] },
   { label: "books", folder: "media/books/", classes: [`${NS.SCHEMA}Book`] },
   { label: "work and education", folder: "work/", classes: [`${NS.SCHEMA}OrganizationRole`] },
 ];
@@ -81,6 +122,11 @@ export async function appPlaces(
     if (places.size < MAX_PLACES && PLAIN.test(url) && isWithinPodScope(root, url))
       places.set(`${label} ${url}`, { label, url });
   };
+  const exists = (url: string) =>
+    storage.head(url).then(
+      () => true,
+      () => false,
+    );
   const { dataset } = await storage.readRdf(privateTypeIndex, {
     revalidate: true,
     maxBytes: MAX_INDEX_BYTES,
@@ -101,22 +147,27 @@ export async function appPlaces(
   }
   const found = await Promise.all(
     [...places].map(async ([key, { url }]) => {
-      const exists = await storage.head(url).then(
-        () => true,
-        () => false,
-      );
-      return exists ? [] : [key];
+      return (await exists(url)) ? [] : [key];
     }),
   );
   for (const key of found.flat()) places.delete(key);
-  const known = new Set([...places.values()].map(({ label }) => label));
+  const known = new Set([...places.values()].map(({ url }) => url));
   const folders = new Set<string>();
   for await (const entry of storage.listAll(root, { maxBytes: MAX_INDEX_BYTES }))
     if (entry.kind === "container") folders.add(entry.url);
-  for (const { label, folder } of KINDS)
-    if (folder && !known.has(label) && folders.has(new URL(folder, root).href))
-      add(label, new URL(folder, root).href);
-  return [...places.values()];
+  const usual = await Promise.all(
+    KINDS.map(async ({ label, folder }) => {
+      if (!folder) return undefined;
+      const url = new URL(folder, root).href;
+      if (known.has(url)) return undefined;
+      const app = new URL(`${folder.split("/")[0]}/`, root).href;
+      if (!folders.has(app)) return undefined;
+      // The root lists only the app's own folder.
+      return url === app || (await exists(url)) ? { label, url } : undefined;
+    }),
+  );
+  // The limit is for what the index lists: an app's own folder is always named.
+  return [...places.values(), ...usual.filter((place) => place !== undefined)];
 }
 
 /** The facts the model needs for one answer. The date changes daily, so it comes last. */

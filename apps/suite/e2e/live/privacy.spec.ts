@@ -2,13 +2,22 @@
 // Who can read what the apps save, asked of a real server by someone who isn't signed in. The pod
 // here lets anyone read whatever is put in it unless a folder says otherwise.
 import type { BrowserContext, Page } from "@playwright/test";
-import { expect, openToEveryone, type SignedIn, settled, signedIn, test } from "./people";
+import {
+  describePage,
+  expect,
+  onWrite,
+  openToEveryone,
+  type SignedIn,
+  settled,
+  signedIn,
+  test,
+} from "./people";
 
 test.describe.configure({ mode: "serial" });
 // These open a folder with a WAC rule and expect a folder's own rule to close it. On ACP the rules
 // of the folders above always add up, so an app cannot close it: pod-access refuses instead
-// (packages/pod-access/src/owner-only.test.ts, "rules above a CSS-dialect ACP pod").
-test.skip(/^acp/.test(process.env.SUITE_CSS_ACCESS ?? ""), "opens the pod with a WAC rule");
+// (packages/pod-access/src/owner-only.test.ts, "rules above a CSS-dialect ACP pod"), and
+// playwright.live.config.ts leaves this file out there.
 
 const mailbox = {
   name: "post.mbox",
@@ -17,7 +26,7 @@ const mailbox = {
     "From a@example.org Tue Dec 01 09:00:00 2026\r\nFrom: a@example.org\r\nTo: robin@example.com\r\nSubject: Results\r\nMessage-ID: <results@example.org>\r\n\r\nBody\r\n",
   ),
 };
-const button = (page: Page, name: string) =>
+const button = (page: Page, name: string | RegExp) =>
   page.getByRole("button", { name, exact: true }).first();
 
 /** Save one thing in each app that supports it here, the way a person would. */
@@ -56,17 +65,43 @@ const SAVE: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.locator(".wb-svg")).toBeVisible();
   },
   "contacts/": async (page) => {
-    await page.goto("/contacts");
-    await button(page, "Create address book").click();
-    await expect(
-      page.getByRole("link", { name: "New contact", exact: true }).first(),
-    ).toBeVisible();
+    await page.goto("/contacts/new");
+    await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Dr Wren");
+    await button(page, "Save contact").click();
+    await expect(page.getByRole("heading", { name: "Dr Wren", exact: true })).toBeVisible();
   },
   "mail/": async (page) => {
     await page.goto("/mail/import");
     await page.getByLabel("Mailbox file", { exact: true }).setInputFiles(mailbox);
     await button(page, "Import mailbox").click();
     await expect(page.getByRole("link", { name: "Open Inbox", exact: true })).toBeVisible();
+  },
+  "health/": async (page) => {
+    await page.goto("/health/m/weight");
+    await button(page, "Add weight").click();
+    const sheet = page.getByRole("dialog");
+    await sheet.getByLabel("Value", { exact: true }).fill("71");
+    await sheet.getByRole("button", { name: "Save measurement" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(button(page, /^Actions for 71 (?:kg|lb)/)).toBeVisible();
+  },
+  "money/": async (page) => {
+    await page.goto("/money/import");
+    await button(page, "Create an account").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Account name", { exact: true }).fill("Savings");
+    await dialog.getByLabel("Opening balance", { exact: true }).fill("120");
+    await dialog.getByLabel("Opening date", { exact: true }).fill("2026-12-01");
+    await dialog.getByRole("button", { name: "Add account", exact: true }).click();
+    await expect(dialog).toBeHidden();
+  },
+  "wallet/": async (page) => {
+    await page.goto("/wallet?view=new&type=loyalty");
+    const add = page.getByRole("dialog");
+    await add.getByLabel("Name for this card", { exact: true }).fill("Home cover");
+    await add.getByLabel("Card number", { exact: true }).fill("HOME-2041");
+    await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
+    await expect(button(page, "Home cover")).toBeVisible();
   },
 };
 
@@ -76,6 +111,11 @@ test.beforeAll(async ({ browser }) => {
   robin = await signedIn(browser, "Privacy");
   await openToEveryone(browser, robin.person, robin.person.storage);
   stranger = await browser.newContext({ ignoreHTTPSErrors: true });
+});
+// biome-ignore lint/correctness/noEmptyPattern: Playwright takes only this way to ask for the info.
+test.afterEach(async ({}, info) => {
+  if (info.status !== info.expectedStatus)
+    for (const page of robin.context.pages()) await describePage(page);
 });
 test.afterAll(async () => {
   await robin?.context.close();
@@ -96,11 +136,23 @@ test("each app's folder, and the list of what you keep, is yours alone from the 
   // The pod really is open: only what the apps do keeps their folders closed.
   expect(await strangerGets(robin.person.storage)).toBe(200);
   const page = await robin.context.newPage();
+  const written = new Set<string>();
+  await onWrite(page, ({ method, url }) => {
+    if (method === "PUT") written.add(url);
+    return "send";
+  });
   for (const [folder, save] of Object.entries(SAVE)) {
     await test.step(folder, async () => {
+      written.clear();
       await save(page);
       await settled(page);
+      const saved = new Set(
+        [...written].filter((url) => url.startsWith(robin.person.storage + folder)),
+      );
       expect(await strangerGets(robin.person.storage + folder)).toBe(401);
+      // The documents too, by address: a folder can be closed while one inside it is open.
+      expect(saved.size).toBeGreaterThan(0);
+      for (const url of saved) expect(await strangerGets(url), url).toBe(401);
       await expect(page.getByText(/can read your|couldn't check who can read/i)).toHaveCount(0);
     });
   }

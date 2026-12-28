@@ -2,7 +2,7 @@
 "use client";
 /**
  * Fits the bundled app to the phone around it: the system bars follow the app's theme, the back
- * button closes what is open, the tab bar makes room for the keyboard, and a link or shortcut
+ * button (on iPhone, a swipe from the edge) closes what is open, the tab bar makes room for the keyboard, and a link or shortcut
  * into the running app moves it without a reload.
  */
 import { isNativeApp, platform } from "@jeswr/suite-native";
@@ -13,7 +13,8 @@ import { leaveByBack } from "@/shell/lib/leave-warning";
 import { useAccounts } from "@/shell/session/accounts-provider";
 import { startPageFor } from "@/shell/settings/start-page";
 import { useShellNavigate } from "@/shell/shell-link";
-import { backStep, closeTopLayer, topLayer } from "./back";
+import { backStep, closeTopLayer, whenIgnored } from "./back";
+import { watchEdgeSwipe } from "./edge-swipe";
 import { trackKeyboard } from "./keyboard";
 import { LeaveDialog } from "./leave-dialog";
 
@@ -55,7 +56,32 @@ export function PhoneChrome() {
       });
   }, [resolvedTheme]);
 
-  useEffect(() => (isNativeApp() ? trackKeyboard() : undefined), []);
+  // On a computer a window made shorter while typing would look like a keyboard.
+  useEffect(
+    () =>
+      isNativeApp() || window.matchMedia("(pointer: coarse)").matches ? trackKeyboard() : undefined,
+    [],
+  );
+
+  /** With nothing open: goes back, or to the start page, or calls `leave` from the first page. */
+  const goBack = useRef((canGoBack: boolean, leave: () => void) => {
+    const { pathname, navigate, accountId } = latest.current;
+    const startPage = startPageFor(accountId);
+    const step = backStep({ pathname, startPage, canGoBack, signedIn: !!accountId });
+    if (step === "leave") leave();
+    else if (step === "back") leaveByBack();
+    else navigate(startPage);
+  }).current;
+
+  useEffect(() => {
+    if (platform() !== "ios") return;
+    // Only the Home indicator leaves an iPhone app.
+    return watchEdgeSwipe(() => {
+      // The history's length also counts the pages that going back has left ahead.
+      const canGoBack = window.navigation?.canGoBack ?? window.history.length > 1;
+      return closeTopLayer() ?? goBack(canGoBack, () => {});
+    });
+  }, [goBack]);
 
   useEffect(() => {
     if (platform() !== "android") return;
@@ -69,15 +95,10 @@ export function PhoneChrome() {
           const layer = closeTopLayer();
           if (layer) {
             // A question that Escape cannot dismiss would swallow every press: leave instead.
-            setTimeout(() => topLayer() === layer && leave(), 400);
+            whenIgnored(layer, leave);
             return;
           }
-          const { pathname, navigate, accountId } = latest.current;
-          const startPage = startPageFor(accountId);
-          const step = backStep({ pathname, startPage, canGoBack, signedIn: !!accountId });
-          if (step === "leave") leave();
-          else if (step === "back") leaveByBack();
-          else navigate(startPage);
+          goBack(canGoBack, leave);
         });
         stop = () => listener.remove();
         if (!live) await stop();
@@ -89,7 +110,7 @@ export function PhoneChrome() {
       live = false;
       void stop?.().catch(() => undefined);
     };
-  }, []);
+  }, [goBack]);
 
   useEffect(() => {
     if (!isNativeApp()) return;

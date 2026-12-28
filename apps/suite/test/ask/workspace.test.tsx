@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import type { AnswerModel, PodItem } from "@jeswr/pod-ask";
+import { toast } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -37,7 +39,7 @@ vi.mock("@/lib/session/pod-session", () => ({
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => mocks.connection }));
 vi.mock("../../src/apps/ask/lib/pod-items", () => ({ readPodItems: mocks.read }));
-vi.mock("../../src/apps/ask/lib/demo-health", () => ({ fillDemoHealth: async () => {} }));
+vi.mock("../../src/apps/ask/lib/demo-samples", () => ({ fillDemoSamples: async () => {} }));
 
 import { AskApp, AskWorkspace } from "../../src/apps/ask/components/ask-app";
 import { AskModelError } from "../../src/apps/ask/lib/model";
@@ -91,7 +93,10 @@ async function ask(question: string) {
   fireEvent.change(box(), { target: { value: question } });
   await act(async () => fireEvent.keyDown(box(), { key: "Enter" }));
 }
+const touch = vi.fn(() => false);
 beforeEach(() => {
+  touch.mockReturnValue(false);
+  vi.stubGlobal("matchMedia", () => ({ matches: touch() }));
   mocks.connection = "online";
   mocks.read.mockReset();
   history.replaceState(null, "", "/ask");
@@ -122,6 +127,77 @@ it("keeps the question in the address, where no server sees it", async () => {
   expect(location.pathname + location.search).toBe("/ask");
   expect(decodeURIComponent(location.hash)).toBe("#q=When does my passport expire?");
 });
+it("gives each question its own address, so that Back goes to the one before", async () => {
+  await open();
+  const shown = () => screen.queryByRole("region", { name: "Answer" })?.textContent ?? "";
+  await ask("When does my passport expire?");
+  await ask("garden");
+  const back = async () => {
+    await act(async () => {
+      history.back();
+      await new Promise((done) => addEventListener("popstate", done, { once: true }));
+    });
+  };
+  await back();
+  expect(box().value).toBe("When does my passport expire?");
+  expect(shown()).toContain("14 August 2028");
+  await back();
+  expect(box().value).toBe("");
+  expect(screen.getByRole("region", { name: "Questions to try" })).toBeTruthy();
+  // Going to another page is not a question.
+  await ask("When does my passport expire?");
+  history.replaceState(null, "", "/home");
+  await act(async () => dispatchEvent(new PopStateEvent("popstate")));
+  expect(shown()).toContain("14 August 2028");
+});
+it("shows a follow-up as the whole question, there and in every link", async () => {
+  await open();
+  await ask("Which tasks are due this week?");
+  await ask("And next week?");
+  const asked = decodeURIComponent(location.hash.slice(3));
+  expect(asked).toBe("Which tasks are due next week?");
+  expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain(asked);
+  expect(screen.getByRole("link", { name: "Ask your agent instead" }).getAttribute("href")).toBe(
+    `/agent/chat#q=${encodeURIComponent(asked)}`,
+  );
+});
+it("makes room for the next question: selected after Enter, and cleared with a button", async () => {
+  await open();
+  expect(screen.queryByRole("button", { name: "Clear the question" })).toBeNull();
+  await ask("When does my passport expire?");
+  expect([box().selectionStart, box().selectionEnd]).toEqual([0, box().value.length]);
+  fireEvent.click(button("Clear the question"));
+  expect(box().value).toBe("");
+  expect(document.activeElement).toBe(box());
+  expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain("14 August 2028");
+});
+it("puts the phone's keyboard away for the answer, and selects the question after that", async () => {
+  touch.mockReturnValue(true);
+  await open();
+  box().focus();
+  await ask("When does my passport expire?");
+  expect(document.activeElement).not.toBe(box());
+  act(() => box().focus());
+  expect([box().selectionStart, box().selectionEnd]).toEqual([0, box().value.length]);
+});
+it("copies the answer, and says so when it can't", async () => {
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("no"));
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  const [done, failed] = [vi.spyOn(toast, "success"), vi.spyOn(toast, "error")];
+  try {
+    await open();
+    await ask("unicorn astrophysics");
+    expect(screen.queryByRole("button", { name: "Copy the answer" })).toBeNull();
+    await ask("When does my passport expire?");
+    await act(async () => fireEvent.click(button("Copy the answer")));
+    expect(writeText).toHaveBeenCalledWith("“Passport” expires on Monday 14 August 2028.");
+    expect(done).toHaveBeenCalledWith("Answer copied");
+    await act(async () => fireEvent.click(button("Copy the answer")));
+    expect(failed).toHaveBeenCalledWith(expect.stringContaining("Select it"));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 it("links the question to the agent, and shows a source in Drive when no app opens it", async () => {
   await open();
   await ask("Where is lavender & co?");
@@ -131,6 +207,71 @@ it("links the question to the agent, and shows a source in Drive when no app ope
   expect(screen.getByRole("link", { name: /Garden/ }).getAttribute("href")).toMatch(
     /^\/drive\/p\//,
   );
+});
+it("separates a booking from a price and explains what the agent will receive", async () => {
+  const mail = make("email", "mail", "Roof repair", {
+    from: "Valley Roofing",
+    date: "2026-12-20T13:00:00Z",
+    text: "The roof repair is booked for the 15th at 10am.",
+  });
+  const query = "How much is the roof repair?";
+  await open({}, { items: [mail] });
+  await ask(query);
+  const answer = screen.getByRole("region", { name: "Answer" }).textContent;
+  expect(answer).not.toContain("10am");
+  expect(answer).toMatch(/can't|couldn't|nothing|didn't|found no/iu);
+  const link = screen.getByRole("link", { name: "Ask your agent instead" });
+  expect(link.getAttribute("href")).toBe(`/agent/chat#q=${encodeURIComponent(query)}`);
+  expect(
+    screen.getByText("Only your question opens in Chat. You choose whether to send it."),
+  ).toBeTruthy();
+});
+it("shows a changed time with both sources, without the email sign-off", async () => {
+  const checkup = make("event", "calendar", "Dentist check-up", {
+    start: "2027-01-13T12:00:00Z",
+    end: "2027-01-13T12:30:00Z",
+  });
+  const mail = make("email", "mail", "Your check-up", {
+    from: "Firbank Dental",
+    date: "2026-12-22T13:00:00Z",
+    text: "Your check-up has been moved to Monday 18 January at 3pm.\nBest wishes,\nRose, Reception",
+  });
+  await open({}, { items: [checkup, mail] });
+  await ask("When is my dentist check-up?");
+  const answer = screen.getByRole("region", { name: "Answer" }).textContent;
+  expect(answer).toContain("13 January");
+  expect(answer).toContain("18 January");
+  expect(answer).not.toContain("Rose, Reception");
+  expect(screen.getByRole("link", { name: /Dentist check-up/ })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Your check-up/ })).toBeTruthy();
+});
+it("shows one invoice job and never treats a discount as the latest pay", async () => {
+  const rows = [
+    ["A1", "Bishop Hall", "Lift repair", "£450.00", "Yes"],
+    ["A2", "River House", "Boiler repair", "£132.50", "No"],
+  ];
+  const bill = (title: string, value: number) =>
+    make("transaction", "money", title, {
+      amount: { value, currency: "GBP" },
+      part: { payment: "urn:groceries" },
+      date: "2026-12-20",
+    });
+  const sheet = make("sheet", "sheets", "Invoices", {
+    text: rows.map((row) => row.join(", ")).join("\n"),
+    tables: [{ columns: ["Invoice", "Customer", "Job", "Amount", "Paid"], rows }],
+  });
+  const earnings = make("transaction", "money", "Mill Studio", {
+    date: "2026-12-10",
+    amount: { value: 540, currency: "GBP" },
+  });
+  await open({}, { items: [sheet, bill("Food", -50), bill("Discount", 12), earnings] });
+  const answer = () => screen.getByRole("region", { name: "Answer" }).textContent;
+  await ask("How much is the boiler?");
+  expect(answer()).toContain("£132.50");
+  expect(answer()).not.toMatch(/Lift repair|£450/);
+  await ask("When was I last paid?");
+  expect(answer()).toContain("£540.00");
+  expect(answer()).not.toContain("£12");
 });
 it("sends with Enter and the button, and adds a line with Shift+Enter or while composing", async () => {
   const { controller } = await open();
@@ -171,7 +312,7 @@ it("says plainly when nothing matches, and what to try", async () => {
   expect(
     within(screen.getByRole("region", { name: "Ask next" })).getAllByRole("button").length,
   ).toBeGreaterThan(0);
-  await act(async () => controller.ask("passport", true, true, "notes"));
+  await act(async () => controller.ask("passport", true, true, { scope: "notes" }));
   expect(answer.textContent).toContain("Only Notes was searched.");
 });
 it("renders text from the pod as text", async () => {
@@ -336,4 +477,26 @@ it("answers the question in the address again after coming back from a source", 
     render(<AskApp />);
   });
   expect(box().value).toBe("");
+});
+
+it("opens the app that can do what Ask only answers questions about", async () => {
+  await open();
+  fireEvent.change(box(), { target: { value: "Remind me to call Dana" } });
+  fireEvent.submit(box().form as HTMLFormElement);
+  const answer = screen.getByRole("region", { name: "Answer" });
+  expect(within(answer).getByRole("link", { name: "Open Tasks" }).getAttribute("href")).toBe(
+    "/tasks",
+  );
+  // It was understood, so other words are no help.
+  expect(answer.textContent).not.toContain("Try a name");
+});
+
+it("gives no advice on wording when the answer is that there is nothing", async () => {
+  await open();
+  fireEvent.change(box(), { target: { value: "Do I have any trips in May?" } });
+  fireEvent.submit(box().form as HTMLFormElement);
+  const answer = screen.getByRole("region", { name: "Answer" });
+  expect(answer.textContent).toContain("no trips");
+  expect(answer.textContent).not.toContain("Try a name");
+  expect(within(answer).queryByRole("link")).toBeNull();
 });

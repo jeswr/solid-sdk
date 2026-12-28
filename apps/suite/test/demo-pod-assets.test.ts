@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIN_SONG_SECONDS, songBytes, songMarker } from "@/apps/music/demo/songs/spec";
 import { assetMarker, assetOf, storedSize } from "@/lib/demo-pod/assets";
@@ -69,8 +70,43 @@ describe("demo assets", () => {
     const url = `${root}a/b.wav`;
     const head = await pod.fetch(url, { method: "HEAD" });
     expect(head.headers.get("content-length")).toBe(String(songBytes(song)));
+    const copy = await pod.fetch(url, { headers: { "X-Solid-Demo-Copy": "stored" } });
+    expect(copy.headers.get("content-length")).toBe(String(songMarker(song).byteLength));
+    expect(copy.headers.get("etag")).toBe(head.headers.get("etag"));
+    expect(new Uint8Array(await copy.arrayBuffer())).toEqual(songMarker(song));
+    for (const known of ["*", head.headers.get("etag") ?? ""]) {
+      const same = await pod.fetch(url, {
+        headers: { "If-None-Match": known, "X-Solid-Demo-Copy": "stored" },
+      });
+      expect(same.status).toBe(304);
+      expect(same.body).toBeNull();
+    }
     const wav = new Uint8Array(await (await pod.fetch(url)).arrayBuffer());
     expect(wav.byteLength).toBe(songBytes(song));
     expect(new TextDecoder().decode(wav.subarray(0, 4))).toBe("RIFF");
+  });
+
+  it("keeps a copy of a composed song as the song, and a changed one as it is", async () => {
+    const song = { style: "garden", seed: 8, seconds: MIN_SONG_SECONDS } as const;
+    const pod = createDemoPod({
+      root,
+      seed: [{ path: "a/b.wav", body: songMarker(song), contentType: "audio/wav" }],
+    });
+    const put = (name: string, body: Uint8Array<ArrayBuffer>) =>
+      pod.fetch(`${root}a/${name}`, {
+        method: "PUT",
+        headers: { "content-type": "audio/wav" },
+        body,
+      });
+    const wav = new Uint8Array(await (await pod.fetch(`${root}a/b.wav`)).arrayBuffer());
+    expect((await put("copy.wav", wav)).status).toBe(201);
+    const changed = wav.slice();
+    changed[changed.length - 1] = (changed.at(-1) as number) ^ 1;
+    expect((await put("changed.wav", changed)).status).toBe(201);
+    const stored = new Map(pod.snapshot().resources);
+    expect(stored.get(`${root}a/copy.wav`)?.body).toEqual(songMarker(song));
+    expect(stored.get(`${root}a/changed.wav`)?.body.byteLength).toBe(wav.byteLength);
+    const copy = new Uint8Array(await (await pod.fetch(`${root}a/copy.wav`)).arrayBuffer());
+    expect(Buffer.compare(copy, wav)).toBe(0);
   });
 });

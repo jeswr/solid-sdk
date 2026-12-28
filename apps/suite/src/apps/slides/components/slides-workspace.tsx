@@ -13,17 +13,21 @@ import {
   DialogTitle,
   ErrorState,
   LoadingSkeleton,
+  toast,
 } from "@jeswr/suite-ui";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { deckFromSearch, deckHref } from "../lib/deck-link";
+import { downloadMarkdown } from "../lib/export";
 import { UNTITLED } from "../lib/templates";
 import { type SlidesOpening, useSlides } from "../state/slides-context";
 import { DeckEditor } from "./deck-editor";
 import { DeckLibrary } from "./deck-library";
 import { OpenDeck, Opening } from "./open-deck";
+import { copyDeckPictures } from "./use-copy-deck";
 
 const open = (url: string) => history.pushState(null, "", deckHref(url));
 const close = () => history.pushState(null, "", "/slides");
@@ -69,7 +73,7 @@ export function SlidesWorkspace({ opening }: { opening?: SlidesOpening | undefin
           {opening ? <LibraryOpening {...opening} /> : <DeckLibrary onOpen={open} />}
         </AppFrame>
       )}
-      {!opening && <ConflictDialog />}
+      {!opening && <ConflictDialog linked={linked} />}
     </>
   );
 }
@@ -80,8 +84,16 @@ function LibraryOpening({ error, retry }: SlidesOpening) {
         <AppHeading>Presentations</AppHeading>
       </header>
       {error ? (
-        <ErrorState error="unreachable" actions={{ retry }}>
-          <p>Reconnect to open your presentations. Any unsaved drafts stay on this device.</p>
+        <ErrorState
+          error={error}
+          actions={{ retry }}
+          body={
+            error === "forbidden"
+              ? "Your storage doesn't let Slides open your presentations. Any unsaved drafts stay on this device."
+              : "Reconnect to open your presentations. Any unsaved drafts stay on this device."
+          }
+        >
+          {error === "forbidden" && <Button onClick={retry}>Try again</Button>}
         </ErrorState>
       ) : (
         <LoadingSkeleton preset="grid" label="Opening presentations" />
@@ -89,32 +101,64 @@ function LibraryOpening({ error, retry }: SlidesOpening) {
     </div>
   );
 }
-function ConflictDialog() {
-  const { store, conflict, conflicts } = useSlides();
+function ConflictDialog({ linked }: { linked: string | null }) {
+  const slides = useSlides();
+  const { store, conflict, conflicts, deviceError } = slides;
+  const missing = conflict?.missing;
+  const closing =
+    missing &&
+    linked &&
+    store.resolveUrl(linked) === conflict.url &&
+    slides.decks.some((item) => item.url === conflict.url && item.deck === conflict.local);
+  const decide = (keep: boolean) => {
+    if (!conflict || (closing && !mayLeave())) return;
+    const kept = store.resolveConflict(keep);
+    if (kept) {
+      if (closing || mayLeave()) open(kept);
+      void copyDeckPictures(slides, conflict.url, kept, conflict.local);
+    } else if (closing) close();
+  };
   return (
     <Dialog open={Boolean(conflict)} onOpenChange={() => {}}>
       <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>
-            {`“${conflict?.local.name.trim() || UNTITLED}” was changed somewhere else`}
+            {`“${conflict?.local.name.trim() || UNTITLED}” ${missing ? "can’t be found" : "was changed somewhere else"}`}
           </DialogTitle>
           <DialogDescription>
-            Someone, or another of your devices, saved it while you were editing. You can keep your
-            version as a separate presentation, or drop it and use theirs.
+            {missing ? (
+              "It may have been moved to Trash. Keep a copy to save your latest changes."
+            ) : (
+              <>
+                These changes can’t be combined. Keep yours as a copy to save both.
+                {conflict &&
+                  conflict.local.name !== conflict.remote.deck.name &&
+                  ` The other version is called “${conflict.remote.deck.name.trim() || UNTITLED}”.`}{" "}
+                Using the saved version discards your changes.
+              </>
+            )}
             {conflicts.length > 1 && ` There are ${conflicts.length - 1} more to decide on next.`}
           </DialogDescription>
         </DialogHeader>
+        {deviceError && <p role="alert">Keep this page open. Your changes are not backed up.</p>}
+        {conflict && conflict.local.slides.length > 0 && (
+          <div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const left = downloadMarkdown(conflict.local);
+                if (left) toast.info(left);
+              }}
+            >
+              Download my version
+            </Button>
+          </div>
+        )}
         <DialogFooter>
-          <Button variant="outline" onClick={() => store.resolveConflict(false)}>
-            Use theirs
-          </Button>
-          <Button
-            onClick={() => {
-              const kept = store.resolveConflict(true);
-              if (kept) open(kept);
-            }}
-          >
-            Keep mine as a copy
+          <Button onClick={() => decide(true)}>Keep mine as a copy</Button>
+          <Button variant={missing ? "destructive" : "outline"} onClick={() => decide(false)}>
+            {missing ? "Discard my changes" : "Use saved version"}
           </Button>
         </DialogFooter>
       </DialogContent>

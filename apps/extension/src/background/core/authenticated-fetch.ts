@@ -54,6 +54,8 @@ export interface AuthenticatedFetchOptions {
   /** Injected fetch (test seam). Defaults to the global. */
   readonly fetchImpl?: typeof fetch;
   readonly signal?: AbortSignal;
+  /** The caller's cache mode. Without one, a read always asks the pod first. */
+  readonly cache?: RequestCache;
   /** Full live access gate, run before EVERY send, including nonce retries. */
   readonly authorize?: (url: string, method: string) => Promise<void>;
 }
@@ -78,6 +80,18 @@ function sanitizeHeaders(headers: Record<string, string>): Record<string, string
     if (!HOP_BY_HOP.has(k.toLowerCase())) out[k] = v;
   }
   return out;
+}
+
+/**
+ * How a request may use the browser's HTTP cache. Solid servers rarely send `Cache-Control`, so by
+ * default a browser may answer from an old copy for a while after something was saved. A folder
+ * changes with everything in it, so its listing is never stored.
+ */
+function cacheMode(url: string, method: string, asked?: RequestCache): RequestCache | undefined {
+  // Browsers refuse `only-if-cached` across origins.
+  if (asked && asked !== 'default' && asked !== 'only-if-cached') return asked;
+  if (method !== 'GET' && method !== 'HEAD') return undefined;
+  return new URL(url).pathname.endsWith('/') ? 'no-store' : 'no-cache';
 }
 
 /**
@@ -116,12 +130,14 @@ export async function authenticatedFetch(
         }
         // Re-read live authority AFTER signing; no await separates this gate from fetch.
         await options.authorize?.(url, method);
+        const cache = cacheMode(url, method, options.cache);
         return fetchImpl(url, {
           method,
           headers: hopHeaders,
           body,
           redirect: 'manual',
           signal: options.signal,
+          ...(cache ? { cache } : {}),
         });
       };
       let response = await send(nonces.get(origin));

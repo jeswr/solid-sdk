@@ -32,9 +32,8 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: toasts,
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
     inboxUrl: cache.inboxUrl,
@@ -43,7 +42,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     updateProject: cache.updateProject.bind(cache),
     moveTaskToProject: cache.moveTaskToProject.bind(cache),
     deleteTask: cache.deleteTask.bind(cache),
-  }),
+  })),
 }));
 
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";

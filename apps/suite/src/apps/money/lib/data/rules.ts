@@ -12,6 +12,7 @@ import { MoneyIoError } from "../model";
 import { type MoneyClient, storeOf } from "./container";
 import { allTransactions, categorised, isStoredTransfer } from "./ledger";
 import { reconcileMutation } from "./mutations";
+import { isSplit } from "./splits";
 
 export const RULE_MATCHES = ["contains", "startsWith", "endsWith", "equals"] as const;
 export type RuleMatch = (typeof RULE_MATCHES)[number];
@@ -271,13 +272,18 @@ function matchRows(
 }
 
 /**
- * True while a row is still there, uncategorised, not a transfer leg and writable. A row
+ * True while a row is still there, uncategorised, not split, not a transfer leg and writable. A row
  * holding an unreadable link (a literal category lists as uncategorised) is skipped, so one
  * bad record cannot stop the run on every retry.
  */
 export function stillUncategorised(row: Transaction | undefined): row is Transaction {
   return (
-    !!row && !row.category && !row.debitAccount && !row.creditAccount && isTransactionWritable(row)
+    !!row &&
+    !row.category &&
+    !isSplit(row) &&
+    !row.debitAccount &&
+    !row.creditAccount &&
+    isTransactionWritable(row)
   );
 }
 
@@ -288,7 +294,13 @@ export interface RuleRun {
 }
 /** Uncategorised, not a transfer leg, but holding links Money can't read. */
 function isUnchangeable(row: Transaction): boolean {
-  return !row.category && !row.debitAccount && !row.creditAccount && !isTransactionWritable(row);
+  return (
+    !row.category &&
+    !isSplit(row) &&
+    !row.debitAccount &&
+    !row.creditAccount &&
+    !isTransactionWritable(row)
+  );
 }
 /**
  * Files the uncategorised transactions the saved rules match, reading the latest

@@ -1,9 +1,11 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { useT } from "@jeswr/suite-i18n/react";
+import { useDateLocale, useT } from "@jeswr/suite-i18n/react";
 import { useId } from "react";
 import { LanguageSelect } from "../i18n";
+import { weekDays } from "../lib/settings-preferences";
 import { appRegistry } from "../registry";
 import { usePreferences } from "./preferences";
 
@@ -15,6 +17,8 @@ export function AppearanceSettings() {
   const density = usePreferences("density");
   const font = usePreferences("fontScale");
   const timeFormat = usePreferences("timeFormat");
+  const weekStart = usePreferences("weekStart");
+  const weekday = new Intl.DateTimeFormat(useDateLocale(), { weekday: "long" });
   const motion = usePreferences("motion");
   const colours = usePreferences("appColours");
   const start = usePreferences("startPage");
@@ -36,6 +40,22 @@ export function AppearanceSettings() {
             <option value="system">{t("appearance.timeSystem")}</option>
             <option value="12">{t("appearance.time12")}</option>
             <option value="24">{t("appearance.time24")}</option>
+          </select>
+        </label>
+        <label>
+          {t("appearance.weekStart")}
+          <select
+            value={weekStart.value ?? ""}
+            onChange={(event) =>
+              weekStart.update(weekDays.find((day) => String(day) === event.target.value) ?? null)
+            }
+          >
+            <option value="">{t("appearance.appWeek")}</option>
+            {weekDays.map((day) => (
+              <option key={day} value={day}>
+                {weekday.format(new Date(2024, 0, 7 + day))}
+              </option>
+            ))}
           </select>
         </label>
       </fieldset>

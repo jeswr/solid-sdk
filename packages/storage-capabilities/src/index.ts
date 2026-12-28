@@ -6,7 +6,7 @@ export {
   isAmbiguousResourceTarget,
   isAuxiliaryResourceTarget,
 } from "./auxiliary.js";
-export { capabilities } from "./capabilities.js";
+export { capabilities, discoverStorage } from "./capabilities.js";
 export { CapabilitiesError } from "./errors.js";
 export { deriveFeatures } from "./features.js";
 export {

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import { TermTypeError } from "@rdfjs/wrapper";
+// AUTHORED-BY Claude Opus 5.6
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import { buildPerson, Contact, parsePerson, personSubject } from "./contacts.js";
@@ -60,9 +60,15 @@ describe.each([
     expect(read(store)).toBeUndefined();
   });
 
-  it("fails with a typed error for a literal explicit WebID instead of reading the homepage", () => {
+  // SolidOS passes the address to rdflib as a string, which stores a literal. Reading it used to
+  // throw, so a contact whose WebID was added in SolidOS could not be opened at all.
+  it("reads the literal address that SolidOS writes on an explicit WebID", () => {
     const store = dataset(`<${HOMEPAGE}>, _:web`, `_:web a vcard:WebId; vcard:value "${WEB_ID}" .`);
-    expect(() => read(store)).toThrow(TermTypeError);
+    expect(read(store)).toBe(WEB_ID);
+  });
+  it("does not read other text on an explicit WebID, or fall back to the homepage", () => {
+    const store = dataset(`<${HOMEPAGE}>, _:web`, `_:web a vcard:WebId; vcard:value "Alice" .`);
+    expect(read(store)).toBeUndefined();
   });
 
   it("rejects RDF-forbidden characters in an explicit WebID from an in-memory dataset", () => {

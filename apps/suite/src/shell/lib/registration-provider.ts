@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 /**
  * Self-registration against a real Solid provider (02-suite-shell §8.2): which
@@ -6,6 +7,7 @@
  * plain-language message and recovery for each failure. Pure: the network
  * client is `@jeswr/pod-auth/registration`, driven by ../registration/provider-run.ts.
  */
+import { defaultText, english, type RegistrationText } from "../registration/english";
 import type { RegistrationProgress, RegistrationStepId } from "./registration-steps";
 
 /** The steps `@jeswr/pod-auth/registration` reports, plus "check" for pre-flight failures. */
@@ -23,6 +25,8 @@ export type ProviderErrorCode =
   | "registration-closed"
   | "invalid-username"
   | "invalid-display-name"
+  | "invalid-email"
+  | "email-taken"
   | "unsafe-control"
   | "invalid-response"
   | "registration-failed"
@@ -117,6 +121,47 @@ export function handOffUrl(
   return url && registrationProviderUrl(url, { allowLoopbackHttp: false }) ? url : null;
 }
 
+/** A provider whose own sign-up page a newcomer can be sent to. */
+export interface SignUpChoice {
+  issuer: string;
+  host: string;
+  name: string;
+  description?: string;
+  signUpUrl: string;
+}
+
+/** The deployment's known providers that have a sign-up page, in the deployment's order. */
+export function signUpChoices(
+  known: readonly string[],
+  directory: readonly { issuer: string; name: string; description?: string; signUpUrl?: string }[],
+): SignUpChoice[] {
+  const choices: SignUpChoice[] = [];
+  for (const issuer of new Set(
+    known.map((raw) => registrationProviderUrl(raw, { allowLoopbackHttp: false })),
+  )) {
+    const signUpUrl = issuer && handOffUrl(issuer, directory);
+    const entry = signUpUrl && directory.find((item) => item.signUpUrl === signUpUrl);
+    if (!issuer || !signUpUrl || !entry) continue;
+    choices.push({
+      issuer,
+      host: providerHost(issuer),
+      name: entry.name,
+      ...(entry.description && { description: entry.description }),
+      signUpUrl,
+    });
+  }
+  return choices;
+}
+
+/** Offered to people who have an account there, but not suggested to someone choosing a first one. */
+const SIGN_IN_ONLY: ReadonlySet<string> = new Set(["https://login.inrupt.com"]);
+
+export const isSignInOnly = (issuer: string): boolean => SIGN_IN_ONLY.has(new URL(issuer).origin);
+
+/** The providers to suggest where a deployment names none as its own. */
+export const firstAccountChoices: typeof signUpChoices = (known, directory) =>
+  signUpChoices(known, directory).filter(({ issuer }) => !isSignInOnly(issuer));
+
 /** Account creation (account, password, pod) is the pod step; the WebID check is the account ID. */
 export function shellStepFor(step: ProviderStep): RegistrationStepId {
   switch (step) {
@@ -178,28 +223,28 @@ export interface ProviderFailure {
 }
 
 /** Sign-in failures the shell's session layer reports by code. */
-export const SIGN_IN_FAILURES: Readonly<Record<string, string>> = {
-  "popup-blocked":
-    "Your browser blocked the sign-in window. Allow pop-ups for this site, then press Sign in again.",
-  cancelled: "Sign-in was cancelled. Press Sign in again to finish.",
-  "session-elsewhere":
-    "Another account is signed in on this browser. Sign out of it in your other tab, then press Sign in again.",
-  "account-active":
-    "Another account is signed in on this browser. Sign out of it, then press Sign in again.",
-};
+export const SIGN_IN_FAILURES = {
+  "popup-blocked": english["popup-blocked"],
+  cancelled: english.cancelled,
+  "session-elsewhere": english["session-elsewhere"],
+  "account-active": english["account-active"],
+} as const;
 
 /**
  * Plain-language message and recovery for a provider failure. `signInCode`
  * is the session layer's reason when the provider sign-in itself failed.
  */
-export function providerFailure(input: {
-  code: ProviderErrorCode;
-  step: ProviderStep;
-  created: ProviderCreated;
-  username: string;
-  host: string;
-  signInCode?: string | undefined;
-}): ProviderFailure {
+export function providerFailure(
+  input: {
+    code: ProviderErrorCode;
+    step: ProviderStep;
+    created: ProviderCreated;
+    username: string;
+    host: string;
+    signInCode?: string | undefined;
+  },
+  t: RegistrationText = defaultText,
+): ProviderFailure {
   const { code, created, username, host } = input;
   const step = shellStepFor(input.step);
   const podExists = created.webId !== undefined;
@@ -211,62 +256,51 @@ export function providerFailure(input: {
   switch (code) {
     case "username-taken":
       return fail(
-        `${username} is already taken at ${host}. Change your details and choose another username.`,
+        [t("hostTaken", { username, host }), created.password ? t("keepDetails") : ""]
+          .join(" ")
+          .trim(),
         "change-details",
       );
+    case "email-taken":
+      return fail(t("emailTaken", { host }), "change-details");
+    case "invalid-email":
+      return fail(t("hostEmail", { host }), "change-details");
     case "weak-password":
-      return fail(
-        "Choose a password of at least 12 characters, without spaces at the start or end.",
-        "change-details",
-      );
+      return fail(t("weakPassword"), "change-details");
     case "invalid-username":
     case "invalid-display-name":
-      return fail(
-        "Some of your details can't be used. Change your details and try again.",
-        "change-details",
-      );
+      return fail(t("invalidDetails"), "change-details");
     case "registration-closed":
-      return fail(`${host} isn't accepting new accounts here right now.`, "provider");
+      return fail(t("closed", { host }), "provider");
     case "registration-in-progress":
-      return fail(
-        "An account is already being created in this window. Wait for it to finish, then try again.",
-        "retry",
-      );
+      return fail(t("busy"), "retry");
     case "identity-mismatch":
-      return fail(
-        `You signed in as a different account. Sign in with ${created.loginId ?? "your new account"} to finish.`,
-        "sign-in",
-      );
+      return fail(t("mismatch", { login: created.loginId ?? t("newAccount") }), "sign-in");
     case "unsafe-control":
     case "invalid-response":
     case "registration-failed":
       break;
   }
   if (podExists) {
-    const reason = input.signInCode ? SIGN_IN_FAILURES[input.signInCode] : undefined;
+    const reason = input.signInCode;
     return fail(
-      reason ??
-        "Your pod and account ID are ready, but we couldn't sign you in. Press Sign in to try again.",
+      reason && Object.hasOwn(SIGN_IN_FAILURES, reason)
+        ? t(reason as keyof typeof SIGN_IN_FAILURES)
+        : t("hostSignIn"),
       "sign-in",
     );
   }
-  if (created.password)
-    return fail(
-      `Your account was created at ${host}, but your pod wasn't. Sign in at ${host} with ${created.loginId} to finish, or change your details and use another username.`,
-      "provider",
-      "change-details",
-    );
-  if (code === "registration-failed")
-    return fail(`We couldn't reach ${host}. Check your connection and try again.`, "retry");
-  return fail(
-    `${host} answered in a way we don't recognise, so nothing more was sent. Try again later.`,
-    "retry",
-  );
+  if (created.password) return fail(t("hostCheckPod", { host }), "retry", "change-details");
+  if (code === "registration-failed") return fail(t("unreachable", { host }), "retry");
+  return fail(t("unexpected", { host }), "retry");
 }
 
 /** What the person is told while the provider's sign-in window is about to open. */
-export function signInPrompt(input: { host: string; loginId: string | undefined }): string {
+export function signInPrompt(
+  input: { host: string; loginId: string | undefined },
+  t: RegistrationText = defaultText,
+): string {
   return input.loginId
-    ? `Your pod is ready. Press Sign in: ${input.host} opens its sign-in page, where you use ${input.loginId} and the password you just chose.`
-    : `Your pod is ready. Press Sign in to finish at ${input.host}.`;
+    ? t("loginPrompt", { host: input.host, login: input.loginId })
+    : t("prompt", { host: input.host });
 }

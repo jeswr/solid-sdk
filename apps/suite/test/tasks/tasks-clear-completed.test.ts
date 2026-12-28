@@ -36,6 +36,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     useSyncExternalStore(cache.subscribe, cache.getSnapshot);
     return api();
   },
+  useTasksNow: () => api,
 }));
 
 import { toast } from "@jeswr/suite-ui";

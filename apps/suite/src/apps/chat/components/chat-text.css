@@ -1,0 +1,59 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.chat-message-text[data-emoji] {
+  line-height: 1.25;
+}
+.chat-message-text[data-emoji="1"] {
+  font-size: 3rem;
+}
+.chat-message-text[data-emoji="2"] {
+  font-size: 2.5rem;
+}
+.chat-message-text[data-emoji="3"] {
+  font-size: 2rem;
+}
+.chat-long {
+  position: relative;
+}
+.chat-long-toggle {
+  padding-inline: 0;
+}
+@media (pointer: coarse) {
+  .chat-long-toggle {
+    min-height: 44px;
+  }
+}
+.chat-long:not([data-open]) .chat-long-text {
+  /* A browser without `lh` shows the whole message, with no button. */
+  max-height: 20lh;
+  /* Unlike hidden, nothing can scroll it out of place: not a link, nor finding text. */
+  overflow: clip;
+}
+.chat-long[data-cut]:not([data-open]) .chat-long-text {
+  mask-image: linear-gradient(to top, transparent 1.5lh, black 4lh);
+}
+.chat-long:not([data-open]) .chat-long-toggle {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+}
+.chat-code {
+  position: relative;
+}
+.chat-code pre {
+  padding-inline-end: var(--space-10);
+}
+.chat-code button {
+  position: absolute;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+  background: var(--surface-3);
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-code button {
+    opacity: 0;
+  }
+  .chat-code:hover button,
+  .chat-code button:focus-visible {
+    opacity: 1;
+  }
+}

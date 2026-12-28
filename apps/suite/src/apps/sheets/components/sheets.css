@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Claude Opus 5.6 */
 .sht-state {
@@ -14,6 +15,11 @@
 .sht-state h2 {
   color: var(--foreground);
 }
+.sht-source {
+  max-width: 60ch;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+}
 .sht-sidebar {
   display: flex;
   flex-direction: column;
@@ -23,9 +29,6 @@
 .sht-nav {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius-full);
   color: var(--foreground);
   text-decoration: none;
 }
@@ -98,7 +101,7 @@
   border-collapse: collapse;
   border: 1px solid var(--border);
   background: var(--surface);
-  text-align: left;
+  text-align: start;
   font-size: var(--text-sm);
 }
 .sht-table th {
@@ -114,7 +117,7 @@
 .sht-table th:last-child,
 .sht-table td:last-child {
   width: 48px;
-  text-align: right;
+  text-align: end;
 }
 .sht-table tr:hover td {
   background: var(--surface-2);
@@ -167,8 +170,16 @@
 .sht-back:hover {
   background: var(--surface-2);
 }
+.sht-title-icon {
+  display: inline-flex;
+  flex: none;
+}
+.sht-star[aria-pressed="true"] {
+  color: var(--app-sheets);
+}
 .sht-title {
-  flex: 1;
+  flex: 0 1 auto;
+  max-width: 35rem;
   min-width: 0;
 }
 .sht-title .suite-label,
@@ -192,7 +203,6 @@
   width: fit-content;
   min-height: 0;
   height: 26px;
-  margin-inline-start: calc(-1 * var(--space-2));
   padding: 0 var(--space-2);
   border-color: transparent;
   background: transparent;
@@ -220,6 +230,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sht-save-age {
+  margin-inline-end: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
 .sht-actions {
   flex-shrink: 0;
   display: flex;
@@ -236,8 +252,29 @@
 .sht-editor [data-u-comp="status-bar-statistic-picker"] {
   color: var(--foreground);
 }
+.sht-editor > nav[aria-label="Spreadsheet menus"] {
+  flex: none;
+  padding-inline: var(--space-2);
+  background: var(--surface);
+}
 .sht-menubar button {
   font-weight: 400;
+  min-height: 32px;
+  padding-inline: var(--space-2);
+}
+@media (min-width: 640px) {
+  /* Align the name with the icon without reducing the button's measured width. */
+  .sht-title {
+    margin-inline-start: calc(-1 * var(--space-2));
+  }
+  .sht-title .suite-editable,
+  .sht-title .suite-input {
+    height: 36px;
+  }
+  .sht-save {
+    max-width: min(26vw, 26rem);
+    font-size: var(--text-sm);
+  }
 }
 .sht-comment-buttons button {
   position: relative;
@@ -266,8 +303,32 @@
   color: var(--foreground-muted);
   font-size: var(--text-xs);
 }
+/* On a line of its own, below the name and the keys. */
+:has(> .sht-menu-reason) {
+  flex-wrap: wrap;
+}
+.sht-menu-reason {
+  flex-basis: 100%;
+  order: 1;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
 .sht-menu-section svg {
   margin-inline-start: auto;
+}
+/* Only the box itself could be pressed in a filter's list of values, not the words beside it. */
+[data-u-comp="sheets-filter-panel-values-item-inner"] {
+  position: relative;
+}
+[data-u-comp="sheets-filter-panel"]
+  label[data-u-comp="checkbox"]:first-child:not(:only-child)::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+[data-u-comp="sheets-filter-panel"] label[data-u-comp="checkbox"] ~ div a {
+  position: relative;
+  z-index: 1;
 }
 .sht-editor {
   min-width: 0;
@@ -284,11 +345,39 @@
   overflow: hidden;
 }
 .sht-univer {
+  /* The engine measures its grid from the left. */
+  direction: ltr;
   position: absolute;
   inset: 0;
   /* The engine's own layers stay below the covers that say it is loading. */
   isolation: isolate;
   overflow: hidden;
+}
+/* Reached with the keyboard. */
+.sht-univer[data-keyboard] canvas[id^="univer-sheet-main-canvas"] {
+  /* biome-ignore lint/complexity/noImportantStyles: the engine turns the outline off in the style attribute */
+  outline: 2px solid var(--ring) !important;
+  outline-offset: -2px;
+}
+/* A closed menu of the engine's is only see-through, and Tab went through its items unseen. */
+.univer-popup.univer-opacity-0 {
+  visibility: hidden;
+}
+/* The same words are spoken, so this has none for a screen reader. */
+.sht-univer[data-leaving]::after {
+  content: "Press Tab to leave the grid" / "";
+  position: absolute;
+  inset-block-end: var(--space-8);
+  inset-inline-start: 50%;
+  z-index: 100;
+  translate: -50% 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--foreground);
+  color: var(--surface);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  pointer-events: none;
 }
 /* The suite's minimum control height is for its own controls. The engine draws its toolbar, name
    box and pop-ups to fixed smaller sizes, and clipped or misplaced them otherwise. No specificity,
@@ -318,6 +407,7 @@
   place-content: center;
   /* The cells stay readable; the words appear only if this takes a moment. */
   background: color-mix(in srgb, var(--surface) 60%, transparent);
+  touch-action: none;
   animation: sht-preparing 200ms 400ms both;
 }
 @keyframes sht-preparing {
@@ -340,15 +430,23 @@
 :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main):has(.sht-editor) {
   overflow: hidden;
 }
+/* On a touch screen everything pressed is made 44px high, which cut off the name box and stretched
+   the engine's zoom slider. The bars have sizes of their own. */
+.sht-univer :is(a, button, input) {
+  min-height: 0;
+}
 @media (max-width: 639px) {
   :is(.ish-frame, .suite-shell)[data-app="sheets"],
   :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main) {
     min-width: 0;
     max-width: 100%;
   }
-  /* The header keeps Comments and Share beside the menu, so the spreadsheet's name can be read.
-     Menu, Insert, Comment does what the hidden button does. */
-  .sht-comment-buttons > :first-child {
+  /* The header keeps the menu, Comments and Share, so the spreadsheet's name can be read. The
+     toolbar and Insert, Comment do what the hidden button does; the bell is on every other page. */
+  .sht-comment-buttons > :not(:last-child),
+  .suite-shell[data-app="sheets"]:has(.sht-editor)
+    .suite-topbar-actions
+    ~ span:has(> .suite-shell-icon-button) {
     display: none;
   }
   .sht-list {
@@ -376,7 +474,13 @@
     display: none;
   }
   .sht-context {
-    gap: var(--space-1);
+    gap: 0;
+  }
+  .sht-title {
+    flex: 1;
+  }
+  .sht-title .suite-editable {
+    padding-inline: 0;
   }
   .sht-back {
     width: 24px;
@@ -396,33 +500,59 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  /* Univer's compact preset hides the ribbon; File is the single overflow menu. */
+  /* Room for a finger: the engine's bar is made for a mouse. */
   .sht-univer [data-u-comp="formula-bar"] {
-    height: 28px;
+    /* The bottom divider sits outside the 44px input and action buttons. */
+    height: 45px;
     min-width: 0;
     overflow: hidden;
     flex-wrap: nowrap;
   }
   .sht-univer [data-u-comp="formula-bar"] > :first-child {
-    width: 76px;
-    height: 28px;
-    flex: 0 0 76px;
+    width: 72px;
+    height: 100%;
+    flex: 0 0 72px;
   }
-  /* Its own size is for a taller bar: the name was cut off, and its arrow lay over the next tool. */
+  /* Its own size is for a wider bar: the name was cut off, and its arrow lay over the next tool. */
   .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] {
     width: 100%;
     padding-block: 0;
   }
+  .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > * {
+    height: 100%;
+    min-height: 0;
+  }
   .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > :first-child {
+    min-height: 0;
     padding-inline-end: 22px;
-    line-height: 28px;
+    line-height: 44px;
   }
   .sht-univer [data-u-comp="formula-bar"] > :nth-child(2) {
     min-width: 0;
     flex: 1;
   }
+  /* The engine draws the text at the top of a bar made for a mouse. */
+  .sht-univer [data-u-comp="formula-bar"] :has(> * > * > [data-u-comp="formula-editor"]) {
+    box-sizing: border-box;
+    padding-block-start: 9px;
+  }
+  .sht-univer [data-u-comp="status-bar-statistic-picker"] {
+    min-height: 40px;
+  }
+  /* A line between the totals and the zoom, which a phone doesn't show. */
+  .sht-univer :has(> [data-u-comp="status-bar-statistic-picker"])::after {
+    display: none;
+  }
+  /* Its own width is that of a wider phone: the button that applies it was cut off. */
+  [data-u-comp="sheets-filter-panel"] {
+    max-width: calc(100vw - 16px);
+  }
   .sht-univer [data-u-comp="formula-bar-actions"] {
-    width: 64px;
+    width: 116px;
+  }
+  .sht-univer [data-u-comp="formula-bar-actions"] > span {
+    width: 38px;
+    height: 44px;
   }
   .sht-univer [data-u-comp="slide-tab-bar"] {
     overflow-x: auto;
@@ -487,26 +617,6 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-block-end: 1px solid var(--border);
-}
-
-/* Below the sidebar breakpoint the "New spreadsheet" button lives in the drawer: float one. */
-.sht-fab-slot {
-  display: none;
-}
-@media (max-width: 767px) {
-  .sht-fab-slot {
-    display: block;
-    position: fixed;
-    right: var(--space-4);
-    bottom: 72px;
-    z-index: 10;
-  }
-  .sht-fab[data-slot] {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    box-shadow: var(--shadow-2);
-  }
 }
 
 .sht-editor {
@@ -626,7 +736,7 @@
   color: var(--foreground);
 }
 
-/* Charts sit beside the grid, so their controls do not depend on the grid's own coordinates. */
+/* The panel's list of charts, and their editor. */
 .sht-chart-layout,
 .sht-chart-strip {
   display: grid;
@@ -657,6 +767,16 @@
   fill: currentColor;
   /* In the drawing's own units: a panel shows it at about two thirds. */
   font-size: 17px;
+}
+.sht-chart-tip {
+  pointer-events: none;
+}
+.sht-chart-tip rect {
+  fill: var(--foreground);
+}
+.sht-chart-svg .sht-chart-tip text {
+  fill: var(--surface);
+  font-size: 15px;
 }
 .sht-chart-legend {
   display: flex;
@@ -689,13 +809,20 @@
   display: grid;
   gap: var(--space-2);
 }
+.sht-data-options select,
 .sht-chart-editor input,
 .sht-chart-editor select {
-  min-height: 32px;
+  min-height: 36px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--foreground);
+}
+.sht-chart-sketch {
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
 }
 .sht-chart-buttons,
 .sht-chart-checkbox {
@@ -703,6 +830,85 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+/* The engine's canvas is at 8 and its cell editor at 10, in the same box. */
+.sht-chart-layer {
+  position: absolute;
+  inset: 0 12px 12px 0;
+  z-index: 9;
+  /* Not hidden, which the browser could still scroll to a chart that takes the keyboard. */
+  overflow: clip;
+  pointer-events: none;
+}
+.sht-chart-box {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  transform-origin: 0 0;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: move;
+}
+.sht-chart-box[data-fixed] {
+  cursor: default;
+}
+.sht-chart-box:is(:focus, :focus-within) {
+  outline: 2px solid var(--app-sheets);
+  outline-offset: 1px;
+}
+.sht-chart-box .sht-chart-title {
+  flex: none;
+  margin: 0;
+  overflow: hidden;
+  padding-inline-end: var(--space-8);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-chart-box .sht-chart-svg {
+  flex: 1;
+  min-height: 0;
+}
+.sht-chart-box .sht-chart-legend {
+  flex: none;
+  max-height: 30%;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.sht-chart-tools {
+  position: absolute;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+}
+.sht-chart-corner {
+  position: absolute;
+  inset-block-end: -6px;
+  inset-inline-end: -6px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--app-sheets);
+  cursor: nwse-resize;
+  opacity: 0;
+}
+/* Easier to hit with a finger than it looks. */
+.sht-chart-corner::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+.sht-chart-box:is(:hover, :focus, :focus-within) > .sht-chart-corner {
+  opacity: 1;
 }
 @media (max-width: 767px) {
   .sht-panel {
@@ -735,6 +941,26 @@
   align-items: center;
   gap: var(--space-2);
 }
+.sht-data-options .sht-sort-key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sht-data-options .sht-sort-key legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+.sht-data-options .sht-sort-key select {
+  width: 100%;
+  min-width: 0;
+}
+.sht-data-options .sht-sort-key select:last-child {
+  grid-column: 1 / -1;
+}
 .sht-data-options .sht-sort-note {
   margin: 0;
   color: var(--ink-muted, inherit);
@@ -742,63 +968,217 @@
 }
 
 /* AUTHORED-BY Codex GPT-6.1-Sol */
-.sht-history-dialog[data-slot="dialog-content"] {
-  width: min(1100px, calc(100vw - var(--space-6)));
-  max-width: 1100px;
-  align-content: start;
-  max-height: calc(100dvh - var(--space-6));
-  overflow: auto;
+
+/* A filter view belongs to the person looking at this grid. */
+.sht-view-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  color: var(--foreground);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
 }
-@media (min-width: 640px) {
-  .sht-history-dialog[data-slot="dialog-content"] {
-    top: 0;
-    right: 0;
-    left: auto;
-    height: 100dvh;
-    max-height: 100dvh;
-    translate: none;
-    transform: none;
-    border-radius: 0;
-  }
+.sht-view-bar > svg {
+  flex: none;
+  color: var(--primary);
 }
-.sht-history-layout {
+.sht-view-bar [role="status"] {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-inline-end: auto;
+}
+.sht-view-bar strong,
+.sht-view-bar span > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-view-bar span > span {
+  flex: none;
+  color: var(--foreground-muted);
+}
+.sht-view-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(90dvh, 48rem);
+  max-width: min(34rem, calc(100vw - 2rem));
+}
+.sht-view-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+.sht-view-settings {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(0, 3fr);
-  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
-.sht-version-list {
-  list-style: none;
-  padding: 0;
-  max-height: 50vh;
-  overflow: auto;
-}
-.sht-version-list button {
+.sht-view-form :is(label, fieldset) {
   display: grid;
   gap: var(--space-1);
+  min-width: 0;
+  color: var(--foreground);
+}
+.sht-view-form :is(input[type="text"], select) {
   width: 100%;
-  padding: var(--space-2);
-  text-align: left;
-  overflow-wrap: anywhere;
-  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  min-height: 38px;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
 }
-.sht-version-list button[aria-current="true"] {
-  background: var(--muted);
+.sht-view-form :is(input[type="text"], select)[aria-invalid="true"] {
+  border-color: var(--destructive);
 }
-.sht-version-grid {
-  height: 50vh;
-  min-height: 240px;
+.sht-view-form input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
 }
-.sht-version-actions {
-  display: flex;
+.sht-view-form :is(.sht-view-range, .sht-view-pick),
+.sht-view-form fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-2);
+  align-items: end;
+}
+.sht-view-form label.sht-view-check {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-view-form fieldset {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.sht-view-form legend {
+  padding-inline: var(--space-1);
+  font-weight: 600;
+}
+.sht-view-form fieldset input:last-of-type {
+  grid-column: 1 / -1;
+}
+.sht-view-form fieldset:has(.sht-view-remove) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.sht-view-form fieldset:has(.sht-view-remove) input:last-of-type {
+  grid-column: 1 / -1;
+}
+.sht-view-form .sht-view-remove {
+  grid-row: 1;
+  grid-column: 3;
+}
+.sht-view-form footer,
+.sht-view-confirm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-view-form footer {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-3);
+  justify-content: space-between;
+}
+.sht-view-form p {
+  margin: 0;
+  color: var(--foreground-muted);
+}
+.sht-view-form [role="alert"] {
+  color: var(--destructive);
+}
+.sht-view-confirm {
   flex-wrap: wrap;
-  margin-block: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.sht-view-confirm span {
+  flex: 1 1 12rem;
 }
 @media (max-width: 639px) {
-  .sht-history-layout {
-    grid-template-columns: 1fr;
+  .sht-view-bar [role="status"] {
+    display: grid;
+    gap: 0;
+    font-size: var(--text-xs);
   }
-  .sht-version-list {
-    max-height: 25vh;
+  .sht-view-form .sht-view-range {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
   }
+  .sht-view-form fieldset,
+  .sht-view-form fieldset:has(.sht-view-remove) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sht-view-form fieldset:has(.sht-view-remove) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sht-view-form fieldset select:nth-of-type(2) {
+    grid-column: 1 / -1;
+  }
+  .sht-view-form .sht-view-remove {
+    grid-column: 2;
+  }
+  .sht-view-confirm {
+    justify-content: flex-end;
+  }
+  .sht-view-confirm span {
+    flex-basis: 100%;
+  }
+}
+@media (pointer: coarse), (max-width: 639px) {
+  .sht-view-bar button,
+  .sht-view-form :is(select, input[type="text"], button, label.sht-view-check) {
+    min-height: 44px;
+  }
+  .sht-view-form :is(select, input[type="text"]) {
+    font-size: 16px;
+  }
+}
+
+.sht-form-answers {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sht-form-answers p {
+  margin: 0;
+}
+.sht-form-answers .sht-review-form {
+  justify-self: start;
+  padding-inline: 0;
+  text-decoration: underline;
+  white-space: normal;
+}
+.sht-form-answers label,
+.sht-form-summary {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.sht-form-answers select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: var(--space-2);
+  font-size: 1rem;
+}
+.sht-form-summary {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
 }

@@ -40,6 +40,13 @@ export interface TokenProvider {
   preempts?(request: Request): boolean;
 
   /**
+   * Whether a token refused as invalid on that first attempt may be replaced straight away. Set it only
+   * when {@link upgrade} can always obtain another token by itself: a session that cannot be refreshed
+   * must keep the one it has.
+   */
+  readonly renewsEarly?: boolean;
+
+  /**
    * Returns a copy of `request` with credentials attached. Must honour `request.signal`, and must attach
    * credentials only for `request.url` (e.g. a fresh DPoP proof per request). The returned request must
    * retain cancellation for the provider's captured generation, including after this method resolves.

@@ -123,6 +123,8 @@ async function mountEditor(
     webId: "https://pod.test/profile#me",
     storageUrl: "https://pod.test/",
     fetch: fetchImpl,
+    // The open document also hears of others' comments.
+    subscribe: () => () => {},
   } as unknown as PodSession;
   const doc = initial
     ? prosemirrorJSONToYDoc(getSchema(baseExtensions(session.fetch)), initial)
@@ -139,6 +141,7 @@ async function mountEditor(
     capture: vi.fn(),
     flush: vi.fn(),
     change: vi.fn(),
+    draw: vi.fn(),
     forceSave: vi.fn(),
     ...(storedUrl ? { stored: { url: storedUrl } } : {}),
   } as unknown as DocumentPersistence;
@@ -209,7 +212,7 @@ it.each(
     if (format === "html")
       expect(view.body.querySelector("a")?.getAttribute("href")).toBe("https://example.org/guide");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(mocks.runtime?.change).toHaveBeenCalled();
+    expect(mocks.runtime?.draw).toHaveBeenCalled();
   } finally {
     await view.close();
   }
@@ -248,23 +251,12 @@ it.each(
       },
     });
     await act(async () => view.body.dispatchEvent(event));
-    const dialog = document.querySelector('[aria-label="Image alt text"]');
-    expect(dialog?.textContent).toContain("Insert image");
-    expect(dialog?.querySelector<HTMLInputElement>('input:not([type="checkbox"])')?.value).toBe(
-      "Chart",
-    );
-    await act(async () =>
-      dialog
-        ?.querySelector("form")
-        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-    );
-    await vi.waitFor(() =>
-      expect(document.querySelector('[aria-label="Image alt text"]')).toBeNull(),
-    );
+    // The picture has a description of its own, so nothing is asked.
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(view.body.textContent).toBe("BeforeAfter");
     expect(view.body.querySelector("strong")?.textContent).toBe("Before");
     expect(view.body.querySelector("a")?.getAttribute("href")).toBe("https://example.org/guide");
-    const json = vi.mocked(mocks.runtime?.change)?.mock.lastCall?.[1] as JSONContent;
+    const json = vi.mocked(mocks.runtime?.draw)?.mock.lastCall?.[0].toJSON() as JSONContent;
     expect(json.content?.slice(0, 3).map((node) => node.type)).toEqual([
       "paragraph",
       "image",
@@ -364,8 +356,8 @@ it.each([
 it.each([
   "paste",
   "drop",
-])("round50 %s still offers image insertion for image-only transfers", async (path) => {
-  const view = await mountEditor();
+])("round50 %s puts an image-only transfer in at once and asks about it afterwards", async (path) => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
   try {
     Object.defineProperty(document, "elementFromPoint", {
       configurable: true,
@@ -384,10 +376,8 @@ it.each([
     });
     await act(async () => view.body.dispatchEvent(event));
     expect(event.defaultPrevented).toBe(true);
-    expect(document.querySelector('[aria-label="Image alt text"]')?.textContent).toContain(
-      "Insert image",
-    );
-    expect(view.body.textContent).toBe("");
+    expect(view.body.querySelectorAll(".docs-image")).toHaveLength(1);
+    expect(document.querySelector('[aria-label="Describe the picture"]')).not.toBeNull();
   } finally {
     await view.close();
   }
@@ -475,7 +465,7 @@ it("round45 view-only document bodies are keyboard focusable for outline navigat
       await vi.waitFor(() => expect(document.activeElement, label).toBe(view.body));
     }
     expect(view.body.textContent).toBe("PlanPlain legacy text");
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
     await act(async () =>
       view.body.dispatchEvent(
         new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
@@ -639,7 +629,7 @@ it.each([
     expect(button.getAttribute("aria-pressed")).toBe("true");
     await act(async () => button.click());
     expect(button.getAttribute("aria-pressed")).toBe("false");
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
   } finally {
     await view.close();
   }
@@ -728,6 +718,72 @@ const menu = (view: { host: HTMLElement }, name: string) =>
     (trigger) => trigger.textContent === name,
   ) as HTMLElement;
 
+it("moves focus to a new note before an existing one from the Insert menu", async () => {
+  const view = await mountEditor();
+  const note = (number: number) =>
+    view.host.querySelector<HTMLElement>(`[aria-label="Footnote ${number}"][role="textbox"]`);
+  try {
+    const { editor } = view.body as unknown as { editor: Editor };
+    await act(async () => {
+      editor.commands.insertContent("Public transport survey");
+      view.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "f",
+          code: "KeyF",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(note(1)));
+    const field = note(1) as HTMLElement & { editor: Editor };
+    await act(async () => {
+      field.editor.commands.insertContent("Evening journeys");
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          code: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    await act(async () => {
+      editor.commands.insertContent(".");
+      editor.commands.setTextSelection(8);
+    });
+    await menuItem(menu(view, "Insert"), "Footnote");
+    await vi.waitFor(() =>
+      expect(view.body.querySelectorAll('[role="doc-noteref"]')).toHaveLength(2),
+    );
+    expect(document.activeElement).toBe(note(1));
+    expect(note(1)?.textContent).toBe("");
+    expect(note(2)?.textContent).toBe("Evening journeys");
+    const bar = view.host.querySelector('[aria-label="Footnote formatting"]') as HTMLElement;
+    const undo = bar.querySelector("button") as HTMLButtonElement;
+    await act(async () => {
+      undo.focus();
+      undo.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+      );
+    });
+    const back = bar.querySelector('[aria-label="Back to the text"]') as HTMLButtonElement;
+    expect(document.activeElement).toBe(back);
+    await act(async () => {
+      back.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    expect(editor.state.selection.from).toBe(9);
+    expect(back.textContent).toContain("Back to the text");
+  } finally {
+    await view.close();
+  }
+});
 it("round36 menu Find keeps typing focus and never edits the document", async () => {
   const view = await mountEditor();
   try {
@@ -749,7 +805,29 @@ it("round36 menu Find keeps typing focus and never edits the document", async ()
     });
     expect(input.value).toBe("settings");
     expect(view.body.textContent).toBe("");
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
+  } finally {
+    await view.close();
+  }
+});
+
+it("returns from the file picker to writing with Tab available for the picture description", async () => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
+  try {
+    const input = view.host.querySelector<HTMLInputElement>('[aria-label="Upload image"]');
+    if (!input) throw new Error("The picker needs a file input");
+    await act(async () => {
+      input.focus();
+      Object.defineProperty(input, "files", {
+        value: [new File(["image"], "image.png", { type: "image/png" })],
+      });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    await act(async () => view.body.dispatchEvent(tab));
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement?.closest('[aria-label="Describe the picture"]')).not.toBeNull();
   } finally {
     await view.close();
   }
@@ -760,7 +838,7 @@ it.each([
   ["More formatting", "Insert image"],
   ["Tools", "Word count"],
 ])("round36 %s: %s opens its control after the menu closes", async (from, label) => {
-  const view = await mountEditor();
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
   try {
     await menuItem(
       view.host.querySelector<HTMLElement>(`[aria-label="${from}"]`) ?? menu(view, from),
@@ -775,12 +853,15 @@ it.each([
         });
         input.dispatchEvent(new Event("change", { bubbles: true }));
       });
+      expect(view.body.querySelectorAll(".docs-image")).toHaveLength(1);
+      expect(document.querySelector('[aria-label="Describe the picture"]')).not.toBeNull();
+      return;
     }
     await vi.waitFor(() =>
       expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull(),
     );
     expect(view.body.textContent).toBe("");
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
   } finally {
     await view.close();
   }
@@ -876,6 +957,61 @@ it.each([
   }
 });
 
+it.each([
+  ["an offline document", { online: false }],
+  ["a save waiting to retry", { state: "retrying" }],
+  ["a more recent edit", { hasUnsentChanges: true }],
+  [
+    "a title choice",
+    { conflict: new TitleConflictError("https://pod.test/docs/plan.ttl", "Mine", "Theirs") },
+  ],
+  ["a document that became read-only", { readOnly: true }],
+] as const)("keeps %s open for saving before Delete", async (_reason, change) => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
+  const runtime = mocks.runtime as DocumentPersistence;
+  vi.mocked(runtime.flush).mockImplementationOnce(async () => {
+    Object.assign(runtime, change);
+  });
+  mocks.toast.error.mockClear();
+  mocks.remove.mockClear().mockResolvedValue({ done: [], failed: [] });
+  try {
+    await menuItem(menu(view, "File"), "Delete");
+    await act(async () =>
+      vi.waitFor(() =>
+        expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringMatching(/before deleting/i)),
+      ),
+    );
+    expect(runtime.flush).toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  } finally {
+    await view.close();
+  }
+});
+
+it("keeps the document still while it moves to Trash and editable if it stays", async () => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  mocks.remove.mockClear().mockImplementationOnce(async () => {
+    await gate;
+    return { done: [], failed: [] };
+  });
+  try {
+    await menuItem(menu(view, "File"), "Delete");
+    await act(async () => vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledOnce()));
+    expect(view.body.getAttribute("contenteditable")).toBe("false");
+    expect(menu(view, "File")?.closest("[inert]")).toBeTruthy();
+    expect(view.host.querySelector('[role="toolbar"]')?.closest("[inert]")).toBeTruthy();
+    await act(async () => finish());
+    await vi.waitFor(() => expect(view.body.getAttribute("contenteditable")).toBe("true"));
+  } finally {
+    await act(async () => finish());
+    await view.close();
+  }
+});
+
 it("round37 editor Undo opens the restored document instead of a reused original URL", async () => {
   const url = "https://pod.test/docs/plan.ttl";
   const view = await mountEditor(undefined, url);
@@ -923,7 +1059,7 @@ it.each([
     ],
   });
   try {
-    vi.mocked((mocks.runtime as DocumentPersistence).change).mockClear();
+    vi.mocked((mocks.runtime as DocumentPersistence).draw).mockClear();
     const checkbox = view.body.querySelector<HTMLInputElement>(
       'input[type="checkbox"]',
     ) as HTMLInputElement;
@@ -944,7 +1080,7 @@ it.each([
       expect(mocks.runtime?.forceSave).toHaveBeenCalledOnce();
       expect(document.activeElement).toBe(checkbox);
     }
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
   } finally {
     await view.close();
   }

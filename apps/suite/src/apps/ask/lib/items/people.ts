@@ -24,7 +24,7 @@ import { encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import type { ItemReader } from "./plans";
 import { documentOf, fact, isoOf, item, type PodSource } from "./source";
 
-const schemeless = (iri: string) => {
+export const schemeless = (iri: string) => {
   const value = iri.replace(/^(?:mailto|tel):/i, "").split("?")[0] as string;
   try {
     return decodeURIComponent(value);
@@ -48,7 +48,7 @@ export function learnNames(source: PodSource): void {
   }
 }
 
-function postal({ addresses }: ContactData): string {
+export function postal({ addresses }: Pick<ContactData, "addresses">): string {
   return (addresses ?? [])
     .map((address) =>
       [address.street, address.locality, address.region, address.postalCode, address.country]

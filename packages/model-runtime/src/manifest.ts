@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
@@ -32,6 +33,7 @@ import {
   matchesStringPattern,
   STRING_PATTERNS,
   type StringPattern,
+  withinLengthBounds,
 } from "./guards.js";
 import {
   type EntityInvariant,
@@ -88,6 +90,8 @@ export interface ManifestFieldGuards {
   maxInclusive?: number;
   /** Minimum string length (`sh:minLength`) — a shorter string value is dropped. */
   minLength?: number;
+  /** Maximum number of Unicode code points in optional text (`sh:maxLength`). */
+  maxLength?: number;
   /** Singleton non-blank string: a blank (whitespace-only / empty) value is dropped. */
   nonBlank?: boolean;
   /**
@@ -128,9 +132,11 @@ export interface ManifestField {
    * carries NO data value in the flat projection; it only drives the graph-walk (build
    * writes the link triple to the sub-node's fragment IRI; parse follows it, enforcing
    * the sub-node's own guards). It may carry only `requiredFailClosed` (the cross-node
-   * MUST) — never a datatype / collection / enum / default.
+   * MUST) — never a datatype / collection / enum / default. `either` holds a link or an
+   * `xsd:string`, surfaced as `{ iri }` or `{ text }`: IRI guards act on its links, text
+   * guards on its text, and it carries no datatype, enum or default.
    */
-  kind: "iri" | "literal" | "nested";
+  kind: "iri" | "literal" | "nested" | "either";
   /** For a `nested` field: the name of the target sub-node within the composite. */
   node?: string;
   /** Nested link's sh:class, checked through rdf:type/rdfs:subClassOf* in the DATA graph. */
@@ -326,6 +332,7 @@ const GUARD_KEYS = new Set<string>([
   "minInclusive",
   "maxInclusive",
   "minLength",
+  "maxLength",
   "nonBlank",
   "stringPattern",
 ]);
@@ -438,6 +445,11 @@ function validateGuards(raw: unknown): ManifestFieldGuards {
   }
   if (raw.minLength !== undefined)
     g.minLength = checkCount(raw.minLength, "field.guards.minLength");
+  if (raw.maxLength !== undefined) {
+    g.maxLength = checkCount(raw.maxLength, "field.guards.maxLength");
+    if (!Number.isSafeInteger(g.maxLength)) fail("field.guards.maxLength must be a safe integer");
+    if ((g.minLength ?? 0) > g.maxLength) fail("field.guards.minLength exceeds maxLength");
+  }
   if (raw.nonBlank !== undefined) g.nonBlank = checkBoolean(raw.nonBlank, "field.guards.nonBlank");
   if (raw.stringPattern !== undefined) {
     const pattern = STRING_PATTERNS.find((known) => known === raw.stringPattern);
@@ -508,6 +520,37 @@ function validateNestedField(
   return field;
 }
 
+/** A link-or-text field: only what both of its kinds of value have a reviewed reading of. */
+function validateEitherField(
+  raw: Record<string, unknown>,
+  name: string,
+  predicate: string,
+): ManifestField {
+  const keys = new Set(["name", "predicate", "aliasPredicates", "kind", "collection"]);
+  for (const key of ["minCount", "maxCount", "guards"]) keys.add(key);
+  assertKnownKeys(raw, keys, "link-or-text field");
+  const field: ManifestField = { name, predicate, kind: "either" };
+  if (raw.aliasPredicates !== undefined)
+    field.aliasPredicates = validateAliases(
+      raw.aliasPredicates,
+      [predicate],
+      "field.aliasPredicates",
+    );
+  if (raw.collection !== undefined) {
+    if (raw.collection !== "set") fail('a link-or-text field.collection must be "set"');
+    field.collection = "set";
+  }
+  if (raw.minCount !== undefined) field.minCount = checkCount(raw.minCount, "field.minCount");
+  if (raw.maxCount !== undefined) field.maxCount = checkCount(raw.maxCount, "field.maxCount");
+  if ((field.minCount ?? 0) > (field.maxCount ?? Number.POSITIVE_INFINITY))
+    fail(`field.minCount (${field.minCount}) exceeds field.maxCount (${field.maxCount})`);
+  field.guards = validateGuards(raw.guards);
+  const allowed = ["iriScheme", "iriPattern", "requiredFailClosed", "sanitizeText"];
+  allowed.push("minLength", "nonBlank");
+  assertKnownKeys({ ...field.guards }, new Set(allowed), "link-or-text field.guards");
+  return field;
+}
+
 function validateField(raw: unknown, seenNames: Set<string>, allowNested = false): ManifestField {
   if (!isObject(raw)) fail("field must be an object");
   assertKnownKeys(raw, FIELD_KEYS, "field");
@@ -527,8 +570,9 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
   if (raw.node !== undefined) fail("field.node is only allowed on a nested field");
   if (raw.hasClass !== undefined) fail("field.hasClass is only allowed on a nested field");
   if (raw.classOnly !== undefined) fail("field.classOnly is only allowed on a nested field");
+  if (raw.kind === "either") return validateEitherField(raw, name, predicate);
   if (raw.kind !== "iri" && raw.kind !== "literal") {
-    fail('field.kind must be "iri", "literal", or "nested"');
+    fail('field.kind must be "iri", "literal", "either", or "nested"');
   }
   const kind = raw.kind;
 
@@ -654,6 +698,24 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
   const jsType = datatypeMapper?.jsType ?? "string";
   if (g.iriScheme !== undefined && kind !== "iri") fail("iriScheme requires an IRI field");
   if (g.iriPattern !== undefined && kind !== "iri") fail("iriPattern requires an IRI field");
+  if (g.maxLength !== undefined) {
+    if (
+      kind !== "literal" ||
+      expandDatatype(datatype as string) !== `${XSD}string` ||
+      collection !== undefined ||
+      field.maxCount !== 1 ||
+      (field.minCount ?? 0) > 0 ||
+      g.requiredFailClosed ||
+      raw.hasValue !== undefined
+    )
+      fail("maxLength requires an optional xsd:string singleton");
+    const fits = (v: unknown) =>
+      typeof v === "string" && withinLengthBounds(v, g.minLength, g.maxLength);
+    if (field.default !== undefined && !fits(field.default))
+      fail("field.default must satisfy minLength and maxLength");
+    if (field.in?.some((member) => !fits(member)))
+      fail("field.in members must satisfy minLength and maxLength");
+  }
   for (const key of ["minLength", "nonBlank", "trim", "dropBlank"] as const) {
     if (g[key] !== undefined && jsType !== "string") fail(`${key} requires string values`);
   }

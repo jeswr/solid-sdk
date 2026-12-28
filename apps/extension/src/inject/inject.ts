@@ -28,6 +28,8 @@ const CHANNEL = 'solid-browser-ext';
 declare global {
   interface Window {
     __solidInjected?: boolean;
+    /** Set by fetch-patch.ts where this site has been given access. */
+    __solidGrantPatch?: boolean;
   }
 }
 
@@ -317,6 +319,7 @@ function installSolidInjection(): void {
     const source = snapInit?.body;
     let snapInput = urlLike(input) ? input.href : input;
     let method: string;
+    let cache: RequestCache;
     const headers = new Headers(snapInit?.headers ?? request?.headers);
     let body: string | undefined;
     let bodyBase64: string | undefined;
@@ -363,6 +366,7 @@ function installSolidInjection(): void {
       );
       snapInput = request ? normalized : normalized.url;
       method = normalized.method;
+      cache = normalized.cache;
       if (source != null) {
         if (typeof source === 'string') {
           validateBodyFields(source, undefined);
@@ -425,6 +429,7 @@ function installSolidInjection(): void {
         headers: Object.fromEntries(headers.entries()),
         ...(body !== undefined ? { body } : {}),
         ...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+        ...(cache && cache !== 'default' ? { cache } : {}),
         autoDivert,
       });
     });
@@ -641,6 +646,8 @@ function installSolidInjection(): void {
     postToContent({ type: 'SOLID_GET_STATE' }),
   );
 
-  // Ask the worker for the current session state on load (populates window.solid.webId).
-  postToContent({ type: 'SOLID_GET_STATE' });
+  // Ask for this site's account only where it may have one. On every other page nothing is sent,
+  // so ordinary browsing doesn't start the worker. A grant made later is announced to the page.
+  // A page can set the flag itself; all it gets is the question it could already ask.
+  if (window.__solidGrantPatch) postToContent({ type: 'SOLID_GET_STATE' });
 }

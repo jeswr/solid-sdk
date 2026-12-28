@@ -28,7 +28,11 @@
   align-items: center;
   padding: 8px 0;
   gap: 4px;
-  min-height: 100dvh;
+  /* A phone held sideways is shorter than the apps: they scroll, the bell and account stay. */
+  height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
 }
 .suite-rail-button,
 .suite-icon-button,
@@ -84,7 +88,12 @@
   color: var(--primary-foreground);
 }
 .suite-rail-bottom {
-  margin-top: auto;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-block: auto -8px;
+  padding-bottom: 8px;
+  background: var(--rail);
   display: flex;
   flex-direction: column;
   align-items: center;

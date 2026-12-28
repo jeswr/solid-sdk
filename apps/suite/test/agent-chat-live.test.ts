@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * A conversation on a pod that never announces a change. The agent writes from its own computer,
  * so nothing tells this page about it: every answer, request and outcome has to be asked for.
@@ -12,9 +13,12 @@ import {
   shownProposalDigest,
   type Transmission,
 } from "@jeswr/agent-model";
+import { serialize } from "@jeswr/rdf-serialize";
+import { Store } from "n3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type AgentClient, createAgentClient } from "../src/apps/agent/lib/client";
 import { AgentWorkspaceProvider } from "../src/apps/agent/lib/hooks";
+import { AGENT, metadataNode } from "../src/apps/agent/lib/paths";
 import { loadedRecords, readProposals, readTurns } from "../src/apps/agent/lib/readers";
 import { demoApprovalKey } from "../src/apps/agent/lib/seed";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -25,6 +29,7 @@ import { act, h, mount } from "./drive-ui-dom";
 const router = vi.hoisted(() => ({ path: "/agent/chat", params: "" }));
 vi.mock("next/navigation", () => ({
   usePathname: () => router.path,
+  useRouter: () => ({ replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(router.params),
 }));
 vi.mock("next/link", () => ({ default: "a" }));
@@ -35,6 +40,7 @@ vi.mock("../src/apps/agent/components/approval-key-setup-sheet", () => ({
 vi.mock("../src/apps/agent/lib/conversation", async (original) => ({
   ...(await original<typeof import("../src/apps/agent/lib/conversation")>()),
   replyPollDelay: () => 30,
+  progressPollDelay: () => 30,
 }));
 const signing = vi.hoisted(() => ({ terms: undefined as string | undefined }));
 vi.mock("../src/apps/agent/lib/sign", async (original) => ({
@@ -277,6 +283,44 @@ it.each([
   await f.view.unmount();
 });
 
+it("shows an answer while it is being written, and stops asking once it is there", async () => {
+  const f = await fixture();
+  await f.type("How is my week?");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  const answering = (await f.turns()).at(-1)?.id as string;
+  const { progress } = f.agent.paths;
+  const say = async (step: string, text?: string) => {
+    const store = new Store();
+    const node = metadataNode(store, progress);
+    node.setIri(`${AGENT}answering`, answering);
+    node.setText(`${AGENT}step`, step);
+    node.setText(`${AGENT}partialReply`, text);
+    const body = await serialize([...store], { format: "text/turtle" });
+    const now = await f.agent.graph(progress).catch(() => undefined);
+    if (now?.etag) await f.agent.replace(progress, body, now.etag);
+    else await f.agent.create(progress, body);
+  };
+  const shown = () => f.view.host.querySelector("[data-writing] .agent-chat-text")?.textContent;
+  const status = () => f.view.host.querySelector(".agent-typing")?.getAttribute("aria-label");
+  await until(() => status() === "Your agent is thinking");
+  await say("looking");
+  await until(() => status() === "Looking through your pod");
+  await say("writing", "You have two");
+  await until(() => shown() === "You have two");
+  await say("writing", "You have two meetings");
+  await until(() => shown() === "You have two meetings");
+  await f.draft("agenda");
+  await until(() => f.card());
+  expect(shown()).toBeUndefined();
+  expect(status()).toBeUndefined();
+  await quiet(f.requests);
+  f.requests.length = 0;
+  await wait(300);
+  expect(f.requests.filter(({ url }) => url === progress)).toEqual([]);
+  await f.view.unmount();
+});
+
 it("asks nothing while the page is hidden or closed, and catches up when it is shown", async () => {
   const f = await fixture();
   await f.type("Reply to Dana");
@@ -371,6 +415,26 @@ const shownInList = (f: { view: { host: HTMLElement } }) =>
   [...f.view.host.querySelectorAll(".agent-chat-list a")].filter((row) =>
     row.textContent?.includes("Only once, please"),
   ).length;
+
+it("sends only the suggestion when identical words are waiting in the box", async () => {
+  const push = vi.fn();
+  vi.stubGlobal("history", { pushState: push });
+  const f = await fixture();
+  try {
+    router.params = "new=1";
+    await f.view.render(f.screen());
+    const draft = "What's on this week?";
+    await until(() => f.button(draft));
+    await f.type(draft);
+    await f.press(draft);
+    await until(() => push.mock.calls.length);
+    expect(f.box().value).toBe(draft);
+    const slug = String(push.mock.calls[0]?.[2]).split("/").pop() as string;
+    expect((await f.turns(slug)).map(({ text }) => text)).toEqual([draft]);
+  } finally {
+    await f.view.unmount();
+  }
+});
 
 it("keeps what is being typed when a first message moves its conversation to its own page", async () => {
   const push = vi.fn();

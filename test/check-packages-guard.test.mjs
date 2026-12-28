@@ -58,3 +58,54 @@ describe("check-packages guard (policy mode, offline)", () => {
     expect(ok.status).toBe(0);
   });
 });
+
+// AUTHORED-BY Claude Opus 5.6
+// `pnpm run check:packages moment@2.30.1` used to pass: the version was taken as part of
+// the name, which then matched nothing on the denylist.
+describe("explicit package arguments (policy mode, offline)", () => {
+  const check = (...args) =>
+    spawnSync(process.execPath, [guard, "--mode", "policy", ...args], { encoding: "utf8" });
+
+  it.each([
+    "moment",
+    "moment@2.30.1",
+    "moment@latest",
+    "moment@^2 || ^3",
+    "moment@",
+    "npm:moment@2",
+    "safe-alias@npm:moment@2.30.1",
+    "@safe/alias@npm:moment",
+  ])("denies %s", (argument) => {
+    const res = check(argument);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("moment: on DENYLIST");
+  });
+
+  it.each([
+    ["@biomejs/biome", "@biomejs/biome"],
+    ["@biomejs/biome@^2.5.1", "@biomejs/biome"],
+    ["lint@npm:@biomejs/biome@2", "@biomejs/biome"],
+    ["vitest@4", "vitest"],
+  ])("clears %s as %s", (argument, name) => {
+    const res = check(argument);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toMatch(new RegExp(`^ok\\(policy\\) +${name}$`, "m"));
+  });
+
+  it("does not let a scoped package stand in for a denied unscoped one, or the reverse", () => {
+    expect(check("@types/moment@1").status).toBe(0);
+    expect(check("@types/node", "moment@2").status).toBe(1);
+  });
+
+  it("reads PyPI requirement forms", () => {
+    const dir = mkdtempSync(join(tmpdir(), "guard-test-"));
+    dirs.push(dir);
+    const policy = join(dir, "policy.json");
+    writeFileSync(policy, JSON.stringify({ pypi: { deny: ["badpkg"] } }));
+    for (const argument of ["badpkg==1.0", "badpkg[extra]>=2", "badpkg ~= 1", "badpkg"]) {
+      const res = check("--ecosystem", "pypi", "--policy", policy, argument);
+      expect(res.status, argument).toBe(1);
+    }
+    expect(check("--ecosystem", "pypi", "--policy", policy, "goodpkg==1").status).toBe(0);
+  });
+});

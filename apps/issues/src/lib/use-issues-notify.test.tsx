@@ -46,3 +46,16 @@ test.each([
     }),
   );
 });
+
+// A new empty list on each render restarted every effect that depends on it. The page's history
+// effect then set state, rendered and started again without end, which could freeze the page.
+test("shows the same empty lists on every render while the issues load", () => {
+  const { result, rerender } = renderHook(() =>
+    useIssues("https://pod.example/tracker", "https://pod.example/#me", ["https://pod.example/"]),
+  );
+  const { issues, sprints, loading } = result.current;
+  expect(loading).toBe(true);
+  rerender();
+  expect(result.current.issues).toBe(issues);
+  expect(result.current.sprints).toBe(sprints);
+});

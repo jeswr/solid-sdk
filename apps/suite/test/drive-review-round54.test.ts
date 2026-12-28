@@ -105,7 +105,11 @@ it.each([
   const result = await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER });
   expect(result.done.length + result.failed.length).toBe(1);
   expect(target).toBeDefined();
-  expect((await f.anonymous(target as string)).status).toBe(403);
+  if (result.failed.length > 0 && !f.pod.has(target as string)) {
+    // The change was noticed before anything was written to the slot: the original stays.
+    expect(f.pod.has(source)).toBe(true);
+    expect((await f.anonymous(target as string)).status).toBe(404);
+  } else expect((await f.anonymous(target as string)).status).toBe(403);
 });
 
 it.each([

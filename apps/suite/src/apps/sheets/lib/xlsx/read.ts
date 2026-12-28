@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import type { ICellData, IWorkbookData, IWorksheetData } from "@univerjs/core";
+import type { ICellData, IRange, IWorkbookData, IWorksheetData } from "@univerjs/core";
 import { strFromU8, Unzip, UnzipInflate } from "fflate";
+import { MAX_CHARTS } from "../charts/spec";
 import type { Snapshot } from "../model/snapshot";
+import { type PlacedChart, readChart, readDrawing } from "./charts";
 import {
   children,
   coordinate,
@@ -15,7 +17,16 @@ import {
   sheetNames,
   XlsxImportError,
 } from "./common";
+import { FILTERS, LeftOut, NAMES, readLinks, readNames, readTable } from "./extras";
+import {
+  CONDITIONAL_FORMATS,
+  type RuleContext,
+  readConditionalFormats,
+  readValidations,
+  VALIDATIONS,
+} from "./rules";
 import { type CellFormat, copyStyle, readLooks, xfStyle } from "./styles";
+import { resolveTables, type Table } from "./table-refs";
 
 const BUILTIN_FORMATS = new Map<number, string>([
   [0, "General"],
@@ -23,6 +34,10 @@ const BUILTIN_FORMATS = new Map<number, string>([
   [2, "0.00"],
   [3, "#,##0"],
   [4, "#,##0.00"],
+  [5, '"$"#,##0_);\\("$"#,##0\\)'],
+  [6, '"$"#,##0_);[Red]\\("$"#,##0\\)'],
+  [7, '"$"#,##0.00_);\\("$"#,##0.00\\)'],
+  [8, '"$"#,##0.00_);[Red]\\("$"#,##0.00\\)'],
   [9, "0%"],
   [10, "0.00%"],
   [11, "0.00E+00"],
@@ -41,6 +56,10 @@ const BUILTIN_FORMATS = new Map<number, string>([
   [38, "#,##0 ;[Red](#,##0)"],
   [39, "#,##0.00;(#,##0.00)"],
   [40, "#,##0.00;[Red](#,##0.00)"],
+  [41, '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)'],
+  [42, '_("$"* #,##0_);_("$"* \\(#,##0\\);_("$"* "-"_);_(@_)'],
+  [43, '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)'],
+  [44, '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)'],
   [45, "mm:ss"],
   [46, "[h]:mm:ss"],
   [47, "mmss.0"],
@@ -139,16 +158,52 @@ function inside(range: Range, row: number, column: number): boolean {
   );
 }
 
-function readSheet(
-  doc: Document,
-  id: string,
-  name: string,
-  strings: string[],
-  formats: (CellFormat | undefined)[],
-  countCell: (count?: number) => void,
-  countMerges: (count: number) => void,
-  countText: (length: number) => void,
-): Partial<IWorksheetData> {
+/** The ranges of a rule or filter, without any that are unreadable or off the sheet. */
+function rangesOf(refs: string): IRange[] {
+  return refs.split(/\s+/).flatMap((ref) => {
+    try {
+      // Whole columns are written to Excel's last row, which is past this app's.
+      const range = rangeOf(
+        ref.replace(/(?<=:\$?[A-Z]+\$?)\d+$/, (row) => `${Math.min(Number(row), LIMITS.rows)}`),
+      );
+      return range ? [range] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Days between the first day of Excel's 1900 calendar and that of its 1904 one. */
+const DAYS_1904 = 1462;
+
+/** An ISO date or time as Excel's day number, or undefined for anything else. */
+function isoSerial(value: string): number | undefined {
+  const match = /^(\d{4}-\d\d-\d\d)(?:T(\d\d:\d\d(?::\d\d(?:\.\d+)?)?))?Z?$/.exec(value.trim());
+  const time = match && Date.parse(`${match[1]}T${match[2] ?? "00:00"}Z`);
+  return time === null || Number.isNaN(time) ? undefined : time / 86_400_000 + 25_569;
+}
+
+const isOn = (element: Element | undefined, name: string) =>
+  /^(?:1|true)$/.test(element?.getAttribute(name) ?? "");
+
+interface SheetContext {
+  readonly id: string;
+  readonly name: string;
+  readonly strings: readonly string[];
+  readonly formats: readonly (CellFormat | undefined)[];
+  /** Days count from 1904 in this workbook. */
+  readonly date1904: boolean;
+  /** A stored formula, as the engine reads it on a row. */
+  readonly formula: (text: string, row: number) => string;
+  readonly color: (element: Element) => string | undefined;
+  readonly left: LeftOut;
+  readonly countCell: (count?: number) => void;
+  readonly countMerges: (count: number) => void;
+  readonly countText: (length: number) => void;
+}
+
+function readSheet(doc: Document, context: SheetContext): Partial<IWorksheetData> {
+  const { id, name, strings, formats, left, countCell, countMerges, countText } = context;
   const sheet: Partial<IWorksheetData> = {
     id,
     name,
@@ -167,6 +222,9 @@ function readSheet(
   // Shared formulas by Excel `si`: the Univer id and the range the group may cover.
   const shared = new Map<string, { id: string; range: Range }>();
   const arrays: Range[] = [];
+  // Rows that a filter hides come back: the filter's own choices are not carried over.
+  const filtered = children(doc, "autoFilter", "filterColumn").length > 0;
+  if (filtered) left.add("Choices made in filters: all rows are shown");
   const rows = new Set<number>();
   const rowNumbers = new Map<Element, number>();
   let previousRow = 0;
@@ -180,16 +238,19 @@ function readSheet(
     // Spreadsheet apps often write empty formatted rows to the sheet's end: skip those.
     if (r > LIMITS.rows && children(row, "c").length === 0) continue;
     requireXlsx(r <= LIMITS.rows, "Excel row limit exceeded");
-    if (row.hasAttribute("ht")) {
+    const hidden = !filtered && isOn(row, "hidden");
+    if (row.hasAttribute("ht") || hidden) {
       // Excel's tallest row is 409 points.
       const h = (Math.min(numberAttribute(row, "ht", 0), 409) * 96) / 72;
-      requireXlsx(Number.isFinite(h), "Invalid Excel row height");
       // Row heights count towards the workbook's cell limit, like cells and merges.
       countCell();
-      (sheet.rowData as IWorksheetData["rowData"])[r - 1] = { h };
+      (sheet.rowData as IWorksheetData["rowData"])[r - 1] = {
+        ...(row.hasAttribute("ht") ? { h } : {}),
+        ...(hidden ? { hd: 1 } : {}),
+      };
     }
   }
-  const widths: { min: number; max: number; w: number }[] = [];
+  const widths: { min: number; max: number; data: { w?: number; hd?: 1 } }[] = [];
   for (const col of children(doc, "cols", "col")) {
     const min = numberAttribute(col, "min", 0);
     const max = numberAttribute(col, "max", 0);
@@ -201,12 +262,16 @@ function readSheet(
         max <= LIMITS.columns,
       "Excel column limit exceeded",
     );
-    if (col.hasAttribute("width")) {
-      // Excel's widest column is 255 characters.
-      const w = Math.min(numberAttribute(col, "width", 0), 255) * 7 + 5;
-      requireXlsx(Number.isFinite(w), "Invalid Excel column width");
-      widths.push({ min, max, w });
-    }
+    const hidden = isOn(col, "hidden");
+    // Excel's widest column is 255 characters.
+    const width = Math.min(numberAttribute(col, "width", 0), 255);
+    const wide = col.hasAttribute("width") && !(hidden && width === 0);
+    if (wide || hidden)
+      widths.push({
+        min,
+        max,
+        data: { ...(wide ? { w: width * 7 + 5 } : {}), ...(hidden ? { hd: 1 } : {}) },
+      });
   }
   for (const [rowElement, r] of rowNumbers) {
     let previousColumn = -1;
@@ -222,6 +287,7 @@ function readSheet(
       const value = children(element, "v")[0]?.textContent;
       const formulaElement = children(element, "f")[0];
       const type = element.getAttribute("t");
+      const format = formats[numberAttribute(element, "s", 0)];
       if (type === "s") {
         const index = Number(value);
         requireXlsx(
@@ -238,18 +304,19 @@ function readSheet(
           cell.v = /^(?:1|true)$/i.test(value.trim()) ? 1 : 0;
           cell.t = 3;
         } else if (type === "str" || type === "e" || type === "d") {
-          cell.v = value;
-          cell.t = 1;
+          const day = type === "d" && format?.date ? isoSerial(value) : undefined;
+          cell.v = day ?? value;
+          cell.t = day === undefined ? 1 : 2;
         } else if (value !== "") {
           requireXlsx(
             value.trim() !== "" && Number.isFinite(Number(value)),
             "Invalid Excel number",
           );
-          cell.v = Number(value);
+          cell.v = Number(value) + (context.date1904 && format?.date ? DAYS_1904 : 0);
           cell.t = 2;
         }
       }
-      const formula = fromExcelFormula(formulaElement?.textContent ?? "");
+      const formula = context.formula(formulaElement?.textContent ?? "", row);
       const kind = formulaElement?.getAttribute("t");
       const group = formulaElement?.getAttribute("si") ?? "";
       if (formula) {
@@ -274,8 +341,6 @@ function readSheet(
         const owner = shared.get(group);
         if (owner && inside(owner.range, row, column)) cell.si = owner.id;
       }
-      const style = numberAttribute(element, "s", 0);
-      const format = formats[style];
       if (format) cell.s = copyStyle(format.style);
       // Each cell carries its own copy of strings and formats in the snapshot, so count them all.
       countText(
@@ -335,10 +400,18 @@ function readSheet(
   for (const [i, range] of widths.entries())
     requireXlsx(i === 0 || range.min > (widths[i - 1]?.max as number), "Overlapping Excel columns");
   const widthColumns = Math.max(sheet.columnCount as number, 26);
-  for (const { min, max, w } of widths)
+  for (const { min, max, data } of widths)
     for (let c = min - 1; c < Math.min(max, widthColumns); c++)
-      (sheet.columnData as IWorksheetData["columnData"])[c] = { w };
+      (sheet.columnData as IWorksheetData["columnData"])[c] = { ...data };
+  const tab = children(doc, "sheetPr", "tabColor")[0];
+  const tabColor = tab && context.color(tab);
+  if (tabColor) sheet.tabColor = tabColor;
+  const usual = children(doc, "sheetFormatPr")[0]?.getAttribute("defaultColWidth");
+  if (usual && Number(usual) > 0) sheet.defaultColumnWidth = Math.min(Number(usual), 255) * 7 + 5;
   const sheetView = children(doc, "sheetViews", "sheetView")[0];
+  if (sheetView?.getAttribute("showGridLines") === "0") sheet.showGridlines = 0;
+  if (isOn(children(doc, "sheetProtection")[0], "sheet"))
+    left.add("Sheet protection: anyone who can edit can change every cell");
   const pane = sheetView && children(sheetView, "pane")[0];
   if (
     pane &&
@@ -414,6 +487,12 @@ function resolvePart(
   return path;
 }
 
+/** Where a part keeps its own relationships. */
+function relationshipsPath(path: string): string {
+  const slash = path.lastIndexOf("/") + 1;
+  return `${path.slice(0, slash)}_rels/${path.slice(slash)}.rels`;
+}
+
 /** Bytes of input fed to the inflater per step, which bounds the work done past a size limit. */
 const CHUNK = 16 * 1024;
 
@@ -479,9 +558,23 @@ export function extractOfficeParts(
   return { files, names };
 }
 
-export function readXlsx(data: Uint8Array, options: { title: string }): Snapshot {
+/** The first bytes of an old .xls file, which are also those of a file with a password. */
+const isCompoundFile = (data: Uint8Array) =>
+  [0xd0, 0xcf, 0x11, 0xe0].every((byte, index) => data[index] === byte);
+
+export interface XlsxOptions {
+  readonly title: string;
+  /** Collects what the import had to leave out, in words for the person who chose the file. */
+  readonly leftOut?: string[];
+}
+
+export function readXlsx(data: Uint8Array, options: XlsxOptions): Snapshot {
   try {
     requireXlsx(data.byteLength <= LIMITS.compressedBytes, "Excel files must be 50 MiB or smaller");
+    requireXlsx(
+      !isCompoundFile(data),
+      "This Excel file has a password or is in the old .xls format. Open it in Excel, remove the password or save it as .xlsx, then try again.",
+    );
     const budget = { total: 0 };
     const { files: parts, names: entryNames } = extractOfficeParts(
       data,
@@ -511,15 +604,11 @@ export function readXlsx(data: Uint8Array, options: { title: string }): Snapshot
       entryNames,
     );
     requireXlsx(workbookPath, "Excel file is missing workbook");
-    const slash = workbookPath.lastIndexOf("/");
-    const workbookRelsPath = `${workbookPath.slice(0, slash + 1)}_rels/${workbookPath.slice(slash + 1)}.rels`;
+    const workbookRelsPath = relationshipsPath(workbookPath);
     loadParts(new Set([workbookPath, workbookRelsPath]));
     const workbook = parseXml(parts.get(workbookPath), "workbook");
-    const date1904 = children(workbook, "workbookPr")[0]?.getAttribute("date1904");
-    requireXlsx(
-      date1904 !== "1" && date1904 !== "true",
-      "Excel's 1904 date system is not supported",
-    );
+    const date1904 = isOn(children(workbook, "workbookPr")[0], "date1904");
+    const left = new LeftOut();
     const relationships = readRelationships(parts.get(workbookRelsPath), "workbook relationships");
     const stringsPath = resolvePart(
       relationships,
@@ -535,6 +624,17 @@ export function readXlsx(data: Uint8Array, options: { title: string }): Snapshot
       "xl/styles.xml",
       entryNames,
     );
+    /** The existing parts of one kind that a part refers to. Unsafe and missing ones are left out. */
+    const related = (from: ReadonlyMap<string, Element>, source: string, kind: string) =>
+      [...from.values()].flatMap((rel) => {
+        if (!hasRelationshipType(rel, kind)) return [];
+        try {
+          const path = relationshipTarget(rel, source);
+          return entryNames.has(path) ? [path] : [];
+        } catch {
+          return [];
+        }
+      });
     const targets = new Map<string, string>();
     for (const [id, rel] of relationships) {
       if (hasRelationshipType(rel, "worksheet"))
@@ -555,19 +655,67 @@ export function readXlsx(data: Uint8Array, options: { title: string }): Snapshot
     if (stringsPath) needed.add(stringsPath);
     if (stylesPath) needed.add(stylesPath);
     loadParts(needed);
-    const strings = stringsPath
-      ? children(parseXml(parts.get(stringsPath), "shared strings"), "si").map(richText)
+    // The rest is not needed to read the cells: a part that can't be read is left out.
+    const paths = sheets.map((sheet) => targets.get(relationshipId(sheet)) as string);
+    const themePath = related(relationships, workbookPath, "theme")[0];
+    const optional = (wanted: Iterable<string | undefined>) => {
+      const names = new Set([...wanted].filter((name) => name !== undefined));
+      if (names.size) loadParts(names);
+    };
+    const parse = (path: string | undefined) => {
+      try {
+        return path && parts.has(path) ? parseXml(parts.get(path), path) : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const own = (path: string) => {
+      try {
+        return readRelationships(parts.get(relationshipsPath(path)), path);
+      } catch {
+        return new Map<string, Element>();
+      }
+    };
+    optional([themePath, ...paths.map(relationshipsPath)]);
+    const sheetParts = paths.map((path) => {
+      const relationships = own(path);
+      const find = (kind: string) => related(relationships, path, kind);
+      return {
+        relationships,
+        tables: find("table"),
+        drawing: find("drawing")[0],
+        comments: find("comments")[0],
+        pivots: find("pivotTable").length,
+      };
+    });
+    optional(
+      sheetParts.flatMap((part) => [
+        ...part.tables,
+        part.comments,
+        ...(part.drawing ? [part.drawing, relationshipsPath(part.drawing)] : []),
+      ]),
+    );
+    const items = stringsPath
+      ? children(parseXml(parts.get(stringsPath), "shared strings"), "si")
       : [];
+    const strings = items.map(richText);
+    // One run is a whole cell's formatting; more are formatting on part of its text.
+    const rich = items.some((item) => {
+      const runs = children(item, "r");
+      return runs.length > 1 && runs.some((run) => children(run, "rPr").length > 0);
+    });
     const formats: (CellFormat | undefined)[] = [];
+    const styles = stylesPath
+      ? parseXml(parts.get(stylesPath), "styles")
+      : new DOMParser().parseFromString("<styleSheet/>", "application/xml");
+    const looks = readLooks(styles, parse(themePath));
     if (stylesPath) {
-      const styles = parseXml(parts.get(stylesPath), "styles");
       const codes = new Map(BUILTIN_FORMATS);
       for (const format of children(styles, "numFmts", "numFmt")) {
         const code = format.getAttribute("formatCode") ?? "General";
         requireXlsx(code.length <= 255, "Excel number format is too long");
         codes.set(Number(format.getAttribute("numFmtId")), code);
       }
-      const looks = readLooks(styles);
       for (const xf of children(styles, "cellXfs", "xf"))
         formats.push(xfStyle(codes.get(numberAttribute(xf, "numFmtId", 0)), looks, xf));
     }
@@ -586,35 +734,153 @@ export function readXlsx(data: Uint8Array, options: { title: string }): Snapshot
     let area = 0;
     // Names are made valid and unique the way Excel requires.
     const names = sheetNames(sheets.map((sheet) => sheet.getAttribute("name") ?? "Sheet"));
-    for (const [i, sheet] of sheets.entries()) {
-      const id = `sheet${i + 1}`;
-      const path = targets.get(relationshipId(sheet)) as string;
-      snapshot.sheetOrder.push(id);
-      snapshot.sheets[id] = readSheet(
-        parseXml(parts.get(path), path),
+    const ids = names.map((_, i) => `sheet${i + 1}`);
+    const tables = new Map<string, Table>();
+    const headed = sheetParts.map(({ tables: own }, i) =>
+      own.flatMap((path) => {
+        const doc = parse(path);
+        const table = doc && readTable(doc, names[i] as string, (ref) => rangesOf(ref)[0]);
+        if (table) tables.set(table.name.toLowerCase(), table);
+        return table ? [table] : [];
+      }),
+    );
+    const formula = (text: string, sheet: string, row: number) =>
+      resolveTables(fromExcelFormula(text), tables, sheet, row);
+    const conditional: Record<string, unknown> = {};
+    const validation: Record<string, unknown> = {};
+    const filters: Record<string, unknown> = {};
+    const found: { path: string; place: PlacedChart["place"]; sheet: string }[] = [];
+    for (const [i, element] of sheets.entries()) {
+      const id = ids[i] as string;
+      const name = names[i] as string;
+      const path = paths[i] as string;
+      const part = sheetParts[i] as (typeof sheetParts)[number];
+      const doc = parseXml(parts.get(path), path);
+      // The DOM of a sheet is far larger than its text, which is not needed again.
+      parts.delete(path);
+      const countText = (length: number) => {
+        text += length;
+        requireXlsx(text <= LIMITS.text, "Excel text exceeds the size limit");
+      };
+      const sheet = readSheet(doc, {
         id,
-        names[i] as string,
+        name,
         strings,
         formats,
-        (count = 1) => {
+        date1904,
+        formula: (value, row) => formula(value, name, row),
+        color: looks.color,
+        left,
+        countCell: (count = 1) => {
           cells += count;
           requireXlsx(cells <= LIMITS.cells, "Excel cell limit exceeded");
         },
-        (count) => {
+        countMerges: (count) => {
           merged += count;
           // The overlap check compares merges pairwise, so the limit is for the workbook.
           requireXlsx(merged <= LIMITS.merges, "Too many merged Excel cells");
         },
-        (length) => {
-          text += length;
-          requireXlsx(text <= LIMITS.text, "Excel text exceeds the size limit");
-        },
-      );
-      area +=
-        (snapshot.sheets[id].rowCount as number) * (snapshot.sheets[id].columnCount as number);
+        countText,
+      });
+      snapshot.sheetOrder.push(id);
+      snapshot.sheets[id] = sheet;
+      area += (sheet.rowCount as number) * (sheet.columnCount as number);
       requireXlsx(area <= LIMITS.cells, "Excel occupied grid exceeds the cell limit");
+      if (/^(?:hidden|veryHidden)$/.test(element.getAttribute("state") ?? "")) sheet.hidden = 1;
+      const rules: RuleContext = {
+        id,
+        styles: looks.differential,
+        color: looks.color,
+        formula: (value) => formula(value, name, 0),
+        ranges: rangesOf,
+      };
+      const formatting = readConditionalFormats(doc, rules);
+      if (formatting.formats.length) conditional[id] = formatting.formats;
+      left.add("Conditional formatting of a kind Sheets doesn't have", formatting.skipped);
+      const checks = readValidations(doc, rules);
+      if (checks.rules.length) validation[id] = checks.rules;
+      left.add("Data validation of a kind Sheets doesn't have", checks.skipped);
+      // A sheet has one filter here. A table's own is used when it is the only one.
+      const table = headed[i]?.length === 1 ? headed[i]?.[0] : undefined;
+      const [filter] = rangesOf(children(doc, "autoFilter")[0]?.getAttribute("ref") ?? "");
+      const ref =
+        filter ??
+        (table?.headerRows
+          ? {
+              startRow: table.startRow,
+              endRow: table.endRow - table.totalsRows,
+              startColumn: table.startColumn,
+              endColumn: table.endColumn,
+            }
+          : undefined);
+      if (ref && ref.endRow > ref.startRow)
+        filters[id] = { ref, filterColumns: [], cachedFilteredOut: [] };
+      readLinks(doc, part.relationships, sheet, (value) => rangesOf(value)[0], countText, left);
+      left.add("Pivot tables: their results stay as plain values", part.pivots);
+      const comments = parse(part.comments);
+      if (comments) left.add("Comments", children(comments, "commentList", "comment").length);
+      const drawing = parse(part.drawing);
+      if (!drawing || !part.drawing) continue;
+      const { charts, others } = readDrawing(drawing, sheet);
+      left.add("Pictures and shapes", others);
+      const links = own(part.drawing);
+      for (const chart of charts) {
+        const [target] = related(
+          new Map([...links].filter(([key]) => key === chart.id)),
+          part.drawing,
+          "chart",
+        );
+        if (target) found.push({ path: target, place: chart.place, sheet: id });
+      }
     }
-    return snapshot as unknown as Snapshot;
+    // Something has to be on show.
+    if (Object.values(snapshot.sheets).every((sheet) => sheet.hidden))
+      delete (snapshot.sheets.sheet1 as Partial<IWorksheetData>).hidden;
+    // As many charts as a workbook can hold here.
+    const charts: PlacedChart[] = [];
+    const drawn = found.slice(0, MAX_CHARTS);
+    left.add(`Charts beyond the first ${MAX_CHARTS}`, found.length - drawn.length);
+    optional(drawn.map((chart) => chart.path));
+    const sheetIds = new Map(names.map((name, i) => [name.toLowerCase(), ids[i] as string]));
+    for (const { path, place, sheet } of drawn) {
+      const doc = parse(path);
+      const chart =
+        doc &&
+        readChart(
+          doc,
+          `chart${charts.length + 1}`,
+          snapshot as unknown as Snapshot,
+          sheetIds,
+          (what) => left.add(what),
+        );
+      if (!chart) left.add("Charts of a kind Sheets can't draw", 1);
+      // A chart lives with its data here, so its place on another sheet means nothing.
+      else charts.push(chart.sheetId === sheet && place ? { ...chart, place } : chart);
+    }
+    const sheetElements = children(workbook, "sheets", "sheet");
+    const definedNames = readNames(
+      workbook,
+      sheetElements.map((sheet) => ids[sheets.indexOf(sheet)]),
+      (value) => formula(value, "", 0),
+      left,
+    );
+    left.add("Chart sheets", sheetElements.length - sheets.length);
+    if (related(relationships, workbookPath, "externalLink").length)
+      left.add("Links to other workbooks: their last values are kept until the next change");
+    if (rich) left.add("Bold, colours and fonts on part of a cell's text");
+    const resources = Object.entries({
+      [NAMES]: definedNames,
+      [CONDITIONAL_FORMATS]: conditional,
+      [VALIDATIONS]: validation,
+      [FILTERS]: filters,
+    }).flatMap(([name, value]) =>
+      Object.keys(value).length ? [{ name, data: JSON.stringify(value) }] : [],
+    );
+    if (resources.length) snapshot.resources = resources;
+    options.leftOut?.push(...left.list());
+    return (charts.length
+      ? { ...snapshot, charts: { version: 1, entries: charts } }
+      : snapshot) as unknown as Snapshot;
   } catch (error) {
     if (error instanceof XlsxImportError) throw error;
     throw new XlsxImportError("Couldn't read this Excel file. Choose a valid .xlsx file.");

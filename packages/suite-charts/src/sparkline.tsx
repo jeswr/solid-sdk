@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { linearScale } from "./scale.js";
 import { extent, numberText } from "./shared.js";
 import type { SparklineProps } from "./types.js";
 
-export function Sparkline({ values, label }: SparklineProps) {
+export function Sparkline({ values, label, format = numberText }: SparklineProps) {
   const valid = values.flatMap((value, i) => (Number.isFinite(value) ? [{ value, i }] : []));
   const domain = extent(valid.map((p) => p.value));
   const y = linearScale(domain, [44, 4]);
@@ -18,7 +19,7 @@ export function Sparkline({ values, label }: SparklineProps) {
     : [0, 0];
   const skipped = values.length - valid.length;
   const summary = valid.length
-    ? `First ${numberText(valid[0]?.value ?? 0)}, last ${numberText(valid.at(-1)?.value ?? 0)}, min ${numberText(min ?? 0)}, max ${numberText(max ?? 0)}`
+    ? `First ${format(valid[0]?.value ?? 0)}, last ${format(valid.at(-1)?.value ?? 0)}, min ${format(min ?? 0)}, max ${format(max ?? 0)}`
     : "No data yet";
   return (
     <svg

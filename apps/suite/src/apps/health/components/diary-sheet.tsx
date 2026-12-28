@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -24,9 +25,11 @@ import {
   matchDiaryItems,
 } from "../lib/data/diary";
 import { isToCome } from "../lib/diary-time";
+import { capital } from "../lib/format";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { useDiaryActions } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
+import { HealthForm } from "./health-form";
 import { useSheetSide } from "./measurement-sheet";
 import { useUnsavedForm } from "./unsaved";
 
@@ -161,8 +164,8 @@ export function DiarySheet({
             )}
           </div>
         )}
-        <form
-          className="hlt-form"
+        <HealthForm
+          saving={saving}
           noValidate
           onSubmit={async (event) => {
             event.preventDefault();
@@ -256,7 +259,7 @@ export function DiarySheet({
                   };
             setSaving(true);
             try {
-              await save(draft, id, entry);
+              await save(draft, id, entry, "sheet");
               onClose();
             } catch (error) {
               setFailureAnnounced(error instanceof HealthPrivacyError);
@@ -275,27 +278,6 @@ export function DiarySheet({
             }
           }}
         >
-          <label htmlFor="hlt-diary-at">Date and time</label>
-          <Input
-            id="hlt-diary-at"
-            type="datetime-local"
-            // Whole minutes, unless the entry already carries a finer time that must survive.
-            step={new Date(at || 0).getTime() % 60000 ? "0.001" : "60"}
-            value={
-              at
-                ? new Date(new Date(at).getTime() - new Date(at).getTimezoneOffset() * 60000)
-                    .toISOString()
-                    .slice(0, -1)
-                : ""
-            }
-            onChange={(event) =>
-              setAt(event.target.value ? new Date(event.target.value).toISOString() : "")
-            }
-            {...errorProps("at")}
-          />
-          <p id="hlt-diary-at-error" role="alert">
-            {errors.at}
-          </p>
           {kind === "meal" ? (
             <>
               <label htmlFor="hlt-diary-foods">What you ate (one per line)</label>
@@ -382,7 +364,7 @@ export function DiarySheet({
               >
                 {SYMPTOM_TYPES.map((value) => (
                   <option key={value} value={value}>
-                    {value.replaceAll("-", " ")}
+                    {capital(value.replaceAll("-", " "))}
                   </option>
                 ))}
               </select>
@@ -435,6 +417,27 @@ export function DiarySheet({
           <p id="hlt-diary-note-error" role="alert">
             {errors.note}
           </p>
+          <label htmlFor="hlt-diary-at">Date and time</label>
+          <Input
+            id="hlt-diary-at"
+            type="datetime-local"
+            // Whole minutes, unless the entry already carries a finer time that must survive.
+            step={new Date(at || 0).getTime() % 60000 ? "0.001" : "60"}
+            value={
+              at
+                ? new Date(new Date(at).getTime() - new Date(at).getTimezoneOffset() * 60000)
+                    .toISOString()
+                    .slice(0, -1)
+                : ""
+            }
+            onChange={(event) =>
+              setAt(event.target.value ? new Date(event.target.value).toISOString() : "")
+            }
+            {...errorProps("at")}
+          />
+          <p id="hlt-diary-at-error" role="alert">
+            {errors.at}
+          </p>
           {failure &&
             (failureAnnounced ? (
               <p className="hlt-diary-failure">{failure}</p>
@@ -460,7 +463,7 @@ export function DiarySheet({
               {saving ? "Saving…" : `Save ${kind}`}
             </Button>
           </div>
-        </form>
+        </HealthForm>
         {question}
       </SheetContent>
     </Sheet>

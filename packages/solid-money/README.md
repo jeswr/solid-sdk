@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # @jeswr/solid-money
 
 Shared, browser-safe finance RDF model extracted from Suite Money. Account, category,
@@ -45,6 +46,43 @@ budget assignments. It validates the owner IRI, the decimal amount and the three
 currency before writing, isolates shared/self-referencing amount nodes and returns their RDF
 term; the caller validates the rest of its record and links that term through `amountNode`.
 
+### Split payments
+
+A payment for several things stays one transaction with its full amount. Its parts hang off
+it by `schema:hasPart`, each a blank `fin:MonetaryAmount` with a value, a currency and a
+`pm:category`. No part is typed as a transaction, so a reader that doesn't know about parts
+sees one payment with the right total.
+
+- `parts` (`{ amount, category? }[]`, largest first) is there only when the stored parts can
+  be used: at least two, none zero, all in the payment's currency and with its sign, adding
+  up to its amount exactly, on a payment without a category of its own. `putTransaction`
+  refuses any others.
+- Otherwise the record has `brokenParts`, the ones that could be read. Count such a payment
+  by its own amount and category, never by these. Saving it with `brokenParts` still set
+  leaves the stored parts alone; saving it with `parts`, or with neither, replaces or
+  removes them. Copying it to another document is refused, as the parts would be lost.
+- A payment saved without `parts` or `brokenParts` loses its stored parts. Unchanged parts
+  keep their nodes, with whatever else was said about them. Anything else linked by
+  `schema:hasPart` that is not a monetary amount is ignored and kept.
+- `refileParts(document, id, from, to)` files the parts under one category under another,
+  or under none, for merging and deleting categories.
+
+### Closed accounts
+
+`closeAccount(document, id, day)` adds the class `fin:ClosedFinancialAccount` and the day as
+`schema:endDate`; `reopenAccount(document, id)` takes both away. `accounts()` then gives
+`closed: true` and `closedOn`. The class is what closes an account: a date that can't be read
+leaves it closed without one, and a date alone doesn't close it. `putAccount` changes only
+the name.
+
+### Income
+
+`Category.income` says whether money filed there is income, stored as `fin:categoryConcept`
+with `fin:class-income` or `fin:class-expense`. It is absent when the file says neither or
+both, and the reader then decides (Suite Money goes by the parent, then by the name
+"Income"). `putCategories` keeps the stored fact when `income` is left out, and always keeps
+concepts of other kinds.
+
 Pod data is untrusted. Every resource IRI the snapshots return (record IDs, accounts,
 categories, links and a balance's `account`) is a safe http(s) IRI: a `javascript:`,
 `data:`, `file:` or `urn:` value never projects, and the writers refuse one. An http(s)
@@ -87,8 +125,12 @@ Compared with `solid-federation-vocab/sectors/finance/finance.shacl.ttl`:
   the package as an exact decimal string.
 - A balance has `pm:ofAccount` where the sector has `core:about`. Its amount and `pm:asOf` are checked
   by the package.
-- A category is the app's category tree (`skos:prefLabel`, `skos:broader`). The allocated amount,
-  `dcterms:title` and `categoryConcept` are left out.
+- A category is the app's category tree (`skos:prefLabel`, `skos:broader`), with `categoryConcept`
+  as advice. The allocated amount and `dcterms:title` are left out.
+- Release 1.1.0 added parts of a payment (`schema:hasPart`), closed accounts
+  (`fin:ClosedFinancialAccount`, `schema:endDate`) and `fin:categoryConcept`, all as advice, so
+  data that follows 1.0.0 is still valid. That parts add up is checked by the package, since
+  SHACL can't add.
 - Debit and credit links are advice on a transfer in the sector, with a class check. Here they are
   optional, without the class check, and allowed on the other three types too.
 - Every field holds one value. Descriptions, categories and provenance are added.
@@ -99,7 +141,8 @@ wire format; it does not claim full sector conformance or invent absent account 
 payers, allocations, instruments or ledger records.
 
 - **Blank nodes** (sst-ild.4.11): generated wrappers and composite links require named subjects/IRIs.
-  Existing `fin:hasMonetaryAmount` objects and new amount subjects are blank nodes.
+  Existing `fin:hasMonetaryAmount` objects, new amount subjects and the parts of a split
+  payment are blank nodes.
   `MoneyNode.amountNode` keeps a typed RDF term; generated currency/label descriptors also
   work on the compatibility view's blank subjects. Allocation reserves existing subject,
   object and graph blank labels; updates isolate shared or self-referencing amount nodes.

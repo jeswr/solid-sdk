@@ -7,7 +7,9 @@
   transition-timing-function: var(--ease-standard);
 }
 [data-slot]:focus-visible,
-[data-slot] :focus-visible {
+[data-slot] :focus-visible,
+/* WebKit does not count a clicked or tabbed date field as :focus-visible. */
+input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"]):focus {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
   box-shadow: none;
@@ -268,7 +270,8 @@ button[role="switch"]:is([data-slot="switch"], .su-switch)::after {
   align-items: center;
   gap: var(--space-1\.5);
   min-height: 24px;
-  padding: var(--space-0\.5) var(--space-2) var(--space-0\.5) var(--space-1);
+  padding-block: var(--space-0\.5);
+  padding-inline: var(--space-1) var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
@@ -822,6 +825,11 @@ button.suite-chip[aria-pressed="true"]:disabled {
 .su-button-primary:hover {
   background: var(--primary);
 }
+/* The muted text of an unavailable button can't be read on the primary colour. */
+.su-button-primary:disabled {
+  background: var(--surface-2);
+  border-color: var(--surface-2);
+}
 .su-button:focus-visible,
 .su-image-viewport:focus-visible {
   outline: 2px solid var(--ring);
@@ -1045,6 +1053,7 @@ button.suite-chip[aria-pressed="true"]:disabled {
 .su-image-viewport img {
   display: block;
   height: auto;
+  -webkit-user-select: none;
   user-select: none;
 }
 .su-pdf {
@@ -1737,6 +1746,9 @@ a.suite-chip {
 .suite-chip-card p {
   margin-block: var(--space-2);
 }
+.suite-chip-card button {
+  margin-inline-start: 8px;
+}
 .suite-chip-card a {
   color: var(--primary);
   text-decoration: underline;
@@ -1768,7 +1780,7 @@ a.suite-chip {
 .suite-chip-picker [role="option"] {
   width: 100%;
   border: 0;
-  text-align: left;
+  text-align: start;
   background: var(--popover);
   display: flex;
   gap: var(--space-2);
@@ -2140,4 +2152,16 @@ a.suite-chip[data-unreadable="true"] {
     max-block-size: 100dvh;
     border-radius: 0;
   }
+}
+/* An iPhone zooms the page into any field with smaller text. Only iOS knows this property. */
+@supports (-webkit-touch-callout: none) {
+  :is([data-slot="input"], [data-slot="textarea"], .suite-input, [data-global-search], select) {
+    font-size: 16px;
+  }
+}
+
+/* A menu that opens beside another has little room on a phone: long words wrap instead of running
+   off the screen. */
+[data-slot="dropdown-menu-sub-content"] {
+  max-width: max(9rem, var(--radix-dropdown-menu-content-available-width));
 }

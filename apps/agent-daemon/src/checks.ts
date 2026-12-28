@@ -47,6 +47,8 @@ const MODEL_FIXES: Record<GatewayFailure, string> = {
   "data-retention":
     "Your Anthropic account is set to keep no data, and Claude Opus 5.6 only works for accounts that keep requests for 30 days. Run awp setup and choose Claude Sonnet 5.6, or ask whoever manages the account to turn on 30-day retention.",
   "rate-limited": "The provider is limiting requests. Wait a few minutes, then try again.",
+  "request-refused":
+    "The provider wouldn't take the request. Run awp setup and choose another model, then try again.",
   unavailable: "The provider didn't answer. Check your internet connection, then try again.",
 };
 

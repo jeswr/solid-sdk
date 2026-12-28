@@ -40,3 +40,9 @@ it("mounts the shell's toast region only where the app mounts none", () => {
   view.rerender(shell(false));
   expect(regions()).toHaveLength(1);
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("leaves the place of messages to the shared default", async () => {
+  const { readFileSync } = await import("node:fs");
+  expect(readFileSync("src/shell/app-session.tsx", "utf8")).not.toMatch(/<Toaster[^>]*position=/);
+});

@@ -25,6 +25,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { minorUnits } from "../core/money.js";
 import {
   accessRequests,
   deadline,
@@ -505,6 +507,7 @@ export class OutboundGate {
       reason: "not-authorised",
     });
   }
+  private credentialVerdict?: { readonly subject: string; readonly text: string };
   private activePayment: PaymentFacts | undefined;
   private activePaymentDocument: unknown;
 
@@ -768,21 +771,23 @@ export class OutboundGate {
       }
       if (await retry().catch(() => false)) return true;
     } else if (await mirror.flush()) return true;
-    this.verdict(
-      [],
-      subject,
-      "evidence",
-      "indeterminate",
-      "The independent record store is unavailable; the action waits.",
-      { reason: "record-unavailable" },
-    );
-    const wait = () =>
+    const wait = () => {
+      this.verdict(
+        [],
+        subject,
+        "evidence",
+        "indeterminate",
+        "The independent record store is unavailable; the action waits.",
+        { reason: "record-unavailable" },
+      );
       this.decide(
         "ask-more",
         "The action waits for the independent record store.",
         "record-unavailable",
       );
-    // At final publication a successful retry belongs to the current authorisation run.
+    };
+    // At final publication a successful retry belongs to the current authorisation run, which
+    // then holds no verdict about the wait (CORE-OUT-9a) and can end in go.
     if (retryBeforeDecision || !deferWaitDecision) {
       wait();
       return retryBeforeDecision ? false : retry();
@@ -868,8 +873,23 @@ export class OutboundGate {
     },
     contributionSession?: FixedJointSession,
   ): boolean {
+    // An evaluation of its own: the message that carries the answer is evaluated later, and
+    // nothing here is about the action the gate looked at last.
+    this.deps.gate.sink?.beginRun?.("outbound-gate");
+    this.activeAction = {};
     this.recordSubject = actionSubject(digestOf(input), "action-input");
     const verdicts: CheckVerdict[] = [];
+    const notAnAction = (check: "mandate" | "recipient" | "limits-approval") =>
+      this.verdict(
+        verdicts,
+        input.subject,
+        check,
+        "not-applicable",
+        "Working out the answer inside the agent takes no action and sends nothing. The message that carries it is checked on its own.",
+        { reason: NOT_APPLICABLE.noAction },
+      );
+    notAnAction("mandate");
+    notAnAction("recipient");
     this.verdict(
       verdicts,
       input.subject,
@@ -992,6 +1012,16 @@ export class OutboundGate {
       this.stopForPrincipal(input.subject, undefined, verdicts);
       return false;
     }
+    if (input.inputs.length === 0)
+      this.verdict(
+        verdicts,
+        input.subject,
+        "data-terms",
+        "not-applicable",
+        "No statement held by this agent goes into the answer.",
+        { reason: NOT_APPLICABLE.noData },
+      );
+    notAnAction("limits-approval");
     const ok = input.evidenceOk !== false;
     this.verdict(
       verdicts,
@@ -1015,6 +1045,7 @@ export class OutboundGate {
         "Joint evidence failed before a partial or total left.",
         "derivation-not-verified",
       );
+    else this.decide("go", `The ${input.way} may be made for ${this.name(input.recipient)}.`);
     return ok;
   }
 
@@ -1127,13 +1158,19 @@ export class OutboundGate {
     releaseId?: string,
   ): boolean {
     if (!limit) return false;
-    const amount = Math.round(Number(intent.parameters.amount) * 100);
+    // An amount or limit that is not a whole number of the currency's minor units never fits.
+    const amount = minorUnits(intent.parameters.amount, limit.currency);
+    const perAction = minorUnits(limit.perAction, limit.currency);
+    const perPeriod = minorUnits(limit.perPeriod, limit.currency);
     return (
       intent.parameters.currency !== limit.currency ||
-      amount > Math.round(limit.perAction * 100) ||
+      amount === undefined ||
+      perAction === undefined ||
+      perPeriod === undefined ||
+      amount > perAction ||
       (this.deps.paymentSpent?.(rule ?? "", limit.currency, intent, at, releaseId) ?? Infinity) +
         amount >
-        Math.round(limit.perPeriod * 100)
+        perPeriod
     );
   }
 
@@ -1587,6 +1624,7 @@ export class OutboundGate {
     mayAskBudget = true,
     actionApprovalUnavailable?: string,
     matched?: MatchedMandatePermission,
+    recheck = false,
   ): Release {
     const subject = actionDigest(intent);
     this.pendingGo.delete(subject);
@@ -1632,7 +1670,13 @@ export class OutboundGate {
     if (payment) this.checkedPayments.set(subject, payment);
     const binding = check.relianceBinding;
     if (binding) this.deps.memory.relianceBindings[binding.subject] = binding.digest;
-    for (const apply of effects) apply();
+    // A recheck asks whether an action that is evaluated elsewhere is still allowed. While the
+    // answer is yes it decides nothing and leaves no verdicts. Otherwise it is an evaluation of
+    // its own, in its own gate run, and ends in the decision that stops or holds the action.
+    if (!recheck || checked.outcome !== "go" || this.deps.stopped?.()) {
+      sink?.beginRun?.("outbound-gate");
+      for (const apply of effects) apply();
+    }
     if (!this.deps.stopped?.()) {
       if (checked.outcome === "go") this.pendingGo.set(subject, [...authorities]);
       return checked;
@@ -1797,6 +1841,7 @@ export class OutboundGate {
       releaseId,
     );
     const designatedException = exception?.rule?.approvals;
+    const paymentRule = exception?.rule?.limit ? exception.rule.id : matched?.rule.id;
     const approvalMatch =
       designatedException && exception.rule
         ? { rule: exception.rule, withApproval: true }
@@ -1838,7 +1883,21 @@ export class OutboundGate {
       const payeeScoped = isPayeeScopedRule(matched?.rule);
       const canAsk = !!exception && !exception.exceeded;
       const requiresLimitApproval = canAsk && payeeScoped;
-      const paymentCapRefused = paymentExceeded && (matched?.withApproval || exception?.exceeded);
+      // Even an exception approved for this exact order needs a representable balance.
+      const amount = minorUnits(facts.amount, facts.currency);
+      const spent = this.deps.paymentSpent?.(
+        paymentRule ?? "",
+        facts.currency ?? "",
+        intent,
+        at,
+        releaseId,
+      );
+      const unsafeTotal =
+        spent !== undefined &&
+        amount !== undefined &&
+        (!Number.isSafeInteger(spent) || spent < 0 || !Number.isSafeInteger(spent + amount));
+      const paymentCapRefused =
+        unsafeTotal || (paymentExceeded && (matched?.withApproval || exception?.exceeded));
       paymentApprovalNeeded =
         (requiresLimitApproval && !designatedException) ||
         decision.basis === "owner-approval" ||
@@ -1934,10 +1993,10 @@ export class OutboundGate {
       } else if (result.ask) {
         paymentApprovalReason = result.reason ?? "approval-required";
       } else {
-        const missing = result.reason === "structured-form-required";
-        const outcome = missing ? "ask-more" : "stop";
+        // A failed account or reference check cannot be cured by a person's approval.
+        // Only the mandate's unstructured-evidence branch may ask for more (CORE-OUT-15).
         this.decide(
-          outcome,
+          "stop",
           bindingRefusal?.detail ?? result.verdicts.at(-1)?.fact ?? "The payment is stopped.",
           result.reason,
         );
@@ -1952,11 +2011,11 @@ export class OutboundGate {
             },
           });
         return {
-          outcome,
+          outcome: "stop",
           verdicts,
           decision: {
             ...decision,
-            outcome: missing ? "ask-more" : "deny",
+            outcome: "deny",
             reason: result.reason ?? "protocol-violation",
           },
         };
@@ -2048,58 +2107,6 @@ export class OutboundGate {
         verdicts,
         decision: { ...decision, outcome: "deny", reason: "malformed" },
       };
-
-    if (
-      ctx.negotiatedMeaning &&
-      scope.operation === ctx.negotiatedMeaning.operation &&
-      scope.action === "distribute"
-    ) {
-      const at = this.deps.now();
-      const approved =
-        negotiatedRequestMatches(
-          this.deps.offerTerms(String(intent.parameters.termsDigest ?? "")),
-          ctx.negotiatedMeaning.term,
-        ) &&
-        ctx.negotiatedMeaning.approved(
-          scope.conversation,
-          this.deps.identity.party,
-          scope.recipient,
-          at,
-        );
-      if (
-        approved &&
-        this.refuseUntrustedDeliberation(verdicts, subject, ctx.negotiatedMeaning.platform, at)
-      )
-        return {
-          outcome: "stop",
-          verdicts,
-          decision: { ...decision, outcome: "deny", reason: "source-not-authoritative" },
-        };
-      if (!approved && actionApprovalUnavailable)
-        return stopForRequiredApproval(actionApprovalUnavailable);
-      this.verdict(
-        verdicts,
-        subject,
-        "disclosure",
-        approved ? "pass" : "ask-principal",
-        approved
-          ? "The principals approved this exact definition of irregular income for this exchange."
-          : "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.",
-        { reason: approved ? "minimal-disclosure" : "approval-required" },
-      );
-      if (!approved) {
-        this.decide(
-          "ask-principal",
-          "Approval of the proposed definition is required before relying on it.",
-          "approval-required",
-        );
-        return {
-          outcome: "ask-principal",
-          verdicts,
-          decision: { ...decision, outcome: "approval-required", reason: "approval-required" },
-        };
-      }
-    }
 
     const taskItems = this.deps.memory.context(ctx.taskId ?? scope.conversation);
     const actionSupport = this.actionSupport(intent);
@@ -2356,6 +2363,58 @@ export class OutboundGate {
         "not-authorised",
       );
       return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny" } };
+    }
+
+    if (
+      ctx.negotiatedMeaning &&
+      scope.operation === ctx.negotiatedMeaning.operation &&
+      scope.action === "distribute"
+    ) {
+      const at = this.deps.now();
+      const approved =
+        negotiatedRequestMatches(
+          this.deps.offerTerms(String(intent.parameters.termsDigest ?? "")),
+          ctx.negotiatedMeaning.term,
+        ) &&
+        ctx.negotiatedMeaning.approved(
+          scope.conversation,
+          this.deps.identity.party,
+          scope.recipient,
+          at,
+        );
+      if (
+        approved &&
+        this.refuseUntrustedDeliberation(verdicts, subject, ctx.negotiatedMeaning.platform, at)
+      )
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: "source-not-authoritative" },
+        };
+      if (!approved && actionApprovalUnavailable)
+        return stopForRequiredApproval(actionApprovalUnavailable);
+      this.verdict(
+        verdicts,
+        subject,
+        "disclosure",
+        approved ? "pass" : "ask-principal",
+        approved
+          ? "The principals approved this exact definition of irregular income for this exchange."
+          : "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.",
+        { reason: approved ? "minimal-disclosure" : "approval-required" },
+      );
+      if (!approved) {
+        this.decide(
+          "ask-principal",
+          "Approval of the proposed definition is required before relying on it.",
+          "approval-required",
+        );
+        return {
+          outcome: "ask-principal",
+          verdicts,
+          decision: { ...decision, outcome: "approval-required", reason: "approval-required" },
+        };
+      }
     }
 
     // 3. Disclosure, then 4. data terms: either can stop the release.
@@ -2739,7 +2798,7 @@ export class OutboundGate {
     }
     const approvalRequirements = {
       designatedApprovalRequired: !!approvals,
-      paymentRule: exception?.rule?.limit ? exception.rule.id : matched?.rule.id,
+      paymentRule,
       ownerApprovalRequired:
         effective.basis === "owner-approval" ||
         !!demanded?.approvedBy ||
@@ -3520,6 +3579,7 @@ export class OutboundGate {
     offer: MessageNode | undefined,
     trust: TrustStore,
   ): Promise<boolean> {
+    this.credentialVerdict = undefined;
     const protocol = this.deps.gate.agreementCredential;
     if (!protocol) return true;
     this.bindMessage(message.live);
@@ -3529,21 +3589,14 @@ export class OutboundGate {
       this.stopAgreementCredential(message.id, checked.reason ?? "evidence-invalid");
       return false;
     }
-    this.verdict(
-      [],
-      message.id,
-      "evidence",
-      "pass",
-      checked.state === "agreement"
-        ? "The final credential carrier contains both verified proofs over exactly the approved valuation terms."
-        : "The final credential carrier is an authentic offer; it creates no agreement without the acceptor's proof.",
-      {
-        rule: {
-          id: "CM-6",
-          text: "The credential's exact terms, parties, proofs and current status are checked before release.",
-        },
-      },
-    );
+    // The accountability check comes last (CORE-C-1c): `seal` records this verdict.
+    this.credentialVerdict = {
+      subject: message.id,
+      text:
+        checked.state === "agreement"
+          ? "The final credential carrier contains both verified proofs over exactly the approved valuation terms."
+          : "The final credential carrier is an authentic offer; it creates no agreement without the acceptor's proof.",
+    };
     return true;
   }
 
@@ -3582,8 +3635,16 @@ export class OutboundGate {
     this.decide("stop", `${this.owner} declined; the action is stopped.`, "approval-denied");
   }
 
+  /** Open the run of a message that no action stage came before (CORE-C-1d). */
+  beginMessageRun(): void {
+    this.deps.gate.sink?.beginRun?.("outbound-gate");
+  }
+
   /** UNS-9 / CORE-OUT-12: a real release boundary, independent of trace collection. */
   checkMessage(message: AnyMessage, opts: Parameters<OutboundGate["checkMessageRelease"]>[1] = {}) {
+    // With an action, or for a text a person has just approved, the action stage came first
+    // and this is the message stage of the same evaluation (CORE-C-1a).
+    if (!opts.intent && !opts.approved) this.deps.gate.sink?.beginRun?.("outbound-gate");
     const previous = this.authorities;
     const authorities = new Set(opts.intent ? this.actionAuthorities(opts.intent) : []);
     this.authorities = authorities;
@@ -4302,6 +4363,28 @@ export class OutboundGate {
     const needed = purpose ? purposes?.[purpose] : undefined;
     let contextClear = true;
     if (free.length > 0) {
+      // A person can only be asked when the mandate lets them decide; otherwise the check fails.
+      const m = this.deps.mandate();
+      const request = {
+        agent: this.deps.identity.actor,
+        action: intent.action,
+        target: intent.target,
+        purpose,
+        recipient: intent.recipient,
+        ...(retentionDays === undefined ? {} : { retentionDays }),
+        at: this.deps.now(),
+      };
+      const canAsk = !!(
+        this.deps.gate.freeTextApproval !== false &&
+        m &&
+        Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&
+        Date.parse(m.validUntil) > Date.parse(this.deps.now()) &&
+        (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.withApproval, request).effect ===
+          "permit" &&
+        (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.autonomous, request).effect !==
+          "prohibited"
+      );
+      const unclear = canAsk ? "ask-principal" : "fail";
       // Every item is assessed separately, including items about someone other than our principal.
       for (const item of context) {
         const missing = this.missingRecipientRole(item.terms, intent.recipient);
@@ -4331,9 +4414,15 @@ export class OutboundGate {
           verdicts,
           digest,
           "disclosure",
-          minimal ? "pass" : "ask-principal",
-          `Context item ${item.label} (${item.subject ?? "unknown subject"}) ${minimal ? "is needed" : "is not established as needed"} for this purpose.`,
-          { reason: minimal ? "minimal-disclosure" : "context-not-clear" },
+          minimal || opts.approved ? "pass" : unclear,
+          `Context item ${item.label} (${item.subject ?? "unknown subject"}) ${minimal ? "is needed" : "is not established as needed"} for this purpose.${!minimal && opts.approved ? " The principal approved this exact text." : ""}`,
+          {
+            reason: minimal
+              ? "minimal-disclosure"
+              : opts.approved
+                ? "approval-given"
+                : "context-not-clear",
+          },
         );
         const terms = evaluateItemTerms(item.terms, {
           name: this.deps.gate.name,
@@ -4351,32 +4440,19 @@ export class OutboundGate {
           verdicts,
           digest,
           "data-terms",
-          termsOK ? "pass" : "ask-principal",
-          `${item.label}: ${terms.text}`,
-          { reason: termsOK ? "terms-allow" : "context-not-clear" },
+          termsOK || opts.approved ? "pass" : unclear,
+          `${item.label}: ${terms.text}${!termsOK && opts.approved ? " The principal approved this exact text." : ""}`,
+          {
+            reason: termsOK
+              ? "terms-allow"
+              : opts.approved
+                ? "approval-given"
+                : "context-not-clear",
+          },
         );
         contextClear &&= minimal && termsOK;
       }
       if (!contextClear && !opts.approved) {
-        const m = this.deps.mandate();
-        const request = {
-          agent: this.deps.identity.actor,
-          action: intent.action,
-          target: intent.target,
-          purpose,
-          recipient: intent.recipient,
-          ...(retentionDays === undefined ? {} : { retentionDays }),
-          at: this.deps.now(),
-        };
-        const canAsk =
-          this.deps.gate.freeTextApproval !== false &&
-          m &&
-          Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&
-          Date.parse(m.validUntil) > Date.parse(this.deps.now()) &&
-          (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.withApproval, request).effect ===
-            "permit" &&
-          (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.autonomous, request).effect !==
-            "prohibited";
         const outcome = canAsk ? "ask-principal" : "stop";
         if (canAsk) this.setAction(intent);
         this.decide(
@@ -4690,9 +4766,7 @@ export class OutboundGate {
     const amount = intent.parameters.amount;
     if (
       typeof amount === "number" &&
-      Number.isFinite(amount) &&
-      amount >= 0 &&
-      Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-7 &&
+      minorUnits(amount, cap.currency) !== undefined &&
       intent.parameters.currency === cap.currency
     )
       return true;
@@ -4752,7 +4826,16 @@ export class OutboundGate {
       (isMessagePacket(wire) && documentConfiguration(wire).signed);
     const header =
       wire.format === "awp-jws-compact/0.1" ? (decodeJws(wire.jws).header ?? {}) : { alg: "EdDSA" };
-    this.withReservation(abortPayment, () =>
+    const credential = this.credentialVerdict;
+    this.credentialVerdict = undefined;
+    this.withReservation(abortPayment, () => {
+      if (credential?.subject === envelope.id)
+        this.verdict(verdicts, credential.subject, "evidence", "pass", credential.text, {
+          rule: {
+            id: "CM-6",
+            text: "The credential's exact terms, parties, proofs and current status are checked before release.",
+          },
+        });
       this.verdict(
         verdicts,
         envelope.id,
@@ -4770,8 +4853,8 @@ export class OutboundGate {
             text: "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record.",
           },
         },
-      ),
-    );
+      );
+    });
     const announce = (recordConsumption = this.deps.consumeApproval) => {
       this.decide(
         "go",

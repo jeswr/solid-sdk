@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -173,7 +174,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     let snapshot = validateCommentSnapshot(freshSnapshot(input.title, input.snapshot));
     if (snapshot.charts !== undefined)
       snapshot = (await import("../charts/spec")).validateChartSnapshot(snapshot);
-    const sheets = project(snapshot);
+    const sheets = await project(snapshot);
     const date = now();
     const initial: WorkbookMetadata = {
       title: input.title,
@@ -182,7 +183,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       creator: options.webId,
       sheets: [],
     };
-    const stem = slug(input.title);
+    if (input.copy) await options.checkCopy?.();
+    const stem = input.copy ? crypto.randomUUID() : slug(input.title);
     for (let attempt = 1; attempt <= 50; attempt++) {
       const container = new URL(`${stem}${attempt === 1 ? "" : `-${attempt}`}/`, root).href;
       const layout = workbookLayout(container);
@@ -378,6 +380,13 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       if (collaboration?.isRetired) throw new WorkbookConflictError(container);
       throw error;
     }
+    // Every cell it shows is in the log by now: a closed editor sent its last ones as it went.
+    // Saying less would make them look written without it.
+    const log = collaboration ?? merging.get(container);
+    if (log && !collaboration) await log.destroy().catch(() => {});
+    if (log) snapshot = log.stamp(snapshot);
+    const logged =
+      log && (snapshot.collaboration as { stateVector?: string } | undefined)?.stateVector;
     snapshot = validateCommentSnapshot(snapshot);
     if (snapshot.charts !== undefined)
       snapshot = (await import("../charts/spec")).validateChartSnapshot(snapshot);
@@ -388,7 +397,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     if (!saveOptions.force && previousIndexEtag !== base.indexEtag)
       throw new WorkbookConflictError(container);
     const { project } = await import("./projection");
-    const sheets = project(snapshot);
+    const sheets = await project(snapshot);
     const snapshotMatch = saveOptions.force
       ? await io.etag(layout.snapshot, null)
       : base.snapshotEtag;
@@ -418,6 +427,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     let indexEtag = previousIndexEtag;
     try {
       snapshotEtag = await io.snapshotEtag(container, snapshot, publishedSnapshot);
+      collaboration?.savedLayout(snapshot);
       pendingVerification = undefined;
       await writeSheets(container, sheets, derived, undefined, { storage, io });
       for (let attempt = 0; ; attempt++) {
@@ -455,6 +465,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
           indexEtag,
           derived,
           ...(pendingVerification ? { pendingVerification } : {}),
+          ...(logged ? { logged } : {}),
         },
         error,
       );
@@ -484,7 +495,10 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       () => {},
     );
     if (captured) void history?.prune(captured).catch(() => {});
-    return { metadata, version: { snapshotEtag, indexEtag, derived } };
+    return {
+      metadata,
+      version: { snapshotEtag, indexEtag, derived, ...(logged ? { logged } : {}) },
+    };
   }
 
   async function rename(
@@ -685,7 +699,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         });
         return closed;
       };
-      if (typeof window !== "undefined") collaboration.watch(options.subscribe ?? (() => () => {}));
+      if (typeof window !== "undefined")
+        collaboration.watch((listener) => options.subscribe?.(listener, log) ?? (() => {}));
       return collaboration;
     },
     list,
@@ -702,12 +717,15 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       });
       return create({ title, snapshot: workbook as unknown as Snapshot });
     },
-    async createFromXlsx({ title, data }) {
+    async createFromXlsx({ title, data, leftOut = [] }) {
       const { readXlsx } = await import("../xlsx");
-      return create({ title, snapshot: readXlsx(data, { title }) });
+      return create({ title, snapshot: readXlsx(data, { title, leftOut }) });
     },
     open,
     openShared,
+    resumeWriting(container) {
+      collaborations.get(container)?.resumeWriting();
+    },
     ...(grantResource && {
       grantShared: async (container: string) => {
         // Sharing covers the whole folder: the workbook, its edit log and its comments.
@@ -724,7 +742,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     rename,
     async copy(container, title) {
       const { snapshot } = await open(container);
-      return create({ title, snapshot: { ...snapshot, name: title } });
+      return create({ title, snapshot: { ...snapshot, name: title }, copy: true });
     },
     remove,
     async trash(container, title) {
@@ -749,11 +767,22 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       }
       return trashed;
     },
-    async dropUnsent(container) {
-      container = sharedLink(container);
-      await collaborations.get(container)?.destroy();
-      const { clearWorkbookMirrors } = await import("../collaboration/persistence");
-      await clearWorkbookMirrors(options.webId, container);
+    async dropUnsent(container, copied) {
+      container = isOwn(container) ? checked(container) : sharedLink(container);
+      const active = collaborations.get(container);
+      if (!active?.readOnly) return;
+      const { id, state, included } = active.copiedEdits();
+      const copy = await copied;
+      if (
+        !id ||
+        active !== collaborations.get(container) ||
+        !active.readOnly ||
+        !included(copy?.container === container ? undefined : copy?.snapshot)
+      )
+        return false;
+      await active.destroy();
+      const { clearCopiedEdits } = await import("../collaboration/device-copies");
+      return clearCopiedEdits(options.webId, container, id, state);
     },
   };
   return service;

@@ -1,9 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
 import { useEffect, useId, useState } from "react";
+import { PodSessionProvider } from "@/lib/session/pod-session";
+import { InboxSetting } from "@/lib/shared/inbox-offer";
 import { NativePushSettings } from "../push/settings";
+import { useShareSession } from "../share/share-people";
 import { NotificationSummarySettings } from "./notification-summary";
 import { usePreferences } from "./preferences";
 
@@ -14,13 +18,19 @@ const kinds = [
   ["tasks", "Task reminders"],
 ] as const;
 
-export function NotificationSettings() {
-  const fromId = useId();
-  const untilId = useId();
+/** The browser's own words for its answer ("default", "granted") mean nothing to a reader. */
+const answers: Record<string, string> = {
+  default: "Notifications aren't turned on in this browser yet.",
+  granted: "This browser allows notifications.",
+  denied: "This browser blocks notifications. Allow them in its settings to turn them on here.",
+  unavailable: "This browser doesn't support desktop notifications.",
+};
+
+/** What pops up over other windows, which a phone's own notifications take the place of. */
+function DesktopSettings() {
   const notifications = usePreferences("notifications");
-  const quiet = usePreferences("quietHours");
   const desktop = usePreferences("desktop");
-  const [permission, setPermission] = useState("Checking…");
+  const [permission, setPermission] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     let status: PermissionStatus | undefined;
@@ -52,7 +62,6 @@ export function NotificationSettings() {
   }, []);
   return (
     <>
-      <NativePushSettings />
       <p>
         Every notification appears in the tray. These settings choose which ones also pop up on your
         desktop.
@@ -74,7 +83,7 @@ export function NotificationSettings() {
       </fieldset>
       <section aria-labelledby="desktop-notifications">
         <h2 id="desktop-notifications">Desktop notifications</h2>
-        <p role="status">Permission: {permission}</p>
+        <p role="status">{answers[permission] ?? "Checking…"}</p>
         <Button
           className="justify-self-start"
           variant="outline"
@@ -101,15 +110,29 @@ export function NotificationSettings() {
           />
           Show desktop notifications for this account
         </label>
-        {permission === "denied" && (
-          <p>Allow notifications in your browser settings to enable them here.</p>
-        )}
-        {permission === "unavailable" && <p>This browser doesn't support desktop notifications.</p>}
         {error && <p role="alert">{error}</p>}
       </section>
+    </>
+  );
+}
+
+export function NotificationSettings() {
+  const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
+  const fromId = useId();
+  const untilId = useId();
+  const quiet = usePreferences("quietHours");
+  return (
+    <>
+      <NativePushSettings />
+      {native ? <p>Everything new is listed under the bell.</p> : <DesktopSettings />}
+      <PodSessionProvider>
+        <AccountInboxSetting />
+      </PodSessionProvider>
       <NotificationSummarySettings />
       <fieldset>
-        <legend>Quiet hours (no desktop pop-ups)</legend>
+        <legend>
+          {native ? "Quiet hours (no summaries)" : "Quiet hours (no desktop pop-ups)"}
+        </legend>
         <label className="settings-toggle">
           <input
             type="checkbox"
@@ -143,4 +166,9 @@ export function NotificationSettings() {
       </fieldset>
     </>
   );
+}
+
+function AccountInboxSetting() {
+  const session = useShareSession();
+  return session ? <InboxSetting key={session.webId} session={session} /> : null;
 }

@@ -84,7 +84,7 @@ describe("DriveClient bounded reads (M1, L2, L3)", () => {
     await expect(client.read(FILE, { limit: 4 })).rejects.toBeInstanceOf(ReadLimitError);
     // No limit and no signal: the plain read, as before.
     expect(await (await client.read(FILE)).text()).toBe("hello");
-    expect(fetch.mock.calls.at(-1)).toEqual([FILE]);
+    expect(fetch.mock.calls.at(-1)).toEqual([FILE, { cache: "no-store" }]);
   });
 
   it("a limited read of another storage is allowed on the web path", async () => {
@@ -101,7 +101,7 @@ describe("DriveClient bounded reads (M1, L2, L3)", () => {
       client.read("https://other.example/theirs.txt", { ownStorage: true }),
     ).rejects.toMatchObject({ kind: "forbidden" });
     expect(await (await client.read(FILE, { ownStorage: true })).text()).toBe("ok");
-    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ redirect: "error" });
+    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ redirect: "error", cache: "no-store" });
     await expect(
       client.read(`${ROOT}big.bin`, { ownStorage: true, limit: 4 }),
     ).rejects.toBeInstanceOf(ReadLimitError);
@@ -111,15 +111,15 @@ describe("DriveClient bounded reads (M1, L2, L3)", () => {
     const { client, fetch } = pod(() => new Response("ok"));
     const { signal } = new AbortController();
     await client.read(FILE, { signal });
-    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ signal });
+    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ signal, cache: "no-store" });
     await client.read(FILE, { signal, limit: 10 });
-    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ signal });
+    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ signal, cache: "no-store" });
     await client.read(FILE, { signal, ownStorage: true });
-    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ redirect: "error", signal });
+    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ redirect: "error", signal, cache: "no-store" });
     await client.readVersion(FILE, { signal });
-    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ signal });
+    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ signal, cache: "no-store" });
     await client.readLimited(FILE, 10, { signal });
-    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ redirect: "error", signal });
+    expect(fetch.mock.calls.at(-1)?.[1]).toEqual({ redirect: "error", signal, cache: "no-store" });
   });
 });
 
@@ -180,6 +180,7 @@ describe("ZIP building (M1, L2, L3, L4)", () => {
     const built = buildZip(client, [{ url: `${ROOT}a.txt`, path: "a.txt" }], {
       signal: controller.signal,
     });
+    await vi.waitFor(() => expect(client.read).toHaveBeenCalled());
     controller.abort();
     await expect(built).rejects.toThrow();
   });

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -221,6 +222,7 @@ it("reconstructs an inbound decision and its checks from the stored record alone
   };
   expect(inbound).toMatchObject({
     ...subject,
+    gateRun: expect.any(Number),
     rule: "CORE-IN-16",
     outcome: "admit",
     reason: "fit-for-use",
@@ -238,6 +240,7 @@ it("reconstructs an inbound decision and its checks from the stored record alone
   });
   expect(checks[0]).not.toHaveProperty("appliedRule");
   expect(checks.every((check) => check?.messageId === message.id)).toBe(true);
+  expect(checks.every((check) => check?.gateRun === inbound.gateRun)).toBe(true);
   await fixture.start(runtime);
   const action = fixture.ledger
     .entries()
@@ -263,6 +266,7 @@ it("requires complete gate attribution in SHACL while preserving older sealed ro
     { ...full, digestBasis: "action-intent" },
     { ...full, actionId: "urn:awp:action:fixture", actionDigest: digest },
     { ...full, appliedRule: "urn:policy:fixture", appliedRuleId: "fixture" },
+    { ...full, gateRun: 0 },
   ]) {
     const entry = new MemoryLedger().append(missing, at);
     const graph = recordGraphIri(entry.hash);

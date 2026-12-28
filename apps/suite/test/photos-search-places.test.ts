@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { describe, expect, it } from "vitest";
+// AUTHORED-BY Codex GPT-6
+import { describe, expect, it, vi } from "vitest";
 import type { StoredAlbum } from "../src/apps/photos/lib/data/albums";
 import {
   albumPhotos,
@@ -9,9 +10,10 @@ import {
   safeFrom,
 } from "../src/apps/photos/lib/data/collections";
 import { changePhoto, type LibraryPhoto } from "../src/apps/photos/lib/data/library";
-import { searchPhotos, searchSuggestions } from "../src/apps/photos/lib/data/search";
+import { searchOffers, searchPhotos, searchSuggestions } from "../src/apps/photos/lib/data/search";
 import cities from "../src/apps/photos/lib/geo/cities.json";
-import { placeNamer } from "../src/apps/photos/lib/geo/places";
+import { haversineDistance } from "../src/apps/photos/lib/geo/coordinates";
+import { cityFinder, placeNamer } from "../src/apps/photos/lib/geo/places";
 import { encodeRef } from "../src/lib/refs";
 
 const photo = (id: string, day: string, extra: Partial<LibraryPhoto> = {}): LibraryPhoto => ({
@@ -93,6 +95,23 @@ describe("search suggestions", () => {
       ["Keywords", ["sea", "dog", "cat"]],
     ]);
     expect(searchPhotos(more, [], "undated")).toEqual([undated]);
+  });
+  it("offers the search box each search once, with what it is, and all of them", () => {
+    const many = Array.from({ length: 12 }, (_, month) =>
+      photo(`${month}`, `2026-${String(month + 1).padStart(2, "0")}-01`, {
+        keywords: [`word${month}`, "ghent"],
+      }),
+    );
+    const offers = searchOffers(many, {
+      albums: [],
+      places: new Map([["1", { key: "BE:Gent", name: "Ghent" }]]),
+    });
+    const named = (kind: string) =>
+      offers.filter((offer) => offer.kind === kind).map(({ label }) => label);
+    expect(named("Place")).toEqual(["Ghent"]);
+    expect(named("Keyword")).toHaveLength(12);
+    expect(named("Keyword")).not.toContain("ghent");
+    expect(named("Month")).toHaveLength(12);
   });
 });
 
@@ -191,6 +210,55 @@ describe("the names of places", () => {
       detail: "From Places",
     });
     expect(own(51.05, 3.71)).toEqual({ key: "BE:Gent", name: "Ghent" });
+  });
+  it("finds the same city as measuring the distance to every one", () => {
+    const all = Object.entries(cities as Record<string, string>).flatMap(([country, list]) =>
+      list.split(";").map((record) => {
+        const [local, lat, long] = record.split("|");
+        return { key: `${country}:${local}`, latitude: Number(lat), longitude: Number(long) };
+      }),
+    );
+    const nearest = cityFinder(cities);
+    // Around cities from the equator to the far north, and out to where none is near.
+    const positions = all
+      .filter((_, index) => index % 97 === 0)
+      .concat(all.filter(({ latitude }) => latitude > 66).slice(0, 20))
+      .flatMap(({ latitude, longitude }, index) =>
+        [0.05, -0.39, 0.42].map((off) => ({
+          latitude: latitude + off,
+          longitude: Math.min(180, longitude + (index % 5) * off * 0.4),
+        })),
+      );
+    for (const at of positions) {
+      let best: { key: string; metres: number } | undefined;
+      for (const city of all) {
+        if (Math.abs(city.latitude - at.latitude) > 1) continue;
+        const metres = haversineDistance(city, at);
+        if (metres <= 45_000 && (!best || metres < best.metres)) best = { key: city.key, metres };
+      }
+      expect(nearest(at.latitude, at.longitude)?.metres).toBe(best?.metres);
+    }
+  });
+  it("reads the cities once, and looks for the city of a position once", () => {
+    const read = vi.fn(() => "Gent|51.05|3.71");
+    const data = Object.defineProperty({}, "BE", { enumerable: true, get: read });
+    const first = placeNamer(data, []);
+    const again = placeNamer(data, [], () => "Belgium");
+    expect(first(51.05, 3.71)).toEqual({ key: "BE:Gent", name: "Ghent" });
+    expect(again(51.05, 3.71)).toEqual({ key: "BE:Gent", name: "Ghent", detail: "Belgium" });
+    expect(read).toHaveBeenCalledOnce();
+  });
+  it("shares the lookup only within a session and the same city data", () => {
+    const read = vi.fn(() => "Gent|51.05|3.71");
+    const data = Object.defineProperty({}, "BE", { enumerable: true, get: read });
+    const alice = {};
+    const bob = {};
+    for (const scope of [alice, alice, bob]) {
+      expect(placeNamer(data, [], undefined, scope)(51.05, 3.71).name).toBe("Ghent");
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+    const changed = placeNamer({ BE: "New name|51.05|3.71" }, [], undefined, alice);
+    expect(changed(51.05, 3.71).name).toBe("New name");
   });
   it("gives photos from the same spot the same place", () => {
     expect(name(51.05431, 3.71741)).toBe(name(51.05432, 3.71742));

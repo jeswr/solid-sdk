@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 /** Date-only strings are civil dates; Date instances are instants. End dates are exclusive. */
 export type CalendarDate = Date | string;
 export const WEEKDAYS = {
@@ -12,12 +13,16 @@ export const WEEKDAYS = {
   SU: "Sunday",
 } as const;
 export type Weekday = keyof typeof WEEKDAYS;
+/** The numbered weekdays a monthly invitation can name, in iCalendar notation. */
+export type MonthlyWeekday = `${1 | 2 | 3 | 4 | -1}${Weekday}`;
+export const isMonthlyWeekday = (day: string): day is MonthlyWeekday =>
+  /^(?:[1-4]|-1)(?:MO|TU|WE|TH|FR|SA|SU)$/.test(day);
 export interface RecurrenceRule {
   frequency: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
   interval?: number | undefined;
   count?: number | undefined;
   until?: CalendarDate | undefined;
-  byDay?: Weekday[] | undefined;
+  byDay?: (Weekday | MonthlyWeekday)[] | undefined;
   byMonthDay?: number[] | undefined;
   byMonth?: number[] | undefined;
   exceptDate?: CalendarDate[] | undefined;

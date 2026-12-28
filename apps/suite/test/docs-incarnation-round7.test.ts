@@ -6,6 +6,7 @@ import { SolidUpdateStore } from "@jeswr/y-solid";
 import { Editor } from "@tiptap/react";
 import { yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { IndexeddbPersistence } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement, XmlText } from "yjs";
 import { copyDocument } from "../src/apps/docs/editor/copy";
 import { rowExportJson } from "../src/apps/docs/editor/export-document";
@@ -23,9 +24,10 @@ import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash } from "../src/apps/drive/lib/operations/operations";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
-import { settleCopies } from "../src/lib/session/device-databases";
+import { discardCopies, settleCopies } from "../src/lib/session/device-databases";
 import { closeOpenCopies } from "../src/lib/session/open-copies";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { ACCOUNTS_KEY, serializeAccounts } from "../src/shell/lib/accounts-store";
 
 const { IDBFactory, IDBKeyRange: KeyRange } = createRequire(
   `${process.cwd()}/../../packages/solid-offline/package.json`,
@@ -44,6 +46,7 @@ afterEach(async () => {
   }
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 const json = (text: string) => ({
   type: "doc",
@@ -621,4 +624,86 @@ it("keeps and counts a document whose edit never reached the pod", async () => {
   await runtime.flush().catch(() => {});
   expect(await signOut()).toMatchObject({ documents: 1 });
   expect(await databases()).not.toEqual([]);
+});
+
+/** The list of accounts on this device, as every tab reads it. */
+const listed = (...webIds: string[]) =>
+  localStorage.setItem(
+    ACCOUNTS_KEY,
+    serializeAccounts({
+      accounts: webIds.map((webId) => ({
+        id: webId,
+        webId,
+        name: "Avery",
+        storageUrl: DEMO_ROOT,
+        kind: "solid",
+      })),
+      activeId: null,
+    }),
+  );
+/** A document that left the screen with words its pod did not take, so it keeps trying to save. */
+async function leftUnsaved() {
+  const { pod, session, create } = await fixture();
+  const runtime = await create("Budget");
+  vi.spyOn(session, "fetch").mockImplementation(async (input, init) =>
+    init?.method === "PUT" ? new Response(null, { status: 503 }) : pod.fetch(input, init),
+  );
+  edit(runtime, "Budget, Medlarwick");
+  await runtime.flush();
+  expect(runtime.hasUnsentChanges).toBe(true);
+  // Its app has closed, or its account is no longer the one in use.
+  session.active = () => false;
+  runtime.release();
+  await runtime.flush();
+  return runtime;
+}
+/** The names of the databases that hold `words`. */
+async function holding(words: string) {
+  const found: string[] = [];
+  for (const { name = "" } of await indexedDB.databases()) {
+    const doc = new Doc();
+    const copy = new IndexeddbPersistence(name, doc);
+    await copy.whenSynced;
+    if (JSON.stringify(yDocToProsemirrorJSON(doc)).includes(words)) found.push(name);
+    await copy.destroy();
+    doc.destroy();
+  }
+  return found;
+}
+
+// sign-out-tabs.spec.ts in WebKit: the next try to save, 4 seconds later, found the copy gone and
+// made it again from the document still in memory.
+it("does not bring back words that were discarded after signing out in another tab", async () => {
+  const runtime = await leftUnsaved();
+  expect(await holding("Medlarwick")).not.toEqual([]);
+  listed("https://someone.example/#me");
+  expect(await discardCopies([{ webId: DEMO_WEBID, storageUrl: DEMO_ROOT }])).toBe(true);
+  // Nor when the same person signs in before that try.
+  listed(DEMO_WEBID);
+  await runtime.reconnect();
+  await runtime.flush();
+  await runtime.destroy();
+  expect(await holding("Medlarwick")).toEqual([]);
+  expect(await databases()).toEqual([]);
+});
+
+it.each([
+  ["the account is still signed in", () => listed(DEMO_WEBID)],
+  ["no list of accounts is stored", () => localStorage.removeItem(ACCOUNTS_KEY)],
+])("makes a deleted copy again from unsaved words while %s", async (_when, list) => {
+  const runtime = await leftUnsaved();
+  list();
+  await discardCopies([{ webId: DEMO_WEBID, storageUrl: DEMO_ROOT }]);
+  await runtime.reconnect();
+  expect(await holding("Medlarwick")).not.toEqual([]);
+});
+
+it("keeps unsaved words of a signed-out account when only the connection to its copy closed", async () => {
+  const runtime = await leftUnsaved();
+  listed();
+  runtime.local?.db?.close();
+  await runtime.reconnect();
+  expect(await holding("Medlarwick")).not.toEqual([]);
+  expect(await signOut()).toMatchObject({ documents: 1 });
+  expect(await holding("Medlarwick")).not.toEqual([]);
 });

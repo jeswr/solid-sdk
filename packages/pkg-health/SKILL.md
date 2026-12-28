@@ -59,7 +59,10 @@ allergy and medication Fact templates, verifies the stored owner identity and ap
 a SelfReportedExplicit revision. Keep original history. Never delete nanopubs or
 expose private values in errors, logs, telemetry or network requests.
 
-The domain core is generated from `codegen/`. Never edit `src/generated/` by hand.
+The domain core is generated from a Concord release pinned in `codegen/concord.json` and from
+`codegen/codegen.config.json`. Change the model in Concord and pull the release with
+`pnpm run concord pull <release>`. Never edit `src/generated/`, `codegen/concord/`,
+`codegen/ontology.ttl` or `codegen/shapes.ttl` by hand.
 Run `pnpm run codegen` and the byte drift test after input changes. Read the README's
 Generator gaps before changing compatibility views. Shared predicate aliases,
 blank-node dose/code records and mixed temporal/value datatypes use small read-only

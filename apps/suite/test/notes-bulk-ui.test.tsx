@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
@@ -139,6 +140,7 @@ beforeEach(() => {
       ...changes,
       labels: [...(changes.labels ?? note.labels)],
       reminder: changes.reminder === null ? undefined : (changes.reminder ?? note.reminder),
+      repeat: changes.repeat ?? undefined,
       etag: '"v2"',
     };
     mocks.context.notes = mocks.context.notes.map((item: StoredNote) =>
@@ -333,6 +335,24 @@ it.each([
   expect(mocks.context.move).toHaveBeenCalledTimes(2);
   expect(checkbox("Alpha").checked).toBe(true);
   expect(document.querySelector(".notes-bulk-failure")?.textContent).toContain("changed");
+});
+
+it("blocks confirmation of permanent bulk deletion if the connection drops", async () => {
+  mocks.context.notes = [saved("Discarded", "trashed")];
+  await mount(render("trashed"));
+  await click(checkbox("Discarded"));
+  await click(button("Delete forever", toolbar()));
+  const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+  const remove = button("Delete forever", dialog);
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  expect(remove.disabled).toBe(true);
+  await click(remove);
+  expect(mocks.context.mutations.deleteForever).not.toHaveBeenCalled();
+  await click(button("Cancel", dialog));
+  expect(checkbox("Discarded").checked).toBe(true);
 });
 
 it("offers restore and confirmed permanent deletion only in Trash", async () => {
@@ -646,6 +666,7 @@ it("clears selection on a load error and never offers a mutation for read-only n
   await click(checkbox("Alpha"));
   expect([...toolbar().querySelectorAll("button")].map((element) => element.textContent)).toEqual([
     "Clear selection",
+    "Select all",
     // Its place in the list is this browser's, not the note's.
     "Move earlier",
     "Move later",

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 
@@ -10,7 +11,16 @@ import { hideSharedForAccount } from "../src/lib/shared/hidden";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 import { OWNER, PUBLIC, ROOT, wacPod } from "./drive-wac-pod";
 
-const route = vi.hoisted(() => ({ ref: "", params: new URLSearchParams() }));
+// Next reads both native history changes and router updates from the same URL.
+const route = vi.hoisted(() => ({
+  ref: "",
+  get params() {
+    return new URLSearchParams(window.location.search);
+  },
+  set params(search: URLSearchParams) {
+    window.history.replaceState(null, "", search.size ? `/drive/my?${search}` : "/drive/my");
+  },
+}));
 vi.mock("../src/apps/docs/lib/model/type-index", () => ({
   // Metadata/view fixtures have a registered root. Hidden read discovery must
   // not force an unrelated root-creation mutation during these read-only tests.
@@ -137,7 +147,10 @@ it.each([
     env.drive().updatePrefs((current) => ({ ...current, sort: { key: "size", dir: "asc" } })),
   );
   expect(urls(view.host)).toEqual([csv, url]);
+  const entries = window.history.length;
   await selectDocuments(view);
+  expect(window.history.length).toBe(entries + 1);
+  expect(new URLSearchParams(window.location.search).get("type")).toBe("documents");
   await view.render(env.tree(h(SharedView)));
   expect(urls(view.host)).toEqual([url]);
   expect(row(view.host, url).querySelector(".suite-file-icon")?.getAttribute("data-type")).toBe(

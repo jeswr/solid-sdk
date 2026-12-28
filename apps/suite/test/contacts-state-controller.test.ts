@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { describe, expect, it, vi } from "vitest";
@@ -457,26 +458,33 @@ describe("Contacts optimistic conditional mutations", () => {
     );
     pod.files.delete(BOOK);
     await controller.refresh();
+    const writes = pod.writes.length;
+    // Its lists are still there and not empty: they are neither taken over nor replaced.
     await expect(controller.create({ name: "Missing book" })).rejects.toThrow(
-      "Create an address book first",
+      "An existing contacts index is not empty.",
     );
+    expect(pod.writes).toHaveLength(writes);
   });
-  it("creates and registers a missing book and can retry registration after a partial operation", async () => {
-    const { controller, pod } = await controllerSetup();
+  // A failed registration used to stop the setup with a message and a "Retry registration" step.
+  it("creates a missing book although it can't be registered yet, and registers it on the next visit", async () => {
+    const { controller, pod, errors, storage } = await controllerSetup();
     pod.files.delete(BOOK);
     pod.files.delete(PEOPLE);
     pod.files.delete(`${ROOT}contacts/groups.ttl`);
+    pod.seed(INDEX, "<> a <http://www.w3.org/ns/solid/terms#TypeIndex>.");
     await controller.refresh();
     pod.fail = (url, method) =>
       url === INDEX && method === "PUT" ? new Response(null, { status: 412 }) : undefined;
-    await expect(controller.createBook()).rejects.toThrow();
+    await controller.createBook();
     expect(controller.getSnapshot().status).toBe("ready");
     expect(controller.getSnapshot().data.registrationPending).toBe(true);
     expect(pod.files.has(BOOK)).toBe(true);
     pod.fail = undefined;
-    await controller.createBook();
-    expect(pod.files.get(INDEX)?.body).toContain("contacts-");
-    expect(controller.getSnapshot().data.registrationPending).toBe(false);
+    const next = new ContactsController(pod.fetch, ROOT, WEBID, errors, () => storage);
+    await next.refresh();
+    await vi.waitFor(() => expect(pod.files.get(INDEX)?.body).toContain("contacts-"));
+    await vi.waitFor(() => expect(next.getSnapshot().data.registrationPending).toBe(false));
+    expect(errors).not.toHaveBeenCalled();
   });
   it.each([
     GROUPS,
@@ -528,6 +536,89 @@ describe("Contacts optimistic conditional mutations", () => {
     expect(
       controller.getSnapshot().data.people.filter((p) => p.data.name === "Pat Morgan"),
     ).toHaveLength(1);
+    expect(pod.files.has(PM)).toBe(false);
+  });
+  it("reports refused access when a move cannot be verified", async () => {
+    const { controller, pod, errors } = await controllerSetup();
+    pod.fail = (url, method) =>
+      url === PM && method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(errors).toHaveBeenCalledWith("You don't have access to move this contact.");
+    expect(pod.files.has(PM)).toBe(true);
+  });
+  it.each([
+    [403, "You don't have access to move this contact."],
+    [507, "“Pat Morgan” wasn't moved: your storage is full."],
+  ] as const)("reports a refused copy (%i) and leaves the original alone", async (status, text) => {
+    const { controller, pod, errors } = await controllerSetup();
+    pod.fail = (url, method) =>
+      method === "PUT" && url.includes("/people/") ? new Response(null, { status }) : undefined;
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(errors).toHaveBeenCalledWith(text);
+    expect(pod.files.has(PM)).toBe(true);
+    expect(pod.writes.some(({ method }) => method === "DELETE")).toBe(false);
+  });
+  it.each([
+    403, 503,
+  ])("keeps a move unconfirmed when checking the original returns %i", async (status) => {
+    const { controller, pod, errors } = await controllerSetup();
+    const load = controller.model.loadFlatContacts.bind(controller.model);
+    const read = vi
+      .spyOn(controller.model, "loadFlatContacts")
+      .mockImplementationOnce(load)
+      .mockRejectedValue({ status });
+    pod.fail = (url, method) => {
+      if (url === PM && method === "DELETE") {
+        pod.files.delete(PM);
+        throw new TypeError("No response");
+      }
+      return undefined;
+    };
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(
+      controller.getSnapshot().data.people.filter((p) => p.data.name === "Pat Morgan"),
+    ).toHaveLength(1);
+    if (status === 403)
+      expect(errors).toHaveBeenCalledWith("You don't have access to check the original contact.");
+    else expect(errors).not.toHaveBeenCalled();
+  });
+  it("explains a refusal to reload after a lost deletion reply", async () => {
+    const { controller, pod, errors } = await controllerSetup();
+    let lost = false;
+    pod.fail = (url, method) => {
+      if (url !== PM) return;
+      if (method === "DELETE") {
+        lost = true;
+        pod.files.delete(PM);
+        throw new TypeError("No response");
+      }
+      if (lost) return new Response(null, { status: 403 });
+    };
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(errors).toHaveBeenCalledWith("You don't have access to check this move.");
+    expect(pod.files.has(PM)).toBe(false);
+  });
+  it.each([
+    "unlisted",
+    "different",
+    "unreadable",
+  ])("doesn't count the disappearance of the original as a move when the copy is %s", async (problem) => {
+    const { controller, pod } = await controllerSetup();
+    const index = pod.files.get(PEOPLE) as { body: string };
+    const unrelated = pod.files.get(ALICE) as { body: string };
+    pod.fail = (url, method) => {
+      if (url !== PM || method !== "DELETE") return;
+      const copy = pod.writes.find((request) => request.url.includes("/people/")) as {
+        url: string;
+      };
+      pod.files.delete(PM);
+      if (problem === "unlisted") pod.seed(PEOPLE, index.body);
+      if (problem === "different") pod.seed(copy.url, unrelated.body);
+      if (problem === "unreadable") pod.files.delete(copy.url);
+      throw new TypeError("No response");
+    };
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
     expect(pod.files.has(PM)).toBe(false);
   });
   it("keeps a changed migration source safe and resumes an unstarted destination", async () => {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 //
 // One dose of a medicine, taken or skipped. The health sector describes that somebody takes a
 // medicine (health:MedicationStatement) but has no term for one occasion of taking it, so a dose
@@ -12,15 +13,21 @@ import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import { DatasetWrapper, SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { validDate } from "./metrics.js";
+import { Details, validDate } from "./metrics.js";
 import type { HealthDocument } from "./model.js";
 import { HealthProp } from "./vocab.js";
 
 export type DoseOutcome = "taken" | "skipped";
+export interface Regimen {
+  name: string;
+  directions: string;
+}
 export interface DoseRecord {
   iri: string;
   /** The medication record (health:MedicationStatement) this dose belongs to. */
   statement: string;
+  /** What the person was taking: the name and the amount. Older doses have only the statement link. */
+  regimen?: Regimen;
   outcome: DoseOutcome;
   /** When it was due; null for a medicine taken as needed. */
   scheduledAt: Date | null;
@@ -52,7 +59,15 @@ export function putDose(document: HealthDocument, input: DoseInput): void {
   if (input.scheduledAt) dose.scheduledTime = input.scheduledAt;
   if (input.outcome === "taken") dose.startTime = input.at;
   dose.created = input.at;
+  if (input.regimen?.directions && ownDose(input.iri)) {
+    const details = new Details(input.iri, document, DataFactory);
+    details.name = input.regimen.name;
+    details.note = input.regimen.directions;
+  }
 }
+// Scope the action's name and description to Health's own dose IDs. Another
+// app's labels need not be directions and must survive a change of outcome.
+const ownDose = (iri: string) => /#dose-[0-9a-f-]{36}$/.test(iri);
 const FIELDS = [
   `${NS.DCT}references`,
   HealthProp.patient,
@@ -66,6 +81,10 @@ const objects = (act: TermWrapper, predicate: string): Set<Term> =>
   SetFrom.subjectPredicate(act, predicate, TermAs.term, TermFrom.itself);
 const clearFields = (act: TermWrapper) => {
   for (const predicate of FIELDS) objects(act, predicate).clear();
+  if (ownDose(act.value)) {
+    objects(act, `${NS.SCHEMA}name`).clear();
+    objects(act, `${NS.SCHEMA}description`).clear();
+  }
 };
 /** Forgets a dose. Statements about it that this app doesn't write are left alone. */
 export function dropDose(document: HealthDocument, iri: string): boolean {
@@ -106,7 +125,13 @@ export function doses(document: HealthDocument): DoseRecord[] {
       firstTime(act, outcome === "taken" ? `${NS.SCHEMA}startTime` : `${NS.DCT}created`) ??
       scheduledAt;
     if (!outcome || !statement || !at) continue;
-    result.push({ iri: act.value, statement, outcome, scheduledAt, at });
+    const dose: DoseRecord = { iri: act.value, statement, outcome, scheduledAt, at };
+    if (ownDose(act.value)) {
+      const details = new Details(act.value, document, DataFactory);
+      if (details.name && details.note)
+        dose.regimen = { name: details.name, directions: details.note };
+    }
+    result.push(dose);
   }
   return result.sort((a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri));
 }

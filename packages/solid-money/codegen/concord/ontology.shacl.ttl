@@ -14,7 +14,7 @@
 
 <https://jeswr.org/ns/profiles/money/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Personal money"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/money/1.0.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/money/1.1.0> .
 
 #################################################################
 ### Shapes
@@ -38,6 +38,10 @@ moneysh:BudgetCategoryShape a sh:NodeShape ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path skos:broader ;
             sh:severity sh:Info ] ,
+        [ sh:codeIdentifier "categoryConcept" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/finance#categoryConcept> ;
+            sh:severity sh:Info ] ,
         [ sh:codeIdentifier "prefLabel" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
@@ -48,7 +52,11 @@ moneysh:BudgetCategoryShape a sh:NodeShape ;
 moneysh:CardPaymentShape a sh:NodeShape ;
     sh:codeIdentifier "CardPayment" ;
     sh:name "Card payment"@en ;
-    sh:property [ sh:codeIdentifier "account" ;
+    sh:property [ sh:class <https://jeswr.org/ns/sectors/finance#MonetaryAmount> ;
+            sh:codeIdentifier "hasPart" ;
+            sh:path schema:hasPart ;
+            sh:severity sh:Info ] ,
+        [ sh:codeIdentifier "account" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
@@ -85,6 +93,16 @@ moneysh:CardPaymentShape a sh:NodeShape ;
             sh:severity sh:Info ] ;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#CardPayment> .
 
+moneysh:ClosedFinancialAccountShape a sh:NodeShape ;
+    sh:codeIdentifier "ClosedFinancialAccount" ;
+    sh:name "Closed financial account"@en ;
+    sh:property [ sh:codeIdentifier "endDate" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path schema:endDate ;
+            sh:severity sh:Info ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#ClosedFinancialAccount> .
+
 moneysh:FinancialAccountShape a sh:NodeShape ;
     sh:codeIdentifier "FinancialAccount" ;
     sh:name "Financial account"@en ;
@@ -98,7 +116,12 @@ moneysh:FinancialAccountShape a sh:NodeShape ;
 moneysh:MonetaryAmountShape a sh:NodeShape ;
     sh:codeIdentifier "MonetaryAmount" ;
     sh:name "Monetary amount"@en ;
-    sh:property [ sh:codeIdentifier "currency" ;
+    sh:property [ sh:codeIdentifier "category" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/pod-money#category> ;
+            sh:severity sh:Info ] ,
+        [ sh:codeIdentifier "currency" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
@@ -108,7 +131,11 @@ moneysh:MonetaryAmountShape a sh:NodeShape ;
 moneysh:PaymentShape a sh:NodeShape ;
     sh:codeIdentifier "Payment" ;
     sh:name "Payment"@en ;
-    sh:property [ sh:codeIdentifier "account" ;
+    sh:property [ sh:class <https://jeswr.org/ns/sectors/finance#MonetaryAmount> ;
+            sh:codeIdentifier "hasPart" ;
+            sh:path schema:hasPart ;
+            sh:severity sh:Info ] ,
+        [ sh:codeIdentifier "account" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
@@ -148,7 +175,11 @@ moneysh:PaymentShape a sh:NodeShape ;
 moneysh:TransactionShape a sh:NodeShape ;
     sh:codeIdentifier "Transaction" ;
     sh:name "Transaction"@en ;
-    sh:property [ sh:codeIdentifier "account" ;
+    sh:property [ sh:class <https://jeswr.org/ns/sectors/finance#MonetaryAmount> ;
+            sh:codeIdentifier "hasPart" ;
+            sh:path schema:hasPart ;
+            sh:severity sh:Info ] ,
+        [ sh:codeIdentifier "account" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;

@@ -76,6 +76,7 @@ const metadata: IntegrationMetadata = {
 export const telegramFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
+  paged: true,
   accept: ".json,application/json",
   fileHint:
     "Telegram Desktop → Settings → Advanced → Export Telegram data (or a chat's ⋮ → Export chat history), choosing Machine-readable JSON. Select result.json.",

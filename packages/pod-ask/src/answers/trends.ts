@@ -116,6 +116,8 @@ function pastTimes(
   than: RegExpExecArray | null,
 ): Times | null | undefined {
   if (/\bsince\b/u.test(full)) return undefined;
+  // A year that is not over has no usual one to be held against.
+  if (than && NORMAL.test(full) && /\bthis year\b/u.test(full)) return null;
   const { today } = calendar;
   const split = than ? than.index + than[0].length : full.length;
   const named = full.slice(split);

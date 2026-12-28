@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePodSessionState } from "../../../lib/session/pod-session";
 import type { NoteLocation } from "../lib/model/note";
 import { type NotesPreferences, notesPreferencesSchema } from "../lib/model/prefs";
@@ -114,5 +114,10 @@ export function useNotes(
 ) {
   const load = useCallback(() => store.list(filter.location), [store, filter.location]);
   const result = useNotesResource(store, load);
-  return { ...result, selected: selectNotes(result.data ?? [], prefs, filter) };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the filter is written out in each render
+  const selected = useMemo(
+    () => selectNotes(result.data ?? [], prefs, filter),
+    [result.data, prefs, filter.location],
+  );
+  return { ...result, selected };
 }

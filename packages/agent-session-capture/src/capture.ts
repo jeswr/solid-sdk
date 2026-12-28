@@ -4,10 +4,13 @@ import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import { ChatWriter, normalizeChatAccount } from "@jeswr/solid-chat-interop";
 import { createChatPodPort, createCliFetch, loadCliConfig } from "@jeswr/solid-mcp";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
+import { randomBytes } from "crypto";
+// biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { homedir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { join, resolve } from "path";
 import { discoverRollouts } from "./discovery.js";
+import { ownerIdentityKey, storedIdentityKey } from "./identity-key.js";
 import { isIgnored, queueDirectory, readRegular } from "./io.js";
 import {
   conversationAccount,
@@ -93,6 +96,8 @@ async function capture(args: string[], options: CaptureOptions, signal: AbortSig
     ...(account === undefined ? {} : { account: digest(["chat-account-v1", account]) }),
   };
   const directory = await queueDirectory(home);
+  const { webId } = config;
+  let identityKey = await storedIdentityKey(directory, webId, signal);
   const httpTransport =
     options.fetch ??
     createNodeGuardedFetch({
@@ -139,10 +144,10 @@ async function capture(args: string[], options: CaptureOptions, signal: AbortSig
     signal.throwIfAborted();
     try {
       const text = await readRegular(path, signal);
-      const parsed =
-        command === "claude"
-          ? parseClaudeTranscript(text, path, { account })
-          : parseCodexTranscript(text, path, { account });
+      const parse = command === "claude" ? parseClaudeTranscript : parseCodexTranscript;
+      const read = (key: Uint8Array) => parse(text, path, { account, identityKey: key });
+      // Until the opt-out checks pass, nothing is stored: a throwaway key reads the project.
+      let { legacyMessageIds, ...parsed } = read(identityKey ?? randomBytes(32));
       if (
         command === "codex" &&
         notify["thread-id"] !== undefined &&
@@ -155,12 +160,17 @@ async function capture(args: string[], options: CaptureOptions, signal: AbortSig
         (await isIgnored(parsed.projectDirectories, signal))
       )
         continue;
+      if (!identityKey) {
+        identityKey = await ownerIdentityKey(directory, webId, signal);
+        ({ legacyMessageIds, ...parsed } = read(identityKey));
+      }
       parsed.projectDirectories = [...new Set([...projects, ...parsed.projectDirectories])];
       parsed.conversation = await sequenceConversation(
         directory,
         target,
         parsed.conversation,
         signal,
+        legacyMessageIds,
       );
       parsed.conversation.messages = parsed.conversation.messages.filter(
         (m) => Date.parse(m.createdAt) > since,

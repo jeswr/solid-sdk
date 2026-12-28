@@ -1,17 +1,32 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { Button, formatBytes, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
-import { Paperclip, Send } from "lucide-react";
+import { Button, formatBytes, Input, Label, Textarea } from "@jeswr/suite-ui";
+import { Ellipsis, Paperclip, Send } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
 import { decodeRef, encodeRef } from "@/lib/refs";
+import { sessionToast } from "@/lib/session/session-toast";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { chooseFiles } from "@/shell/pickers/pick";
 import {
+  isForbidden,
   isReplyMode,
   mailErrorMessage,
   oneLine,
@@ -19,14 +34,17 @@ import {
   replyPrefill,
 } from "../lib/client";
 import {
+  type Draft,
   type DraftAttachment,
   type DraftCreation,
   isDraftAddress,
+  MAX_DRAFT_ATTACHMENT_BYTES,
   MailError,
   type SavedDraft,
 } from "../lib/model";
 import { useMail } from "../state/mail-context";
 import { usePeople } from "../state/people";
+import { readSignature, signed, writingEnd } from "../state/signature";
 import { ConfirmDelete } from "./filing";
 import { Handoff } from "./handoff";
 import { RecipientField } from "./recipient-field";
@@ -59,14 +77,24 @@ function draftRef(ref: string | null): string | null {
     return null;
   }
 }
+/** Only fold a reply's trailing attribution and quoted lines. An inline answer stays in sight. */
+function replyQuote(text: string): string {
+  const at = text.lastIndexOf("\n\n");
+  if (at === -1) return "";
+  const tail = text.slice(at + 2);
+  return /^[^\n]+ wrote:\n> /.test(tail) && !/\n(?!> )/.test(tail) ? text.slice(at) : "";
+}
 interface Fields {
   to: string;
   cc: string;
+  bcc: string;
   subject: string;
   text: string;
 }
 const same = (a: Fields, b: Fields) =>
-  a.to === b.to && a.cc === b.cc && a.subject === b.subject && a.text === b.text;
+  a.to === b.to && a.cc === b.cc && a.bcc === b.bcc && a.subject === b.subject && a.text === b.text;
+/** Everything written where addresses go. */
+const recipientsOf = ({ to, cc, bcc }: Fields) => [to, cc, bcc].flatMap(parseRecipients);
 /** How long typing has to stop before the draft is saved. */
 export const AUTOSAVE_MS = 2000;
 
@@ -125,25 +153,32 @@ export function ComposePage() {
 }
 function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: string) => void }) {
   const { client, account: current, settledAccount, invalidate, session } = useMail();
+  const live = () => session.active?.() !== false;
+  const notify = sessionToast(session);
   const router = useRouter();
   const { mode } = start;
   const editing = draftRef(start.draft);
   const answering = isReplyMode(mode) ? draftRef(start.reply) : null;
   const [saved, setSaved] = useState<SavedDraft | null>(null);
+  const [needsCopy, setNeedsCopy] = useState(false);
   /** A reply is saved in the answered message's account; it joins that conversation. */
   const [target, setTarget] = useState<{ account: string; inReplyTo?: string } | null>(null);
   /** A forward not saved yet: the message whose files the first save copies onto the draft. */
   const [carry, setCarry] = useState<{ from: string; count: number }>();
   /** People are read only once someone types an address; it can be a large read. */
   const [wantPeople, setWantPeople] = useState(false);
+  const [signature] = useState(() => readSignature(session));
   const [fields, setFields] = useState<Fields>({
     to: start.to,
     cc: "",
+    bcc: "",
     subject: start.subject,
-    text: "",
+    text: editing || answering ? "" : signed(signature),
   });
   /** What the pod has, or for a message not saved yet, what the form opened with. */
   const [savedFields, setSavedFields] = useState<Fields>(fields);
+  // Only the editor folds the quote. Every save and every way of sending uses the whole text.
+  const [folded, setFolded] = useState("");
   const [files, setFiles] = useState<DraftAttachment[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const [loadError, setLoadError] = useState("");
@@ -160,14 +195,17 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const people = usePeople(account, wantPeople);
   const [saving, setSaving] = useState<{ state: "saving" | "saved" | "failed"; note?: string }>();
   const [confirming, setConfirming] = useState(false);
-  const [handing, setHanding] = useState(false);
+  const [handing, setHanding] = useState<Draft>();
   const [busy, setBusy] = useState(false);
+  const [askedBcc, setAskedBcc] = useState(false);
   const sending = useRef(false);
   /** Sent or discarded: nothing in the form is worth saving any more. */
   const finished = useRef(false);
   const mounted = useRef(true);
   /** A link was followed and its page is still loading. */
   const leaving = useRef(false);
+  /** An answer: once it is sent, the conversation shows it. */
+  const answer = useRef(Boolean(answering) && mode !== "forward");
   /** Repeated first saves finish one draft instead of leaving a copy each. */
   /** The first save, until one succeeds: trying again finishes it in the same account. */
   const creation = useRef<{ account: string; draft: DraftCreation }>(undefined);
@@ -178,10 +216,17 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const unaddressed = useRef<SavedDraft | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   /** The newest values, for a save that starts after they were typed. */
-  const latest = useRef({ saved, fields, savedFields, carry, ready: status === "ready" });
+  const latest = useRef({
+    saved,
+    fields,
+    savedFields,
+    carry,
+    needsCopy,
+    ready: status === "ready",
+  });
   const home = useRef(target);
   home.current = target;
-  latest.current = { saved, fields, savedFields, carry, ready: status === "ready" };
+  latest.current = { saved, fields, savedFields, carry, needsCopy, ready: status === "ready" };
   const [error, setError] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -190,14 +235,65 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const ids = {
     to: useId(),
     cc: useId(),
+    bcc: useId(),
     subject: useId(),
     text: useId(),
+    quote: useId(),
     files: useId(),
     error: useId(),
   };
+  /** Where the writing starts: in the message, or for a new one with whom it is for. */
+  const box = useRef<HTMLTextAreaElement>(null);
+  const quote = folded || (answer.current ? replyQuote(fields.text) : "");
+  const toggleQuote = () => {
+    const writing = fields.text.slice(0, -quote.length);
+    const caret = box.current?.selectionStart ?? 0;
+    // Changing the text moves the cursor to its end. Put it back where the person was writing,
+    // or above the signature when it was in the quote that goes away.
+    flushSync(() => setFolded(folded ? "" : quote));
+    const at = caret <= writing.length ? caret : writingEnd(writing);
+    box.current?.focus();
+    box.current?.setSelectionRange(at, at);
+  };
+  const ready = status === "ready";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the form opens
+  useEffect(() => {
+    if (!ready) return;
+    if (!editing && !answering && !fields.to) {
+      document.getElementById(ids.to)?.focus();
+      return;
+    }
+    const field = box.current;
+    if (!field) return;
+    // Above what is quoted, or after what was written so far.
+    const quoted = /^(?:>|-{5,})/m.test(field.value);
+    const at = quoted || !editing ? 0 : writingEnd(field.value);
+    field.focus();
+    field.setSelectionRange(at, at);
+    if (at === 0) field.scrollTop = 0;
+  }, [ready]);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let height = viewport.height;
+    // A phone's keyboard takes half the page: what is left of it goes to the message, not to the
+    // addresses above it. Someone further down in the text is followed by the browser.
+    const resized = () => {
+      const opened = viewport.height < height - 150;
+      height = viewport.height;
+      const field = box.current;
+      if (!opened || !field || document.activeElement !== field) return;
+      if (!field.value.slice(0, field.selectionStart).includes("\n"))
+        field.scrollIntoView({ block: "start" });
+    };
+    viewport.addEventListener("resize", resized);
+    return () => viewport.removeEventListener("resize", resized);
+  }, []);
   const described = error ? ids.error : undefined;
   useEffect(() => {
-    if (!answering || !isReplyMode(mode)) return;
+    // A renewed connection replaces the client in an open form. Reply details
+    // seed it only once, before the person can type or change recipients.
+    if (ready || !answering || !isReplyMode(mode)) return;
     let live = true;
     void replyPrefill(client, answering, mode).then(
       (prefill) => {
@@ -207,11 +303,15 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           ...(prefill.inReplyTo ? { inReplyTo: prefill.inReplyTo } : {}),
         });
         if (prefill.carries) setCarry({ from: answering, count: prefill.carries });
+        // A text field drops carriage returns, so the quote has to match without them.
+        const text = prefill.text.replace(/\r\n/g, "\n");
+        setFolded(prefill.inReplyTo ? text : "");
         const next = {
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
+          bcc: "",
           subject: prefill.subject,
-          text: prefill.text,
+          text: signed(signature, text),
         };
         setFields(next);
         setSavedFields(next);
@@ -234,9 +334,9 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     return () => {
       live = false;
     };
-  }, [client, answering, mode]);
+  }, [client, answering, mode, signature, ready]);
   useEffect(() => {
-    if (!editing) return;
+    if (ready || !editing) return;
     let live = true;
     void client.draft(editing).then(
       (draft) => {
@@ -244,9 +344,12 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         setTarget({ account: client.accountOf(draft.iri) });
         setSaved({ iri: draft.iri, etag: draft.etag });
         setFiles(draft.attachments);
+        answer.current = draft.inReplyTo !== undefined;
+        setFolded(answer.current ? replyQuote(draft.text) : "");
         const next = {
           to: draft.to.join(", "),
           cc: draft.cc.join(", "),
+          bcc: (draft.bcc ?? []).join(", "),
           subject: draft.subject,
           text: draft.text,
         };
@@ -254,18 +357,24 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         setSavedFields(next);
         setStatus("ready");
       },
-      () => live && setStatus("missing"),
+      (failure: unknown) => {
+        if (!live) return;
+        if (failure instanceof MailError && failure.code === "not-found") setStatus("missing");
+        else {
+          setLoadError(mailErrorMessage(failure));
+          setStatus("failed");
+        }
+      },
     );
     return () => {
       live = false;
     };
-  }, [client, editing]);
+  }, [client, editing, ready]);
   const change = (key: keyof Fields) => (value: string) => {
-    if (key === "to" || key === "cc") setWantPeople(true);
+    if (key === "to" || key === "cc" || key === "bcc") setWantPeople(true);
     setFields((current) => ({ ...current, [key]: value }));
   };
-  const sendAvailable =
-    status === "ready" && parseRecipients(fields.to).length + parseRecipients(fields.cc).length > 0;
+  const sendAvailable = status === "ready" && !needsCopy && recipientsOf(fields).length > 0;
   const canSend = sendAvailable && !busy;
   /** Shows the draft's own URL, so that a reload opens it instead of a second new message. */
   const adopt = (draft: SavedDraft) => {
@@ -282,8 +391,10 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     if (mounted.current) router.replace(`/mail/compose?draft=${ref}`, { scroll: false });
   };
   /** Stores the form as it is now. An autosave leaves out addresses still being typed. */
-  const persist = async (partial = false) => {
-    const { saved, fields, carry } = latest.current;
+  const persist = async (partial = false, copy = false) => {
+    const { saved, fields, savedFields, carry } = latest.current;
+    // Queued actions may have started before the conflict was known.
+    if (latest.current.needsCopy && !copy) throw new MailError("conflict", 412);
     const list = (value: string) =>
       parseRecipients(value).filter((address) => !partial || isDraftAddress(address));
     // Someone can start typing before the pod's accounts are read. The draft then stays in the
@@ -294,18 +405,39 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     const input = {
       to: list(fields.to),
       cc: list(fields.cc),
+      bcc: list(fields.bcc),
       subject: fields.subject,
       text: fields.text,
       ...(!saved && target.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
     };
     creation.current ??= { account: target.account, draft: { id: crypto.randomUUID() } };
-    const next = saved
-      ? await client.saveDraft(target.account, input, saved)
-      : await client.saveDraft(target.account, input, undefined, creation.current.draft);
+    let next: SavedDraft;
+    try {
+      next = saved
+        ? await client.saveDraft(target.account, input, saved)
+        : await client.saveDraft(target.account, input, undefined, creation.current.draft);
+    } catch (failure) {
+      if (
+        saved &&
+        failure instanceof MailError &&
+        ["conflict", "not-found", "no-validator"].includes(failure.code)
+      ) {
+        // Retrying this version cannot work. A copy gets its own URL and
+        // never takes files or addresses from the remote draft.
+        latest.current = { ...latest.current, saved: null, needsCopy: true };
+        creation.current = undefined;
+        unaddressed.current = null;
+        setSaved(null);
+        setNeedsCopy(true);
+      }
+      throw failure;
+    }
     home.current = target;
     setTarget(target);
     // The next save in the queue can start before React has drawn this one.
-    latest.current = { ...latest.current, saved: next, savedFields: fields };
+    latest.current = { ...latest.current, saved: next, savedFields: fields, needsCopy: false };
+    setNeedsCopy(false);
+    if (copy) setFiles([]);
     setSaved(next);
     setSavedFields(fields);
     if (!saved && !carry) {
@@ -332,8 +464,21 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       }
       if (result || conflict) {
         const stored = await client.draft(next.iri).catch(() => undefined);
-        if (stored) setFiles(stored.attachments);
-        if (stored && conflict) {
+        if (
+          conflict &&
+          (!stored || !same(fields, savedFields) || !same(latest.current.fields, fields))
+        ) {
+          // The person may have been typing throughout the copy. Keep every field
+          // and detach this form from the changed draft, including its recipients
+          // and files. Only an explicit save can create a separate draft.
+          latest.current = { ...latest.current, saved: null, carry, needsCopy: true };
+          creation.current = undefined;
+          setSaved(null);
+          setNeedsCopy(true);
+          setCarry(carry);
+          setFiles([]);
+        } else if (stored && conflict) {
+          setFiles(stored.attachments);
           // The draft changed elsewhere while its files were copied. The form shows the stored
           // version and later saves start from it, so the next save never overwrites the other
           // edit unseen.
@@ -341,6 +486,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           const shown = {
             to: stored.to.join(", "),
             cc: stored.cc.join(", "),
+            bcc: (stored.bcc ?? []).join(", "),
             subject: stored.subject,
             text: stored.text,
           };
@@ -348,15 +494,15 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           setSaved(current);
           setFields(shown);
           setSavedFields(shown);
-        }
+        } else if (stored) setFiles(stored.attachments);
       }
-      adopt(next);
-      if (conflict)
-        toast(
+      if (!latest.current.needsCopy) adopt(next);
+      if (conflict && !latest.current.needsCopy)
+        notify(
           "This draft changed elsewhere while its files were copied. It now shows the stored version.",
         );
       if (skipped)
-        toast(
+        notify(
           skipped === 1
             ? "1 file from the original message couldn't be attached."
             : `${skipped} files from the original message couldn't be attached.`,
@@ -379,14 +525,12 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const autosave = () =>
     enqueue(async () => {
       const { fields, savedFields, saved } = latest.current;
-      if (finished.current || same(fields, savedFields)) return;
+      if (finished.current || latest.current.needsCopy || same(fields, savedFields)) return;
       if (!saved && !Object.values(fields).some((value) => value.trim())) return;
       setSaving({ state: "saving" });
       try {
         await persist(true);
-        const typing = [...parseRecipients(fields.to), ...parseRecipients(fields.cc)].find(
-          (address) => !isDraftAddress(address),
-        );
+        const typing = recipientsOf(fields).find((address) => !isDraftAddress(address));
         setSaving({
           state: "saved",
           ...(typing ? { note: `“${typing}” isn't an email address yet, so it isn't saved.` } : {}),
@@ -395,18 +539,18 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         const note = mailErrorMessage(failure);
         setSaving({ state: "failed", note });
         // The form that shows this is gone once the person has left it.
-        if (!mounted.current) toast.error(`Your last changes to a draft weren't saved. ${note}`);
+        if (!mounted.current) notify.error(`Your last changes to a draft weren't saved. ${note}`);
       }
     });
   const saveNow = useRef(autosave);
   saveNow.current = autosave;
-  const dirty = status === "ready" && !same(fields, savedFields);
+  const dirty = status === "ready" && (needsCopy || !same(fields, savedFields));
   // biome-ignore lint/correctness/useExhaustiveDependencies: every edit starts the wait again
   useEffect(() => {
-    if (!dirty || busy) return;
+    if (!dirty || busy || needsCopy) return;
     const timer = setTimeout(() => void saveNow.current(), AUTOSAVE_MS);
     return () => clearTimeout(timer);
-  }, [dirty, busy, fields]);
+  }, [dirty, busy, fields, needsCopy]);
   useEffect(() => {
     mounted.current = true;
     // An autosave leaves out what isn't an address yet, so that is still only in the form.
@@ -415,10 +559,9 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       return (
         ready &&
         !finished.current &&
-        (!same(fields, savedFields) ||
-          [fields.to, fields.cc].some((value) =>
-            parseRecipients(value).some((address) => !isDraftAddress(address)),
-          ))
+        (latest.current.needsCopy ||
+          !same(fields, savedFields) ||
+          recipientsOf(fields).some((address) => !isDraftAddress(address)))
       );
     };
     const release = warnBeforeLeaving(unsaved, {
@@ -455,9 +598,9 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     setBusy(true);
     setError("");
     try {
-      await enqueue(() => persist());
+      await enqueue(() => persist(false, needsCopy));
       setSaving({ state: "saved" });
-      toast("Draft saved");
+      notify("Draft saved");
     } catch (failure) {
       setError(mailErrorMessage(failure));
     } finally {
@@ -468,9 +611,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const upToDate = () =>
     enqueue(async () => {
       const { saved, fields, savedFields } = latest.current;
-      const whole = [...parseRecipients(fields.to), ...parseRecipients(fields.cc)].every(
-        isDraftAddress,
-      );
+      const whole = recipientsOf(fields).every(isDraftAddress);
       return saved && whole && same(fields, savedFields) ? saved : persist();
     });
   const send = async () => {
@@ -481,17 +622,24 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     try {
       const next = await upToDate();
       if (session.mode !== "demo") {
-        setHanding(true);
+        // A previous refresh of the file list may have failed. Use one checked version for
+        // the addresses, text and files, including when an empty draft has gained a file.
+        const draft = await client.draft(next.iri, next.etag);
+        if (!live()) return;
+        setFiles(draft.attachments);
+        setHanding(draft);
         return;
       }
       const sent = await client.sendDemo(next.iri, next.etag);
       finished.current = true;
       invalidate();
-      toast("Saved in Sent (demo, not delivered)", {
+      if (!mounted.current || leaving.current || !live()) return;
+      const conversation = `/mail/t/${encodeRef(sent.thread)}`;
+      notify("Saved in Sent (demo, not delivered)", {
         duration: 8000,
-        action: <Link href={`/mail/t/${encodeRef(sent.thread)}`}>View</Link>,
+        ...(answer.current ? {} : { action: <Link href={conversation}>View</Link> }),
       });
-      router.push("/mail/sent");
+      router.push(answer.current ? conversation : "/mail/sent");
     } catch (failure) {
       setError(mailErrorMessage(failure));
       if (unaddressed.current) adopt(unaddressed.current);
@@ -503,14 +651,15 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   };
   /** The person's email app has sent it: the draft becomes the copy in Sent. */
   const markSent = async () => {
-    setHanding(false);
+    if (!handing) return;
+    setHanding(undefined);
     setBusy(true);
     try {
-      const next = await upToDate();
-      await client.fileInSent(next.iri, next.etag);
+      const sent = await client.fileInSent(handing.iri, handing.etag);
       finished.current = true;
-      toast("Moved to Sent");
-      router.push("/mail/sent");
+      if (!mounted.current || leaving.current || !live()) return;
+      notify("Moved to Sent");
+      router.push(answer.current ? `/mail/t/${encodeRef(sent.thread)}` : "/mail/sent");
     } catch (failure) {
       setError(mailErrorMessage(failure));
     } finally {
@@ -520,50 +669,84 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   };
   /** Attaching saves a new message as a draft first: files live with a saved draft. */
   const attach = async (list: File[]) => {
-    if (busy || sending.current || list.length === 0) return;
+    if (needsCopy || !list.length) return;
+    if (busy || sending.current) {
+      notify("Wait until the last change is saved, then try again.");
+      return;
+    }
     setBusy(true);
     setError("");
-    let next: SavedDraft | null = null;
     try {
       // All in one turn of the queue: a save in between would change the version being attached to.
       await enqueue(async () => {
         let current = latest.current.saved ?? (await persist(true));
-        next = current;
-        for (const file of list) {
-          current = await client.attachToDraft(current, file);
-          next = current;
-          latest.current.saved = current;
-          setSaved(current);
+        try {
+          for (const file of list) {
+            current = await client.attachToDraft(current, file);
+            latest.current.saved = current;
+            setSaved(current);
+          }
+        } finally {
+          try {
+            setFiles((await client.draft(current.iri, current.etag)).attachments);
+          } catch (failure) {
+            setError(`Couldn't check the attached files. ${mailErrorMessage(failure)}`);
+          }
+          invalidate();
         }
       });
-      toast(list.length === 1 ? "File attached" : `${list.length} files attached`);
+      notify(list.length === 1 ? "File attached" : `${list.length} files attached`);
     } catch (failure) {
       setError(mailErrorMessage(failure));
       if (!mounted.current)
-        toast.error(`Not every file was attached to your draft. ${mailErrorMessage(failure)}`);
+        notify.error(`Not every file was attached to your draft. ${mailErrorMessage(failure)}`);
     } finally {
-      if (next) {
-        await client.draft((next as SavedDraft).iri).then(
-          (draft) => setFiles(draft.attachments),
-          () => undefined,
-        );
-        invalidate();
-      }
       setBusy(false);
     }
+  };
+  const handoffChanged = useCallback((failure: MailError) => {
+    setHanding(undefined);
+    setError(mailErrorMessage(failure));
+  }, []);
+  /** Files dropped on the page or pasted into it. */
+  const [dropping, setDropping] = useState(false);
+  const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
+  const drop = (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    setDropping(false);
+    const items = [...event.dataTransfer.items].filter((item) => item.kind === "file");
+    const folders = items.filter((item) => item.webkitGetAsEntry?.()?.isDirectory);
+    const chosen = items
+      .filter((item) => !folders.includes(item))
+      .flatMap((item) => item.getAsFile() ?? []);
+    if (folders.length) notify("A folder can't be attached. Attach the files in it.");
+    void attach(chosen);
+  };
+  const paste = (event: ClipboardEvent) => {
+    const chosen = [...event.clipboardData.files];
+    // Copied from a document, text comes with a picture of itself.
+    if (!chosen.length || event.clipboardData.types.includes("text/plain")) return;
+    event.preventDefault();
+    void attach(chosen);
   };
   const detach = async (file: DraftAttachment) => {
     if (busy || sending.current || !saved) return;
     setBusy(true);
     setError("");
     try {
-      const { leftover, ...next } = await enqueue(() =>
+      const { leftover, cause, ...next } = await enqueue(() =>
         client.detachFromDraft(latest.current.saved as SavedDraft, file.url),
       );
       latest.current.saved = next;
       setSaved(next);
       setFiles((current) => current.filter((item) => item.url !== file.url));
-      if (leftover) toast("Removed from the draft. The stored copy couldn't be deleted.");
+      if (leftover)
+        notify(
+          isForbidden(cause)
+            ? "Removed from the draft. You don't have access to delete the stored copy."
+            : "Removed from the draft. The stored copy couldn't be deleted.",
+        );
       invalidate();
     } catch (failure) {
       setError(mailErrorMessage(failure));
@@ -581,13 +764,18 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     finished.current = true;
     try {
       // A save under way may be creating the draft that is being discarded.
-      await enqueue(async () => {
-        if (latest.current.saved) await client.discardDraft(latest.current.saved);
-        else if (creation.current)
-          await client.discardCreation(creation.current.account, creation.current.draft);
+      const result = await enqueue(async () => {
+        if (latest.current.saved) return client.discardDraft(latest.current.saved);
+        if (creation.current)
+          return client.discardCreation(creation.current.account, creation.current.draft);
       });
       invalidate();
-      toast("Draft discarded");
+      if (!mounted.current || leaving.current || !live()) return;
+      if (result === "leftovers")
+        notify.error(
+          "Draft discarded. Some files or conversation details may still be in your storage.",
+        );
+      else notify("Draft discarded");
       router.push(latest.current.saved ? "/mail/drafts" : "/mail/inbox");
     } catch (failure) {
       finished.current = false;
@@ -598,7 +786,9 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   if (status === "failed")
     return (
       <div className="mail-page mail-compose">
-        <AppHeading className="mail-page-title">Couldn't open this message</AppHeading>
+        <AppHeading className="mail-page-title">
+          {editing ? "Couldn't open this draft" : "Couldn't open this message"}
+        </AppHeading>
         <p className="mail-error" role="alert">
           {loadError}
         </p>
@@ -645,6 +835,19 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           className="mail-form mail-compose-form"
           onSubmit={save}
           aria-busy={busy}
+          data-dropping={dropping || undefined}
+          onDragOver={(event) => {
+            if (!carriesFiles(event)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+            setDropping(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+              setDropping(false);
+          }}
+          onDrop={drop}
+          onPaste={paste}
           onKeyDown={(event) => {
             if (canSend && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
               event.preventDefault();
@@ -673,8 +876,33 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             onValueChange={change("cc")}
             people={people}
           />
+          {askedBcc || fields.bcc ? (
+            <>
+              <Label htmlFor={ids.bcc}>Bcc</Label>
+              <RecipientField
+                id={ids.bcc}
+                autoFocus={askedBcc}
+                readOnly={busy}
+                aria-invalid={wrong(fields.bcc)}
+                aria-describedby={described}
+                value={fields.bcc}
+                onValueChange={(value) => {
+                  // It stays when it is emptied.
+                  setAskedBcc(true);
+                  change("bcc")(value);
+                }}
+                people={people}
+                placeholder="The others don't see these"
+              />
+            </>
+          ) : (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setAskedBcc(true)}>
+              Add Bcc
+            </Button>
+          )}
           <Label htmlFor={ids.subject}>Subject</Label>
           <Input
+            dir="auto"
             id={ids.subject}
             readOnly={busy}
             value={fields.subject}
@@ -682,13 +910,37 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           />
           <Label htmlFor={ids.text}>Message</Label>
           <Textarea
+            dir="auto"
+            ref={box}
             id={ids.text}
             readOnly={busy}
             rows={12}
-            value={fields.text}
-            onChange={(event) => change("text")(event.target.value)}
+            aria-describedby={folded ? ids.quote : undefined}
+            value={folded ? fields.text.slice(0, -folded.length) : fields.text}
+            onChange={(event) => change("text")(event.target.value + folded)}
           />
+          {quote && (
+            <div className="mail-compose-quote">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={!folded}
+                aria-controls={ids.text}
+                onClick={toggleQuote}
+              >
+                <Ellipsis size={16} aria-hidden="true" />
+                {folded ? "Show quoted text" : "Hide quoted text"}
+              </Button>
+              {folded && (
+                <span className="mail-muted" id={ids.quote}>
+                  Quoted text will be sent with your reply.
+                </span>
+              )}
+            </div>
+          )}
           <section className="mail-compose-files" aria-label="Attachments">
+            {dropping && <p className="mail-drop-note">Drop files to attach them</p>}
             {carry && (
               <p className="mail-muted">
                 {carry.count === 1
@@ -696,7 +948,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
                   : `The original message's ${carry.count} files are attached when you save this draft.`}
               </p>
             )}
-            {files.length > 0 && (
+            {files.length > 0 && !needsCopy && (
               <ul>
                 {files.map((file) => (
                   <li key={file.url}>
@@ -735,19 +987,28 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             <Button
               type="button"
               variant="outline"
-              aria-disabled={busy}
-              onClick={() => picker.current?.click()}
+              aria-disabled={busy || needsCopy}
+              disabled={needsCopy}
+              onClick={() => chooseFiles(picker.current, { maxBytes: MAX_DRAFT_ATTACHMENT_BYTES })}
             >
               <Paperclip size={16} aria-hidden="true" />
               Attach files
             </Button>
           </section>
+          {needsCopy && (
+            <p className="mail-error" role="status">
+              {carry
+                ? "This draft changed while the files were being copied. Your words are still here. Save as a new draft to keep both versions and try copying the original files again."
+                : "Your words and addresses are still here. Save them as a new draft to keep your changes."}
+              {files.length > 0 && " Attach files again after saving the new draft."}
+            </p>
+          )}
           {error && (
             <p id={ids.error} ref={errorRef} className="mail-error" role="alert" tabIndex={-1}>
               {error}
             </p>
           )}
-          <div className="mail-compose-actions">
+          <div className="mail-compose-actions" data-form-actions>
             <Button
               type="button"
               disabled={!sendAvailable}
@@ -759,7 +1020,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
               Send
             </Button>
             <Button type="submit" variant="ghost" aria-disabled={busy}>
-              Save draft
+              {needsCopy ? "Save as a new draft" : "Save draft"}
             </Button>
             <Button type="button" variant="ghost" aria-disabled={busy} onClick={askDiscard}>
               Discard
@@ -778,8 +1039,12 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       )}
       {confirming && (
         <ConfirmDelete
-          title="Discard this draft?"
-          body="It is deleted from your pod. This can't be undone."
+          title={needsCopy ? "Discard your changes?" : "Discard this draft?"}
+          body={
+            needsCopy
+              ? "The other version will stay on your pod."
+              : "It is deleted from your pod. This can't be undone."
+          }
           action="Discard"
           onConfirm={() => void discard()}
           onClose={() => setConfirming(false)}
@@ -787,15 +1052,10 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       )}
       {handing && (
         <Handoff
-          message={{
-            to: parseRecipients(fields.to),
-            cc: parseRecipients(fields.cc),
-            subject: fields.subject,
-            text: fields.text,
-          }}
-          files={files.map((file) => file.name)}
+          message={handing}
+          onChanged={handoffChanged}
           onSent={() => void markSent()}
-          onClose={() => setHanding(false)}
+          onClose={() => setHanding(undefined)}
         />
       )}
     </div>

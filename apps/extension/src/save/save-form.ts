@@ -1,9 +1,11 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The form that saves a page, shared by the popup, the side panel and the save window. What
  * came from the page is shown and edited as text only: it is never parsed as HTML, followed
  * or loaded.
  */
+import { sendSignIn } from '../popup/sign-in-form';
 import type { SessionState } from '../shared/messages';
 import {
   type CalendarAudience,
@@ -14,31 +16,42 @@ import {
   type SaveCheckResponse,
   type SaveCommitResponse,
   type SaveDraftResponse,
+  type SaveEditResponse,
   type SaveItem,
   type SaveKind,
   type SaveRequest,
   type SaveUndoResponse,
   UNCONFIRMED,
+  UNCONFIRMED_UNDO,
 } from '../shared/save';
+import type { LocalDraftRequest, TypedSave } from '../shared/sign-in';
+import { BookmarkEdit } from './bookmark-edit';
+import { mountTagSuggestions, type TagSuggestions } from './tag-suggestions';
 
-const KIND: Record<SaveKind, { button: string; choice: string; saved: string; open: string }> = {
+const KIND: Record<
+  SaveKind,
+  { button: string; choice: string; heading: string; saved: string; open: string }
+> = {
   bookmark: {
     button: 'Save bookmark',
     choice: 'Bookmark',
+    heading: 'Save this page',
     saved: 'Saved to your bookmarks',
     open: 'Open bookmarks',
   },
   recipe: {
     button: 'Save recipe',
     choice: 'Recipe',
+    heading: 'Save this recipe',
     saved: 'Saved to your recipes',
-    open: 'Open recipes',
+    open: 'Open recipe',
   },
   event: {
     button: 'Save event',
     choice: 'Event',
+    heading: 'Save this event',
     saved: 'Saved to your calendar',
-    open: 'Open calendar',
+    open: 'Open event',
   },
 };
 const CHECK_DELAY_MS = 300;
@@ -49,7 +62,7 @@ const SEEN_BY: Record<CalendarAudience, string> = {
   private: PRIVATE,
   shared: 'Other people can see or change this calendar.',
   public: 'Anyone can see this calendar.',
-  unknown: 'We couldn’t check who can see this calendar.',
+  unknown: 'We couldn’t check who can see this calendar. We’ll save only if it’s private.',
 };
 
 export type SaveSource = { readonly tabId: number } | { readonly draftId: string };
@@ -58,33 +71,49 @@ export interface SaveFormOptions {
   readonly onSignedOut: (root: HTMLElement) => void;
   /** A last button once saved, such as closing the window. */
   readonly finish?: { readonly label: string; readonly run: () => void };
+  /** The account turned out to be signed out, and the form offers to sign in and carry on. */
+  readonly onInterrupted?: () => void;
+  /** The selected account signed out in another extension view. */
+  readonly onCleared?: () => void;
 }
 export interface SaveForm {
   load(source: SaveSource): Promise<void>;
+  /** A change or request in this form must survive account refreshes. */
+  inProgress(): boolean;
+  /** Empty the form: the person signed out. */
+  clear(): void;
   dispose(): void;
 }
 
 type Values = Record<string, string>;
 
-export function sendSave<T extends { error?: string }>(message: SaveRequest): Promise<T> {
-  return new Promise((resolve) => {
-    chrome.runtime.sendMessage(message, (reply?: T) =>
-      resolve(
-        chrome.runtime.lastError || !reply
-          ? // A save may have been stored before the extension stopped answering.
-            ((message.type === 'SOLID_SAVE_COMMIT'
-              ? { error: UNCONFIRMED, unconfirmed: true }
-              : { error: 'The extension didn’t answer. Try again.' }) as unknown as T)
-          : reply,
-      ),
+export async function sendSave<T extends { error?: string }>(
+  message: SaveRequest | LocalDraftRequest,
+): Promise<T> {
+  const reply = await new Promise<T | undefined>((resolve) => {
+    chrome.runtime.sendMessage(message, (answer?: T) =>
+      resolve(chrome.runtime.lastError ? undefined : answer),
     );
-  });
+  }).catch(() => undefined);
+  if (reply) return reply;
+  // The worker may have stored a save before the channel closed.
+  if (['SOLID_SAVE_COMMIT', 'SOLID_SAVE_UPDATE', 'SOLID_SAVE_REMOVE'].includes(message.type))
+    return { error: UNCONFIRMED, unconfirmed: true } as unknown as T;
+  return {
+    error:
+      message.type === 'SOLID_SAVE_UNDO'
+        ? UNCONFIRMED_UNDO
+        : 'The extension didn’t answer. Try again.',
+  } as T;
 }
 
 export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): SaveForm {
   const doc = root.ownerDocument;
   let generation = 0;
+  let touched = false;
+  let ownerId: string | undefined;
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
+  let resumeChecks: (() => void) | undefined;
 
   function h<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -103,12 +132,44 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
   }
   const heading = (text: string) =>
     h('h2', { id: 'save-heading', className: 'save-heading', tabIndex: -1 }, text);
-  const show = (...children: Node[]) => root.replaceChildren(...children);
+  const show = (...children: Node[]) => {
+    resumeChecks = undefined;
+    root.replaceChildren(...children);
+  };
   const say = (title: string, message: string, ...more: Node[]) =>
     show(heading(title), h('p', { className: 'save-message' }, message), ...more);
 
+  const clear = () => {
+    generation++;
+    ownerId = undefined;
+    touched = false;
+    clearTimeout(checkTimer);
+    root.removeAttribute('aria-busy');
+    show();
+  };
+  const accountChanged = (message: { type?: string; profileId?: string }) => {
+    if (message?.type === 'SOLID_STATE_CHANGED') resumeChecks?.();
+    if (message?.type !== 'SOLID_SAVE_CLEARED') return;
+    if (message.profileId && ownerId && message.profileId !== ownerId) {
+      const select = root.querySelector<HTMLSelectElement>('#save-account');
+      for (const option of select?.options ?? [])
+        if (option.value === message.profileId) option.remove();
+      const transfer = root.querySelector<HTMLDialogElement>('#save-transfer');
+      if (transfer?.dataset.target === message.profileId) transfer.close();
+      return;
+    }
+    if (!root.childElementCount) return;
+    clear();
+    say('Signed out', 'This form was cleared when the account signed out.');
+    root.querySelector('h2')?.focus();
+    options.onCleared?.();
+  };
+  chrome.runtime.onMessage?.addListener(accountChanged);
+
   async function load(source: SaveSource): Promise<void> {
     const current = ++generation;
+    touched = false;
+    ownerId = undefined;
     clearTimeout(checkTimer);
     root.setAttribute('aria-busy', 'true');
     show(
@@ -120,7 +181,14 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     root.removeAttribute('aria-busy');
     if (!reply.draft) say('This page can’t be saved', reply.error ?? 'Try again.');
     else if (!reply.accounts?.length) options.onSignedOut(root);
-    else edit(reply.draft, reply.accounts, reply.profileId ?? '', reply.defaults?.tags ?? '');
+    else
+      edit(
+        reply.draft,
+        reply.accounts,
+        reply.profileId ?? '',
+        reply.defaults?.tags ?? '',
+        reply.typed,
+      );
   }
 
   function edit(
@@ -128,6 +196,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     accounts: readonly SaveAccount[],
     defaultAccount: string,
     defaultTags: string,
+    typed?: TypedSave,
   ): void {
     const view = generation;
     const kinds: SaveKind[] = [
@@ -135,14 +204,25 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       ...(draft.event ? (['event'] as const) : []),
       'bookmark',
     ];
-    let kind: SaveKind = kinds[0];
+    let kind: SaveKind = typed && kinds.includes(typed.kind) ? typed.kind : kinds[0];
     let profileId = defaultAccount;
+    ownerId = profileId;
     let checking = 0;
+    let checkPaused = false;
+    let calendarsPaused = false;
     /** The account's calendars, once known. Saving an event waits for them. */
     let calendars: readonly SaveCalendar[] | undefined;
+    let chosenAudience: SaveCalendar | undefined;
     let calendarsAsked = 0;
     /** Whether this page is already in the pod; undefined until a check has settled it. */
     let known: boolean | undefined;
+    let found: SaveCheckResponse['saved'];
+    let suggestions: TagSuggestions | undefined;
+    /** Offered in place once the account has signed out; stays until it is used. */
+    let signIn: HTMLElement | undefined;
+    /** The deletion and the following check both lost their answers. */
+    let restore: HTMLElement | undefined;
+    let myTags: readonly string[] = [];
     let saving = false;
     const tags = (extra: readonly string[] = []) =>
       [...new Set([...extra, ...defaultTags.split(',').map((tag) => tag.trim())])]
@@ -169,6 +249,12 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         calendar: '',
       },
     };
+    const bookmark = new BookmarkEdit(values.bookmark);
+    touched = !!typed;
+    if (typed?.bookmark) bookmark.fill(typed.bookmark);
+    for (const each of kinds) Object.assign(values[each], typed?.values[each]);
+    if (typed?.bookmarkSources) bookmark.restoreSources(typed.bookmarkSources);
+    const noted = !!draft.note || !!typed?.values.bookmark?.note;
 
     const title = heading('');
     const accountName = (account: SaveAccount) => `${account.label} (${account.host})`;
@@ -178,7 +264,90 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     const fields = h('div', { className: 'save-fields' });
     const notice = h('div', { className: 'save-notice', role: 'status' });
     const error = h('p', { id: 'save-error', className: 'form-error', role: 'alert' });
+    const recovery = h('p', { className: 'form-hint', role: 'status' });
+    let edited = !!typed;
+    let revision = 0;
+    const snapshot = (): TypedSave => {
+      const sources = bookmark.sources;
+      return {
+        kind,
+        values,
+        ...(bookmark.saved ? { bookmark: bookmark.saved } : {}),
+        ...(sources && { bookmarkSources: sources }),
+      };
+    };
+    function remember(): void {
+      if (!edited || !chrome.runtime.getContexts || view !== generation || saving) return;
+      const webId = accounts.find((account) => account.id === profileId)?.webId;
+      if (!webId) return;
+      const at = ++revision;
+      void sendSave({
+        type: 'SOLID_SAVE_LOCAL_DRAFT',
+        form: { profileId, webId, draft, typed: snapshot() },
+      }).then((reply) => {
+        if (view === generation && at === revision)
+          recovery.textContent = reply.error
+            ? 'We couldn’t keep a draft. Keep this form open until you save.'
+            : '';
+      });
+    }
     const submit = h('button', { type: 'submit', className: 'primary' });
+    const actions = h('div', { className: 'save-actions' }, submit);
+    submit.addEventListener('click', () => {
+      if (submit.type === 'button') void commit();
+    });
+
+    /** The heading and buttons for a new save, an edit, or an item that is already there. */
+    function drawActions(): void {
+      const editing = kind === 'bookmark' && bookmark.saved !== undefined;
+      const opens = found !== undefined && kind !== 'bookmark';
+      title.textContent = editing ? 'Edit bookmark' : KIND[kind].heading;
+      submit.textContent = editing
+        ? 'Save changes'
+        : known
+          ? 'Save another copy'
+          : KIND[kind].button;
+      submit.className = opens ? 'secondary' : 'primary';
+      // Enter in a field never makes a second copy of something the person can open.
+      submit.type = opens ? 'button' : 'submit';
+      if (!found || (!editing && !opens)) {
+        setActions(submit);
+        return;
+      }
+      const open = openLink(kind, found.openUrl, opens ? 'primary' : 'secondary');
+      if (opens) {
+        setActions(open, submit);
+        return;
+      }
+      const removal = h('button', { type: 'button', className: 'secondary' }, 'Remove bookmark');
+      removal.addEventListener('click', () => void remove());
+      setActions(submit, open, removal);
+    }
+    function setActions(...buttons: HTMLElement[]): void {
+      const focused = doc.activeElement;
+      actions.replaceChildren(
+        ...(signIn ? [signIn] : []),
+        ...(kind === 'bookmark' && restore ? [restore] : []),
+        ...buttons,
+      );
+      // Moving a button in the page drops its focus.
+      if (focused !== doc.activeElement && actions.contains(focused))
+        (focused as HTMLElement).focus();
+    }
+    const openLink = (of: SaveKind, href: string, className: string) =>
+      h('a', { className, href, target: '_blank', rel: 'noopener noreferrer' }, KIND[of].open);
+
+    /** Show what the bookmark's fields now hold, without moving anybody's focus. */
+    function showValues(): void {
+      for (const [name, value] of Object.entries(values.bookmark)) {
+        const control = form.querySelector<HTMLInputElement>(`#save-${name}`);
+        if (control && control.value !== value) control.value = value;
+      }
+      suggestions?.offer(myTags, true);
+      const { saved: stored } = bookmark;
+      const details = form.querySelector('details');
+      if (stored?.note && !draft.note && details) details.open = true;
+    }
 
     function field(
       name: string,
@@ -193,8 +362,12 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           ? h('textarea', { id, rows: 3, value: held[name] })
           : h('input', { id, type, value: held[name], autocomplete: 'off' });
       if (hint) control.setAttribute('aria-describedby', `${id}-hint`);
-      control.addEventListener('input', () => {
+      control.addEventListener('input', (event) => {
+        if (held === values.bookmark && name === 'title')
+          bookmark.titleEdited(control.value, event);
         held[name] = control.value;
+        edited = true;
+        remember();
         if (name === 'start') scheduleCheck();
       });
       return h(
@@ -203,27 +376,28 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         h('label', { for: id }, label),
         control,
         ...(hint ? [h('p', { id: `${id}-hint`, className: 'form-hint' }, hint)] : []),
+        ...(name === 'tags' ? [suggest(control as HTMLInputElement)] : []),
       );
+    }
+    function suggest(input: HTMLInputElement): HTMLElement {
+      suggestions = mountTagSuggestions(input);
+      suggestions.offer(myTags);
+      return suggestions.element;
     }
     const more = (label: string, ...children: Node[]) =>
       h('details', { className: 'save-more' }, h('summary', {}, label), ...children);
 
     function drawFields(): void {
-      title.textContent = {
-        bookmark: 'Save this page',
-        recipe: 'Save this recipe',
-        event: 'Save this event',
-      }[kind];
       error.textContent = '';
       if (kind === 'bookmark') {
         fields.replaceChildren(
           field('title', 'Title'),
-          ...(draft.note ? [field('note', 'Note', 'area')] : []),
+          ...(noted ? [field('note', 'Note', 'area')] : []),
           field('tags', 'Tags', 'text', 'Separate tags with commas.'),
           more(
-            draft.note ? 'Description' : 'Description and note',
+            noted ? 'Description' : 'Description and note',
             field('description', 'Description', 'area'),
-            ...(draft.note ? [] : [field('note', 'Note', 'area')]),
+            ...(noted ? [] : [field('note', 'Note', 'area')]),
           ),
         );
       } else if (kind === 'recipe' && draft.recipe) {
@@ -273,7 +447,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       drawAccount();
       refreshSubmit();
       if (kind === 'event' && !calendars) void loadCalendars();
-      scheduleCheck(0);
+      scheduleCheck(0, true);
     }
 
     /** Where the save goes and who can see it there; a calendar says who for itself. */
@@ -290,11 +464,16 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     }
     /** An event waits for its calendars, so nothing is saved before saying who can see it. */
     function refreshSubmit(): void {
-      submit.disabled = saving || (kind === 'event' && profileId !== '' && !calendars);
+      submit.disabled =
+        saving ||
+        (kind === 'event' &&
+          profileId !== '' &&
+          (!calendars || !!calendarField.querySelector('#save-calendar-confirm')));
     }
 
     const calendarField = h('div', { id: 'save-calendar-field', className: 'field' });
     async function loadCalendars(): Promise<void> {
+      calendarsPaused = false;
       const id = ++calendarsAsked;
       if (!profileId) {
         calendars = undefined;
@@ -310,12 +489,22 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         type: 'SOLID_SAVE_CALENDARS',
         profileId,
       });
-      if (id !== calendarsAsked || view !== generation) return;
+      if (id !== calendarsAsked || view !== generation || kind !== 'event') return;
+      calendarsPaused = !!reply.providerUnavailable;
       // Not being able to read a calendar is not the same as having none.
       const failed = !reply.calendars || (reply.incomplete && reply.calendars.length === 0);
       calendars = failed ? undefined : reply.calendars;
+      const account = accounts.find(({ id }) => id === profileId);
       if (calendars) drawCalendars(calendars, reply.incomplete === true);
-      else {
+      else if (reply.signedOut && account) {
+        calendarField.replaceChildren(
+          h('p', { className: 'form-error', role: 'alert' }, 'Sign in again to choose a calendar.'),
+        );
+        signIn = signInAgain(account, false);
+        drawActions();
+        touched = true;
+        options.onInterrupted?.();
+      } else {
         const retry = h('button', { type: 'button', className: 'secondary' }, 'Try again');
         retry.addEventListener('click', () => void loadCalendars());
         calendarField.replaceChildren(
@@ -333,14 +522,48 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     function drawCalendars(found: readonly SaveCalendar[], incomplete: boolean): void {
       const held = values.event;
       const chosen = () => found.find(({ url }) => url === held.calendar);
-      // Only a calendar nobody else can see is ever chosen for the person.
-      if (!chosen())
+      const gone = !!held.calendar && !chosen();
+      // Never silently replace a calendar the person already saw, even with a private one.
+      if (gone) held.calendar = '';
+      else if (!chosen())
         held.calendar = found.find(({ audience }) => audience === 'private')?.url ?? '';
+      const current = chosen();
+      const review =
+        current &&
+        (current.audience === 'shared' || current.audience === 'public') &&
+        (chosenAudience?.url !== current.url || chosenAudience.audience !== current.audience);
+      if (gone || review || current?.audience === 'private') chosenAudience = undefined;
+      const confirm = (label: string) => {
+        const button = h(
+          'button',
+          { type: 'button', id: 'save-calendar-confirm', className: 'secondary' },
+          label,
+        );
+        button.addEventListener('click', () => {
+          chosenAudience = chosen();
+          touched = true;
+          button.remove();
+          error.textContent = '';
+          refreshSubmit();
+          submit.focus();
+        });
+        return button;
+      };
       const missing = incomplete
         ? [h('p', { className: 'form-hint' }, 'Some of your calendars couldn’t be loaded.')]
         : [];
+      if (gone)
+        missing.push(
+          h(
+            'p',
+            { className: 'form-hint save-warning', role: 'status' },
+            found.length
+              ? 'Your previous calendar isn’t available. Choose another.'
+              : 'Your previous calendar isn’t available.',
+          ),
+        );
       const only = found.length < 2 ? found.at(0) : undefined;
-      if (found.length === 0 || only?.audience === 'private') {
+      if (found.length === 0 || (!gone && only?.audience === 'private')) {
         calendarField.replaceChildren(
           h(
             'p',
@@ -350,6 +573,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
               : `You don’t have a calendar yet, so this makes one called “My calendar”. ${PRIVATE}`,
           ),
           ...missing,
+          ...(gone ? [confirm('Use a new private calendar')] : []),
         );
         return;
       }
@@ -376,6 +600,10 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       );
       select.addEventListener('change', () => {
         held.calendar = select.value;
+        chosenAudience = chosen();
+        remember();
+        calendarField.querySelector('#save-calendar-confirm')?.remove();
+        refreshSubmit();
         error.textContent = '';
         tell();
       });
@@ -384,23 +612,38 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         h('label', { for: 'save-calendar' }, 'Calendar'),
         select,
         audience,
+        ...(review
+          ? [
+              confirm(
+                current.audience === 'public'
+                  ? 'Use this public calendar'
+                  : 'Use this shared calendar',
+              ),
+            ]
+          : []),
         ...missing,
       );
     }
 
-    function scheduleCheck(delay = CHECK_DELAY_MS): void {
+    function scheduleCheck(delay = CHECK_DELAY_MS, keepEdit = false): void {
+      checkPaused = false;
       clearTimeout(checkTimer);
       const id = ++checking;
       known = undefined;
+      found = undefined;
       notice.replaceChildren();
-      submit.textContent = KIND[kind].button;
+      if (bookmark.saved && !keepEdit && kind === 'bookmark') {
+        bookmark.leave();
+        if (kind === 'bookmark') showValues();
+      }
+      drawActions();
       if (profileId) checkTimer = setTimeout(() => void check(id), delay);
     }
     /**
      * Says when this page is already in the pod. A first save never waits for the answer. Resolves
      * to whether it is there, or undefined when that isn't known.
      */
-    async function check(id: number): Promise<boolean | undefined> {
+    async function check(id: number, verify?: SaveItem): Promise<boolean | undefined> {
       const checked = kind;
       let reply: SaveCheckResponse;
       let asked = 0;
@@ -411,32 +654,257 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           profileId,
           url: draft.url,
           ...(checked === 'event' ? { start: values.event.start } : {}),
+          ...(verify ? { verify } : {}),
         });
         if (id !== checking || view !== generation || !form.isConnected) return undefined;
       } while (reply.more && ++asked < MAX_CHECKS);
+      checkPaused = !verify && !!reply.providerUnavailable;
+      myTags = reply.tags ?? [];
+      suggestions?.offer(myTags);
       if (reply.error) {
         notice.replaceChildren(h('p', {}, reply.error));
         return undefined;
       }
       known = reply.saved ? true : reply.checked ? false : undefined;
-      if (!reply.saved) return known;
-      const when = reply.saved.savedAt ? new Date(reply.saved.savedAt) : undefined;
+      found = reply.saved;
+      const stored = checked === 'bookmark' ? found?.bookmark : undefined;
+      const typed = stored !== undefined && !bookmark.saved && bookmark.typed.length > 0;
+      if (stored) {
+        const previous = bookmark.saved;
+        if (previous && previous.url !== stored.url) {
+          found = undefined;
+          notice.textContent = 'You’re editing a different copy of this bookmark.';
+          return true;
+        }
+        bookmark.fill(stored);
+        showValues();
+        remember();
+        if (previous && previous.etag !== stored.etag && bookmark.typed.length && !saving)
+          error.textContent = bookmark.changedElsewhere();
+      }
+      if (!saving) drawActions();
+      if (!found) return known;
+      const when = found.savedAt ? new Date(found.savedAt) : undefined;
+      const text =
+        when && !Number.isNaN(+when)
+          ? `You already saved this on ${when.toLocaleDateString(undefined, { dateStyle: 'long' })}. `
+          : 'You already saved this. ';
       notice.replaceChildren(
         h(
           'p',
           {},
-          when && !Number.isNaN(+when)
-            ? `You already saved this on ${when.toLocaleDateString(undefined, { dateStyle: 'long' })}. `
-            : 'You already saved this. ',
-          h(
-            'a',
-            { href: reply.saved.openUrl, target: '_blank', rel: 'noopener noreferrer' },
-            KIND[checked].open,
-          ),
+          text,
+          // With no item to edit or open here, this is the way to it.
+          ...(checked === 'bookmark' && !stored
+            ? [
+                h(
+                  'a',
+                  { href: found.openUrl, target: '_blank', rel: 'noopener noreferrer' },
+                  KIND[checked].open,
+                ),
+              ]
+            : []),
         ),
+        ...(typed && bookmark.typed.length ? [loadSaved('What you typed is kept.')] : []),
       );
-      if (!saving) submit.textContent = 'Save another copy';
-      return true;
+      return verify ? reply.matches : true;
+    }
+
+    function loadSaved(text: string): HTMLElement {
+      const button = h('button', { type: 'button', className: 'secondary' }, 'Load the saved one');
+      button.addEventListener('click', () => {
+        if (!bookmark.saved) return;
+        bookmark.fill(bookmark.saved, true);
+        showValues();
+        remember();
+        error.textContent = '';
+        button.closest('.save-offer')?.remove();
+        title.focus();
+      });
+      return h('div', { className: 'save-offer' }, h('p', {}, text), button);
+    }
+
+    /** Asks again after a change that didn't go as planned. False when nothing is there now. */
+    async function reread(): Promise<boolean | undefined> {
+      clearTimeout(checkTimer);
+      const there = await check(++checking);
+      if (there === false) {
+        bookmark.leave();
+        showValues();
+      }
+      // Without its newest version there is nothing to go on from.
+      return there && !found?.bookmark ? undefined : there;
+    }
+
+    async function change(): Promise<void> {
+      const { saved: stored } = bookmark;
+      if (!stored) return;
+      const changes = bookmark.changes();
+      if (Object.keys(changes).length === 0) {
+        if (edited) void sendSave({ type: 'SOLID_SAVE_LOCAL_DRAFT' });
+        finished('No changes to save', []);
+        return;
+      }
+      const reply = await send(submit, 'Saving…', {
+        type: 'SOLID_SAVE_UPDATE',
+        profileId,
+        bookmark: { url: stored.url, etag: stored.etag },
+        changes,
+      });
+      if (!reply) return;
+      if (reply.ok) {
+        finished('Changes saved', []);
+        return;
+      }
+      let message = reply.error ?? 'We couldn’t save this. Try again.';
+      let kept = false;
+      if (reply.changed || reply.unconfirmed) {
+        const there = await reread();
+        if (view !== generation) return;
+        if (there === false)
+          message = 'This bookmark is no longer in your pod. You can save it again.';
+        else if (there && bookmark.saved) {
+          kept = bookmark.typed.length > 0;
+          if (reply.unconfirmed && !kept) {
+            finished('Changes saved', []);
+            return;
+          }
+          message = reply.changed
+            ? bookmark.changedElsewhere()
+            : 'We couldn’t confirm that your changes were saved. Check them, then save again.';
+        }
+      }
+      stopped(message, reply);
+      if (kept) notice.append(loadSaved('Your changes are still in the form.'));
+    }
+
+    async function remove(): Promise<void> {
+      const { saved: stored } = bookmark;
+      if (!stored || saving) return;
+      const reply = await send(submit, 'Removing…', {
+        type: 'SOLID_SAVE_REMOVE',
+        profileId,
+        bookmark: { url: stored.url, etag: stored.etag },
+      });
+      if (!reply) return;
+      const removed = () =>
+        finished('Bookmark removed', reply.undoId ? [putBack(reply.undoId)] : [], false);
+      if (reply.ok) {
+        removed();
+        return;
+      }
+      let message = reply.error ?? 'We couldn’t remove this. Try again.';
+      if (reply.changed || reply.unconfirmed) {
+        const there = await reread();
+        if (view !== generation) return;
+        // A changed page URL also disappears from the list of matches.
+        // Only the worker can confirm deletion at the original file address.
+        if (reply.unconfirmed && !there && reply.undoId) {
+          restore = putBack(reply.undoId);
+          message =
+            'We couldn’t confirm the removal. Undo can put the bookmark back if it was removed.';
+        } else
+          message = reply.changed
+            ? there
+              ? 'This bookmark changed somewhere else, so it wasn’t removed. The newest version is loaded.'
+              : 'This bookmark changed or moved. We couldn’t load the newest version.'
+            : there
+              ? 'This bookmark is still in your pod. Try removing it again.'
+              : 'We couldn’t confirm that the bookmark was removed. Check your pod.';
+      }
+      stopped(message, reply, false);
+      restore?.focus();
+    }
+
+    /** Sends a change with the form held still. Undefined once the form shows something else. */
+    async function send(
+      button: HTMLButtonElement,
+      label: string,
+      message: SaveRequest,
+    ): Promise<SaveEditResponse | undefined> {
+      error.textContent = '';
+      clearTimeout(checkTimer);
+      checking++;
+      setSaving(true);
+      button.textContent = label;
+      const reply = await sendSave<SaveEditResponse>(message);
+      return view === generation ? reply : undefined;
+    }
+
+    function stopped(message: string, reply: SaveEditResponse, retry = true): void {
+      setSaving(false);
+      signIn = undefined;
+      drawActions();
+      error.textContent = message;
+      const account = accounts.find(({ id }) => id === profileId);
+      let focus: HTMLElement = submit;
+      if (reply.signedOut && account && retry) {
+        focus = signIn = signInAgain(account);
+        drawActions();
+        options.onInterrupted?.();
+      }
+      focus.focus();
+    }
+
+    function finished(text: string, extra: Node[], open = true): void {
+      clearTimeout(checkTimer);
+      checking++;
+      restore = undefined;
+      const name = heading(text);
+      show(
+        h(
+          'div',
+          { className: 'save-done' },
+          name,
+          h('p', { className: 'form-hint' }, values.bookmark.title || draft.url),
+        ),
+        h(
+          'div',
+          { className: 'save-actions' },
+          ...(open && found ? [openLink('bookmark', found.openUrl, 'primary')] : []),
+          ...extra,
+          backToForm(),
+          ...finishButton(),
+        ),
+        h('p', { className: 'form-error', role: 'alert' }),
+      );
+      name.focus();
+    }
+
+    function putBack(undoId: string): HTMLElement {
+      const undo = h('button', { type: 'button', className: 'secondary' }, 'Undo');
+      undo.addEventListener('click', async () => {
+        if (undo.disabled) return;
+        undo.disabled = true;
+        const reply = await sendSave<SaveUndoResponse>({ type: 'SOLID_SAVE_UNDO', undoId });
+        if (view !== generation || !undo.isConnected) return;
+        if (reply.ok) {
+          finished('Bookmark is back', []);
+          return;
+        }
+        undo.disabled = false;
+        const status = root.querySelector('[role=alert]');
+        if (status) status.textContent = reply.error ?? 'We couldn’t undo this.';
+        undo.focus();
+      });
+      return undo;
+    }
+
+    /** The same form, with the account and everything the person had changed. */
+    function backToForm(): HTMLElement {
+      const again = h('button', { type: 'button', className: 'secondary' }, 'Back to the form');
+      again.addEventListener('click', () => {
+        showForm();
+        setSaving(false);
+        if (kind === 'event') {
+          calendars = undefined;
+          void loadCalendars();
+        }
+        refreshSubmit();
+        scheduleCheck(0);
+        title.focus();
+      });
+      return again;
     }
 
     function item(): SaveItem {
@@ -458,6 +926,52 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       return { kind: 'bookmark', ...base, note: held.note, tags: held.tags };
     }
 
+    /** Signs the account in again and carries on with the save; everything typed stays. */
+    function signInAgain(account: SaveAccount, save = true): HTMLElement {
+      const button = h(
+        'button',
+        { type: 'button', className: 'secondary' },
+        save ? 'Sign in and save' : 'Sign in to see calendars',
+      );
+      button.addEventListener('click', async () => {
+        if (button.disabled) return;
+        clearTimeout(checkTimer);
+        checking++;
+        calendarsAsked++;
+        setSaving(true);
+        error.textContent = '';
+        // The provider's window can close this one, so the worker keeps what was typed.
+        const reply = await sendSignIn(account.webId, true, {
+          save: 'typed',
+          draft,
+          typed: snapshot(),
+        });
+        if (view !== generation || !button.isConnected) return;
+        setSaving(false);
+        remember();
+        if (reply.ok && profileId === account.id && reply.webId === account.webId) {
+          signIn = undefined;
+          drawActions();
+          if (save) await commit();
+          else {
+            // The person has yet to see who can read this event.
+            await loadCalendars();
+            if (view !== generation || profileId !== account.id || kind !== 'event') return;
+            scheduleCheck(0);
+            (
+              calendarField.querySelector<HTMLElement>('select, button') ??
+              signIn ??
+              submit
+            ).focus();
+          }
+          return;
+        }
+        error.textContent = reply.error ?? 'Sign in to the account you started saving with.';
+        button.focus();
+      });
+      return button;
+    }
+
     async function commit(): Promise<void> {
       if (submit.disabled) return;
       error.textContent = '';
@@ -471,20 +985,30 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         form.querySelector<HTMLElement>(`#${missing[0]}`)?.focus();
         return;
       }
+      if (kind === 'bookmark' && bookmark.saved) {
+        await change();
+        return;
+      }
       const done = kind;
-      const label = submit.textContent;
+      signIn = undefined;
+      drawActions();
       const before = known;
       // An answer that arrives during the save couldn't tell this copy from an earlier one.
       clearTimeout(checkTimer);
       checking++;
       setSaving(true);
       submit.textContent = 'Saving…';
+      const sent = item();
       const reply = await sendSave<SaveCommitResponse>({
         type: 'SOLID_SAVE_COMMIT',
         profileId,
-        item: item(),
+        item: sent,
       });
       if (view !== generation) return;
+      if (reply.waiting) {
+        kept(reply.waiting);
+        return;
+      }
       if (reply.openUrl) {
         saved(done, reply.openUrl, reply.undoId);
         return;
@@ -494,33 +1018,63 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       if (reply.unconfirmed) {
         // Look before offering to save again, or a lost answer would become a second copy.
         submit.textContent = 'Checking your pod…';
-        const there = await check(++checking);
+        const there = await check(++checking, sent);
         if (view !== generation) return;
         if (there && before === false) {
           message = '';
           focus = title;
           notice.replaceChildren(
-            h('p', {}, 'This save reached your pod. ', ...(notice.querySelectorAll('a') ?? [])),
+            h('p', {}, 'This save reached your pod. ', ...notice.querySelectorAll('a')),
           );
         } else if (there === false) message = 'This page isn’t in your pod. You can save it again.';
       }
       setSaving(false);
-      submit.textContent = known
-        ? 'Save another copy'
-        : reply.unconfirmed
-          ? KIND[done].button
-          : label;
+      signIn = undefined;
+      drawActions();
       error.textContent = message;
+      const account = accounts.find(({ id }) => id === profileId);
+      if (reply.signedOut && account) {
+        focus = signIn = signInAgain(account);
+        drawActions();
+        options.onInterrupted?.();
+      }
       focus.focus();
       if (known === undefined && !reply.unconfirmed) scheduleCheck(0);
       // Who can see a calendar may be the very thing that changed.
-      if (done === 'event') void loadCalendars();
+      if (done === 'event' && !reply.signedOut) void loadCalendars();
     }
     function setSaving(value: boolean): void {
+      if (value) touched = true;
       saving = value;
-      for (const control of form.querySelectorAll<HTMLInputElement>('input, textarea, select'))
+      for (const control of form.querySelectorAll<HTMLInputElement>(
+        'input, textarea, select, button',
+      ))
         control.disabled = value;
       refreshSubmit();
+    }
+
+    /** Nothing left this computer: the worker sends it when the pod can be reached. */
+    function kept(why: NonNullable<SaveCommitResponse['waiting']>): void {
+      const text = heading(
+        why === 'offline'
+          ? 'You’re offline. We’ll save this when you’re back.'
+          : why === 'provider'
+            ? 'Your save was added to the waiting list.'
+            : why === 'reconnecting'
+              ? 'You’re back online. We’ll try to save this now.'
+              : 'Your pod didn’t answer. We’ll save this when it does.',
+      );
+      const account = accounts.find(({ id }) => id === profileId);
+      show(
+        text,
+        h(
+          'p',
+          { className: 'form-hint' },
+          `${values[kind].title || draft.url}${account ? ` · ${accountName(account)}` : ''}`,
+        ),
+        h('div', { className: 'save-actions' }, ...finishButton()),
+      );
+      text.focus();
     }
 
     function saved(done: SaveKind, openUrl: string, undoId?: string): void {
@@ -534,25 +1088,13 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         const reply = await sendSave<SaveUndoResponse>({ type: 'SOLID_SAVE_UNDO', undoId });
         if (view !== generation) return;
         if (!reply.ok) {
-          undo.remove();
+          undo.disabled = false;
           status.textContent = reply.error ?? 'We couldn’t undo this save.';
+          undo.focus();
           return;
         }
-        const again = h('button', { type: 'button', className: 'secondary' }, 'Back to the form');
-        // The same form, with the account and everything the person had changed.
-        again.addEventListener('click', () => {
-          show(form);
-          setSaving(false);
-          if (kind === 'event') {
-            calendars = undefined;
-            void loadCalendars();
-          }
-          refreshSubmit();
-          scheduleCheck(0);
-          title.focus();
-        });
         const removed = heading('Removed from your pod');
-        show(removed, h('div', { className: 'save-actions' }, again, ...finishButton()));
+        show(removed, h('div', { className: 'save-actions' }, backToForm(), ...finishButton()));
         removed.focus();
       });
       const text = heading(KIND[done].saved);
@@ -572,11 +1114,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         h(
           'div',
           { className: 'save-actions' },
-          h(
-            'a',
-            { className: 'primary', href: openUrl, target: '_blank', rel: 'noopener noreferrer' },
-            KIND[done].open,
-          ),
+          openLink(done, openUrl, 'primary'),
           ...(undoId ? [undo] : []),
           ...finishButton(),
         ),
@@ -607,15 +1145,66 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           ),
         ),
       );
-      select.addEventListener('change', () => {
+      const switchAccount = () => {
         profileId = select.value;
+        ownerId = profileId;
+        restore = undefined;
         error.textContent = '';
+        signIn = undefined;
+        myTags = [];
+        suggestions?.offer(myTags);
+        bookmark.leave();
+        if (kind === 'bookmark') showValues();
+        calendarsAsked++;
         calendars = undefined;
+        chosenAudience = undefined;
+        calendarField.replaceChildren();
         values.event.calendar = '';
         drawAccount();
+        remember();
         refreshSubmit();
         if (kind === 'event') void loadCalendars();
         scheduleCheck(0);
+      };
+      select.addEventListener('change', () => {
+        const target = select.selectedOptions[0];
+        if (!target || target.value === profileId) return;
+        if (!bookmark.carriesDetails) return switchAccount();
+        // Keep the old account and all fields intact until the person decides.
+        select.value = profileId;
+        if (!target.value) return;
+        const cancel = h('button', { type: 'button', className: 'secondary' }, 'Keep editing here');
+        const take = h('button', { type: 'button', className: 'primary' }, 'Take my edits');
+        const dialog = h(
+          'dialog',
+          {
+            id: 'save-transfer',
+            'aria-labelledby': 'transfer-title',
+            'aria-describedby': 'transfer-detail',
+          },
+          h('h3', { id: 'transfer-title' }, 'Take your edits to another account?'),
+          h(
+            'p',
+            { id: 'transfer-detail' },
+            `Your edits may include private details from this bookmark. They’ll go in the form for ${target.textContent}.`,
+          ),
+          h('div', { className: 'save-actions' }, cancel, take),
+        );
+        dialog.dataset.target = target.value;
+        cancel.addEventListener('click', () => dialog.close());
+        take.addEventListener('click', () => dialog.close('take'));
+        dialog.addEventListener('close', () => {
+          dialog.remove();
+          if (view !== generation || !select.isConnected) return;
+          if (dialog.returnValue === 'take' && select.contains(target)) {
+            select.value = target.value;
+            switchAccount();
+          }
+          select.focus();
+        });
+        root.append(dialog);
+        dialog.showModal();
+        cancel.focus();
       });
       accountField.append(h('label', { for: 'save-account' }, 'Save to'), select, accountHint);
     }
@@ -631,7 +1220,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         h(
           'p',
           { className: 'form-hint' },
-          'Chrome doesn’t let extensions read this page, so only its address and title are filled in.',
+          'Your browser doesn’t let extensions read this page, so only its address and title are filled in.',
         ),
       );
     if (kinds.length > 1) {
@@ -648,33 +1237,58 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           });
           radio.addEventListener('change', () => {
             kind = value;
+            signIn = undefined;
             drawFields();
+            remember();
           });
           return h('label', {}, radio, h('span', {}, KIND[value].choice));
         }),
       );
       form.append(choices);
     }
+    // Kept in view however long the form is.
     form.append(
       notice,
       fields,
       accountField,
-      error,
-      h('div', { className: 'save-actions' }, submit),
+      recovery,
+      h('div', { className: 'save-bar' }, error, actions),
     );
+    const changed = () => {
+      touched = true;
+    };
+    form.addEventListener('input', changed, true);
+    form.addEventListener('change', changed, true);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       void commit();
     });
-    show(form);
+    function showForm(): void {
+      show(form);
+      // Retry only the blocked reads. Reopening the form would reset the person's edits.
+      resumeChecks = () => {
+        if (saving || view !== generation || !form.isConnected) return;
+        if (calendarsPaused && kind === 'event') void loadCalendars();
+        if (checkPaused) scheduleCheck(0, true);
+      };
+    }
+    showForm();
     drawFields();
+    remember();
+    // Ready to type, or to save with Enter, unless the person has already gone somewhere.
+    if (doc.activeElement === doc.body)
+      form.querySelector<HTMLElement>('#save-title')?.focus({ preventScroll: true });
   }
 
   return {
     load,
+    inProgress: () => touched && !!root.querySelector('#save-form'),
+    clear,
     dispose() {
       generation++;
       clearTimeout(checkTimer);
+      resumeChecks = undefined;
+      chrome.runtime.onMessage?.removeListener(accountChanged);
     },
   };
 }

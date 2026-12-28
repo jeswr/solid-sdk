@@ -543,11 +543,7 @@ test("client credentials use real DPoP grant/cache, static boundary, opaque iden
   expect((await auth.fetch(op.root + "other")).status).toBe(200);
   expect(op.stats.tokens).toBe(1);
   expect(globalThis.fetch).toBe(op.fetch);
-  for (const url of [
-    "https://foreign.example/",
-    "https://pod.example/alice-evil/",
-    op.root + "lws",
-  ])
+  for (const url of ["https://foreign.example/", "https://pod.example/alice-evil/"])
     expect((await auth.fetch(url)).status).toBe(401);
   await auth.logout();
   expect((await auth.fetch(op.root + "private")).status).toBe(200);
@@ -560,6 +556,86 @@ test("client credentials use real DPoP grant/cache, static boundary, opaque iden
       .filter((r) => !r.url.startsWith(op.issuer))
       .every((r) => !r.headers.get("authorization")?.startsWith("Basic ")),
   ).toBe(true);
+});
+
+test("client credentials are sent first to the agent's own roots, from login until logout", async () => {
+  const op = createMockOp({ clientCredentials: credentials });
+  const seen: [string, boolean][] = [];
+  // Everything is publicly readable, so nothing ever asks for credentials.
+  const transport: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url.startsWith(op.issuer)) return await op.fetch(request);
+    seen.push([request.url, /^DPoP /.test(request.headers.get("authorization") ?? "")]);
+    return new Response(null);
+  };
+  const auth = await forClientCredentials({
+    issuer: op.issuer,
+    ...credentials,
+    boundary: [op.root],
+    fetch: transport,
+  });
+  await auth.fetch(`${op.root}public`);
+  await auth.fetch("https://foreign.example/");
+  await auth.logout();
+  await auth.fetch(`${op.root}public`);
+  expect(seen).toEqual([
+    [`${op.root}public`, true],
+    ["https://foreign.example/", false],
+    [`${op.root}public`, false],
+  ]);
+  expect(op.stats.tokens).toBe(1);
+});
+
+test("client credentials get a new token when the server calls the first one invalid", async () => {
+  const op = createMockOp({ clientCredentials: credentials });
+  const seen: (string | null)[] = [];
+  const transport: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url.startsWith(op.issuer)) return await op.fetch(request);
+    const sent = request.headers.get("authorization");
+    seen.push(sent);
+    return sent !== null && sent === seen[0]
+      ? new Response(null, {
+          status: 401,
+          headers: { "WWW-Authenticate": 'DPoP error="invalid_token"' },
+        })
+      : new Response(sent === null ? "stranger" : "agent");
+  };
+  const auth = await forClientCredentials({
+    issuer: op.issuer,
+    ...credentials,
+    boundary: [op.root],
+    fetch: transport,
+  });
+  expect(await (await auth.fetch(`${op.root}public`)).text()).toBe("agent");
+  expect(await (await auth.fetch(`${op.root}public`)).text()).toBe("agent");
+  expect(seen).toHaveLength(3);
+  expect(op.stats.tokens).toBe(2);
+});
+
+test("client credentials never answer another protocol's challenge", async () => {
+  const op = createMockOp({ clientCredentials: credentials });
+  const seen: boolean[] = [];
+  const transport: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url.startsWith(op.issuer)) return await op.fetch(request);
+    seen.push(request.headers.has("authorization"));
+    return new Response(null, {
+      status: 401,
+      headers: { "WWW-Authenticate": `Bearer resource_metadata="${op.root}metadata"` },
+    });
+  };
+  const auth = await forClientCredentials({
+    issuer: op.issuer,
+    ...credentials,
+    boundary: [op.root],
+    fetch: transport,
+  });
+  expect((await auth.fetch(`${op.root}lws`)).status).toBe(401);
+  // The first request carries them, as every request to the agent's own storage does. The engine
+  // then asks once as a stranger, and stops at the challenge.
+  expect(seen.slice(1)).not.toContain(true);
+  expect(op.stats.tokens).toBe(1);
 });
 
 test("client credentials reject failed grants, metadata and unexpected challenges", async () => {

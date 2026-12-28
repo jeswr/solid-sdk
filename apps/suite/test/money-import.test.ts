@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
   AmountFormatError,
@@ -657,17 +658,26 @@ describe("duplicate candidates", () => {
     ])
       expect(transactionHash({ ...transaction, ...change })).not.toBe(transactionHash(transaction));
   });
-  it("detects duplicates within and across statements without changing the inputs", () => {
+  it("counts equal payments across statements without changing the inputs", () => {
     const another = { ...transaction, description: "Another market" };
-    const incoming = Object.freeze([transaction, another, { ...another, amount: "-12.50" }]);
-    expect(detectDuplicates(incoming, [transaction])).toEqual({
-      unique: [another],
-      duplicates: [transaction, { ...another, amount: "-12.50" }],
+    const equal = { ...another, amount: "-12.50" };
+    const incoming = Object.freeze([transaction, another, equal]);
+    expect(detectDuplicates(incoming, [transaction, another])).toEqual({
+      unique: [equal],
+      duplicates: [transaction, another],
     });
+    expect(detectDuplicates(incoming, [transaction, another, equal]).unique).toEqual([]);
+    // Two coffees on one day are two payments. The second used to be left out.
     expect(detectDuplicates([transaction, transaction])).toEqual({
-      unique: [transaction],
-      duplicates: [transaction],
+      unique: [transaction, transaction],
+      duplicates: [],
     });
+    // A noted payment is found by its title, but not twice, and not before its whole text.
+    const noted = { ...transaction, description: "Tea\nWith Ann", title: "Tea" };
+    const tea = { ...transaction, description: "Tea" };
+    const full = { ...transaction, description: noted.description };
+    expect(detectDuplicates([tea, full], [noted])).toEqual({ unique: [tea], duplicates: [full] });
+    expect(detectDuplicates([tea, tea], [noted, { ...tea, title: "Tea" }]).unique).toEqual([]);
     expect(detectDuplicates([])).toEqual({ unique: [], duplicates: [] });
     expect(incoming).toHaveLength(3);
   });
@@ -773,4 +783,25 @@ describe("literal categorisation rules", () => {
         ?.category,
     ).toBe("Refunds");
   });
+});
+
+it("turns money in and out round when the file has them the wrong way", () => {
+  const text =
+    "Date,Payee,Amount\n2026-10-24,Shop,12.50\n2026-10-25,Refund,-3\n2026-10-26,Note,0\n";
+  const read = (flip?: true) =>
+    importCsv(text, {
+      columns: { date: "Date", description: "Payee", amount: "Amount" },
+      ...(flip && { flip }),
+    }).map(({ amount }) => amount);
+  expect(read()).toEqual(["12.5", "-3", "0"]);
+  expect(read(true)).toEqual(["-12.5", "3", "0"]);
+});
+
+it("refuses an amount that doesn't say whether it is a debit or a credit", () => {
+  const read = (marker: string) =>
+    importCsv(`Date,Payee,Amount,Type\n2026-10-24,Shop,0,${marker}\n`, {
+      columns: { date: "Date", description: "Payee", amount: "Amount", marker: "Type" },
+    }).map(({ amount }) => amount);
+  expect(read("debit")).toEqual(["0"]);
+  expect(() => read("fee")).toThrow("Expected debit or credit beside each amount");
 });

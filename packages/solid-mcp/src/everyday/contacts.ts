@@ -23,37 +23,49 @@ interface Entry {
   url: string;
   name: string;
 }
+export interface Book {
+  url: string;
+  /** The document that lists its people by name, and the one that lists its labels. */
+  index: string;
+  groups: string;
+}
 /** People saved outside an address book, whatever the document calls them. */
 class LooseContacts extends DatasetWrapper {
   get people(): Iterable<Contact> {
     return this.instancesOf(`${NS.VCARD}Individual`, Contact);
   }
 }
-const document = (iri: string) => iri.split("#")[0] as string;
+export const document = (iri: string) => iri.split("#")[0] as string;
 
 /** Names from each book's own index, and the files of contacts saved outside a book. */
-async function readEntries(
+export async function readEntries(
   pod: PodPort,
   reader: AppReader,
-): Promise<{ indexed: Entry[]; loose: string[] }> {
-  const [books, people, folder] = await Promise.all([
+): Promise<{ books: Book[]; indexed: (Entry & { book: Book })[]; loose: string[] }> {
+  const [registered, people, folder] = await Promise.all([
     reader.registrations(`${NS.VCARD}AddressBook`, true),
     reader.registrations(`${NS.VCARD}Individual`, true),
     reader.files(new URL(FOLDER, pod.root).href),
   ]);
   const bookUrls = new Set([
     new URL(BOOK, pod.root).href,
-    ...books.flatMap((entry) => (entry.instance ? [entry.instance] : [])),
+    ...registered.flatMap((entry) => (entry.instance ? [entry.instance] : [])),
   ]);
   const found = await reader.each(
     bookUrls,
     ({ url, dataset }) => {
       const book = parseAddressBook(url, dataset);
-      return book && { url, index: book.nameEmailIndex ?? new URL("people.ttl", url).href };
+      return (
+        book && {
+          url,
+          index: book.nameEmailIndex ?? new URL("people.ttl", url).href,
+          groups: book.groupIndex ?? new URL("groups.ttl", url).href,
+        }
+      );
     },
     { places: true },
   );
-  const indexed = new Map<string, Entry>();
+  const indexed = new Map<string, Entry & { book: Book }>();
   for (const book of found)
     for (const entries of await reader.each(
       [book.index],
@@ -67,7 +79,7 @@ async function readEntries(
           .flatMap((subject) => {
             const url = subject.termType === "NamedNode" && reader.allowed(document(subject.value));
             return url
-              ? [{ url, name: line(new Contact(subject, dataset, DataFactory).name) }]
+              ? [{ url, book, name: line(new Contact(subject, dataset, DataFactory).name) }]
               : [];
           }),
       { places: true },
@@ -88,10 +100,14 @@ async function readEntries(
     )
       for (const url of await reader.files(entry.container)) loose.add(url);
   }
-  return { indexed: [...indexed.values()], loose: [...loose].filter((url) => !skip.has(url)) };
+  return {
+    books: found,
+    indexed: [...indexed.values()],
+    loose: [...loose].filter((url) => !skip.has(url)),
+  };
 }
 
-const contactShape = z.object({
+export const contactShape = z.object({
   id: z.string(),
   name: z.string(),
   phones: z.array(z.string()).optional(),
@@ -110,7 +126,11 @@ function list(values: readonly string[] | undefined): string[] | undefined {
   return cleaned.length ? cleaned : undefined;
 }
 
-function describe(pod: PodPort, url: string, contact: Contact): z.output<typeof contactShape> {
+export function describe(
+  pod: PodPort,
+  url: string,
+  contact: Contact,
+): z.output<typeof contactShape> {
   return {
     id: itemId(pod, url),
     name: line(contact.name),
@@ -152,7 +172,7 @@ export function contactTools(pod: PodPort, readOnly: boolean): PodTool[] {
         readOnly: true,
         annotations: READ_HINTS,
         description:
-          "Look someone up in the person's contacts: phone numbers, email addresses, organisation, postal address and birthday. Search by part of a name (\"Carol\"), or by company, email or phone number. If several people match, ask which one is meant. The pod owner's own details are not here: use profile_get. Contacts can't be changed with these tools.",
+          "Look someone up in the person's contacts: phone numbers, email addresses, organisation, postal address and birthday. Search by part of a name (\"Carol\"), or by company, email or phone number. If several people match, ask which one is meant. The pod owner's own details are not here: use profile_get. To save or change someone use contacts_add or contacts_update.",
         inputSchema: z.object({
           query: z.string().trim().min(1).max(200).describe('A name or part of one: "Carol".'),
           limit: limitField(10, 50),

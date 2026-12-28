@@ -1,6 +1,8 @@
+/* AUTHORED-BY Codex GPT-6 */
 /* AUTHORED-BY Claude Opus 5.6 */
 /* The save form and the sign-in form, in the popup, the side panel and the save window. */
 [hidden] { display: none !important; }
+#signed-in[data-signed-out] :is(.account-card, .shortcuts, #site-access) { display: none; }
 .save-window .container { max-width: var(--dialog-md); margin-inline: auto; padding: var(--space-4); }
 .save-app {
   margin: 0 0 var(--space-4);
@@ -9,6 +11,14 @@
   line-height: var(--lh-sm);
   font-weight: var(--weight-lg);
 }
+.request-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: var(--lh-xl);
+  font-weight: var(--weight-xl);
+  overflow-wrap: anywhere;
+}
+.request-title ~ #login-form { margin-top: var(--space-4); }
 .card { overflow-wrap: anywhere; }
 .card, #login-form {
   min-width: 0;
@@ -19,7 +29,7 @@
   background: var(--surface);
 }
 .card:empty { display: none; }
-:is(#save, #login-form) h2 {
+:is(#save, #login-form, #sign-in-progress) h2 {
   margin: 0;
   font-size: var(--text-lg);
   line-height: var(--lh-lg);
@@ -33,7 +43,7 @@
   font-weight: var(--weight-lg);
 }
 /* Focus moves here so a screen reader reads the result; it is not a control. */
-.save-heading:focus { outline: none; }
+.save-heading:focus, .save-waiting [role="status"]:focus { outline: none; }
 .save-address, .form-hint {
   margin: var(--space-1) 0 0;
   color: var(--foreground-muted);
@@ -41,7 +51,38 @@
   line-height: var(--lh-sm);
 }
 .save-address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.held-text { margin: 0; }
+.said {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  overflow-wrap: anywhere;
+}
+/* Kept in the page while empty, so a screen reader hears it change. */
+.said:empty { margin: 0; padding: 0; }
+#sign-in-waiting h2:focus { outline: none; }
+.check { display: flex; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-3); font-size: var(--text-sm); line-height: var(--lh-sm); cursor: pointer; overflow-wrap: anywhere; }
+.check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--primary); }
+.check span { min-width: 0; }
 .save-message { margin: var(--space-2) 0 0; }
+#save-transfer {
+  width: var(--dialog-sm);
+  max-width: calc(100% - var(--space-6));
+  max-height: calc(100% - var(--space-6));
+  overflow-wrap: anywhere;
+  padding: var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--elevation-3-fill);
+  color: var(--foreground);
+  box-shadow: var(--shadow-3);
+}
+#save-transfer h3 { margin: 0; font-size: var(--text-lg); }
+#save-transfer::backdrop { background: var(--overlay); }
 .form-error {
   margin: var(--space-2) 0 0;
   color: var(--destructive);
@@ -116,6 +157,26 @@
   line-height: var(--lh-sm);
 }
 .save-notice a, .form-hint a { color: var(--primary); }
+/* Below the text, a choice about it. */
+.save-offer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.save-notice .save-offer p { margin: 0; padding: 0; background: none; }
+.save-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.save-tags button {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  overflow: hidden;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.save-tags button:hover { background: var(--surface-2); }
 .save-more { margin-top: var(--space-3); }
 .save-more summary {
   min-height: var(--space-6);
@@ -133,10 +194,28 @@
   line-height: var(--lh-sm);
 }
 .save-warning { color: var(--foreground); font-weight: var(--weight-lg); }
+#save-calendar-confirm { margin-top: var(--space-2); white-space: normal; }
 .save-facts { margin: var(--space-2) 0 0; font-size: var(--text-sm); line-height: var(--lh-sm); }
 .save-facts div { display: flex; gap: var(--space-3); padding: var(--space-1) 0; }
 .save-facts dt { flex: 0 0 7.5rem; color: var(--foreground-muted); }
 .save-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+/* The buttons stay in view while the fields scroll under them. */
+.save-bar { margin-top: var(--space-4); }
+.save-bar .form-error { margin: 0 0 var(--space-2); }
+.save-bar .form-error:empty { margin: 0; }
+.save-bar .save-actions { margin-top: 0; }
+@media (min-height: 420px) {
+  .save-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-block: var(--space-3);
+    margin-block: var(--space-1) calc(-1 * var(--space-3));
+    background: var(--surface);
+  }
+  /* A focused field is never left behind them. */
+  html:has(.save-bar) { scroll-padding-bottom: calc(var(--space-16) + var(--space-10)); }
+}
 .save-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
 .primary, .secondary {
   display: inline-flex;
@@ -182,6 +261,16 @@
 .choice strong { display: block; font-weight: var(--weight-lg); }
 .choice small { color: var(--foreground-muted); font-size: var(--text-sm); line-height: var(--lh-sm); }
 [aria-busy="true"] > .provider-list .choice, #login-form[aria-busy="true"] .choice { opacity: 0.6; }
+/* Pages kept until the pod can be reached. */
+.save-waiting { margin-top: var(--space-4); overflow-wrap: anywhere; }
+.save-waiting summary { min-height: var(--control-h, 36px); align-content: center; font-weight: var(--weight-lg); cursor: pointer; }
+.save-waiting ul { margin: 0; padding: 0; list-style: none; }
+.save-waiting li { padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+.save-waiting li:last-child { padding-bottom: 0; border-bottom: 0; }
+.save-waiting-account + .save-waiting-account { margin-top: var(--space-4); }
+.save-waiting-title { margin: 0; }
+/* Read out only: the summary shows the same words. */
+.save-waiting-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (pointer: coarse) {
-  :is(.field, .field-row) :is(input, textarea, select), .save-kinds span, .save-more summary, .primary, .secondary { min-height: 44px; }
+  :is(.field, .field-row) :is(input, textarea, select), .save-kinds span, .save-more summary, .save-waiting summary, .save-tags button, .primary, .secondary { min-height: 44px; }
 }

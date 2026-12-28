@@ -148,6 +148,14 @@ export interface ProactiveTokenProvider {
 }
 
 // @public
+export class ProviderNotIdentifiedError extends Error {
+    constructor(issuer: string, reason: "missing" | "different");
+    // (undocumented)
+    readonly issuer: string;
+    readonly reason: "missing" | "different";
+}
+
+// @public
 export interface ReactiveAuthControllerOptions {
     allowedOrigins?: string[];
     allowInsecureLoopback?: boolean;

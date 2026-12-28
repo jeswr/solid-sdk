@@ -180,8 +180,8 @@ describe("decisionRecord — permit path", () => {
 });
 
 describe("decisionRecord — multi-valued request purpose", () => {
-  // `attributes.purpose` may be an ARRAY (the evaluator satisfies an isAnyOf purpose
-  // constraint from a multi-valued request attribute). ALL asserted string purposes
+  // `attributes.purpose` may be an ARRAY (an isAnyOf purpose
+  // constraint must then list every one of them). ALL asserted string purposes
   // must be recorded, on both paths (roborev Medium).
   const PurposeX = "https://w3id.org/dpv#ResearchAndDevelopment";
   const PurposeY = "https://w3id.org/dpv#AcademicResearch";
@@ -194,7 +194,11 @@ describe("decisionRecord — multi-valued request purpose", () => {
         target: TARGET,
         assignee: AGENT,
         constraints: [
-          { leftOperand: "purpose", operator: "isAnyOf", rightOperand: [PurposeX, PURPOSE] },
+          {
+            leftOperand: "purpose",
+            operator: "isAnyOf",
+            rightOperand: [PurposeX, PurposeY, PURPOSE],
+          },
         ],
       },
     ],

@@ -63,9 +63,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:5772bb896443ea09d390ea7516b1d4069bc96350f21e04ecd3c4f3ad6b7a917e"
+    "statement": "sha-256:792637a45878c98d63b5dda82a90337b914b4828ae65329e84bcb753413e2a82"
   },
   "standIns": [
     {
@@ -240,7 +240,7 @@
       "caption": "The patient's health allergy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8d54a6a5a1ea4320b76d9d41ff3cad1cd6374f6c7e58aba4a6890dc7547ce210"
+        "sha-256:0bcb89a30e06c79305d7c8b3c8ca77177f795224e25e21851f381663e04a761a"
       ]
     },
     {
@@ -435,7 +435,7 @@
       "caption": "The clinician's health allergy statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3ca6b33f7d57561c438aabf7d8d0cc212e5dafd3a5b2f9bf1cc35d098eda08a7"
+        "sha-256:6132188a94c60c4b97c23f228db7d3aea86e974e67824f28b7b66f940109c978"
       ]
     },
     {
@@ -495,6 +495,20 @@
     },
     {
       "seq": 16,
+      "step": 2,
+      "agent": "practice-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "admit",
+      "caption": "Both statements stay on record. The better source is used for this purpose.",
+      "gateRun": 3,
+      "linked": [
+        "sha-256:4878219ae75fa215abc4b4b41938d30bacb3408c24bf5381041a6ba10c9a1c15"
+      ]
+    },
+    {
+      "seq": 17,
       "step": 3,
       "agent": "practice-agent",
       "part": "inbound-gate",
@@ -515,10 +529,10 @@
       ],
       "reason": "intact",
       "caption": "The old practice holding original statements's old estimate statement is intact and signed with The old practice holding original statements's pinned key.",
-      "gateRun": 3
+      "gateRun": 4
     },
     {
-      "seq": 17,
+      "seq": 18,
       "step": 3,
       "agent": "practice-agent",
       "part": "inbound-gate",
@@ -554,14 +568,14 @@
         "answer": "Accepted, for old estimate claims only."
       },
       "caption": "The old practice holding original statements's old estimate statement: The old practice holding original statements is an accepted source for this kind of claim.",
-      "gateRun": 3,
+      "gateRun": 4,
       "linked": [
         "sha-256:1de40ff1c11a723428a0c3ce5ec08fbbc50c71af0cd33a179b4b8e3e7f6d0a7a",
         "sha-256:75199f7df0cc42b632d9a8278c1abd893a65e3a1791ca42596c230666717e73a"
       ]
     },
     {
-      "seq": 18,
+      "seq": 19,
       "step": 3,
       "agent": "practice-agent",
       "part": "inbound-gate",
@@ -577,10 +591,10 @@
       ],
       "reason": "no-action",
       "caption": "The old practice holding original statements's old estimate statement asks for nothing, so there is no authority to check.",
-      "gateRun": 3
+      "gateRun": 4
     },
     {
-      "seq": 19,
+      "seq": 20,
       "step": 3,
       "agent": "practice-agent",
       "part": "inbound-gate",
@@ -605,13 +619,13 @@
         "text": "Its terms allow this: use for Health record."
       },
       "caption": "The old practice holding original statements's old estimate statement: its terms allow this: use for Health record.",
-      "gateRun": 3,
+      "gateRun": 4,
       "linked": [
         "sha-256:24b158b8cbfd538e6caebe1c744002e7b6ab2dcd72336748f195884a84ad1eff"
       ]
     },
     {
-      "seq": 20,
+      "seq": 21,
       "step": 3,
       "agent": "practice-agent",
       "part": "inbound-gate",
@@ -641,10 +655,10 @@
         "text": "Accept old estimate from The old practice holding original statements by estimated, at most 365 days old."
       },
       "caption": "The old practice holding original statements's old estimate statement is fit for Moving a health record to a new practice: estimated, 0 days old.",
-      "gateRun": 3
+      "gateRun": 4
     },
     {
-      "seq": 21,
+      "seq": 22,
       "step": 3,
       "agent": "practice-agent",
       "part": "inbound-gate",
@@ -652,13 +666,13 @@
       "verdict": "pass",
       "outcome": "admit",
       "caption": "The old practice holding original statements's old estimate statement is admitted.",
-      "gateRun": 3,
+      "gateRun": 4,
       "linked": [
-        "sha-256:573f6ed1cf16bace09b25508e712887f09d1c35aa995a45e8bb3825489d177fe"
+        "sha-256:65bbce36cd9c728354c0fa4483e12398661e43c9308744fea4fc9fbb04999bdf"
       ]
     },
     {
-      "seq": 22,
+      "seq": 23,
       "step": 3,
       "agent": "practice-agent",
       "part": "memory",

@@ -42,10 +42,9 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   Toaster: () => null,
   toast: { success: vi.fn(), error: vi.fn() },
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
   TasksProvider: ({ children }: { children: ReactNode }) => children,
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
     storageUrl: storage,
@@ -53,7 +52,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     createTask: cache.createTask.bind(cache),
     updateTask: cache.updateTask.bind(cache),
     updateProject: cache.updateProject.bind(cache),
-  }),
+  })),
 }));
 
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";

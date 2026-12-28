@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 export { Album, Artist, type MusicReference, Recording, Track } from "./entities";
 export {
   type ArtistPeriod,
@@ -24,6 +25,7 @@ export {
   type MusicDocument,
   MusicWriteError,
   NEAR_DUPLICATE_MS,
+  putConfirmed,
   saveMusic,
   type WriteCondition,
 } from "./io";
