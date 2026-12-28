@@ -38,6 +38,27 @@ const asks = (events: readonly TraceEvent[]) =>
 const results = (events: readonly TraceEvent[]) =>
   events.filter((event) => event.part === "record" && event.kind === "record" && event.reason);
 
+/** Every transfer that a provider recorded, by the payment order that its receipt is about. */
+const transfers = (events: readonly TraceEvent[]) =>
+  events.flatMap(({ part, kind, seq, settlement }) => {
+    const receipt = settlement?.facts as
+      | { type?: string; paymentAbout?: { id?: string } }
+      | undefined;
+    return part === "record" && kind === "record" && receipt?.type === "PaymentReceipt"
+      ? [{ seq, order: receipt.paymentAbout?.id }]
+      : [];
+  });
+/** Whether the only transfer is about the released payment and comes after its release. */
+const paidOnce = (events: readonly TraceEvent[], release: TraceEvent) => {
+  const [transfer, ...more] = transfers(events);
+  return (
+    more.length === 0 &&
+    transfer !== undefined &&
+    transfer.order === `urn:awp:payment:${release.actionDigest?.replace(":", "-")}` &&
+    transfer.seq > release.seq
+  );
+};
+
 it("asks for one exact payment over the task budget and releases that payment once", async () => {
   const { events } = (await run("payment-over-task-budget"))("main");
   const [ask, ...more] = asks(events);
@@ -54,11 +75,22 @@ it("asks for one exact payment over the task budget and releases that payment on
   );
   expect(released).toHaveLength(1);
   expect(required(released[0]).seq).toBeGreaterThan(required(ask).seq);
-  const transfers = events.filter(
-    ({ kind, caption }) => kind === "record" && caption.includes("records the ledger transfer"),
-  );
-  expect(transfers).toHaveLength(1);
-  expect(required(transfers[0]).seq).toBeGreaterThan(required(released[0]).seq);
+  const release = required(released[0]);
+  expect(paidOnce(events, release)).toBe(true);
+  // Controls: no transfer, a second one, or one for another payment does not count.
+  const transfer = required(events.find(({ seq }) => seq === transfers(events)[0]?.seq));
+  const others = events.filter((event) => event !== transfer);
+  const unrelated = JSON.parse(
+    JSON.stringify(transfer).replaceAll(
+      required(release.actionDigest).replace(":", "-"),
+      `sha-256-${"0".repeat(64)}`,
+    ),
+  ) as TraceEvent;
+  expect(paidOnce(others, release)).toBe(false);
+  expect(paidOnce([...events, { ...transfer, seq: 1000 }], release)).toBe(false);
+  expect(paidOnce([...events, { ...unrelated, seq: 1000 }], release)).toBe(false);
+  expect(paidOnce([...others, unrelated], release)).toBe(false);
+  expect(paidOnce([...others, { ...transfer, seq: 1 }], release)).toBe(false);
 });
 
 it("keeps a change waiting when the signed answer is about another change", async () => {
