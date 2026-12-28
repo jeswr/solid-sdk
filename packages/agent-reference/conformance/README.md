@@ -56,8 +56,10 @@ interpretation still require review when behavior or the spec changes.
 `pnpm run check:core` derives the Core projection (section 2.1 of the conformance document)
 of every published trace and lists what each trace lacks. `pnpm run check:core --records`
 runs the reviewed scenarios again and checks each agent's whole record against CORE-R-1 to
-CORE-R-3, CORE-E-1 (nothing is admitted over an open question) and CORE-E-4. Add `--trace=<file>` to print one projection. Nothing is written, and
-the output is a report, not a claim.
+CORE-R-3, CORE-E-1 (nothing is admitted over an open question), CORE-E-4, CORE-E-9 (what is turned
+down gives the reason of a question that was not established) and CORE-C-1d (a gate run ends with its
+decision). Add `--trace=<file>` to print one projection. Nothing is written, and the output is a
+report, not a claim.
 
 The record check does not need this engine. Another implementation writes its record as JSON in
 the `CoreRecord` form of `src/engine/core-record.ts` and runs
@@ -69,7 +71,8 @@ Both link by rules that the head of each source file states. In a record, two en
 together only when they name the same subject, identifier and digest. The unit is an evaluation: the
 questions about one subject up to its outcome. A hold ends one, and so does the answer to it. One
 outcome covers every question of its evaluation, whether it names one of them or states it. `go` and
-`admit` fail when one of those questions was not established. Two evaluations of one subject that
+`admit` fail when one of those questions was not established. A question that does not arise counts as
+established only with one of the five reasons that section 9 of Core lists. Two evaluations of one subject that
 overlap count as one. Each question, answer, action and result is used once, and so is an approval
 in the whole record. After a no or a timeout, the next decision stands alone with `approval-denied`
 (CORE-C-7). An entry does not say whether its subject is a message or an action, so the check accepts
