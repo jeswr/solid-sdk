@@ -167,7 +167,7 @@ import { BASELINE } from "../suites/baseline.js";
 import { packetView } from "../trace/packet.js";
 import type { TraceObservation, TraceSink, VerifiedStatement } from "../trace/recorder.js";
 import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
-import { assessSourceAuthority, type Resolution } from "../trust/resolver.js";
+import { assessSourceAuthority, type Resolution, type SourceQuery } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   type AuthorityRefusal,
@@ -359,6 +359,8 @@ export class InboundGate {
   private deferredTrace?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
+  /** Each open list takes every source question answered yes. See `withSourceQuestions`. */
+  private readonly sourceQuestions = new Set<SourceQuery[]>();
   private readonly unavailableLegacyCredentials = new Set<string>();
   private observeVerified(claim: Claim, item: EvidenceItem): void {
     if (!this.deps.gate.sink?.observePayloads) return;
@@ -1763,6 +1765,7 @@ export class InboundGate {
         outcome = resolution?.outcome ?? this.deps.trust.assessSource(input).outcome;
       const permitted = this.deps.gate.claimSources?.[kind];
       const ok = outcome === "accepted" && (!permitted || permitted.includes(issuer));
+      if (ok) this.keepSourceQuestion({ ...input, purpose });
       if (ok) this.observeVerified(claim, item);
       return {
         verdict: ok ? "pass" : outcome === "unresolved" ? "indeterminate" : "fail",
@@ -1896,6 +1899,7 @@ export class InboundGate {
         claim: s,
         ...(resolution ? { resolution } : {}),
       };
+    if (outcome === "accepted") this.keepSourceQuestion({ ...input, purpose });
     const signerParty = check.signer.role === "actor" ? check.signer.party : undefined;
     if (
       outcome === "accepted" &&
@@ -2294,24 +2298,38 @@ export class InboundGate {
   }
 
   /**
-   * Whether the current trust rules and own list still accept this statement's own source. It
-   * reads local rules only, so a caller can repeat it after every wait. Organisation status and
-   * the inputs of a derived statement need lookups, so the full assessment checks those once.
+   * Run an assessment and keep every source question it answered yes: the statement's own source,
+   * the issuers of its inputs, and the holders behind a joint result.
    */
-  sourceStillAccepted(claim: Claim, about: Iri | undefined, purpose?: Iri): boolean {
-    if (claim.method === "derived" && inheritsInputAuthority(claim)) return true;
-    const lookup = {
-      evaluator: this.deps.identity.actor,
-      source: claim.issuer,
-      claimType: claim.claimType,
-      ...(about ? { subject: about } : {}),
-      at: this.deps.now(),
-    };
-    const { outcome } =
-      this.deps.gate.resolver?.resolveSource({ ...lookup, purpose }) ??
-      this.deps.trust.assessSource(lookup);
-    const permitted = this.deps.gate.claimSources?.[claim.claimType];
-    return outcome === "accepted" && (!permitted || permitted.includes(claim.issuer));
+  async withSourceQuestions<T>(
+    assess: () => Promise<T>,
+  ): Promise<{ result: T; sources: readonly SourceQuery[] }> {
+    const sources: SourceQuery[] = [];
+    this.sourceQuestions.add(sources);
+    try {
+      return { result: await assess(), sources };
+    } finally {
+      this.sourceQuestions.delete(sources);
+    }
+  }
+
+  private keepSourceQuestion(asked: SourceQuery): void {
+    for (const sources of this.sourceQuestions) sources.push(asked);
+  }
+
+  /**
+   * Whether the current trust rules and own list still give yes to these questions. It reads
+   * local rules only, so a caller can repeat it after every wait. Organisation status needs a
+   * lookup, so the full assessment checks that once.
+   */
+  sourcesStillAccepted(sources: readonly SourceQuery[]): boolean {
+    return sources.every((asked) => {
+      const query = { ...asked, at: this.deps.now() };
+      const { outcome } =
+        this.deps.gate.resolver?.resolveSource(query) ?? this.deps.trust.assessSource(query);
+      const permitted = this.deps.gate.claimSources?.[query.claimType];
+      return outcome === "accepted" && (!permitted || permitted.includes(query.source));
+    });
   }
 
   private derivationSourceCheck(purpose: Iri | undefined, authorities = new Set<Iri>()) {
@@ -2343,6 +2361,7 @@ export class InboundGate {
       const accepted =
         assessed.outcome === "accepted" && (!permitted || permitted.includes(issuer));
       if (accepted) {
+        this.keepSourceQuestion({ ...lookup, purpose });
         authorities.add(issuer);
         for (const party of resolution?.authorities ?? []) authorities.add(party);
       }
@@ -2762,6 +2781,7 @@ export class InboundGate {
           );
           return false;
         }
+        this.keepSourceQuestion({ ...lookup, purpose: need.purpose });
         authorities.add(lookup.source);
         for (const party of resolution?.authorities ?? []) authorities.add(party);
       }

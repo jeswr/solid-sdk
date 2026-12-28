@@ -14046,18 +14046,22 @@ export class AgentRuntime {
         );
       }
       if (!isClaimEvidence(evidence)) continue;
-      let checkedEvidence = await this.inbound.assessClaim(
-        evidence,
-        this.identity.party,
-        relayedParts.length
-          ? (claim) => {
-              const fact = admittedBinding(claim);
-              return fact ? releaseScopes(fact)[0]?.sourceSubject : this.identity.party;
-            }
-          : undefined,
-        undefined,
-        purposeOfRelease,
+      const assessed = await this.inbound.withSourceQuestions(() =>
+        this.inbound.assessClaim(
+          evidence,
+          this.identity.party,
+          relayedParts.length
+            ? (claim) => {
+                const fact = admittedBinding(claim);
+                return fact ? releaseScopes(fact)[0]?.sourceSubject : this.identity.party;
+              }
+            : undefined,
+          undefined,
+          purposeOfRelease,
+        ),
       );
+      let checkedEvidence = assessed.result;
+      let sources = assessed.sources;
       if (
         !checkedEvidence.claim ||
         checkedEvidence.reason === "evidence-invalid" ||
@@ -14080,15 +14084,18 @@ export class AgentRuntime {
         for (const other of matching.slice(1)) {
           if (checkedEvidence.verdict === "pass") break;
           if (other.sourceSubject === scope?.sourceSubject) continue;
-          const retried = await this.inbound.assessClaim(
-            evidence,
-            this.identity.party,
-            () => other.sourceSubject,
-            undefined,
-            purposeOfRelease,
+          const { result: retried, sources: asked } = await this.inbound.withSourceQuestions(() =>
+            this.inbound.assessClaim(
+              evidence,
+              this.identity.party,
+              () => other.sourceSubject,
+              undefined,
+              purposeOfRelease,
+            ),
           );
           if (retried.verdict === "pass" && retried.claim) {
             checkedEvidence = retried;
+            sources = asked;
             scope = other;
           }
         }
@@ -14111,16 +14118,18 @@ export class AgentRuntime {
         if (claim.derivation) {
           // A derived statement can inherit source authority from its inputs.
           const cache = new Map([[evidence.value, checkedEvidence]]);
-          if (
-            !(await this.inbound.claimChecks(
+          const inputs = await this.inbound.withSourceQuestions(() =>
+            this.inbound.claimChecks(
               evidence,
               scope?.sourceSubject,
               { task: releaseTask, taskId: releaseTask, purpose: purposeOfRelease },
               "source",
               cache,
-            ))
-          )
+            ),
+          );
+          if (!inputs.result)
             refuseBinding(cache.get(evidence.value)?.reason ?? "evidence-invalid");
+          sources = [...sources, ...inputs.sources];
         }
         bindings.push({
           evidence,
@@ -14128,12 +14137,7 @@ export class AgentRuntime {
           digest: digestOf(claim),
           contentDigest: String(claim.contentDigest),
           quality,
-          sourceAccepted: () =>
-            this.inbound.sourceStillAccepted(
-              claim,
-              claim.subject ?? scope?.sourceSubject,
-              purposeOfRelease,
-            ),
+          sourceAccepted: () => this.inbound.sourcesStillAccepted(sources),
         });
       }
       if (

@@ -25,9 +25,9 @@ import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/comm
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
-import { type Resolution, type SourceQuery, TrustResolver } from "../src/trust/resolver.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
+import { PurposeResolver } from "./helpers/purpose-resolver.js";
 import {
   controlsFixture,
   operation,
@@ -549,23 +549,18 @@ it("refuses a statement whose source loses its authority while the recipient is 
   expect(ledgerTypes(f)).not.toContain("message-out");
 });
 
-/** Accepts the publisher only while it is relied on for `purpose`. */
-class PurposeScopedResolver extends TrustResolver {
-  override resolveSource(input: SourceQuery): Resolution {
-    const answer = super.resolveSource(input);
-    return input.purpose === purpose ? answer : { ...answer, outcome: "not-accepted" };
-  }
-}
-
 it("asks the resolver about a source for the purpose the statement is relied on for", async () => {
   const f = await fixture({
     gates: async (controls) => ({
-      resolver: new PurposeScopedResolver({
-        principal: principal.name,
-        trust: await TrustStore.load(required(controls.cast.trust.get(principal.name))),
-        name: (id) => id ?? "unknown",
-        ownList: [{ party: sender.party, tasks: [operation.id] }],
-      }),
+      resolver: new PurposeResolver(
+        {
+          principal: principal.name,
+          trust: await TrustStore.load(required(controls.cast.trust.get(principal.name))),
+          name: (id) => id ?? "unknown",
+          ownList: [{ party: sender.party, tasks: [operation.id] }],
+        },
+        purpose,
+      ),
     }),
   });
   const refusedJws = await f.statement("urn:statement:archive");
@@ -798,8 +793,9 @@ it("refuses relayed content on a release that asks for pod access", async () => 
   refused(await f.send(admitted), "evidence-invalid", f.runtime);
 });
 
-it("rechecks the inputs of a derived statement at release", async () => {
-  const f = await fixture({ derived: true });
+/** A catalogue its publisher derived from its own listing. */
+async function derivedFixture(gates?: (f: Controls) => Partial<Gates>) {
+  const f = await fixture({ derived: true, ...(gates ? { gates } : {}) });
   const value = 12;
   const admitted = await f.admit("urn:statement:derived-catalogue", {
     method: "derived",
@@ -828,8 +824,38 @@ it("rechecks the inputs of a derived statement at release", async () => {
       outputDigest: digestOf(value),
     },
   });
+  return { ...f, admitted };
+}
+
+it("rechecks the inputs of a derived statement at release", async () => {
+  const f = await derivedFixture();
   f.advance(1000);
-  refused(await f.send(admitted), "source-not-authoritative", f.runtime);
+  refused(await f.send(f.admitted), "source-not-authoritative", f.runtime);
+});
+
+it.each([
+  ["just before", 999],
+  ["when", 1000],
+])("checks again after the recipient check, %s an input's source loses its authority: %i ms", async (_, ms) => {
+  let wait = 0;
+  const f = await derivedFixture((controls) => ({
+    webId: {
+      resolve: async () => undefined,
+      recipient: async () => {
+        controls.advance(wait);
+        wait = 0;
+        return undefined;
+      },
+    },
+  }));
+  wait = ms;
+  const result = await f.send(f.admitted);
+  expect(wait).toBe(0);
+  if (ms < 1000) released(result, f.admitted);
+  else {
+    refused(result, "source-not-authoritative", f.runtime);
+    expect(ledgerTypes(f)).not.toContain("message-out");
+  }
 });
 
 it("refuses content whose binding credential leaves the prepared message", async () => {
