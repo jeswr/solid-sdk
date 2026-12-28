@@ -208,7 +208,8 @@ describe("while the record is written", () => {
     const sending = f.propose(sam);
     await until(() => f.asked.sam.length > 0);
     const handed = sam.submitMandateWithdrawal(signed);
-    await new Promise((r) => setTimeout(r, 30));
+    const { statusAnswers } = sam as unknown as { statusAnswers: { withdrawing: Set<string> } };
+    await until(() => statusAnswers.withdrawing.size > 0);
     release();
     expect(kinds(await sending)).toEqual([]);
     expect(await handed).toBe(true);
@@ -950,7 +951,7 @@ describe("withdrawals that were seen", () => {
       ]);
   });
 
-  it("are bounded for each principal, and past the bound nothing of theirs is taken", async () => {
+  it("are bounded for each agent of a principal, and past the bound nothing of theirs is taken", async () => {
     const f = await statusFixture();
     const bank = await f.make("bank");
     const inside = bank as unknown as {

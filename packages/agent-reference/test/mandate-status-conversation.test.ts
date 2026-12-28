@@ -297,7 +297,6 @@ describe("a withdrawal that a peer's principal hands over", () => {
       await f.answer("sam", { withdrawn: true }, f.cast.get("sam").actorKey),
       await f.answer("sam", { withdrawn: true, issuer: f.people.bank.party }),
       await f.answer("sam", { withdrawn: false }),
-      await f.answer("sam", { withdrawn: true, madeAt: hour(1), validUntil: hour(2) }),
       await f.answer("sam", { withdrawn: true, madeAt: hour(-2), validUntil: hour(-1) }),
     ])
       expect(await bank.submitMandateWithdrawal(jws)).toBe(false);
@@ -332,6 +331,74 @@ describe("a withdrawal that a peer's principal hands over", () => {
     expect(f.asked.bank).toEqual([]);
   });
 
+  it("counts whatever time of making it states, unlike an answer that says in force", async () => {
+    for (const ahead of [2_000, 3_600_000]) {
+      const f = await statusFixture();
+      const { sam, bank, conversation } = await agreed(f);
+      const madeAt = new Date(f.now().getTime() + ahead).toISOString();
+      const validUntil = new Date(f.now().getTime() + 2 * ahead).toISOString();
+      f.advance(1);
+      const question = f.first(await askUnder(sam, conversation)).wire;
+      const opened = f.first(await f.propose(await f.make("sam"))).wire;
+      f.places.sam = () => f.answer("sam", { madeAt, validUntil });
+      const unsure = await bank.receive(question);
+      expect([kinds(unsure), unsure.reason]).toEqual([["indeterminate"], "lookup-failed"]);
+      const signed = await f.answer("sam", { withdrawn: true, madeAt, validUntil });
+      expect(await bank.submitMandateWithdrawal(signed)).toBe(true);
+      expect(await sam.submitMandateWithdrawal(signed)).toBe(true);
+      expect(sam.mandateStatus().revoked).toBe(true);
+      f.places.sam = () => f.answer("sam");
+      const r = await bank.receive(opened);
+      expect([kinds(r), r.reason]).toEqual([["refuse"], "mandate-withdrawn"]);
+    }
+  });
+
+  it("counts for a mandate that has not started, also once it has, but not one that ended", async () => {
+    const f = await statusFixture();
+    const bank = await f.make("bank");
+    const at = (ms: number) => new Date(f.now().getTime() + ms).toISOString();
+    const { ownerKey } = f.cast.get("sam");
+    const next = { ...f.mandates.sam.mandate, id: "urn:mandate:next", validFrom: at(60_000) };
+    const ended = { ...next, id: "urn:mandate:ended", validFrom: at(-2000), validUntil: at(-1000) };
+    const hand = async (m: OwnerMandate) =>
+      bank.submitMandateWithdrawal(
+        await f.answer("sam", { withdrawn: true, mandate: digestOf(m) }),
+        await signMandate(ownerKey, m),
+      );
+    expect(await hand(next)).toBe(true);
+    expect(await hand(ended)).toBe(false);
+    f.advance(61_000);
+    const jws = await signMandate(ownerKey, next);
+    const rep = await signStatement(ownerKey, TYP.representation, {
+      ...payload(f.mandates.sam.rep),
+      mandate: jws,
+    });
+    f.places.sam = () => f.answer("sam", { mandate: digestOf(next) });
+    const later = await f.make("sam", { mandateJws: jws, representationJws: rep });
+    const r = await bank.receive(f.first(await f.propose(later)).wire);
+    expect([kinds(r), r.reason]).toEqual([["refuse"], "mandate-withdrawn"]);
+  });
+
+  it("ends the agent's own next mandate before it starts, and not the present one", async () => {
+    const f = await statusFixture();
+    const bank = await f.make("bank");
+    const { ownerKey } = f.cast.get("bank");
+    const next = {
+      ...f.mandates.bank.mandate,
+      version: f.mandates.bank.mandate.version + 1,
+      validFrom: new Date(f.now().getTime() + 60_000).toISOString(),
+    };
+    const jws = await signMandate(ownerKey, next);
+    const signed = await f.answer("bank", { withdrawn: true, mandate: digestOf(next) });
+    expect(await bank.submitMandateWithdrawal(signed, jws)).toBe(true);
+    expect(bank.mandateStatus()).toMatchObject({ loaded: true, revoked: false });
+    const r = await bank.receive(f.first(await f.propose(await f.make("sam"))).wire);
+    expect(kinds(r)).toEqual(["accept"]);
+    f.advance(61_000);
+    expect(await bank.reloadMandate(jws)).toEqual({ ok: false, reason: "mandate-withdrawn" });
+    expect((await f.make("bank", { mandateJws: jws })).mandateStatus().revoked).toBe(true);
+  });
+
   it("counts while a place that says otherwise is being asked", async () => {
     const f = await statusFixture();
     const { sam, bank, conversation } = await agreed(f);
@@ -349,12 +416,87 @@ describe("a withdrawal that a peer's principal hands over", () => {
     const receiving = bank.receive(f.first(asked).wire);
     await waiting;
     const handed = bank.submitMandateWithdrawal(signed);
-    await new Promise((r) => setTimeout(r, 30));
+    const { statusAnswers } = bank as unknown as { statusAnswers: { withdrawing: Set<string> } };
+    await expect.poll(() => statusAnswers.withdrawing.size).toBe(1);
     f.places.sam = () => f.answer("sam");
     reply();
     expect((await receiving).reason).toBe("mandate-withdrawn");
     expect(await handed).toBe(true);
     expect(f.seen).toEqual(["proposal"]);
+  });
+});
+
+describe("many withdrawals by one principal", () => {
+  const Many = 70;
+  /** The principal withdraws this many old mandates, each for the agent that `of` names. */
+  const handOver = async (f: F, to: AgentRuntime, who: Who, of: (n: number) => string) => {
+    const old: OwnerMandate[] = [];
+    for (let n = 0; n < Many; n++) {
+      const mandate = { ...f.mandates[who].mandate, id: `urn:mandate:old-${n}`, subject: of(n) };
+      const signed = await f.answer(who, { withdrawn: true, mandate: digestOf(mandate) });
+      const jws = await signMandate(f.cast.get(who).ownerKey, mandate as OwnerMandate);
+      expect(await to.submitMandateWithdrawal(signed, jws)).toBe(true);
+      old.push(mandate as OwnerMandate);
+    }
+    return old;
+  };
+  const proposal = async (f: F, bank: AgentRuntime) => {
+    f.advance(1);
+    const r = await bank.receive(f.first(await f.propose(await f.make("sam"))).wire);
+    return [kinds(r), r.reason];
+  };
+
+  it("for retired agents stop no other agent of theirs, and none comes back", async () => {
+    for (const of of [(n: number) => `urn:agent:retired-${n}`, () => "urn:agent:retired"]) {
+      const f = await statusFixture();
+      const bank = await f.make("bank");
+      const old = await handOver(f, bank, "sam", of);
+      expect((await proposal(f, bank))[0]).toEqual(["accept"]);
+      const { statusAnswers } = bank as unknown as {
+        statusAnswers: { isWithdrawn(d: string): boolean; isFull(m: OwnerMandate): boolean };
+      };
+      for (const mandate of old)
+        expect(statusAnswers.isWithdrawn(digestOf(mandate)) || statusAnswers.isFull(mandate)).toBe(
+          true,
+        );
+    }
+  });
+
+  it("for the same agent stop that agent past the bound, until the forgotten ones end", async () => {
+    const f = await statusFixture();
+    const bank = await f.make("bank");
+    await handOver(f, bank, "sam", () => f.people.sam.actor);
+    expect(await proposal(f, bank)).toEqual([["indeterminate"], "lookup-failed"]);
+    expect(await proposal(f, await f.make("bank"))).toEqual([["indeterminate"], "lookup-failed"]);
+  });
+
+  it("for this agent or others of its principal never stop its own mandate", async () => {
+    for (const of of [(n: number) => `urn:agent:retired-${n}`, () => "urn:agent:north-bank"]) {
+      const f = await statusFixture();
+      const bank = await f.make("bank");
+      const old = await handOver(f, bank, "bank", of);
+      expect(bank.mandateStatus().revoked).toBe(false);
+      expect((await proposal(f, bank))[0]).toEqual(["accept"]);
+      const { statusAnswers } = bank as unknown as {
+        statusAnswers: { isWithdrawn(d: string): boolean };
+      };
+      for (const mandate of old) expect(statusAnswers.isWithdrawn(digestOf(mandate))).toBe(true);
+    }
+  });
+
+  it("do not count twice when one is handed over again", async () => {
+    const f = await statusFixture();
+    const bank = await f.make("bank");
+    const mandate = { ...f.mandates.sam.mandate, id: "urn:mandate:old" };
+    const jws = await signMandate(f.cast.get("sam").ownerKey, mandate);
+    const signed = await f.answer("sam", { withdrawn: true, mandate: digestOf(mandate) });
+    for (let n = 0; n < Many; n++) await bank.submitMandateWithdrawal(signed, jws);
+    const { statusAnswers } = bank as unknown as {
+      statusAnswers: { remember(d: string, m: OwnerMandate): void };
+    };
+    for (let n = 0; n < 63; n++) statusAnswers.remember(digestOf(n), mandate);
+    for (let n = 0; n < 63; n++) statusAnswers.remember(digestOf(n), mandate);
+    expect((await proposal(f, bank))[0]).toEqual(["accept"]);
   });
 });
 
@@ -440,27 +582,92 @@ describe("one slow place", () => {
     expect((await bank.checkedOutbound()).map((o) => o.message.id)).toEqual([good]);
   });
 
+  const bankWaiting = (f: F, maxWaitPerPrincipalMs: number, timeoutMs = 100) =>
+    f.make("bank", {
+      gates: {
+        mandateStatusAnswers: { resolver: f.resolver("bank"), timeoutMs, maxWaitPerPrincipalMs },
+      },
+    });
+  const never = () => new Promise<undefined>(() => {});
+
   it("is waited for only so long in a stated period, for all its messages together", async () => {
     const f = await statusFixture();
     const sam = await f.make("sam");
-    const bank = await f.make("bank", {
-      gates: {
-        mandateStatusAnswers: {
-          resolver: f.resolver("bank"),
-          timeoutMs: 100,
-          maxWaitPerPrincipalMs: 150,
-        },
-      },
-    });
+    const bank = await bankWaiting(f, 300);
     const sent = [];
     for (let i = 0; i < 12; i++) sent.push(f.first(await f.propose(sam)).wire);
-    f.places.sam = () => new Promise(() => {});
+    f.places.sam = never;
     for (const wire of sent) expect(kinds(await bank.receive(wire))).toEqual(["indeterminate"]);
-    // 100 ms and the 50 ms that were left, whatever the number of messages.
+    // 100 ms and the 50 ms that were left of this place's half, whatever the number of messages.
     expect(f.asked.bank).toHaveLength(2);
     // The period passes, and Sam's place is asked again.
     f.places.sam = () => f.answer("sam");
     f.advance(61_000);
     expect(kinds(await bank.receive(f.first(await f.propose(sam)).wire))).toEqual(["accept"]);
+  });
+
+  it("does not use up the time for the principal's other mandates", async () => {
+    const f = await statusFixture();
+    const bank = await bankWaiting(f, 300);
+    const next = await second(f, "sam", [APPLY.id, ASK.id]);
+    const other = await f.make("sam", { mandateJws: next.jws, representationJws: next.rep });
+    answerFor(f, "sam", next.digest, []);
+    const wires = [];
+    for (let i = 0; i < 5; i++) wires.push(f.first(await f.propose(other)).wire);
+    f.places.sam = (_, place) => (place.endsWith("/second") ? never() : f.answer("sam"));
+    for (const wire of wires) expect(kinds(await bank.receive(wire))).toEqual(["indeterminate"]);
+    const r = await bank.receive(f.first(await f.propose(await f.make("sam"))).wire);
+    expect(kinds(r)).toEqual(["accept"]);
+  });
+
+  it("and many of them hold the agent for no longer than the limit for the principal", async () => {
+    // Each place is new, and either never answers or answers just in time.
+    for (const reply of [
+      never,
+      () => new Promise<string>((r) => setTimeout(() => r("not an answer"), 45)),
+    ]) {
+      const f = await statusFixture();
+      const bank = await bankWaiting(f, 200, 50);
+      const sent = [];
+      for (let n = 0; n < 12; n++) {
+        const next = await second(f, "sam", [APPLY.id, ASK.id], `place-${n}`);
+        const sam = await f.make("sam", { mandateJws: next.jws, representationJws: next.rep });
+        f.places.sam = (_, place) =>
+          f.answer("sam", { mandate: next.digest }).then((a) => place && a);
+        sent.push(f.first(await f.propose(sam)).wire);
+      }
+      f.places.sam = reply;
+      for (const wire of sent) expect(kinds(await bank.receive(wire))).toEqual(["indeterminate"]);
+      // Four waits of 50 ms, or fewer that took longer, and what is left of the 200 ms.
+      expect(f.asked.bank.length).toBeGreaterThan(1);
+      expect(f.asked.bank.length).toBeLessThanOrEqual(5);
+    }
+  });
+
+  it("is no reason to count an honest principal's answers together, or against its place", async () => {
+    const f = await statusFixture();
+    const sam = await f.make("sam");
+    const bank = await f.make("bank", {
+      trackHandOff: true,
+      gates: {
+        mandateStatusAnswers: {
+          resolver: f.resolver("bank"),
+          timeoutMs: 1000,
+          maxWaitPerPrincipalMs: 2000,
+        },
+      },
+    });
+    for (let i = 0; i < 20; i++) await bank.receive(f.first(await f.propose(sam)).wire);
+    const wires = [];
+    for (let i = 0; i < 6; i++) wires.push(f.first(await f.propose(sam)).wire);
+    f.advance(61_000);
+    f.places.sam = async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      return f.answer("sam");
+    };
+    // Twenty at once take 100 ms together. Then six in turn, each asked about on arrival and
+    // before the answer: more than half of the limit, which is all a dead place would get.
+    expect(await bank.checkedOutbound()).toHaveLength(20);
+    for (const wire of wires) expect(kinds(await bank.receive(wire))).toEqual(["accept"]);
   });
 });

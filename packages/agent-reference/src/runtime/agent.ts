@@ -2508,8 +2508,11 @@ export class AgentRuntime {
   }
 
   private isRevoked(m: LoadedMandate): boolean {
-    return this.state.revokedMandates.some(
-      (r) => r.digest === m.digest || (r.id === m.mandate.id && m.mandate.version <= r.version),
+    return (
+      !!this.statusAnswers?.wasWithdrawn(m.digest) ||
+      this.state.revokedMandates.some(
+        (r) => r.digest === m.digest || (r.id === m.mandate.id && m.mandate.version <= r.version),
+      )
     );
   }
 

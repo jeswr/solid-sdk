@@ -66,8 +66,8 @@ export interface ShownMandate {
 /** Mandates known to be withdrawn. A withdrawn mandate does not come back. */
 export interface WithdrawnMandates {
   has(digest: string): boolean;
-  /** The principal withdrew more mandates than are kept, so none can be shown to be in force. */
-  full(party: Iri): boolean;
+  /** More were withdrawn for the same agent than are kept, so this may be one of the others. */
+  full(mandate: OwnerMandate): boolean;
   add(digest: string, mandate: OwnerMandate): void;
 }
 
@@ -98,7 +98,10 @@ export interface MandateStatusOptions {
   };
   /** How long one place may take to answer. Default 5000 ms. */
   readonly timeoutMs?: number;
-  /** How long to wait in a sender window for one other principal's places. Default 15000 ms. */
+  /**
+   * How long one other principal's places may keep the agent waiting in a sender window.
+   * Default 30000 ms. One place that does not answer gets at most half of it.
+   */
   readonly maxWaitPerPrincipalMs?: number;
   /** Fetches about one other principal's mandates in a sender window. Default 120. */
   readonly maxPerPrincipal?: number;
@@ -107,9 +110,32 @@ export interface MandateStatusOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 5_000;
-const DEFAULT_MAX_WAIT_MS = 15_000;
+const DEFAULT_MAX_WAIT_MS = 30_000;
 const DEFAULT_MAX_PER_PRINCIPAL = 120;
 const DEFAULT_MAX_PER_HOST = 600;
+
+const later = (a: string, b: string): string => (instantBefore(a, b) ? b : a);
+
+/** One wait for a place, on the host's clock (`at`) and on one that only runs forward. */
+interface Wait {
+  readonly place: string;
+  readonly at: number;
+  readonly from: number;
+  /** Absent while waiting. */
+  to?: number;
+  answered: boolean;
+}
+
+/** How long there was a wait at all: waits at the same time count once. */
+function together(waits: readonly Wait[], now: number): number {
+  let total = 0;
+  let until = 0;
+  for (const { from, to = now } of [...waits].sort((a, b) => a.from - b.from)) {
+    total += Math.max(0, to - Math.max(from, until));
+    until = Math.max(until, to);
+  }
+  return total;
+}
 
 export class MandateStatusAnswers {
   private readonly asking = new Set<AbortController>();
@@ -117,8 +143,8 @@ export class MandateStatusAnswers {
   private interrupts = 0;
   /** When each principal and host was asked, inside the present window. */
   private readonly asked = new Map<string, number[]>();
-  /** How long each principal's places were waited for, inside the present window. */
-  private readonly waited = new Map<Iri, { readonly at: number; readonly ms: number }[]>();
+  /** When each principal's places were waited for, inside the present window. */
+  private readonly waits = new Map<Iri, Wait[]>();
 
   constructor(
     private readonly options: MandateStatusOptions & {
@@ -141,7 +167,7 @@ export class MandateStatusAnswers {
     if (!read) return { ok: false, reason: "representation-invalid" };
     const { mandate, digest } = read;
     if (this.options.withdrawn.has(digest)) return { ok: false, reason: "mandate-withdrawn" };
-    if (!mandate.statusPlace || this.options.withdrawn.full(mandate.issuer))
+    if (!mandate.statusPlace || this.options.withdrawn.full(mandate))
       return { ok: false, reason: "lookup-failed" };
     let answer: MandateStatusAnswer | undefined;
     try {
@@ -170,7 +196,7 @@ export class MandateStatusAnswers {
 
   /** Verify a signed withdrawal handed over directly. It is recorded when it is accepted. */
   async withdrawal(shown: ShownMandate, jws: string): Promise<VerifiedWithdrawal | undefined> {
-    const read = await this.mandate(shown);
+    const read = await this.mandate(shown, true);
     if (!read) return undefined;
     const records: Recorded[] = [];
     const answer = await this.answer(jws, read, (record) => records.push(record));
@@ -197,14 +223,21 @@ export class MandateStatusAnswers {
     const url = new URL(place);
     if (url.protocol !== "https:" || url.username || url.password) return undefined;
     const { timeoutMs = DEFAULT_TIMEOUT_MS } = this.options;
-    const waitMs = party === undefined ? timeoutMs : Math.min(timeoutMs, this.waitLeft(party));
+    const waitMs =
+      party === undefined ? timeoutMs : Math.min(timeoutMs, this.waitLeft(party, place));
     if (this.interrupts || waitMs <= 0) return undefined;
     if (party !== undefined && !this.mayAsk(party, url.host)) return undefined;
     const asking = new AbortController();
     const { signal } = asking;
     this.asking.add(asking);
     const timer = setTimeout(() => asking.abort(), waitMs);
-    const began = performance.now();
+    const wait: Wait = {
+      place,
+      at: Date.parse(this.options.now()),
+      from: performance.now(),
+      answered: false,
+    };
+    if (party !== undefined) this.waits.set(party, [...(this.waits.get(party) ?? []), wait]);
     try {
       const given: unknown = await Promise.race([
         this.options.resolver.resolve(place, { signal }),
@@ -212,28 +245,38 @@ export class MandateStatusAnswers {
           signal.addEventListener("abort", () => none(), { once: true });
         }),
       ]);
+      // A place that was cut off by the agent's own principal did not fail.
+      wait.answered = typeof given === "string" || (signal.aborted && this.interrupts > 0);
       return typeof given === "string" ? given : undefined;
     } finally {
       clearTimeout(timer);
       this.asking.delete(asking);
-      if (party !== undefined)
-        this.waited.set(party, [
-          ...(this.waited.get(party) ?? []),
-          { at: Date.parse(this.options.now()), ms: Math.ceil(performance.now() - began) },
-        ]);
+      wait.to = performance.now();
     }
   }
 
-  /** What is left of the time that one principal's places may take together. */
-  private waitLeft(party: Iri): number {
-    const now = Date.parse(this.options.now());
-    for (const [key, waits] of this.waited) {
-      const recent = waits.filter(({ at }) => now - at < this.options.limits.senderWindowMs);
-      if (recent.length) this.waited.set(key, recent);
-      else this.waited.delete(key);
+  /**
+   * How long this place may still be waited for. All waits for the principal's places count
+   * towards the limit, so that the agent is held no longer than that. Those that brought no
+   * answer count for the place as well: one dead place leaves time for the others.
+   */
+  private waitLeft(party: Iri, place: string): number {
+    const at = Date.parse(this.options.now());
+    for (const [key, waits] of this.waits) {
+      const recent = waits.filter(
+        (wait) => wait.to === undefined || at - wait.at < this.options.limits.senderWindowMs,
+      );
+      if (recent.length) this.waits.set(key, recent);
+      else this.waits.delete(key);
     }
-    const spent = (this.waited.get(party) ?? []).reduce((sum, { ms }) => sum + ms, 0);
-    return (this.options.maxWaitPerPrincipalMs ?? DEFAULT_MAX_WAIT_MS) - spent;
+    const { maxWaitPerPrincipalMs: limit = DEFAULT_MAX_WAIT_MS } = this.options;
+    const waits = this.waits.get(party) ?? [];
+    const failed = waits.filter((wait) => wait.place === place && !wait.answered);
+    const now = performance.now();
+    // Timers have whole milliseconds, and can end a little early.
+    return Math.floor(
+      Math.min(limit - together(waits, now), limit / 2 - together(failed, now)) - 1,
+    );
   }
 
   private mayAsk(party: Iri, host: string): boolean {
@@ -252,7 +295,8 @@ export class MandateStatusAnswers {
     return true;
   }
 
-  private async mandate(shown: ShownMandate) {
+  /** The mandate as shown, verified. One that has not started can already be withdrawn. */
+  private async mandate(shown: ShownMandate, early = false) {
     if (!shown.mandate) return undefined;
     const at = this.options.now();
     const check = await verifyStatement(shown.mandate, {
@@ -269,7 +313,7 @@ export class MandateStatusAnswers {
       mandate.subject !== shown.actor ||
       mandate.actorKid === undefined ||
       !shown.kids.includes(mandate.actorKid) ||
-      mandateWindowFailure(mandate, at)
+      mandateWindowFailure(mandate, early ? later(at, mandate.validFrom) : at)
     )
       return undefined;
     const statusKey = await statusKeyOf(mandate, shown.kids, this.options.trust);
@@ -310,7 +354,8 @@ export class MandateStatusAnswers {
       !answer ||
       answer.issuer !== of.mandate.issuer ||
       answer.mandate !== of.digest ||
-      !instantAtOrBefore(answer.madeAt, at) ||
+      // A withdrawal counts whatever time of making it states.
+      !(answer.withdrawn || instantAtOrBefore(answer.madeAt, at)) ||
       !instantBefore(at, answer.validUntil)
     )
       return undefined;

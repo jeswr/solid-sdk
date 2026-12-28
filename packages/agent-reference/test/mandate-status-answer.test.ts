@@ -49,8 +49,9 @@ const answerOf = (
 const publish = (over: Partial<MandateStatusAnswer> = {}, by = key) => {
   published = async () => signMandateStatus(by, answerOf(over));
 };
-const checker = () =>
+const checker = (maxWaitPerPrincipalMs?: number) =>
   new MandateStatusAnswers({
+    maxWaitPerPrincipalMs,
     resolver: {
       resolve: (id) => {
         asked.push(id);
@@ -272,6 +273,22 @@ describe("a status answer of mandate-signed 0.2", () => {
       await checker().check({ mandate: undefined, party: sam, actor: agent, kids: [] }, iso(clock)),
     ).toMatchObject({ reason: "representation-invalid" });
     expect(asked).toEqual([]);
+  });
+
+  it("does not hold it against a place that the agent's own principal ended the wait", async () => {
+    const answers = checker(400);
+    const jws = await signMandate(key, mandate);
+    const shown = { mandate: jws, party: sam, actor: agent, kids: ["agent-key-thumbprint"] };
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    published = () => new Promise(() => {});
+    const waiting = answers.check(shown, iso(clock));
+    await pause(150);
+    const done = answers.interrupt();
+    expect(await waiting).toMatchObject({ reason: "lookup-failed" });
+    done();
+    // Otherwise this place would have had 50 ms left of its half.
+    published = () => pause(100).then(() => signMandateStatus(key, answerOf()));
+    expect(await answers.check(shown, iso(clock))).toMatchObject({ ok: true });
   });
 
   it("reads a withdrawal that is handed over directly, and only a withdrawal", async () => {

@@ -27,9 +27,9 @@ import { decodeJws } from "../wire/inspect.js";
 
 const PEER_MANDATE = "_peerMandate:";
 const WITHDRAWN_MANDATE = "_withdrawnMandate:";
-/** Set for a principal with more withdrawals than are kept one by one. */
+/** Set for an agent of a principal with more withdrawals than are kept one by one. */
 const WITHDRAWN_FULL = "_withdrawnMandates:";
-/** How many unexpired withdrawals of one principal are kept one by one. */
+/** How many unexpired withdrawals by one principal for one other agent are kept one by one. */
 const MAX_WITHDRAWN = 64;
 /** How often messages handed over together are asked about, while answers expire meanwhile. */
 const MAX_ROUNDS = 3;
@@ -40,7 +40,7 @@ export const isMandateStatusEntry = (key: string): boolean =>
 
 type KnownMandate = ShownMandate & { readonly digest: string };
 type Needed = { readonly party: Iri; readonly shown?: ShownMandate; readonly own: boolean };
-type Withdrawn = { readonly party: string; readonly validUntil: string };
+type Withdrawn = { readonly for: string; readonly validUntil: string };
 type Status =
   | { readonly refusal: MandateStatusRefusal }
   | {
@@ -97,7 +97,7 @@ export class MandateStatusGate {
       record: (record) => host.record(record),
       withdrawn: {
         has: (digest) => this.isWithdrawn(digest),
-        full: (party) => this.isFull(party),
+        full: (mandate) => this.isFull(mandate),
         add: (digest, mandate) => this.remember(digest, mandate),
       },
     });
@@ -400,22 +400,24 @@ export class MandateStatusGate {
   }
 
   private isWithdrawn(digest: string): boolean {
-    return (
-      this.withdrawing.has(digest) ||
-      this.host.revoked(digest) ||
-      this.host.get(`${WITHDRAWN_MANDATE}${digest}`) !== undefined
-    );
+    return this.withdrawing.has(digest) || this.host.revoked(digest) || this.wasWithdrawn(digest);
   }
 
-  private isFull(party: Iri): boolean {
-    const until = this.host.get(`${WITHDRAWN_FULL}${party}`);
+  /** Whether a withdrawal was recorded here before the mandate became the agent's own. */
+  wasWithdrawn(digest: string): boolean {
+    return this.host.get(`${WITHDRAWN_MANDATE}${digest}`) !== undefined;
+  }
+
+  private isFull(mandate: OwnerMandate): boolean {
+    const until = this.host.get(`${WITHDRAWN_FULL}${grantedTo(mandate)}`);
     return typeof until === "string" && instantBefore(this.host.now(), until);
   }
 
   /**
    * A withdrawn mandate stays withdrawn, across restarts, for as long as it could be shown.
-   * Past the bound none is forgotten: until the last of them ends, no mandate of that
-   * principal counts as in force.
+   * Past the bound none is forgotten: until the last of them ends, no mandate from that
+   * principal for that agent counts as in force. Those for this agent have no bound, because
+   * only its own principal can sign them and they must not stop the mandate it acts under.
    */
   private remember(digest: string, mandate: OwnerMandate): void {
     if (this.host.own()?.digest === digest) {
@@ -424,28 +426,35 @@ export class MandateStatusGate {
     }
     const at = this.host.now();
     const domain = this.host.domain();
+    const agent = grantedTo(mandate);
     let kept = 0;
     for (const [key, value] of Object.entries(domain)) {
       if (key.startsWith(WITHDRAWN_MANDATE)) {
-        const { party, validUntil } = value as Withdrawn;
-        if (!instantBefore(at, validUntil)) delete domain[key];
-        else if (party === mandate.issuer) kept++;
+        const withdrawn = value as Withdrawn;
+        if (!instantBefore(at, withdrawn.validUntil)) delete domain[key];
+        else if (withdrawn.for === agent) kept++;
       } else if (key.startsWith(WITHDRAWN_FULL) && !instantBefore(at, String(value)))
         delete domain[key];
     }
-    if (kept < MAX_WITHDRAWN) {
+    if (this.wasWithdrawn(digest)) return;
+    const { party: issuer, actor: subject } = this.host;
+    if (kept < MAX_WITHDRAWN || agent === grantedTo({ issuer, subject })) {
       this.host.set(`${WITHDRAWN_MANDATE}${digest}`, {
-        party: mandate.issuer,
+        for: agent,
         validUntil: mandate.validUntil,
       });
       return;
     }
-    const full = `${WITHDRAWN_FULL}${mandate.issuer}`;
+    const full = `${WITHDRAWN_FULL}${agent}`;
     const until = domain[full];
     if (typeof until !== "string" || instantBefore(until, mandate.validUntil))
       this.host.set(full, mandate.validUntil);
   }
 }
+
+/** Who gave a mandate to which agent, as one key. */
+const grantedTo = ({ issuer, subject }: Pick<OwnerMandate, "issuer" | "subject">): string =>
+  JSON.stringify([issuer, subject]);
 
 /** What a status is read for: the action a message carries out, or the message itself. */
 const statusKey = (entry: Pick<OutboxEntry, "id" | "intent">): string =>
