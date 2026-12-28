@@ -163,7 +163,7 @@ describe("the records that live runs write", () => {
     ]);
   });
 
-  // Another try of an effect that is known not to have run stands under the same decision.
+  // An effect that is known not to have run is tried again under a decision of its own.
   it.each([
     "completed",
     "not-executed",
@@ -206,6 +206,7 @@ describe("the records that live runs write", () => {
       expect(later.map(({ status, conclusion }) => status ?? conclusion)).toEqual([
         "started",
         "uncertain",
+        ...(found === "completed" ? [] : ["not-executed", "started"]),
         "completed",
       ]);
       expect(execute).toHaveBeenCalledTimes(found === "completed" ? 1 : 2);

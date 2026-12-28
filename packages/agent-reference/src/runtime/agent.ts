@@ -12174,16 +12174,7 @@ export class AgentRuntime {
       payment?.release(approvalRefusal);
       return refused(approvalRefusal);
     }
-    announce(() =>
-      this.record({
-        type: "activity",
-        id: planned.activity,
-        activityType: plan.activityType,
-        ...this.decidedOn(planned),
-        startedAt: this.now(),
-        status: "started",
-      }),
-    );
+    announce(() => this.recordStart(planned));
     const attempting: EffectState = {
       ...planned,
       authorities,
@@ -12276,6 +12267,18 @@ export class AgentRuntime {
       consent: grant.consent,
     });
     this.setDomain(`${key}:${taskId}`, true, taskId);
+  }
+
+  /** That an attempt of an effect starts, in the write of the go that allows it (CORE-E-4). */
+  private recordStart({ activity, activityType }: EffectState): void {
+    this.record({
+      type: "activity",
+      id: activity,
+      activityType,
+      ...this.decided?.about,
+      startedAt: this.now(),
+      status: "started",
+    });
   }
 
   /** What the entries of an effect are about, also after a restart: the action decided on. */
@@ -12551,7 +12554,23 @@ export class AgentRuntime {
             "reconciliation",
           );
         // A payment keeps the reservation of its first attempt.
-        this.outbound.sealEffect(plan.intent, plan.key, plan.params).announce();
+        this.outbound.sealEffect(plan.intent, plan.key, plan.params).announce(() => {
+          // The earlier attempt ends here, unless it gave this result itself.
+          const last = this.ledger
+            .entries()
+            .findLast(({ record: r }) => r.type === "outcome" && r.activity === effect.activity);
+          if (last?.record.conclusion !== result.conclusion)
+            this.record({
+              type: "outcome",
+              activity: effect.activity,
+              ...this.decidedOn(effect),
+              conclusion: result.conclusion,
+              reason: result.reason,
+              method: "reconciliation",
+              at: this.now(),
+            });
+          this.recordStart(effect);
+        });
         if (queryGrant) this.recordDatasetQueryGrant(effect.conversation, queryGrant);
         this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
