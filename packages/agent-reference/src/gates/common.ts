@@ -18,7 +18,6 @@
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
  * text generated from the policy that produced a verdict.
  */
-import { digestOf } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
 import type { LoadedMandate, MandateRule } from "../mechanisms/mandate.js";
 import { vocabularyLabel } from "../model/labels.js";
@@ -126,8 +125,10 @@ export interface ItemTerms {
 }
 
 /**
- * One real admission of a content statement: the task and purpose it was admitted for, and the
- * subject its source was checked against when the statement names none.
+ * One real admission of a content statement: the task it was admitted for, the subject its
+ * source was checked against when the statement names none, and, for the principal's own
+ * admission, the purpose. A peer's delivery records no purpose: what the peer says about it
+ * permits nothing, and the terms on the item decide whether it may be passed on (UC-8, UC-10).
  */
 export interface ContentAdmissionScope {
   readonly task: Iri;
@@ -137,21 +138,30 @@ export interface ContentAdmissionScope {
   readonly origin?: "peer";
 }
 
-/** The most relay scopes that peers' messages may add to one content statement. */
+/** The most deliveries by peers that are kept for one content statement. */
 export const MAX_PEER_CONTENT_SCOPES = 64;
 
+/** Older saved state kept the purpose a peer stated beside its delivery. It is never read. */
+function withoutPeerPurpose({ purpose, ...scope }: ContentAdmissionScope): ContentAdmissionScope {
+  return scope.origin === "peer" || purpose === undefined ? scope : { ...scope, purpose };
+}
+
 /**
- * Add one admission scope. The principal's own scope stands in place of a peer's equal one, and
- * the oldest peer scope gives way at the limit; the principal's own scopes are never dropped.
+ * Add one admission scope. The oldest delivery by a peer gives way at the limit; the
+ * principal's own scopes are never dropped.
  */
 export function addContentScope(
   scopes: readonly ContentAdmissionScope[],
-  scope: ContentAdmissionScope,
+  added: ContentAdmissionScope,
 ): ContentAdmissionScope[] {
-  const key = ({ origin: _origin, ...rest }: ContentAdmissionScope) => digestOf(rest);
-  const equal = scopes.find((prior) => key(prior) === key(scope));
-  if (equal && (!equal.origin || scope.origin)) return [...scopes];
-  const next = [...scopes.filter((prior) => prior !== equal), scope];
+  const scope = withoutPeerPurpose(added);
+  const equal = (prior: ContentAdmissionScope) =>
+    prior.task === scope.task &&
+    prior.purpose === scope.purpose &&
+    prior.sourceSubject === scope.sourceSubject &&
+    prior.origin === scope.origin;
+  if (scopes.some(equal)) return [...scopes];
+  const next = [...scopes, scope];
   const peers = next.filter((prior) => prior.origin === "peer");
   return peers.length > MAX_PEER_CONTENT_SCOPES ? next.filter((prior) => prior !== peers[0]) : next;
 }
@@ -159,13 +169,17 @@ export function addContentScope(
 /**
  * Every admission scope recorded for a content statement. The earlier single-scope shape
  * reads as one scope with the fact's admitted purpose; facts saved before content admission
- * was recorded fall back to the delivery that admitted them. A recorded `*` task is never a
- * scope.
+ * was recorded fall back to the delivery that admitted them. A purpose saved with a peer's
+ * delivery is dropped, whatever the shape. A recorded `*` task is never a scope.
  */
 export function contentScopesOf(fact: AdmittedFact): readonly ContentAdmissionScope[] {
   const admission = fact.contentAdmission;
-  if (admission?.scopes) return admission.scopes;
-  const purpose = fact.admittedPurpose ? { purpose: fact.admittedPurpose } : {};
+  if (admission?.scopes) return admission.scopes.reduce(addContentScope, []);
+  const purpose = fact.admittingDelivery
+    ? { origin: "peer" as const }
+    : fact.admittedPurpose
+      ? { purpose: fact.admittedPurpose }
+      : {};
   if (admission?.task !== undefined)
     return admission.task === "*"
       ? []

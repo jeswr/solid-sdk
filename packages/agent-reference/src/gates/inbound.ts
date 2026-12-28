@@ -3277,14 +3277,14 @@ export class InboundGate {
     };
   }
 
-  /** The relay scopes a peer's message adds once it is admitted, for the runtime to record. */
+  /** The deliveries of content a peer's message adds once admitted, for the runtime to record. */
   peerContent(
     claims: readonly Claim[],
     subject: Iri | undefined,
-    need: { purpose?: Iri; taskId?: string },
+    need: { taskId?: string },
   ): PeerContent[] {
     return claims.flatMap((c) => {
-      const scope = this.contentScope(c, subject, need);
+      const scope = this.contentScope(c, subject, { taskId: need.taskId });
       if (typeof c.contentDigest !== "string" || !scope) return [];
       const digest = digestOf(c);
       return [{ id: c.id ?? digest, digest, scope: { ...scope, origin: "peer" as const } }];

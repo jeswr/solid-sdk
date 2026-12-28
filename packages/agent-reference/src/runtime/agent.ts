@@ -159,6 +159,7 @@ import {
   type AdmittedFact,
   alternativeInstalled,
   CHECK_CLAUSE,
+  type ContentAdmissionScope,
   type ContextItem,
   contentScopesOf,
   defaultName,
@@ -14059,13 +14060,14 @@ export class AgentRuntime {
     const releaseTask = this.options.gates?.taskId ?? conv.id;
     if (relayedParts.length && !released.ok) this.refusePurposeConflict(message.id);
     // Each scope comes from one real admission (`contentScopesOf` reads the earlier shapes).
+    // A peer's delivery shows only that the statement was admitted for a task: whether it may
+    // go to this recipient for this purpose is for the item's own terms, which the outbound
+    // gate requires to permit sharing by name (UC-8, UC-10).
+    const coversPurpose = (scope: ContentAdmissionScope) =>
+      scope.origin === "peer" ||
+      (scope.purpose !== undefined && scope.purpose === purposeOfRelease);
     const releaseScopes = (fact: AdmittedFact) =>
-      contentScopesOf(fact).filter(
-        (scope) =>
-          scope.task === releaseTask &&
-          scope.purpose !== undefined &&
-          scope.purpose === purposeOfRelease,
-      );
+      contentScopesOf(fact).filter((scope) => scope.task === releaseTask && coversPurpose(scope));
     // A pod grant replaces credentials with pointers, so relayed content never takes that path.
     if (relayedParts.length && opts.intent?.parameters.access !== undefined)
       refuseBinding("evidence-invalid");
@@ -14141,11 +14143,7 @@ export class AgentRuntime {
         const fitness = this.inbound.statementFitness(quality, this.now());
         if (fitness.verdict !== "pass") refuseBinding(fitness.reason ?? "evidence-invalid");
         const scopes = contentScopesOf(fact);
-        if (
-          scopes.length &&
-          !scopes.some((each) => each.purpose !== undefined && each.purpose === purposeOfRelease)
-        )
-          refuseBinding("purpose-not-permitted");
+        if (scopes.length && !scopes.some(coversPurpose)) refuseBinding("purpose-not-permitted");
         if (!scope) refuseBinding("excessive-scope");
         if (claim.derivation) {
           // A derived statement can inherit source authority from its inputs.
