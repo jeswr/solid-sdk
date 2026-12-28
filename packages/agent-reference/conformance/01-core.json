@@ -421,7 +421,7 @@
         "mortgage-main--mirror-unreachable--accountability-pod-mirror.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on what is established before an action is taken through CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-5 and CORE-OUT-9, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-2, CORE-OUT-3, CORE-OUT-4 and CORE-OUT-9 remain; the record verifier also finds that the one message-out entry is written before the decision to send, so no entry after dispatch records the result."
+      "note": "The engine meets this outcome obligation on what is established before an action is taken through CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-5 and CORE-OUT-9, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-2, CORE-OUT-3, CORE-OUT-4 and CORE-OUT-9 remain; after the decision to send, the record says that the message left for the outbox and is queued, and no entry says whether the carrier delivered it."
     },
     {
       "id": "CORE-E-13",
@@ -788,7 +788,7 @@
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "On the main path of the ten reviewed recordings (conformance/core-permitted-reasons.json), the record verifier (scripts/check-core.mjs --records) finds that a decision to send names the message while most of its questions, and any hold and answer, name only the action it carries out, that every message-out entry gives the digest of the message object while its decision gives that of the document sent, and that activity entries name no subject. The executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
+      "note": "On the main path of the ten reviewed recordings (conformance/core-permitted-reasons.json), the record verifier (scripts/check-core.mjs --records) finds that a decision to send names the message while most of its questions, and any hold and answer, name only the action it carries out. No entry says which action a message carries. The executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
       "bead": "sst-ans.44"
     },
     {
@@ -810,7 +810,7 @@
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "Entries for questions and outcomes carry the time, the message or action digest, the question, its result, the reason, the rule and the configuration, but the record verifier finds no question, result, reason, rule or configuration on message-out entries and, except for a result, on activity entries, and no subject on activity entries. An outcome entry of an activity takes these from the decision that released it (test/live-records.test.ts)."
+      "note": "Entries for questions and outcomes carry the time, the message or action digest, the question, its result, the reason, the rule and the configuration, and the entries for a request, an answer, an action and its result take these from the decision they follow from (test/live-records.test.ts). That test runs six scenarios. The other scenarios are not checked against this clause."
     },
     {
       "id": "CORE-R-3",

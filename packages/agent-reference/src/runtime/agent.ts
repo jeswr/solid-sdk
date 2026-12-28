@@ -11621,6 +11621,14 @@ export class AgentRuntime {
       return refused(approvalRefusal);
     }
     this.markApprovalConsumed(plan.intent, true)?.();
+    this.record({
+      type: "activity",
+      id: planned.activity,
+      activityType: plan.activityType,
+      ...this.decidedOn(planned),
+      startedAt: this.now(),
+      status: "started",
+    });
     const attempting: EffectState = {
       ...planned,
       authorities,
@@ -12976,6 +12984,30 @@ export class AgentRuntime {
       ),
       reason: decision === "approve" ? "approval-given" : "approval-denied",
     };
+  }
+
+  /**
+   * A message that went out, and how that came out (CORE-R-1). The decision is in the record by
+   * then, so a row that cannot be written does not call the message back. The outbox is as far as
+   * this agent acts. What the carrier does shows in later entries.
+   */
+  private recordSent(message: Iri): void {
+    if (this.decided?.outcome !== "go") return;
+    const { about } = this.decided;
+    const at = this.now();
+    try {
+      this.recordEnding({
+        type: "activity",
+        id: message,
+        activityType: "message-release",
+        ...about,
+        startedAt: at,
+        status: "started",
+      });
+      this.recordEnding({ type: "outcome", activity: message, ...about, conclusion: "queued", at });
+    } catch {
+      // The record says at the next write that it cannot be written.
+    }
   }
 
   private takeNamedApprovalQuestion(digest: string) {
@@ -15027,6 +15059,7 @@ export class AgentRuntime {
         release?.announce();
         if (publication && !publication.recorded)
           throw new Error("The outbound release decision was not recorded");
+        if (publication) this.recordSent(entry.id);
       } finally {
         this.releasePublication = undefined;
         if (publication && !publication.recorded) delete this.state.outbox[entry.id];
@@ -15257,6 +15290,7 @@ export class AgentRuntime {
         announceReference = () => {
           recordDelivery();
           announce(() => recordApprovalConsumption?.());
+          this.recordSent(message.id);
         };
       }
       this.gateMemory.rememberIdentifiers(message.conversation, message);

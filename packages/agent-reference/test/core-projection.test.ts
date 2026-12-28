@@ -1303,12 +1303,9 @@ describe("permitted reasons", () => {
       for (const { entries, head } of main.records?.values() ?? []) {
         const { clauses, findings } = verifyCoreRecord(entries, head);
         expect(clauses["CORE-R-3"]).toBe("holds");
-        // A decision about a message rests on questions about the action it carries out, and the
-        // entry for the message sent gives another digest. CORE-R-2 and CORE-E-4 do not hold yet
-        // either: see conformance/01-core.json.
-        const missing = findings.filter(({ clause }) => clause === "CORE-R-1");
-        expect([...new Set(missing.map(({ problem }) => problem))].sort()).toEqual([
-          "digest-differs",
+        // A decision about a message rests on questions about the action it carries out. No entry
+        // can say so yet.
+        expect([...new Set(findings.map(({ problem }) => problem))]).toEqual([
           "question-elsewhere",
         ]);
       }
