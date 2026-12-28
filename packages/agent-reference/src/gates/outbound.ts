@@ -3812,6 +3812,10 @@ export class OutboundGate {
       this.stopPurposeConflict(digest, verdicts);
       return finish("stop", "purpose-not-permitted");
     }
+    // Statements whose use only the principal can decide. The question waits until every part of
+    // the message was checked, because one that may not go stops it (CORE-C-3a).
+    const undecided = new Map<string, string>();
+    let askReason: "approval-required" | "context-not-clear" | undefined;
     // Checked before every question: no approval can raise this budget (CORE-C-3a).
     const stopOverBudget = () =>
       opts.budgetExceeded && !opts.approved && !this.budgetApprovalAllowed(intent)
@@ -3819,8 +3823,6 @@ export class OutboundGate {
         : undefined;
     // Brief 31 §2.1: an undecided use of the principal's own statement is held for them.
     const holdForPrincipal = (what: string) => {
-      const over = stopOverBudget();
-      if (over) return over;
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
       this.decide(
@@ -4284,8 +4286,10 @@ export class OutboundGate {
             },
             release,
           );
-          if (release.asked) return holdForPrincipal(fact.label);
-          if (blocked) {
+          if (release.asked) {
+            undecided.set(fact.id, fact.label);
+            askReason ??= "approval-required";
+          } else if (blocked) {
             this.decide("stop", "The actual credential's terms prohibit release.", blocked);
             return finish("stop", blocked);
           }
@@ -4565,21 +4569,23 @@ export class OutboundGate {
         this.verdict(verdicts, digest, "data-terms", "pass", "The context rule permits this text.");
       }
     }
+    if (askAboutText) askReason ??= "context-not-clear";
     // Actual relayed statements are checked even when the core supplied no action intent.
     const carried = this.principalDataIn(message);
-    let alsoAsks = false;
-    if (!opts.intent && carried.length > 0) {
-      const ids = (message.evidence ?? [])
-        .filter((e) => e.role === "credential")
-        .map((e) => {
-          try {
-            return e.format === "origin-hosted"
-              ? (this.deps.gate.originHosted?.claim(e.value)?.string("id") ?? "unknown")
-              : String(unverifiedEvidenceClaim(e).id);
-          } catch {
-            return "unknown";
-          }
-        });
+    const ids = (message.evidence ?? [])
+      .filter((e) => e.role === "credential")
+      .map((e) => {
+        try {
+          return e.format === "origin-hosted"
+            ? (this.deps.gate.originHosted?.claim(e.value)?.string("id") ?? "unknown")
+            : String(unverifiedEvidenceClaim(e).id);
+        } catch {
+          return "unknown";
+        }
+      })
+      // What the principal has to decide was found necessary above, and has its verdict.
+      .filter((id) => !undecided.has(id));
+    if (!opts.intent && carried.length > 0 && (ids.length > 0 || undecided.size === 0)) {
       const items = ids.map((id) => this.deps.memory.facts.get(id));
       const reason = !needed
         ? "missing-context"
@@ -4598,10 +4604,10 @@ export class OutboundGate {
       const termsReason =
         reason ??
         this.dataTerms(verdicts, digest, { ...intent, parameters: { evidence: ids } }, release);
-      // A statement that may not go stops the message, so nobody is asked about its text either
-      // (CORE-C-3a). One question covers both otherwise.
-      if (release.asked && !askAboutText) return holdForPrincipal(listWords(carried));
-      if (termsReason && !release.asked) {
+      if (release.asked) {
+        for (const [i, id] of ids.entries()) undecided.set(id, items[i]?.label ?? id);
+        askReason ??= "approval-required";
+      } else if (termsReason) {
         this.decide(
           "stop",
           "The message's disclosure is not permitted; nothing leaves.",
@@ -4609,7 +4615,8 @@ export class OutboundGate {
         );
         return finish("stop", termsReason);
       }
-      alsoAsks = release.asked === true;
+    } else if (undecided.size > 0) {
+      // The question about these statements is all that is left to decide.
     } else if (askAboutText) {
       // The question about the text is all that is left to decide.
     } else if (!opts.intent && bodyHasPersonalData) {
@@ -4655,21 +4662,22 @@ export class OutboundGate {
       this.decide(
         "ask-principal",
         "The task context is not clear for this text, recipient and purpose.",
-        "context-not-clear",
+        askReason,
       );
       this.emit({
         part: "principal",
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
-        reason: "context-not-clear",
+        reason: askReason,
         chat: {
           who: "agent",
-          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}${alsoAsks ? `\nIt goes with ${listWords(carried)}. No rule in your mandate decides that use.` : ""}`,
+          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}${undecided.size > 0 ? `\nIt goes with ${listWords([...undecided.values()])}. No rule in your mandate decides that use.` : ""}`,
         },
         caption: `The text is held before release; approval binds message digest ${digest}.`,
       });
-      return finish("ask-principal", "context-not-clear");
+      return finish("ask-principal", askReason);
     }
+    if (undecided.size > 0) return holdForPrincipal(listWords([...undecided.values()]));
     if (opts.budgetExceeded && !opts.approved)
       return finish(this.holdBudget(intent, digest, verdicts, true), "budget-exceeded");
     if (!opts.intent)

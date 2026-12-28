@@ -671,6 +671,138 @@ it("checks a message carrying principal data against its declared purpose even w
   });
 });
 
+// CORE-C-3a: only Sam can decide the use of his own statement, and he is asked only once nothing
+// else in the message stops it.
+describe("a statement only the principal can decide on", () => {
+  const own = (n: number, more: object = {}) => ({
+    id: `urn:test:own:${n}`,
+    issuer: SAM.party,
+    subject: SAM.party,
+    claimType: "balance",
+    value: n,
+    ...more,
+  });
+  type Claim = ReturnType<typeof own>;
+  const check = (
+    claims: readonly Claim[],
+    change: (memory: GateMemory) => void = () => undefined,
+    { note = {}, budgetExceeded = false }: { note?: object; budgetExceeded?: boolean } = {},
+  ) => {
+    const { gate, memory, recorder } = fixture(true, PURPOSE, {
+      configuration: {
+        ...BASELINE,
+        layers: { ...BASELINE.layers, "usage-control": "human-approval" },
+      },
+    });
+    for (const claim of claims)
+      memory.facts.set(claim.id, {
+        id: claim.id,
+        digest: digestOf(claim),
+        label: `statement ${claim.value}`,
+        ...factProvenance(SAM.party, []),
+        subject: SAM.party,
+        claimType: "balance",
+      });
+    change(memory);
+    const message = {
+      ...receipt(),
+      body: { ...(receipt().body as object), observed: note },
+      evidence: claims.map((claim) => ({
+        role: "credential",
+        format: "jws-compact",
+        value: `header.${Buffer.from(JSON.stringify(claim)).toString("base64url")}.signature`,
+      })),
+    } as unknown as AnyMessage;
+    const result = gate.checkMessage(message, { operation: OP.id, budgetExceeded });
+    const asked = recorder.events().filter((e) => e.kind === "ask-principal");
+    return { result, asked, events: recorder.events() };
+  };
+  const edit =
+    (id: string, change: object) =>
+    (memory: GateMemory): void => {
+      memory.facts.set(id, { ...required(memory.facts.get(id)), ...change });
+    };
+
+  it("asks once about all of them", () => {
+    const { result, asked, events } = check([own(1), own(2)]);
+    expect(result).toMatchObject({
+      outcome: "ask-principal",
+      reason: "approval-required",
+      undecidedUse: true,
+    });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.chat?.text).toContain("statement 1 and statement 2");
+    // Each has one verdict about its use.
+    expect(events.filter((e) => e.check === "data-terms").map((e) => e.verdict)).toEqual([
+      "ask-principal",
+      "ask-principal",
+    ]);
+  });
+
+  it("asks one question that also covers a text", () => {
+    const { result, asked } = check([own(1)], undefined, {
+      note: { arbitrary: [{ nested: "Balance: 31400" }] },
+    });
+    // The first verdict that asks gives the reason. The text still needs the mandate's approval.
+    expect(result).toMatchObject({ outcome: "ask-principal", reason: "approval-required" });
+    expect(result).not.toHaveProperty("undecidedUse");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ reason: "approval-required" });
+    expect(asked[0]?.chat?.text).toMatch(/Balance: 31400\nIt goes with statement 1\./);
+  });
+
+  it.each([
+    [
+      "its own bytes were altered",
+      [own(1)],
+      edit(own(1).id, { digest: digestOf(own(1, { value: 9 })) }),
+      "evidence-invalid",
+    ],
+    [
+      "a later one was altered",
+      [own(1), own(2)],
+      edit(own(2).id, { digest: digestOf(own(9)) }),
+      "evidence-invalid",
+    ],
+    [
+      "a later one has terms that forbid it",
+      [own(1), own(2)],
+      edit(own(2).id, { terms }),
+      "purpose-not-permitted",
+    ],
+    [
+      "a later one is not needed",
+      [own(1), own(2)],
+      edit(own(2).id, { claimType: "health" }),
+      "excessive-scope",
+    ],
+    [
+      "a later one was never admitted",
+      [own(1), own(2, { issuer: BANK.party })],
+      (memory: GateMemory): void => {
+        memory.facts.delete(own(2).id);
+      },
+      "evidence-invalid",
+    ],
+  ] as const)("does not ask when %s", (_, claims, change, reason) => {
+    const { result, asked } = check(claims, change);
+    expect(result).toMatchObject({ outcome: "stop", reason });
+    expect(asked).toEqual([]);
+  });
+
+  it("does not ask when a budget stops the message anyway", () => {
+    const mayRaise = vi.spyOn(
+      OutboundGate.prototype as unknown as { budgetApprovalAllowed(): boolean },
+      "budgetApprovalAllowed",
+    );
+    mayRaise.mockReturnValue(false);
+    const { result, asked } = check([own(1)], undefined, { budgetExceeded: true });
+    mayRaise.mockRestore();
+    expect(result).toMatchObject({ outcome: "stop", reason: "budget-exceeded" });
+    expect(asked).toEqual([]);
+  });
+});
+
 it("cannot form a commitment from prose or omit the mandate on a consequential message", () => {
   const { gate } = fixture();
   const accept = {
