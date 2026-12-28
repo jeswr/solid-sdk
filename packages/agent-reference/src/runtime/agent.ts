@@ -15660,22 +15660,32 @@ export class AgentRuntime {
         recorded: false,
         trace: [],
       };
-      const { pendingPodGrants } = this.state;
       const seen = answered ? this.state.seen[answered] : undefined;
       // The message can go out from here, so this is the last part of the final write.
       const commit = () => {
         if (!publication.recorded)
           throw new Error("The outbound release decision was not recorded");
-        this.state.outbox[entry.id] = entry;
         // Link a committed response before handing its trace to the presentation sink.
-        if (answered && seen && !seen.responses.includes(message.id))
-          this.state.seen[answered] = { ...seen, responses: [...seen.responses, message.id] };
-        if (!opened) return;
-        // Open access stays under cleanup until the delivery that needs it is saved.
-        const kept = { ...pendingPodGrants };
-        for (const { pointer } of opened) delete kept[pointer.id];
-        this.state.pendingPodGrants = kept;
-        this.writing(() => this.saveState());
+        const linked =
+          answered && seen && !seen.responses.includes(message.id)
+            ? { [answered]: { ...seen, responses: [...seen.responses, message.id] } }
+            : {};
+        if (opened) {
+          // Open access stays under cleanup until the delivery that needs it is saved. The message
+          // is saved before anything can see it.
+          const pendingPodGrants = { ...this.state.pendingPodGrants };
+          for (const { pointer } of opened) delete pendingPodGrants[pointer.id];
+          this.writing(() =>
+            this.saveState({
+              pendingPodGrants,
+              outbox: { ...this.state.outbox, [entry.id]: entry },
+              seen: { ...this.state.seen, ...linked },
+            }),
+          );
+          this.state.pendingPodGrants = pendingPodGrants;
+        }
+        this.state.outbox[entry.id] = entry;
+        Object.assign(this.state.seen, linked);
       };
       this.releasePublication = publication;
       try {
@@ -15686,11 +15696,6 @@ export class AgentRuntime {
         this.releasePublication = undefined;
         // The go is recorded, so the message goes out whatever fails from here.
         if (publication.recorded) staged = false;
-        else {
-          delete this.state.outbox[entry.id];
-          if (answered && seen) this.state.seen[answered] = seen;
-          this.state.pendingPodGrants = pendingPodGrants;
-        }
       }
       for (const present of publication.trace) present();
       return out;
@@ -16832,10 +16837,11 @@ export class AgentRuntime {
     return this.ledger.reloaded !== undefined ? this.ledger.head() : this.state.ledgerAuditHead;
   }
 
-  private saveState(): void {
+  /** Save the state, with `changes` that become visible in it only after the save. */
+  private saveState(changes?: Pick<RuntimeState, "outbox" | "pendingPodGrants" | "seen">): void {
     const head = this.auditHeadToSave();
     if (head) this.state.ledgerAuditHead = head;
-    const saved = copyData(this.state);
+    const saved = copyData({ ...this.state, ...changes });
     this.store.save(saved);
     if (this.hasRecordMirror) this.savedState = saved;
     this.captureSavedApprovals();
