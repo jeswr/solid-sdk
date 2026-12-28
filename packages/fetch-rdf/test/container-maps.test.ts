@@ -199,6 +199,31 @@ describe("JSON-LD map containers keep every entry", () => {
       "a type map nested the same way",
       { byType: { "urn:t:1": [{ x: 1 }], "urn:t:2": { x: 2, own: { c: { x: 3 } } } } },
     ],
+    // Contexts are read before nodes, wherever the document has them.
+    [
+      "entries with a local context and nothing else",
+      {
+        byId: { "urn:n:1": { "@context": { x: "urn:x" } }, "urn:n:2": { x: 1 } },
+        own: { a: { "@context": { x: "urn:x" } } },
+      },
+    ],
+    [
+      "a local context after an array in the parent",
+      { x: [1, 2], own: { a: { x: 3, "@context": { x: "urn:x" } } } },
+    ],
+    [
+      "a local context after an array",
+      { own: { a: { id: "urn:n:1", x: [1, 2], "@context": { x: "urn:x" } } } },
+    ],
+    [
+      "local contexts in an array entry and in a nested map",
+      {
+        own: {
+          a: [{ x: [1, 2], "@context": { x: "urn:x" } }, { x: 3 }],
+          b: { p: [{ x: 4 }], own: { c: { x: [5], "@context": { x: "urn:y" } } }, x: 6 },
+        },
+      },
+    ],
     [
       "a map in a node after a language map",
       { label: { en: ["one"] }, p: { x: 1, noted: { a: { x: 2 } } } },
@@ -215,7 +240,9 @@ describe("JSON-LD map containers keep every entry", () => {
     const some = <T>(make: () => T) => Array.from({ length: 1 + pick(3) }, make);
     const terms = ["own", "ownSet", "noted", "byId", "byType", "label", "tasks", "p"];
     const node = (depth: number): Json => {
-      const out: Json = { x: serial++ };
+      const local = pick(4) === 0 && { "@context": { x: `urn:x:${pick(3)}` } };
+      const first = pick(2) === 0;
+      const out: Json = { ...(first && local), x: pick(3) ? serial++ : [serial++, serial++] };
       if (depth === 0) return out;
       for (const name of some(() => terms[pick(terms.length)] as string)) {
         const items = () => (pick(2) ? some(() => node(depth - 1)) : node(depth - 1));
@@ -224,9 +251,13 @@ describe("JSON-LD map containers keep every entry", () => {
         else if (name === "p") out[name] = items();
         else out[name] = Object.fromEntries(some(() => [`urn:k:${serial++}`, items()]));
       }
+      if (!first) Object.assign(out, local);
       return out;
     };
-    for (let round = 0; round < 60; round++) await expectExpansion(node(3));
+    for (let round = 0; round < 60; round++) {
+      const { "@context": _, ...body } = node(3);
+      await expectExpansion(body);
+    }
   });
 });
 

@@ -258,6 +258,10 @@ try {
 JSON-LD map containers (`@index` with or without an index property, `@id`, `@type` and
 `@language`) keep every entry. One combination is refused with an `RdfFetchError`: an array
 of graphs under one key of a `@graph` and `@index` container that has an index property.
+Known differences from JSON-LD 1.1, which the parser does not report: a map container inside
+a `@graph` container puts what its entries say in the default graph; a type-scoped context is
+not carried into the entries of `@index` and `@id` maps; a property-scoped context is not
+applied again where its property nests in itself; and an empty node can be dropped.
 
 Anything else throws. We deliberately do not pull in `rdf-parse`: it
 ships every RDF serialisation we don't need for Solid and complicates
