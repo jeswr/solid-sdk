@@ -425,18 +425,42 @@ it.each([
   expect(observation.message.textBody.trim()).toBe(text);
 });
 
-it("bounds discovery by carrier-bearing leaves, including JSON-LD scripts in HTML", () => {
-  const json = '{"@type":"Person"}';
+it("bounds discovery by carrier-bearing leaves, and never counts ordinary JSON-LD", () => {
+  const person = '{"@type":"Person"}';
+  const copy = envelope(signed().compactJws);
+  const script = (block: string) => `<script type="application/ld+json">${block}</script>`;
   const leaf = (type: string, body: string) => ["--parts", `Content-Type: ${type}`, "", body];
-  const parts = [
-    'Content-Type: multipart/mixed; boundary="parts"',
-    "",
-    ...Array.from({ length: 11 }, () => leaf("application/ld+json", json)).flat(),
-    ...leaf("text/html", `<script type="application/ld+json">${json}</script>`.repeat(2)),
+  const mail = (...leaves: string[][]) =>
+    ['Content-Type: multipart/mixed; boundary="parts"', "", ...leaves.flat(), "--parts--"].join(
+      "\r\n",
+    );
+  // The legacy parser returns no blocks, so only this scan decides.
+  const scanned = {
+    ...config,
+    ownAccounts: new Set<string>(),
+    parseEmail: (raw: string | Uint8Array) => ({ ...parseEmail(raw), jsonLdBlocks: undefined }),
+  };
+  const ordinary = [
+    ...Array.from({ length: 13 }, () => leaf("text/html; charset=utf-8", script(person))),
+    ...Array.from({ length: 13 }, () => leaf("application/ld+json", person)),
   ];
-  expect(inspectEmail([...parts, "--parts--"].join("\r\n"), config).parity).toBe("none");
-  const over = [...parts, ...leaf("application/ld+json", json), "--parts--"].join("\r\n");
-  expect(() => inspectEmail(over, config)).toThrow("incomplete structured-copy extraction");
+  expect(inspectEmail(mail(...ordinary), config).parity).toBe("none");
+  const carriers = [
+    ...Array.from({ length: 12 }, () => leaf("application/ld+json", copy)),
+    leaf("text/html; charset=utf-8", script(copy).repeat(2)),
+  ];
+  // Thirteen leaves with a signed copy are refused by this count, before full parsing is.
+  expect(() => inspectEmail(mail(...carriers), scanned)).toThrow(
+    "incomplete structured-copy extraction",
+  );
+  // One conflicting carrier among many ordinary descriptions is still found.
+  const other = envelope(signed({ ...message, id: "urn:other" }).compactJws);
+  expect(() =>
+    inspectEmail(
+      mail(...ordinary, leaf("application/ld+json", copy), leaf("text/html", script(other))),
+      scanned,
+    ),
+  ).toThrow("conflicting structured copies");
 });
 
 it("refuses an oversized MIME part when it is the only signed copy", () => {

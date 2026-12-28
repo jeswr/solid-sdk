@@ -1593,6 +1593,53 @@ it.each(["admit", "refuse"])("replays an inbound %s without suite staging", asyn
   }
 });
 
+it("replays a decision for a check that stopped right after the reference runtime committed", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const crash = new Error("process stopped");
+  const { receive, commitBindingEvent } = AgentRuntime.prototype;
+  let stopped = false;
+  const received = vi.spyOn(AgentRuntime.prototype, "receive").mockImplementation(async function (
+    this: AgentRuntime,
+    ...args
+  ) {
+    await receive.apply(this, args);
+    stopped = true;
+    throw crash;
+  });
+  const writes = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(function (this: AgentRuntime, record) {
+      return stopped ? Promise.reject(crash) : commitBindingEvent.call(this, record);
+    });
+  try {
+    await expect(gate.check(input)).rejects.toThrow("Inbound gate could not record the check");
+  } finally {
+    received.mockRestore();
+    writes.mockRestore();
+    await gate.close();
+  }
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  const rows = readLedgerSegment(join(o.directory, "ledger.jsonl")).map(({ record }) => record);
+  // The runtime admitted the message; the suite staged nothing after it.
+  expect(rows).toContainEqual(expect.objectContaining({ type: "message-in" }));
+  expect(rows.filter(({ type }) => type === "suite-gate-result")).toEqual([]);
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { direction: "in", outcome: "refuse", reason: "indeterminate", messageDigest },
+    ]);
+    expect(await reopened.check(input)).toMatchObject({ reason: "result-uncertain" });
+  } finally {
+    await reopened.close();
+  }
+});
+
 it("records the raw digest before the first verdict write after reference admission", async () => {
   const o = options();
   const { peer, gate: memory } = await createTestGate();

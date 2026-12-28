@@ -7,6 +7,7 @@ import { assertEmailAddress, assertFooter, type EmailConfig, inspectEmail } from
 import { ChannelParseError, ResponseSizeRefusedError } from "./errors.js";
 import {
   DELTA_INITIAL,
+  deletedMessage,
   deltaLink,
   expiredDeltaState,
   GraphMimeSizeRefusedError,
@@ -156,6 +157,17 @@ export function createGraphMailReader(options: GraphMailReaderOptions): ChannelB
               tokens,
               "read",
             );
+            // Deleted after it was listed: there is nothing left to read. Record that, and go on
+            // to later mail.
+            if (await deletedMessage(response)) {
+              refusals.push({
+                id,
+                digest: digestOf(["graph-mail", ref.id, id]),
+                reason: "malformed",
+              });
+              state.pending.shift();
+              continue;
+            }
             raw = await mimeBody(response);
           } catch (error) {
             let digest: string;

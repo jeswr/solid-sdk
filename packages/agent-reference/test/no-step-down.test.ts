@@ -558,6 +558,10 @@ it("restores the newest distinct legacy evictions and resolves an unknown floor 
       evicted: true,
     }),
   );
+  // One approval sets the floor for later conversations, so the question has to say so.
+  expect(f.trace.events().findLast(({ kind }) => kind === "ask-principal")?.chat?.text).toContain(
+    `later conversations with ${sender.party} at ${CONFIG_ED25519} will not ask you again`,
+  );
   const held = required(runtime.pendingApprovals()[0]);
   expect(
     await runtime.submitApproval(
