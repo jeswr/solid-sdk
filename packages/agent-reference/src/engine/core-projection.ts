@@ -4,6 +4,12 @@
  * showed to other parties, with no check, gate or verdict in it. A trace does not carry
  * everything the projection needs, so `gaps` names each thing that could not be read. A
  * projection with gaps is not evidence for a claim to Answerable Core.
+ *
+ * One rule links events. Each is linked when it occurs, to what the trace has shown by then. What
+ * an event states about its subject has to match exactly. An event that states nothing belongs to
+ * the one thing in hand: the message its run of the gate took in, or the one hold that waits for a
+ * question. Where that leaves no subject or more than one, the event is linked to nothing, so a
+ * reason it might have explained is `not-shown`.
  */
 import { digestOf } from "../core/canonical.js";
 import { configurationById } from "../profile/configurations.js";
@@ -44,6 +50,9 @@ export interface ProjectedAction {
 export interface ProjectedOutcome {
   readonly subject: SubjectKey;
   readonly outcome: readonly string[];
+  /** For an identical copy that was not evaluated again: the delivery whose answer stands
+   * (CORE-IN-2a). It has no outcome of its own. */
+  readonly repeats?: SubjectKey;
 }
 
 export interface ProjectedApproval {
@@ -63,7 +72,7 @@ export interface ProjectedReason {
 }
 
 export const PROJECTION_GAPS = [
-  /** A message was sent or received and the trace gives nothing of it. */
+  /** A message was sent, received or decided on and the trace gives nothing of it. */
   "no-packet",
   /** A part of a message sent or received is present and its content is not in the trace. */
   "part-content",
@@ -75,8 +84,10 @@ export const PROJECTION_GAPS = [
   "hold-open",
   /** A key in the content that the scenario does not name. It compares as itself. */
   "unnamed-key",
-  /** A decision names neither a message nor an action. */
+  /** A decision names no message or action, or one that could be either of two. */
   "unplaced-decision",
+  /** A question to a person, or the answer, names no one thing that waits for a person. */
+  "unplaced-approval",
   /** A message was received and the trace has no outcome for it. */
   "no-outcome",
   /** An outcome or a reply that has to explain itself carries no reason code. */
@@ -123,29 +134,45 @@ const PROOF_VALUES = new Set([
 ]);
 const KEY_MEMBERS = new Set(["actorKid", "jkt", "kid"]);
 
-/** A question the run left open, with the message or action the check was about. */
-interface OpenQuestion {
-  readonly code: string;
-  readonly messageId?: string;
-  readonly messageDigest?: string;
+/** A check, linked to its message or action when it was made. */
+interface Checked {
+  /** The code of a question left open, or nothing where the check passed. */
+  readonly open?: string;
+  readonly message?: Subject;
   readonly actionDigest?: string;
-  /** For a check that names no subject: the message the same run of the gate last took in. */
-  readonly received?: Subject;
+}
+
+interface Approval {
+  rule?: string;
+  reply?: "approve" | "deny";
+  /** The digest the person was asked to approve, once a question gave it. */
+  request?: string;
+  asked: boolean;
 }
 
 interface Subject {
   readonly agent: string;
   readonly first: number;
-  /** The position in the trace of the last decision about it. */
-  decided?: number;
+  /** It is a message that arrived, not an action. */
+  readonly delivered: boolean;
   key: SubjectKey;
   readonly outcome: string[];
   scope?: TraceEvent["actionScope"];
   /** A held subject waits for its second outcome. */
   open: boolean;
-  approvals: { rule?: string; reply?: "approve" | "deny" }[];
+  readonly approvals: Approval[];
   readonly reasons: Omit<ProjectedReason, "subject">[];
-  notEstablished: Set<string>;
+  notEstablished: readonly string[];
+}
+
+/** One arrival of a message. */
+interface Delivery {
+  readonly subject: Subject;
+  readonly event: TraceEvent;
+  readonly id?: string;
+  readonly digest?: string;
+  /** The first arrival of the same content under the same identifier. */
+  readonly repeats?: Delivery;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -173,60 +200,155 @@ export function projectCore(
     return `${name}-${next}`;
   };
 
-  const sent: { key: SubjectKey; event: TraceEvent }[] = [];
+  const sent: { key: SubjectKey; event: TraceEvent; notEstablished: readonly string[] }[] = [];
   const received: Delivery[] = [];
   const actions = new Map<string, Subject[]>();
-  /** The questions open since the last decision, per agent, gate and run of the gate. A run whose
-   * checks all passed has an empty list. */
-  const checks = new Map<string, OpenQuestion[]>();
-  /** The last subject held for a person, per agent. */
-  const held = new Map<string, Subject>();
+  /** The checks no decision has used, per agent, gate and run of the gate. */
+  const checks = new Map<string, Checked[]>();
   const newSubject = (event: TraceEvent, key: SubjectKey): Subject => ({
     agent: event.agent,
     first: event.seq,
+    delivered: key !== "",
     key,
     outcome: [],
     open: false,
     approvals: [],
     reasons: [],
-    notEstablished: new Set(),
+    notEstablished: [],
   });
   const receive = (event: TraceEvent) => {
+    const id = messageIdOf(event);
+    const digest = messageDigestOf(event);
+    const repeats = received.find(
+      (r) =>
+        id !== undefined &&
+        digest !== undefined &&
+        !r.repeats &&
+        r.event.agent === event.agent &&
+        r.id === id &&
+        r.digest === digest,
+    );
     const subject = newSubject(event, position(event.agent, "received"));
-    received.push({ subject, event });
-    return subject;
+    const delivery: Delivery = {
+      subject,
+      event,
+      ...(id !== undefined ? { id } : {}),
+      ...(digest !== undefined ? { digest } : {}),
+      ...(repeats ? { repeats } : {}),
+    };
+    received.push(delivery);
+    if (!event.packet) gaps.push({ gap: "no-packet", subject: subject.key });
+    return delivery;
   };
-  /** What a question to a person, or the answer, is about. */
-  const questioned = (event: TraceEvent): Subject | undefined => {
-    const action = actions.get(`${event.agent} ${event.actionDigest}`)?.findLast((s) => s.open);
-    const last = event.messageId === undefined ? held.get(event.agent) : undefined;
-    // One that names an action is not about another action that is held.
-    const message = received.some(({ subject }) => subject === last);
-    return action ?? (event.actionDigest && !message ? undefined : last);
+
+  /** The message an event is about, of those that have arrived. An identical copy is not evaluated
+   * again (CORE-IN-2a), so beside another message it is not the one meant. */
+  const messageOf = (event: TraceEvent): Delivery | "none" | "unclear" => {
+    const { agent, messageId, messageDigest, gateRun } = event;
+    const matching = received.filter(
+      (r) =>
+        r.event.agent === agent &&
+        (messageId === undefined || r.id === messageId) &&
+        (messageDigest === undefined || r.digest === undefined || r.digest === messageDigest),
+    );
+    const now = matching.filter((r) => gateRun !== undefined && r.event.gateRun === gateRun);
+    const named = messageId !== undefined || messageDigest !== undefined;
+    const meant =
+      now.length === 1 ? now : (now.length || !named ? now : matching).filter((r) => !r.repeats);
+    const [one] = meant;
+    if (!one) return "none";
+    if (meant.length > 1) return "unclear";
+    // A copy evaluated while the first arrival is held is the renewed evaluation of that one.
+    return one.repeats?.subject.open ? one.repeats : one;
   };
+
+  /** The delivery that carried a statement a question names. */
+  const carrierOf = ({ agent, messageId, messageDigest }: TraceEvent): Delivery | undefined => {
+    const carriers = received.filter(
+      (r) =>
+        r.event.agent === agent &&
+        !r.repeats &&
+        messageId !== undefined &&
+        PACKET_LAYERS.some((layer) =>
+          carries(r.event.packet?.layers[layer].raw, messageId, messageDigest),
+        ),
+    );
+    return carriers.length === 1 ? carriers[0] : undefined;
+  };
+  /** Everything of this agent that waits for a person. */
+  const waiting = (agent: string) =>
+    [...received.map((r) => r.subject), ...[...actions.values()].flat()].filter(
+      (s) => s.agent === agent && s.open,
+    );
+  const only = <T>(list: readonly T[]): T | undefined => (list.length === 1 ? list[0] : undefined);
+
+  /** Records a question to a person on what it is about. */
+  const ask = (event: TraceEvent) => {
+    const { agent, actionDigest, messageId, messageDigest } = event;
+    let subject: Subject | undefined;
+    if (messageId !== undefined || messageDigest !== undefined) {
+      const found = messageOf(event);
+      subject = (found === "none" ? carrierOf(event) : found === "unclear" ? undefined : found)
+        ?.subject;
+    } else {
+      const own = actions.get(`${agent} ${actionDigest}`)?.at(-1);
+      // The digest in a question about a held message is not of the message.
+      const unasked = waiting(agent).filter(
+        (s) => !s.approvals.at(-1)?.asked && (actionDigest === undefined || s.delivered),
+      );
+      subject = own ? (own.open ? own : undefined) : only(unasked);
+    }
+    if (!subject) {
+      gaps.push({ gap: "unplaced-approval", subject: `${agent}@${event.seq}` });
+      return;
+    }
+    let approval = subject.approvals.at(-1);
+    if (!subject.open || !approval || approval.asked) {
+      approval = { asked: true };
+      subject.approvals.push(approval);
+    }
+    approval.asked = true;
+    if (event.rule) approval.rule = event.rule.id;
+    if (actionDigest !== undefined) approval.request = actionDigest;
+  };
+  /** Records the answer on the question that asked about the same digest. */
+  const answer = (event: TraceEvent) => {
+    const open = waiting(event.agent).filter((s) =>
+      s.approvals.some((a) => !a.reply && a.request === event.actionDigest),
+    );
+    const subject = event.actionDigest === undefined ? undefined : only(open);
+    const approval = subject?.approvals.find((a) => !a.reply && a.request === event.actionDigest);
+    if (!approval) {
+      gaps.push({ gap: "unplaced-approval", subject: `${event.agent}@${event.seq}` });
+      return;
+    }
+    approval.reply = event.approvalDecision;
+  };
+
   const decide = (subject: Subject, event: TraceEvent) => {
     const run = `${event.agent} ${event.part} ${event.gateRun}`;
-    // A renewed evaluation establishes everything again, so its checks replace earlier ones. One
-    // run can hold checks of several subjects, and only those of this one explain its outcome.
-    const latest = checks.get(run);
-    const delivery = received.find((r) => r.subject === subject)?.event;
-    const messageId = event.messageId ?? (delivery && messageIdOf(delivery));
-    const messageDigest = event.messageDigest ?? (delivery && messageDigestOf(delivery));
-    const about = (question: OpenQuestion) => {
-      if (question.actionDigest) return question.actionDigest === event.actionDigest;
-      if (question.messageId || question.messageDigest)
-        return (
-          question.messageId === messageId &&
-          (!question.messageDigest || !messageDigest || question.messageDigest === messageDigest)
-        );
-      return question.received === subject;
-    };
-    if (latest) subject.notEstablished = new Set(latest.filter(about).map(({ code }) => code));
-    checks.delete(run);
-    subject.decided = event.seq;
+    const own = (check: Checked) =>
+      check.actionDigest === undefined
+        ? check.message === subject
+        : check.actionDigest === event.actionDigest;
+    const all = checks.get(run) ?? [];
+    const made = all.filter(own);
+    checks.set(
+      run,
+      all.filter((check) => !own(check)),
+    );
+    // A renewed evaluation establishes everything again, so only its own checks explain it. After a
+    // no there are none, and the answer is what the decision rests on (CORE-C-7).
+    const denied = !made.length && subject.open && subject.approvals.at(-1)?.reply === "deny";
+    subject.notEstablished = denied
+      ? ["approval-denied"]
+      : [...new Set(made.flatMap(({ open }) => open ?? []))];
     if (event.outcome === "ask-principal") {
-      held.set(event.agent, subject);
-      subject.approvals.push({ ...(event.rule ? { rule: event.rule.id } : {}) });
+      subject.approvals.push({
+        asked: false,
+        ...(event.rule ? { rule: event.rule.id } : {}),
+        ...(event.actionDigest !== undefined ? { request: event.actionDigest } : {}),
+      });
       const again = subject.open;
       subject.open = true;
       // The hold of a message is not an outcome (CORE-E-14).
@@ -240,72 +362,35 @@ export function projectCore(
     }
     const at = subject.outcome.at(-1);
     if (event.reason && at && at !== "admit" && at !== "go")
-      subject.reasons.push({
-        at,
-        code: event.reason,
-        notEstablished: [...subject.notEstablished],
-      });
-  };
-
-  /** Messages with a decision that names them, whatever run of the gate it belongs to. */
-  const named = new Set(
-    trace.events
-      .filter((e) => e.kind === "decision" && e.part === "inbound-gate" && e.messageId)
-      .map((e) => `${e.agent} ${e.messageId}`),
-  );
-  /** The message a decision at the inbound gate is about. One identifier can arrive twice, as an
-   * identical copy or with other content, so the digest and the run of the gate decide. */
-  const deliveryOf = (event: TraceEvent): Delivery | undefined => {
-    const own = received.filter(({ event: r, subject }) =>
-      r.agent !== event.agent
-        ? false
-        : event.messageId === undefined
-          ? r.gateRun === event.gateRun &&
-            event.outcome !== "admit" &&
-            subject.outcome.length === 0 &&
-            !named.has(`${r.agent} ${messageIdOf(r)}`)
-          : messageIdOf(r) === event.messageId &&
-            (!event.messageDigest ||
-              !messageDigestOf(r) ||
-              messageDigestOf(r) === event.messageDigest),
-    );
-    return (
-      own.findLast((r) => r.event.gateRun === event.gateRun) ??
-      own.findLast((r) => r.subject.open) ??
-      own.at(-1)
-    );
+      subject.reasons.push({ at, code: event.reason, notEstablished: subject.notEstablished });
   };
 
   for (const event of trace.events) {
     if (event.kind === "check") {
       const run = `${event.agent} ${event.part} ${event.gateRun}`;
       const open = event.verdict !== "pass" && event.verdict !== "not-applicable";
-      const questions = checks.get(run) ?? [];
-      const { reason: code, messageId, messageDigest, actionDigest } = event;
-      const last = received.findLast((r) => r.event.agent === event.agent);
-      const current = event.part === "inbound-gate" && last?.event.gateRun === event.gateRun;
-      checks.set(
-        run,
-        code && open
-          ? [
-              ...questions,
-              {
-                code,
-                messageId,
-                messageDigest,
-                actionDigest,
-                ...(current && last ? { received: last.subject } : {}),
-              },
-            ]
-          : questions,
-      );
+      const { actionDigest } = event;
+      const found = event.part === "inbound-gate" && !actionDigest ? messageOf(event) : "none";
+      checks.set(run, [
+        ...(checks.get(run) ?? []),
+        {
+          ...(open && event.reason ? { open: event.reason } : {}),
+          ...(typeof found === "object" ? { message: found.subject } : {}),
+          ...(actionDigest ? { actionDigest } : {}),
+        },
+      ]);
     } else if (event.kind === "message-out") {
       const key = position(event.agent, "sent");
       if (!event.packet) {
         gaps.push({ gap: "no-packet", subject: key });
         continue;
       }
-      sent.push({ key, event });
+      // A reply is explained by what the agent had not established for the message it answers.
+      const id = answered(event);
+      const asked = received.filter(
+        (r) => id !== undefined && r.event.agent === event.agent && r.id === id && !r.repeats,
+      );
+      sent.push({ key, event, notEstablished: only(asked)?.subject.notEstablished ?? [] });
       standsFor(event.packet.id, key);
       standsFor(event.packet.layers.header.digest, { digestOf: key });
       for (const layer of ["content", "terms"] as const) {
@@ -317,20 +402,18 @@ export function projectCore(
         ?.findLast((s) => s.outcome.at(-1) === "go" && s.key === "");
       if (subject) subject.key = key;
     } else if (event.kind === "message-in") {
-      const { key } = receive(event);
-      if (!event.packet) gaps.push({ gap: "no-packet", subject: key });
+      const { key } = receive(event).subject;
       for (const layer of PACKET_LAYERS)
         if (event.packet?.layers[layer].present && event.packet.layers[layer].raw === undefined)
           gaps.push({ gap: "part-content", subject: `${key}/${layer}` });
     } else if (event.kind === "decision" && event.part === "inbound-gate") {
-      const match = deliveryOf(event);
-      if (match || event.messageId !== undefined) {
-        // A message that could not be read has a decision and no `message-in`.
-        decide(match?.subject ?? receive(event), event);
-      } else {
-        // The evaluation of one carried statement is not an outcome in this projection.
-        checks.delete(`${event.agent} ${event.part} ${event.gateRun}`);
-      }
+      const found = messageOf(event);
+      if (typeof found === "object") decide(found.subject, event);
+      else if (found === "unclear")
+        gaps.push({ gap: "unplaced-decision", subject: `${event.agent}@${event.seq}` });
+      // A message that could not be read has a decision and no `message-in`. A decision that names
+      // none, in a run that took none in, is about one statement and is not an outcome here.
+      else if (event.messageId !== undefined) decide(receive(event).subject, event);
     } else if (event.kind === "decision" && event.actionDigest) {
       const id = `${event.agent} ${event.actionDigest}`;
       const list = actions.get(id) ?? [];
@@ -344,21 +427,8 @@ export function projectCore(
       decide(subject, event);
     } else if (event.kind === "decision") {
       gaps.push({ gap: "unplaced-decision", subject: `${event.agent}@${event.seq}` });
-    } else if (event.kind === "ask-principal" && event.rule) {
-      const rule = event.rule.id;
-      const approval = questioned(event)?.approvals.at(-1);
-      if (approval) approval.rule = rule;
-      // A question about a statement holds nothing. It belongs to the message that carried it.
-      else if (event.messageId)
-        received.findLast((r) => r.event.agent === event.agent)?.subject.approvals.push({ rule });
-    } else if (event.kind === "principal-reply" && event.approvalDecision) {
-      const subject = questioned(event);
-      const approval = subject?.approvals.at(-1);
-      if (approval) approval.reply = event.approvalDecision;
-      // The answer decides whether the approval was given.
-      subject?.notEstablished.delete("approval-required");
-      if (event.approvalDecision === "deny") subject?.notEstablished.add("approval-denied");
-    }
+    } else if (event.kind === "ask-principal") ask(event);
+    else if (event.kind === "principal-reply" && event.approvalDecision) answer(event);
   }
 
   const acted = [...actions.values()].flat().sort((a, b) => a.first - b.first);
@@ -447,67 +517,30 @@ export function projectCore(
   });
   for (const key of unnamed) gaps.push({ gap: "unnamed-key", subject: key });
 
-  // An identical copy of a message gets the first answer again and no evaluation of its own.
-  received.forEach(({ subject, event }, index) => {
-    const id = messageIdOf(event);
-    const digest = messageDigestOf(event);
-    if (subject.outcome.length || subject.open || !id || !digest) return;
-    const first = received
-      .slice(0, index)
-      .find(
-        (r) =>
-          r.event.agent === event.agent &&
-          messageIdOf(r.event) === id &&
-          messageDigestOf(r.event) === digest,
-      )?.subject;
-    subject.outcome.push(...(first?.outcome ?? []));
-    subject.reasons.push(...(first?.reasons ?? []));
-    subject.notEstablished = new Set(first?.notEstablished);
-  });
-
   const subjects = [...received.map((r) => r.subject), ...acted].sort((a, b) => a.first - b.first);
+  const repeated = new Map(
+    received.flatMap(({ subject, repeats }) =>
+      repeats && !subject.outcome.length ? [[subject, repeats.subject.key]] : [],
+    ),
+  );
   const reasons: ProjectedReason[] = [];
   for (const subject of subjects) {
     if (subject.open) gaps.push({ gap: "hold-open", subject: subject.key });
-    else if (subject.outcome.length === 0) gaps.push({ gap: "no-outcome", subject: subject.key });
+    else if (subject.outcome.length === 0 && !repeated.has(subject))
+      gaps.push({ gap: "no-outcome", subject: subject.key });
     for (const _ of subject.approvals) gaps.push({ gap: "approval-content", subject: subject.key });
     const explained = subject.outcome.filter((at) => at !== "admit" && at !== "go").length;
     if (subject.reasons.length < explained) gaps.push({ gap: "no-reason", subject: subject.key });
     for (const reason of subject.reasons) reasons.push({ subject: subject.key, ...reason });
   }
-  for (const { key, event } of sent) {
+  for (const { key, event, notEstablished } of sent) {
     if (!REASONED_REPLIES.has(event.packet?.kind ?? "")) continue;
     const code = bodyOf(event)?.reason;
     if (typeof code !== "string") {
       gaps.push({ gap: "no-reason", subject: key });
       continue;
     }
-    // What the agent had not established for the message it answers or, where it admitted that
-    // message, for the action the message led to. That action names the conversation, operation
-    // and sender of the message, and did not go ahead. Nothing else explains the reply.
-    const asked = received.findLast(
-      (r) =>
-        r.event.agent === event.agent &&
-        r.event.seq < event.seq &&
-        r.event.packet !== undefined &&
-        messageIdOf(r.event) === answered(event),
-    );
-    const led = asked && request(asked.event);
-    const stopped =
-      asked && led
-        ? acted.findLast(
-            ({ agent, first, decided = 0, scope, outcome }) =>
-              agent === event.agent &&
-              first > asked.event.seq &&
-              decided < event.seq &&
-              outcome.at(-1) === "stop" &&
-              scope?.conversation === led.conversation &&
-              scope?.operation === led.operation &&
-              scope?.recipient === led.party,
-          )
-        : undefined;
-    const notEstablished = [asked?.subject, stopped].flatMap((s) => [...(s?.notEstablished ?? [])]);
-    reasons.push({ subject: key, at: "reply", code, notEstablished: [...new Set(notEstablished)] });
+    reasons.push({ subject: key, at: "reply", code, notEstablished });
   }
 
   return {
@@ -516,16 +549,28 @@ export function projectCore(
     configuration: trace.configuration.id,
     messages,
     actions: others,
-    outcomes: subjects.map((s) => ({ subject: s.key, outcome: s.outcome })),
-    approvals: subjects.flatMap((s) => s.approvals.map((a) => ({ subject: s.key, ...a }))),
+    outcomes: subjects.map((s) => {
+      const repeats = repeated.get(s);
+      return { subject: s.key, outcome: s.outcome, ...(repeats ? { repeats } : {}) };
+    }),
+    approvals: subjects.flatMap((s) =>
+      s.approvals.map(({ rule, reply }) => ({
+        subject: s.key,
+        ...(rule ? { rule } : {}),
+        ...(reply ? { reply } : {}),
+      })),
+    ),
     reasons,
     gaps,
   };
 }
 
-interface Delivery {
-  readonly subject: Subject;
-  readonly event: TraceEvent;
+/** Whether a part carries this statement: the identifier and, where one is given, the digest. */
+function carries(value: unknown, id: string, digest?: string): boolean {
+  if (Array.isArray(value)) return value.some((item) => carries(item, id, digest));
+  if (!isObject(value)) return false;
+  if (value.id === id && (digest === undefined || digestOf(value as never) === digest)) return true;
+  return Object.values(value).some((item) => carries(item, id, digest));
 }
 const messageIdOf = (event: TraceEvent) => event.packet?.id ?? event.messageId;
 /** The digest a decision gives for the message, over all of it. */
@@ -540,18 +585,6 @@ function isPublicRequest(packet: NonNullable<TraceEvent["packet"]>): boolean {
     !header.proof &&
     !!configurationById(String(header.configuration))?.unsignedRequestKinds.includes(packet.kind)
   );
-}
-
-/** The conversation, operation and sender of a message that asks for something. */
-function request(event: TraceEvent) {
-  const header = event.packet?.layers.header.raw;
-  const operation = bodyOf(event)?.operation;
-  if (!isObject(header) || !isObject(header.from) || !isObject(operation)) return undefined;
-  return {
-    conversation: header.conversation,
-    operation: operation.id,
-    party: header.from.onBehalfOf,
-  };
 }
 
 function answered(event: TraceEvent): string | undefined {
@@ -590,6 +623,8 @@ export interface PermittedReasons {
     readonly subjects: readonly (PermittedSet & {
       readonly subject: SubjectKey;
       readonly what: string;
+      /** Why the trace cannot show the question behind the code. The recording still fails. */
+      readonly notShown?: string;
     })[];
   }[];
   /** The scenarios a claim to the baseline needs, as the mortgage profile publishes them. None is
@@ -620,6 +655,8 @@ export interface ReasonFinding {
   readonly at: string;
   readonly code?: string;
   readonly problem: ReasonProblem;
+  /** The reason the reviewed data gives for a code that is `not-shown`. */
+  readonly because?: string;
 }
 
 /** Undefined when no reviewed recording has this scenario and configuration. */
@@ -637,7 +674,10 @@ export function checkPermittedReasons(
     if (!allowed) findings.push({ subject, at, code, problem: "not-reviewed" });
     else if (!allowed.permitted.includes(code))
       findings.push({ subject, at, code, problem: "not-permitted" });
-    if (!notEstablished.includes(code)) findings.push({ subject, at, code, problem: "not-shown" });
+    if (!notEstablished.includes(code)) {
+      const because = allowed?.notShown;
+      findings.push({ subject, at, code, problem: "not-shown", ...(because ? { because } : {}) });
+    }
   }
   for (const { subject, at } of entry.subjects)
     if (!run.reasons.some((r) => r.subject === subject && r.at === at))

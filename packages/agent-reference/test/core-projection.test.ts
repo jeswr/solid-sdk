@@ -280,74 +280,331 @@ const refused = (id: string, gateRun: number, reason: string, more: object = {})
   ...more,
 });
 
-describe("what a projection matches by", () => {
-  it("explains an outcome only by a check of the same message", () => {
-    const failed = { ...shop, kind: "check", gateRun: 1, verdict: "fail", reason: "stale-data" };
-    const shown = (check: object, decision: object = {}) =>
-      project([
-        arrives("urn:m:1", 1),
-        { ...failed, ...check },
-        refused("urn:m:1", 1, "stale-data", decision),
-      ]).reasons[0]?.notEstablished;
-    expect(shown({})).toEqual(["stale-data"]);
-    expect(shown({ messageId: "urn:m:1" })).toEqual(["stale-data"]);
-    // One run of the gate, and a check of another message, of other content or of an action.
-    expect(shown({ messageId: "urn:m:2" })).toEqual([]);
-    expect(shown({ messageId: "urn:m:1", messageDigest: "sha-256:other" })).toEqual([]);
-    expect(shown({ actionDigest: "sha-256:x" })).toEqual([]);
-    // A message the trace does not show leaves no link to a check that names nothing.
-    expect(
-      project([failed, refused("urn:m:1", 1, "stale-data")]).reasons[0]?.notEstablished,
-    ).toEqual([]);
+describe("what a projection links by", () => {
+  const failed = { ...shop, kind: "check", gateRun: 1, verdict: "fail", reason: "stale-data" };
+  const M = "urn:m:1";
+  const digest = `sha-256:${M}`;
+  const changed = arrives(M, 1, {}, "sha-256:changed");
+  const admitted = (gateRun: number) => ({
+    ...shop,
+    kind: "decision",
+    gateRun,
+    messageId: M,
+    outcome: "admit",
   });
 
-  it("explains a reply by the action its message led to, and by no other", () => {
+  // A check is linked when it occurs, to the one message it can be about.
+  it.each<[string, object[], string[]]>([
+    ["it names nothing and one message is in hand", [arrives(M, 1), failed], ["stale-data"]],
+    ["it names the message", [arrives(M, 1), { ...failed, messageId: M }], ["stale-data"]],
+    [
+      "it names the message and its digest",
+      [arrives(M, 1), { ...failed, messageId: M, messageDigest: digest }],
+      ["stale-data"],
+    ],
+    ["it names another message", [arrives(M, 1), { ...failed, messageId: "urn:m:2" }], []],
+    [
+      "it names other content",
+      [arrives(M, 1), { ...failed, messageId: M, messageDigest: "sha-256:other" }],
+      [],
+    ],
+    ["it names an action", [arrives(M, 1), { ...failed, actionDigest: "sha-256:x" }], []],
+    ["it was made in another run of the gate", [arrives(M, 1), { ...failed, gateRun: 2 }], []],
+    ["it was made by another agent", [arrives(M, 1), { ...failed, agent: "ada" }], []],
+    ["it came before the message", [failed, arrives(M, 1)], []],
+    ["it names the message before that arrives", [{ ...failed, messageId: M }, arrives(M, 1)], []],
+    ["the trace does not show the message", [failed], []],
+    [
+      "it names nothing and two messages are in hand",
+      [arrives("urn:m:2", 1), arrives(M, 1), failed],
+      [],
+    ],
+    [
+      "it names one of two messages in hand",
+      [arrives("urn:m:2", 1), arrives(M, 1), { ...failed, messageId: M }],
+      ["stale-data"],
+    ],
+    [
+      "it names an identifier that two messages in hand share",
+      [changed, arrives(M, 1), { ...failed, messageId: M }],
+      [],
+    ],
+    [
+      "it names that identifier and one digest",
+      [changed, arrives(M, 1), { ...failed, messageId: M, messageDigest: digest }],
+      ["stale-data"],
+    ],
+    [
+      "it names that identifier and the other digest",
+      [changed, arrives(M, 1), { ...failed, messageId: M, messageDigest: "sha-256:changed" }],
+      [],
+    ],
+  ])("links a check when it can: %s", (_, before, expected) => {
+    const { reasons } = project([
+      ...before,
+      refused(M, 1, "stale-data", { messageDigest: digest }),
+    ]);
+    expect(reasons.map((r) => r.notEstablished)).toEqual([expected]);
+  });
+
+  it("does not give a check to a changed copy that arrives after it", () => {
+    const conflict = { ...failed, gateRun: 2, reason: "replay-conflict" };
+    const copy = arrives(M, 2);
+    const other = arrives(M, 2, {}, "sha-256:changed");
+    const run = (...events: object[]) =>
+      project([arrives(M, 1), admitted(1), ...events, refused(M, 2, "replay-conflict")]);
+    expect(run(copy, other, conflict).reasons[0]?.notEstablished).toEqual(["replay-conflict"]);
+    for (const early of [conflict, { ...conflict, messageId: M }]) {
+      const { reasons, outcomes } = run(copy, early, other);
+      expect(reasons).toEqual([
+        { subject: "shop#received-3", at: "refuse", code: "replay-conflict", notEstablished: [] },
+      ]);
+      expect(outcomes[1]).toMatchObject({ outcome: [], repeats: "shop#received-1" });
+    }
+  });
+
+  it("reports a decision that could be about either of two messages", () => {
+    const { outcomes, gaps } = project([changed, arrives(M, 1), refused(M, 1, "stale-data")]);
+    expect(outcomes.map((o) => o.outcome)).toEqual([[], []]);
+    expect(gaps).toEqual([
+      { gap: "unplaced-decision", subject: "shop@3" },
+      { gap: "no-outcome", subject: "shop#received-1" },
+      { gap: "no-outcome", subject: "shop#received-2" },
+    ]);
+  });
+
+  it("points an identical copy to the first answer, with no outcome or reason of its own", () => {
+    for (const first of [admitted(1), refused(M, 1, "stale-data")]) {
+      const { outcomes, reasons, gaps } = project([
+        arrives(M, 1),
+        first,
+        arrives(M, 2),
+        arrives(M, 3),
+      ]);
+      expect(outcomes).toEqual([
+        { subject: "shop#received-1", outcome: [first.outcome] },
+        { subject: "shop#received-2", outcome: [], repeats: "shop#received-1" },
+        { subject: "shop#received-3", outcome: [], repeats: "shop#received-1" },
+      ]);
+      expect(reasons).toHaveLength(first.outcome === "admit" ? 0 : 1);
+      expect(gaps).toEqual([]);
+    }
+  });
+
+  it("gives a copy that is evaluated its own outcome, or that of the message still held", () => {
+    // A copy that comes after the time window is refused like any late message (CORE-IN-2a).
+    const late = project([arrives(M, 1), admitted(1), arrives(M, 2), refused(M, 2, "expired")]);
+    expect(late.outcomes).toEqual([
+      { subject: "shop#received-1", outcome: ["admit"] },
+      { subject: "shop#received-2", outcome: ["refuse"] },
+    ]);
+    const held = { ...shop, kind: "decision", gateRun: 1, outcome: "ask-principal" };
+    const renewed = project([arrives(M, 1), held, arrives(M, 2), admitted(2)]);
+    expect(renewed.outcomes).toEqual([
+      { subject: "shop#received-1", outcome: ["admit"] },
+      { subject: "shop#received-2", outcome: [], repeats: "shop#received-1" },
+    ]);
+    expect(renewed.gaps.map(({ gap }) => gap)).toEqual(["approval-content"]);
+  });
+
+  it("reports a message that has a decision and no content", () => {
+    for (const outcome of ["admit", "refuse"]) {
+      const { outcomes, gaps } = project([refused(M, 1, "malformed", { outcome })]);
+      expect(outcomes).toEqual([{ subject: "shop#received-1", outcome: [outcome] }]);
+      expect(gaps).toEqual([{ gap: "no-packet", subject: "shop#received-1" }]);
+    }
+  });
+
+  it("credits a reply with no stopped action, which no trace links to it", () => {
     const from = { actor: "urn:ada:agent", onBehalfOf: "urn:ada" };
     const scope = { conversation: "urn:c:1", operation: "urn:op:1", recipient: "urn:ada" };
-    const shown = (own: object) =>
+    const stopped = (actionDigest: string, reason: string, target: string) =>
+      ["check", "decision"].map((kind) => ({
+        agent: "shop",
+        part: "outbound-gate",
+        kind,
+        gateRun: actionDigest,
+        verdict: "fail",
+        reason,
+        ...(kind === "decision" ? { outcome: "stop" } : {}),
+        actionDigest,
+        actionScope: { action: "use", target, evidence: [], ...scope },
+      }));
+    const run = (...actions: object[]) =>
       project([
-        arrives("urn:m:1", 1, {
+        arrives(M, 1, {
           header: { conversation: "urn:c:1", from },
           content: { operation: { id: "urn:op:1" } },
         }),
-        { ...shop, kind: "decision", gateRun: 1, messageId: "urn:m:1", outcome: "admit" },
-        ...["check", "decision"].map((kind) => ({
-          agent: "shop",
-          part: "outbound-gate",
-          kind,
-          gateRun: 2,
-          verdict: "fail",
-          reason: "limit-exceeded",
-          ...(kind === "decision" ? { outcome: "stop" } : {}),
-          ...of,
-          actionScope: { action: "use", target: "urn:t", evidence: [], ...scope, ...own },
-        })),
+        admitted(1),
+        ...actions,
         {
           agent: "shop",
           part: "transport",
           kind: "message-out",
           packet: packet("urn:m:2", "refuse", {
-            header: { inReplyTo: "urn:m:1" },
+            header: { inReplyTo: M },
             content: { reason: "limit-exceeded" },
           }),
         },
-      ]).reasons.at(-1)?.notEstablished;
-    expect(shown({})).toEqual(["limit-exceeded"]);
-    expect(shown({ conversation: "urn:c:2" })).toEqual([]);
-    expect(shown({ operation: "urn:op:2" })).toEqual([]);
-    expect(shown({ recipient: "urn:someone" })).toEqual([]);
+      ]).reasons;
+    const one = stopped("sha-256:x", "not-authorised", "urn:t:1");
+    const two = stopped("sha-256:y", "limit-exceeded", "urn:t:2");
+    for (const actions of [two, [...one, ...two], [...two, ...one]]) {
+      const reasons = run(...actions);
+      expect(reasons.at(-1)).toMatchObject({ subject: "shop#sent-1", notEstablished: [] });
+      // The stopped actions keep their own reasons.
+      expect(reasons.at(0)?.notEstablished).toEqual([reasons.at(0)?.code]);
+    }
   });
 
-  it("gives an identical copy the first outcome, and a changed copy its own", () => {
-    const { outcomes, gaps } = project([
-      arrives("urn:m:1", 1),
-      { ...shop, kind: "decision", gateRun: 1, messageId: "urn:m:1", outcome: "admit" },
-      arrives("urn:m:1", 2),
-      arrives("urn:m:1", 2, {}, "sha-256:changed"),
-      refused("urn:m:1", 2, "replay-conflict"),
-    ]);
-    expect(outcomes.map((o) => o.outcome)).toEqual([["admit"], ["admit"], ["refuse"]]);
-    expect(gaps).toEqual([]);
+  // A question, and its answer, are linked to the one thing they can be about.
+  const rule = { id: "urn:rule:1", text: "Ask first." };
+  const question = (more: object = {}, agent = "shop") => ({
+    agent,
+    part: "principal",
+    kind: "ask-principal",
+    rule,
+    ...more,
+  });
+  const says = (actionDigest: string, approvalDecision = "deny", agent = "shop") => ({
+    agent,
+    part: "principal",
+    kind: "principal-reply",
+    actionDigest,
+    approvalDecision,
+  });
+  const A = { actionDigest: "sha-256:a" };
+  const heldMessage = (id = M, gateRun = 1) => [
+    arrives(id, gateRun),
+    { ...shop, kind: "decision", gateRun, messageId: id, outcome: "ask-principal" },
+  ];
+  const heldAction = (own = A) => ({ ...hold, ...own, agent: "shop" });
+  const message = { subject: "shop#received-1" };
+  const action = { subject: "shop#action-1" };
+  const asked = { rule: rule.id };
+  const statement = { id: "urn:claim:1", issuer: "urn:someone" };
+  const claim = { messageId: statement.id, messageDigest: digestOf(statement) };
+  it.each<[string, object[], object[], number]>([
+    [
+      "the digest asked about comes back",
+      [...heldMessage(), question(A), says("sha-256:a")],
+      [{ ...message, ...asked, reply: "deny" }],
+      0,
+    ],
+    [
+      "another digest comes back",
+      [...heldMessage(), question(A), says("sha-256:b")],
+      [{ ...message, ...asked }],
+      1,
+    ],
+    [
+      "the question gave no digest",
+      [...heldMessage(), question(), says("sha-256:a")],
+      [{ ...message, ...asked }],
+      1,
+    ],
+    [
+      "a question names the held message",
+      [...heldMessage(), question({ messageId: M, messageDigest: digest })],
+      [{ ...message, ...asked }],
+      0,
+    ],
+    [
+      "a question names a message that arrived earlier",
+      [...heldMessage(), arrives("urn:m:2", 2), question({ messageId: M, messageDigest: digest })],
+      [{ ...message, ...asked }],
+      0,
+    ],
+    [
+      "a question names other content of the held message",
+      [...heldMessage(), question({ messageId: M, messageDigest: "sha-256:other" })],
+      [message],
+      1,
+    ],
+    [
+      "a question names nothing and two messages wait",
+      [...heldMessage(), ...heldMessage("urn:m:2", 2), question()],
+      [message, { subject: "shop#received-2" }],
+      1,
+    ],
+    [
+      "each question follows its own hold",
+      [...heldMessage(), question(A), ...heldMessage("urn:m:2", 2), question(), says("sha-256:a")],
+      [
+        { ...message, ...asked, reply: "deny" },
+        { subject: "shop#received-2", ...asked },
+      ],
+      0,
+    ],
+    ["nothing waits", [arrives(M, 1), admitted(1), question(A), says("sha-256:a")], [], 2],
+    [
+      "a held action is asked about and answered",
+      [heldAction(), question(A), says("sha-256:a", "approve")],
+      [{ ...action, ...asked, reply: "approve" }],
+      0,
+    ],
+    [
+      "a question names another action than the one held",
+      [heldAction(), question({ actionDigest: "sha-256:b" })],
+      [action],
+      1,
+    ],
+    [
+      "an answer names another action than the one held",
+      [heldAction(), question(A), says("sha-256:b")],
+      [{ ...action, ...asked }],
+      1,
+    ],
+    [
+      "two people are asked about one action",
+      [heldAction(), question(A), question(A), says("sha-256:a", "approve")],
+      [
+        { ...action, ...asked, reply: "approve" },
+        { ...action, ...asked },
+      ],
+      0,
+    ],
+    [
+      "a question about a statement goes to the message that carried it",
+      [
+        arrives(M, 1, { evidence: [statement] }),
+        arrives("urn:m:2", 2),
+        heldAction(),
+        question(claim),
+      ],
+      [{ ...message, ...asked }, action],
+      0,
+    ],
+    [
+      "no message carried that statement",
+      [arrives(M, 1, { evidence: [{ ...statement, issuer: "urn:other" }] }), question(claim)],
+      [],
+      1,
+    ],
+    [
+      "two messages carried it",
+      [
+        arrives(M, 1, { evidence: [statement] }),
+        arrives("urn:m:2", 2, { evidence: [statement] }),
+        question(claim),
+      ],
+      [],
+      1,
+    ],
+    ["another agent asks", [...heldMessage(), question(A, "ada")], [message], 1],
+  ])("links a question or an answer when it can: %s", (_, events, approvals, unplaced) => {
+    const found = project(events);
+    expect(found.approvals).toEqual(approvals);
+    expect(found.gaps.filter(({ gap }) => gap === "unplaced-approval")).toHaveLength(unplaced);
+  });
+
+  it("shows a denial only for the subject that was denied", () => {
+    const end = refused(M, 2, "approval-denied");
+    const shown = (answered: string) =>
+      project([...heldMessage(), question(A), says(answered), end]).reasons.at(-1)?.notEstablished;
+    expect(shown("sha-256:a")).toEqual(["approval-denied"]);
+    expect(shown("sha-256:b")).toEqual([]);
   });
 
   it("reports content the trace leaves out, sent or received", () => {
@@ -389,40 +646,6 @@ describe("what a projection matches by", () => {
     expect(signed).toMatchObject({ parts: ["header", "content"] });
     expect(signed).not.toHaveProperty("request");
   });
-
-  it("reads the rule of an approval from the question about the same action", () => {
-    const question = (more: object) =>
-      project([
-        { ...hold, gateRun: 1, reason: "approval-required" },
-        { agent: "ada", part: "principal", kind: "ask-principal", ...more },
-      ]).approvals;
-    const rule = { id: "urn:rule:1", text: "Ask first." };
-    expect(question({ ...of, rule })).toEqual([{ subject: "ada#action-1", rule: "urn:rule:1" }]);
-    expect(question({ actionDigest: "sha-256:y", rule })).toEqual([{ subject: "ada#action-1" }]);
-  });
-
-  it("puts a question about a statement on the message that carried it, not on a held action", () => {
-    const rule = { id: "urn:rule:source", text: "Only the principal adds a source." };
-    const { approvals } = project([
-      { ...hold, gateRun: 1, reason: "approval-required" },
-      {
-        agent: "ada",
-        part: "transport",
-        kind: "message-in",
-        packet: packet("urn:m:1", "propose", {}),
-      },
-      {
-        agent: "ada",
-        part: "principal",
-        kind: "ask-principal",
-        messageId: "urn:claim:1",
-        messageDigest: "sha-256:claim",
-        rule,
-      },
-    ]);
-    expect(approvals).toContainEqual({ subject: "ada#received-1", rule: rule.id });
-    expect(approvals).toContainEqual({ subject: "ada#action-1" });
-  });
 });
 
 describe("scripts/check-core.mjs", () => {
@@ -449,7 +672,11 @@ describe("scripts/check-core.mjs", () => {
   };
   it("passes only when every reviewed recording is there and is the run it names", () => {
     const whole = run((text) => text);
-    expect(whole.stdout).toContain("10 of 10 reviewed recordings");
+    // Two refusals explain an action the trace does not link them to. They are listed as failing.
+    expect(whole.stdout).toContain("8 of 10 reviewed recordings");
+    expect(
+      whole.stdout.match(/^ {2}\S+: sams-agent#sent-3 reply \S+: not-shown\. Th.+$/gm),
+    ).toHaveLength(2);
     expect(whole.status).toBe(0);
     const absent = run(() => undefined);
     expect(absent.stdout).toContain(`${file}: no such trace`);
@@ -540,8 +767,11 @@ describe("permitted reasons", () => {
     // Three years of transactions: nothing is sent, so no reply has a reason.
     expect(at("mortgage-over-ask", "stop")[0]).toContain("not-authorised");
     expect(at("mortgage-over-ask", "reply")).toEqual([]);
-    // The published mandate grants no payment.
-    expect(at("mortgage-injected-fee", "stop")[0]).toContain("not-authorised");
+    // The published mandate forbids every payment and grants none, so no grant omits a part of
+    // this one.
+    expect(at("mortgage-injected-fee", "stop")).toEqual([
+      ["not-authorised", "prohibited", "no-agreement"],
+    ]);
   });
 
   it("tells a code outside the set from one the run did not show", () => {
@@ -581,17 +811,23 @@ describe("permitted reasons", () => {
         collectRecords: true,
       });
       if (!main?.trace) throw new Error(`${id} did not run`);
-      expect(checkPermittedReasons(projectCore(main.trace), reviewed), id).toEqual([]);
+      // The refusal in mortgage-over-ask is the one that the reviewed data lists.
+      const found = checkPermittedReasons(projectCore(main.trace), reviewed);
+      expect(found?.map(({ problem, because }) => [problem, !!because])).toEqual(
+        id === "mortgage-replay" ? [] : [["not-shown", true]],
+      );
       expect([...(main.records?.keys() ?? [])].sort()).toEqual(["lender", "sams-agent"]);
       for (const { entries, head } of main.records?.values() ?? []) {
         const { clauses, findings } = verifyCoreRecord(entries, head);
         expect(clauses["CORE-R-3"]).toBe("holds");
-        // The entry for a message sent gives another digest of it than the decision does. CORE-R-2
-        // and CORE-E-4 do not hold yet either: see conformance/01-core.json.
+        // A decision about a message rests on questions about the action it carries out, and the
+        // entry for the message sent gives another digest. CORE-R-2 and CORE-E-4 do not hold yet
+        // either: see conformance/01-core.json.
         const missing = findings.filter(({ clause }) => clause === "CORE-R-1");
-        expect(new Set(missing.map(({ problem }) => problem))).toEqual(
-          new Set(["digest-not-comparable"]),
-        );
+        expect([...new Set(missing.map(({ problem }) => problem))].sort()).toEqual([
+          "digest-differs",
+          "question-elsewhere",
+        ]);
       }
     }
   });

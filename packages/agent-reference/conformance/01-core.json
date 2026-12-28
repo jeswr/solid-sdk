@@ -595,7 +595,7 @@
         "mortgage-main--did-method-not-listed--identity-did.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on what the other party is told through CORE-M-8, CORE-IN-3, CORE-IN-8, CORE-IN-20 and CORE-X-1, whose rows carry the detailed evidence, and the gaps noted for CORE-X-1 remain; the Core projection finds 18 reasons in 13 published traces with no check that shows the question as open, five of them the withdrawal of an offer, which is a notice and not a failed check."
+      "note": "The engine meets this outcome obligation on what the other party is told through CORE-M-8, CORE-IN-3, CORE-IN-8, CORE-IN-20 and CORE-X-1, whose rows carry the detailed evidence, and the gaps noted for CORE-X-1 remain; the Core projection finds 44 reasons in 38 published traces with no check that shows the question as open: 22 are holds of free text whose checks give another action digest than the decision, two are refusals that no field links to the action they explain, and five are the withdrawal of an offer, which is a notice and not a failed check."
     },
     {
       "id": "CORE-E-14",
@@ -788,7 +788,7 @@
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "On the main path of the ten reviewed recordings (conformance/core-permitted-reasons.json), the record verifier (scripts/check-core.mjs --records) finds that every message-out entry gives the digest of the message while its decision gives the digest of the document sent, so the two cannot be compared, and that a reply sent under one approval with the acceptance before it has no approval entry of its own (5 decisions). A message held for the principal gets no request or reply entry (consent-for-a-child branch-1, flat-share main and branch-1), a second ask for one action gets no second request entry (master-data-change main), the hold of a free text names an action digest that none of its questions name (trip-booking branch-1), the executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
+      "note": "On the main path of the ten reviewed recordings (conformance/core-permitted-reasons.json), the record verifier (scripts/check-core.mjs --records) finds that a decision to send names the message while most of its questions, and any hold and answer, name only the action it carries out, that every message-out entry gives the digest of the message object while its decision gives that of the document sent, that a request and an answer give no action identifier and so belong to no hold, and that activity and outcome entries name no subject. A message held for the principal gets no request or reply entry (consent-for-a-child branch-1, flat-share main and branch-1), a second ask for one action gets no second request entry (master-data-change main), the hold of a free text names an action digest that none of its questions name (trip-booking branch-1), the executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
       "bead": "sst-ans.44"
     },
     {
