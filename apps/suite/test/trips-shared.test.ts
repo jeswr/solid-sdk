@@ -58,6 +58,23 @@ it("keeps the bookings of the trips in the list, and of no other", () => {
   rememberBookings(storage, me, [{ url: other }, { url: trip }], { url: other, bookings: [] });
   expect(knownBookings(storage, me, trip)).toEqual(["a.ttl"]);
   expect([...data.keys()]).toEqual([`trips:shared:${me}:bookings`]);
+  // The agreement was taken back while the trip was being read: "a" is still asked for next time.
+  // One that was never opened isn't, and neither is one its owner has closed.
+  rememberBookings(storage, me, [{ url: trip }], {
+    url: trip,
+    bookings: [],
+    unread: [
+      { url: beside("a.ttl"), status: 401 },
+      { url: beside("new.ttl"), status: 401 },
+    ],
+  });
+  expect(knownBookings(storage, me, trip)).toEqual(["a.ttl"]);
+  rememberBookings(storage, me, [{ url: trip }], {
+    url: trip,
+    bookings: [],
+    unread: [{ url: beside("a.ttl"), status: 403 }],
+  });
+  expect(knownBookings(storage, me, trip)).toEqual([]);
   rememberBookings(storage, me, [{ url: other }]);
   expect(knownBookings(storage, me, trip)).toEqual([]);
   rememberBookings(storage, me, []);

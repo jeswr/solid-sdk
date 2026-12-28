@@ -202,6 +202,7 @@ export function SharedTripPage({
     rememberBookings(device, session.webId, listed, {
       url,
       bookings: found.bookings.flatMap(({ id }) => (isInline(found.trip.id, id) ? [] : [id])),
+      unread: found.unread,
     });
   }, [session, url, found, owner, problem, edits]);
   const addresses = useMemo(

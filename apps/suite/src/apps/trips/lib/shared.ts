@@ -35,13 +35,19 @@ export function rememberBookings(
   storage: () => Storage,
   webId: string,
   listed: readonly { url: string }[],
-  trip?: { url: string; bookings: readonly string[] },
+  trip?: { url: string; bookings: readonly string[]; unread?: SharedTrip["unread"] },
 ): void {
   const all = readBookings(storage, webId);
-  if (trip)
-    all[trip.url] = trip.bookings
-      .slice(0, MOST_NAMED)
-      .map((id) => id.replace(/#.*/, "").split("/").at(-1) as string);
+  if (trip) {
+    const name = (id: string) => id.replace(/#.*/, "").split("/").at(-1) as string;
+    const known = new Set(all[trip.url]);
+    // Taking the agreement back while the trip is being read leaves its bookings unread. They are
+    // still the ones to ask for next time.
+    const kept = (trip.unread ?? [])
+      .filter(({ url, status }) => status === 401 && known.has(name(url)))
+      .map(({ url }) => url);
+    all[trip.url] = [...trip.bookings, ...kept].slice(0, MOST_NAMED).map(name);
+  }
   const kept = Object.entries(all).filter(([url]) => listed.some((item) => item.url === url));
   try {
     if (kept.length)
