@@ -12,6 +12,7 @@ import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
+import type { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import {
@@ -631,4 +632,102 @@ it("lets a later resume clear a stop whose own record failed (sst-ans.59)", asyn
   });
   expect(runtime.principalControl()).toMatchObject({ stopped: false, sequence: 2 });
   expect((await f.start(runtime)).outbound).toHaveLength(1);
+});
+
+/** Refuse the ledger's next append, once. */
+function failNextAppend(ledger: MemoryLedger) {
+  return vi.spyOn(ledger, "append").mockImplementationOnce(() => {
+    throw new Error("Fictional append failure");
+  });
+}
+
+it("keeps a stop whose own record failed against an older resume and a restart (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  failNextAppend(f.ledger);
+  await expect(runtime.stop(await f.instruction("stop", 5))).rejects.toThrow("Fictional append");
+  expect(await runtime.resume(await f.instruction("resume", 3))).toMatchObject({
+    disposition: "rejected",
+    reason: "not-authorised",
+  });
+  expect(f.store.load().principalControl).toMatchObject({ stopped: true, sequence: 5 });
+  const reopened = await f.make();
+  expect(reopened.principalControl()).toMatchObject({ stopped: true, sequence: 5 });
+  expect(await reopened.resume(await f.instruction("resume", 5))).toMatchObject({
+    disposition: "rejected",
+  });
+  expect((await f.start(reopened)).outbound).toEqual([]);
+  await reopened.resume(await f.instruction("resume", 6));
+  expect((await f.start(reopened)).outbound).toHaveLength(1);
+});
+
+it("completes a repeated stop whose first record failed, and refuses the next copy (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const stop = await f.instruction("stop", 5);
+  failNextAppend(f.ledger);
+  const [first, second, third] = await Promise.allSettled([
+    runtime.stop(stop),
+    runtime.stop(stop),
+    runtime.stop(stop),
+  ]);
+  expect(first).toMatchObject({ status: "rejected" });
+  expect(second).toMatchObject({ value: { disposition: "local" } });
+  expect(third).toMatchObject({ value: { disposition: "rejected" } });
+  expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 5 });
+  expect(await runtime.auditRecord()).toMatchObject({ ok: true });
+});
+
+it("keeps an agent stopped when its resume cannot be recorded or saved", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  await runtime.stop(await f.instruction("stop", 1));
+  const resume = await f.instruction("resume", 2);
+  const append = f.ledger.append.bind(f.ledger);
+  const appending = vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+    if (record.type === "principal-instruction") throw new Error("Fictional append failure");
+    return append(record, ...rest);
+  });
+  await expect(runtime.resume(resume)).rejects.toThrow("Fictional append");
+  appending.mockRestore();
+  expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 1 });
+  vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+    throw new Error("Fictional save failure");
+  });
+  await expect(runtime.resume(resume)).rejects.toThrow("Fictional save");
+  expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 1 });
+  expect((await f.start(runtime)).outbound).toEqual([]);
+  expect(await runtime.resume(resume)).toMatchObject({ disposition: "local" });
+});
+
+it.each([
+  ["a resume", false],
+  ["a restart and a resume", true],
+])("cancels approvals of a stop whose record failed on %s (sst-ans.59)", async (_, restart) => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const held = await runtime.receive(await f.signed(1));
+  const pending = required(held.pendingApproval);
+  const approve = (id: string) =>
+    signApproval(f.receiver.ownerKey, {
+      id,
+      type: "OwnerApproval",
+      issuer: principal.party,
+      actor: principal.actor,
+      actionDigest: pending.actionDigest,
+      conversation: pending.intent.conversation,
+      decision: "approve",
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 3600_000).toISOString(),
+    });
+  const old = await approve("urn:approval:fictional:old");
+  f.advance(1000);
+  failNextAppend(f.ledger);
+  await expect(runtime.stop(await f.instruction("stop", 1))).rejects.toThrow("Fictional append");
+  f.advance(1000);
+  const later = restart ? await f.make() : runtime;
+  await later.resume(await f.instruction("resume", 2));
+  expect(f.store.load().pending).toEqual({});
+  expect((await later.submitApproval(old)).outbound).toEqual([]);
+  expect(f.store.load().outbox).toEqual({});
 });

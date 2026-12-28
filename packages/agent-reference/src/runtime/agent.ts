@@ -2120,8 +2120,11 @@ export class AgentRuntime {
     this.rememberMandateVersion(loaded);
   }
 
-  /** Valid stops that wait for the current step to end; work in flight already obeys them. */
-  private readonly waitingStops = new Set<number>();
+  /**
+   * Verified stops that are not fully applied: they wait for the current step to end, or their
+   * own step failed. All work obeys them already.
+   */
+  private readonly waitingStops = new Set<PrincipalInstruction>();
 
   private get stopped(): boolean {
     return this.state.principalControl?.stopped === true || this.waitingStops.size > 0;
@@ -2158,24 +2161,46 @@ export class AgentRuntime {
     // A stop is judged when it arrives and binds the step in progress, which may be waiting on an
     // adapter. Its record and the cancelled approvals follow in the queue, as for a resume.
     const arrived = action === "stop" ? verify() : undefined;
-    let waiting: number | undefined;
+    let waiting: PrincipalInstruction | undefined;
     arrived?.then(
       ({ instruction }) => {
-        waiting = instruction?.sequence;
-        if (waiting !== undefined) this.waitingStops.add(waiting);
+        waiting = instruction;
+        if (waiting) this.waitingStops.add(waiting);
       },
       () => undefined, // The queued step below reports it.
     );
     return this.exclusive(async () => {
       const { check, instruction: accepted } = await (arrived ?? verify());
       const at = this.now();
-      this.record(check.verification);
       const previous = this.state.principalControl;
       // Another instruction may have been applied since this one arrived.
       const instruction =
-        accepted && accepted.sequence > (previous?.sequence ?? 0) ? accepted : undefined;
-      if (!instruction) {
-        if (waiting !== undefined) this.waitingStops.delete(waiting);
+        accepted && this.followsPrincipalControl(action, accepted.sequence, waiting)
+          ? accepted
+          : undefined;
+      // Stops this instruction completes or supersedes, including one whose own step failed.
+      const stops = [...this.waitingStops].filter(
+        ({ sequence }) => instruction && sequence <= instruction.sequence,
+      );
+      let stoppedAt = previous?.stoppedAt;
+      // Compare the principal's approvals against its instruction clock as well as ours.
+      for (const { issuedAt } of stops) {
+        const cutoff = instantBefore(at, issuedAt) ? issuedAt : at;
+        if (!stoppedAt || instantBefore(stoppedAt, cutoff)) stoppedAt = cutoff;
+      }
+      const control = instruction && {
+        stopped: action === "stop",
+        sequence: instruction.sequence,
+        ...(stoppedAt ? { stoppedAt } : {}),
+      };
+      if (control?.stopped) {
+        // A stop outlives a failure to record it or to clear the approvals it cancels.
+        this.state.principalControl = control;
+        this.saveState();
+      }
+      this.record(check.verification);
+      if (!instruction || !control) {
+        if (waiting) this.waitingStops.delete(waiting);
         this.record({
           type: "principal-instruction",
           action,
@@ -2186,22 +2211,8 @@ export class AgentRuntime {
         this.persist();
         return this.result("rejected", { reason: "not-authorised", outbound: [] });
       }
-
-      let stoppedAt = previous?.stoppedAt;
-      if (action === "stop") {
-        this.cancelApprovals(at);
-        // Compare the principal's approvals against its instruction clock as well as ours.
-        const cutoff = instantBefore(at, instruction.issuedAt) ? instruction.issuedAt : at;
-        if (!stoppedAt || instantBefore(stoppedAt, cutoff)) stoppedAt = cutoff;
-      }
-      this.state.principalControl = {
-        stopped: action === "stop",
-        sequence: instruction.sequence,
-        ...(stoppedAt ? { stoppedAt } : {}),
-      };
-      // Earlier stops are superseded too, including one whose own step failed before it applied.
-      for (const sequence of this.waitingStops)
-        if (sequence <= instruction.sequence) this.waitingStops.delete(sequence);
+      // A resume finishes this for a stop that failed before it could.
+      if (this.stopped) this.cancelApprovals(at);
       this.record({
         type: "principal-instruction",
         action,
@@ -2211,10 +2222,32 @@ export class AgentRuntime {
         outcome: "applied",
         at,
       });
-      this.persist();
+      this.state.principalControl = control;
+      try {
+        this.persist();
+      } catch (error) {
+        // An agent runs again only once its resume is saved.
+        if (!control.stopped) this.state.principalControl = previous;
+        throw error;
+      }
+      for (const stop of stops) this.waitingStops.delete(stop);
       this.outbound.principalInstruction(action);
       return this.result("local", { outbound: [] });
     });
+  }
+
+  /** Each instruction has a higher number than every verified one. A failed stop may be repeated. */
+  private followsPrincipalControl(
+    action: "stop" | "resume",
+    sequence: number,
+    self?: PrincipalInstruction,
+  ): boolean {
+    const applied = this.state.principalControl?.sequence ?? 0;
+    const others = [...this.waitingStops].filter((stop) => stop !== self);
+    return action === "stop"
+      ? sequence > applied ||
+          (sequence === applied && others.some((stop) => stop.sequence === sequence))
+      : sequence > applied && others.every((stop) => sequence > stop.sequence);
   }
 
   /** The instruction, when the pinned principal signed it for this actor and it is current. */
@@ -2230,7 +2263,7 @@ export class AgentRuntime {
       instruction.issuer === this.trust.data.owner &&
       instruction.actor === this.identity.actor &&
       instruction.action === action &&
-      instruction.sequence > (this.state.principalControl?.sequence ?? 0) &&
+      this.followsPrincipalControl(action, instruction.sequence) &&
       instantAtOrBefore(
         instruction.issuedAt,
         new Date(Date.parse(at) + this.limits.principalInstructionClockSkewMs).toISOString(),
