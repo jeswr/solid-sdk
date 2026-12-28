@@ -16,7 +16,7 @@ Set these variables in the server environment. The function reads them at startu
 | `ERRAND_MODEL_ID` | The single allowed Anthropic model ID. Use the same ID in the Errand client. |
 | `ERRAND_MODEL_ORIGINS` | Comma-separated serialized HTTPS origins, such as `https://errand.example,https://test.errand.example`. Use the browser's `Origin` header format, without a trailing slash. |
 | `ERRAND_MODEL_DAILY_CAP_MICRODOLLARS` | Positive decimal integer in microdollars per UTC day. `1000000` is USD 1. |
-| `ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS` | Optional. The most one address (an IPv4 address or an IPv6 /48) may reserve per UTC day, at most the daily cap. Defaults to a tenth of the daily cap. |
+| `ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS` | Optional. The most one address (an IPv4 address or an IPv6 /48) may reserve per UTC day, at most the daily cap. Defaults to a tenth of the daily cap, or to one request of the largest admitted size if that is more. |
 | `ERRAND_MODEL_RATE_PER_MINUTE` | Optional. Requests per minute per address, from 1 to 60. Defaults to 10. |
 | `ERRAND_MODEL_INPUT_PRICE` | The model's input price as a positive integer in microdollars per million tokens. |
 | `ERRAND_MODEL_OUTPUT_PRICE` | The model's output price as a positive integer in the same units. |

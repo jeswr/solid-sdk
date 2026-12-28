@@ -129,6 +129,10 @@ has no such exception.
 - `gt`, `gteq`, `lt` and `lteq` compare two numbers or two XSD dates or dateTimes. Plain
   text has an order only against plain text, and never for an amount (`count`, `elapsedTime`,
   `delegationDepth`). Durations have none.
+- Dates and dateTimes compare as exact instants: every fraction digit counts, offsets are
+  applied, and `Z` equals `+00:00`. A date is its midnight, in UTC unless it has an offset. The
+  evaluation clock is a `Date`, so assert `attributes.dateTime` to evaluate a time below a
+  millisecond. Give every `dateTime` an offset: one without a zone is read in the host's zone.
 - `eq`, `neq` and the ordering operators take exactly one right operand.
 - When a request supplies a list, every value must comply for a permission or a duty, and one
   matching value is enough for a prohibition. `isAllOf` asks that every listed right operand

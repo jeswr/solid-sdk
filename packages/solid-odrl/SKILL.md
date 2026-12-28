@@ -65,6 +65,8 @@ A prohibition denies when the request omits the value it tests or supplies one t
 be compared (except under `conflict: "perm"` with a matching permission, outside a chain).
 Supply every operand a policy may constrain. For a list value, permissions and duties need
 every member to comply; prohibitions need one.
+Compare dates and dateTimes through `src/instant.ts`, never with `Date.parse`, which drops digits
+below a millisecond and accepts 30 February.
 
 The readers never drop a limit. Terms from other vocabularies (such as a profile's) on a rule or
 constraint count as unread, except those that only describe it (RDFS, Dublin Core, SKOS, PROV).

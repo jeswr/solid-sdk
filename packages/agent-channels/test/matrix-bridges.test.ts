@@ -158,9 +158,7 @@ it("applies timeline bridge changes in order and processes legacy bridge state i
 
 it.each([
   { state: { events: {} } },
-  { state: { events: [bridgeState("telegram")] } },
   { state: { events: [{ type: "m.bridge", content: {} }] } },
-  { state: { events: [bridgeState("signal"), bridgeState("whatsapp")] } },
 ])("retains the previous delivery checkpoint on invalid room bridge state", async (patch) => {
   const data = bridgedSync([event()], []);
   const r = reader([
@@ -168,6 +166,80 @@ it.each([
     { ...data, rooms: { join: { [roomId]: { ...data.rooms.join[roomId], ...patch } } } },
   ]);
   await expect(r.binding.ingest.list(account, undefined, limits)).rejects.toMatchObject({ roomId });
+});
+
+it.each([
+  ["conflicting", [bridgeState("signal"), bridgeState("whatsapp")]],
+  ["unsupported", [bridgeState("telegram")]],
+  ["emptied", [{ ...bridgeState("signal"), content: {} }]],
+])("refuses only the events %s bridge hints leave unattributed", async (_name, state) => {
+  const { compactJws } = signed();
+  const cipher = (id: string) => ({ ...event(id), type: "m.room.encrypted" });
+  const data = bridgedSync([event(), cipher("$two"), cipher("$three"), event("$other")], state);
+  const other = "!other:example.org";
+  const r = reader([
+    { "@peer:example.org": [roomId, other] },
+    {
+      ...data,
+      rooms: {
+        join: {
+          ...data.rooms.join,
+          [other]: { timeline: { events: [{ ...event("$clear"), room_id: other }] } },
+        },
+      },
+    },
+  ]);
+  r.crypto.decrypt.mockImplementation(async (value) => ({
+    ...value,
+    type: "m.room.message",
+    content: {
+      msgtype: "m.text",
+      body: "decrypted fixture",
+      ...(value.event_id === "$two" ? encodeEventContent(compactJws) : {}),
+    },
+  }));
+  // The hint survives a restart in the middle of the page.
+  const first = await r.binding.ingest.list(account, undefined, { ...limits, maxItems: 1 });
+  const restarted = reader([]);
+  restarted.crypto.decrypt.mockImplementation(r.crypto.decrypt.getMockImplementation() as never);
+  const rest = await restarted.binding.ingest.list(account, first.next, limits);
+  const items = new Map([...first.items, ...rest.items].map((item) => [item.id, item]));
+  expect([...items.keys()]).toEqual(["$one", "$two", "$three", "$other", "$clear"]);
+  const { parse } = restarted.binding.ingest;
+  expect(parse(required(items.get("$two")))).toMatchObject({
+    channel: "matrix",
+    jsonLdBlocks: [encodeEnvelope(compactJws)],
+  });
+  expect(parse(required(items.get("$clear"))).channel).toBe("matrix");
+  for (const id of ["$one", "$three", "$other"])
+    expect(() => parse(required(items.get(id)))).toThrow(ChannelParseError);
+  expect(JSON.parse(rest.next)).toMatchObject({ since: "s1", pending: [], bridges: {} });
+});
+
+it.each([
+  ["resolved", [bridgeState("signal")]],
+  ["unresolved", [bridgeState("signal"), bridgeState("whatsapp")]],
+])("refuses only the decrypted event too deep to carry its %s bridge hint", async (_name, state) => {
+  const cipher = { ...event("$deep"), type: "m.room.encrypted" };
+  const next = "!next:example.org";
+  const sync = bridgedSync([cipher], state);
+  Object.assign(sync.rooms.join, {
+    [next]: { timeline: { events: [{ ...event("$after"), room_id: next }] } },
+  });
+  const r = reader([{ "@peer:example.org": [roomId, next] }, sync]);
+  // Within the bounds of an event, but not once the hint wraps it.
+  const deep = JSON.parse(`${'{"a":'.repeat(13)}1${"}".repeat(13)}`);
+  r.crypto.decrypt.mockImplementation(async (value) => ({
+    ...value,
+    type: "m.room.message",
+    content: { msgtype: "m.text", body: "decrypted fixture", deep },
+  }));
+  const page = await r.binding.ingest.list(account, undefined, limits);
+  expect(page.items.map(({ id }) => id)).toEqual(["$deep", "$after"]);
+  expect(JSON.parse(page.next)).toMatchObject({ since: "s1", pending: [], bridges: {} });
+  const { parse } = r.binding.ingest;
+  expect(() => parse(required(page.items[0]))).toThrow(ChannelParseError);
+  expect(parse(required(page.items[1])).channel).toBe("matrix");
 });
 
 it("never trusts malformed cursor hints or mismatched decrypted/wrapped identities", async () => {

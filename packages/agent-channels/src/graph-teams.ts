@@ -47,6 +47,8 @@ export const WATERMARK_LIMIT = 512;
 const MESSAGE_ROWS = 256;
 interface Progress {
   pages: number;
+  /** Rows read of a baseline whose one page was made smaller. */
+  rows?: number;
   mark?: string;
 }
 interface State {
@@ -111,7 +113,8 @@ function saved(cursor: string, account: string): State {
     const row = record(item);
     if (typeof row.id === "string") {
       if (typeof row.raw === "string") {
-        json(row.raw, PAGE_LIMITS);
+        // The bounds of the page it came from: `parse` refuses a stricter excess, one row at a time.
+        json(row.raw, MESSAGE_PAGE_LIMITS);
         return pendingMessage(row.id, row.raw);
       }
       if (
@@ -129,9 +132,15 @@ function saved(cursor: string, account: string): State {
     for (const [key, mark] of entries(value.seen)) seen.set(key, watermark(mark));
     for (const [key, item] of entries(value.scan)) {
       const progress = record(item);
-      const fields = Object.keys(progress).sort().join();
+      const { mark, pages: _, rows, ...unknown } = progress;
       if (
-        (fields !== "pages" && fields !== "mark,pages") ||
+        Object.keys(unknown).length > 0 ||
+        (rows !== undefined &&
+          !(
+            Number.isSafeInteger(rows) &&
+            (rows as number) >= 0 &&
+            (rows as number) < MESSAGE_TOP
+          )) ||
         !Number.isSafeInteger(progress.pages) ||
         (progress.pages as number) < 1 ||
         (progress.pages as number) > CONVERSATION_PAGES
@@ -139,7 +148,8 @@ function saved(cursor: string, account: string): State {
         throw new ChannelParseError("invalid Teams account cursor");
       scan.set(key, {
         pages: progress.pages as number,
-        ...(fields === "mark,pages" ? { mark: watermark(progress.mark) } : {}),
+        ...(rows !== undefined ? { rows: rows as number } : {}),
+        ...(mark !== undefined ? { mark: watermark(mark) } : {}),
       });
     }
   }
@@ -242,13 +252,13 @@ function commit(state: State): void {
   }
 }
 /** Refuse a conversation's unread remainder as one explicit `bounds-exceeded` gap. */
-function gap(state: State, key: string, mark: string | undefined, next: string): void {
+function gap(key: string, mark: string | undefined, next: string): InboundRefusal {
   const value = JSON.stringify({ conversation: key, watermark: mark ?? null, next });
-  state.pending.push({
+  return {
     id: `${key}:gap:${mark ?? "baseline"}`,
     digest: digestBytes(value),
     reason: "bounds-exceeded",
-  });
+  };
 }
 function conversation(path: string): string {
   const url = collection(`${BASE}${path}`);
@@ -396,13 +406,12 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
           // A message page too large for the 1 MiB bound is retried with half the rows, then
           // (channels) without reply expansion; a single row still too large is refused as an
           // explicit gap so one conversation can never stall the account.
+          const fullTop = isChat(url.pathname) ? MESSAGE_TOP : CHANNEL_TOP;
+          const top = Number(url.searchParams.get("$top") ?? fullTop);
           const oversize = () => {
-            const top = Number(
-              url.searchParams.get("$top") ?? (isChat(url.pathname) ? MESSAGE_TOP : CHANNEL_TOP),
-            );
             if (top > 1) state.jobs.unshift(withQuery(url, Math.floor(top / 2)));
             else if (url.searchParams.has("$expand")) state.jobs.unshift(withQuery(url, undefined));
-            else gap(state, key, mark, url.href);
+            else state.pending.push(gap(key, mark, url.href));
           };
           let response: Response;
           try {
@@ -434,11 +443,22 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
             const chat = isChat(url.pathname);
             const floor = mark === undefined ? undefined : Date.parse(mark);
             const ceiling = now();
-            const progress = state.scan.get(key) ?? { pages: 0 };
+            const progress: Progress = { pages: 0, ...state.scan.get(key) };
             progress.pages++;
             let caughtUp = false;
+            let values = page.value;
+            // No watermark: a baseline of one page (historyWindow PT0S). Made smaller, that page
+            // is read in parts until they have its number of rows, whatever their own size.
+            if (floor === undefined) {
+              if (progress.pages === 1 && top < fullTop) progress.rows = 0;
+              const left = progress.rows === undefined ? 0 : fullTop - progress.rows;
+              if (left > 0) values = values.slice(0, left);
+              caughtUp = values.length >= left;
+              if (caughtUp) delete progress.rows;
+              else progress.rows = fullTop - left + values.length;
+            }
             const rows: State["pending"] = [];
-            for (const value of page.value) {
+            for (const value of values) {
               const row = record(value);
               const sorted = sortKey(row, chat);
               // The page is sorted by this key, newest first: nothing later is above the floor.
@@ -466,16 +486,34 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
               }
               rows.push(pendingMessage(`${key}:${rowKey}`, raw));
             }
-            state.scan.set(key, progress);
-            state.pending.push(...rows);
-            // No watermark: a one-page baseline (historyWindow PT0S); its continuation is never
-            // followed, so it is not validated. Caught up: stop.
-            if (page["@odata.nextLink"] !== undefined && floor !== undefined && !caughtUp) {
+            const read: State = {
+              ...state,
+              jobs: [...state.jobs],
+              pending: rows,
+              scan: new Map(state.scan).set(key, progress),
+            };
+            const fits = () => Buffer.byteLength(serialize(read)) <= CURSOR_LIMITS.maxEnvelopeBytes;
+            // Caught up, or the baseline is complete: stop. A continuation that is not followed is
+            // not validated.
+            if (page["@odata.nextLink"] !== undefined && !caughtUp) {
               const next = nextLink(page["@odata.nextLink"], url);
-              if (progress.pages < CONVERSATION_PAGES) state.jobs.unshift(next);
-              // Never skip silently: refuse the unread remainder as one bounds-exceeded gap.
-              else gap(state, key, mark, next);
+              read.jobs.unshift(next);
+              // Never skip silently: refuse the unread remainder as one bounds-exceeded gap. That is
+              // also all that is left to give up when a single row and its continuation do not fit.
+              // The gap is returned by this call, so it takes no room from the row in the cursor.
+              if (progress.pages >= CONVERSATION_PAGES || (top === 1 && !fits())) {
+                read.jobs.shift();
+                delete progress.rows;
+                if (fits()) refusals.push(gap(key, mark, next));
+              }
             }
+            // Rows are JSON inside the cursor's JSON, so escaping can grow a page that fitted its
+            // own bound past the cursor's. Read it again with fewer rows rather than fail.
+            if (!fits()) {
+              oversize();
+              continue;
+            }
+            state = read;
           } else {
             const next =
               page["@odata.nextLink"] === undefined
