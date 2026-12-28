@@ -14819,11 +14819,22 @@ export class AgentRuntime {
       if (!reason) return undefined;
       return { failure: { reason }, record: () => this.outbound.stopEvidence(message.id, reason) };
     };
+    // The staged message may have moved the conversation on. Its own action is judged in the
+    // conversation as it was before: an acceptance has no saved agreement yet.
+    const permittedNow = (intent: ActionIntent): boolean => {
+      const staged = this.state.conversations[conv.id];
+      this.state.conversations[conv.id] = conv;
+      try {
+        return this.stillPermitted(intent, message.evidence);
+      } finally {
+        if (staged) this.state.conversations[conv.id] = staged;
+      }
+    };
     // So can the end of the mandate, of an approval or of the message's own time.
     const lapse = (): Required<ReleaseFailure> | undefined => {
       if (!instantBefore(this.now(), message.expiresAt))
         return { reason: "expired", detail: "The message expired before it could be released." };
-      if (opts.intent && !this.stillPermitted(opts.intent, message.evidence))
+      if (opts.intent && !permittedNow(opts.intent))
         return {
           reason: "not-authorised",
           detail: "The action was no longer permitted when the message could be released.",

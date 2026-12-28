@@ -53,6 +53,21 @@ export const principal = {
 };
 export const sender = { name: "sender", actor: "urn:agent:sender", party: "urn:party:sender" };
 
+const intent = (ctx: HandlerContext): ActionIntent => ({
+  action: "use",
+  operation: operation.id,
+  target: operation.id,
+  recipient: ctx.peer.party,
+  conversation: ctx.conversation.id,
+  parameters: {},
+});
+// Vitest keeps every mock, so this one is made from a function that keeps no fixture.
+const deliver = (ctx: HandlerContext) => ({
+  type: "deliver" as const,
+  output: {},
+  intent: intent(ctx),
+});
+
 export async function controlsFixture(withApproval = false, autonomous = true) {
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
@@ -71,19 +86,7 @@ export async function controlsFixture(withApproval = false, autonomous = true) {
   const peer = await cast.add(sender, mandateOf("sender", [permission]), [operation.id]);
   cast.introduce(principal.name, sender.name);
 
-  const intent = (ctx: HandlerContext): ActionIntent => ({
-    action: "use",
-    operation: operation.id,
-    target: operation.id,
-    recipient: ctx.peer.party,
-    conversation: ctx.conversation.id,
-    parameters: {},
-  });
-  const onInvoke = vi.fn((ctx: HandlerContext) => ({
-    type: "deliver" as const,
-    output: {},
-    intent: intent(ctx),
-  }));
+  const onInvoke = vi.fn(deliver);
   const handler: OperationHandler = {
     description: {
       ...operation,
