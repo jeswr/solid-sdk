@@ -110,7 +110,6 @@ describe("the order of CORE-C-3a, inbound", () => {
     expect(run.onInvoke).not.toHaveBeenCalled();
   });
   it.each([
-    ["an objection", objection, {}],
     ["a mandate too narrow", outOfScope, {}],
     ["a weak approval", {}, approval],
   ] as const)("refuses over %s when the terms refuse the message anyway", async (_, answer, over) => {
@@ -120,6 +119,13 @@ describe("the order of CORE-C-3a, inbound", () => {
     // Nobody is asked: not our own person, and not the sender.
     expect(run.events.some((e) => e.kind === "ask-principal")).toBe(false);
     expect(run.result.outbound.some((m) => m.message.kind === "challenge")).toBe(false);
+    expect(run.onInvoke).not.toHaveBeenCalled();
+  });
+  // A hold ends the run, so the checks after it give no verdict before the person has answered.
+  it("holds over an objection without a verdict on the terms", async () => {
+    const run = await receive(objection, { terms: unacceptable });
+    expect(run.verdicts.at(-1)).toEqual(["authority", "ask-principal", "approval-required"]);
+    expect(run.decisions).toEqual([["ask-principal", "approval-required"]]);
     expect(run.onInvoke).not.toHaveBeenCalled();
   });
 });

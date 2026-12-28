@@ -4281,11 +4281,9 @@ export class Admission {
         reason: rep.reason,
         clause: "CORE-IN-22",
       });
-      return this.askUnlessRefused(conv, msg, rep, {
-        outcome: "ask-principal",
-        reason: rep.reason,
-        detail,
-      });
+      // The hold ends the run: the checks after it wait for the answer (CORE-C-3a).
+      this.endAsking({ outcome: "ask-principal", reason: rep.reason, detail });
+      return rep;
     }
     if (ok) this.rememberConfiguration(msg, rep.party);
     if (ok && rep.statement)
@@ -4322,8 +4320,8 @@ export class Admission {
   }
 
   /**
-   * End the run in what the authority check asked, unless a check after it refuses the message
-   * (CORE-C-3a). Those checks run on a copy: a message that is held or sent back has no effect.
+   * Ask the sender for what the authority check needs, unless a check after it refuses the message
+   * (CORE-C-3a). Those checks run on a copy: a message that is sent back has no effect.
    */
   private async askUnlessRefused(
     conv: ConversationState,
@@ -4349,6 +4347,11 @@ export class Admission {
       const { deciderRole: _role, ...refused } = rep;
       return { ...refused, outcome: "not-accepted", reason: result.reason };
     }
+    this.endAsking(asked);
+    return rep;
+  }
+
+  private endAsking(asked: AskedFor): void {
     this.askedFor = asked;
     this.outcome = asked.outcome;
     this.refusal = {
@@ -4357,7 +4360,6 @@ export class Admission {
       ...(asked.outcome === "ask-more" && { askMore: true }),
     };
     this.gate.decisionEvent(asked.outcome, asked.detail, asked.reason);
-    return rep;
   }
 
   /**
