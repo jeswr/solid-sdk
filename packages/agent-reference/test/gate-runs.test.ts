@@ -122,6 +122,19 @@ describe("the rules for a gate run", () => {
     ).toEqual([]);
     expect(() => assertGateRuns("a", [out("mandate"), decide("go")])).not.toThrow();
   });
+  it("ends an evaluation that waited for the record without a decision, when a run follows it", () => {
+    const wait = event({ part: "record", kind: "record", reason: "record-unavailable" });
+    const suspended = [...action.map((check) => out(check)), wait];
+    const again = action.map((check) => out(check, "pass", 2));
+    const undecided = "a outbound-gate run 1 has verdicts and no decision";
+    expect(gateRunProblems([...suspended, ...again, decide("go", { gateRun: 2 })])).toEqual([]);
+    const refused = [out("mandate", "fail", 2), decide("stop", { gateRun: 2 })];
+    expect(gateRunProblems([...suspended, ...refused])).toEqual([]);
+    // Nothing answers for the action, or the first run goes on after its wait.
+    expect(gateRunProblems(suspended)).toEqual([undecided]);
+    expect(gateRunProblems([...suspended, decide("go")])).not.toEqual([]);
+    expect(gateRunProblems([...suspended, out("evidence"), decide("go")])).not.toEqual([]);
+  });
   it("ends an evaluation that the principal's stop interrupts in that run, not in a later one", () => {
     const waiting = [...action, "evidence"].map((check) => out(check));
     const reason = "stopped-by-principal";

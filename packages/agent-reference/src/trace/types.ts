@@ -276,10 +276,17 @@ export function contextReasonOf(reason: string | undefined): string | undefined 
   return reason === undefined ? undefined : (SETTLEMENT_CONTEXT_REASONS.get(reason) ?? reason);
 }
 
-/** The expected outline of a trace: every check, decision, message and ask-principal event. */
+/** The end of an evaluation whose action waited for the record: it has no decision (CORE-OUT-9a). */
+export const recordWait = (event: Pick<OutlineEntry, "part" | "kind" | "reason">): boolean =>
+  event.part === "record" && event.kind === "record" && event.reason === "record-unavailable";
+
+/**
+ * The expected outline of a trace: every check, decision, message and ask-principal event, and
+ * every wait for the record.
+ */
 export function outlineOf(trace: Pick<TraceFile, "events">): OutlineEntry[] {
   return trace.events
-    .filter((e) => OUTLINE_KINDS.includes(e.kind))
+    .filter((e) => OUTLINE_KINDS.includes(e.kind) || recordWait(e))
     .map((e) => {
       const reason = contextReasonOf(e.reason);
       return {

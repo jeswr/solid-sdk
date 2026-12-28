@@ -51,9 +51,12 @@ import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { TraceRecorder } from "../src/trace/recorder.js";
+import { recordWait, type TraceEventInput } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+import { required } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const end = "2026-11-13T10:00:00.000Z";
@@ -88,6 +91,7 @@ async function fixture({
   roleFrom = at,
   roleUntil = end,
   recordMirror,
+  sink,
   uncertain = false,
   support,
   adapterInput,
@@ -108,6 +112,7 @@ async function fixture({
   roleFrom?: string;
   roleUntil?: string;
   recordMirror?: GateContext["recordMirror"];
+  sink?: GateContext["sink"];
   uncertain?: boolean;
   support?: readonly string[];
   adapterInput?: JsonObject;
@@ -265,6 +270,7 @@ async function fixture({
       gates: {
         webId: profiles,
         recordMirror,
+        sink,
         personDecisions,
         requester,
         resolver,
@@ -1014,9 +1020,11 @@ it.each([
   let available = true;
   let recovered = 0;
   let advance: ((time: string) => void) | undefined;
+  const trace = new TraceRecorder();
   const f = await fixture({
     webId: true,
     invoke: true,
+    sink: trace.sink("publisher"),
     // The mandate permits the action, and its own rule asks for the named person as well.
     autonomousRules: [{ ...permission, approvals: namedRule }],
     recordMirror: {
@@ -1026,20 +1034,33 @@ it.each([
         advance?.(recoveredAt);
         available = true;
       },
+      maxWaitMs: 60_000,
     },
   });
   advance = f.advance;
   const seal = f.runtime["outbound"].seal.bind(f.runtime["outbound"]);
-  vi.spyOn(f.runtime["outbound"], "seal").mockImplementation((...args) => {
+  vi.spyOn(f.runtime["outbound"], "seal").mockImplementationOnce((...args) => {
     available = false;
     return seal(...args);
   });
+  const from = trace.events().length;
   const result = await f.submit({ validUntil });
   expect(recovered).toBe(1);
+  // The run that waited has no decision. A run of its own ends the release.
+  const events = trace.events().slice(from);
+  const { gateRun } = required(events.find(recordWait));
+  const decisions = events.filter(
+    ({ part, kind }) => part === "outbound-gate" && kind === "decision",
+  );
+  expect(decisions.filter((decision) => decision.gateRun === gateRun)).toEqual([]);
+  expect(decisions.filter(({ outcome }) => outcome === "go")).toHaveLength(
+    outcome === "releases" ? 1 : 0,
+  );
+  expect(decisions.at(-1)).toMatchObject({ outcome: outcome === "releases" ? "go" : "stop" });
   expect(result).toMatchObject(
     outcome === "releases"
       ? { disposition: "accepted", outbound: [{ kind: "invoke" }] }
-      : { disposition: "rejected", reason: "not-authorised", outbound: [] },
+      : { disposition: "rejected", reason: "approval-denied", outbound: [] },
   );
   expect(Object.keys(f.runtime["state"].outbox)).toHaveLength(result.outbound.length);
 });

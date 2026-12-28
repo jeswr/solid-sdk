@@ -346,7 +346,7 @@ it.each([
     .mockResolvedValueOnce(true)
     .mockResolvedValueOnce(false);
   const recover = vi.fn(async () => {});
-  const runtime = await f.make({ gates: { recordMirror: { flush, recover } } });
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover, maxWaitMs: 60_000 } } });
   const append = f.ledger.append.bind(f.ledger);
   const ledgerFailure = new Error("Fictional release record append failure");
   const fault = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
@@ -366,7 +366,8 @@ it.each([
   try {
     await expect(f.start(runtime)).rejects.toBe(ledgerFailure);
     expect(recover).toHaveBeenCalledTimes(1);
-    expect(flush).toHaveBeenCalledTimes(3);
+    // Two for the attempt that waited, one after the wait, and two for the new evaluation.
+    expect(flush).toHaveBeenCalledTimes(5);
     expect(runtime.undeliveredOutbound()).toEqual([]);
 
     const discovery = await runtime.startInvocation({
@@ -394,11 +395,11 @@ it("re-evaluates the mandate for an invocation released after the final mirror c
     .mockResolvedValueOnce(true)
     .mockResolvedValueOnce(false);
   const recover = vi.fn(async () => {});
-  const runtime = await f.make({ gates: { recordMirror: { flush, recover } } });
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover, maxWaitMs: 60_000 } } });
   try {
     const step = await f.start(runtime);
     expect(step).toMatchObject({ disposition: "local", outbound: [{ kind: "invoke" }] });
-    expect(flush).toHaveBeenCalledTimes(3);
+    expect(flush).toHaveBeenCalledTimes(5);
     expect(recover).toHaveBeenCalledTimes(1);
     expect(await runtime.auditRecord()).toMatchObject({
       ok: true,
@@ -419,15 +420,12 @@ it.each([
 ] as const)("closes the outbound gate run when final mirror recovery %s", async (failure) => {
   const f = await controlsFixture();
   const flush = vi.fn(async () => false).mockResolvedValueOnce(true);
-  const recoveryError = new Error("Fictional mirror recovery failure");
   const recover = vi.fn(async () => {
-    if (failure === "throws") throw recoveryError;
+    if (failure === "throws") throw new Error("Fictional mirror recovery failure");
   });
-  const runtime = await f.make({ gates: { recordMirror: { flush, recover } } });
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover, maxWaitMs: 60_000 } } });
   try {
-    const step = f.start(runtime);
-    if (failure === "throws") await expect(step).rejects.toBe(recoveryError);
-    else await expect(step).resolves.toMatchObject({ reason: "record-unavailable", outbound: [] });
+    expect(await f.start(runtime)).toMatchObject({ reason: "record-unavailable", outbound: [] });
     expect(flush).toHaveBeenCalledTimes(failure === "throws" ? 2 : 3);
     expect(recover).toHaveBeenCalledTimes(1);
     expect(runtime.undeliveredOutbound()).toEqual([]);
@@ -435,7 +433,7 @@ it.each([
     expect(rows.filter(({ type }) => type === "message-out")).toEqual([]);
     expect(
       rows.filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate"),
-    ).toEqual([expect.objectContaining({ outcome: "ask-more", reason: "record-unavailable" })]);
+    ).toEqual([expect.objectContaining({ outcome: "stop", reason: "record-unavailable" })]);
     expect(await runtime.auditRecord()).toMatchObject({ judged: 0, unjudged: 0 });
   } finally {
     runtime.close();

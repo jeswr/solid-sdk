@@ -341,9 +341,9 @@ describe("a reply given again to an identical retry (CORE-IN-2a)", () => {
 });
 
 it.each([
-  ["approval", 120_000, "not-authorised"],
-  ["message", 7_200_000, "expired"],
-] as const)("releases nothing when the %s lapses while the record recovers (sst-ans.143)", async (_, wait, reason) => {
+  ["stops when the approval", 120_000, 60_000],
+  ["sends a new message when the first one", 7_200_000, 14_400_000],
+] as const)("%s lapses while the record recovers (sst-ans.143)", async (_, wait, approvedFor) => {
   const f = await controlsFixture(true, false);
   let available = true;
   const recover = vi.fn(async () => {
@@ -353,14 +353,14 @@ it.each([
   const runtime = await f.make({
     gates: {
       sink: f.trace.sink("receiver"),
-      recordMirror: { flush: async () => available, recover },
+      recordMirror: { flush: async () => available, recover, maxWaitMs: 60_000 },
     },
     messageLifetimeMs: 3_600_000,
   });
   await runtime.receive(await f.signed(1));
   const held = required(runtime.pendingApprovals()[0]);
   const seal = runtime["outbound"].seal.bind(runtime["outbound"]);
-  vi.spyOn(runtime["outbound"], "seal").mockImplementation((...args) => {
+  vi.spyOn(runtime["outbound"], "seal").mockImplementationOnce((...args) => {
     available = false;
     return seal(...args);
   });
@@ -374,14 +374,24 @@ it.each([
     actionDigest: held.actionDigest,
     decision: "approve",
     issuedAt: issuedAt.toISOString(),
-    validUntil: new Date(
-      issuedAt.getTime() + (reason === "expired" ? wait * 2 : 60_000),
-    ).toISOString(),
+    validUntil: new Date(issuedAt.getTime() + approvedFor).toISOString(),
   });
   const result = await runtime.submitApproval(approval);
   expect(recover).toHaveBeenCalledOnce();
-  expect(result).toMatchObject({ disposition: "rejected", reason, outbound: [] });
-  expect(Object.keys(runtime["state"].outbox)).toHaveLength(0);
+  const decisions = f.trace
+    .events()
+    .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision");
   expect(gateRunProblems(f.trace.events())).toEqual([]);
-  expect(f.trace.events().filter(({ outcome }) => outcome === "go")).toHaveLength(0);
+  if (approvedFor < wait) {
+    expect(result).toMatchObject({ reason: "approval-required", outbound: [] });
+    expect(Object.keys(runtime["state"].outbox)).toHaveLength(0);
+    expect(decisions.at(-1)).toMatchObject({ outcome: "stop", reason: "approval-required" });
+    expect(decisions.filter(({ outcome }) => outcome === "go")).toEqual([]);
+    expect(runtime.pendingApprovals()).toEqual([]);
+  } else {
+    const [sent] = Object.values(runtime["state"].outbox);
+    expect(required(sent).createdAt).toBe(f.now().toISOString());
+    expect(result.outbound).toHaveLength(1);
+    expect(decisions.filter(({ outcome }) => outcome === "go")).toHaveLength(1);
+  }
 });

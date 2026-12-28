@@ -339,6 +339,18 @@ function mandateReason(decision: AuthorisationDecision): string {
   return "not-authorised";
 }
 
+/** An action waited for the record, which is back. It has to be evaluated again (CORE-OUT-9a). */
+export class RecordRecovered extends Error {}
+
+/** What `work` gives, or false when it takes longer than `ms`. */
+async function within(work: Promise<boolean>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 export class OutboundGate {
   /** Releases that ended in go, waiting for the message or effect that carries them out. */
   private activeAction: Pick<TraceEventInput, "actionDigest" | "actionScope"> = {};
@@ -755,55 +767,57 @@ export class OutboundGate {
     return reason;
   }
 
-  /** Independent record availability is an evidence precondition, never a core assertion. */
+  private mayWait = true;
+
+  /** A new release starts. It may wait for the record once. */
+  allowRecordWait(): void {
+    this.mayWait = true;
+  }
+
+  /**
+   * Whether the independent record holds everything written so far. A failed write is no verdict
+   * (CORE-OUT-9a). The action waits once, within the bound the host gives and no longer than
+   * `ends`. When the record is back, the run ends without a decision and `RecordRecovered` makes the
+   * caller evaluate the action again. When it is not, the action stops. If the principal has
+   * stopped the agent by then, that is the reason, and the caller ends the run with it.
+   */
   async ensureRecord(
     subject: string,
-    { deferWaitDecision = false, retryBeforeDecision = false } = {},
+    ends: readonly (string | undefined)[] = [],
   ): Promise<boolean> {
     const mirror = this.deps.gate.recordMirror;
     if (!mirror) return true;
-    const retry = async () => {
-      if (!mirror.recover) return false;
-      await mirror.recover();
-      return mirror.flush();
-    };
-    if (retryBeforeDecision) {
-      // A failed relay flush can reject. Try recovery before reporting unavailability.
-      try {
-        if (await mirror.flush()) return true;
-      } catch {
-        // A rejected flush leaves the record unavailable until recovery succeeds.
+    const written = () => mirror.flush().catch(() => false);
+    if (await written()) return true;
+    const at = Date.parse(this.deps.now());
+    const bound = Math.min(
+      mirror.maxWaitMs ?? 0,
+      ...ends.flatMap((end) => (end === undefined ? [] : [Date.parse(end) - at])),
+    );
+    const { recover } = mirror;
+    if (recover && this.mayWait && bound > 0) {
+      this.mayWait = false;
+      const started = performance.now();
+      const back = recover().then(written, () => false);
+      if (await within(back, bound)) {
+        this.deps.gate.sink?.suspendRun?.("outbound-gate", {
+          failedAttempts: 1,
+          waitedMs: Math.round(performance.now() - started),
+        });
+        throw new RecordRecovered();
       }
-      if (await retry().catch(() => false)) return true;
-    } else if (await mirror.flush()) return true;
-    const wait = () => {
-      this.verdict(
-        [],
-        subject,
-        "evidence",
-        "indeterminate",
-        "The independent record store is unavailable; the action waits.",
-        { reason: "record-unavailable" },
-      );
-      this.decide(
-        "ask-more",
-        "The action waits for the independent record store.",
-        "record-unavailable",
-      );
-    };
-    // At final publication a successful retry belongs to the current authorisation run, which
-    // then holds no verdict about the wait (CORE-OUT-9a) and can end in go.
-    if (retryBeforeDecision || !deferWaitDecision) {
-      wait();
-      return retryBeforeDecision ? false : retry();
     }
-    let recovered = false;
-    try {
-      recovered = await retry();
-      return recovered;
-    } finally {
-      if (!recovered) wait();
-    }
+    if (this.deps.stopped?.()) return false;
+    this.verdict(
+      [],
+      subject,
+      "evidence",
+      "indeterminate",
+      "The independent record store is unavailable, so the action cannot be recorded.",
+      { reason: "record-unavailable" },
+    );
+    this.decide("stop", "The action stops, because it cannot be recorded.", "record-unavailable");
+    return false;
   }
 
   private narrowerAnswer(
@@ -1549,8 +1563,9 @@ export class OutboundGate {
   }
 
   /** End a run that failed between its verdicts and its decision (CORE-C-1d). */
-  stopUnfinished(subject: string, reason: string): void {
-    if (!this.deps.gate.sink?.runOpen?.("outbound-gate")) return;
+  stopUnfinished(subject: string, reason: string, final = false): void {
+    // After a wait for the record the next evaluation decides, unless there is none.
+    if (!this.deps.gate.sink?.runOpen?.("outbound-gate", final)) return;
     const text = "The release could not be completed, so nothing was released.";
     this.verdict([], subject, "evidence", "fail", text, { reason });
     this.decide("stop", text, reason);
@@ -4982,7 +4997,10 @@ export class OutboundGate {
     this.decide("stop", "The disclosure is stopped before release.", reason);
   }
 
-  /** Evidence, then go, for an effect (no message): the activity is recorded first. */
+  /**
+   * The last check of an effect (no message): the activity is recorded first. `announce` gives the
+   * go once nothing more can refuse the effect.
+   */
   sealEffect(intent: ActionIntent, releaseId: string, params: unknown) {
     this.setAction(intent);
     const payment = this.deps.reservePayment?.(intent, releaseId);
@@ -5002,15 +5020,19 @@ export class OutboundGate {
           },
         },
       );
-      this.decide(
-        "go",
-        `The action goes: ${this.describeAction(intent)}.`,
-        undefined,
-        { effectRelease: true },
-        this.releaseObservation(intent, [intent.parameters, params]),
-      );
     });
-    return payment;
+    const announce = () =>
+      this.withReservation(payment, () => {
+        this.setAction(intent);
+        this.decide(
+          "go",
+          `The action goes: ${this.describeAction(intent)}.`,
+          undefined,
+          { effectRelease: true },
+          this.releaseObservation(intent, [intent.parameters, params]),
+        );
+      });
+    return { payment, announce };
   }
 
   /** The principal starts something in chat. */

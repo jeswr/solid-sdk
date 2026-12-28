@@ -7,7 +7,7 @@
  * (CORE-C-2, CORE-C-3a). The scenario runner applies this before it writes a trace.
  */
 import { rulesOut } from "../gates/ruled-out.js";
-import type { TraceEvent } from "../trace/types.js";
+import { recordWait, type TraceEvent } from "../trace/types.js";
 
 type GateEvent = Pick<
   TraceEvent,
@@ -56,8 +56,12 @@ interface Run {
 export function gateRunProblems(events: readonly GateEvent[]): string[] {
   const problems: string[] = [];
   const runs = new Map<string, Run>();
+  // An evaluation that waited for the record ends without a decision, and a new one follows it.
+  const suspended = new Map<string, boolean>();
   events.forEach((event, index) => {
     const { part, kind } = event;
+    if (recordWait(event) && event.gateRun !== undefined)
+      suspended.set(`${event.agent} outbound-gate run ${event.gateRun}`, false);
     if (part !== "inbound-gate" && part !== "outbound-gate") return;
     if (kind !== "check" && kind !== "decision") return;
     const at = `event ${index}`;
@@ -79,8 +83,12 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
       runs.set(name, run);
     }
     if (run.decided) problems.push(`${at}: ${name} has a ${kind} after its decision`);
+    if (suspended.has(name)) problems.push(`${at}: ${name} has a ${kind} after its wait`);
     if (kind === "decision") {
       run.decided = true;
+      if (part === "outbound-gate")
+        for (const waited of suspended.keys())
+          if (waited.startsWith(`${event.agent} `)) suspended.set(waited, true);
       const over = new Set(
         run.verdicts
           .filter(({ check, verdict }) => rulesOut(part, event.outcome, check, verdict))
@@ -106,7 +114,8 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
     run.phase = phase;
   });
   for (const run of runs.values())
-    if (!run.decided) problems.push(`${run.name} has verdicts and no decision`);
+    if (!run.decided && !suspended.get(run.name))
+      problems.push(`${run.name} has verdicts and no decision`);
   return problems;
 }
 

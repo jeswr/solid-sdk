@@ -2593,6 +2593,7 @@ async function runPath(
               },
               ...(scenario.solid?.fault === "mirror-unreachable"
                 ? {
+                    maxWaitMs: 60_000,
                     recover: async () => {
                       recordMirror.storage.available = true;
                       recorder.sink(agent.traceId ?? agent.id).emit({

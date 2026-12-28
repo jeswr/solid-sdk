@@ -29,6 +29,7 @@ import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
+import { recordWait } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { type MessagePacket, packetDocumentDigest } from "../src/wire/message-packet.js";
 
@@ -277,6 +278,7 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
   const store = new MemoryStateStore();
   const ledger = new MemoryLedger();
   const trust = await TrustStore.load(cast.trust.get("s"));
+  const clock = { now: new Date(AT) };
   const gates: GateContext = {
     resolver: cast.ownListResolver(SAM.name, trust),
     configuration: BASELINE,
@@ -348,7 +350,7 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
         : {}),
       store,
       ledger,
-      now: () => new Date(AT),
+      now: () => clock.now,
       newId: idSource("text-runtime")("sam"),
       gates,
     });
@@ -381,8 +383,58 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
       purpose: PURPOSE,
     }),
   ).toEqual({ admitted: 1, refused: 0 });
-  return { rt, cast, start, store, create, claim, handler, issuer };
+  return { rt, cast, start, store, create, claim, handler, issuer, clock, gates };
 }
+
+it("releases nothing when the approval of an exact text ends while the record recovers (CORE-OUT-9a)", async () => {
+  const { rt, cast, start, create, clock, gates } = await runtimeFixture();
+  const conv = start.conversation as string;
+  const held = await rt.sendReceipt(conv, {
+    activity: "urn:test:activity",
+    outcome: "completed",
+    observed: { unusualField: "The private balance is 31400." },
+    final: false,
+  });
+  const { actionDigest } = required(held.pendingApproval);
+  const trace = new TraceRecorder();
+  let available = false;
+  Object.assign(gates, {
+    sink: trace.sink("sam"),
+    recordMirror: {
+      flush: async () => available,
+      recover: async () => {
+        available = true;
+        clock.now = new Date(clock.now.getTime() + 60_000);
+      },
+      maxWaitMs: 60_000,
+    },
+  });
+  const resumed = await create();
+  const id = "urn:approval:exact-text";
+  const approval = await signApproval(cast.get("s").ownerKey, {
+    type: "OwnerApproval",
+    id,
+    issuer: SAM.party,
+    actor: SAM.actor,
+    conversation: conv,
+    actionDigest,
+    decision: "approve",
+    issuedAt: clock.now.toISOString(),
+    validUntil: new Date(clock.now.getTime() + 60_000).toISOString(),
+  });
+  const before = Object.keys(resumed["state"].outbox);
+  expect(await resumed.submitApproval(approval)).toMatchObject({ outbound: [] });
+  expect(available).toBe(true);
+  expect(Object.keys(resumed["state"].outbox)).toEqual(before);
+  expect(resumed["state"].usedApprovals).not.toHaveProperty([id]);
+  const decisions = trace
+    .events()
+    .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision");
+  expect(decisions).toMatchObject([{ outcome: "stop", reason: "not-authorised" }]);
+  // The run that had to wait has no decision, and the stop is in a run of its own.
+  const [waited] = trace.events().filter(recordWait);
+  expect(required(waited).gateRun).toBeLessThan(required(decisions[0]?.gateRun));
+});
 
 it("holds before the outbox, survives restart, approves exact text once, and preserves provenance", async () => {
   const { rt, cast, start, store, create, claim } = await runtimeFixture();

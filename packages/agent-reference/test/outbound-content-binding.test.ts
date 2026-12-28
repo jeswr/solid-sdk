@@ -899,13 +899,16 @@ it("audits a relayed release after the final record flush recovers", async () =>
         recover: async () => {
           recoveries++;
         },
+        maxWaitMs: 60_000,
       },
     }),
   });
   const evidence = await f.admit("urn:statement:catalogue", { subject });
   const result = await f.send(evidence);
   released(result, evidence);
-  expect(finalFlushes).toBe(2);
+  // One write failed, one followed the wait and one gave the first attempt back. The new
+  // evaluation has written two more.
+  expect(finalFlushes).toBe(5);
   expect(recoveries).toBe(1);
   const message = required(result.outbound[0]).id;
   expect(records(f)).toContainEqual(
@@ -1451,16 +1454,18 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
     });
     return () => signing.mockRestore();
   });
+  /** The number of the last mirror write that a release needs. A refused relay tries one more. */
+  const lastWrite = (relayed: boolean) => (relayed ? 4 : 2);
   /** Send once. Lose the ledger write or the mirror write with this number. */
   async function attempt(
     { relayed, mirrored, event }: { relayed: boolean; mirrored: boolean; event: string },
-    lost: { row?: number; flush?: number; throws?: boolean } = {},
+    lost: { row?: number; flush?: number; throws?: boolean; recovers?: boolean } = {},
   ) {
     let sending = false;
     let stopping: Promise<unknown> | undefined;
     const written: Row[] = [];
     let flushes = 0;
-    const last = relayed ? 4 : 2;
+    const last = lastWrite(relayed);
     // The stop comes from outside the step that is waiting.
     const act = AsyncResource.bind(async () => {
       if (event === "a stop") {
@@ -1487,6 +1492,7 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
                   if (lost.throws) throw new Error("Fictional mirror failure");
                   return false;
                 },
+                ...(lost.recovers ? { recover: async () => {}, maxWaitMs: 60_000 } : {}),
               },
             }
           : {},
@@ -1570,23 +1576,37 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
     }
   }, 300_000);
 
+  const faults = [{ throws: false }, { throws: true }, { throws: false, recovers: true }];
   it.each(
     releases
       .filter(({ mirrored }) => mirrored)
       .flatMap((release) =>
-        events.flatMap((event) => [true, false].map((throws) => ({ ...release, event, throws }))),
+        events.flatMap((event) => faults.map((fault) => ({ ...release, event, fault }))),
       ),
-  )("relayed: $relayed, $event arrives, a mirror write fails (throws: $throws)", async ({
-    throws,
+  )("relayed: $relayed, $event arrives, a mirror write fails: $fault", async ({
+    fault,
     ...release
   }) => {
+    const { event } = release;
     const { flushes } = await attempt(release);
     expect(flushes).toBeGreaterThan(1);
     for (let flush = 1; flush <= flushes; flush++) {
-      const { name, recorded, queued } = await attempt(release, { flush, throws });
-      // Which decision this must be is part of the CORE-OUT-9a fix on lane/release2 (sst-ans.143).
-      expect.soft(recorded, name).not.toContain("go");
-      expect.soft(queued, name).toBe(0);
+      const found = await attempt(release, { flush, ...fault });
+      const { name, decisions, recorded, queued, problems, reason, stoppedRows } = found;
+      // The event arrives with the last write that counts. Before that, only the lost write counts.
+      const last = lastWrite(release.relayed);
+      const arrives = event !== "nothing" && (fault.recovers || flush >= last);
+      const goes = fault.recovers && !arrives;
+      expect.soft(recorded, name).toEqual([goes ? "go" : "stop"]);
+      expect.soft(decisions, name).toEqual(recorded);
+      expect.soft(queued, name).toBe(goes ? 1 : 0);
+      expect.soft(problems, name).toEqual([]);
+      expect.soft(stoppedRows, name).toBe(arrives && event === "a stop" ? 1 : 0);
+      if (goes) continue;
+      // Without its record the action cannot go on, whatever else has ended.
+      const ended = arrives && (fault.recovers || event === "a stop" || flush > last);
+      if (ended) expect.soft(reason, name).toMatch(reasons[event]);
+      else expect.soft(reason, name).toBe("record-unavailable");
     }
   }, 300_000);
 });
@@ -1681,6 +1701,7 @@ it.each([
             recoveries++;
             if (recovers) pod.storage.available = true;
           },
+          maxWaitMs: 60_000,
         },
       };
     },
@@ -1705,7 +1726,9 @@ it.each([
   };
   const result = await f.send(evidence);
   expect(message, result.reason ?? result.decisions.at(-1)?.reason).toBeDefined();
-  const id = required(message);
+  // After the wait the payment is evaluated again and leaves in a message of its own.
+  const id = recovers ? required(result.outbound[0]).id : required(message);
+  if (recovers) expect(id).not.toBe(message);
   const entries = f.ledger.entries();
   const writeAhead = required(
     entries.find(({ record }) => record.type === "message-release-intended" && record.id === id),
@@ -1737,7 +1760,7 @@ it.each([
   if (recovers) {
     released(result, evidence);
     const delivered = required(delivery);
-    expect(flushesAfterReservation).toBe(2);
+    expect(flushesAfterReservation).toBeGreaterThanOrEqual(2);
     expect(recoveries).toBe(1);
     expect(carriage).toHaveLength(1);
     expect(carriage[0]).toMatchObject({ message: id });

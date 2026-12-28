@@ -53,6 +53,12 @@ export type TraceObservation =
       readonly claim?: unknown;
     };
 
+/** How long an action waited for the record, and how many writes had failed. */
+export interface RecordWait {
+  readonly failedAttempts: number;
+  readonly waitedMs: number;
+}
+
 /** What the runtime and gates write to. */
 export interface TraceSink {
   /** The party id whose diagram lights up. */
@@ -63,7 +69,9 @@ export interface TraceSink {
   /** A gate starts an evaluation: its verdicts belong to a new gate run (CORE-C-1d). */
   beginRun?(gate: "inbound-gate" | "outbound-gate"): void;
   /** Whether the gate has started an evaluation that still needs its decision. */
-  runOpen?(gate: "inbound-gate" | "outbound-gate"): boolean;
+  runOpen?(gate: "inbound-gate" | "outbound-gate", orSuspended?: boolean): boolean;
+  /** An evaluation ends without a decision, because its action waited for the record (CORE-OUT-9a). */
+  suspendRun?(gate: "outbound-gate", wait: RecordWait): void;
   emit(event: TraceEventInput, observation?: TraceObservation): void;
 }
 
