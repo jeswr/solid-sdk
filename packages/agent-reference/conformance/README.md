@@ -85,8 +85,9 @@ in the whole record. After a no or a timeout, the next decision stands alone wit
 both `refuse` and `stop` there.
 
 A message can be admitted without one of its statements (CORE-E-2). The failed question is then
-about the statement, and its entry has to say so. Our own inbound gate names the message there, so
-the lender's record of `mortgage-forged-source` fails CORE-E-1.
+about the statement, and its entry has to say so. Our inbound gate gives the digest of that statement
+(`statementDigest`) beside the message. A record cannot show whether the message could do without the
+statement, so the check does not judge that.
 
 In a trace, two events belong together when no identifier or digest differs and they share a
 message, an action digest, or the identifier and digest of one message. An event that states nothing

@@ -1100,7 +1100,11 @@ export class AgentRuntime {
               : event.actionDigest
                 ? actionSubject(event.actionDigest)
                 : attemptSubject(`evaluate:${event.part}`, event.messageId ?? this.identity.actor));
-          const { configuration: subjectConfiguration, ...evaluated } = attribution;
+          const {
+            configuration: subjectConfiguration,
+            statementDigest,
+            ...evaluated
+          } = attribution;
           const checks = recordChecks[event.part] ?? [];
           const answered =
             event.kind === "decision" && !checks.length ? this.answerTo(evaluated) : undefined;
@@ -1172,6 +1176,7 @@ export class AgentRuntime {
             const check = {
               type: "gate-check",
               ...record,
+              ...(statementDigest ? { statementDigest } : {}),
               check: event.check,
               verdict: event.verdict,
             };

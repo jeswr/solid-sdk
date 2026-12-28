@@ -29,6 +29,7 @@ beforeAll(async () => {
     "trip-booking",
     "mortgage-injected-fee",
     "mortgage-out-of-limit",
+    "mortgage-forged-source",
     "repair-reply",
     "credit-file-dispute",
   ]) {
@@ -50,6 +51,7 @@ describe("the records that live runs write", () => {
       expect(report.clauses["CORE-R-2"], key).not.toBe("fails");
       expect(report.clauses["CORE-R-3"], key).not.toBe("fails");
       expect(report.clauses["CORE-E-4"], key).not.toBe("fails");
+      expect(report.clauses["CORE-E-1"], key).not.toBe("fails");
     }
   });
 
@@ -86,6 +88,18 @@ describe("the records that live runs write", () => {
       .filter(({ digestBasis }) => digestBasis === "statement-batch");
     expect(batch.length).toBeGreaterThan(0);
     for (const { check } of batch) expect(check).toBeTruthy();
+  });
+
+  it("says which statement failed when the message is admitted without it", () => {
+    const key = "mortgage-forged-source/main/lender";
+    const failed = rows(key, "gate-check").filter(({ reason }) => reason === "unknown-key");
+    expect(failed.length).toBeGreaterThan(0);
+    for (const row of failed) expect(row.statementDigest).toMatch(/^sha-256:/);
+    // Only a check on one statement of a message names one, and a decision is about the message.
+    const all = [...kept.keys()].flatMap((own) => rows(own, "gate-check", "gate-decision"));
+    for (const row of all.filter(({ statementDigest }) => statementDigest))
+      expect([row.type, row.gate, !!row.messageId]).toEqual(["gate-check", "inbound-gate", true]);
+    expect(all.some((row) => row.check === "integrity" && row.statementDigest)).toBe(false);
   });
 
   it("asks a person about what is held, by identifier and digest", () => {

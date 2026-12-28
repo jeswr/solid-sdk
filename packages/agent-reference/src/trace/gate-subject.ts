@@ -49,7 +49,11 @@ export type GateSubject = (
       readonly actionDigest: string;
       readonly digestBasis: ActionDigestBasis;
     }
-) & { readonly configuration?: string };
+) & {
+  readonly configuration?: string;
+  /** The one statement of the message that a check is about, by the digest of its bytes. */
+  readonly statementDigest?: string;
+};
 
 export function messageSubject(
   messageDigest: string,

@@ -1096,6 +1096,24 @@ describe("verifyCoreRecord", () => {
     }
   });
 
+  it("reads which statement a check is about, so a message can be admitted without it", () => {
+    const row = { ...says, type: "gate-check", check: "source" };
+    const pass = { ...row, check: "integrity", verdict: "pass", reason: "intact" };
+    const failed = { ...row, verdict: "fail", reason: "unknown-key" };
+    const over = (question: object, outcome: string, reason: string) => {
+      const checks = [pass, question].map((own) => digestOf(own as never));
+      const decision = { ...says, type: "gate-decision", outcome, reason, checks };
+      const { findings } = verify([pass, question, decision] as LedgerRecord[]);
+      return findings.map(({ clause, problem }) => `${clause} ${problem}`);
+    };
+    const about = { ...failed, statementDigest: "sha-256:s" };
+    expect(over(failed, "admit", "fit-for-use")).toEqual(["CORE-E-1 question-open"]);
+    expect(over(about, "admit", "fit-for-use")).toEqual([]);
+    // It can still hold the message up, and an action never goes ahead over it.
+    expect(over(about, "refuse", "unknown-key")).toEqual([]);
+    expect(over(about, "go", "within-mandate")).toContain("CORE-E-4 question-open");
+  });
+
   it("reads the gate run of each check and decision (CORE-C-1d)", () => {
     /** The held message, with the runs of its two checks and two decisions. */
     const inRuns = (...ids: number[]) => {

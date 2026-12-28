@@ -327,6 +327,8 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       agent: iri("recordAgent"),
       gate: text("recordGate"),
       ...gateAttribution,
+      // The one statement of the message that the check is about.
+      statementDigest: text("recordStatementDigest", true),
       check,
       verdict,
       reason,

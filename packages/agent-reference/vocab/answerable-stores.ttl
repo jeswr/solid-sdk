@@ -1281,3 +1281,9 @@ awp:recordGateRun a rdf:Property;
     rdfs:comment "A positive identifier for one evaluation by one agent and gate, shared by the checks and their decision.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:integer.
+
+awp:recordStatementDigest a rdf:Property;
+    rdfs:label "Recorded statement digest";
+    rdfs:comment "The digest of the bytes of the one statement a gate check is about. Absent when the check is about the whole message or action.";
+    rdfs:domain awp:GateCheckRecord;
+    rdfs:range xsd:string.

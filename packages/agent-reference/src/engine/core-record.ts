@@ -23,8 +23,9 @@
  *    An outcome names questions of its own evaluation, or states one of them, and covers all.
  * 3. `go` and `admit` need every question of the evaluation to be established, however the outcome
  *    refers to them (CORE-E-1, CORE-E-4, CORE-E-8). A message can be admitted without one of its
- *    statements (CORE-E-2). The question that failed is then about the statement, and has to name
- *    that as its subject. One that names the message is taken to be about all of it.
+ *    statements (CORE-E-2), so a question that says it is about one statement does not stop
+ *    `admit`. The record cannot show whether the message could do without that statement. A question
+ *    that does not say so is taken to be about the whole message.
  * 4. After a no or a timeout the next decision stands alone, with `approval-denied` (CORE-C-7).
  *    An action needs a `go` that no later outcome of another kind has replaced.
  * 5. Each question, request, answer, action and result is used once, and an approval is used once
@@ -152,6 +153,8 @@ export interface CoreRecordEntry {
   readonly subject?: { readonly id?: string; readonly digest?: string; readonly of?: string };
   /** Set when the digest stands in for one the writer did not have. */
   readonly placeholder?: string;
+  /** For a question about one statement of the message, what identifies that statement. */
+  readonly part?: string;
   readonly question?: string;
   /** For a question, `established`, or anything else where it was not established or not decided.
    * One that was found not to arise counts as `established`, if its reason says why (CORE-E-8).
@@ -262,6 +265,7 @@ function readEntry(
     time: text("at") ?? text("startedAt") ?? at,
     ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
+    ...(kind === "question" && text("statementDigest") ? { part: text("statementDigest") } : {}),
     question: text("check"),
     result: isEstablished(record)
       ? "established"
@@ -466,7 +470,9 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
       if (result && result !== HOLD && !ahead && reason && !founded)
         find("CORE-E-9", "reason-unfounded", `${result} ${reason}`, outcome);
     }
-    const open = rests.find((question) => question.result !== "established");
+    const open = rests.find(
+      ({ result: found, part }) => found !== "established" && !(part && result === "admit"),
+    );
     if (ahead && open)
       find(
         result === "go" ? "CORE-E-4" : "CORE-E-1",

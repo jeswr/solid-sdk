@@ -733,3 +733,10 @@ awp:RecordedGateRunShape sh:path awp:recordGateRun;
     sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minInclusive 1.
+
+awp:GateCheckRecordShape sh:property awp:RecordedStatementDigestShape.
+awp:RecordedStatementDigestShape sh:path awp:recordStatementDigest;
+    sh:name "recordStatementDigest";
+    sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:pattern "^sha-256:[a-f0-9]{64}$".
