@@ -2838,6 +2838,11 @@ export class InboundGate {
       termsOk.set(item.value, t.verdict === "pass");
       return t.verdict === "pass";
     }
+    // A statement whose terms failed keeps that reason, whatever else is wrong with it (UC-4b).
+    const failed = (claim: Claim, reason: string) => {
+      if (termsOk.get(item.value) !== false)
+        this.failedClaim(claim, reason, need.taskId ?? need.task);
+    };
     if (
       c.method === "derived" &&
       c.derivation &&
@@ -2861,7 +2866,7 @@ export class InboundGate {
             "Assurance cannot raise the quality of the original input's method or time.",
             { reason: basis.reason },
           );
-          this.failedClaim(c, basis.reason ?? "method-not-accepted", need.taskId ?? need.task);
+          failed(c, basis.reason ?? "method-not-accepted");
           return false;
         }
       }
@@ -2878,7 +2883,7 @@ export class InboundGate {
           { reason: confidence.ok ? "fit-for-use" : confidence.reason },
         );
       if (!confidence.ok) {
-        this.failedClaim(c, confidence.reason, need.taskId ?? need.task);
+        failed(c, confidence.reason);
         this.claimFailure = { outcome: "ask-more", reason: confidence.reason };
         return false;
       }
@@ -2907,7 +2912,7 @@ export class InboundGate {
         { reason: interpretation.ok ? "fit-for-use" : interpretation.reason },
       );
       if (!interpretation.ok) {
-        this.failedClaim(c, interpretation.reason, need.taskId ?? need.task);
+        failed(c, interpretation.reason);
         this.claimFailure = { outcome: interpretation.outcome, reason: interpretation.reason };
         return false;
       }
@@ -2977,8 +2982,7 @@ export class InboundGate {
         `The statement does not say ${f.missingQualifier}. Send a complete one.`,
       );
     if (termsOk.get(item.value) !== true || f.verdict !== "pass") {
-      if (f.verdict !== "pass")
-        this.failedClaim(c, f.reason ?? "missing-context", need.taskId ?? need.task);
+      if (f.verdict !== "pass") failed(c, f.reason ?? "missing-context");
       return false;
     }
     if (
@@ -3007,7 +3011,7 @@ export class InboundGate {
         { reason: corroborated.ok ? "fit-for-use" : corroborated.reason },
       );
       if (!corroborated.ok) {
-        this.failedClaim(c, corroborated.reason, need.taskId ?? need.task);
+        failed(c, corroborated.reason);
         this.claimFailure = { outcome: "ask-more", reason: corroborated.reason };
         return false;
       }
@@ -3040,7 +3044,7 @@ export class InboundGate {
         `An accepted completeness statement for ${c.claimType}, its subject and period is required.`,
         { reason: "completeness-not-established" },
       );
-      this.failedClaim(c, "completeness-not-established", need.taskId ?? need.task);
+      failed(c, "completeness-not-established");
       this.claimFailure = { outcome: "ask-more", reason: "completeness-not-established" };
       return false;
     }
@@ -3079,7 +3083,7 @@ export class InboundGate {
           `Need ${corroboration.sources} accepted independent sources for ${c.claimType}.`,
           { reason: "completeness-not-established" },
         );
-        this.failedClaim(c, "completeness-not-established", need.taskId ?? need.task);
+        failed(c, "completeness-not-established");
         this.claimFailure = { outcome: "ask-more", reason: "completeness-not-established" };
         return false;
       }
@@ -3115,7 +3119,7 @@ export class InboundGate {
             rule: { id: String(c.codeList), text: `Unsupported or unusable code: ${result.code}` },
           },
         );
-        this.failedClaim(c, result.reason, need.taskId ?? need.task);
+        failed(c, result.reason);
         this.claimFailure = { outcome: result.outcome, reason: result.reason };
         return false;
       }
@@ -3127,7 +3131,7 @@ export class InboundGate {
         at,
       );
       if (fitness.verdict !== "pass") {
-        this.failedClaim(c, fitness.reason ?? "method-not-accepted", need.taskId ?? need.task);
+        failed(c, fitness.reason ?? "method-not-accepted");
         this.verdictEvent("fitness", "fail", "The profile does not accept this mapped method.", {
           reason: fitness.reason,
         });
@@ -3161,7 +3165,7 @@ export class InboundGate {
     );
     if (block) {
       const reason = "source-not-authoritative";
-      this.failedClaim(receivedClaim, reason, need.taskId ?? need.task);
+      failed(receivedClaim, reason);
       this.verdictEvent("source", "fail", block.path[0]?.says ?? block.answer, {
         reason,
         ...resolutionTrace(block, this.deps.gate),

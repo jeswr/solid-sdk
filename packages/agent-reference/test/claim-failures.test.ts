@@ -425,30 +425,80 @@ it("does not hold a message up over an incomplete statement that the operation d
   expect(f.memory.facts.has("urn:test:extra")).toBe(false);
 });
 
-it.each([
-  "no reliance rule",
-  "terms",
-])("does not take missing-context for an incomplete statement when it comes from %s", async (from) => {
+it("does not ask again for an incomplete statement of a kind that no rule covers", async () => {
   const f = await fixture();
-  const claim: JsonObject = { ...f.claim };
-  if (from === "no reliance rule")
-    (f.gate.reliance!.rules as unknown as { claimType: string }[]).splice(0, 1);
-  else {
-    // The terms permit use for a purpose, and the statement states no time either.
-    claim.terms = {
-      policy: {
-        id: "urn:test:terms",
-        type: "Set",
-        conflict: "prohibit",
-        permissions: [{ type: "permission", action: "use", target: "urn:test:other" }],
-      },
-    } as unknown as JsonObject;
-  }
-  const result = await messageAdmission(f, [await signClaim(f.key, undated(claim))]);
+  (f.gate.reliance!.rules as unknown as { claimType: string }[]).splice(0, 1);
+  const result = await messageAdmission(f, [await signClaim(f.key, undated(f.claim))]);
+  // There is no qualifier to ask for. (Whether to ask for the kind at all is section 5.2.)
   expect(result).toMatchObject({ ok: false });
-  expect(result).not.toMatchObject({ reason: "missing-context" });
   expect(JSON.stringify(result)).not.toContain("does not say");
+  expect(f.recorder.events().filter((e) => e.check === "fitness")).toMatchObject([
+    { verdict: "indeterminate", reason: "missing-context" },
+    {},
+  ]);
   expect(f.memory.facts.size).toBe(0);
+});
+
+const use = { type: "permission", action: "use", target: "urn:test:assessment" };
+it.each([
+  [
+    "a use of something else",
+    [{ ...use, target: "urn:test:other" }],
+    "fail",
+    "purpose-not-permitted",
+    // The failed statement stays out. Another one can still meet the need.
+    { ok: false, askMore: true, reason: "evidence-missing" },
+    { ok: true },
+  ],
+  [
+    "a condition that cannot be read",
+    [
+      {
+        ...use,
+        constraints: [{ leftOperand: "urn:test:unknown", operator: "eq", rightOperand: 1 }],
+      },
+    ],
+    "indeterminate",
+    "unsupported-term",
+    { ok: false, reason: "unsupported-term" },
+    { ok: false, reason: "unsupported-term" },
+  ],
+])("keeps the terms' reason for an incomplete statement whose terms state %s", async (_, permissions, verdict, reason, alone, withAnother) => {
+  const terms = {
+    policy: { id: "urn:test:terms", type: "Set", conflict: "prohibit", permissions },
+  } as unknown as JsonObject;
+  for (const beside of [false, true]) {
+    const f = await fixture();
+    const bad = { ...undated(f.claim), id: "urn:test:incomplete", terms };
+    const evidence = [await signClaim(f.key, bad)];
+    if (beside) evidence.unshift(await signClaim(f.key, f.claim));
+    const result = await messageAdmission(f, evidence);
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({ check: "terms", verdict, reason }),
+    );
+    expect(f.memory.refusals[`statement:${bad.id}`]).toBe(reason);
+    expect(f.memory.facts.has(bad.id)).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("does not say");
+    expect(result).toMatchObject(beside ? withAnother : alone);
+  }
+});
+
+it("does not offer a statement for personal reliance when its terms forbid the use", async () => {
+  for (const forbidden of [false, true]) {
+    const f = await fixture();
+    Object.assign(f.gate, { personMayRelyOn: ["assessment"] });
+    const claim = {
+      ...f.claim,
+      method: "self-reported",
+      ...(forbidden && {
+        terms: {
+          policy: { id: "urn:test:terms", permissions: [{ ...use, target: "urn:test:other" }] },
+        } as unknown as JsonObject,
+      }),
+    };
+    await messageAdmission(f, [await signClaim(f.key, claim)]);
+    expect(Object.keys(f.memory.relianceHolds)).toHaveLength(forbidden ? 0 : 1);
+  }
 });
 
 const claimRegister = {
