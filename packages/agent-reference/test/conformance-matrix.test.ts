@@ -98,10 +98,15 @@ function reasonsIn(trace: string) {
 
 function showsReason(trace: string, reason: string) {
   const contextReason = contextReasonOf(reason);
-  if (contextReason === reason) return reasonsIn(trace).has(reason);
+  if (contextReason === reason && reasonsIn(trace).has(reason)) return true;
   const { events } = JSON.parse(
     readFileSync(join(packageRoot, "traces", trace), "utf8"),
   ) as TraceFile;
+  // A result, or a refusal by the core, is a record event. Outlines hold only what gates decide.
+  if (contextReason === reason)
+    return events.some(
+      (event) => event.part === "record" && event.kind === "record" && event.reason === reason,
+    );
   return (
     contextReason !== undefined &&
     reasonsIn(trace).has(contextReason) &&

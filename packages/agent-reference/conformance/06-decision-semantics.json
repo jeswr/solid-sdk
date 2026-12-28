@@ -651,20 +651,22 @@
         "test/engine.test.ts",
         "test/traces.test.ts",
         "test/settlement/payment-journeys.test.ts",
-        "test/refusal-scenarios.test.ts"
+        "test/refusal-scenarios.test.ts",
+        "test/example-runs.test.ts"
       ],
       "traces": [
         "mortgage-out-of-limit--baseline.json",
         "probing-counterparty--round-limit--baseline.json",
         "mortgage-main--baseline.json",
-        "mortgage-task-budget--task-budget--baseline.json"
+        "mortgage-task-budget--task-budget--baseline.json",
+        "payment-over-task-budget--baseline.json"
       ],
       "reasons": ["limit-exceeded", "round-limit", "within-limits", "budget-exceeded"],
-      "note": "Tests exercise spend, action-rate, step and round limits and the signed payment task-budget exception, and a published limits-approval check fails with budget-exceeded on the second proposal in a one-step task. No published trace yet shows the signed task-budget exception rejecting an approval for another task or releasing an approved over-budget payment, so the row stays partly."
+      "note": "Tests exercise spend, action-rate, step and round limits and the signed payment task-budget exception. Published traces show a limits-approval check that fails with budget-exceeded on the second proposal in a one-step task, and a payment over the task's step limit that is released after an approval that names the current step limit, action limit and window. No published trace yet shows that exception rejecting an approval for another task, so the row stays partly."
     },
     {
       "id": "CORE-OUT-7",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/gates/outbound.ts",
         "src/gates/approvals.ts",
@@ -676,18 +678,21 @@
         "test/named-approver.test.ts",
         "test/outbound-held-payment.test.ts",
         "test/settlement/payment-journeys.test.ts",
-        "test/usage-human-alternative.test.ts"
+        "test/usage-human-alternative.test.ts",
+        "test/action-results.test.ts",
+        "test/example-runs.test.ts"
       ],
       "traces": [
         "mortgage-main--baseline.json",
         "mortgage-main--approval-reused--usage-control-human-approval.json",
         "mortgage-out-of-limit--baseline.json",
         "named-approver--baseline.json",
-        "named-approver--unnamed--baseline.json"
+        "named-approver--unnamed--baseline.json",
+        "payment-over-task-budget--baseline.json",
+        "change-approval--approval-for-another-action--baseline.json"
       ],
       "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "The named-approver tests cover mandate-selected approvers, private handoff under the current identity profile, exact adapter and parameter binding, expiry at the release boundary, replay after restart and distinct role/person quorum. The named-approver traces show release after the named signer approves and refusal of another signer. A payment approval prompt stating the one-use task-budget exception and an approval-mismatch refusal still lack committed traces.",
-      "bead": "sst-ans.326"
+      "note": "The named-approver tests cover mandate-selected approvers, private handoff under the current identity profile, exact adapter and parameter binding, expiry at the release boundary, replay after restart and distinct role/person quorum. The traces show release after the named signer approves, refusal of another signer, a payment prompt that states its one-use task-budget exception, and an approval of one change refused with approval-mismatch for another. A request for a local effect states the effect's parameters."
     },
     {
       "id": "CORE-OUT-8",
@@ -704,7 +709,7 @@
     },
     {
       "id": "CORE-OUT-9",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/gates/outbound.ts",
         "src/store/ledger.ts",
@@ -716,12 +721,15 @@
         "test/durable-capabilities.test.ts",
         "test/pod-mirror.test.ts",
         "test/outbound-content-binding.test.ts",
-        "test/solid-by-reference.test.ts"
+        "test/solid-by-reference.test.ts",
+        "test/action-results.test.ts",
+        "test/example-runs.test.ts"
       ],
       "traces": [
         "mortgage-main--baseline.json",
         "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
-        "incident-notice--branch-1--baseline.json"
+        "incident-notice--branch-1--baseline.json",
+        "change-not-carried-out--baseline.json"
       ],
       "reasons": [
         "evidence-complete",
@@ -729,8 +737,7 @@
         "execution-failed",
         "result-uncertain"
       ],
-      "note": "No committed trace shows an execution-failed conclusion for a definite execution failure.",
-      "bead": "sst-ans.327"
+      "note": "The traces show the decision recorded before the action, a hold while the record is unavailable, and the result recorded after it: a completed action, an uncertain result and, in change-not-carried-out, a definite failure (execution-failed) shown as a record event."
     },
     {
       "id": "CORE-OUT-9a",

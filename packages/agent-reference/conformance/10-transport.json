@@ -5,7 +5,7 @@
   "requirements": [
     {
       "id": "TR-1",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/engine/carriage.ts",
         "src/bindings/direct.ts",
@@ -27,8 +27,7 @@
         "mortgage-main--transport-mcp.json"
       ],
       "reasons": [],
-      "note": "No test rewraps the base64 MIME body and asserts that the receiver recovers the same signed bytes.",
-      "bead": "sst-ans.324"
+      "note": "Each binding returns the exact signed bytes. The email binding carries them as a base64 body, and a test rewraps the lines of that body and recovers the same bytes."
     },
     {
       "id": "TR-2",
@@ -60,7 +59,7 @@
     },
     {
       "id": "TR-4",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/core/conversation.ts",
         "src/runtime/agent.ts",
@@ -71,15 +70,17 @@
       "tests": [
         "test/transport-bindings.test.ts",
         "test/runtime-packets.test.ts",
-        "test/direct-http-adversarial.test.ts"
+        "test/direct-http-adversarial.test.ts",
+        "test/example-runs.test.ts"
       ],
       "traces": [
         "mortgage-main--a2a-task-state-lies--transport-a2a.json",
-        "mortgage-core--transport-direct-http-live.json"
+        "mortgage-core--transport-direct-http-live.json",
+        "mortgage-reply-correlation--transport-direct-http-live.json",
+        "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json"
       ],
       "reasons": ["wrong-audience"],
-      "note": "No committed trace shows the transport correlation check refusing a mismatched signed inReplyTo with wrong-audience.",
-      "bead": "sst-ans.325"
+      "note": "A reply is matched by the signed inReplyTo. The trace of the reply-to-another-request path shows a signed description that names another request refused with wrong-audience on the connection that carried the request."
     },
     {
       "id": "TR-5",
@@ -126,7 +127,7 @@
     },
     {
       "id": "TR-8",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/engine/carriage.ts",
         "src/bindings/direct-http.ts",
@@ -136,17 +137,18 @@
       "tests": [
         "test/transport-bindings.test.ts",
         "test/engine.test.ts",
-        "test/direct-http-adversarial.test.ts"
+        "test/direct-http-adversarial.test.ts",
+        "test/example-runs.test.ts"
       ],
       "traces": [
         "mortgage-main--a2a-task-state-lies--transport-a2a.json",
         "mortgage-main--transport-mcp.json",
         "mortgage-main--baseline.json",
-        "mortgage-core--transport-direct-http-live.json"
+        "mortgage-core--transport-direct-http-live.json",
+        "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json"
       ],
       "reasons": [],
-      "note": "HTTP status and A2A task state are shown as carriage information only, but no test or trace shows an MCP error result carrying a signed reply that determines the verdict.",
-      "bead": "sst-ans.332"
+      "note": "HTTP status, A2A task state and the MCP isError flag are shown as carriage information only. A trace shows an MCP error result whose signed reply is admitted and decides, with the same decisions as when the tool reports success."
     }
   ]
 }
