@@ -800,6 +800,43 @@ it.each([
   expect((await reader(resource)).status).toBe(403);
 }, 300_000);
 
+solidTest("writes no access rule on a mandate status that has expired by then", async () => {
+  const puts = async (expires: boolean) => {
+    let written = 0;
+    let arrived = false;
+    await run(
+      (input) => {
+        if (input.step.id !== "consent") return;
+        const storage = input.pod.storage;
+        const client = storage.client.bind(storage);
+        vi.spyOn(storage, "client").mockImplementation((...args) => {
+          const request = client(...args);
+          return async (url, init) => {
+            const access = args[0] === sam && String(url) === aclUrl;
+            const response = await request(url, init);
+            if (access && init?.method === "PUT") written++;
+            else if (access && expires && !arrived) {
+              // The pod is slow to say what the rules are now.
+              arrived = true;
+              input.advance(3_600_000);
+            }
+            return response;
+          };
+        });
+      },
+      {
+        stopAfter: "consent",
+        change: (scenario) => {
+          scenario.mandateStatusAnswers = { withoutPlace: [], statusKeys: [], changes: [] };
+        },
+      },
+    );
+    return written;
+  };
+  expect(await puts(false)).toBeGreaterThan(0);
+  expect(await puts(true)).toBe(0);
+});
+
 solidTest("retries a due withdrawal that was stopped before execution", async () => {
   const release = OutboundGate.prototype.release;
   let stopped = false;

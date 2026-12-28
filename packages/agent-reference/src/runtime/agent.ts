@@ -15033,6 +15033,12 @@ export class AgentRuntime {
           prepare: (attempt) => {
             const id = attempt.grant.pointer.id;
             if (this.state.pendingPodGrants[id]) throw new Error("An earlier grant needs cleanup");
+            // Rules are written one after another, so each needs a status that is still current.
+            const unshown = status?.refusal(statusOf);
+            if (unshown)
+              throw new MessageReleaseError(
+                this.result("rejected", { reason: unshown.reason, outbound: [] }),
+              );
             this.state.pendingPodGrants[id] = attempt;
             this.persist(); // The rule and its cleanup are durable before the conditional PUT.
           },
