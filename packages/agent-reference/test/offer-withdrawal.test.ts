@@ -599,7 +599,9 @@ it("publishes a withdrawal only after its staged record is mirrored", async () =
     });
     const withdrawal = required(released.outbound[0]);
     expect(staged).toBe(withdrawal.id);
-    expect(outboxAtAppend).toEqual([f.offer.id, withdrawal.id]);
+    // Nothing can send the withdrawal before its go and delivery are recorded.
+    expect(outboxAtAppend).toEqual([f.offer.id]);
+    expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id, withdrawal.id]);
     const retryDecisions = ledger
       .entries()
       .slice(beforeRetry)
@@ -702,7 +704,8 @@ it("mirrors a relayed withdrawal before publication and compensates an aborted a
     expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
 
     expect((await emit(retried)).id).toBe(retried);
-    expect(published).toEqual([{ outbox: [f.offer.id, retried], withdrawals: [aborted, retried] }]);
+    expect(published).toEqual([{ outbox: [f.offer.id], withdrawals: [aborted, retried] }]);
+    expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id, retried]);
     expect(f.a.conversation(f.conversation)?.phase).toBe("refused");
   } finally {
     f.a.close();

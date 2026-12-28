@@ -184,7 +184,8 @@ it.each([
       .toContainEqual(
         expect.objectContaining({ type: "message-release-intended", digest: expect.any(String) }),
       );
-    expect.soft(outboxAtAppend).toEqual(available ? [ids] : []);
+    // Nothing can send the message before its go and delivery are recorded.
+    expect.soft(outboxAtAppend).toEqual(available ? [[]] : []);
     expect.soft(runtime.undeliveredOutbound().map(({ id }) => id)).toEqual(ids);
     expect
       .soft(
@@ -239,7 +240,7 @@ it.each([
   try {
     if (failure === "ledger failure") {
       await expect(f.start(runtime)).rejects.toBe(ledgerFailure);
-      expect(outboxSizesAtAppend).toEqual([1]);
+      expect(outboxSizesAtAppend).toEqual([0]);
     } else {
       await expect(f.start(runtime)).resolves.toMatchObject({
         reason: "record-unavailable",
