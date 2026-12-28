@@ -645,7 +645,7 @@ describe("register-chain lookups in the daemon gate", () => {
     const responses = [wrong, right];
     const gate = await daemon.openGate({
       ...o,
-      registerFetch: fetcher({ [REGISTER]: () => responses.shift() ?? null }),
+      registerFetch: fetcher({ [REGISTER]: async () => responses.shift() ?? null }),
     });
     try {
       expect(await gate.check((await signedInput(o)).input)).toMatchObject({
@@ -2204,7 +2204,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
         const verdict = await gate.check((await signedInput(o, shape)).input);
         // After a restart the later registration is known but no longer held, so an outdated
         // withdrawal leaves the other key undecided.
-        const undecided = restart && second().status && !other;
+        const undecided = restart && second()?.status && !other;
         const reason = undecided ? "lookup-failed" : other;
         expect(verdict).toMatchObject(
           reason ? { outcome: "refused", reason } : { outcome: "admitted" },
