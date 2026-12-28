@@ -1548,6 +1548,14 @@ export class OutboundGate {
     this.deps.recordStopped?.(subject, conversation);
   }
 
+  /** End a run that failed between its verdicts and its decision (CORE-C-1d). */
+  stopUnfinished(subject: string, reason: string): void {
+    if (!this.deps.gate.sink?.runOpen?.("outbound-gate")) return;
+    const text = "The release could not be completed, so nothing was released.";
+    this.verdict([], subject, "evidence", "fail", text, { reason });
+    this.decide("stop", text, reason);
+  }
+
   stopBoundary(subject: string, conversation?: Iri): boolean {
     if (!this.deps.stopped?.()) return false;
     this.stopRelease(subject, conversation, "limits-approval");
@@ -1654,6 +1662,7 @@ export class OutboundGate {
   ): Release {
     const subject = actionDigest(intent);
     this.pendingGo.delete(subject);
+    const recordSubject = this.recordSubject;
     const effects: (() => void)[] = [];
     const sink = this.deps.gate.sink;
     const request = this.deps.requestNamedApproval;
@@ -1699,6 +1708,18 @@ export class OutboundGate {
     // A recheck asks whether an action that is evaluated elsewhere is still allowed. While the
     // answer is yes it decides nothing and leaves no verdicts. Otherwise it is an evaluation of
     // its own, in its own gate run, and ends in the decision that stops or holds the action.
+    if (
+      recheck &&
+      checked.outcome !== "go" &&
+      !this.deps.stopped?.() &&
+      sink?.runOpen?.("outbound-gate")
+    ) {
+      // The evaluation it was asked for is still open, so that one ends here (CORE-C-1d).
+      this.recordSubject = recordSubject;
+      const failed = checked.verdicts.findLast(({ verdict }) => verdict !== "pass");
+      this.stopUnfinished(subject, failed?.reason ?? checked.decision.reason);
+      return checked;
+    }
     if (!recheck || checked.outcome !== "go" || this.deps.stopped?.()) {
       sink?.beginRun?.("outbound-gate");
       for (const apply of effects) apply();
