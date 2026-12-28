@@ -17,6 +17,7 @@ import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
 import { signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { type SourceQuery, TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import {
   completeness,
@@ -98,6 +99,88 @@ it("asks whether a holder is a source for the purpose the session was fixed for"
   };
   expect(await accepts(f.fixed.purpose)).toEqual({ keys: true, inputs: true });
   expect(await accepts("urn:purpose:other")).toEqual({ keys: false, inputs: false });
+});
+
+it.each([
+  ["the question's purpose, for which the roster is accepted", undefined, undefined, true],
+  ["no purpose of its own", null, undefined, true],
+  [
+    "another purpose, for which the roster is accepted",
+    "urn:purpose:other",
+    "urn:purpose:other",
+    false,
+  ],
+  ["another purpose, for which the roster is not accepted", "urn:purpose:other", undefined, false],
+  [
+    "the question's purpose, for which the roster is not accepted",
+    undefined,
+    "urn:purpose:other",
+    false,
+  ],
+] as const)("judges a signed opening whose message states %s", async (_, stated, roster, accepted) => {
+  const f = await gateFixture();
+  const party = required(f.parties[0]);
+  const authority = (source: string, claimType: string) => ({
+    id: `urn:source:${claimType}`,
+    version: "1",
+    source,
+    subjects: [source],
+    claimTypes: [claimType],
+  });
+  const trust = await TrustStore.load({
+    ...f.trust.data,
+    sourceAuthority: [...f.trust.data.sourceAuthority, authority(party, "joint.keys")],
+  });
+  const publicKeys = { fictional: "key" };
+  const statement = { subject: party, method: "recorded-by-authority", asOf: now };
+  const keyBinding = await signClaim(required(f.holderKeys[0]), {
+    ...statement,
+    id: "urn:binding",
+    issuer: party,
+    claimType: "joint.keys",
+    value: { publicKeys, computeOnly: false },
+  });
+  // Only the key bindings depend on the purpose here; the sender's own authority does not.
+  const options = { principal: "receiver", trust, name: (id?: string) => id ?? "unknown" };
+  const byPurpose = new PurposeResolver(options, roster ?? f.fixed.purpose);
+  const resolver = new TrustResolver(options);
+  const members = [{ party, publicKeys, keyBinding }];
+  const session: JsonObject = { ...f.fixed.session, wire: {}, roster: members };
+  Object.assign(f.gate, {
+    resolver: {
+      __proto__: resolver,
+      resolveSource: (input: SourceQuery) =>
+        (input.claimType === "joint.keys" ? byPurpose : resolver).resolveSource(input),
+    },
+    fixedJointSessions: { [String(session.sessionId)]: { ...f.fixed, session } },
+    // The holder's own checks of the question pass.
+    jointOpeningFailure: () => undefined,
+  });
+  const issuer = "urn:computer";
+  const jws = await signClaim(f.key, {
+    ...statement,
+    id: "urn:opening",
+    issuer,
+    subject: issuer,
+    claimType: "joint.message",
+    value: { sessionId: session.sessionId, session, question: f.fixed.question },
+  });
+  const cache = new Map();
+  const purpose = stated === undefined ? f.fixed.purpose : (stated ?? undefined);
+  const passed = await f.inbound.claimChecks(
+    { role: "credential", format: "derivation+jws", value: jws },
+    undefined,
+    {
+      task: "",
+      carriedBy: issuer,
+      jointOperation: "urn:op:joint:open",
+      ...(purpose === undefined ? {} : { purpose }),
+    },
+    "source",
+    cache,
+  );
+  expect(passed).toBe(accepted);
+  if (stated) expect(cache.get(jws)).toMatchObject({ reason: "rule-not-accepted" });
 });
 
 it("stops every computing party before it can make a partial when one holder omits its attestation", async () => {

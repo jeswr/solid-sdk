@@ -2510,6 +2510,17 @@ export class InboundGate {
     let c = r.claim;
     let label = c ? this.labelOf(c) : "A relayed statement";
     const opaque = !!c?.derivation && opaqueDerivation(c as JsonObject);
+    const jointMessage =
+      c?.claimType === "joint.message" ? (c.value as JsonObject | undefined) : undefined;
+    const jointFixed = this.deps.gate.fixedJointSessions?.[String(jointMessage?.sessionId ?? "")];
+    // The fixed question says what the computation is for, whatever the message around it says
+    // (DA-7, DA-8).
+    const jointPurpose = jointMessage
+      ? (jointFixed?.purpose ??
+        ((jointMessage.question as JsonObject | undefined)?.purpose as Iri | undefined) ??
+        need.purpose)
+      : need.purpose;
+    const otherPurpose = need.purpose !== undefined && need.purpose !== jointPurpose;
     if (
       phase === "source" &&
       c?.claimType === "joint.message" &&
@@ -2520,7 +2531,8 @@ export class InboundGate {
       const failure =
         r.verdict !== "pass" || c.issuer !== need.carriedBy || !value
           ? "requester"
-          : this.deps.gate.jointOpeningFailure(c.issuer, value);
+          : (this.deps.gate.jointOpeningFailure(c.issuer, value) ??
+            (otherPurpose ? "purpose" : undefined));
       const caption = failure
         ? "The holder refuses this opening."
         : "The holder accepts the fixed question.";
@@ -2552,11 +2564,25 @@ export class InboundGate {
     ) {
       const value = c.value as JsonObject | undefined;
       const joint = (c.derivation as JsonObject | undefined)?.joint as JsonObject | undefined;
-      const fixed = this.deps.gate.fixedJointSessions?.[String(value?.sessionId ?? "")];
+      const fixed = jointFixed;
+      if (otherPurpose) {
+        this.verdictEvent(
+          "source",
+          "fail",
+          "The message states another purpose than its question.",
+          {
+            reason: "rule-not-accepted",
+            rule: { id: "DA-7", text: "The signed question fixes the purpose of the session." },
+          },
+        );
+        cache.set(item.value, { ...r, verdict: "fail", reason: "rule-not-accepted" });
+        this.failedClaim(c, "rule-not-accepted", need.taskId ?? need.task);
+        return false;
+      }
       const session = (joint?.session ?? value?.session ?? fixed?.session) as
         | JsonObject
         | undefined;
-      if (session && !(await this.checkJointBindings(session, need.purpose))) {
+      if (session && !(await this.checkJointBindings(session, jointPurpose))) {
         cache.set(item.value, { ...r, verdict: "fail", reason: "source-not-accepted" });
         this.failedClaim(c, "source-not-accepted", need.taskId ?? need.task);
         return false;
