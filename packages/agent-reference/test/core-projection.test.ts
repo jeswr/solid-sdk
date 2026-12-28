@@ -45,6 +45,20 @@ function packet(id: string, kind: string, raw: Raw) {
     ),
   };
 }
+/** The shop answers Ada's agent, or another party. */
+const replies = (reason: string, inReplyTo?: string, to = "Ada's agent", header: object = {}) => ({
+  agent: "shop",
+  part: "transport",
+  kind: "message-out",
+  packet: {
+    ...packet("urn:m:9", "refuse", {
+      header: { ...(inReplyTo ? { inReplyTo } : {}), ...header },
+      content: { reason },
+    }),
+    from: "The shop's agent",
+    to,
+  },
+});
 const project = (events: object[]) =>
   projectCore({
     scenario: { id: "example", title: "" },
@@ -217,15 +231,7 @@ describe("projectCore", () => {
       { ...shop, kind: "check", gateRun, messageId: id, verdict: "fail", reason },
       { ...shop, kind: "decision", gateRun, messageId: id, outcome: "refuse", reason },
     ];
-    const reply = (inReplyTo?: string) => ({
-      agent: "shop",
-      part: "transport",
-      kind: "message-out",
-      packet: packet("urn:m:9", "refuse", {
-        header: inReplyTo ? { inReplyTo } : {},
-        content: { reason: "stale-data" },
-      }),
-    });
+    const reply = (inReplyTo?: string) => replies("stale-data", inReplyTo);
     const shown = (inReplyTo?: string) =>
       project([
         ...received("urn:m:1", 1, "bad-signature"),
@@ -266,7 +272,11 @@ describe("projectCore", () => {
 
 /** The shop takes in a message, and what its packet and gate run say about it. */
 const arrives = (id: string, gateRun: number, raw: Raw = {}, digest = `sha-256:${id}`) => {
-  const own = packet(id, "propose", raw);
+  const header = { from: { actor: "urn:ada:agent" }, proof: { alg: "EdDSA" } };
+  const own = packet(id, "propose", {
+    ...raw,
+    header: { ...header, ...(raw.header as object) },
+  });
   Object.assign(own.layers.header ?? {}, { digest });
   return { agent: "shop", part: "transport", kind: "message-in", gateRun, packet: own };
 };
@@ -408,11 +418,155 @@ describe("what a projection links by", () => {
   });
 
   it("reports a message that has a decision and no content", () => {
-    for (const outcome of ["admit", "refuse"]) {
-      const { outcomes, gaps } = project([refused(M, 1, "malformed", { outcome })]);
-      expect(outcomes).toEqual([{ subject: "shop#received-1", outcome: [outcome] }]);
-      expect(gaps).toEqual([{ gap: "no-packet", subject: "shop#received-1" }]);
-    }
+    const stated = [{}, { messageDigest: digest }, { messageId: undefined, messageDigest: digest }];
+    for (const outcome of ["admit", "refuse"])
+      for (const more of stated) {
+        const { outcomes, gaps } = project([refused(M, 1, "malformed", { outcome, ...more })]);
+        expect(outcomes).toEqual([{ subject: "shop#received-1", outcome: [outcome] }]);
+        expect(gaps).toEqual([{ gap: "no-packet", subject: "shop#received-1" }]);
+      }
+  });
+
+  // An identical copy has the replay key and the digest of the first (CORE-IN-2a).
+  const signed = arrives(M, 1);
+  const open = arrives(M, 1, { header: { configuration: CONFIG_PUBLIC, proof: undefined } });
+  open.packet.kind = "describe";
+  const again = (first: typeof signed, change: (own: typeof signed) => void = () => {}) => {
+    const own = structuredClone(first);
+    own.gateRun = 2;
+    change(own);
+    return own;
+  };
+  const header = (own: typeof signed) => own.packet.layers.header?.raw as Record<string, unknown>;
+  it.each<[string, object[], boolean]>([
+    ["the same sender sends it again", [signed, admitted(1), again(signed)], true],
+    ["a public request comes again", [open, admitted(1), again(open)], true],
+    [
+      "a public request comes again from someone else",
+      [
+        open,
+        admitted(1),
+        again(open, (own) => {
+          own.packet.from = "Someone else";
+        }),
+      ],
+      true,
+    ],
+    [
+      "another actor sends it",
+      [
+        signed,
+        admitted(1),
+        again(signed, (own) => {
+          header(own).from = { actor: "urn:mallory:agent" };
+        }),
+      ],
+      false,
+    ],
+    [
+      "the trace names another sender",
+      [
+        signed,
+        admitted(1),
+        again(signed, (own) => {
+          own.packet.from = "Someone else";
+        }),
+      ],
+      false,
+    ],
+    [
+      "it comes with no proof of who sent it",
+      [
+        signed,
+        admitted(1),
+        again(signed, (own) => {
+          delete header(own).proof;
+        }),
+      ],
+      false,
+    ],
+    ["a public request has its identifier and digest", [signed, admitted(1), again(open)], false],
+    ["a signed message has those of a public request", [open, admitted(1), again(signed)], false],
+    ["its content differs", [signed, admitted(1), arrives(M, 2, {}, "sha-256:changed")], false],
+    ["its identifier differs", [signed, admitted(1), arrives("urn:m:2", 2, {}, digest)], false],
+    [
+      "the integrity of the first was not established",
+      [
+        signed,
+        { ...failed, check: "integrity", reason: "bad-signature" },
+        refused(M, 1, "bad-signature"),
+        again(signed),
+      ],
+      false,
+    ],
+    [
+      "the first was refused for another reason",
+      [signed, { ...failed, check: "fitness" }, refused(M, 1, "stale-data"), again(signed)],
+      true,
+    ],
+  ])("takes a delivery for an identical retry only when it is one: %s", (_, events, retry) => {
+    const { outcomes, gaps } = project(events);
+    expect(outcomes[1]).toEqual({
+      subject: "shop#received-2",
+      outcome: [],
+      ...(retry ? { repeats: "shop#received-1" } : {}),
+    });
+    expect(gaps).toEqual(retry ? [] : [{ gap: "no-outcome", subject: "shop#received-2" }]);
+  });
+
+  // A reply explains the latest evaluated delivery of the message it answers.
+  const evaluated = (gateRun: number, reason: string, sent: object = arrives(M, gateRun)) => [
+    sent,
+    { ...failed, gateRun, reason },
+    refused(M, gateRun, reason),
+  ];
+  const stale = evaluated(1, "stale-data");
+  const other = arrives(M, 2, { header: { from: { actor: "urn:mallory:agent" } } });
+  other.packet.from = "Someone else";
+  it.each<[string, object[], object, string[]]>([
+    ["there is one delivery", stale, replies("stale-data", M), ["stale-data"]],
+    [
+      "a late copy was refused on its own",
+      [...stale, ...evaluated(2, "expired")],
+      replies("expired", M),
+      ["expired"],
+    ],
+    [
+      "a copy was not evaluated",
+      [...stale, arrives(M, 2), arrives(M, 3)],
+      replies("stale-data", M),
+      ["stale-data"],
+    ],
+    [
+      "a changed copy was refused",
+      [...stale, ...evaluated(2, "replay-conflict", arrives(M, 2, {}, "sha-256:changed"))],
+      replies("replay-conflict", M),
+      ["replay-conflict"],
+    ],
+    [
+      "someone else used the same identifier later",
+      [...stale, ...evaluated(2, "expired", other)],
+      replies("stale-data", M, "Ada's agent", { to: { actor: "urn:ada:agent" } }),
+      ["stale-data"],
+    ],
+    [
+      "the reply is to that other party",
+      [...stale, ...evaluated(2, "expired", other)],
+      replies("expired", M, "Someone else"),
+      ["expired"],
+    ],
+    ["the reply is to someone who sent nothing", stale, replies("stale-data", M, "Nobody"), []],
+    [
+      "the header names an actor who sent nothing",
+      stale,
+      replies("stale-data", M, "Ada's agent", { to: { actor: "urn:nobody" } }),
+      [],
+    ],
+    ["the message has no decision", [arrives(M, 1), failed], replies("stale-data", M), []],
+  ])("explains a reply by the latest delivery it can answer: %s", (_, before, reply, expected) => {
+    // What is decided after the reply explains nothing about it.
+    const { reasons } = project([...before, reply, ...evaluated(9, "terms-incompatible")]);
+    expect(reasons.find(({ at }) => at === "reply")?.notEstablished).toEqual(expected);
   });
 
   it("credits a reply with no stopped action, which no trace links to it", () => {
@@ -438,15 +592,7 @@ describe("what a projection links by", () => {
         }),
         admitted(1),
         ...actions,
-        {
-          agent: "shop",
-          part: "transport",
-          kind: "message-out",
-          packet: packet("urn:m:2", "refuse", {
-            header: { inReplyTo: M },
-            content: { reason: "limit-exceeded" },
-          }),
-        },
+        replies("limit-exceeded", M),
       ]).reasons;
     const one = stopped("sha-256:x", "not-authorised", "urn:t:1");
     const two = stopped("sha-256:y", "limit-exceeded", "urn:t:2");
@@ -605,6 +751,157 @@ describe("what a projection links by", () => {
       project([...heldMessage(), question(A), says(answered), end]).reasons.at(-1)?.notEstablished;
     expect(shown("sha-256:a")).toEqual(["approval-denied"]);
     expect(shown("sha-256:b")).toEqual([]);
+  });
+
+  it("answers a question about a statement by its identifier and digest", () => {
+    const answer = { ...says("sha-256:a"), actionDigest: undefined };
+    const run = (stated: object) =>
+      project([
+        arrives(M, 1, { evidence: [statement] }),
+        admitted(1),
+        question(claim),
+        { ...answer, ...stated },
+      ]);
+    expect(run(claim).approvals).toEqual([{ ...message, ...asked, reply: "deny" }]);
+    for (const stated of [{}, { messageId: M }, { ...claim, messageDigest: digest }]) {
+      expect(run(stated).approvals).toEqual([{ ...message, ...asked }]);
+      expect(run(stated).gaps).toContainEqual({ gap: "unplaced-approval", subject: "shop@4" });
+    }
+  });
+
+  it("does not take a no to an earlier hold, or to a statement, for a no to this one", () => {
+    const end = refused(M, 3, "approval-denied");
+    const held = heldMessage()[1] as object;
+    const twice = [...heldMessage(), question(A), says("sha-256:a"), held, question(A), end];
+    expect(project(twice).reasons.at(-1)?.notEstablished).toEqual([]);
+    const part = [
+      arrives(M, 1, { evidence: [statement] }),
+      held,
+      question(claim),
+      { ...says(""), actionDigest: undefined, ...claim },
+      end,
+    ];
+    expect(project(part).reasons.at(-1)?.notEstablished).toEqual([]);
+  });
+
+  // Every way to state what a check, a question or an answer is about, right or with one part wrong.
+  const parts = { messageId: M, messageDigest: digest, actionDigest: "sha-256:a" };
+  type Part = keyof typeof parts;
+  const members = Object.keys(parts) as Part[];
+  const subsets = [...Array(8).keys()].map((n) => members.filter((_, i) => n & (1 << i)));
+  const code = "approval-denied";
+  /** A held message and a held action, each named in full by its decisions, then what follows. */
+  const cases = {
+    message: { gate: shop, first: [arrives(M, 1)], no: "refuse" },
+    action: { gate: { ...ada, agent: "shop" }, first: [], no: "stop" },
+  };
+  const links = {
+    check: (gate: object, stated: object, no: string) => [
+      { ...gate, kind: "check", gateRun: 1, verdict: "fail", reason: code, ...stated },
+      { ...gate, ...parts, kind: "decision", gateRun: 1, outcome: no, reason: code },
+    ],
+    question: (gate: object, stated: object) => [
+      { ...gate, ...parts, kind: "decision", gateRun: 1, outcome: "ask-principal" },
+      question(stated),
+    ],
+    answer: (gate: object, stated: object, no: string) => [
+      { ...gate, ...parts, kind: "decision", gateRun: 1, outcome: "ask-principal" },
+      question(parts),
+      { ...says(""), actionDigest: undefined, ...stated },
+      { ...gate, ...parts, kind: "decision", gateRun: 2, outcome: no, reason: code },
+    ],
+  };
+  const table = (["message", "action"] as const).flatMap((what) =>
+    (["check", "question", "answer"] as const).map((link) => [link, what] as const),
+  );
+  it.each(
+    table,
+  )("links a %s to a held %s when all it states is right, and enough", (link, what) => {
+    const { gate, first, no } = cases[what];
+    for (const subset of subsets)
+      for (const wrong of [undefined, ...subset]) {
+        const stated = Object.fromEntries(
+          subset.map((m) => [m, m === wrong ? "urn:wrong" : parts[m]]),
+        );
+        const found = project([...first, ...links[link](gate, stated, no)]);
+        // An event that states nothing is about the one thing in hand, but an answer has to say.
+        const enough = subset.length
+          ? subset.includes("actionDigest") ||
+            subset.length === 2 ||
+            // The message has arrived, so either one finds it.
+            what === "message"
+          : link === "question" || (link === "check" && what === "message");
+        const linked = enough && !wrong;
+        const label = `${JSON.stringify(stated)}`;
+        if (link === "question")
+          expect(found.approvals.at(-1)?.rule === rule.id, label).toBe(linked);
+        else expect(found.reasons.at(-1)?.notEstablished, label).toEqual(linked ? [code] : []);
+        if (link !== "check")
+          expect(
+            found.gaps.some(({ gap }) => gap === "unplaced-approval"),
+            label,
+          ).toBe(!linked);
+      }
+  });
+
+  // One change at a time to a run with nothing missing, and what the projection then shows.
+  it("shows each single change to a refusal and its reply", () => {
+    const base = {
+      arrival: arrives(M, 1),
+      check: { ...failed, messageId: M, messageDigest: digest },
+      decision: refused(M, 1, "stale-data", { messageDigest: digest }),
+      reply: replies("stale-data", M),
+    };
+    type Step = keyof typeof base;
+    const run = (
+      steps: Partial<Record<Step, object | null>>,
+      order = Object.keys(base) as Step[],
+    ) => {
+      const { reasons, gaps } = project(
+        order.flatMap((step) => (steps[step] === null ? [] : [steps[step] ?? base[step]])),
+      );
+      const shown = (reply: boolean) => {
+        const found = reasons.find(({ at }) => (at === "reply") === reply);
+        return !!found && found.notEstablished.includes(found.code);
+      };
+      return [shown(false), shown(true), ...gaps.map(({ gap }) => gap).sort()];
+    };
+    const { check, decision } = base;
+    const all = [true, true];
+    const none = [false, false];
+    const lost = [...none, "no-outcome", "no-packet"];
+    expect(run({})).toEqual(all);
+    for (const more of [{ messageId: "urn:x" }, { messageDigest: "sha-256:x" }]) {
+      expect(run({ check: { ...check, ...more } }), "check").toEqual(none);
+      expect(run({ decision: { ...decision, ...more } }), "decision").toEqual(lost);
+    }
+    for (const more of [
+      { gateRun: 2 },
+      { agent: "ada" },
+      { verdict: "pass" },
+      { reason: "expired" },
+    ])
+      expect(run({ check: { ...check, ...more } }), JSON.stringify(more)).toEqual(none);
+    expect(run({ check: null })).toEqual(none);
+    expect(run({ decision: null })).toEqual([...none, "no-outcome"]);
+    expect(run({ decision: { ...decision, reason: "expired" } })).toEqual([false, true]);
+    expect(run({ decision: { ...decision, reason: undefined } })).toEqual([
+      false,
+      true,
+      "no-reason",
+    ]);
+    // The check and the decision still name one message, whose content the trace does not have.
+    for (const own of [null, arrives("urn:x", 1), arrives(M, 1, {}, "sha-256:x")])
+      expect(run({ arrival: own })).toEqual([...all, ...(own ? ["no-outcome"] : []), "no-packet"]);
+    for (const own of [
+      replies("expired", M),
+      replies("stale-data", "urn:x"),
+      replies("stale-data"),
+    ])
+      expect(run({ reply: own })).toEqual([true, false]);
+    expect(run({}, ["check", "arrival", "decision", "reply"])).toEqual(none);
+    expect(run({}, ["arrival", "decision", "check", "reply"])).toEqual(none);
+    expect(run({}, ["arrival", "check", "reply", "decision"])).toEqual([true, false]);
   });
 
   it("reports content the trace leaves out, sent or received", () => {
@@ -800,6 +1097,23 @@ describe("permitted reasons", () => {
     expect(check(["limit-exceeded"])).toEqual(["not-shown", "absent"]);
     expect(check(["not-authorised"])).toEqual(["not-permitted", "not-shown", "absent"]);
     expect(checkPermittedReasons(run, reviewed)).toBeUndefined();
+  });
+
+  it("explains only the code that the reviewed data lists as not shown", () => {
+    for (const { scenario, configuration, subjects } of reviewed.recordings)
+      for (const { subject, at, permitted: codes, notShown } of subjects) {
+        if (!notShown) continue;
+        expect(codes).toEqual(expect.arrayContaining(Object.keys(notShown)));
+        for (const code of codes) {
+          const reasons = [{ subject, at, code, notEstablished: [] }];
+          const found = checkPermittedReasons(
+            { ...project([]), scenario, configuration, reasons },
+            reviewed,
+          )?.find(({ problem }) => problem === "not-shown");
+          expect(found?.because, `${scenario} ${code}`).toBe(notShown[code]);
+        }
+        expect(Object.keys(notShown).length).toBeLessThan(codes.length);
+      }
   });
 
   it("holds for a live run, and says what its record does not show", async () => {
