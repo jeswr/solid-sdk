@@ -169,7 +169,7 @@ const AUTHORIZATION_ENDPOINT = "https://issuer.example/auth";
 const WEBID = "https://alice.example/profile/card#me";
 const POD_ROOT = "https://alice.example/storage/";
 const CALLBACK = "https://app.example/callback.html";
-const REDIRECT = `${CALLBACK}?code=auth-code&state=state`;
+const REDIRECT = `${CALLBACK}?code=auth-code&state=state&iss=${encodeURIComponent("https://issuer.example/")}`;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

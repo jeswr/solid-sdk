@@ -174,14 +174,21 @@ it.each([
       expect(path.trace?.events.some((e) => e.rule?.id === "DER-14" && e.verdict === "pass")).toBe(
         true,
       );
-    else if (id !== "salary-benchmark")
+    else if (id === "cohort-count" && path.path === "branch-2") {
+      // The input without an attestation is refused on arrival, and nothing is then sent out.
       expect(path.actual).toMatchObject({
-        outcome: "stop",
-        reason:
-          id === "cohort-count" && path.path === "branch-2"
-            ? "derivation-not-verified"
-            : "prohibited",
+        outcome: "refuse",
+        reason: "derivation-not-verified",
+        check: "source",
       });
+      expect(path.trace?.events.at(-1)).toMatchObject({
+        part: "outbound-gate",
+        kind: "decision",
+        outcome: "stop",
+        reason: "derivation-not-verified",
+      });
+    } else if (id !== "salary-benchmark")
+      expect(path.actual).toMatchObject({ outcome: "stop", reason: "prohibited" });
   }
 }, 300_000);
 it("the engine and publication entry point refuse test-double artifacts, while absent packages remain blocked", async () => {

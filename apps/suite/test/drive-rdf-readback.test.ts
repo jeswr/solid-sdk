@@ -222,7 +222,10 @@ it.each([
       "replace",
       selected,
     ),
-  ).rejects.toMatchObject({ cause: { kind: "upload-not-certified" } });
+  ).rejects.toMatchObject({
+    // A weak ETag is compared too, and here it is not the version HEAD names.
+    cause: { kind: etag?.startsWith("W/") ? "missing-validator" : "upload-not-certified" },
+  });
 });
 
 it("certifies empty RDF with a bodyless response", async () => {

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -7,6 +8,7 @@ import { type SkipPlan, skipToastCopy } from "../lib/views/skip";
 import type { TaskView } from "../lib/views/types";
 import { completionVisuals } from "./completion-visuals";
 import { DelayedDeletes, UNDO_WINDOW } from "./delayed-delete";
+import { DELETE_ONLINE, OfflineTaskStore } from "./offline";
 import type { TasksCache } from "./tasks-cache";
 import type { TasksContextValue } from "./tasks-context";
 
@@ -107,7 +109,13 @@ export function pendingDeletes(cache: object): DelayedDeletes {
   }
   return controller;
 }
+export function canDeleteTasks(cache: TasksCache): boolean {
+  if (!(cache.store instanceof OfflineTaskStore) || cache.store.online()) return true;
+  toast.error(DELETE_ONLINE);
+  return false;
+}
 export async function deleteTask(view: TaskView, tasks: TasksContextValue): Promise<void> {
+  if (!canDeleteTasks(tasks.cache)) return;
   const stored = tasks.cache
     .getSnapshot()
     .tasks[view.projectUrl]?.items.find((task) => task.url === view.url);
@@ -121,7 +129,7 @@ export async function deleteTask(view: TaskView, tasks: TasksContextValue): Prom
       () => {
         toast.dismiss(toastId);
         // Unhide only after the cache has installed its optimistic remove transform.
-        const deleting = tasks.cache.deleteTask(stored);
+        const deleting = tasks.cache.deleteTask(stored, { trash: true });
         tasks.cache.hideTask(view.url, false);
         return deleting;
       },

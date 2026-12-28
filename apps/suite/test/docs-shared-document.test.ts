@@ -44,6 +44,42 @@ it("reads and saves the shared document that was opened, and no other", async ()
   await expect(mine.read(other.url)).rejects.toThrow();
 });
 
+// On a server with ACP access control nothing told a reader of someone else's document that it had
+// become "view only": the editor stayed open and their words could not be saved.
+it("asks a server that names no rights whether the reader may still change it", async () => {
+  const { pod, document } = await shared();
+  const asked: string[] = [];
+  let mayEdit = true;
+  const quiet: typeof fetch = async (input, init) => {
+    if (init?.method === "PATCH") {
+      asked.push(String(input));
+      return new Response(null, { status: mayEdit ? 409 : 403 });
+    }
+    const response = await pod.fetch(input, init);
+    const headers = new Headers(response.headers);
+    headers.delete("wac-allow");
+    headers.set("accept-patch", "text/n3");
+    return new Response(response.status === 304 ? null : response.body, {
+      status: response.status,
+      headers,
+    });
+  };
+  const guest = createDocsStore({ ...bob, fetchImpl: quiet, opened: () => document.url });
+  expect((await guest.read(document.url))?.readOnly).toBeUndefined();
+  mayEdit = false;
+  expect((await guest.read(document.url))?.readOnly).toBe(true);
+  expect(asked).toEqual([document.url, document.url]);
+  // The owner's own documents are theirs to change, so nothing is asked.
+  const owner = createDocsStore({
+    podRoot: DEMO_ROOT,
+    webId: DEMO_WEBID,
+    fetchImpl: quiet,
+    opened: () => document.url,
+  });
+  expect((await owner.read(document.url))?.readOnly).toBeUndefined();
+  expect(asked).toHaveLength(2);
+});
+
 it("still refuses a document outside the user's folder that nobody opened", async () => {
   const { pod, document } = await shared();
   const mine = createDocsStore({ ...bob, fetchImpl: pod.fetch });
@@ -89,6 +125,28 @@ it("keeps another storage's services away from the reader's own pod", async () =
   expect(asked).toEqual([`${DEMO_ROOT}docs/rota/`]);
   const own = await documentServices(session, {});
   expect(own.fetch).toBe(session.fetch);
+});
+
+it("checks the current account for both the reader’s pod and the shared pod", async () => {
+  let signedIn = true;
+  const { pod, document } = await shared();
+  const theirs = createDemoPod({ root: bob.podRoot });
+  const session = {
+    mode: "demo",
+    storageUrl: bob.podRoot,
+    webId: bob.webId,
+    active: () => signedIn,
+    fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+      (String(input instanceof Request ? input.url : input).startsWith(bob.podRoot)
+        ? theirs
+        : pod
+      ).fetch(input, init),
+  } as unknown as PodSession;
+  const own = await documentServices(session, {});
+  const foreign = await documentServices(session, {}, document.url);
+  expect([own.active?.(), foreign.active?.()]).toEqual([true, true]);
+  signedIn = false;
+  expect([own.active?.(), foreign.active?.()]).toEqual([false, false]);
 });
 
 it("saves a guest's unsent changes as their own copy, with the shared document's images", async () => {

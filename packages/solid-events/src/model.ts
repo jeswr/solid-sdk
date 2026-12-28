@@ -1,7 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import type { EventData, InviteeData, RsvpData } from "./generated/model.js";
 import { entities } from "./generated/model.js";
+import { repeatOf, validateRepeat } from "./repeat.js";
 
 export type { EventData, InviteeData, RsvpData };
 export { entities };
@@ -30,6 +33,18 @@ export function validateHttpUrl(value: string): URL {
   return url;
 }
 
+/** The most a picture kept inside an event may take: every reader of the event downloads it. */
+export const MAX_PICTURE_BYTES = 120 * 1024;
+const PICTURE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * Whether an event's image is a picture kept in the event itself (see `picture.ts`), given as a
+ * small `data:` URL. Only raster formats count, up to `MAX_PICTURE_BYTES`.
+ */
+export function isEventPicture(image: string): boolean {
+  return image.length <= Math.ceil(MAX_PICTURE_BYTES / 3) * 4 + 32 && PICTURE.test(image);
+}
+
 /** Retain document identity while removing the generated entity fragment. */
 export function eventDocumentUrl(value: string): string {
   const url = validateHttpUrl(value);
@@ -40,8 +55,8 @@ export function eventDocumentUrl(value: string): string {
 
 /**
  * Whether other guests may read replies. Only named, invited WebIDs can: a link-visible
- * invitation grants the public Append only, never Read on raw replies, so its guest list
- * stays with the organiser whatever `guestListVisible` says.
+ * invitation grants the public Append only, never Read on raw replies, whatever
+ * `guestListVisible` says. What its guests can see instead is `showsGuestList`.
  */
 export function guestListAvailable(
   event: Pick<EventData, "visibility" | "guestListVisible">,
@@ -49,8 +64,37 @@ export function guestListAvailable(
   return event.guestListVisible && event.visibility === "invitees";
 }
 
-/** Cross-field policy is separate from generated property access. */
-export function validateEvent(data: EventData): void {
+/**
+ * Whether everyone with the link may read a list of who is coming. That list is a document of its
+ * own which the organiser writes, with names and answers and nothing else; raw replies are never
+ * shown to link holders.
+ */
+export function showsGuestList(event: Pick<EventData, "visibility" | "guestListVisible">): boolean {
+  return event.guestListVisible && event.visibility === "link";
+}
+
+/** Older schedules can overlap at a clock change. Keep them readable and cancellable,
+ * but check every new or changed schedule. An unfamiliar rule stays opaque. */
+function keepsStoredRule(data: EventData, stored?: EventData): boolean {
+  if (!stored?.repeats || stored.repeats !== data.repeats || stored.timeZone !== data.timeZone)
+    return false;
+  if (repeatOf(stored))
+    return (
+      !!repeatOf(data) &&
+      +stored.startDate === +data.startDate &&
+      stored.endDate?.getTime() === data.endDate?.getTime()
+    );
+  if (repeatOf(data)) return false;
+  const days = (event: EventData) => (event.skippedDates ?? []).map(Number).sort().join(",");
+  return days(stored) === days(data);
+}
+
+/**
+ * Give the stored version only when reading or editing. A new event must use a supported rule.
+ * The order of the dates is checked here, not in the model: a rule in the model would refuse a whole
+ * event whose stored end or deadline can't be read, where parsing leaves that value out.
+ */
+export function validateEvent(data: EventData, stored?: EventData): void {
   const parsed = entities.Event.parse(
     "https://validation.invalid/event",
     entities.Event.build("https://validation.invalid/event", data),
@@ -64,13 +108,15 @@ export function validateEvent(data: EventData): void {
     (!Number.isFinite(data.rsvpDeadline.getTime()) || data.rsvpDeadline > data.startDate)
   )
     throw new TypeError("The reply deadline must be before the event starts");
+  if (!keepsStoredRule(data, stored)) validateRepeat(data);
   if (
     data.capacity !== undefined &&
     (!Number.isSafeInteger(data.capacity) || data.capacity < 0 || data.capacity > 1000000)
   )
     throw new TypeError("Capacity must be a whole number between 0 and 1000000");
-  for (const value of [data.organizer, data.onlineUrl, data.image])
+  for (const value of [data.organizer, data.onlineUrl])
     if (value !== undefined) validateHttpUrl(value);
+  if (data.image !== undefined && !isEventPicture(data.image)) validateHttpUrl(data.image);
 }
 
 export function validateRsvp(reply: RsvpData): void {

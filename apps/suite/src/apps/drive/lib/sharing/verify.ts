@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // Independent re-read of the access documents the SDK role layer just fetched. The SDK's
@@ -204,6 +205,7 @@ function assertRoles(
   rows: ReadonlyMap<string, Set<Mode>>,
   kind: ResourceKind,
   grants: readonly RoleGrant[],
+  allowComments = false,
 ): void {
   const roles = new Map(
     grants.map((grant) => [
@@ -217,7 +219,15 @@ function assertRoles(
   );
   if (
     rows.size !== roles.size ||
-    [...rows].some(([id, modes]) => roles.get(id) !== (modesToRole(modes, kind) ?? null))
+    [...rows].some(([id, modes]) => {
+      if (
+        allowComments &&
+        normalized(modes) === "append read" &&
+        grants.some(({ agent }) => agent.type === "webid" && agent.id === id)
+      )
+        return roles.get(id) !== "commenter";
+      return roles.get(id) !== (modesToRole(modes, kind) ?? null);
+    })
   )
     throw new SharingError(UNMAPPED);
 }
@@ -266,12 +276,48 @@ export async function verifyScopedAccess(
   documents: () => Promise<readonly AccessCapture[]>,
   folder: readonly RoleGrant[],
   contents: readonly RoleGrant[],
+  commentFolder?: string,
 ): Promise<void> {
   try {
     const captured = await documents();
-    assertRoles(effective(target, captured, "resource"), "folder", folder);
+    assertRoles(
+      effective(target, captured, "resource"),
+      "folder",
+      folder,
+      target === commentFolder,
+    );
     assertRoles(effective(target, captured, "members"), "folder", contents);
   } catch (error) {
     throw error instanceof SharingError ? error : new SharingError(UNMAPPED, { cause: error });
   }
+}
+
+/** A named person may add to this particular folder and only read what is in
+ * it. All other rights must be the same on both scopes, and fully represented.
+ * This check is only for a comments container with its own WAC document. */
+export function verifyCommentAccess(
+  target: string,
+  document: AccessCapture,
+  contents: readonly RoleGrant[],
+) {
+  if (document.resource !== target || isAcp(document.dataset)) throw new SharingError(UNMAPPED);
+  const folder = effective(target, [document], "resource");
+  const members = effective(target, [document], "members");
+  assertRoles(members, "folder", contents);
+  const viewers = new Set(
+    contents.flatMap(({ agent, role }) =>
+      agent.type === "webid" && role === "viewer" ? [agent.id] : [],
+    ),
+  );
+  const appenders = new Set<string>();
+  for (const [id, modes] of folder) {
+    if (viewers.has(id) && normalized(modes) === "append read") {
+      appenders.add(id);
+      modes.delete("append");
+    }
+    if (normalized(modes) !== normalized(members.get(id))) throw new SharingError(UNMAPPED);
+  }
+  assertRoles(folder, "folder", contents);
+  if (!appenders.size) throw new SharingError(UNMAPPED);
+  return appenders;
 }

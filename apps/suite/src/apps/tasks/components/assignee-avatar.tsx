@@ -4,7 +4,8 @@
 import { Avatar, AvatarFallback } from "@jeswr/suite-ui";
 import type { TaskView } from "../lib/views/types";
 import { useMemberNames } from "../lib/views/use-member-names";
-import { useTasks } from "../state/tasks-context";
+import { useTaskData } from "../state/task-data";
+import { useTasksNow } from "../state/tasks-context";
 
 /** Two letters for a name ("Ben Okafor" is BO) or for the pod name in a short WebID label. */
 function initials(name: string): string {
@@ -13,14 +14,17 @@ function initials(name: string): string {
   return (second ? `${[...first][0]}${[...second][0]}` : first.slice(0, 2)).toUpperCase();
 }
 export function AssigneeAvatar({ task }: { task: TaskView }) {
-  const tasks = useTasks();
-  const members =
-    tasks.projects.find((project) => project.url === task.projectUrl)?.tracker.groupMembers ?? [];
-  if (!task.assignee || members.length < 2) return null;
+  const shared = useTaskData(
+    ({ projects }) =>
+      Boolean(task.assignee) &&
+      (projects.find((project) => project.url === task.projectUrl)?.tracker.groupMembers.length ??
+        0) > 1,
+  );
+  if (!task.assignee || !shared) return null;
   return <MemberAvatar webId={task.assignee} />;
 }
 function MemberAvatar({ webId }: { webId: string }) {
-  const { groupSession } = useTasks();
+  const { groupSession } = useTasksNow()();
   const name = useMemberNames([webId])(webId);
   const own = groupSession?.webId === webId;
   const label = `Assigned to ${own ? "you" : name}`;

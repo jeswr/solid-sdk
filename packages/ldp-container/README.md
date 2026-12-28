@@ -38,10 +38,16 @@ itself (including query/fragment and slashless aliases) are always omitted. `all
 controls the overall scope check and cannot relax strict container containment. Container
 classification uses the URL pathname's trailing slash.
 
-Supply a single-container dataset: `ContainerDataset` selects its first container subject
-(the first `ldp:contains` subject), independently of `containerUrl`. Mixed-container datasets
-are unsupported. `containerUrl` supplies relative-IRI resolution and the containment boundary;
-it does not select a subject from the dataset.
+Membership is what the dataset states of `containerUrl`; statements about any other subject are
+ignored, so an answer that also describes other things cannot replace or add to the listing.
+Servers spell addresses differently: when the dataset does not name the container exactly as
+requested, a subject that differs only in its trailing slash or percent-encoding counts. After a
+redirect within `scope`, `readContainerMembers` reads the listing of the address it ended at.
+
+`containedResources(dataset, containerUrl)` is the same selection without the URL checks. It returns
+`@solid/object` `Resource`s, for callers that need the listed metadata (name, size, dates) and
+apply their own checks. Use it rather than `ContainerDataset.container`, which returns whichever
+container the dataset yields first.
 
 Import scope guards directly from `@jeswr/guarded-fetch`. Callers retain application-specific
 filters, compatibility guards, any stricter read limits, and sorting.

@@ -84,11 +84,23 @@ export const CARD_ITEMS = 6;
  * The items a card shows: open ones first, in their order, then ticked ones while there is room.
  * `keep` holds items ticked just now, which stay in place.
  */
-export function cardChecklist(items: readonly ChecklistItem[], keep: ReadonlySet<number>) {
+export function cardChecklist(
+  items: readonly ChecklistItem[],
+  keep: ReadonlySet<number>,
+  found: ReadonlySet<number> = new Set(),
+) {
   const rows = items.map((item, index) => ({ item, index }));
   const settled = ({ item, index }: { item: ChecklistItem; index: number }) =>
     item.checked && !keep.has(index);
-  const ordered = [...rows.filter((row) => !settled(row)), ...rows.filter(settled)];
+  const byState = [...rows.filter((row) => !settled(row)), ...rows.filter(settled)];
+  // What a search was about is shown even when a card would leave it out.
+  const seen = new Set(byState.slice(0, CARD_ITEMS).map((row) => row.index));
+  const ordered = byState.some((row) => found.has(row.index) && !seen.has(row.index))
+    ? [
+        ...byState.filter((row) => found.has(row.index)),
+        ...byState.filter((row) => !found.has(row.index)),
+      ]
+    : byState;
   const hidden = ordered.slice(CARD_ITEMS);
   const ticked = hidden.filter(settled).length;
   return { shown: ordered.slice(0, CARD_ITEMS), more: hidden.length - ticked, ticked };

@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
@@ -100,8 +101,10 @@ mortgage outlines retain their original array format. A reviewed path blocked be
 proof adapter is not installed also fails the run; `--allow-blocked-adapters` (or
 `AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1`), for environments that cannot install the
 adapters, skips exactly the five paths listed in `scripts/blocked-adapter-paths.json` and
-fails on any other blocked path or on a listed path that ran. Those five are therefore not
-compared where the flag is set, which includes every CI shard.
+fails on any other blocked reviewed path or on a listed path that ran. The runner keeps
+each available recording in the manifest and index after checking its pinned SHA-256
+and outline. It lists these paths separately from the live runs. Ten joint paths also
+have pinned recordings. To update these fifteen, use the matching proof adapters.
 
 Traces carry outcomes, trust-resolution paths, labelled facts and declared stand-ins. New
 cases use the core reason registry; the public pilot extension-code union remains available
@@ -126,6 +129,10 @@ using `baseline` for the default. Each table stores the JSON-LD, context and
 Turtle under the SHA-256 of the JSON-LD text. Use
 `node scripts/run-scenarios.mjs --scenario=<id> --no-linked` to regenerate
 the original trace format.
+The runner prints a line as each scenario configuration ends. One that takes longer than ten
+minutes stops the run and is named in the error; set another limit with
+`--scenario-timeout=<seconds>` (0 for none). Recording has no limit unless you give one.
+
 The runtime builds the view graphs only when requested, and the recorder
 serialises them after the run.
 
@@ -351,7 +358,8 @@ The runtime removes the queued entry if the release decision fails to record. Th
 ledger can retain attempt evidence, including a `message-out` row from a failed
 decision. Once `go` is recorded, the outbox entry and response link survive a
 presentation error. The error still reaches the caller.
-Recovery during the final flush keeps the same gate run open for mandate audit.
+Recovery during the final flush keeps the same gate run open for mandate audit, and
+that run then holds no verdict about the wait.
 The audit counts `go` as the release decision and reports releases with no action
 or ambiguous message evidence as unjudged. This includes releases with another
 authorisation recorded between `message-out` and `go`.

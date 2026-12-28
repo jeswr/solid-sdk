@@ -141,8 +141,8 @@ Rules:
 ## Key Conventions
 
 - TypeScript throughout, strict mode; biome lint + format
-- Webpack bundler, 9 entry points (service-worker, popup, sidepanel, content-script,
-  fetch-patch, inject, consent, formfill preview, options)
+- Webpack bundler, 12 entry points (service-worker, popup, sidepanel, content-script,
+  content/formfill, fetch-patch, inject, consent, login confirm, formfill preview, options, save)
 - Manifest V3 with `world: "MAIN"` for the `window.solid` injection
 - DPoP keys are generated non-extractable (`core/dpop.ts`) and stored as `CryptoKey` objects in
   the worker's IndexedDB (`core/dpop-key-db.ts`, `core/profile-store.ts`), where they survive

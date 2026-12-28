@@ -57,7 +57,10 @@ export function EmptyState({
         ? "Reconnect to load this item."
         : variant === "no-access"
           ? "Request access or switch to another account."
-          : "Add a file to get started.");
+          : // Someone else's heading may not be about files.
+            title
+            ? undefined
+            : "Add a file to get started.");
   const action =
     primaryAction ??
     (filtered && onClearFilters ? (
@@ -75,7 +78,7 @@ export function EmptyState({
         {icon ?? <Icon size={24} strokeWidth={1.5} aria-hidden="true" />}
       </span>
       <Heading>{heading}</Heading>
-      <p>{description}</p>
+      {description && <p>{description}</p>}
       {(action || secondaryAction) && (
         <div className="suite-async-actions">
           {action}

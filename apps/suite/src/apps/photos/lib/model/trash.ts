@@ -15,7 +15,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { PhotoIoError, type PhotoStorage } from "./io.js";
-import { isOriginalExtension } from "./upload.js";
+import { isOriginalExtension, thumbnailUrls } from "./upload.js";
 
 export { buildTrash, parseTrash, TrashDoc, type TrashRecord };
 
@@ -128,7 +128,7 @@ export async function purgePhoto(io: PhotoStorage, url: string): Promise<void> {
   if (
     !photo.contentUrl.startsWith(originalPrefix) ||
     !isOriginalExtension(extension) ||
-    (photo.thumbnailUrl !== undefined && photo.thumbnailUrl !== `${io.root}thumbs/${id}.webp`)
+    (photo.thumbnailUrl !== undefined && !thumbnailUrls(io.root, id).includes(photo.thumbnailUrl))
   ) {
     throw new TypeError("Cannot purge binaries outside the photo's managed paths");
   }

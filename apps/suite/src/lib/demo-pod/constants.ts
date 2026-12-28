@@ -5,6 +5,7 @@
  */
 export const DEMO_ROOT = "https://alice.demo.pod/";
 export const DEMO_WEBID = `${DEMO_ROOT}profile/card#me`;
+export const DEMO_NAME = "Alice Wilder";
 
 /**
  * A fictional second demo pod: the friends who share things with the demo user keep them here,

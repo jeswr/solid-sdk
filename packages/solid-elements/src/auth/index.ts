@@ -88,6 +88,7 @@ import {
   isOriginAllowed,
   validateWebId,
 } from "./origin.js";
+import { ProviderNotIdentifiedError, validateSignInAnswer } from "./sign-in-answer.js";
 import { isUseDpopNonceChallenge, parseWwwAuthenticate } from "./www-authenticate.js";
 
 /**
@@ -126,7 +127,13 @@ type OauthHttpOptions = {
 
 // The typed error taxonomy the LoginController throws lives in its own pure module
 // (imported at the top). Re-exported unchanged (the `/auth` contract is byte-stable).
-export { AmbiguousIssuerError, InvalidWebIdError, MissingAuthFlowError, NoSolidIssuerError };
+export {
+  AmbiguousIssuerError,
+  InvalidWebIdError,
+  MissingAuthFlowError,
+  NoSolidIssuerError,
+  ProviderNotIdentifiedError,
+};
 
 /** Pick one issuer from several advertised on a profile (the user chooses). */
 export type ChooseIssuerCallback = (issuers: string[], webId: string) => Promise<string>;
@@ -1515,7 +1522,7 @@ class ReactiveAuthController implements LoginController {
         abort.abort();
         throw new DOMException("Login superseded", "AbortError");
       }
-      const params = oauth.validateAuthResponse(authorizationServer, client, new URL(code), state);
+      const params = validateSignInAnswer(authorizationServer, client, new URL(code), state);
       // The grant + PROCESS as one unit: oauth4webapi surfaces a `use_dpop_nonce`
       // challenge from EITHER authorizationCodeGrantRequest OR
       // processAuthorizationCodeResponse (the latter inspects the Response body), and

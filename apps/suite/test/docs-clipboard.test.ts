@@ -3,8 +3,11 @@
 import { toast } from "@jeswr/suite-ui";
 import { Editor } from "@tiptap/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { Doc } from "yjs";
 import { clipboardAction } from "../src/apps/docs/editor/clipboard";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
+import { footnoteStorage } from "../src/apps/docs/editor/footnotes";
+import { footnoteHref, SIGN, writeNote } from "../src/apps/docs/lib/editor/footnotes";
 
 const editors: Editor[] = [];
 function editor() {
@@ -40,6 +43,23 @@ it("copies rich HTML and plain text and cuts only after clipboard success", asyn
   expect(e.getText()).toBe("Copy me");
   await clipboardAction(e, "cut");
   expect(e.getText()).toBe("");
+});
+
+it("copies a numbered footnote from the Edit menu with its available words", async () => {
+  const e = editor();
+  const writeText = vi.fn();
+  vi.stubGlobal("ClipboardItem", undefined);
+  clipboard({ writeText });
+  e.commands.setContent(`<p>Plan<a href="${footnoteHref("one")}">${SIGN}</a></p>`);
+  e.commands.selectAll();
+  await clipboardAction(e, "copy");
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining("Plan[1]"));
+  const doc = new Doc();
+  writeNote(doc, "one", [{ type: "paragraph", content: [{ type: "text", text: "Source" }] }]);
+  footnoteStorage(e).document = doc;
+  await clipboardAction(e, "copy");
+  expect(writeText).toHaveBeenLastCalledWith("Plan[1]\n[1] Source");
+  doc.destroy();
 });
 
 it("falls back to plain text and never deletes a changed selection or document", async () => {

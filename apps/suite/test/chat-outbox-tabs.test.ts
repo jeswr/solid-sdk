@@ -3,12 +3,12 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { ChatModelError } from "../src/apps/chat/lib/model";
-import { box, reopen, result, room } from "./chat-outbox-helpers";
+import { box, reopen, required, result, room } from "./chat-outbox-helpers";
 
 it("a new tab delivers an entry after its offline creator closes", async () => {
   const a = box();
   await a.queue.send(room, "survives A closing");
-  const pending = a.queue.snapshot()[0]!;
+  const pending = required(a.queue.snapshot()[0]);
   a.close();
   const c = box(undefined, () => true);
   await c.queue.ready;
@@ -56,7 +56,7 @@ it("broadcasts queued entries and removals without localStorage events", async (
   await Promise.all([a.queue.ready, b.queue.ready]);
   await a.queue.send(room, "shared");
   await vi.waitFor(() => expect(b.queue.snapshot()).toHaveLength(1));
-  await b.queue.discard(b.queue.snapshot()[0]!.id);
+  await b.queue.discard(required(b.queue.snapshot()[0]).id);
   await vi.waitFor(() => expect(a.queue.snapshot()).toEqual([]));
   expect((await reopen()).pending()).toEqual([]);
 });
@@ -88,7 +88,7 @@ it("tells a tab to reread the timeline when a peer settles its queued row, not f
   settledA.mockClear();
   b.close();
   await a.queue.send(room, "discarded here");
-  await a.queue.discard(a.queue.snapshot()[0]?.id as string);
+  await a.queue.discard(required(a.queue.snapshot()[0]).id);
   expect(a.queue.snapshot()).toEqual([]);
   expect(settledA).not.toHaveBeenCalled();
 });

@@ -4,7 +4,9 @@ import { validateImage, validLink } from "../../../docs/lib/editor/logic";
 import type { NoteColour } from "../model/prefs";
 import type { NoteChanges } from "../model/store";
 import { captureTitle, escapeHtml, taskListHtml } from "../ui/capture";
+import { findKeepPicture } from "./archive";
 import { parseKeepBatch } from "./parse";
+import { keepRichHtml, keepRichItem, withoutCredentials } from "./rich-text";
 import {
   type KeepColour,
   type KeepImportErrorCode,
@@ -47,6 +49,9 @@ export interface KeepImportItem {
   readonly fileName: string;
   readonly images?: readonly Blob[];
   readonly input: Required<Pick<NoteChanges, "title" | "body" | "labels">>;
+  /** When Keep says the note was made and last changed. */
+  readonly created?: string | undefined;
+  readonly updated?: string | undefined;
   readonly pinned: boolean;
   readonly colour: NoteColour;
   readonly archived: boolean;
@@ -62,19 +67,6 @@ export interface KeepImportPlan {
   readonly attachments: number;
   /** Ready notes with an unknown colour or a link that is not a web address. */
   readonly adjusted: number;
-}
-
-/** Drop any user name and password a saved link carried; they never go into a note. */
-function withoutCredentials(url: string): string {
-  try {
-    const parsed = new URL(url);
-    if (!parsed.username && !parsed.password) return url;
-    parsed.username = "";
-    parsed.password = "";
-    return parsed.href;
-  } catch {
-    return url;
-  }
 }
 
 function linkHtml(url: string, title: string | undefined): string {
@@ -98,14 +90,18 @@ function trimBlankLines(lines: string[]): string[] {
 }
 
 /**
- * The Notes body for a Keep note: paragraphs or a task list, any text Keep kept beside
+ * The Notes body for a Keep note: paragraphs or a task list with the formatting Keep had, any text Keep kept beside
  * a checklist, then its web links.
  */
 export function keepBodyHtml(draft: KeepNoteDraft, extraText = ""): string {
   const content =
     draft.body.kind === "checklist"
-      ? taskListHtml(draft.body.items.filter((item) => item.text.trim())) + paragraphs(extraText)
-      : paragraphs(draft.body.text);
+      ? taskListHtml(
+          draft.body.items
+            .filter((item) => item.text.trim())
+            .map(({ html, ...item }) => ({ ...item, html: keepRichItem(html, item.text) })),
+        ) + paragraphs(extraText)
+      : (keepRichHtml(draft.body.html, draft.body.text) ?? paragraphs(draft.body.text));
   return content + draft.links.map((link) => linkHtml(link.url, link.title)).join("");
 }
 
@@ -122,6 +118,8 @@ export function keepDraftToNote(
       body: keepBodyHtml(draft, extraText),
       labels: [...new Set(draft.labels.map((label) => label.trim()).filter(Boolean))],
     },
+    created: draft.created,
+    updated: draft.updated,
     pinned: draft.pinned,
     colour: COLOURS[draft.colour],
     archived: draft.archived,
@@ -129,13 +127,39 @@ export function keepDraftToNote(
   };
 }
 
-/** Identifies a note by its title, body and labels, to spot notes imported before. */
+const withoutTags = (html: string) => html.replace(/<[^>]*>/g, "");
+/** An address without what is added when it is made a link. */
+const bareAddress = (text: string) =>
+  text
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/$/, "");
+
+/**
+ * What a body says: its lines, ticks and links, whatever formatting they have. A link that reads
+ * as its own address says it once, like the plain address in a note imported before links were.
+ */
+const wording = (body: string) =>
+  body
+    .replace(/<img\b[^>]*>/gi, "")
+    .replace(/<li\b[^>]*\bdata-checked="(true|false)"[^>]*>/gi, "[$1]")
+    .replace(
+      /<a\b[^>]*\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi,
+      (_link, href: string, label: string) =>
+        bareAddress(withoutTags(label)) === bareAddress(href) ? label : `${href} ${label}`,
+    )
+    .replace(/<(?:br|\/(?:p|h\d|li))\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:quot|#39);/g, (entity) => (entity === "&quot;" ? '"' : "'"))
+    .replace(/\s*\n\s*/g, "\n")
+    .trim();
+
+/**
+ * Identifies a note by its title, wording and labels, to spot notes imported before, also by a
+ * version of Notes that left the formatting out.
+ */
 export const keepFingerprint = (note: { title: string; body: string; labels: readonly string[] }) =>
-  JSON.stringify([
-    note.title.trim(),
-    note.body.replace(/<img\b[^>]*>/gi, ""),
-    [...note.labels].sort(),
-  ]);
+  JSON.stringify([note.title.trim(), wording(note.body), [...note.labels].sort()]);
 
 /**
  * Parse a Takeout selection and decide what to import. Only `.json` files are read,
@@ -188,10 +212,10 @@ export function planKeepImport(
         .split("/")
         .filter((part) => part !== ".")
         .join("/");
-      const file = media.get(path);
+      const file = findKeepPicture(media, path);
       attachmentKeys.push([path, file?.size ?? null]);
-      if (!file || (file.type && file.type !== attachment.mimetype)) return [];
-      const blob = new Blob([file], { type: attachment.mimetype });
+      if (!file || (file.type && !file.type.startsWith("image/"))) return [];
+      const blob = new Blob([file], { type: file.type || attachment.mimetype });
       return validateImage(blob) ? [] : [blob];
     });
     if (images.length) Object.assign(item, { images });
@@ -209,7 +233,7 @@ export function planKeepImport(
       continue;
     }
     const fingerprint = keepFingerprint(item.input);
-    const key = JSON.stringify([fingerprint, attachmentKeys]);
+    const key = JSON.stringify([fingerprint, item.input.body, attachmentKeys]);
     if (existingKeys.has(fingerprint) || seen.has(key)) {
       skipped.push({ fileName, reason: KEEP_SKIP_REASONS.duplicate });
       continue;

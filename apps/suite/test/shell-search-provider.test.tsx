@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
@@ -13,8 +14,13 @@ import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Writer } from "n3";
 import { useContext, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { podCapabilities, sharePodDescription } from "../src/lib/session/pod-client";
 import type { SearchResponse, SearchSource } from "../src/shell/lib/search-results";
-import { ShellSearchProvider, useShellSearchSource } from "../src/shell/search/search-context";
+import {
+  ShellSearchProvider,
+  useAppSearchItems,
+  useShellSearchSource,
+} from "../src/shell/search/search-context";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import type { SuiteAccount } from "../src/shell/session/types";
@@ -173,7 +179,10 @@ it("uses the advertised server and account fetch, reusing one discovery cache", 
     }),
   );
   const options = vi.mocked(createPodClient).mock.calls[0]?.[0];
-  expect(options?.capabilities).toBeDefined();
+  // The apps of this account and its search know the same about the pod.
+  const inApp = (async () => new Response()) as typeof fetch;
+  sharePodDescription(inApp, alice);
+  expect(options?.capabilities).toBe(podCapabilities(inApp));
   await options?.fetch(alice.storageUrl, { method: "HEAD" });
   expect(accounts.current.fetch).toHaveBeenCalledTimes(2);
   await source.search("again", { signal: signal() });
@@ -253,6 +262,116 @@ it("disposes on account switch and sign-out, resets visible results, and fences 
     source: "local",
     serverSearch: false,
   });
+});
+
+function OpenDocs({ title }: { title: string }) {
+  useAppSearchItems(alice.webId, "docs", [
+    { id: `${alice.storageUrl}plan.ttl`, title, type: "document", app: "docs", href: "/docs" },
+  ]);
+  return null;
+}
+const withDocs = (title: string) =>
+  h(ShellSearchProvider, { children: h("div", null, h(Consumer), h(OpenDocs, { title })) });
+const docsPlans = (index = source) => index.search("plan", { signal: signal(), scope: "docs" });
+
+it("retires loaded titles, pending queries and search fetches with the provider", async () => {
+  const view = render(withDocs("Private plan"));
+  const previous = source;
+  await source.search("plan", { signal: signal() });
+  const send = vi.mocked(createPodClient).mock.calls[0]?.[0].fetch;
+  if (!send) throw new Error("Missing storage fetch");
+  const pending = docsPlans(previous);
+  view.unmount();
+  await expect(pending).rejects.toThrow();
+  await expect(docsPlans(previous)).rejects.toThrow();
+  await expect(send(alice.storageUrl)).rejects.toThrow();
+});
+
+it("checks for an ended sign-in even before React receives the account change", async () => {
+  let version = 1;
+  accounts.current = {
+    ...accounts.current,
+    sessionVersion: version,
+    isActiveAccount: (id, expected) => id === alice.id && expected === version,
+  };
+  const view = render(withDocs("Private plan"));
+  const previous = source;
+  await source.search("plan", { signal: signal() });
+  const send = vi.mocked(createPodClient).mock.calls[0]?.[0].fetch;
+  if (!send) throw new Error("Missing storage fetch");
+  const pending = docsPlans(previous);
+  ++version;
+  await expect(pending).rejects.toThrow();
+  await expect(send(alice.storageUrl)).rejects.toThrow();
+  // A sign-out and sign-in to the same storage can be batched into one render.
+  accounts.current = { ...accounts.current, sessionVersion: version };
+  view.rerender(tree());
+  await expect(docsPlans(previous)).rejects.toThrow();
+  expect((await docsPlans()).results).toEqual([]);
+});
+
+it.each([
+  true,
+  false,
+])("forgets loaded items when the same WebID changes storage (app open %s)", async (open) => {
+  const view = render(withDocs("Private plan"));
+  if (!open) view.rerender(tree());
+  expect((await docsPlans()).results.map((row) => row.title)).toEqual(["Private plan"]);
+  const previous = source;
+  const other = { ...alice, storageUrl: bob.storageUrl };
+  accounts.current = { ...accounts.current, active: other };
+  discover(storage(other));
+  view.rerender(open ? withDocs("Private plan") : tree());
+  expect((await docsPlans()).results).toEqual([]);
+  await expect(docsPlans(previous)).rejects.toThrow();
+  view.rerender(withDocs("Second plan"));
+  expect((await docsPlans()).results.map((row) => row.title)).toEqual(["Second plan"]);
+});
+
+it("a list held by a closed app cannot return after expiry or answer through its old source", async () => {
+  const view = render(withDocs("Private plan"));
+  view.rerender(tree());
+  const previous = source;
+  accounts.current = { ...accounts.current, status: "expired" };
+  view.rerender(tree());
+  expect((await docsPlans()).results).toEqual([]);
+  await expect(docsPlans(previous)).rejects.toThrow();
+  accounts.current = { ...accounts.current, status: "ready" };
+  view.rerender(tree());
+  expect((await docsPlans()).results).toEqual([]);
+});
+
+it("still finds an open app's list once its sign-in is confirmed or renewed", async () => {
+  // The phone opens on saved copies and confirms the sign-in later. Only a list that changed was
+  // handed in again, so everything the open app had loaded was missing from search.
+  const view = render(withDocs("Private plan"));
+  for (const status of ["expired", "ready"] as const) {
+    accounts.current = { ...accounts.current, status };
+    view.rerender(withDocs("Private plan"));
+    await act(async () => {});
+  }
+  expect((await docsPlans()).results.map((row) => row.title)).toEqual(["Private plan"]);
+});
+
+it("ignores a delete that finishes after another storage has loaded its own list", async () => {
+  let finish!: (response: Response) => void;
+  vi.mocked(accounts.current.fetch).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const view = render(withDocs("Private plan"));
+  const pending = appFetch(`${alice.storageUrl}plan.ttl`, { method: "DELETE" });
+  const other = { ...alice, storageUrl: bob.storageUrl };
+  accounts.current = { ...accounts.current, active: other };
+  discover(storage(other));
+  view.rerender(withDocs("Second plan"));
+  await act(async () => {
+    finish(new Response(null, { status: 204 }));
+    await pending;
+  });
+  expect((await docsPlans()).results.map((row) => row.title)).toEqual(["Second plan"]);
 });
 
 it("ignores a server response delivered after switching accounts even when fetch ignores abort", async () => {
@@ -390,4 +509,19 @@ it("follows what the apps write, create and delete through their own requests", 
   await appFetch(url, { method: "DELETE" });
   expect(await titles("daffodils")).toEqual([]);
   expect(vi.mocked(pod.list)).toHaveBeenCalledTimes(1);
+});
+
+it("reads through the phone's saved copies", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  try {
+    documents = { [`${alice.storageUrl}plan.ttl`]: "Plan" };
+    accounts.current = { ...accounts.current, isActiveAccount: () => true };
+    render(tree());
+    await source.search("plan", { signal: signal() });
+    const send = vi.mocked(createPodClient).mock.calls[0]?.[0].fetch as typeof fetch;
+    const response = await send(`${alice.storageUrl}plan.ttl`);
+    expect(response.headers.get("x-solid-offline-cache")).toBe("miss");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

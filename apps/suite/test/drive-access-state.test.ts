@@ -5,6 +5,7 @@ import {
   type AccessState,
   accessControl,
   accessLabel,
+  bindAccess,
   policyOwner,
   requireAccess,
 } from "../src/apps/drive/lib/client/access";
@@ -137,4 +138,19 @@ it("round 56: own ACL ownership fails closed on an unreadable endpoint", async (
   );
   await expect(access.checkOwn({ url: policy.url, policy })).rejects.toThrow();
   await expect(access.checkOwn(undefined)).resolves.toBeUndefined();
+});
+
+it("refuses one access document that was read in two versions during one capture", async () => {
+  const policy = (etag: string) => ({ url: `${PRIVATE}.acl`, etag, dataset: new Store() });
+  const access = {
+    looks: { recent: () => ({}) },
+    creationReceipt: () => undefined,
+    effective: async (url: string) => ({
+      status: "known",
+      policy: policy(url === PRIVATE ? '"one"' : '"two"'),
+    }),
+  } as unknown as ReturnType<typeof accessControl>;
+  await expect(bindAccess(access, PRIVATE, PRIVATE)).rejects.toMatchObject({
+    gains: ["The captured ACL changed"],
+  });
 });

@@ -19,7 +19,7 @@ export class OwnerTally {
   }
   observe(item: ImportedMail): void {
     for (const value of item.deliveredTo) this.bump(value);
-    if (!item.folders.some((folder) => folder.title === "Sent")) return;
+    if (item.opened || !item.folders.some((folder) => folder.title === "Sent")) return;
     const sender = item.mailbox.findMessage(item.message)?.sender;
     if (sender?.toLowerCase().startsWith("mailto:")) this.bump(bareAddress(sender));
   }

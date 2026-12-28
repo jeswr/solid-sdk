@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { LARGEST_FILE } from "../lib/pictures";
 
 /** Pictures are private until published, so they are read as their owner and held in memory. */
 const read = new WeakMap<PodSession, Map<string, Promise<string>>>();
@@ -30,12 +32,30 @@ export function loadPicture(session: PodSession, url: string): Promise<string> {
   let picture = loading.get(url);
   if (!picture) {
     picture = (async () => {
-      const response = await session.fetch(url, { headers: { accept: "image/*" } });
+      const response = await session.fetch(url, {
+        redirect: "error",
+        headers: { accept: "image/*" },
+      });
       if (!response.ok) throw new Error("This picture can't be read.");
-      const type = response.headers.get("content-type")?.split(";")[0] ?? "";
-      const bytes = await response.blob();
+      const type = response.headers.get("content-type")?.split(";")[0]?.toLowerCase() ?? "";
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("This picture can't be read.");
+      const chunks: BlobPart[] = [];
+      let size = 0;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > LARGEST_FILE) {
+          await reader.cancel();
+          throw new Error("This picture is too large.");
+        }
+        chunks.push(value as Uint8Array<ArrayBuffer>);
+      }
       const value = await dataUrl(
-        new Blob([bytes], { type: /^image\/[\w.+-]+$/.test(type) ? type : "image/png" }),
+        new Blob(chunks, {
+          type: /^image\/(?:png|jpeg|gif|webp)$/.test(type) ? type : "image/png",
+        }),
       );
       loaded.set(url, value);
       return value;

@@ -150,6 +150,22 @@ const ZERO: DurationParts = {
   seconds: 0,
 };
 
+/**
+ * For a storage that can't end access by itself: what was asked for, and that it won't happen.
+ * Undefined when the request sets no end.
+ */
+export function endlessText(
+  request: { requestedDuration?: string; expiresAt?: string },
+  formatDate: (value: string) => string,
+): string | undefined {
+  const asked = requestedDurationText(request, formatDate);
+  if (asked === UNTIL_REVOKED) return undefined;
+  const words = asked[0]?.toLowerCase() + asked.slice(1);
+  return `They asked for access ${words}. It won't end by itself here, so you will have to stop sharing.`;
+}
+
+const UNTIL_REVOKED = "Until revoked";
+
 /** The list row's "requested duration" text. */
 export function requestedDurationText(
   request: { requestedDuration?: string; expiresAt?: string },
@@ -159,5 +175,5 @@ export function requestedDurationText(
   if (parts) return `For ${durationText(parts)}`;
   if (request.expiresAt !== undefined && Number.isFinite(Date.parse(request.expiresAt)))
     return `Until ${formatDate(request.expiresAt)}`;
-  return "Until revoked";
+  return UNTIL_REVOKED;
 }

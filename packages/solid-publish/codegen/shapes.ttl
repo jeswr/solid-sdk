@@ -1,35 +1,66 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/publish 0.1.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/publish 1.0.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
 
+<https://jeswr.org/ns/publish/shapes#SiteLookShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/publish#SiteLook>;
+    sh:property [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:minCount 1;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "accent";
+  sh:datatype xsd:string;
+  sh:in ("red" "orange" "green" "teal" "blue" "purple" "pink" "grey");
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/publish#accent>
+], [
+  sh:name "footerLinks";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/publish#footerLinks>
+], [
+  sh:name "picture";
+  sh:maxCount 1;
+  sh:path <https://schema.org/image>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+].
 <https://jeswr.org/ns/publish/shapes#WebPageShape> a sh:NodeShape;
     sh:targetClass <https://schema.org/WebPage>;
     sh:property [
   sh:name "slug";
   sh:datatype xsd:string;
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://jeswr.org/ns/publish#slug>;
+  sh:minCount 1;
   sh:pattern "\\S"
 ], [
   sh:name "summary";
   sh:datatype xsd:string;
   sh:maxCount 1;
-  sh:minCount 1;
-  sh:path <https://schema.org/abstract>
+  sh:path <https://schema.org/abstract>;
+  sh:minCount 1
 ], [
   sh:name "status";
   sh:datatype xsd:string;
+  sh:in ("draft" "published");
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://schema.org/creativeWorkStatus>;
-  sh:in ("draft" "published")
+  sh:minCount 1
+], [
+  sh:name "deleted";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateDeleted>;
+  sh:datatype xsd:dateTime
 ], [
   sh:name "modified";
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://schema.org/dateModified>;
+  sh:minCount 1;
   sh:datatype xsd:dateTime
 ], [
   sh:name "published";
@@ -39,16 +70,16 @@
 ], [
   sh:name "kind";
   sh:datatype xsd:string;
+  sh:in ("page" "post");
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://schema.org/genre>;
-  sh:in ("page" "post")
+  sh:minCount 1
 ], [
   sh:name "title";
   sh:datatype xsd:string;
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://schema.org/headline>;
+  sh:minCount 1;
   sh:pattern "\\S"
 ], [
   sh:name "image";
@@ -63,64 +94,69 @@
 ], [
   sh:name "position";
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://schema.org/position>;
+  sh:minCount 1;
   sh:datatype xsd:integer;
   sh:minInclusive 0
 ], [
   sh:name "body";
   sh:datatype xsd:string;
   sh:maxCount 1;
-  sh:minCount 1;
-  sh:path <https://schema.org/text>
+  sh:path <https://schema.org/text>;
+  sh:minCount 1
 ].
 <https://jeswr.org/ns/publish/shapes#WebSiteShape> a sh:NodeShape;
     sh:targetClass <https://schema.org/WebSite>;
     sh:property [
   sh:name "created";
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <http://purl.org/dc/terms/created>;
+  sh:minCount 1;
   sh:datatype xsd:dateTime
 ], [
   sh:name "modified";
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <http://purl.org/dc/terms/modified>;
+  sh:minCount 1;
   sh:datatype xsd:dateTime
 ], [
   sh:name "theme";
   sh:datatype xsd:string;
+  sh:in ("paper" "journal" "garden");
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://jeswr.org/ns/publish#theme>;
-  sh:in ("paper" "journal" "garden")
+  sh:minCount 1
 ], [
   sh:name "author";
   sh:datatype xsd:string;
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://schema.org/author>;
+  sh:minCount 1;
   sh:pattern "\\S"
+], [
+  sh:name "deleted";
+  sh:maxCount 1;
+  sh:path <https://schema.org/dateDeleted>;
+  sh:datatype xsd:dateTime
 ], [
   sh:name "description";
   sh:datatype xsd:string;
   sh:maxCount 1;
-  sh:minCount 1;
-  sh:path <https://schema.org/description>
+  sh:path <https://schema.org/description>;
+  sh:minCount 1
 ], [
   sh:name "inLanguage";
   sh:datatype xsd:string;
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://schema.org/inLanguage>;
+  sh:minCount 1;
   sh:pattern "\\S"
 ], [
   sh:name "name";
   sh:datatype xsd:string;
   sh:maxCount 1;
-  sh:minCount 1;
   sh:path <https://schema.org/name>;
+  sh:minCount 1;
   sh:pattern "\\S"
 ], [
   sh:name "publicUrl";

@@ -46,7 +46,12 @@ After every edit run the gates — `pnpm test` (the tour's walkthrough test runs
 
 ## 3. Seed
 
-`seeds/persona.ts` must stay in sync with `walkthrough.persona`. Configure
+To rename the demo persona, change all three files together: `persona` in
+`apps/tour/content/walkthrough.json` (the name appears twice, then the
+identifier), `personaName` and `personaIdentifier` in `seeds/persona.ts`, and
+`packages/data-model/shapes/persona.ttl`, whose `sh:in` pins the identifier and
+whose `sh:pattern` limits the form of the name. `pnpm test` fails until the last
+two agree. Configure
 `<PREFIX>_SEED_POD_URL` + `<PREFIX>_SEED_WEBID` (an existing dev-server
 account), then `pnpm run seed` — deterministic, `ensure`-mode, safe to re-run.
 Extend `seeds/seed.config.ts` + `packages/data-model/shapes/` as the walkthrough
@@ -57,8 +62,8 @@ grows; keep shape identities in real namespaces or `urn:example:`.
 Read the generated `docs/deploy.md` FIRST. Non-negotiables: one Vercel project
 per app with `rootDirectory=apps/<slug>` and CLEARED project-level build
 overrides; zone-URL vars on the shell project (build-time);
-`<PREFIX>_TRUST_FORWARDED_HEADERS=1` plus the issuer/origin allowlists on every
-pod-route app (the rail fails closed while unset); preview-SSO **or** the
+`<PREFIX>_PUBLIC_ORIGIN` (required outside Vercel) plus the issuer/origin
+allowlists on every pod-route app (the rail fails closed while unset); preview-SSO **or** the
 interstitial, never neither; neutral slugs.
 
 ## Working on the scaffolder itself

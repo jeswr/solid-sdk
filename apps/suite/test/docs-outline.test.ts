@@ -41,6 +41,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("keeps a document's note text out of the offsets used to find and anchor its body", () => {
+  const input = { ...doc(paragraph("Plan")), footnotes: { a: [paragraph("More information")] } };
+  expect(projectPlainText(input).text).toBe("Plan");
+  expect(() => projectPlainText(doc({ ...paragraph("Plan"), footnotes: input.footnotes }))).toThrow(
+    DocumentOutlineError,
+  );
+});
+
 describe("plain-text projection", () => {
   it("handles empty documents, empty paragraphs and empty block atoms", () => {
     expect(analyzeDocument({ type: "doc" })).toEqual({

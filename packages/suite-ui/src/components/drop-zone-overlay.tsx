@@ -95,10 +95,15 @@ export function DropZoneOverlay({
     window.addEventListener("keydown", onEscape);
     window.addEventListener("dragend", clear);
     window.addEventListener("blur", clear);
+    // A pointer that moves normally has ended its drag, perhaps unseen: React repeats a "dragenter"
+    // from before hydration once it is ready, which can be after the drop. Should a browser send a
+    // move during a drag, the next "dragover" brings the overlay back.
+    window.addEventListener("pointermove", clear);
     return () => {
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("dragend", clear);
       window.removeEventListener("blur", clear);
+      window.removeEventListener("pointermove", clear);
     };
   }, [dragging, reading]);
   async function accept(read: (signal: AbortSignal) => Promise<DroppedFiles> | DroppedFiles) {
@@ -126,9 +131,11 @@ export function DropZoneOverlay({
     }
   }
   return (
-    <section
+    // No name of its own: it holds whole pages, which would all become a landmark about uploading.
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset lays its content out by its own rules.
+    <div
+      role="group"
       className="su-drop-zone"
-      aria-label={`Upload to ${folderName}`}
       aria-busy={reading}
       onDragEnter={(event) => {
         if (!disabled && event.dataTransfer.types.includes("Files")) {
@@ -258,6 +265,6 @@ export function DropZoneOverlay({
       <p className="su-sr-only" role="status">
         {dragging ? `Drop to upload to ${folderName}` : ""}
       </p>
-    </section>
+    </div>
   );
 }

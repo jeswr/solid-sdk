@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import type { PhotoStorage } from "../model";
+import type { ListedResource, PhotoStorage } from "../model";
 
 export interface Failure {
   url: string;
@@ -19,20 +19,34 @@ export function requireEtag(etag: string | null): string {
     throw new TypeError("A strong ETag is required to save changes");
   return etag;
 }
-/** Missing collections are empty. Permission and transport failures remain errors. */
+/** The addresses of what a collection holds; see `childEntries`. */
 export async function children(
   io: Pick<PhotoStorage, "root" | "list">,
   path: string,
 ): Promise<string[]> {
-  const container = new URL(path, io.root);
-  let urls: string[];
+  const urls = await missingIsEmpty(() => io.list(new URL(path, io.root).href));
+  return urls.filter(within(new URL(path, io.root)));
+}
+/** Missing collections are empty. Permission and transport failures remain errors. */
+export async function childEntries(
+  io: Pick<PhotoStorage, "root" | "entries">,
+  path: string,
+): Promise<ListedResource[]> {
+  const entries = await missingIsEmpty(() => io.entries(new URL(path, io.root).href));
+  const inside = within(new URL(path, io.root));
+  return entries.filter(({ url }) => inside(url));
+}
+async function missingIsEmpty<T>(read: () => Promise<T[]>): Promise<T[]> {
   try {
-    urls = await io.list(container.href);
+    return await read();
   } catch (error) {
     if (statusOf(error) === 404) return [];
     throw error;
   }
-  return urls.filter((value) => {
+}
+/** Whether an address is a document directly or further inside this folder. */
+function within(container: URL) {
+  return (value: string) => {
     try {
       const url = new URL(value);
       return (
@@ -48,18 +62,21 @@ export async function children(
     } catch {
       return false;
     }
-  });
+  };
 }
+/** How many photos are changed at once: each takes several requests that follow one another. */
+export const WRITES_AT_ONCE = 6;
 /** Up to 32 concurrent reads, stable result order, isolated document failures. */
 export async function collect<T>(
   urls: readonly string[],
   load: (url: string) => Promise<T[]>,
+  limit = 32,
 ): Promise<Listed<T>> {
   const results: T[][] = new Array(urls.length);
   const failures: Failure[] = [];
   let cursor = 0;
   await Promise.all(
-    Array.from({ length: Math.min(32, urls.length) }, async () => {
+    Array.from({ length: Math.min(limit, urls.length) }, async () => {
       while (cursor < urls.length) {
         const index = cursor++;
         const url = urls[index] as string;

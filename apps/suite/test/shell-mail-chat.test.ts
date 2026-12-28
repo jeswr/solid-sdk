@@ -294,7 +294,7 @@ it("lets slash reach Chat's search in the header and lets the shell toggle detai
 it("does not read Chat details while closed, including after invalidation, and uses one toggle", async () => {
   const client = setup();
   const room = await client.createRoom({ name: "Lazy details", members: [] });
-  const files = vi.spyOn(ChatClient.prototype, "files");
+  const files = vi.spyOn(ChatClient.prototype, "roomFiles");
   const readRoom = vi.spyOn(ChatClient.prototype, "room");
   function Invalidate() {
     const { invalidate } = useChat();

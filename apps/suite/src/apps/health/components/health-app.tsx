@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import {
@@ -11,6 +12,7 @@ import {
   BookOpen,
   BrainCircuit,
   ClipboardList,
+  Droplet,
   Footprints,
   HeartPulse,
   LayoutDashboard,
@@ -19,16 +21,23 @@ import {
   Pill,
   Plus,
   Route,
+  Ruler,
   Scale,
   Syringe,
+  Thermometer,
+  Wind,
 } from "lucide-react";
 import Link from "next/link";
 import { createContext, type ReactNode, useContext, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { useAppSearchItems } from "@/shell/search/search-context";
 import { CATALOGUE, type MetricId } from "../lib/data/metrics";
+import { measureSuggestions } from "../lib/measure-pages";
 import type { Measurement } from "../lib/model";
+import { pageHeading } from "../lib/page-heading";
+import { WaitingToSend } from "../state/device-log";
 import { HealthProvider, useHealth } from "../state/health-context";
 import { FolderRepair } from "./folder-repair";
 import { MeasurementSheet } from "./measurement-sheet";
@@ -46,6 +55,10 @@ const ICONS: Record<MetricId, typeof Pill> = {
   sleep: Moon,
   weight: Scale,
   "blood-pressure": Activity,
+  glucose: Droplet,
+  temperature: Thermometer,
+  oxygen: Wind,
+  height: Ruler,
 };
 const GROUPS: { label: string; links: readonly NavLink[] }[] = [
   {
@@ -60,7 +73,7 @@ const GROUPS: { label: string; links: readonly NavLink[] }[] = [
   {
     label: "Records",
     links: [
-      ["/health/medications", "Medications", Pill],
+      ["/health/medications", "Medicines", Pill],
       ["/health/conditions", "Conditions", ClipboardList],
       ["/health/immunisations", "Immunisations", Syringe],
     ],
@@ -94,7 +107,7 @@ function Links({ links, pathname }: { links: readonly NavLink[]; pathname: strin
     </ul>
   );
 }
-function Sidebar() {
+function Sidebar({ privateOnly }: { privateOnly: boolean }) {
   const pathname = useRoutePathname();
   const inMore = MORE.some(([href]) => href === pathname);
   return (
@@ -120,66 +133,110 @@ function Sidebar() {
           <Links links={MORE} pathname={pathname} />
         </details>
       </nav>
-      <p className="hlt-sidebar-foot">
-        <LockKeyhole size={14} aria-hidden="true" />
-        Only you can see this
-      </p>
+      {privateOnly && (
+        <p className="hlt-sidebar-foot">
+          <LockKeyhole size={14} aria-hidden="true" />
+          Only you can see this
+        </p>
+      )}
+    </div>
+  );
+}
+/** Health's place in the suite's shell, there from the first moment. */
+function Frame({
+  onAdd,
+  privateOnly = false,
+  children,
+}: {
+  onAdd?: (() => void) | undefined;
+  privateOnly?: boolean;
+  children: ReactNode;
+}) {
+  // Pages with an Add or Log button of their own keep that as their one main action.
+  const ownAction =
+    /^\/health\/(?:knowledge|diary|medications|conditions|immunisations|workouts|import|export|w\/|m\/)/.test(
+      useRoutePathname() ?? "",
+    );
+  return (
+    <AppFrame
+      app="health"
+      flush
+      sidebar={<Sidebar privateOnly={privateOnly} />}
+      search={{
+        placeholder: "Search in Health",
+        action: "/health/search",
+        scopeLabel: "in Health",
+        suggest: true,
+      }}
+      actions={
+        !ownAction && (
+          <Button
+            size="sm"
+            className="hlt-main-action"
+            aria-label="Add measurement"
+            onClick={onAdd}
+            disabled={!onAdd}
+          >
+            <Plus size={16} aria-hidden="true" />
+            <span>Add measurement</span>
+          </Button>
+        )
+      }
+    >
+      {children}
+    </AppFrame>
+  );
+}
+/** The page that was asked for, under its own name, until there is something to put on it. */
+function Opening({ label }: { label: string }) {
+  const pathname = useRoutePathname();
+  return (
+    <div className="hlt-page">
+      <header className="hlt-page-header">
+        <h1>{pageHeading(pathname ?? "")}</h1>
+      </header>
+      <LoadingSkeleton preset="grid" label={label} />
     </div>
   );
 }
 function Chrome({ children }: { children: ReactNode }) {
-  const { boot, retryBoot, saving, store } = useHealth();
+  const { boot, retryBoot, saving, session, store, device, clock } = useHealth();
+  // The storage has readings, and no document that is a measure's page.
+  useAppSearchItems(session.webId, "health", measureSuggestions(session.webId), true);
   const pathname = useRoutePathname();
   const knowledge = pathname === "/health/knowledge";
-  // Pages with an Add or Log button of their own keep that as their one main action.
-  const ownAction =
-    /^\/health\/(?:knowledge|diary|medications|conditions|immunisations|workouts|import|export|w\/|m\/)/.test(
-      pathname ?? "",
-    );
   const [measurement, setMeasurement] = useState<{
     metric: MetricId;
+    chosen: boolean;
     editing?: readonly Measurement[] | undefined;
   } | null>(null);
   return (
-    <MeasurementContext value={(metric = "weight", editing) => setMeasurement({ metric, editing })}>
-      <AppFrame
-        app="health"
-        flush
-        sidebar={<Sidebar />}
-        search={{
-          placeholder: "Search in Health",
-          action: "/health/search",
-          scopeLabel: "in Health",
-        }}
-        actions={
-          !ownAction && (
-            <Button
-              size="sm"
-              aria-label="Add measurement"
-              onClick={() => setMeasurement({ metric: "weight" })}
-              disabled={boot.status !== "ready"}
-            >
-              <Plus size={16} aria-hidden="true" />
-              <span className="hlt-add-label">Add measurement</span>
-              <span className="hlt-add-short">Add</span>
-            </Button>
-          )
+    <MeasurementContext
+      value={(metric, editing) =>
+        setMeasurement({ metric: metric ?? "weight", chosen: metric !== undefined, editing })
+      }
+    >
+      <Frame
+        privateOnly={boot.status === "ready" && device.checkedEmpty}
+        onAdd={
+          boot.status === "ready"
+            ? () => setMeasurement({ metric: "weight", chosen: true })
+            : undefined
         }
       >
+        {!knowledge && boot.status === "ready" && <WaitingToSend device={device} clock={clock} />}
         {knowledge ? (
           children
         ) : boot.status === "loading" ? (
-          <div className="hlt-page">
-            <h1>Opening Health</h1>
-            <LoadingSkeleton preset="grid" label="Preparing private Health storage" />
-          </div>
+          <Opening label="Preparing private Health storage" />
         ) : boot.status === "error" ? (
           <div className="hlt-page">
             <h1>Health storage needs attention</h1>
             <ErrorState error="unreachable" actions={{ retry: retryBoot }}>
               <p>
                 We couldn't confirm that your Health storage is private. Nothing else will be saved
-                until only-you access is set up. Check your storage permissions and try again.
+                until that is certain. Your storage may only be busy, so try again first. If it
+                stays like this, check your storage permissions.
               </p>
               <FolderRepair store={store} onSealed={retryBoot} />
             </ErrorState>
@@ -192,22 +249,23 @@ function Chrome({ children }: { children: ReactNode }) {
         </div>
         <MeasurementSheet
           metric={measurement?.metric ?? null}
+          chosen={measurement?.chosen}
           editing={measurement?.editing}
           onClose={() => setMeasurement(null)}
         />
-      </AppFrame>
+      </Frame>
     </MeasurementContext>
   );
 }
 function SessionGate({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
-  const knowledge = useRoutePathname() === "/health/knowledge";
+  const pathname = useRoutePathname();
+  const knowledge = pathname === "/health/knowledge";
   if (state.status === "loading")
     return (
-      <div className="hlt-page">
-        <h1>Opening Health</h1>
-        <LoadingSkeleton preset="grid" />
-      </div>
+      <Frame>
+        <Opening label="Loading Health" />
+      </Frame>
     );
   // Native builds start signed out until native sign-in lands.
   if (state.status === "signed-out")
@@ -227,7 +285,7 @@ function SessionGate({ children }: { children: ReactNode }) {
       </div>
     );
   return (
-    <HealthProvider session={state.session} enabled={!knowledge}>
+    <HealthProvider session={state.session} enabled={!knowledge} summary={pathname === "/health"}>
       <Chrome>{children}</Chrome>
     </HealthProvider>
   );
@@ -237,7 +295,7 @@ export function HealthApp({ children }: { children: ReactNode }) {
     <AppSessionGuard>
       <PodSessionProvider>
         <SessionGate>{children}</SessionGate>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

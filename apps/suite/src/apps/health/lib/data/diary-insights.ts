@@ -124,3 +124,10 @@ export function strongestPatterns(
     )
     .slice(0, limit);
 }
+
+/** The diagnosis itself. "Suspected coeliac disease" or "coeliac disease in the family" is not. */
+const COELIAC = /^(?:coeliac|cœliac|celiac)(?: disease| sprue)?$/i;
+/** Whether somebody keeps coeliac disease among their own conditions. */
+export function hasCoeliacDisease(conditions: readonly { name: string }[]): boolean {
+  return conditions.some(({ name }) => COELIAC.test(name.trim()));
+}

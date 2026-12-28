@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
@@ -60,7 +61,7 @@ interface FieldProjection {
   name: string;
   predicate: string;
   aliasPredicates: string;
-  kind: "iri" | "literal";
+  kind: "iri" | "literal" | "either";
   datatype: string | null;
   minCount: number | null;
   maxCount: number | null;
@@ -115,9 +116,9 @@ function projectManifest(manifest: ModelManifest): Map<string, FieldProjection[]
       name: f.name,
       predicate: f.predicate,
       aliasPredicates: JSON.stringify(f.aliasPredicates ?? []),
-      // A flat entity's fields are only iri/literal (the runtime rejects a `nested`
-      // field outside a composite), so this narrowing cast is always sound.
-      kind: f.kind as "iri" | "literal",
+      // A flat entity's fields are never `nested` (the runtime rejects one outside a
+      // composite), so this narrowing cast is always sound.
+      kind: f.kind as FieldProjection["kind"],
       datatype: norm(f.datatype),
       minCount: f.minCount ?? null,
       maxCount: f.maxCount ?? null,
@@ -232,9 +233,10 @@ function assertPatternCoverage(shapes: NormalizedShapes, compiled: CompileResult
       for (const field of entity.fields) {
         const c = constraintByPred.get(field.predicate);
         if (!c) continue;
-        const hasPattern = c.kind === "iri" && isHttpPattern(c.pattern);
+        const pattern = c.either ? c.either.linkPattern : c.pattern;
+        const hasPattern = c.kind !== "literal" && isHttpPattern(pattern);
         const hasGuard = field.guards?.iriScheme !== undefined;
-        if (hasPattern && field.guards?.iriScheme !== iriSchemeForPattern(c.pattern)) {
+        if (hasPattern && field.guards?.iriScheme !== iriSchemeForPattern(pattern)) {
           throw new FidelityError(
             `shape ${shape.iri} path ${c.pathIri} has an http(s) pattern but the manifest field has no iriScheme guard`,
           );
@@ -266,6 +268,11 @@ function guardIsShapeDerived(
   guard: string,
 ): boolean {
   if (constraint === undefined) return false;
+  if (constraint.either && guard !== "requiredFailClosed") {
+    const required = requiredShapeGuards(constraint);
+    const key = guard as keyof ManifestFieldGuards;
+    return required[key] !== undefined && guards[key] === required[key];
+  }
   if (guard === "iriEnum") return guards.iriEnum === true && constraint.conceptIris !== undefined;
   if (guard === "iriScheme")
     return (
@@ -289,6 +296,8 @@ function guardIsShapeDerived(
     return constraint.maxInclusive !== undefined && guards.maxInclusive === constraint.maxInclusive;
   if (guard === "minLength")
     return constraint.minLength !== undefined && guards.minLength === constraint.minLength;
+  if (guard === "maxLength")
+    return constraint.maxLength !== undefined && guards.maxLength === constraint.maxLength;
   if (guard === "nonBlank") return guards.nonBlank === true && constraint.pattern === "\\S";
   if (guard === "stringPattern")
     return (
@@ -302,6 +311,14 @@ function requiredShapeGuards(c: ShapeConstraint): ManifestFieldGuards {
   const required: ManifestFieldGuards = {};
   if (c.conceptIris !== undefined) required.iriEnum = true;
   if (isPresenceMust(c)) required.requiredFailClosed = true;
+  if (c.either) {
+    if (c.either.linkPattern !== undefined) {
+      required.iriScheme = iriSchemeForPattern(c.either.linkPattern);
+      required.iriPattern = iriSchemeForPattern(c.either.linkPattern);
+    }
+    if (c.either.textPattern !== undefined) required.nonBlank = true;
+    if (c.either.textMinLength !== undefined) required.minLength = c.either.textMinLength;
+  }
   if (c.kind === "iri" && isHttpPattern(c.pattern)) {
     required.iriScheme = iriSchemeForPattern(c.pattern);
     required.iriPattern = iriSchemeForPattern(c.pattern);
@@ -311,6 +328,7 @@ function requiredShapeGuards(c: ShapeConstraint): ManifestFieldGuards {
   const stringValue =
     c.kind === "iri" || (c.datatype !== undefined && literalMapper(c.datatype).jsType === "string");
   if (c.minLength !== undefined && stringValue) required.minLength = c.minLength;
+  if (c.maxLength !== undefined) required.maxLength = c.maxLength;
   if (stringValue && c.pattern === "\\S") {
     required.nonBlank = true;
   }
@@ -631,7 +649,7 @@ function assertConjunctionCoversSources(c: ShapeConstraint): void {
       if (bound !== undefined && !((c[key] ?? Number.NEGATIVE_INFINITY) >= bound))
         fail(source, key);
     }
-    for (const key of ["maxCount", "maxInclusive"] as const) {
+    for (const key of ["maxCount", "maxInclusive", "maxLength"] as const) {
       const bound = source[key];
       if (bound !== undefined && !((c[key] ?? Number.POSITIVE_INFINITY) <= bound))
         fail(source, key);

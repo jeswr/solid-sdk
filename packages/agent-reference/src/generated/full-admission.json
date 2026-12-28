@@ -1718,6 +1718,18 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fda14712a808f417410691da16677cd2fbbb4622724e78e7ad69379a5b740a17-RecordCheckpoint-keptAgreementEnds",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fda14712a808f417410691da16677cd2fbbb4622724e78e7ad69379a5b740a17-RecordCheckpoint-keptAgreementEnds",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
     "subject": "https://w3id.org/jeswr/awp/shapes/v1#eb0ffe718e1afc7f47abad661a979ca51e47b108a9db4ead02b9c9500cd82c7d-RecordCheckpoint-recordFieldOrder",
     "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
   },
@@ -3002,6 +3014,18 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#848fb327a6860390417587ea7fbc34a39ebb5b125774222986bc9f237fa8a2aa-RecordRangeReleased-recordFieldOrder",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#848fb327a6860390417587ea7fbc34a39ebb5b125774222986bc9f237fa8a2aa-RecordRangeReleased-recordFieldOrder",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
     "subject": "https://w3id.org/jeswr/awp/shapes/v1#7373df496f5d68abac9f88228d1456456af856e7bce9075851da0647d5c74b97-AgreementEnded-recordFieldOrder",
     "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
   },
@@ -3022,6 +3046,12 @@
     "severity": "error",
     "subject": "https://w3id.org/jeswr/awp/shapes/v1#4720ff791b208fad2c40891ea4f7da7afdb9dee4d6d71c2b2e283dfcce183d14-WitnessReceiptHeld-recordFieldOrder",
     "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#RecordedGateRunShape",
+    "message": "http://www.w3.org/ns/shacl#minInclusive: numeric bounds require a numeric projection"
   },
   {
     "code": "missing-shape",

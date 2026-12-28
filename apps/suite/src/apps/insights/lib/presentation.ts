@@ -1,17 +1,23 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type AlignedPoint,
+  beyondChance,
   calendarDay,
   dailySeries,
   type Finding,
+  insights,
+  laggedCorrelation,
   mean,
   robustSummary,
   type Series,
   shiftDay,
   weekdayAggregation,
 } from "@jeswr/suite-insights";
+import { formatDays } from "@/lib/dates";
 import { metric } from "./metrics";
+import { restsOnSpell } from "./spell";
 
 /**
  * One value for each whole day, so today's half-finished count is never compared with a full day.
@@ -53,12 +59,27 @@ function between(series: Series, timeZone: string, start: string, end: string): 
     .map((p) => p.value as number);
 }
 
+/** The seven days that end `back` weeks before yesterday, by their first and last day. */
+export function weekDays(now: Date, timeZone: string, back: number) {
+  const end = shiftDay(calendarDay(now, timeZone), -7 * back - 1);
+  return { from: shiftDay(end, -6), to: end };
+}
+/** How many weeks back there is still something recorded. */
+export function weeksBack(series: readonly Series[], now: Date, timeZone: string): number {
+  const first = series
+    .flatMap((s) => dailySeries(s.points, timeZone, s.aggregation)[0]?.day ?? [])
+    .sort()[0];
+  let back = 0;
+  while (first && weekDays(now, timeZone, back).from > first) back++;
+  return back;
+}
 /**
- * The last seven whole days beside the seven before, so both hold every weekday once. A total whose
- * records stop part-way is compared with the same days of the week before.
+ * The last seven whole days, or those `back` weeks earlier, beside the seven before, so both hold
+ * every weekday once. A total whose records stop part-way is compared with the same days of the
+ * week before. A weekly average needs at least three days on each side to tell a change.
  */
-export function lastSevenDays(series: Series, now: Date, timeZone: string) {
-  const today = calendarDay(now, timeZone);
+export function lastSevenDays(series: Series, now: Date, timeZone: string, back = 0) {
+  const today = shiftDay(calendarDay(now, timeZone), -7 * back);
   const start = shiftDay(today, -7);
   const recent = between(series, timeZone, start, today);
   const { total } = metric(series);
@@ -77,7 +98,9 @@ export function lastSevenDays(series: Series, now: Date, timeZone: string) {
     value,
     days: recent.length,
     delta:
-      value === null || previous === null || (total && before.length < recent.length)
+      value === null ||
+      previous === null ||
+      (total ? before.length < recent.length : Math.min(recent.length, before.length) < 3)
         ? null
         : value - previous,
   };
@@ -126,6 +149,19 @@ export interface Notice {
   text: string;
 }
 const WINDOW = 30;
+/** Fewer days than this on either side of a month say little about a change. */
+const WINDOW_DAYS = 14;
+/** The last thirty whole days, and the thirty before them. */
+function twoMonths(series: Series, now: Date, timeZone: string) {
+  const today = calendarDay(now, timeZone);
+  const start = shiftDay(today, -WINDOW);
+  const recent = between(series, timeZone, start, today);
+  const before = between(series, timeZone, shiftDay(today, -2 * WINDOW), start);
+  return { recent, before, enough: recent.length >= WINDOW_DAYS && before.length >= WINDOW_DAYS };
+}
+/** Whether a lasting change could be told by now, so that silence means there was none. */
+export const longEnough = (series: Series, now: Date, timeZone: string) =>
+  twoMonths(series, now, timeZone).enough;
 /** Fewer weeks than this say little about any one weekday. */
 const WEEKS = 8;
 const WEEKDAY_PAIRS = 21;
@@ -137,10 +173,8 @@ export function notices(series: Series, now: Date, timeZone: string, among = 1):
   const words = metric(series);
   const today = calendarDay(now, timeZone);
   const found: Notice[] = [];
-  const start = shiftDay(today, -WINDOW);
-  const recent = between(series, timeZone, start, today);
-  const before = between(series, timeZone, shiftDay(today, -2 * WINDOW), start);
-  if (recent.length >= 14 && before.length >= 14 && clearlyApart(recent, before, among)) {
+  const { recent, before, enough } = twoMonths(series, now, timeZone);
+  if (enough && clearlyApart(recent, before, among)) {
     const [now30, then30] = [mean(recent) as number, mean(before) as number];
     found.push({
       id: `${series.id}:change`,
@@ -178,6 +212,29 @@ export interface Comparison {
   groups: { label: string; value: number; text: string }[];
 }
 const MINIMUM_GROUP = 5;
+function splitDays(pairs: readonly AlignedPoint[]) {
+  const middle = robustSummary(pairs.map((p) => p.x as number)).median as number;
+  const side = (high: boolean) =>
+    pairs.filter((p) => (p.x as number) > middle === high).map((p) => p.y as number);
+  const [high, low] = [side(true), side(false)];
+  if (high.length < MINIMUM_GROUP || low.length < MINIMUM_GROUP) return null;
+  return { middle, above: mean(high) as number, below: mean(low) as number };
+}
+const reversed = (pairs: readonly AlignedPoint[]) =>
+  pairs.map((p) => ({ day: p.day, x: p.y, y: p.x }));
+
+/**
+ * Apply the same five per cent display threshold as the weekday bars. Check both directions
+ * so swapping the measures cannot turn a negligible difference into a recommendation.
+ */
+function smallDifference(pairs: readonly AlignedPoint[]) {
+  return [splitDays(pairs), splitDays(reversed(pairs))].some(
+    (split) =>
+      split &&
+      Math.abs(split.above - split.below) <=
+        SAME * Math.max(Math.abs(split.above), Math.abs(split.below)),
+  );
+}
 /** `y` on the days when `x` was above its median, beside the other days. */
 export function compareDays(
   x: Series,
@@ -186,19 +243,10 @@ export function compareDays(
   lagDays: number,
 ): Comparison | null {
   // Tell it forwards in time: the earlier series is the one that splits the days.
-  if (lagDays < 0)
-    return compareDays(
-      y,
-      x,
-      pairs.map((p) => ({ day: p.day, x: p.y, y: p.x })),
-      -lagDays,
-    );
-  const middle = robustSummary(pairs.map((p) => p.x as number)).median as number;
-  const side = (high: boolean) =>
-    pairs.filter((p) => (p.x as number) > middle === high).map((p) => p.y as number);
-  const [high, low] = [side(true), side(false)];
-  if (high.length < MINIMUM_GROUP || low.length < MINIMUM_GROUP) return null;
-  const [above, below] = [mean(high) as number, mean(low) as number];
+  if (lagDays < 0) return compareDays(y, x, reversed(pairs), -lagDays);
+  const split = splitDays(pairs);
+  if (!split) return null;
+  const { middle, above, below } = split;
   const [a, b] = [metric(x), metric(y)];
   const when =
     lagDays === 0 ? "on days" : lagDays === 1 ? "the day after" : `${plural(lagDays, "day")} after`;
@@ -209,18 +257,141 @@ export function compareDays(
     groups: [group(`Over ${limit}`, above), group(`Up to ${limit}`, below)],
   };
 }
+/** The links to tell of, strongest first, without those that one spell of days accounts for. */
+export function steadyFindings(
+  series: readonly Series[],
+  timeZone: string,
+  limit = Number.POSITIVE_INFINITY,
+): Finding[] {
+  return insights(series, { timeZone, limit: Number.POSITIVE_INFINITY })
+    .filter((finding) => !restsOnSpell(finding.pairs) && !smallDifference(finding.pairs))
+    .slice(0, limit);
+}
 export function describeFinding(finding: Finding, series: readonly Series[]) {
   const x = series.find((s) => s.id === finding.xId);
   const y = series.find((s) => s.id === finding.yId);
   const comparison = x && y && compareDays(x, y, finding.pairs, finding.lagDays);
-  return comparison ? { x, y, ...comparison } : null;
+  return comparison && !smallDifference(finding.pairs) ? { x, y, ...comparison } : null;
 }
-/** What Explore says about any two series, linked or not. */
+export interface Link {
+  partner: Series;
+  /** How many days later the partner's day is. */
+  lagDays: number;
+  title: string;
+  verdict: string;
+}
+/**
+ * Everything one series was compared with: what goes with it, strongest first, what doesn't, and
+ * what has too few days in common to say.
+ */
+export function goesWith(
+  subject: Series,
+  series: readonly Series[],
+  findings: readonly Finding[],
+  timeZone: string,
+): { links: Link[]; none: Series[]; tooFew: Series[] } {
+  const links = findings.flatMap((finding): Link[] => {
+    const first = finding.xId === subject.id;
+    if (!first && finding.yId !== subject.id) return [];
+    const told = describeFinding(finding, series);
+    if (!told) return [];
+    const { coefficient, n } = finding.correlation;
+    return [
+      {
+        partner: first ? told.y : told.x,
+        lagDays: first || finding.lagDays === 0 ? finding.lagDays : -finding.lagDays,
+        title: told.title,
+        verdict: `${pairVerdict(coefficient, n)} ${n} days`,
+      },
+    ];
+  });
+  const left = series.filter((s) => s !== subject && !links.some((link) => link.partner === s));
+  // The list above leaves out a pair whose days can't be split evenly. Compare still shows such a
+  // link, so it must not be said here that there is none.
+  const rest = left.filter((partner) => {
+    for (const lagDays of [0, 1, -1]) {
+      const result = laggedCorrelation(subject, partner, timeZone, lagDays);
+      const { linked, verdict } = pickedPair(result, lagDays, series.length);
+      if (!linked) continue;
+      const title = compareDays(subject, partner, result.pairs, lagDays)?.title;
+      if (title)
+        links.push({ partner, lagDays, title, verdict: `${verdict} ${result.pearson.n} days` });
+      return false;
+    }
+    return true;
+  });
+  const days = (s: Series) =>
+    new Set(dailySeries(s.points, timeZone, s.aggregation).map((p) => p.day));
+  const own = days(subject);
+  const enough = (s: Series) => [...days(s)].filter((day) => own.has(day)).length >= ENOUGH_BOTH;
+  return { links, none: rest.filter(enough), tooFew: rest.filter((s) => !enough(s)) };
+}
+/** Days with both that a comparison needs. */
+const ENOUGH_BOTH = 14;
+/** Weekday averages closer than this look the same, and seven equal bars say nothing. */
+const SAME = 0.05;
+/** Said in place of seven bars that would look the same. Null where they differ. */
+export function sameEveryWeekday(
+  series: Series,
+  weekdays: readonly { value: number | null }[],
+): string | null {
+  const { total, format } = metric(series);
+  const values = weekdays.map((b) => b.value as number);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  if (total || values.length < 7 || high - low > SAME * Math.abs(high)) return null;
+  const [from, to] = [format(low), format(high)];
+  return `About the same every day of the week: ${from === to ? from : `from ${from} to ${to}`} on average.`;
+}
+/** How strong a link between two series is, in words. */
 export function pairVerdict(coefficient: number | null, days: number): string {
-  if (days < 14)
+  if (days < ENOUGH_BOTH)
     return `Only ${plural(days, "day")} ${days === 1 ? "has" : "have"} both. It takes at least 14 to compare.`;
   if (coefficient === null) return "One of these hardly changes, so there is nothing to compare.";
   const size = Math.abs(coefficient);
   if (size < 0.3) return "No clear link.";
   return size < 0.5 ? "A slight link." : size < 0.7 ? "A clear link." : "A strong link.";
+}
+/** The days apart that Overview looks at, and all that Compare offers. */
+const NEAR = 1;
+export const FURTHEST = 7;
+/**
+ * What Compare says about two series someone picked. It holds a link to the same test as Overview:
+ * steady without drift, alike by rank, beyond chance among everything there is to compare, and
+ * there without any one spell of days.
+ */
+export function pickedPair(
+  { pairs, pearson, spearman }: ReturnType<typeof laggedCorrelation>,
+  lagDays: number,
+  among: number,
+): { linked: boolean; verdict: string; why?: string } {
+  const { coefficient, n } = pearson;
+  const verdict = pairVerdict(coefficient, n);
+  if (n < ENOUGH_BOTH || coefficient === null || Math.abs(coefficient) < 0.3)
+    return { linked: false, verdict };
+  const lags = 2 * (Math.abs(lagDays) <= NEAR ? NEAR : FURTHEST) + 1;
+  const rank = spearman.coefficient ?? 0;
+  const likely =
+    Math.abs(rank) >= 0.3 &&
+    Math.sign(rank) === Math.sign(coefficient) &&
+    beyondChance(pairs, coefficient, ((among * (among - 1)) / 2) * lags);
+  if (!likely)
+    return {
+      linked: false,
+      verdict: "This could be chance.",
+      why: "They move together a little, but a few odd days or a slow drift in both could look the same.",
+    };
+  const spell = restsOnSpell(pairs);
+  if (spell)
+    return {
+      linked: false,
+      verdict: "No steady link.",
+      why: `Much of this comes from ${formatDays(spell.from, spell.to)}. On the other days they go together much less.`,
+    };
+  if (smallDifference(pairs))
+    return {
+      linked: false,
+      verdict: "Little difference.",
+      why: "The averages for one of these measures differ by 5% or less between the two groups of days.",
+    };
+  return { linked: true, verdict };
 }

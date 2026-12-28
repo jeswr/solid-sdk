@@ -1,10 +1,29 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { en } from "chrono-node";
+import { boundDates, MAX_MARKERS, phraseWindow } from "./bound";
 import { durationPattern, elapsedInstant } from "./elapsed";
 import { parseRecurrence, recurrencePattern, recurrenceStart } from "./recurrence";
 import { localCalendar, toInstant } from "./time";
 import type { Due, QuickAddContext, QuickAddResult, QuickAddSpan, RecurrenceRule } from "./types";
+
+const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+/**
+ * Chrono's British parser takes "Dec 27" for December 2027, so "Dec 27 5pm" became 5pm today. A
+ * month with no day is not a due date here, which leaves the day as the only useful reading.
+ */
+const british = en.GB.clone();
+british.parsers.unshift({
+  pattern: () =>
+    new RegExp(
+      `\\b(${MONTHS.join("|")})(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\\.?\\s+(2[0-9]|3[01])(?!\\d|:\\d|st|nd|rd|th|\\s*[ap]m\\b)`,
+      "i",
+    ),
+  extract: (_, match) => ({
+    month: MONTHS.indexOf(String(match[1]).toLowerCase()) + 1,
+    day: Number(match[2]),
+  }),
+});
 
 const reminderTime =
   "(?:\\d{1,2}(?::\\d{2}(?::\\d{2})?)?\\s*[ap]m|\\d{1,2}:\\d{2}(?::\\d{2})?|noon|midnight|now)\\b";
@@ -15,12 +34,15 @@ const reminderPrefix = new RegExp(
 
 /** Bound a reminder phrase, including an `on` qualifier, before a separate deadline. */
 export function reminderPhrase(remaining: string, ctx: QuickAddContext): string | undefined {
-  const parser = ctx.locale === "en-US" ? en.casual : en.GB;
+  const parser = ctx.locale === "en-US" ? en.casual : british;
+  // Every phrase starts with a word, a number or a sign: "!!!" is only emphasis.
+  if (!/^[\p{L}\p{N}+-]/u.test(remaining)) return undefined;
+  const opening = boundDates(phraseWindow(remaining));
   const today = localCalendar(ctx.now, ctx.tz);
   const reminder =
-    reminderPrefix.exec(remaining)?.[0] ??
+    reminderPrefix.exec(opening)?.[0] ??
     parser
-      .parse(remaining, { instant: today, timezone: 0 }, { forwardDate: true })
+      .parse(opening, { instant: today, timezone: 0 }, { forwardDate: true })
       .find((candidate) => candidate.index === 0)?.text;
   if (!reminder) return undefined;
   let length = reminder.length;
@@ -30,7 +52,10 @@ export function reminderPhrase(remaining: string, ctx: QuickAddContext): string 
     const calendarParser = parser.clone();
     calendarParser.refiners = [];
     const qualifier = calendarParser
-      .parse(suffix.slice(connector[0].length), { instant: today, timezone: 0 })
+      .parse(boundDates(phraseWindow(suffix.slice(connector[0].length))), {
+        instant: today,
+        timezone: 0,
+      })
       .find((candidate) => candidate.index === 0);
     // Unknown connected qualifiers stay literal, including their remaining text.
     length += qualifier ? connector[0].length + qualifier.text.length : suffix.length;
@@ -42,7 +67,7 @@ export function reminderPhrase(remaining: string, ctx: QuickAddContext): string 
 export function parseQuickAdd(text: string, ctx: QuickAddContext): QuickAddResult {
   if (!Number.isFinite(ctx.now.getTime())) throw new RangeError("Invalid quick-add clock");
   const today = localCalendar(ctx.now, ctx.tz);
-  const parser = ctx.locale === "en-US" ? en.casual : en.GB;
+  const parser = ctx.locale === "en-US" ? en.casual : british;
   const spans: QuickAddSpan[] = [];
   let working = text;
   const mask = (start: number, length: number) => {
@@ -69,9 +94,15 @@ export function parseQuickAdd(text: string, ctx: QuickAddContext): QuickAddResul
     }
   }
   let hasPriority = false;
+  let markers = 0;
   for (const match of working.matchAll(/(?<!\S)[p!]([1-4])(?=$|[\s,.;!?])/giu)) {
     // `!2 days before` and `!3 Dec 9am` are reminders; a lone `!2` is a priority.
-    if (match[0].startsWith("!") && reminderPhrase(working.slice(match.index + 1), ctx)) continue;
+    if (
+      match[0].startsWith("!") &&
+      ++markers <= MAX_MARKERS &&
+      reminderPhrase(working.slice(match.index + 1), ctx)
+    )
+      continue;
     mask(match.index, match[0].length);
     if (hasPriority) continue;
     hasPriority = true;
@@ -82,7 +113,7 @@ export function parseQuickAdd(text: string, ctx: QuickAddContext): QuickAddResul
   for (const match of working.matchAll(/\S*[@#]\S*|https?:\/\/\S+/giu)) {
     mask(match.index, match[0].length);
   }
-  for (const marker of working.matchAll(/!\s*/g)) {
+  for (const marker of [...working.matchAll(/!\s*(?=[\p{L}\p{N}+-])/gu)].slice(0, MAX_MARKERS)) {
     const remaining = working.slice(marker.index + marker[0].length);
     // Bound time-first reminders before chrono can merge them with the following deadline.
     // Calendar-first reminders can include their own date and time as one complete phrase.
@@ -91,6 +122,7 @@ export function parseQuickAdd(text: string, ctx: QuickAddContext): QuickAddResul
       mask(marker.index, marker[0].length + reminder.length);
     }
   }
+  working = boundDates(working);
   // Chrono merges anchored offsets into relative results, discarding their anchor.
   // Until exact anchor resolution is supported, preserve all deadline text in that input.
   const parsed = parser.parse(working, { instant: today, timezone: 0 }, { forwardDate: true });

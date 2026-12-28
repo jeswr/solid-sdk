@@ -29,6 +29,15 @@ For the same task URL, move identity or named reminder, they suppress triggers a
 the claim's recorded delivery time. Later triggers remain eligible. IndexedDB collects legacy
 records during its once-per-tick retention scan; direct claims also load them when needed.
 
+## Choices and wording
+
+`choices.ts` holds the reminders offered in the detail pane and composer. A task with a time is
+offered times before it. An all-day task is due from midnight, so it is offered 09:00 on the day
+(`PT9H`) and 09:00 the day before (`-PT15H`); `fitReminders` converts between the two sets when a
+task gains or loses its time. `reminderLabel` names an all-day reminder by the moment it fires.
+Nothing runs once every Tasks page is closed: `reminderPromise` in `state/reminders.ts` says so
+where a reminder is set.
+
 ## Runner and app wiring
 
 `runner.ts` (framework-free) maps the cache snapshot to `ReminderTask`s: only visible views
@@ -49,8 +58,8 @@ at the next five-minute tick. Injected claim-only stores keep the original in-ta
 A notification and its storage receipt cannot commit together. If a page dies after showing a
 notification but before saving its receipt, another delivery uses the same tray ID and OS tag.
 
-`startReminderScheduler` ticks once every project load has settled, every 5 minutes and on
-`visibilitychange` to visible. Ticks run serially. `canDeliver` false skips a tick before it
+`startReminderScheduler` ticks once every project load has settled, when the next reminder is
+due (`nextReminder`), every 5 minutes and on `visibilitychange` to visible. Ticks run serially. `canDeliver` false skips a tick before it
 claims. The active check also runs before every claim so stopping during a tick leaves subsequent
 reminders unclaimed. `fallbackFiredStore` merges durable fallback claims into the primary before
 accepting new claims, consults both across reloads, mirrors successful primary claims into the

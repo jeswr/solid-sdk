@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 
 import { createRequire } from "node:module";
 import { DataFactory, Store } from "n3";
@@ -8,7 +9,16 @@ import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { Compensation } from "../src/apps/drive/lib/client/commit";
 import { nonWacPod } from "./drive-non-wac-pod";
 import { rdfPod } from "./drive-rdf-pod";
-import { aclBody, OWNER, PRIVATE, ROOT, turtle, WacFields, wacPod } from "./drive-wac-pod";
+import {
+  aclBody,
+  OWNER,
+  PRIVATE,
+  policyTag,
+  ROOT,
+  turtle,
+  WacFields,
+  wacPod,
+} from "./drive-wac-pod";
 
 const { IDBFactory, IDBObjectStore } = createRequire(
   new URL("../../../packages/solid-offline/package.json", import.meta.url),
@@ -159,7 +169,7 @@ it.each([
     cause: failure === "unreadable policy" ? 403 : 412,
   });
   expect(requests.map(({ method }) => method)).toEqual(["GET", "HEAD"]);
-  expect(requests[1]?.headers.get("if-match")).toBe(JSON.stringify(original));
+  expect(requests[1]?.headers.get("if-match")).toBe(policyTag(original));
   expect(f.policies.get(policy)).toBe(original);
 });
 

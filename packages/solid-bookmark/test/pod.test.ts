@@ -17,8 +17,8 @@ const root = "https://pod.example/owner/";
 const profile = `${root}profile#me`;
 const folder = `${root}bookmarks/`;
 const verifyOwnerOnly = async () => true;
-function setup(protocol: "solid" | "lws" = "solid") {
-  const storage = createMemoryStorage({ protocol, root });
+function setup(protocol: "solid" | "lws" = "solid", clock = () => 1_800_000_000_000) {
+  const storage = createMemoryStorage({ protocol, root, clock });
   const index = { register: vi.fn(async () => undefined) };
   const settings = new Map<string, string>();
   const collectionStorage = {
@@ -702,9 +702,9 @@ describe("opening a collection", () => {
   it.each([
     "rate-limited",
     "unauthenticated",
-  ] as const)("reads eight bookmarks at once and starts no more after a %s answer", async (code) => {
+  ] as const)("reads sixteen bookmarks at once and starts no more after a %s answer", async (code) => {
     const { storage, repo } = setup();
-    for (let index = 0; index < 18; index++)
+    for (let index = 0; index < 34; index++)
       await repo.create({ url: `https://example.org/${index}` });
     const entries = (await storage.list(new URL("bookmarks/", storage.root).href)).items;
     const urls = entries.map(({ url }) => url);
@@ -720,17 +720,72 @@ describe("opening a collection", () => {
       return read(url);
     });
     expect((await repo.list()).items.map(({ url }) => url)).toEqual(urls);
-    expect(most).toBe(8);
-    refused = urls[9];
+    expect(most).toBe(16);
+    refused = urls[17];
     reads.mockClear();
     const listing = repo.list();
     if (code === "unauthenticated") await expect(listing).rejects.toMatchObject({ code });
     else {
       const { items, skipped } = await listing;
-      expect(items.map(({ url }) => url)).toEqual(urls.slice(0, 9));
+      expect(items.map(({ url }) => url)).toEqual(urls.slice(0, 17));
       expect(skipped).toEqual([{ url: refused, reason: code }]);
     }
-    expect(reads).toHaveBeenCalledTimes(16);
+    expect(reads).toHaveBeenCalledTimes(32);
+  });
+  it("reports what it has read so far, the last saved first", async () => {
+    let now = Date.parse("2026-11-20T10:00:00Z");
+    const { repo } = setup("solid", () => now);
+    for (let index = 0; index < 20; index++) {
+      now += 60_000;
+      await repo.create({ url: `https://example.org/${index}` });
+    }
+    const seen: (string | undefined)[][] = [];
+    await repo.list({ onProgress: (items) => seen.push(items.map(({ data }) => data.url)) });
+    expect(seen.map((urls) => urls.length)).toEqual([16, 20]);
+    expect(seen[0]?.[0]).toBe("https://example.org/19");
+  });
+  it("reads only the bookmarks written since it last listed them, when asked", async () => {
+    let now = Date.parse("2026-11-20T10:00:00Z");
+    const { storage, repo } = setup("solid", () => now);
+    const [, edited, removed] = await Promise.all(
+      ["kept", "edited", "removed"].map((name) =>
+        repo.create({ url: `https://example.org/${name}` }),
+      ),
+    );
+    if (!edited || !removed) throw new Error("Missing fixture");
+    // Something in the folder that is not a bookmark is not read every time either.
+    await storage.create(folder, "<#a> <#b> <#c>.", {
+      name: "other.ttl",
+      contentType: "text/turtle",
+    });
+    await repo.list();
+    now += 60_000;
+    await repo.update(edited, { title: "Edited" });
+    await repo.remove(removed);
+    const reads = vi.spyOn(storage, "readRdf");
+    const listing = await repo.list({ onlyChanged: true });
+    expect(listing.items.map(({ data }) => data.title).sort()).toEqual(["Edited", undefined]);
+    expect(reads.mock.calls.map(([url]) => url)).toEqual([edited.url]);
+    reads.mockClear();
+    await repo.list();
+    expect(reads).toHaveBeenCalledTimes(3);
+
+    // Something written as it was listed could change again within the same second.
+    now = Date.now();
+    await repo.create({ url: "https://example.org/new" });
+    await repo.list();
+    reads.mockClear();
+    await repo.list({ onlyChanged: true });
+    expect(reads).toHaveBeenCalledOnce();
+    // Without times in the listing there is no telling what changed.
+    const { listAll } = storage;
+    vi.spyOn(storage, "listAll").mockImplementation(async function* (...args) {
+      for await (const item of listAll(...args)) yield { ...item, modified: null };
+    });
+    await repo.list();
+    reads.mockClear();
+    await repo.list({ onlyChanged: true });
+    expect(reads).toHaveBeenCalledTimes(4);
   });
   it("lists a Solid collection before its registration finishes", async () => {
     const { repo, index } = setup();
@@ -752,4 +807,42 @@ describe("opening a collection", () => {
     expect(index.register).toHaveBeenCalledOnce();
     await repo.registrationSettled;
   });
+});
+
+// One request after another, marking thousands of bookmarks as read took minutes on a real pod.
+it("asks for the checks and the bookmark together, and each shared rule once per change", async () => {
+  const { storage, index, repo } = setup();
+  const stored = await repo.create({ url: "https://example.org/" });
+  const acl = `${root}.acl`;
+  await storage.create(root, await writeWac(ownerPolicy(profile, true), root, acl), {
+    name: ".acl",
+    contentType: "text/turtle",
+  });
+  const asked: string[] = [];
+  const release: (() => void)[] = [];
+  const check = async (url: string) => {
+    asked.push(`check ${url}`);
+    await new Promise<void>((resolve) => release.push(resolve));
+    return true;
+  };
+  const read = storage.readRdf.bind(storage);
+  vi.spyOn(storage, "readRdf").mockImplementation((url, options) => {
+    asked.push(`read ${url}`);
+    return read(url, options);
+  });
+  const slow = createBookmarkRepository({ storage, profile, index, verifyOwnerOnly: check });
+  const initialised = slow.initialize();
+  await vi.waitFor(() => expect(release).toHaveLength(1));
+  release.pop()?.();
+  await initialised;
+  asked.length = 0;
+  const write = vi.spyOn(storage, "writeRdf");
+  const updated = slow.update(stored, { archived: true });
+  await vi.waitFor(() => expect(release).toHaveLength(2));
+  expect(asked.sort()).toEqual(
+    [`check ${stored.url}`, `check ${folder}`, `read ${stored.url}`].sort(),
+  );
+  expect(write).not.toHaveBeenCalled();
+  for (const done of release) done();
+  expect((await updated).data.archived).toBe(true);
 });

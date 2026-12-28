@@ -1,11 +1,19 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { buildTask } from "@jeswr/solid-task-model";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { createGoalStore } from "@/apps/health/lib/data/goals";
+import { saveUnits } from "@/apps/health/lib/data/unit-settings";
 import { ensureSample } from "../../src/apps/insights/demo/sample";
 import { readCalendarEvents } from "../../src/apps/insights/sources/adapters/calendar";
-import { readHealthMeasurements } from "../../src/apps/insights/sources/adapters/health";
+import {
+  createHealthDataStore,
+  readHealthGoals,
+  readHealthMeasurements,
+  readWeightUnit,
+} from "../../src/apps/insights/sources/adapters/health";
 import { readMoneyTransactions } from "../../src/apps/insights/sources/adapters/money";
 import { readMusicHistory } from "../../src/apps/insights/sources/adapters/music";
 import { readCompletedTasks } from "../../src/apps/insights/sources/adapters/tasks";
@@ -55,6 +63,26 @@ beforeAll(async () => {
 }, 90_000);
 
 describe("real foreign reader contracts over the in-memory pod", () => {
+  it("reads the same current daily goals as Health without writing them", async () => {
+    const goals = createGoalStore(
+      createHealthDataStore(session.fetch, session.storageUrl, session.webId),
+    );
+    const targets = { steps: 8137, sleep: 28380 };
+    await goals.save(targets, (await goals.load()).version);
+    const fetch = vi.fn(session.fetch);
+    expect(await readHealthGoals({ ...session, fetch })).toEqual(targets);
+    expect(fetch.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  });
+  it("reads the choice saved by Health, with the source's cancellation signal and no writes", async () => {
+    const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+    const signal = new AbortController().signal;
+    const fetch = vi.fn(session.fetch);
+    for (const weight of ["lb", "st", "kg"] as const) {
+      await saveUnits(store, { weight });
+      expect(await readWeightUnit({ ...session, fetch }, signal)).toBe(weight);
+    }
+    expect(fetch.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  });
   it("reads typed health observations without writes", async () => {
     const fetch = vi.fn(session.fetch);
     const rows = await readHealthMeasurements({ ...session, fetch }, range);

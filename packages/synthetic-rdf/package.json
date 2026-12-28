@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/synthetic-rdf",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Shape-driven deterministic synthetic RDF generation from SHACL, with coordinate-keyed PRNG streams, pinned persona overrides, and an injected independent validator.",
   "type": "module",
   "license": "MIT",
@@ -27,11 +28,13 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./validate": {
       "types": "./dist/validate.d.ts",
-      "import": "./dist/validate.js"
+      "import": "./dist/validate.js",
+      "default": "./dist/validate.js"
     }
   },
   "files": [

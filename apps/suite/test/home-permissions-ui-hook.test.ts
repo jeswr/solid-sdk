@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -17,7 +18,9 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => mocks.session }));
 vi.mock("../src/shell/groups/client", () => ({
-  groupDirectory: async () => ({ list: mocks.groups }),
+  groupDirectory: async () => ({
+    listing: async () => ({ groups: await mocks.groups(), unreadable: [] }),
+  }),
 }));
 vi.mock("@jeswr/suite-ui", () => ({
   toast: { success: mocks.success, error: mocks.error, info: mocks.info },
@@ -29,7 +32,12 @@ vi.mock("../src/apps/home/lib/permissions", async (original) => ({
   resolveClientName: mocks.client,
 }));
 
-import { PartialRevokeError, RestoreConflictError } from "../src/apps/home/lib/permissions";
+import {
+  PartialRevokeError,
+  ProfileNotKeptError,
+  RestoreConflictError,
+  UncheckedAccessError,
+} from "../src/apps/home/lib/permissions";
 import { type PermissionsBinding, usePermissions } from "../src/apps/home/state/permissions";
 
 const ROOT = "https://pod.test/";
@@ -168,6 +176,33 @@ it("optimistically revokes a line, retains it through refresh, and invokes its e
   expect(binding.busy).toBe(false);
 });
 
+it("stops a removal before its next write if the active account changed", async () => {
+  const view = await mount(h(Probe));
+  const read = deferred<void>();
+  const save = vi.fn<typeof fetch>(async () => new Response());
+  const url = `${ROOT}drive/Work/.acl`;
+  vi.mocked(mocks.session.fetch).mockImplementation(save);
+  mocks.apply.mockImplementationOnce(async (_plan, { fetch }) => {
+    await read.promise;
+    await fetch(url, { method: "PUT" });
+    return { undo: { changes: [], restore: [] } };
+  });
+  let writing!: Promise<void>;
+  await act(() => {
+    writing = binding.revoke(bob);
+  });
+  mocks.session = { ...mocks.session, webId: `${ROOT}other#me` };
+  await view.render(h(Probe));
+  await act(async () => {
+    read.resolve();
+    await writing;
+  });
+  expect(save).not.toHaveBeenCalledWith(url, expect.objectContaining({ method: "PUT" }));
+  expect(mocks.success).not.toHaveBeenCalled();
+  expect(mocks.error).toHaveBeenCalledWith("Your account changed. Check access again.");
+  expect(binding.busy).toBe(false);
+});
+
 it("clears completed removal markers after an external regrant so Revoke all includes it", async () => {
   await mount(h(Probe));
   mocks.load.mockResolvedValue({ ...snapshot, rows: [] });
@@ -183,6 +218,36 @@ it("clears completed removal markers after an external regrant so Revoke all inc
     expect.objectContaining({ subject: { kind: "agent", webId: bob.id } }),
   ]);
   expect(binding.rows).toEqual([]);
+});
+
+it.each([
+  "extension",
+  "solid",
+] as const)("passes the owner's choice about sign-in on %s", async (mode) => {
+  const root: AgentRow = {
+    key: "public",
+    id: "public",
+    kind: "public",
+    lines: bob.lines.map((line) => ({
+      ...line,
+      resources: line.resources.map((resource) => ({
+        ...resource,
+        url: ROOT,
+        source: `${ROOT}.acl`,
+        subject: { kind: "public" },
+      })),
+    })),
+  };
+  const account = { ...mocks.session, webId: `${ROOT}profile/card#me`, publicFetch: fetch };
+  mocks.session =
+    mode === "solid" ? { ...account, mode } : { ...account, mode, disconnect: async () => {} };
+  mocks.load.mockResolvedValue({ ...snapshot, rows: [root] });
+  await mount(h(Probe));
+  await act(() => binding.revoke("makePrivate", true));
+  expect(mocks.apply.mock.calls[0]?.[1]).toMatchObject({
+    protectSignIn: true,
+    webId: account.webId,
+  });
 });
 
 it("makePrivate revokes both pseudo-agent grants and preserves named people", async () => {
@@ -245,6 +310,50 @@ it("makePrivate leaves the groups folder public, says so, and no switch can take
   );
 });
 
+it("leaves the profile readable, says so, and closes it only by its own line", async () => {
+  const grant = (key: string, url: string) => ({
+    ...(bob.lines[0] as (typeof bob.lines)[0]),
+    key,
+    resources: [
+      {
+        ...(bob.lines[0]?.resources[0] as (typeof bob.lines)[0]["resources"][0]),
+        url,
+        source: `${url}.acl`,
+        subject: { kind: "public" as const },
+      },
+    ],
+  });
+  const profile = grant("profile", `${ROOT}profile`);
+  const open: AgentRow = {
+    key: "public",
+    id: "public",
+    kind: "public",
+    lines: [grant("work", `${ROOT}drive/Work/`), profile],
+  };
+  mocks.load.mockResolvedValue({ ...snapshot, rows: [open] });
+  await mount(h(Probe));
+  const pending = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValue(pending.promise);
+  await act(() => binding.revoke("makePrivate"));
+  const resources = (call: number) =>
+    mocks.apply.mock.calls[call]?.[0].changes.map(({ resource }: { resource: string }) => resource);
+  expect(resources(0)).toEqual([`${ROOT}drive/Work/`]);
+  expect(binding.rows).toEqual([{ ...open, lines: [profile] }]);
+  expect(mocks.success).toHaveBeenCalledWith(
+    "Other public and signed-in access removed",
+    expect.objectContaining({ description: expect.stringContaining("profile stays public") }),
+  );
+  await act(() => binding.revoke(profile));
+  expect(resources(1)).toEqual([`${ROOT}profile`]);
+  expect(mocks.success.mock.lastCall?.[1].description).toBeUndefined();
+  mocks.apply.mockRejectedValueOnce(new ProfileNotKeptError());
+  await act(() => binding.revoke("makePrivate"));
+  expect(mocks.error).toHaveBeenCalledWith(
+    "Nothing was changed, because your profile couldn't be kept public.",
+    expect.anything(),
+  );
+});
+
 it("checks the rest of a large pod on request, and as far again on later checks", async () => {
   mocks.load.mockResolvedValue({ ...snapshot, truncated: true, unchecked: [`${ROOT}docs/a`] });
   await mount(h(Probe));
@@ -257,7 +366,7 @@ it("checks the rest of a large pod on request, and as far again on later checks"
   await act(() => {
     checking = binding.checkRest();
   });
-  expect(binding.checking).toBe(true);
+  expect(binding).toMatchObject({ checking: true, thorough: true });
   await act(async () => {
     pending.resolve(snapshot);
     await checking;
@@ -267,6 +376,50 @@ it("checks the rest of a large pod on request, and as far again on later checks"
   for (const [options] of mocks.load.mock.calls.slice(1)) {
     expect(options.maxDepth).toBeGreaterThan(first.maxDepth);
     expect(options.maxRequests).toBeGreaterThan(1024);
+  }
+});
+
+it("lets a check of the whole pod that nobody asked for finish, however much changes meanwhile", async () => {
+  mocks.load.mockResolvedValue({ ...snapshot, truncated: true });
+  await mount(h(Probe));
+  const pending = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValueOnce(pending.promise);
+  vi.useFakeTimers();
+  await act(() => {
+    void binding.checkRest(true);
+  });
+  const { signal, maxDepth } = mocks.load.mock.lastCall?.[0] ?? {};
+  const change = async () => {
+    for (const listener of listeners) listener(`${ROOT}drive/file`);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+  };
+  for (let i = 0; i < 3; i++) await change();
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+  expect(signal.aborted).toBe(false);
+  mocks.load.mockResolvedValue(snapshot);
+  await act(async () => pending.resolve(snapshot));
+  expect(binding).toMatchObject({ checking: false, truncated: false, thorough: true });
+  // What changed is checked once, after a pause, and as far.
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  await change();
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(mocks.load).toHaveBeenCalledTimes(3);
+  expect(mocks.load.mock.lastCall?.[0].maxDepth).toBe(maxDepth);
+  // On a connection that asks for little, it goes that far only when the person asks.
+  Object.defineProperty(navigator, "connection", {
+    value: { saveData: true },
+    configurable: true,
+  });
+  try {
+    await act(() => binding.refresh());
+    expect(mocks.load.mock.lastCall?.[0].maxDepth).toBeLessThan(maxDepth);
+    expect(binding.thorough).toBe(false);
+    await act(() => binding.checkRest());
+    await act(() => binding.refresh());
+    expect(mocks.load.mock.lastCall?.[0].maxDepth).toBe(maxDepth);
+  } finally {
+    Reflect.deleteProperty(navigator, "connection");
   }
 });
 
@@ -357,6 +510,28 @@ it("rolls failed writes back and offers a persistent Undo when only part of a wr
   );
 });
 
+it("says so when a change was saved but couldn't be checked, both ways", async () => {
+  await mount(h(Probe));
+  const delta = { source: `${ROOT}drive/Work/.acl`, remove: [], add: ["rule"] };
+  const unchecked = () =>
+    new PartialRevokeError(
+      { changes: [], restore: [delta] },
+      new UncheckedAccessError(new TypeError("offline")),
+    );
+  mocks.apply.mockRejectedValueOnce(unchecked());
+  await act(() => binding.revoke(bob));
+  expect(mocks.error).toHaveBeenLastCalledWith(
+    "Changed access for bob.test, but couldn't check the result",
+    expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
+  );
+  const undo = mocks.error.mock.lastCall?.[1]?.action.onClick as () => void;
+  mocks.apply.mockRejectedValueOnce(unchecked());
+  await act(async () => undo());
+  expect(mocks.error.mock.lastCall?.[0]).toMatch(
+    /^Access restored for .+\. We couldn't check the last change\. Refresh to see who has access\.$/,
+  );
+});
+
 it("ignores a stale refresh that finishes after removing an agent", async () => {
   await mount(h(Probe));
   const stale = deferred<PermissionsSnapshot>();
@@ -391,6 +566,107 @@ it("blocks offline writes, refreshes on reconnection, and never renders a prior 
   observeRender = (state) => observed.push(state.rows.length);
   await view.render(h(Probe));
   expect(observed.every((count) => count === 0)).toBe(true);
+});
+
+it("keeps what it showed when the connection goes during a later check, and never guesses that nothing is shared", async () => {
+  const cutOff = { ...snapshot, rows: [], failures: [{ url: `${ROOT}drive/`, reason: "network" }] };
+  const goOffline = () =>
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+  await mount(h(Probe));
+  for (const end of [
+    () => Promise.resolve(cutOff),
+    () => Promise.reject(new Error("Failed to fetch")),
+  ]) {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+    mocks.load.mockImplementationOnce(() => {
+      goOffline();
+      return end();
+    });
+    await act(() => binding.refresh());
+    expect(binding.status).toBe("ready");
+    expect(binding.rows).toEqual([bob]);
+    expect(binding.failures).toEqual([]);
+  }
+  await act(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(mocks.load).toHaveBeenCalledTimes(4);
+});
+
+it("a check cut off after a change here doesn't show the list from before the change", async () => {
+  await mount(h(Probe));
+  mocks.load.mockImplementationOnce(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    return { ...snapshot, rows: [], failures: [{ url: `${ROOT}drive/`, reason: "network" }] };
+  });
+  await act(() => binding.revoke(binding.rows[0] as AgentRow));
+  expect(mocks.apply).toHaveBeenCalledTimes(1);
+  expect(binding.status).toBe("error");
+  expect(binding.rows).toEqual([]);
+});
+
+it("opening the page again after a change here doesn't show the list from before it", async () => {
+  const view = await mount(h(Probe));
+  mocks.load.mockImplementation(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    return { ...snapshot, rows: [], failures: [{ url: `${ROOT}drive/`, reason: "network" }] };
+  });
+  await act(() => binding.revoke(bob));
+  await view.unmount();
+  const observed: number[] = [];
+  observeRender = (state) => observed.push(state.rows.length);
+  const again = await mount(h(Probe));
+  expect(observed.every((count) => count === 0)).toBe(true);
+  expect(binding.status).toBe("error");
+  // Once a check has succeeded, the list is there at once again.
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  mocks.load.mockResolvedValue(snapshot);
+  await act(() => window.dispatchEvent(new Event("online")));
+  expect(binding.rows).toEqual([bob]);
+  await again.unmount();
+  observed.length = 0;
+  await mount(h(Probe));
+  expect(observed[0]).toBe(1);
+});
+
+it("a check that began before a change doesn't count as one from after it", async () => {
+  const { view } = await revokedToken();
+  const toastUndo = mocks.success.mock.lastCall?.[1]?.action.onClick as () => void;
+  await view.unmount();
+  const early = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValueOnce(early.promise);
+  await mount(h(Probe));
+  const pending = deferred<{ undo: { changes: []; restore: [] } }>();
+  mocks.apply.mockReturnValueOnce(pending.promise);
+  await act(async () => toastUndo());
+  await act(async () => early.resolve({ ...snapshot, rows: [] }));
+  mocks.load.mockImplementationOnce(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    throw new Error("Failed to fetch");
+  });
+  await act(async () => pending.resolve({ undo: { changes: [], restore: [] } }));
+  expect(binding.status).toBe("error");
+});
+
+it("the first check, cut off by the connection, shows what it found or that it could not check", async () => {
+  const failures = [{ url: `${ROOT}drive/`, reason: "network" }];
+  mocks.load.mockImplementationOnce(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    return { ...snapshot, rows: [], failures };
+  });
+  await mount(h(Probe));
+  expect(binding.status).toBe("error");
+  mocks.load.mockImplementationOnce(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    return { ...snapshot, failures };
+  });
+  await act(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(binding.status).toBe("ready");
+  expect(binding.rows).toEqual([bob]);
 });
 
 it("applies each name as it settles and never fetches a bare origin as a Client ID", async () => {

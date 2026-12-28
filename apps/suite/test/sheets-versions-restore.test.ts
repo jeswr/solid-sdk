@@ -23,9 +23,9 @@ afterEach(() => {
   containers.clear();
   vi.restoreAllMocks();
 });
-async function fixture(online = true, readOnly = false) {
+async function fixture(online = true, readOnly = false, initial = snapshot()) {
   const h = await harness();
-  const book = await h.service.create({ title: "Restore", snapshot: snapshot() });
+  const book = await h.service.create({ title: "Restore", snapshot: initial });
   containers.add(book.container);
   context.service = h.service;
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
@@ -74,6 +74,49 @@ it("flushes edits, preserves a pre-restore snapshot, and reloads the exact ancho
     current,
   );
   await f.ui.unmount();
+});
+
+it("keeps newer chart details on a cell save and restores the previous cells with those details", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const chart = {
+    id: "chart",
+    title: "Outlook",
+    sheetId: "data",
+    type: "line",
+    range: "A1:B2",
+    series: "columns",
+    legend: true,
+    trend: { kind: "curve" },
+    palette: ["blue"],
+    place: { anchor: "below" },
+  };
+  const charts = {
+    version: 1,
+    theme: { colour: "green" },
+    entries: [chart, { ...chart, id: "another", type: "radar" }],
+  };
+  const before = { ...snapshot(), charts };
+  const f = await fixture(true, false, before);
+  try {
+    const changed = { ...f.book.snapshot, sheets: snapshot("A,B,C\r\n1,2,Changed").sheets ?? {} };
+    await act(async () => {
+      state.scheduleSave(() => changed);
+      await state.flush();
+    });
+    const { container } = f.book;
+    expect((await f.service.open(container)).snapshot.charts).toEqual(charts);
+    const history = f.service.versions?.(container);
+    const prior = (await history?.list())?.[0];
+    if (!history || !prior) throw new Error("Expected a version before the edit");
+    const saved = await history.load(prior.url);
+    expect(saved.charts).toEqual(charts);
+    await act(async () => state.restore(saved));
+    const restored = (await f.service.open(container)).snapshot;
+    expect(restored.sheets).toEqual(f.book.snapshot.sheets);
+    expect(restored.charts).toEqual(charts);
+  } finally {
+    await f.ui.unmount();
+  }
 });
 
 it("blocks restore while offline without replacing pending changes", async () => {

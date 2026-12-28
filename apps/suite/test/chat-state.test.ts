@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { createOutbox } from "@jeswr/suite-sdk/offline";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Room } from "../src/apps/chat/lib/client";
@@ -12,6 +13,7 @@ import {
   useRooms,
   useSend,
 } from "../src/apps/chat/state/chat-context";
+import { ChatLocalState, pollDraftKey } from "../src/apps/chat/state/local-state";
 import { chatOutboxNamespace } from "../src/apps/chat/state/outbox";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, deferred, h, mount } from "./drive-ui-dom";
@@ -34,6 +36,82 @@ function session(pod: ReturnType<typeof createDemoPod>, subscribe = true): ChatS
     ...(subscribe ? { subscribe: pod.subscribe } : {}),
   };
 }
+it("serialises poll draft edits and clears by revision, even with identical words and times", async () => {
+  const key = pollDraftKey(`${ROOT}chat/rooms/tea/`);
+  const a = new ChatLocalState(ME);
+  const b = new ChatLocalState(ME);
+  const text = "Same question";
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const held = deferred<void>();
+  let queue = held.promise;
+  const request = vi.fn((_key: string, work: () => void) => {
+    queue = queue.then(work);
+    return queue;
+  });
+  const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  try {
+    a.setDraft(key, text);
+    expect(a.draft(key)).toBe(text);
+    expect(new ChatLocalState(ME).draft(key)).toBe("");
+    held.resolve();
+    const sending = await a.savePollDraft(key, text, true);
+    b.setDraft(key, text);
+    await a.clearSentPoll(key, sending);
+    expect(new ChatLocalState(ME).draft(key)).toBe(text);
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(new Set(request.mock.calls.map(([name]) => name)).size).toBe(1);
+    const newer = await b.savePollDraft(key, "Newer");
+    b.setDraft(key, "Still writing");
+    await b.clearSentPoll(key, newer);
+    expect(b.draft(key)).toBe("Still writing");
+    expect(new ChatLocalState(ME).draft(key)).toBe("Still writing");
+  } finally {
+    if (previous) Object.defineProperty(navigator, "locks", previous);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+});
+it.each([
+  "available",
+  "missing",
+  "denied",
+  "inaccessible",
+])("preserves a newer poll already in storage when a different tab starts its send (locks %s)", async (locks) => {
+  const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
+  if (locks !== "available")
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      get() {
+        if (locks === "inaccessible") throw new DOMException("Blocked", "SecurityError");
+        if (locks === "missing") return undefined;
+        return {
+          request: async () => {
+            throw new Error("Denied");
+          },
+        };
+      },
+    });
+  try {
+    const key = pollDraftKey(`${ROOT}chat/rooms/tea/`);
+    const a = new ChatLocalState(ME);
+    const b = new ChatLocalState(ME);
+    // Start with an unversioned draft from an earlier release.
+    a.write("draft", key, "Lunch?");
+    expect(a.draft(key)).toBe("Lunch?");
+    const dinner = await b.savePollDraft(key, "Dinner?");
+    const sending = await a.savePollDraft(key, "Lunch? with retry details", true);
+    expect(new ChatLocalState(ME).draft(key)).toBe("Dinner?");
+    await a.clearSentPoll(key, sending);
+    expect(a.draft(key)).toBe("Dinner?");
+    expect(new ChatLocalState(ME).draft(key)).toBe("Dinner?");
+    await b.clearSentPoll(key, dinner);
+    expect(new ChatLocalState(ME).draft(key)).toBe("");
+  } finally {
+    if (previous) Object.defineProperty(navigator, "locks", previous);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+});
+
 it("loads rooms, pages backwards while retaining the current snapshot, and merges live edits", async () => {
   const pod = createDemoPod({ root: ROOT });
   const client = new ChatClient(pod.fetch, ROOT, ME);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
@@ -14,7 +15,9 @@ export interface Viewport {
   readonly top: number;
   readonly height: number;
 }
-const STEP = 160;
+// Move the window a few rows at a time. The grid draws this much extra below the
+// last screen so a fractional step never leaves a gap. The date rail follows every pixel.
+export const VIEWPORT_STEP = 480;
 
 /** Follows which part of an element is on the screen. Undefined until it has been measured. */
 export function useViewport(ref: RefObject<HTMLElement | null>) {
@@ -33,7 +36,7 @@ export function useViewport(ref: RefObject<HTMLElement | null>) {
       const height = parent.clientHeight || window.innerHeight;
       const offset =
         node.getBoundingClientRect().top - (page ? 0 : parent.getBoundingClientRect().top);
-      const top = Math.floor(-offset / STEP) * STEP;
+      const top = Math.floor(-offset / VIEWPORT_STEP) * VIEWPORT_STEP;
       setViewport((current) =>
         current?.width === width && current.top === top && current.height === height
           ? current

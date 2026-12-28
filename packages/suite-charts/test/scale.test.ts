@@ -1,6 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
-import { leastSquares, linearScale, niceTicks, pearson, timeScale, toTime } from "../src/scale.js";
+import {
+  leastSquares,
+  linearScale,
+  niceDomain,
+  niceTicks,
+  pearson,
+  timeScale,
+  toTime,
+} from "../src/scale.js";
 
 describe("linearScale", () => {
   it("maps endpoints, interpolates and extrapolates", () => {
@@ -161,5 +170,56 @@ describe("leastSquares", () => {
         { x: 2, y: Infinity },
       ]),
     ).toBeUndefined();
+  });
+});
+
+describe("niceDomain", () => {
+  it.each([
+    [
+      [7050, 9100],
+      [7000, 8000, 9000, 10000],
+    ],
+    [
+      [0, 4],
+      [0, 1, 2, 3, 4],
+    ],
+    // Only 10,000 is a round value inside at three ticks: a single label would give no scale.
+    [[5010, 11012], [5000, 10000, 15000], 3],
+    [
+      [-3, 12],
+      [-5, 0, 5, 10, 15],
+    ],
+    [
+      [6.1, 7.9],
+      [6, 6.5, 7, 7.5, 8],
+    ],
+  ] as const)("widens %j to round, labelled ends", ([min, max], ticks, count: number = 5) => {
+    expect(niceDomain([min, max], count)).toEqual({ domain: [ticks[0], ticks.at(-1)], ticks });
+  });
+  // Rounded labels used to repeat, or tell a tick at 58.5 as 59.
+  it.each([
+    ["repeated", [58.2, 60.1], 0, [58, 59, 60, 61]],
+    ["repeated, to one place", [71.02, 71.18], 1, [71, 71.1, 71.2]],
+    ["distinct but wrong", [58.05, 58.45], 0, [58, 59]],
+    ["within one label", [58.52, 58.53], 0, [58, 59]],
+    ["below zero", [-0.4, 0.3], 0, [-1, 0, 1]],
+    ["already right", [6.1, 7.9], 1, [6, 6.5, 7, 7.5, 8]],
+  ] as const)("takes no finer step than a label can show: %s", (_, [min, max], digits, ticks) => {
+    const format = (v: number) => v.toLocaleString("en", { maximumFractionDigits: digits });
+    expect(niceDomain([min, max], 5, format)).toEqual({
+      domain: [ticks[0], ticks.at(-1)],
+      ticks,
+    });
+    expect(ticks.map((tick) => Number(format(tick)))).toEqual(ticks);
+  });
+  it("keeps its round step for labels that never tell values apart", () => {
+    expect(niceDomain([0, 4], 5, () => "some").ticks).toEqual([0, 1, 2, 3, 4]);
+  });
+  it("leaves a domain that can't be rounded as it is", () => {
+    expect(niceDomain([5, 5])).toEqual({ domain: [5, 5], ticks: [5] });
+    expect(niceDomain([-Number.MAX_VALUE, Number.MAX_VALUE]).domain).toEqual([
+      -Number.MAX_VALUE,
+      Number.MAX_VALUE,
+    ]);
   });
 });

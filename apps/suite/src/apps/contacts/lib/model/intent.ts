@@ -7,7 +7,13 @@ import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import type { ContactsModel } from "./book";
 import { contactData } from "./data";
-import { ContactsWriteError, indexReplacement, replacement, type Snapshot } from "./transport";
+import {
+  ContactsWriteError,
+  indexReplacement,
+  replacement,
+  retryConflicts,
+  type Snapshot,
+} from "./transport";
 
 /** A full RDF document, including unknown properties and blank-node metadata. */
 export interface SavedDocument {
@@ -100,44 +106,51 @@ export async function ensureDeleted(
   }
 }
 
-/** Merge one link into fresh RDF, and skip effects already present on replay. */
-export async function personLink(
+/**
+ * Merge one link into fresh RDF, and skip effects already present on replay. Another change to the
+ * same list, here or elsewhere, is read and kept.
+ */
+export function personLink(
   model: ContactsModel,
   bookUrl: string,
   person: Snapshot<ContactData>,
   add: boolean,
-) {
-  const book = await model.loadAddressBook(bookUrl);
-  const index = await model.loadPeople(book);
-  const id = `${person.url}#this`;
-  const entry = index.data.find((item) => item.id === id);
-  if (add ? entry?.name === person.data.name : !entry) return;
-  const dataset = new Store([...index.dataset]);
-  if (add) {
-    const contact = new Contact(id, dataset, DataFactory);
-    contact.name = person.data.name;
-    contact.inAddressBook = `${bookUrl}#this`;
-  } else {
-    for (const quad of dataset.match(DataFactory.namedNode(id))) dataset.delete(quad);
-  }
-  await model.transport.commit([indexReplacement(index, dataset)]);
+): Promise<void> {
+  return retryConflicts(async () => {
+    const book = await model.loadAddressBook(bookUrl);
+    const index = await model.loadPeople(book);
+    const id = `${person.url}#this`;
+    const entry = index.data.find((item) => item.id === id);
+    if (add ? entry?.name === person.data.name : !entry) return;
+    const dataset = new Store([...index.dataset]);
+    if (add) {
+      const contact = new Contact(id, dataset, DataFactory);
+      contact.name = person.data.name;
+      contact.inAddressBook = `${bookUrl}#this`;
+    } else {
+      for (const quad of dataset.match(DataFactory.namedNode(id))) dataset.delete(quad);
+    }
+    await model.transport.commit([indexReplacement(index, dataset)]);
+  });
 }
 
-export async function membership(
+export function membership(
   model: ContactsModel,
   bookUrl: string,
   url: string,
   id: string,
   add: boolean,
-) {
-  const book = await model.loadAddressBook(bookUrl);
-  const index = await model.loadGroups(book);
-  if (!index.data.some((group) => group.id === `${url}#this`)) return;
-  const group = await model.loadGroup(url);
-  const members = new ContactGroup(`${url}#this`, group.dataset, DataFactory).members;
-  if (members.has(id) === add) return;
-  await model.setGroupMembers(group, [
-    ...[...members].filter((member) => member !== id),
-    ...(add ? [id] : []),
-  ]);
+): Promise<void> {
+  return retryConflicts(async () => {
+    const book = await model.loadAddressBook(bookUrl);
+    const index = await model.loadGroups(book);
+    if (!index.data.some((group) => group.id === `${url}#this`)) return;
+    const group = await model.loadGroup(url);
+    const members = new ContactGroup(`${url}#this`, group.dataset, DataFactory).members;
+    if (members.has(id) === add) return;
+    await model.setGroupMembers(group, [
+      ...[...members].filter((member) => member !== id),
+      ...(add ? [id] : []),
+    ]);
+  });
 }

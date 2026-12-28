@@ -8,7 +8,10 @@ import { exclusiveLocks } from "./drive-locks";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/drive/my",
+  useRouter: () => ({ push: vi.fn() }),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: Object.assign(vi.fn(), {
@@ -199,7 +202,7 @@ it.each([
     await expect(bounded(actions.restore(entries))).resolves.toBeUndefined();
   });
   expect(toast.error).toHaveBeenCalledWith(
-    failure === "access refusal" ? error.message : "Couldn't restore",
+    failure === "access refusal" ? error.message : "Couldn't restore. Try again in a moment.",
   );
   expect(toast.success).not.toHaveBeenCalled();
   expect((await listTrash(drive.client, DRIVE)).map(({ name }) => name)).toEqual(["notes.md"]);

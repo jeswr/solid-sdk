@@ -1,24 +1,39 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
-import { Button, Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-ui";
+import { Button, Popover, PopoverContent, PopoverTrigger, toast } from "@jeswr/suite-ui";
 import { CalendarPlus, Check, Download } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
 import type { PodSession } from "@/lib/session/pod-session";
+import type { CalendarEvent } from "../lib/model";
 import {
+  type AddedEntry,
   type AddResult,
   addEntries,
   addedHref,
   type CalendarEntry,
+  EntryChangedError,
   entriesICal,
   lastCalendarKey,
   removeAdded,
   resultMessage,
+  updateSchedule,
   usualCalendar,
 } from "../state/add-to-calendar";
+import { isGone } from "../state/first-calendar";
 import { CalendarPrivacyError, createCalendar, discoverCalendars } from "../state/repository";
-import { type CalendarInfo, PALETTE } from "../state/view";
+import {
+  type CalendarInfo,
+  eventDateRange,
+  localDate,
+  PALETTE,
+  recurrenceSummary,
+} from "../state/view";
 import "./add-to-calendar.css";
 
 export type { CalendarEntry } from "../state/add-to-calendar";
@@ -29,9 +44,53 @@ type State =
   | { step: "none" }
   | { step: "done"; calendars: CalendarInfo[]; target: CalendarInfo; result: AddResult }
   | { step: "removed" }
+  | { step: "kept"; message: string }
   | { step: "failed"; message: string; retry: () => void };
 
 const plural = (count: number) => (count === 1 ? "event" : `${count} events`);
+
+/** A repeating event keeps the clock of its own zone, so its times and days are told in it. */
+function Schedule({ event }: { event: CalendarEvent }) {
+  const rule = event.recurrence;
+  const timeZone = rule && event.timeZone;
+  const day = new Intl.DateTimeFormat(dateLocale(), {
+    day: "numeric",
+    month: "short",
+    ...(timeZone && { timeZone }),
+  });
+  const skipped = rule?.exceptDate?.map((date) =>
+    day.format(typeof date === "string" ? localDate(date) : date),
+  );
+  return (
+    <>
+      {eventDateRange(event, timeZone)}
+      {rule && <> · {recurrenceSummary(rule)}</>}
+      {timeZone && <> · {timeZone}</>}
+      {skipped?.length ? <> · not on {skipped.join(", ")}</> : null}
+    </>
+  );
+}
+
+/** The second occurrence of a local time when clocks go back can't be written as a
+ * recurring local start. Keep the event visible and never give someone the wrong time. */
+export async function downloadCalendar(entries: readonly CalendarEntry[], name: string) {
+  let file: string;
+  try {
+    file = entriesICal(entries);
+  } catch {
+    toast.error("A calendar file can't represent these dates. Add them to your calendar by hand.");
+    return;
+  }
+  try {
+    await saveBlob(
+      new Blob([file], { type: "text/calendar;charset=utf-8" }),
+      name,
+      "text/calendar",
+    );
+  } catch {
+    toast.error("Couldn't save the calendar file. Try again.");
+  }
+}
 
 /**
  * Adds dated things from another app to the person's calendar. With one calendar the click adds
@@ -40,11 +99,14 @@ const plural = (count: number) => (count === 1 ? "event" : `${count} events`);
 export function AddToCalendar({
   session,
   entries,
+  openAt,
   label = "Add to calendar",
   disabled = false,
 }: {
   session: PodSession;
   entries: CalendarEntry[];
+  /** The occurrence being viewed. The saved entry still starts on the series' first day. */
+  openAt?: Date | undefined;
   label?: string;
   disabled?: boolean;
 }): ReactNode {
@@ -55,19 +117,23 @@ export function AddToCalendar({
   // Only the latest click may report: closing and reopening starts again.
   const run = useRef(0);
   async function attempt(work: (show: (state: State) => void) => Promise<void>) {
+    if (session.active?.() === false) return;
     const mine = ++run.current;
     const show = (next: State) => {
-      if (run.current === mine) setState(next);
+      if (run.current === mine && session.active?.() !== false) setState(next);
     };
     try {
       await work(show);
     } catch (error) {
+      if (error instanceof EntryChangedError) return show({ step: "kept", message: error.message });
       show({
         step: "failed",
         message:
-          error instanceof CalendarPrivacyError
-            ? error.message
-            : "Couldn't reach your calendar. Check your connection and try again.",
+          (error as { status?: number }).status === 403
+            ? "You don't have access to this calendar."
+            : error instanceof CalendarPrivacyError
+              ? error.message
+              : "Couldn't reach your calendar. Check your connection and try again.",
         retry: () => void attempt(work),
       });
     }
@@ -76,6 +142,7 @@ export function AddToCalendar({
     attempt(async (show) => {
       show({ step: "working", label: `Adding to ${target.title}…` });
       const result = await addEntries(session, calendars, target, entries);
+      if (session.active?.() === false) return;
       try {
         localStorage.setItem(lastCalendarKey(session.webId), target.url);
       } catch {
@@ -87,12 +154,10 @@ export function AddToCalendar({
     attempt(async (show) => {
       show({ step: "working", label: "Finding your calendars…" });
       const { calendars, warnings } = await discoverCalendars(session);
+      if (session.active?.() === false) return;
       const [only] = calendars;
-      // One that is listed but was deleted is no reason to hold up a new one.
-      const unread = warnings.some(
-        ({ error }) => (error as { status?: number } | null)?.status !== 404,
-      );
-      if (!only && unread) throw new Error("Calendars could not be read");
+      const unread = warnings.find(({ error }) => !isGone(error));
+      if (unread) throw unread.error;
       if (!only) show({ step: "none" });
       else if (calendars.length === 1) void add(calendars, only);
       else {
@@ -104,6 +169,7 @@ export function AddToCalendar({
     attempt(async (show) => {
       show({ step: "working", label: "Creating your calendar…" });
       const url = await createCalendar(session, "Personal", PALETTE[0] as string);
+      if (session.active?.() === false) return;
       const { calendars } = await discoverCalendars(session);
       const made = calendars.find((calendar) => calendar.url === url);
       if (!made) throw new Error("The new calendar could not be read");
@@ -115,9 +181,21 @@ export function AddToCalendar({
       await removeAdded(session, result.entries);
       show({ step: "removed" });
     });
+  const update = (done: Extract<State, { step: "done" }>, entry: AddedEntry) =>
+    attempt(async (show) => {
+      show({ step: "working", label: "Updating schedule…" });
+      const updated = await updateSchedule(session, entry);
+      show({
+        ...done,
+        result: {
+          ...done.result,
+          entries: done.result.entries.map((one) => (one === entry ? updated : one)),
+        },
+      });
+    });
   const download = () =>
-    void saveBlob(
-      new Blob([entriesICal(entries)], { type: "text/calendar;charset=utf-8" }),
+    void downloadCalendar(
+      entries,
       `${(entries.length === 1 ? entries[0]?.name.replace(/[\\/:*?"<>|]/g, "-") : "") || "events"}.ics`,
     );
   return (
@@ -177,13 +255,39 @@ export function AddToCalendar({
           <>
             {state.result.entries.length > 0 && (
               <p role="status" className="cal-add-done">
-                <Check size={16} aria-hidden="true" />
+                {!state.result.entries.some((item) => item.different?.review) && (
+                  <Check size={16} aria-hidden="true" />
+                )}
                 {resultMessage(state.result)}
               </p>
             )}
+            {state.result.entries.map(
+              (entry) =>
+                entry.different?.review && (
+                  <div key={entry.url} className="cal-add-review">
+                    <p>
+                      <strong>Saved in {entry.calendar.title}</strong>
+                      <br />
+                      <Schedule event={entry.different.saved} />
+                    </p>
+                    <p>
+                      <strong>New dates for {entry.different.review.offered.name}</strong>
+                      <br />
+                      <Schedule event={entry.different.review.offered} />
+                    </p>
+                    <Button type="button" onClick={() => void update(state, entry)}>
+                      Update schedule
+                    </Button>
+                  </div>
+                ),
+            )}
             {state.result.failed.length > 0 && (
               <div role="alert">
-                <p>Couldn't add {state.result.failed.join(", ")}.</p>
+                <p>
+                  {state.result.denied
+                    ? "You don't have access to this calendar."
+                    : `Couldn't add ${state.result.failed.join(", ")}.`}
+                </p>
                 <Button
                   type="button"
                   variant="outline"
@@ -196,7 +300,7 @@ export function AddToCalendar({
             {state.result.entries.length > 0 && (
               <div className="cal-add-actions">
                 <Button asChild>
-                  <Link href={addedHref(state.result.entries)}>Open in Calendar</Link>
+                  <Link href={addedHref(state.result.entries, openAt)}>Open in Calendar</Link>
                 </Button>
                 {state.result.entries.some((entry) => entry.outcome === "added") && (
                   <Button type="button" variant="ghost" onClick={() => void undo(state.result)}>
@@ -207,6 +311,7 @@ export function AddToCalendar({
             )}
           </>
         )}
+        {state.step === "kept" && <p role="status">{state.message}</p>}
         {state.step === "removed" && <p role="status">Removed from your calendar.</p>}
         {state.step === "failed" && (
           <div role="alert">

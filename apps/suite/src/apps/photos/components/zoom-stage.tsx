@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { ErrorState, IconButton } from "@jeswr/suite-ui";
+import { IconButton } from "@jeswr/suite-ui";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ZoomIn, ZoomOut } from "lucide-react";
 import {
   type CSSProperties,
@@ -16,6 +16,7 @@ import {
 } from "react";
 import type { LibraryPhoto } from "../lib/data/library";
 import { turnFrom } from "../lib/library/turn";
+import { LibraryFailure } from "./library-state";
 import { usePhotoUrl } from "./photo-image";
 
 const MAX = 6;
@@ -39,7 +40,7 @@ export function PhotoSlide({
   onReady?: () => void;
 }) {
   const small = usePhotoUrl(photo.thumbnailUrl);
-  const full = usePhotoUrl(photo.kind === "video" ? undefined : photo.contentUrl);
+  const full = usePhotoUrl(photo.kind === "video" ? undefined : photo.contentUrl, { orient: true });
   const [shown, setShown] = useState<string>();
   const [broken, setBroken] = useState<string>();
   const failed = photo.kind !== "video" && Boolean(full.error || (full.url && broken === full.url));
@@ -75,19 +76,15 @@ export function PhotoSlide({
         />
       )}
       {!small.url && !full.url && !failed && (
-        <span className="pho-slide-wait" role="status">
-          Loading {photo.name}…
-        </span>
+        <span className="pho-slide-wait">Loading {photo.name}…</span>
       )}
       {failed && active && (
         <div className="pho-slide-error">
-          <ErrorState
-            error="unreachable"
-            actions={{
-              retry: () => {
-                setBroken(undefined);
-                full.retry();
-              },
+          <LibraryFailure
+            failure={full.error ?? "unsupported"}
+            retry={() => {
+              setBroken(undefined);
+              full.retry();
             }}
           />
         </div>

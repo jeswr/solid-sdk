@@ -29,26 +29,6 @@
   margin-bottom: var(--space-2);
   font-weight: 600;
 }
-.rules {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--text-sm);
-  color: var(--foreground-muted);
-}
-.rules li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.rules li[data-met="true"] {
-  color: var(--foreground);
-}
-.rules li[data-met="true"] svg {
-  color: var(--success, var(--primary));
-}
 .status,
 .hint {
   margin: 0;
@@ -75,15 +55,11 @@
   color: var(--destructive);
 }
 .preview {
-  display: grid;
-  gap: var(--space-1);
+  margin: 0;
   padding: var(--space-3);
   border-radius: var(--radius-md);
   background: var(--surface-2);
   font-size: var(--text-sm);
-}
-.preview p {
-  margin: 0;
 }
 .url {
   font-family: var(--font-mono);
@@ -201,7 +177,67 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.handOff {
+/* AUTHORED-BY Claude Opus 5.6: getting a pod from a provider's own sign-up page. */
+.lead {
+  margin: 0;
+}
+.guide {
+  display: grid;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: guide;
+}
+.guide > li {
   display: grid;
   gap: var(--space-3);
+  min-width: 0;
+  counter-increment: guide;
+}
+.guide h2 {
+  margin: 0;
+  font-size: var(--text-base);
+}
+.guide h2::before {
+  content: counter(guide) ". ";
+}
+.guide p {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.providers {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.provider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-lg);
+  color: var(--foreground);
+  text-decoration: none;
+}
+.provider:hover {
+  border-color: var(--primary);
+}
+.provider:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.provider span > span:not(:global(.suite-sr-only)) {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
+.provider svg {
+  flex: none;
+  color: var(--foreground-muted);
 }

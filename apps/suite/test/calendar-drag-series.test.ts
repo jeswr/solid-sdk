@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import type { CalendarEvent, StoredItem } from "../src/apps/calendar/lib/model";
@@ -99,7 +100,7 @@ describe("applySeriesPlan", () => {
     const plan = planSeriesEdit(single.data, single.data.start, moved(single.data), "all", zone);
     const { value, calls } = mutations();
     const replacement: SeriesReplacement = { current: undefined };
-    await applySeriesPlan({
+    const kept = await applySeriesPlan({
       plan,
       source: single,
       mode: "all",
@@ -107,6 +108,7 @@ describe("applySeriesPlan", () => {
       mutations: value,
       replacement,
     });
+    expect(kept).toBe(url);
     expect(calls).toEqual([
       ["resolve", url, '"e1"', false],
       ["update", url, plan.original, '"e1"', false],
@@ -314,7 +316,7 @@ describe("applySeriesPlan", () => {
   it("creates a new event without resolving a source", async () => {
     const data = { ...series, recurrence: undefined };
     const { value, calls } = mutations();
-    await applySeriesPlan({
+    const saved = await applySeriesPlan({
       plan: { original: data },
       source: { url: "", etag: null, data },
       mode: "all",
@@ -323,6 +325,7 @@ describe("applySeriesPlan", () => {
       replacement: { current: undefined },
       newId: () => "fresh",
     });
+    expect(saved).toBe(`${work.container}fresh.ttl`);
     expect(calls).toEqual([
       ["create", `${work.container}fresh.ttl`, { ...data, uid: "fresh" }, false],
     ]);

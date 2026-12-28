@@ -1,0 +1,166 @@
+# Written by Concord 0.72.0 (before its release) for test/rules.test.ts.
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix v: <https://example.org/sheets#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://example.org/sheets> a owl:Ontology ;
+    owl:versionIRI <https://example.org/sheets/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Sheets"@en ;
+    dcterms:description "Columns of sheets."@en ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:bibliographicCitation "Sheets. Version 0.1.0. https://example.org/sheets" ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
+    dcterms:rights <http://spdx.org/rdf/terms#none> ;
+    vann:preferredNamespacePrefix "v" ;
+    vann:preferredNamespaceUri "https://example.org/sheets#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+skos:Concept a owl:Class .
+
+skos:ConceptScheme a owl:Class .
+
+v:Column a owl:Class ;
+    rdfs:label "column"@en ;
+    skos:definition "A column of a sheet."@en ;
+    rdfs:subClassOf _:b0 ,
+        [ a owl:Restriction ;
+            owl:onProperty v:valueType ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:width ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://example.org/sheets> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+#################################################################
+### Object properties
+#################################################################
+
+skos:broader a owl:ObjectProperty .
+
+skos:inScheme a owl:ObjectProperty .
+
+skos:topConceptOf a owl:ObjectProperty .
+
+v:valueType a owl:ObjectProperty ;
+    rdfs:label "value type"@en ;
+    skos:definition "The datatype of its cells."@en ;
+    rdfs:domain v:Column ;
+    rdfs:isDefinedBy <https://example.org/sheets> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:width a owl:ObjectProperty ;
+    rdfs:label "width"@en ;
+    skos:definition "How wide it is."@en ;
+    rdfs:domain v:Column ;
+    rdfs:range [ a owl:Class ;
+            owl:intersectionOf (
+                    skos:Concept
+                    [ a owl:Restriction ;
+                        owl:onProperty skos:inScheme ;
+                        owl:hasValue v:Width ]
+                ) ] ;
+    rdfs:isDefinedBy <https://example.org/sheets> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+skos:notation a owl:DatatypeProperty .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:references a owl:AnnotationProperty .
+
+dcterms:rights a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+skos:prefLabel a owl:AnnotationProperty .
+
+sh:order a owl:AnnotationProperty .
+
+#################################################################
+### Individuals
+#################################################################
+
+v:Width a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "width"@en ;
+    skos:definition "How wide a column is."@en ;
+    rdfs:isDefinedBy <https://example.org/sheets> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:medium a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "medium"@en ;
+    skos:definition "A medium column."@en ;
+    rdfs:isDefinedBy <https://example.org/sheets> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    skos:inScheme v:Width ;
+    skos:topConceptOf v:Width ;
+    sh:order 2 .
+
+v:narrow a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "narrow"@en ;
+    skos:definition "A narrow column."@en ;
+    rdfs:isDefinedBy <https://example.org/sheets> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    skos:inScheme v:Width ;
+    skos:topConceptOf v:Width ;
+    sh:order 1 .
+
+v:wide a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "wide"@en ;
+    skos:definition "A wide column."@en ;
+    rdfs:isDefinedBy <https://example.org/sheets> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    skos:inScheme v:Width ;
+    skos:topConceptOf v:Width ;
+    sh:order 3 .
+
+#################################################################
+### General axioms
+#################################################################
+
+[ a owl:Axiom ;
+    dcterms:references xsd:date , xsd:decimal , xsd:string ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource v:Column ;
+    owl:annotatedTarget _:b0 ] .
+
+_:b0 a owl:Restriction ;
+    owl:onProperty v:valueType ;
+    owl:allValuesFrom owl:Thing .

@@ -138,7 +138,13 @@ export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPod
         try {
           // ChatWriter owns these create-only conversation/ACL targets; it never accepts a
           // model-supplied resource URL, so the shared-context mutation guard is not needed.
-          return await new PodOutput(currentPod, false, false).write(url, body, contentType, cond);
+          return await new PodOutput(currentPod, false, false).write(
+            url,
+            body,
+            contentType,
+            cond,
+            aclAccess.guard(target, cond),
+          );
         } catch (error) {
           // Discovery already established that the create-only target exists.
           // Preserve ChatWriter's 412 replay handling without a redundant mutation.

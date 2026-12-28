@@ -1,8 +1,42 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 # Solid Suite
 
 The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm workspace.
+
+Drive’s Trash is a private folder. Permanently deleting a Trash entry removes everything in its slot.
+
+## Forms and Publish
+
+- In [Forms](src/apps/forms/README.md), add a picture to a question or to the top of a form.
+  Shuffle choices or grid columns for each answer. Share offers a link, QR code and email.
+  New answers appear in Notifications for forms the account has visited on this device.
+  Sending the same answer again counts once. Opening a notice takes you to Answers.
+  Open in Sheets copies the current page of answers.
+  Choose Data, then Refresh form answers in Sheets to bring later answers into a new tab.
+- In Publish, select a site and open Settings to change its theme, accent colour, header
+  picture and footer links. Save settings updates an open site. Removing or replacing the
+  header takes its old public copy down and keeps the original private. A site made private in
+  Permissions stays closed until you choose to make it public again.
+- In the editor, use Link or Button to add a web address or choose one of your forms that
+  anyone can already answer. More opens Version history. Restoring an earlier version
+  saves a private draft. Update is a separate action. Each tab keeps its own unsaved
+  writing on the device. Reopen the page to recover a copy. If the page changed in the
+  meantime, choose which version to keep. The previous saved draft remains in Version history.
+- Deleted pages and sites stay in Trash for at least 30 days. Automatic deletion waits for
+  storage to confirm that time has passed. Restore brings back pages as drafts and
+  sites closed to readers. If permanent deletion is interrupted, use Finish deleting.
+  Publish keeps files it cannot match to the versions recorded on deletion and reports their
+  addresses. A new site with the same name takes a fresh address if files remain.
+  Edits saved during deletion remain available in Version history after a restore.
+  See [the publishing package](../../packages/solid-publish/README.md) for storage, version
+  and access rules.
+
+The browser journeys are `e2e/forms.spec.ts` and `e2e/publish.spec.ts`. Set
+`SUITE_E2E_SHOTS=1` to keep screen captures in `artifacts/screens/forms-publish/` at the
+workspace root. Use `SUITE_E2E_SHOTS=both` with the light projects to capture the same
+screens in dark mode too. The live counterparts under `e2e/live/` check access as other people.
 
 ## Assistants
 
@@ -42,6 +76,12 @@ preserves backend state and blocks reauthentication. Missing ownership metadata 
 ownership changes produce an informational diagnostic. A remembered account row without an accepted
 Identity cannot authorize retirement after reload; restore must establish its grant snapshot first.
 
+## Docs
+
+The [Docs guide](src/apps/docs/README.md) describes live editing, the saved
+changes people see on servers without a relay, sharing for comments, page
+layout, footnotes and how pictures and new documents survive closing a tab.
+
 ## Who can read an app's folder
 
 Mail, Contacts, Notes, Docs, Sheets, Slides, Whiteboard and Chat save through
@@ -65,11 +105,76 @@ one is made for the owner alone, and `privateTypeIndex.ttl` and `prefs.ttl` are 
 (the app sees 403) while others can read them. The demo pod skips both. Health, Money and other
 apps with only private data use `ownerOnlyContainers` (`src/lib/private-container.ts`).
 
+## Slides
+
+Open **Slides** to start a presentation or import a Markdown or PowerPoint file.
+Use **Star presentation** to put a saved presentation in **Starred** on this device until you
+sign out. **Trash** opens the bin in Drive, where you can restore deleted presentations.
+
+- Shift-click objects, or use **Choose several objects** and tap the ones you want.
+  With a keyboard, use Tab and Space to add or remove objects from the selection.
+  Choose **Group** in **Arrange** or the context menu. Ctrl+G groups and
+  Ctrl+Shift+G ungroups (use Cmd on a Mac). Groups have one level. Grouping
+  brings the objects together in the stack on the same side of the slide text
+  as the frontmost member. Move, resize, align and space a group as one object.
+  Double-click a member or press Enter to work inside. Escape returns to the group.
+- In **Animate**, choose which objects enter together and whether to show text
+  point by point. **Present** steps through the occupied clicks in both directions.
+  Markdown keeps the original click numbers. PowerPoint keeps groups with a common
+  entrance together. Objects with different entrances stay separate in PowerPoint
+  so each can appear on cue. Slides groups them again when you import the file.
+- Paste a range of cells to make an editable table. **Insert** (under **File**
+  on phones) also offers a movable table and **Chart from Sheets**. Paste or
+  choose a chart picture, preview it and describe it for readers. This inserts
+  a snapshot. It gives readers no access to the spreadsheet. A standalone table
+  with room for its cells stays editable in PowerPoint. When a table has to stay
+  inside a shape, PowerPoint shows the columns as tabbed text. Importing the file
+  back into Slides restores the cells from that text, including empty cells.
+- Close **Comments** and reopen it to carry on writing. Finish or cancel the
+  draft before starting another reply. If a conversation disappears or someone
+  edits the same comment, you can still copy your words. When device storage
+  is available, reopen the presentation and look under **Drafts on this device**
+  in **Comments** to recover unsent text. Each tab keeps its own drafts.
+  Check what was posted before sending again. Mentions stay in the open tab.
+
+Open windows refresh after a save and on return to a presentation. When the
+presentation's storage offers a live relay and connects you, other editors on
+the same slide can see your pointer and the objects you select. Their names
+are self-reported. Slide text and speaker notes stay out of cursor messages.
+The demo and pods without a relay show saved changes only.
+
+Slides combines
+independent edits using the last common version. When the same part changes twice,
+you can download your version, keep it as a copy or use the saved one. If the
+file has disappeared, for example after another tab moved it to Trash, keep a
+copy to save your latest changes. This browser keeps
+unsent slide edits separately for each window when storage is available. A refusal to
+read or save pauses automatic retries for that file. Restore access and choose
+**Try again**, or download your work before leaving. If a shared presentation
+no longer opens, **Download my earlier changes** recovers the draft from this
+device as Markdown. Import that file in Slides to keep working. It contains
+picture addresses, so pictures still depend on access to their files.
+Readers get new pictures once the presentation containing them has saved.
+If this fails, use **Share pictures**
+in **Share** after saving.
+
+## Browser tests
+
+`e2e/<app>` drives each app in the demo pod, on a production build with fixtures. A pull request runs
+the specs of the apps it touches at 1280 and 375 px; the nightly run covers 375, 768 and 1280 px in
+light and dark. So check these before you call a spec done:
+
+- Below 1024 px the sidebar is a drawer: press "Toggle sidebar" first.
+- Phones are narrower than 768 px. Tablets get the desktop layout with the drawer.
+- Write files to `artifacts/`, never next to the specs.
+
+`e2e/shell-css` runs the shell against a Community Solid Server under `next dev`, nightly only.
+
 ## Journeys on a real server
 
 `e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
 machine: signing up, making and reopening something in every app that keeps something of yours (not
-Home or Insights), asking about it, two people sharing, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
+Home or Insights), asking about it, two people sharing and working together, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
 
 ```sh
 pnpm run build:live      # a production build whose own provider is the local server
@@ -78,8 +183,18 @@ pnpm run test:e2e:live   # starts the servers, runs the journeys, stops them
 
 A page fails its test on an uncaught error, or when its owner's own pod answers 401 or 403.
 `SUITE_LIVE_REUSE=1` uses a stack already started with `node e2e/live/stack.mjs`;
-`SUITE_E2E_CHROMIUM` names another Chromium. Run them with `--trace off`: a trace would hold the
+`SUITE_E2E_CHROMIUM` names another Chromium, and `SUITE_LIVE_BROWSER` is `firefox` or `webkit` for
+those browsers. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
+
+`documents-together.spec.ts` puts two people in one document, spreadsheet, presentation and form at the same
+time, takes one of them offline or closes their tab, and takes their access away. The suite can't
+subscribe to this server's notifications (it answers 401), so an open item is looked at every 3
+seconds.
+
+`SUITE_E2E_PHONE=1` runs the same journeys on a phone's screen (390 by 844) with touch; they
+run nightly. Where the phone layout reaches something another way, such
+as Share in a menu, the journey takes that way under `PHONE` (`e2e/live/people.ts`).
 
 `accounts.spec.ts` repeats signing in and saving over the ways an account can be set up: several
 storages on one WebID, a WebID away from its pod, a profile that does not name its storage, several
@@ -94,10 +209,15 @@ set-ups with ACP; the nightly gate runs every journey on all five combinations b
 | `SUITE_CSS_ACCESS` | WAC by default. `acp` with the server's root passing nothing on, as in its ready-made `file-acp.json`; `acp-open` as `default.json` comes when ACP is switched on in it, where everyone can read every pod and the suite refuses to save |
 | `SUITE_CSS_PODS` | `subdomain` gives each pod its own hostname |
 
-Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP. `e2e/live/known-gaps.ts` lists what is
+Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP, and 7 in Firefox, in WebKit and on a phone's screen. `e2e/live/known-gaps.ts` lists what is
 expected to fail where. Such a journey still runs, and fails the run once it passes, so remove its
-entry with the fix. Node Solid Server is not in the list: no suite app can sign in there
+entry with the fix. Requests for access (`e2e/live/access-requests.spec.ts`) can only be answered where
+the owner can read every access rule above their storage. On ACP that means a hostname per pod, so with
+pods under one root that journey checks that the owner is pointed to Share instead.
+Node Solid Server is not in the list: no suite app can sign in there
 (`scripts/sign-in-live/README.md` says why).
+
+Asking for access is on by default. `NEXT_PUBLIC_SUITE_CAPS='{"accessRequests":false}'` turns it off.
 
 ### Journeys on a hosted service
 
@@ -345,7 +465,9 @@ on ACP, LWS and unknown access models.
 
 Drive/Docs and the shared Tasks/Sheets dialogs offer groups with member counts, preserve
 symbolic group grants when people are edited, and send each member one inbox Announce
-attempt per group/resource. Removing a group from a multi-resource item (a Tasks project)
+attempt per group/resource, with the item's name and the sharer's message, or none when "Notify
+people" is unticked. On a pod that can't share with groups the dialog leaves them out and Settings
+says so. Removing a group from a multi-resource item (a Tasks project)
 removes the data folder first, and the dialog keeps listing a group while any backing resource
 still holds it. Permissions displays groups and expandable membership.
 Removing a member ends group-derived access when the server next checks membership;

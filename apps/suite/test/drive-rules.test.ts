@@ -48,12 +48,25 @@ describe("the rules", () => {
     expect(mayChange(DRIVE, { storageUrl: DEMO_ROOT })).toBe(false);
   });
 
-  it("delete a whole workbook, but never move one or touch part of an app's data", () => {
+  it("delete a whole document or workbook, but never move one or touch part of an app's data", () => {
     const workbook = { url: at("sheets/budget/"), workbook: true as const };
     expect(mayDelete(workbook, place)).toBe(true);
     expect(mayMove(workbook, place)).toBe(false);
     expect(mayDelete({ url: at("sheets/budget/"), workbookUnknown: true }, place)).toBe(false);
-    for (const path of ["docs/a.ttl", "docs/a/", "settings/", "wallet/", "drive/", ""])
+    // Its app's own way: the document's folder goes with it.
+    for (const path of ["docs/a.ttl", "slides/a.ttl"]) {
+      expect(mayDelete({ url: at(path) }, place), path).toBe(true);
+      expect(mayMove({ url: at(path) }, place), path).toBe(false);
+    }
+    for (const path of [
+      "notes/a.ttl",
+      "docs/a/",
+      "docs/a/updates/b.ttl",
+      "settings/",
+      "wallet/",
+      "drive/",
+      "",
+    ])
       expect(mayDelete({ url: at(path) }, place), path).toBe(false);
     expect(mayDelete({ url: at("holiday/") }, place)).toBe(true);
   });

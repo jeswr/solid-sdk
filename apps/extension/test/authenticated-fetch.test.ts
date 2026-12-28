@@ -59,6 +59,28 @@ describe('authenticatedFetch — credential boundary', () => {
     ).toBe(true);
   });
 
+  // Servers rarely send Cache-Control, so a list read again after a save could be an old copy.
+  it.each([
+    ['GET', 'folder/', undefined, 'no-store'],
+    ['GET', 'folder/?a=1', undefined, 'no-store'],
+    ['HEAD', 'note.ttl', undefined, 'no-cache'],
+    ['GET', 'note.ttl', 'default', 'no-cache'],
+    ['GET', 'note.ttl', 'only-if-cached', 'no-cache'],
+    ['GET', 'note.ttl', 'no-store', 'no-store'],
+    ['GET', 'folder/', 'force-cache', 'force-cache'],
+    ['PUT', 'note.ttl', undefined, undefined],
+  ] as const)('asks the pod first: %s %s with %s', async (method, path, cache, expected) => {
+    const fetchImpl = mockFetch(async () => ok());
+    await authenticatedFetch(await makeSession(), {
+      url: `https://alice.pod.example/${path}`,
+      method,
+      headers: {},
+      fetchImpl,
+      cache,
+    });
+    expect(fetchImpl.mock.calls[0][1]?.cache).toBe(expected);
+  });
+
   it('attaches a DPoP-bound token for an allowed origin', async () => {
     const session = await makeSession();
     const fetchImpl = mockFetch(async () => ok());

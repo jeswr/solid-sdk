@@ -80,8 +80,9 @@ function index(registrations: [string, string[]][]) {
 describe("decision previews and bound consent", () => {
   it("keeps each fallback target's modes separate through approval and record lookup without class declarations", async () => {
     const pod = buildPod();
-    const a = `${POD}targets/a`;
-    const b = `${POD}targets/b`;
+    // Classes, so outside the owner's storage: an address inside it is that resource (sst-c88c).
+    const a = "https://classes.example/a";
+    const b = "https://classes.example/b";
     const asked = { [a]: ["read"], [b]: ["write"] };
     pod.seed(
       REQUEST,

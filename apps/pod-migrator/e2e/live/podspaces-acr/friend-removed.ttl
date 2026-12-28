@@ -1,0 +1,9 @@
+# AUTHORED-BY Claude Opus 5.6
+# Written by @inrupt/solid-client 4.0.0: setAgentAccess(friend, { read: true }), then { read: false }.
+@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+
+<> acp:accessControl <#defaultAccessControl>.
+<#defaultAccessControl> acp:apply <#defaultAccessControlAgentMatcherReadPolicy>.
+<#defaultAccessControlAgentMatcherReadPolicy> acp:allow acl:Read;
+    acp:anyOf <#defaultAccessControlAgentMatcherReadPolicyMatcher>.

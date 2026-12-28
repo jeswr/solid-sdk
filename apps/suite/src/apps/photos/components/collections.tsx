@@ -17,7 +17,9 @@ import {
 } from "@jeswr/suite-ui";
 import {
   Album,
+  CheckCheck,
   CheckCircle2,
+  Download,
   Grid3x3,
   Heart,
   HeartOff,
@@ -34,15 +36,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
-import { useRoutePathname } from "@/lib/route-params";
+import { refusalMessage } from "@/lib/wac-view";
 import { AppHeading } from "@/shell/app-frame";
-import { sharedWith } from "../lib/data/access";
+import { photoOpened } from "../lib/browser/last-viewed";
+import { sharedFromHere } from "../lib/data/access";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
 import { collectionPhotos, countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
 import { isSharedLink } from "../lib/data/shared-link";
+import { useOfferUndo } from "../state/offer-undo";
 import { usePhotos } from "../state/photos-context";
+import { openOver, usePageAddress } from "./address";
 import { AlbumDetailsDialog, AlbumDialog, ConfirmDialog, PickPhotosDialog } from "./album-dialogs";
+import { downloadPhotos } from "./download";
 import { LibraryState } from "./library-state";
 import { OnThisDay } from "./on-this-day";
 import { type Density, PhotoGrid, photoHref } from "./photo-grid";
@@ -131,6 +137,10 @@ export function PhotoCollection({
   const { selecting, selected, setSelected, start, clear } = useSelection(from);
   const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState<ShareTarget>();
+  /** Several photos are shared as an album, which is made first. */
+  const [sharingNew, setSharingNew] = useState(false);
+  const [sharedAlbum, setSharedAlbum] = useState<string>();
+  const made = state.albums.find(({ url }) => url === sharedAlbum);
   const chosen = photos.filter((photo) => selected.has(photo.ref));
   const refs = chosen.map(({ ref }) => ref);
   const marked = new Set(state.favourites);
@@ -156,16 +166,17 @@ export function PhotoCollection({
     if (landing && !landing.ref) heading.current?.focus();
   }, [landing]);
   const bulk: SelectionAction[] = [
-    ...(only && !only.readOnly
-      ? [
-          {
-            id: "share",
-            label: "Share",
-            icon: <Share2 size={18} />,
-            onSelect: () => setSharing({ kind: "photo" as const, photo: only }),
-          },
-        ]
-      : []),
+    {
+      id: "share",
+      label: "Share",
+      icon: <Share2 size={18} />,
+      // Imported photos are not kept in the library, and can't be opened to anyone.
+      disabled: chosen.some((photo) => photo.readOnly),
+      onSelect: () => {
+        if (only) setSharing({ kind: "photo", photo: only });
+        else setSharingNew(true);
+      },
+    },
     {
       id: "album",
       label: "Add to album",
@@ -184,6 +195,7 @@ export function PhotoCollection({
       ? [
           {
             id: "remove",
+            extra: true,
             label: "Remove from album",
             icon: <ListMinus size={18} />,
             onSelect: () => {
@@ -198,6 +210,21 @@ export function PhotoCollection({
           },
         ]
       : []),
+    {
+      id: "download",
+      extra: true,
+      label: "Download",
+      icon: <Download size={18} />,
+      onSelect: () => void downloadPhotos(state.session, chosen),
+    },
+    {
+      id: "all",
+      extra: true,
+      label: "Select all",
+      icon: <CheckCheck size={18} />,
+      disabled: chosen.length === photos.length,
+      onSelect: () => setSelected(new Set(photos.map(({ ref }) => ref))),
+    },
     {
       id: "trash",
       label: "Delete",
@@ -236,7 +263,7 @@ export function PhotoCollection({
         </div>
       </header>
       {selecting && <SelectionBar count={chosen.length} actions={bulk} onClear={clear} />}
-      <LibraryState>
+      <LibraryState parts={from === "/photos"}>
         {before}
         {photos.length ? (
           <PhotoGrid
@@ -255,7 +282,24 @@ export function PhotoCollection({
         )}
       </LibraryState>
       <AlbumDialog open={adding} refs={refs} onClose={() => setAdding(false)} onDone={clear} />
-      <SharePhotos target={sharing} onClose={() => setSharing(undefined)} />
+      <AlbumDialog
+        open={sharingNew}
+        refs={refs}
+        createOnly
+        sharing={dateRange(chosen) ?? "Shared photos"}
+        onClose={() => setSharingNew(false)}
+        onDone={(url) => {
+          setSharedAlbum(url);
+          clear();
+        }}
+      />
+      <SharePhotos
+        target={made ? { kind: "album", album: made } : sharing}
+        onClose={() => {
+          setSharing(undefined);
+          setSharedAlbum(undefined);
+        }}
+      />
     </div>
   );
 }
@@ -265,7 +309,7 @@ export function CollectionScreen({
 }: {
   kind?: "timeline" | "favourites" | "album";
 }) {
-  const pathname = useRoutePathname();
+  const { pathname } = usePageAddress();
   if (kind === "album") return <AlbumRoute pathname={pathname} />;
   return kind === "favourites" ? <Favourites /> : <Timeline />;
 }
@@ -344,6 +388,7 @@ function AlbumRoute({ pathname }: { pathname: string }) {
 function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
   const state = usePhotos();
   const router = useRouter();
+  const offerUndo = useOfferUndo();
   const optionsButton = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<"details" | "delete" | "pick" | "share">();
   const close = () => setDialog(undefined);
@@ -361,24 +406,23 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
   async function remove(undo: boolean) {
     const ok = await state.removeAlbum(album);
     if (ok) {
-      toast(`Deleted “${album.name}”`, {
-        duration: 10_000,
-        ...(undo
-          ? { action: { label: "Undo", onClick: () => void state.restoreAlbum(album) } }
-          : {}),
-      });
+      const label = `Deleted “${album.name}”`;
+      if (undo) offerUndo(label, () => state.restoreAlbum(album));
+      else toast(label, { duration: 10_000 });
       router.push("/photos/albums");
     }
     return ok;
   }
   async function askOrDelete() {
     try {
-      const text = sharedText(await sharedWith(state.session, album.url));
+      const text = sharedText(await sharedFromHere(state.session, album.url));
       setLosing(text);
       if (text) setDialog("delete");
       else await remove(true);
-    } catch {
-      toast.error("Couldn't check who this album is shared with, so it wasn't deleted. Try again.");
+    } catch (error) {
+      toast.error(
+        `Couldn't check who this album is shared with, so it wasn't deleted. ${refusalMessage(error) ?? "Try again."}`,
+      );
     }
   }
   return (
@@ -417,7 +461,10 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
               <DropdownMenuContent align="end">
                 {first && (
                   <DropdownMenuItem
-                    onSelect={() => router.push(`${photoHref(first.ref, from)}&play=1`)}
+                    onSelect={() => {
+                      photoOpened(from, first.ref, 0);
+                      openOver(`${photoHref(first.ref, from)}&play=1`);
+                    }}
                   >
                     <Play size={16} aria-hidden="true" /> Slideshow
                   </DropdownMenuItem>

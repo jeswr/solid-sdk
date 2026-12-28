@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -162,8 +163,27 @@ it("merges the shipped CSS root ACR and preserves a pre-existing specific ACR's 
   };
   const options = { source: source.side(), target: target.side() };
   const plan = await planMigration(options);
-  const result = await executeMigration(
+  const stopped = await executeMigration(
     finalizePlan(plan, resolve(plan, { "protected-target": "merge" })),
+    options,
+  );
+  expect(stopped.verified).toBe(false);
+  const file = `${target.root}file`;
+  expect(target.requests.every((r) => r.url !== target.acl(file) || r.method !== "PUT")).toBe(true);
+  const original = target.access.get(target.acl(file));
+  const replace = await planMigration(options);
+  const copied = await executeMigration(
+    finalizePlan(replace, resolve(replace, { "target-exists": "overwrite" })),
+    options,
+  );
+  expect(copied.copied).toEqual([file]);
+  expect(target.access.get(target.acl(file))).toBe(original);
+  const share = await planMigration(options);
+  const result = await executeMigration(
+    finalizePlan(
+      share,
+      resolve(share, { "protected-target": "merge", "not-shared": "per-resource" }),
+    ),
     options,
   );
   expect(result.failed).toEqual([]);
@@ -174,6 +194,7 @@ it("merges the shipped CSS root ACR and preserves a pre-existing specific ACR's 
     (r) => r.method === "PUT" && r.url === target.acl(`${target.root}file`),
   );
   expect(lock?.headers.has("if-match")).toBe(true);
+  expect(lock?.headers.get("if-match")).toBe(original?.etag);
   expect(lock?.headers.has("if-none-match")).toBe(false);
 });
 

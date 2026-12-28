@@ -1,15 +1,16 @@
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import {
-  clearRecentItems,
+  isAppName,
   isRecordablePath,
   parseRecentItems,
   RECENT_LIMIT,
   type RecentItem,
-  recentItemsKey,
+  recentHref,
   recordRecentItem,
   savedRecentItems,
 } from "../src/shell/lib/recent-items";
+import { clearRecentItems, recentItemsKey } from "../src/shell/lib/recent-items-storage";
 
 const now = new Date("2026-11-01T12:00:00Z");
 const item = (href: string, title = "Search"): RecentItem => ({
@@ -56,6 +57,23 @@ describe("recent items", () => {
     cacheStorage.match.mockRejectedValue(new Error("blocked"));
     expect(await savedRecentItems(items, cacheStorage)).toEqual([]);
   });
+  it("keeps only what names an item from the query", () => {
+    expect(recentHref("/slides", "?panel=notes&deck=a%20b")).toBe("/slides?deck=a+b");
+    expect(recentHref("/slides", "?deck=")).toBe("/slides");
+    expect(recentHref("/search", "?q=private")).toBe("/search");
+    expect(isRecordablePath("/slides?deck=a+b")).toBe(true);
+    for (const href of ["/search?q=private", "/slides?panel=notes", "/slides?deck=a b", "/slides?"])
+      expect(isRecordablePath(href)).toBe(false);
+  });
+  it("looks for an item's page by its path", async () => {
+    const match = vi.fn(async (href: RequestInfo | URL) =>
+      href === "/slides" ? new Response("saved") : undefined,
+    );
+    const items = [item("/slides?deck=one")];
+    expect(await savedRecentItems(items, { keys: async () => ["suite-pages-v1"], match })).toEqual(
+      items,
+    );
+  });
   it("keys the index per account and keeps twenty", () => {
     expect(recentItemsKey("demo")).toBe("suite.recent.v1.demo");
     expect(RECENT_LIMIT).toBe(20);
@@ -93,6 +111,40 @@ describe("recent items", () => {
     );
     const capped = recordRecentItem(again, { title: "Settings", href: "/settings" }, now, 2);
     expect(capped.map((entry) => entry.href)).toEqual(["/settings", "/search"]);
+  });
+
+  // AUTHORED-BY Claude Opus 5.6
+  it.each([
+    ["/docs/d/1", "Launch plan · Docs · Solid Suite", "Launch plan"],
+    ["/docs/d/1", "Plan · v2 · Docs · Solid Suite", "Plan · v2"],
+    ["/docs/d/1", "Plan · Dokumente · Solid Suite", "Plan"],
+    ["/docs/d/1", "Launch plan", "Launch plan"],
+    ["/notifications", "Notifications · Solid Suite", "Notifications"],
+    ["/notifications", "Notifications · Home · Solid Suite", "Notifications"],
+    ["/settings/account", "Account · Settings · Solid Suite", "Account · Settings"],
+    ["/docs/d/1", "Docs · Solid Suite", "Docs"],
+    // A page in Home's frame that named itself after it.
+    ["/permissions", "Home · Solid Suite", "Permissions"],
+    ["/elsewhere", "Home · Solid Suite", "Home"],
+  ])("names %s, titled %j, %j", (href, title, name) => {
+    expect(recordRecentItem([], { title, href }, now)).toEqual([item(href, name)]);
+    // Entries written before names were shortened read the same.
+    expect(parseRecentItems(JSON.stringify([item(href, title)]))).toEqual([item(href, name)]);
+  });
+
+  it("lists an app's pages without a name of their own once, and never the suite's name", () => {
+    const list = [
+      item("/docs/d/1", "Docs · Solid Suite"),
+      item("/docs/d/2", "Docs · Solid Suite"),
+      item("/docs/d/3", "Notes to self · Docs · Solid Suite"),
+      item("/mail", "Mail · Solid Suite"),
+      item("/search", "Solid Suite"),
+    ];
+    const read = parseRecentItems(JSON.stringify(list));
+    expect(read.map(({ href }) => href)).toEqual(["/docs/d/1", "/docs/d/3", "/mail"]);
+    expect(read.map(isAppName)).toEqual([true, false, true]);
+    expect(isAppName(item("/search"))).toBe(false);
+    expect(recordRecentItem([], { title: "Solid Suite", href: "/search" }, now)).toEqual([]);
   });
 
   it("ignores pages without a title or with an unrecordable path", () => {

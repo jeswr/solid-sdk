@@ -7,10 +7,14 @@ import { Store } from "n3";
 import { expect, it, vi } from "vitest";
 import {
   buildNanopublications,
+  confirmWacProtection,
   createFactAssertion,
   discoverWacAcl,
   NanopubStore,
+  ownerOnlyWacAcl,
   type PodPort,
+  removePrivateCopy,
+  writeWithWac,
 } from "../src/index.js";
 import { NS, putGraph, RdfNode } from "../src/rdf.js";
 import { createMemoryPodPort, exampleBuildOptions } from "../src/testing.js";
@@ -83,6 +87,8 @@ it.each([
       throw new Error("PRIVATE backend diagnostic");
     },
     async () => ({}),
+    async () => ({ acl: policy(FIRST), aclError: true }),
+    async () => ({ acl: policy(FIRST), acr: [`${FIRST}.acr`] }),
     ...[
       "https://outside.example/PRIVATE",
       "https://example.org/elsewhere/PRIVATE",
@@ -92,6 +98,8 @@ it.each([
       `${ROOT}permissions/one#PRIVATE`,
       `${ROOT}permissions%2f..%2foutside`,
       `${ROOT}permissions/one.acr`,
+      `${ROOT}permissions/one.ACR`,
+      `${ROOT}permissions/one.acr/`,
     ].map((acl) => async () => ({ acl })),
   ]) {
     const { pod, store, write } = fixture();
@@ -101,6 +109,227 @@ it.each([
     ).rejects.toThrow(/^Memory protection unavailable$/);
     expect(write).not.toHaveBeenCalled();
   }
+});
+
+it("needs the exact owner-only ACL and no contradictory public access after a write", async () => {
+  const { pod, memory } = fixture();
+  const acl = policy(FIRST);
+  const owner = ownerOnlyWacAcl(FIRST, pod.webId, acl, true);
+  const serialized = encode(await serialize([...owner]));
+  await memory.write(acl, serialized, "text/turtle", {});
+  const confirm = () => confirmWacProtection(pod, FIRST, acl, owner);
+  await expect(confirm()).resolves.toBeUndefined();
+  pod.read = async (url) => ({ ...(await memory.read(url)), url: `${acl}-other` });
+  await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+  pod.read = memory.read;
+  await memory.write(acl, serialized, "text/plain", {});
+  await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+  const other = ownerOnlyWacAcl(FIRST, "urn:example:other", acl, true);
+  await memory.write(acl, encode(await serialize([...other])), "text/turtle", {});
+  await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+  await memory.write(acl, serialized, "text/turtle", {});
+  pod.head = async () => ({ acl, wacAllow: 'public="read"' });
+  await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+  const options = { privateWacAllow: (header: string) => header === 'public=""' };
+  await expect(confirmWacProtection(pod, FIRST, acl, owner, options)).rejects.toThrow(
+    "WAC protection unavailable",
+  );
+  pod.head = async () => ({ acl, wacAllow: 'public=""' });
+  await expect(confirmWacProtection(pod, FIRST, acl, owner, options)).resolves.toBeUndefined();
+  pod.head = async () => ({ acl, wacAllow: 'user="append control read write"' });
+  await expect(confirm()).resolves.toBeUndefined();
+  pod.head = async () => ({ acl, wacAllow: 'user="read", public="read"' });
+  await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+  for (const wacAllow of ['user="read write control",public=""', ' public = " " , user="read" ']) {
+    pod.head = async () => ({ acl, wacAllow });
+    await expect(confirm()).resolves.toBeUndefined();
+  }
+  for (const wacAllow of [
+    'user="read", public="", public="read"',
+    'user="read", user="read"',
+    'public="read",user="read"',
+    'user="read",public=""\n',
+  ]) {
+    pod.head = async () => ({ acl, wacAllow });
+    await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+  }
+  delete pod.head;
+  await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+});
+
+it.each([
+  undefined,
+  'W/"rules"',
+  '"rules"',
+])("can reuse exact owner rules without replacing an ACL with ETag %s", async (etag) => {
+  const { pod, memory, store, write } = fixture();
+  await store.put(await medicalFact());
+  const target = policy(store.container);
+  const lockRules = policy(`${store.container}.write-lock`);
+  const read = vi.fn(async (url: string) => ({
+    ...(await memory.read(url)),
+    etag,
+  }));
+  pod.read = read;
+  write.mockClear();
+  const other = new NanopubStore(pod, { ...boundary, reuseOwnerOnlyAcl: true });
+  await other.put(await medicalFact("second"));
+  for (const url of [target, lockRules]) {
+    expect(write.mock.calls.some(([at]) => at === url)).toBe(false);
+    expect(read.mock.calls.filter(([at]) => at === url)).toHaveLength(2);
+  }
+});
+
+it("rechecks the rules before reuse and still requires a validator to change them", async () => {
+  const { pod, memory, store, write } = fixture();
+  await store.put(await medicalFact());
+  const target = policy(store.container);
+  const changed = await aclBody(store.container);
+  let reads = 0;
+  pod.read = async (url) => {
+    const value = await memory.read(url);
+    if (url === target && ++reads > 1) return { ...value, body: changed, etag: undefined };
+    return value;
+  };
+  write.mockClear();
+  const other = new NanopubStore(pod, { ...boundary, reuseOwnerOnlyAcl: true });
+  const second = await medicalFact("second");
+  await expect(other.put(second)).rejects.toThrow("Memory protection unavailable");
+  await expect(other.put(second)).rejects.toThrow("strong ETag");
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("refuses replacement when an existing policy ACL read is an alias", async () => {
+  const { pod, store, memory, write } = fixture();
+  const acl = policy(store.policyUrl);
+  await memory.write(acl, await aclBody(store.policyUrl), "text/turtle", {});
+  pod.read = async (url) => ({
+    ...(await memory.read(url)),
+    url: url === acl ? `${acl}-other` : url,
+  });
+  await expect(store.writeDefaultPolicy()).rejects.toThrow("Memory protection unavailable");
+  expect(write.mock.calls.some(([target]) => target === acl || target === store.policyUrl)).toBe(
+    false,
+  );
+});
+
+it("does not request cleanup with a weak receipt", async () => {
+  const { pod } = fixture();
+  const remove = vi.spyOn(pod, "delete");
+  await expect(removePrivateCopy(pod, FIRST, 'W/"v1"')).rejects.toThrow(
+    "WAC protection unavailable",
+  );
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it.each([
+  new Error("HTTP 404 Not Found"),
+  new Error("HTTP 403 Forbidden"),
+  null,
+])("requires an explicit missing response when verifying a fetch-backed cleanup (%s)", async (failure) => {
+  const read = vi.fn(async () => {
+    throw failure;
+  });
+  const task = removePrivateCopy({ read, delete: async () => {} }, FIRST, '"created"');
+  if (failure?.message === "HTTP 404 Not Found") await expect(task).resolves.toBeUndefined();
+  else await expect(task).rejects.toThrow("Removal could not be confirmed");
+  expect(read).toHaveBeenCalledExactlyOnceWith(FIRST, { redirect: "error" });
+});
+
+it.each([
+  "gone",
+  "queued",
+  "forbidden",
+  "changed",
+])("confirms private cleanup only on a missing copy (%s)", async (result) => {
+  const { memory } = fixture();
+  const { etag } = await memory.write(FIRST, encode("owned"), "text/plain", {});
+  if (!etag) throw new Error("Expected an ETag");
+  if (result === "changed") await memory.write(FIRST, encode("other"), "text/plain", {});
+  const remove = vi.fn(result === "queued" ? async () => {} : memory.delete);
+  const read = vi.fn(
+    result === "forbidden"
+      ? async () => {
+          throw { status: 403 };
+        }
+      : memory.read,
+  );
+  const cleanup = removePrivateCopy({ read, delete: remove }, FIRST, etag);
+  if (result === "gone") await expect(cleanup).resolves.toBeUndefined();
+  else await expect(cleanup).rejects.toThrow();
+  expect(remove).toHaveBeenCalledExactlyOnceWith(FIRST, { ifMatch: etag });
+  if (result === "changed") {
+    expect(read).not.toHaveBeenCalled();
+    expect(decode((await memory.read(FIRST)).body)).toBe("other");
+  } else expect(read).toHaveBeenCalledExactlyOnceWith(FIRST, { redirect: "error" });
+});
+
+it.each([
+  202, 206, 207, 408,
+])("checks for possible exposure after an uncertain HTTP %s", async (status) => {
+  const cleanup = vi.fn();
+  const confirm = vi.fn(async () => {
+    throw new Error("Public");
+  });
+  await expect(
+    writeWithWac(
+      async () => {
+        throw { status };
+      },
+      confirm,
+      cleanup,
+    ),
+  ).rejects.toThrow(/others may have read/i);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(cleanup).not.toHaveBeenCalled();
+});
+
+it("keeps the deadline aware of lost replies, failed confirmations and cleanup failures", async () => {
+  const finish = vi.fn();
+  const begin = () => finish;
+  const remove = vi.fn(async () => {
+    throw new Error("not removed");
+  });
+  const deny = async () => {
+    throw new Error("unavailable");
+  };
+  const accept = async () => {};
+  const lost = async () => {
+    throw new Error("lost reply");
+  };
+  const refusal = async () => {
+    throw { status: 403 };
+  };
+  const failed = async () => {
+    throw { status: 503 };
+  };
+  for (const write of [lost, failed]) {
+    await expect(writeWithWac(write, deny, remove, begin)).rejects.toThrow(
+      /others may have read.*check/i,
+    );
+  }
+  await expect(writeWithWac(lost, accept, remove, begin)).rejects.toThrow("lost reply");
+  await expect(writeWithWac(refusal, deny, remove, begin)).rejects.toMatchObject({ status: 403 });
+  await expect(writeWithWac(async () => ({}), deny, remove, begin)).rejects.toThrow(
+    /others may have read.*check/i,
+  );
+  await expect(
+    writeWithWac(async () => ({ etag: 'W/"unsafe"' }), deny, remove, begin),
+  ).rejects.toThrow(/others may have read.*check/i);
+  const created = async () => ({ etag: '"new"' });
+  await expect(writeWithWac(created, deny, undefined, begin)).rejects.toThrow(
+    /others may have read.*check/i,
+  );
+  expect(remove).not.toHaveBeenCalled();
+  await expect(writeWithWac(created, deny, remove, begin)).rejects.toThrow(
+    /others may have read.*check/i,
+  );
+  await expect(writeWithWac(created, deny, async () => {}, begin)).rejects.toThrow(
+    /others may have read.*removed/i,
+  );
+  expect(remove).toHaveBeenCalledExactlyOnceWith('"new"');
+  await expect(writeWithWac(created, accept, remove, begin)).resolves.toEqual({ etag: '"new"' });
+  expect(finish).toHaveBeenCalledTimes(10);
 });
 
 it("uses advertised non-default ACLs for every container, mutex, policy and nanopub", async () => {
@@ -159,6 +388,39 @@ it.each([
     false,
   );
   expect(write.mock.calls.some(([, , type]) => type === "application/trig")).toBe(false);
+});
+
+it.each([
+  "container",
+  "mutex",
+  "policy",
+  "nanopub",
+])("rechecks the %s binding if ACP replaces WAC while its ACL is written", async (kind) => {
+  const { pod, store, write } = fixture();
+  const value = await medicalFact();
+  const target = {
+    container: store.container,
+    mutex: `${store.container}.write-lock`,
+    policy: store.policyUrl,
+    nanopub: store.url(value.nanopubs[0]!.id),
+  }[kind]!;
+  pod.head = async (url) =>
+    url === target && write.mock.calls.some(([to]) => to === policy(url))
+      ? { acr: [`${url}.acr`] }
+      : { acl: policy(url) };
+  await expect(kind === "policy" ? store.writeDefaultPolicy() : store.put(value)).rejects.toThrow(
+    "Memory protection unavailable",
+  );
+  expect(write.mock.calls.map(([url]) => url)).toContain(policy(target));
+  expect(write.mock.calls.map(([url]) => url)).not.toContain(target);
+  expect(write.mock.calls.some(([, , type]) => type === "application/trig")).toBe(false);
+});
+
+it("refuses a different WAC association after an ACL write", async () => {
+  const { pod, store, write } = fixture();
+  pod.head = async (url) => ({ acl: policy(url) + (write.mock.calls.length ? "-other" : "") });
+  await expect(store.writeDefaultPolicy()).rejects.toThrow("Memory protection unavailable");
+  expect(write.mock.calls.map(([url]) => url)).toEqual([policy(FIRST)]);
 });
 
 it("fails closed when the caller's ACL predicate throws, without exposing its diagnostic", async () => {
@@ -361,6 +623,27 @@ it("direct owner-only helper protects a dedicated connection container without c
     true,
   );
 });
+it("does not replace an ancestor's existing rules just because the folder is missing", async () => {
+  const { ensureOwnerOnlyContainer } = await import("../src/index.js");
+  const { pod, memory, write } = fixture();
+  await memory.write(policy(FIRST), await aclBody(FIRST), "text/turtle", { ifNoneMatch: "*" });
+  const original = await memory.read(policy(FIRST));
+  await ensureOwnerOnlyContainer(pod, `${FIRST}records/`, boundary);
+  expect(write.mock.calls.some(([target]) => target === policy(FIRST))).toBe(false);
+  expect(await memory.read(policy(FIRST))).toEqual(original);
+});
+
+it("does not treat a refused read of an ACL as a missing document", async () => {
+  const { ensureOwnerOnlyContainer } = await import("../src/index.js");
+  const { pod, memory, write } = fixture();
+  pod.read = async (url) => {
+    if (url === policy(FIRST)) throw Object.assign(new Error("denied"), { status: 403 });
+    return memory.read(url);
+  };
+  await expect(ensureOwnerOnlyContainer(pod, FIRST)).rejects.toThrow("denied");
+  expect(write).not.toHaveBeenCalled();
+});
+
 it("direct owner-only helper rejects unsafe targets and absent WAC before private writes", async () => {
   const { ensureOwnerOnlyContainer } = await import("../src/index.js");
   for (const target of [

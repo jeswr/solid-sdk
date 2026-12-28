@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { createPageCache, type PageCache, purgeForWebId } from "@jeswr/suite-sdk/offline";
 
+/** Each account's open caches. */
 const caches = new Map<string, Set<PageCache>>();
 const purges = new Map<string, Promise<void>>();
 const failedPurges = new Set<string>();
@@ -12,11 +14,23 @@ export function openNativePodCache(options: Parameters<typeof createPageCache>[0
   const checkCleanup = () => {
     if (failedPurges.has(options.webId)) throw new Error("Saved pod data could not be cleared");
   };
+  const accountCaches = () => {
+    const known = caches.get(options.webId) ?? new Set<PageCache>();
+    caches.set(options.webId, known);
+    return known;
+  };
+  const forget = () => {
+    const known = caches.get(options.webId);
+    known?.delete(cache);
+    if (!known?.size) caches.delete(options.webId);
+  };
   const cache: PageCache = {
     ...created,
     fetch: async (input, init) => {
       await ready;
       checkCleanup();
+      // Trying again long after the app closed: a purge must find it once more.
+      accountCaches().add(cache);
       return created.fetch(input, init);
     },
     start: async () => {
@@ -25,17 +39,16 @@ export function openNativePodCache(options: Parameters<typeof createPageCache>[0
       return created.start();
     },
   };
-  const accountCaches = caches.get(options.webId) ?? new Set<PageCache>();
-  accountCaches.add(cache);
-  caches.set(options.webId, accountCaches);
+  accountCaches().add(cache);
+  const close = () => {
+    cache.close();
+    forget();
+  };
   return {
     cache,
-    close() {
-      cache.close();
-      accountCaches.delete(cache);
-      if (!accountCaches.size && caches.get(options.webId) === accountCaches)
-        caches.delete(options.webId);
-    },
+    close,
+    /** The app closed. What it is still saving, or tries again, goes through here all the same. */
+    retire: (graceMs: number) => cache.retire(graceMs, forget),
   };
 }
 

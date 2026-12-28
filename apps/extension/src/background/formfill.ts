@@ -204,6 +204,9 @@ export class FormFillWorker {
     let windowId: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let finished = false;
+    /** From the click until there is something to review: a failure here would show nothing. */
+    let loading = true;
+    let slow = false;
     let finish!: (choice: Choice) => void;
     const choice = new Promise<Choice>((resolve) => {
       finish = (decision) => {
@@ -243,7 +246,10 @@ export class FormFillWorker {
       chrome.windows.onRemoved?.addListener(removed);
       chrome.tabs.onRemoved?.addListener(tabRemoved);
       chrome.tabs.onUpdated?.addListener(tabUpdated);
-      timer = setTimeout(cancel, LOADING_TIMEOUT);
+      timer = setTimeout(() => {
+        slow = true;
+        cancel();
+      }, LOADING_TIMEOUT);
       const ready = (async () => {
         const grant = liveFormFillGrant(await this.grants(), origin, Date.now());
         if (finished) return false;
@@ -260,7 +266,9 @@ export class FormFillWorker {
         await this.load(p, profileId);
         return true;
       })();
-      if (!(await Promise.race([ready, choice.then(() => false)])) || finished) return empty;
+      if (!(await Promise.race([ready, choice.then(() => false)])) || finished)
+        return slow || !finished ? { values: [], failed: true } : empty;
+      loading = false;
       clearTimeout(timer);
       // Review time starts after discovery; switching profiles does not restart a short timer.
       timer = setTimeout(cancel, REVIEW_SAFETY_CAP);
@@ -320,7 +328,7 @@ export class FormFillWorker {
         return { origin, values };
       });
     } catch {
-      return empty;
+      return loading ? { values: [], failed: true } : empty;
     } finally {
       clearTimeout(timer);
       this.pending.delete(requestId);
@@ -332,16 +340,25 @@ export class FormFillWorker {
   }
 }
 
+/** The right-click entry is there while somebody is signed in, on pages that can be filled. */
+export function syncFormFillMenu(signedIn: boolean): void {
+  if (!chrome.contextMenus?.remove) return;
+  chrome.contextMenus.remove(MENU, () => {
+    void chrome.runtime.lastError;
+    if (!signedIn) return;
+    chrome.contextMenus.create(
+      {
+        id: MENU,
+        title: 'Fill from pod',
+        contexts: ['editable'],
+        documentUrlPatterns: ['https://*/*'],
+      },
+      () => void chrome.runtime.lastError,
+    );
+  });
+}
+
 export function registerFormFillMenu(): void {
-  const create = () => {
-    if (!chrome.contextMenus?.remove) return;
-    chrome.contextMenus.remove(MENU, () => {
-      void chrome.runtime.lastError;
-      chrome.contextMenus.create({ id: MENU, title: 'Fill from pod', contexts: ['editable'] });
-    });
-  };
-  chrome.runtime.onInstalled.addListener(create);
-  create();
   chrome.contextMenus?.onClicked.addListener((info, tab) => {
     if (info.menuItemId !== MENU || tab?.id === undefined) return;
     void chrome.tabs

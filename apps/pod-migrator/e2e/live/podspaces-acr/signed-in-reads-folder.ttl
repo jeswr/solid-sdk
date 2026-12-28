@@ -1,0 +1,14 @@
+# AUTHORED-BY Claude Opus 5.6
+# Written by @inrupt/solid-client 4.0.0: a policy for anyone signed in, on a folder and everything in it.
+@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+
+<> acp:accessControl <#defaultAccessControl>;
+    acp:memberAccessControl <#defaultMemberAccessControl>.
+<#signed-in-matcher> a acp:Matcher;
+    acp:agent acp:AuthenticatedAgent.
+<#signed-in> a acp:Policy;
+    acp:anyOf <#signed-in-matcher>;
+    acp:allow acl:Read.
+<#defaultAccessControl> acp:apply <#signed-in>.
+<#defaultMemberAccessControl> acp:apply <#signed-in>.

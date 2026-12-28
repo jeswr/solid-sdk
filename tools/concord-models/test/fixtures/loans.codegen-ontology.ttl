@@ -1,0 +1,434 @@
+# Made by @jeswr/concord-models from https://example.org/loans 0.1.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://example.org/loans> a owl:Ontology;
+    owl:versionIRI <https://example.org/loans/0.1.0>;
+    owl:versionInfo "0.1.0";
+    <http://purl.org/dc/terms/title> "Loans"@en;
+    <http://purl.org/dc/terms/description> "Money lent to people."@en;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "A. Loans. Version 0.1.0. https://example.org/loans";
+    <http://purl.org/dc/terms/creator> "A";
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "v";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://example.org/loans#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/description> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#Concept> a owl:Class.
+<http://www.w3.org/2004/02/skos/core#ConceptScheme> a owl:Class.
+<https://example.org/loans#Loan> a owl:Class;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "loan"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "Money lent."@en;
+    rdfs:subClassOf [
+  a owl:Class;
+  owl:unionOf ([
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#open>;
+  owl:hasValue true
+]
+] [
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#closedOn>;
+  owl:someValuesFrom rdfs:Literal
+]
+])
+], [
+  a owl:Class;
+  owl:unionOf ([
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#count>;
+  owl:someValuesFrom [
+  a rdfs:Datatype;
+  owl:oneOf (5 7)
+]
+]
+] [
+  a owl:Class;
+  owl:intersectionOf ([
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#status>;
+  owl:hasValue <https://example.org/loans#active>
+] [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#status>;
+  owl:allValuesFrom [
+  a owl:Class;
+  owl:oneOf (<https://example.org/loans#active>)
+]
+])
+])
+], [
+  a owl:Class;
+  owl:unionOf ([
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#status>;
+  owl:someValuesFrom [
+  a owl:Class;
+  owl:oneOf (<https://example.org/loans#closed> <https://example.org/loans#lapsed>)
+]
+]
+] [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#closedOn>;
+  owl:someValuesFrom rdfs:Literal
+])
+], [
+  a owl:Class;
+  owl:unionOf ([
+  a owl:Class;
+  owl:intersectionOf ([
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#post>;
+  owl:someValuesFrom rdfs:Literal
+]
+] [
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#signedAt>;
+  owl:someValuesFrom rdfs:Literal
+]
+])
+] [
+  a owl:Class;
+  owl:intersectionOf ([
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#phone>;
+  owl:someValuesFrom rdfs:Literal
+]
+] [
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#signedAt>;
+  owl:someValuesFrom rdfs:Literal
+]
+])
+] [
+  a owl:Class;
+  owl:intersectionOf ([
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#phone>;
+  owl:someValuesFrom rdfs:Literal
+]
+] [
+  a owl:Class;
+  owl:complementOf [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#post>;
+  owl:someValuesFrom rdfs:Literal
+]
+])
+])
+], [
+  a owl:Class;
+  owl:unionOf ([
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#email>;
+  owl:someValuesFrom rdfs:Literal
+] [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#phone>;
+  owl:someValuesFrom rdfs:Literal
+] [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#post>;
+  owl:someValuesFrom rdfs:Literal
+])
+], [
+  a owl:Class;
+  owl:unionOf ([
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#signedAt>;
+  owl:someValuesFrom rdfs:Literal
+] [
+  a owl:Class;
+  owl:intersectionOf ([
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#open>;
+  owl:hasValue false
+] [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#open>;
+  owl:allValuesFrom [
+  a rdfs:Datatype;
+  owl:oneOf (false)
+]
+])
+])
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#amount>;
+  owl:allValuesFrom rdfs:Literal
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#startDate>;
+  owl:allValuesFrom rdfs:Literal
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#borrower>;
+  owl:allValuesFrom owl:Thing
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#amount>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#closedOn>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#count>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#email>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#endDate>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#limit>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#open>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#phone>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#post>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#signedAt>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#startDate>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#borrower>;
+  owl:maxCardinality "3"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#borrower>;
+  owl:minCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+];
+    rdfs:isDefinedBy <https://example.org/loans>.
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.
+<https://example.org/loans#open> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "open"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The open of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#boolean>.
+<https://example.org/loans#closedOn> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "closed on"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The closedOn of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#date>.
+<https://example.org/loans#count> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "count"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The count of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#integer>.
+<https://example.org/loans#status> a owl:ObjectProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "status"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The status."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range [
+  a owl:Class;
+  owl:intersectionOf (<http://www.w3.org/2004/02/skos/core#Concept> [
+  a owl:Restriction;
+  owl:onProperty <http://www.w3.org/2004/02/skos/core#inScheme>;
+  owl:hasValue <https://example.org/loans#Status>
+])
+].
+<https://example.org/loans#active> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://www.w3.org/2004/02/skos/core#definition> "active."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://example.org/loans#Status>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://example.org/loans#Status>;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "active"@en.
+<https://example.org/loans#closed> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://www.w3.org/2004/02/skos/core#definition> "closed."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://example.org/loans#Status>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://example.org/loans#Status>;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "closed"@en.
+<https://example.org/loans#lapsed> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://www.w3.org/2004/02/skos/core#definition> "lapsed."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://example.org/loans#Status>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://example.org/loans#Status>;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "lapsed"@en.
+<https://example.org/loans#post> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "post"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The post of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://example.org/loans#signedAt> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "signed at"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The signedAt of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#dateTime>.
+<https://example.org/loans#phone> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "phone"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The phone of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://example.org/loans#email> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "email"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The email of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://example.org/loans#amount> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "amount"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The amount of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#decimal>.
+<https://example.org/loans#endDate> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "end date"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The endDate of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#date>.
+<https://example.org/loans#limit> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "limit"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The limit of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#decimal>.
+<https://example.org/loans#startDate> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "start date"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The startDate of a loan."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#date>.
+<https://example.org/loans#borrower> a owl:ObjectProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "borrower"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The borrower."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <https://example.org/loans#Person>.
+<http://www.w3.org/ns/shacl#severity> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<https://example.org/loans#Person> a owl:Class;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "person"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "A human."@en;
+    rdfs:isDefinedBy <https://example.org/loans>.
+<http://www.w3.org/2004/02/skos/core#broader> a owl:ObjectProperty.
+<http://www.w3.org/2004/02/skos/core#inScheme> a owl:ObjectProperty.
+<http://www.w3.org/2004/02/skos/core#topConceptOf> a owl:ObjectProperty.
+<https://example.org/loans#guarantor> a owl:ObjectProperty;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "guarantor"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The guarantor."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    rdfs:domain <https://example.org/loans#Loan>;
+    rdfs:range <https://example.org/loans#Person>.
+<https://example.org/loans#Status> a <http://www.w3.org/2004/02/skos/core#ConceptScheme>, owl:NamedIndividual;
+    <http://purl.org/dc/terms/created> "2026-01-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://www.w3.org/2004/02/skos/core#definition> "How far."@en;
+    rdfs:isDefinedBy <https://example.org/loans>;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "status"@en.
+<http://www.w3.org/2004/02/skos/core#notation> a owl:DatatypeProperty.
+<http://www.w3.org/2004/02/skos/core#prefLabel> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#disjoint> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#equals> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#lessThan> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#lessThanOrEquals> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#message> a owl:AnnotationProperty.
+_:b0 a owl:Axiom;
+    <http://www.w3.org/ns/shacl#lessThanOrEquals> <https://example.org/loans#limit>;
+    owl:annotatedProperty rdfs:subClassOf;
+    owl:annotatedSource <https://example.org/loans#Loan>;
+    owl:annotatedTarget [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#amount>;
+  owl:allValuesFrom rdfs:Literal
+].
+_:b1 a owl:Axiom;
+    <http://www.w3.org/ns/shacl#lessThan> <https://example.org/loans#endDate>;
+    <http://www.w3.org/ns/shacl#message> "A loan has to end after it starts."@en, "Ende nach Anfang."@de;
+    owl:annotatedProperty rdfs:subClassOf;
+    owl:annotatedSource <https://example.org/loans#Loan>;
+    owl:annotatedTarget [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#startDate>;
+  owl:allValuesFrom rdfs:Literal
+].
+_:b2 a owl:Axiom;
+    <http://www.w3.org/ns/shacl#disjoint> <https://example.org/loans#guarantor>;
+    owl:annotatedProperty rdfs:subClassOf;
+    owl:annotatedSource <https://example.org/loans#Loan>;
+    owl:annotatedTarget [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#borrower>;
+  owl:allValuesFrom owl:Thing
+].
+_:b3 a owl:Axiom;
+    <http://www.w3.org/ns/shacl#message> "Say who borrows."@en;
+    owl:annotatedProperty rdfs:subClassOf;
+    owl:annotatedSource <https://example.org/loans#Loan>;
+    owl:annotatedTarget [
+  a owl:Restriction;
+  owl:onProperty <https://example.org/loans#borrower>;
+  owl:minCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+].

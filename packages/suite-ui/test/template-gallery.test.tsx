@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
+import { DirectionProvider } from "../src/components/direction.js";
 import { TemplateGallery, type TemplateGalleryItem } from "../src/templates/template-gallery.js";
 
 const items: TemplateGalleryItem[] = [
@@ -45,6 +47,22 @@ function setup(props: Partial<Parameters<typeof TemplateGallery>[0]> = {}) {
   };
 }
 describe("template gallery", () => {
+  it("moves on with Left or Down in Arabic", async () => {
+    const user = userEvent.setup();
+    render(
+      <DirectionProvider dir="rtl">
+        <TemplateGallery open onOpenChange={vi.fn()} items={items} onChoose={vi.fn()} />
+      </DirectionProvider>,
+    );
+    const first = screen.getByRole("button", { name: "Use Meeting notes" });
+    first.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Use Journal entry" }));
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Use My checklist" }));
+    await user.keyboard("{Home}{ArrowRight}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Use My checklist" }));
+  });
   it("previews built-ins and pod templates and supports keyboard selection", async () => {
     const user = userEvent.setup();
     const { choose } = setup();

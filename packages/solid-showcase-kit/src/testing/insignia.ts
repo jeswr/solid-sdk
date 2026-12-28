@@ -59,7 +59,7 @@ export function insigniaRules(options: InsigniaOptions = {}): InsigniaRule[] {
 
 /**
  * Whitespace-normalise `text` (all runs of whitespace, INCLUDING newlines, collapse to a
- * single space) while tracking the original 1-based line of every kept character — so a
+ * single space) while tracking the original 1-based line of every kept UTF-16 unit — so a
  * banned phrase split across a line break cannot evade a `\s+` rule.
  */
 function normalizeWithLines(text: string): { normalized: string; lineOfChar: number[] } {
@@ -83,7 +83,8 @@ function normalizeWithLines(text: string): { normalized: string; lineOfChar: num
     }
     pendingSpace = false;
     chars.push(ch);
-    lineOfChar.push(line);
+    // Matches are indexed in UTF-16 units; an emoji is one iteration here but two units.
+    for (let unit = 0; unit < ch.length; unit += 1) lineOfChar.push(line);
   }
   return { lineOfChar, normalized: chars.join("") };
 }

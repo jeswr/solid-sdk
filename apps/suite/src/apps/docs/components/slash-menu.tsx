@@ -11,6 +11,8 @@ import {
 } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import {
+  Asterisk,
+  AtSign,
   CalendarDays,
   CheckSquare,
   Heading1,
@@ -22,8 +24,10 @@ import {
   type LucideIcon,
   Minus,
   Quote,
+  SeparatorHorizontal,
   SquareCode,
   Table2,
+  TableOfContents,
 } from "lucide-react";
 import { useState } from "react";
 import { runSlash } from "../editor/actions";
@@ -41,7 +45,11 @@ const ICONS: Record<SlashItem, LucideIcon> = {
   "Code block": SquareCode,
   Table: Table2,
   Image: ImagePlus,
+  "Link to an item": AtSign,
   "Horizontal rule": Minus,
+  "Page break": SeparatorHorizontal,
+  "Table of contents": TableOfContents,
+  Footnote: Asterisk,
   Date: CalendarDays,
 };
 export interface SlashPosition {

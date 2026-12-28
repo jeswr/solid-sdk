@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * What the overview, reports and budget say about a person's money, worked out from the ledger.
  * Every sum is of whole minor units in one currency, so nothing is rounded or converted.
@@ -16,11 +17,18 @@ import {
   spendingByCategory,
   subtractMoney,
 } from "../reports";
-import type { AccountSummary } from "./accounts";
+import { type AccountSummary, isOpen } from "./accounts";
 import { incomeCategoryIds } from "./budget";
 import { resolveCategory } from "./categories";
 import type { RecurringPayment } from "./recurring";
-import { presetPeriods, reportRows, storedMoney } from "./reports";
+import {
+  presetPeriods,
+  type Recorded,
+  recordedLastMonth,
+  reportRows,
+  storedMoney,
+} from "./reports";
+import { withParts } from "./splits";
 
 const DAY = 86_400_000;
 const utc = (date: string) => new Date(`${date}T00:00:00Z`);
@@ -51,7 +59,11 @@ export interface SpendingPace {
   readonly samePoint: Money;
   /** `spent` less `samePoint`. */
   readonly change: Money;
-  /** Whether last month has any spending to compare with. */
+  /** How much of the same days last month there are records of. */
+  readonly recorded: Recorded;
+  /** The date of the first record. */
+  readonly since?: string;
+  /** Whether last month can be compared with: only when all those days are recorded. */
   readonly comparable: boolean;
 }
 
@@ -87,6 +99,7 @@ export function spendingPace(
   const current = cumulative(rows, currency, month, day);
   const previous = cumulative(rows, currency, before, Number(lastDayOf(before).slice(8)));
   const spent = current[day - 1] as Money;
+  const records = recordedLastMonth(rows, today);
   const samePoint = previous[Math.min(day, previous.length) - 1] as Money;
   return {
     current: current.map((value) => value.minor),
@@ -95,7 +108,8 @@ export function spendingPace(
     spent,
     samePoint,
     change: subtractMoney(spent, samePoint),
-    comparable: (previous.at(-1) as Money).minor > 0,
+    ...records,
+    comparable: records.recorded === "all",
   };
 }
 
@@ -259,7 +273,13 @@ function cardRepayments(
 ): Set<string> {
   const latest = (payment: RecurringPayment) => payment.ids.slice(0, 3);
   const sent = new Set(payments.flatMap(latest));
-  const amounts = (rows: Transaction[]) => reportRows(rows, [], currency);
+  // The whole payment is what arrives on the card, however it is split.
+  const amounts = (rows: Transaction[]) =>
+    reportRows(
+      rows.map((row) => withParts(row, undefined)),
+      [],
+      currency,
+    );
   const credits = amounts(
     transactions.filter((row) => cards.has(row.account) && !row.amount.startsWith("-")),
   );
@@ -298,7 +318,7 @@ export function safeToSpend(
   currency: string,
   today: string,
 ): SafeToSpend | undefined {
-  const own = accounts.filter((account) => account.currency === currency);
+  const own = accounts.filter((account) => isOpen(account) && account.currency === currency);
   const everyday = own.filter((account) => account.type === "current" || account.type === "cash");
   if (!everyday.length) return undefined;
   const zero = money(currency, 0);
@@ -396,11 +416,14 @@ export interface WorthHistory {
   readonly points: readonly WorthPoint[];
   /** Accounts first recorded after the history starts: they add to it from that date. */
   readonly joined: readonly { readonly label: string; readonly date: string }[];
+  /** Accounts closed since with money still in them: they are out of it from that date. */
+  readonly left?: readonly { readonly label: string; readonly date: string }[];
 }
 
 /**
  * Net worth at each month end, and now, from the balances the ledger proves. An account counts
  * from the first date there is a record of it: its opening balance or its earliest transaction.
+ * A closed one counts until the day it closed, or that of its last record when none is known.
  */
 export function worthHistory(
   accounts: readonly AccountSummary[],
@@ -422,7 +445,9 @@ export function worthHistory(
         (min, row) => (row.date < min ? row.date : min),
         account.asOf.slice(0, 10),
       );
-      return { account, rows, since, now: storedMoney(currency, account.currentBalance) };
+      const last = rows.reduce((max, row) => (row.date > max ? row.date : max), since);
+      const until = isOpen(account) ? undefined : [account.closedOn ?? last, today].sort()[0];
+      return { account, rows, since, until, now: storedMoney(currency, account.currentBalance) };
     });
   if (!own.length) return { points: [], joined: [] };
   const known = own.reduce((min, { since }) => (since < min ? since : min), today);
@@ -438,7 +463,7 @@ export function worthHistory(
     points: dates.map((date) => ({
       date,
       total: own
-        .filter(({ since }) => since <= date)
+        .filter(({ since, until }) => since <= date && (until === undefined || date < until))
         .reduce(
           (sum, { now, rows }) =>
             addMoney(
@@ -454,6 +479,13 @@ export function worthHistory(
       .filter(({ since }) => since > (dates[0] as string))
       .map(({ account, since }) => ({ label: account.label, date: since }))
       .sort((a, b) => a.date.localeCompare(b.date)),
+    left: own
+      .flatMap(({ account, until, now }) =>
+        until !== undefined && until > (dates[0] as string) && now.minor !== 0
+          ? [{ label: account.label, date: until }]
+          : [],
+      )
+      .sort((a, b) => a.date.localeCompare(b.date)),
   };
 }
 
@@ -465,6 +497,10 @@ export const titleOf = (row: Pick<Transaction, "description">) =>
 export const noteOf = (row: Pick<Transaction, "description">) =>
   row.description.trim().split("\n").slice(1).join("\n").trim();
 export const isTransfer = (row: Transaction) => Boolean(row.debitAccount || row.creditAccount);
+/** A manual expense can have a note but no payee. Its display text isn't a merchant. */
+export const QUICK_EXPENSE = "Expense";
+export const unnamedExpense = (row: Transaction) =>
+  !row.derivedFrom && !row.payee && row.amount.startsWith("-") && titleOf(row) === QUICK_EXPENSE;
 
 /** Rows by civil day, newest day first, keeping the order within a day. */
 export function byDay<T extends Pick<Transaction, "postingTime">>(
@@ -499,7 +535,7 @@ export function merchants(
   const found = new Map<string, { name: string; out: number; count: number; category?: string }>();
   const newest = [...transactions].sort((a, b) => b.postingTime.localeCompare(a.postingTime));
   for (const row of newest) {
-    if (isTransfer(row)) continue;
+    if (isTransfer(row) || unnamedExpense(row)) continue;
     const name = titleOf(row);
     const key = name.toLowerCase();
     const entry = found.get(key) ?? { name, out: 0, count: 0 };
@@ -551,6 +587,7 @@ const words = (text: string) =>
  * a statement writes its name another way ("SQ *PILOT LIGHT 4471" for "Pilot Light Coffee").
  */
 export function suggestCategory(row: Transaction, known: readonly Merchant[]): string | undefined {
+  if (unnamedExpense(row)) return undefined;
   const name = titleOf(row).toLowerCase();
   const exact = known.find((merchant) => merchant.category && merchant.name.toLowerCase() === name);
   if (exact) return exact.category;

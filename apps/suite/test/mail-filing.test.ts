@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { afterEach, expect, it, vi } from "vitest";
+// AUTHORED-BY GPT-6.3 Astra
+import { afterEach, assert, expect, it, vi } from "vitest";
 import {
   composeHref,
   emailAppLink,
@@ -10,7 +11,7 @@ import {
   type Placement,
   placesOf,
 } from "../src/apps/mail/lib/client";
-import { deleteForever, documentOf, MailError, type Place } from "../src/apps/mail/lib/model";
+import { deleteMessages, documentOf, MailError, type Place } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://filing.example/";
@@ -72,6 +73,11 @@ async function setup(...messages: string[]) {
   return { pod, client, folder, list, labels, count };
 }
 const all = (iris: string[], ...places: Place[]): Placement => iris.map((iri) => ({ iri, places }));
+function firstOf<T>(items: readonly T[]): T {
+  const [first] = items;
+  assert.isDefined(first);
+  return first;
+}
 
 it("shows mail in Trash or Spam only there, keeps its labels, and puts it back", async () => {
   const { client, folder, list, count } = await setup(
@@ -79,8 +85,11 @@ it("shows mail in Trash or Spam only there, keeps its labels, and puts it back",
     source("b", "Prize", "X-Gmail-Labels: Inbox"),
   );
   const rows = await list("inbox");
-  const iriOf = async (subject: string) =>
-    (await client.thread(rows.find((row) => row.subject === subject)!.iri)).messages[0]!.iri;
+  const iriOf = async (subject: string) => {
+    const row = rows.find((row) => row.subject === subject);
+    assert.isDefined(row);
+    return firstOf((await client.thread(row.iri)).messages).iri;
+  };
   const [rota, prize] = [await iriOf("Rota"), await iriOf("Prize")];
   const garden = "label:Garden";
   expect(await client.file([...all([rota], "trash"), ...all([prize], "spam")])).toEqual({
@@ -94,7 +103,9 @@ it("shows mail in Trash or Spam only there, keeps its labels, and puts it back",
   expect((await list("spam")).map((row) => row.subject)).toEqual(["Prize"]);
   expect(await client.search(account, "Thursday")).toEqual([]);
   expect(await client.folderSample(account, [garden, "trash"], 10)).toEqual([]);
-  expect((await client.thread(rows[0]!.iri)).messages[0]?.labels).not.toContain(folder("inbox"));
+  expect(firstOf((await client.thread(firstOf(rows).iri)).messages).labels).not.toContain(
+    folder("inbox"),
+  );
   await client.file(all([rota], "inbox"));
   expect((await list("inbox")).map((row) => row.subject)).toEqual(["Rota"]);
   expect((await list(garden)).map((row) => row.subject)).toEqual(["Rota"]);
@@ -105,8 +116,8 @@ it("finishes an interrupted move when it is repeated, and says when a list keeps
   const { client, folder, list, labels } = await setup(
     source("a", "Rota", "X-Gmail-Labels: Inbox"),
   );
-  const row = (await list("inbox"))[0]!;
-  const iri = (await client.thread(row.iri)).messages[0]!.iri;
+  const row = firstOf(await list("inbox"));
+  const iri = firstOf((await client.thread(row.iri)).messages).iri;
   const save = client.store.save.bind(client.store);
   const inbox = documentOf(folder("inbox"));
   vi.spyOn(client.store, "save").mockImplementation((doc, dataset) =>
@@ -152,9 +163,9 @@ it("leaves an unsent draft in Drafts and refuses a message that isn't there", as
 
 it("deletes mail in Trash for good with its own files, and nothing else", async () => {
   const { pod, client, folder, list, count } = await setup(ATTACHED);
-  const row = (await list("inbox"))[0]!;
-  const message = (await client.thread(row.iri)).messages[0]!;
-  const file = message.attachments[0]!.url;
+  const row = firstOf(await list("inbox"));
+  const message = firstOf((await client.thread(row.iri)).messages);
+  const file = firstOf(message.attachments).url;
   const eml = message.iri.replace(".ttl#it", ".eml");
   await pod.fetch(eml, { method: "PUT", headers: { "content-type": "message/rfc822" }, body: "x" });
   const elsewhere = `${root}drive/keep.txt`;
@@ -195,9 +206,15 @@ it("deletes mail in Trash for good with its own files, and nothing else", async 
   expect([...label.mailbox.folder(folder("label:Garden")).messageIris]).toEqual([]);
   // Deleting again after a failure part way is harmless.
   expect((await client.deleteForever([message.iri], "trash")).failed).toEqual([]);
-  await expect(
-    deleteForever(client.store, client.root(account), row.iri, "trash", vi.fn()),
-  ).rejects.toThrow("Invalid mail resource");
+  const { failed, gone } = await deleteMessages(
+    client.store,
+    client.root(account),
+    [row.iri],
+    "trash",
+    vi.fn(),
+  );
+  expect(gone).toEqual([]);
+  expect(failed).toMatchObject([{ iri: row.iri, error: { message: "Invalid mail resource" } }]);
 });
 
 it("takes one message out of a conversation that has others, through a concurrent change", async () => {
@@ -205,7 +222,7 @@ it("takes one message out of a conversation that has others, through a concurren
     source("a", "Rota", "X-Gmail-Labels: Inbox"),
     source("b", "Re: Rota", "In-Reply-To: <a@example.org>\nX-Gmail-Labels: Inbox"),
   );
-  const row = (await list("inbox"))[0]!;
+  const row = firstOf(await list("inbox"));
   const [first, second] = (await client.thread(row.iri)).messages.map((message) => message.iri);
   await client.file(all([first as string], "spam"));
   const save = client.store.save.bind(client.store);
@@ -235,7 +252,7 @@ it("says when a conversation keeps changing, and clears everything else of the m
     source("a", "Rota", "X-Gmail-Labels: Inbox"),
     source("b", "Re: Rota", "In-Reply-To: <a@example.org>\nX-Gmail-Labels: Inbox"),
   );
-  const row = (await list("inbox"))[0]!;
+  const row = firstOf(await list("inbox"));
   const [iri, other] = (await client.thread(row.iri)).messages.map((message) => message.iri) as [
     string,
     string,
@@ -263,8 +280,8 @@ it("says when a conversation keeps changing, and clears everything else of the m
 
 it("keeps the files of a message that is put back while it is being deleted", async () => {
   const { pod, client, folder, list } = await setup(ATTACHED);
-  const row = (await list("inbox"))[0]!;
-  const message = (await client.thread(row.iri)).messages[0]!;
+  const row = firstOf(await list("inbox"));
+  const message = firstOf((await client.thread(row.iri)).messages);
   await client.file(all([message.iri], "trash"));
   const elsewhere = new MailClient(pod.fetch, root);
   const load = client.store.load.bind(client.store);
@@ -282,7 +299,8 @@ it("keeps the files of a message that is put back while it is being deleted", as
   ]);
   expect((await elsewhere.threads(account, folder("inbox"))).total).toBe(1);
   // These used to go before the message's own document was even tried.
-  for (const url of [message.attachments[0]!.url, message.originalUrl as string])
+  assert.isDefined(message.originalUrl);
+  for (const url of [firstOf(message.attachments).url, message.originalUrl])
     expect((await pod.fetch(url)).status).toBe(200);
   expect((await elsewhere.thread(row.iri)).messages).toHaveLength(1);
 });
@@ -298,7 +316,7 @@ it("files a Gmail export's spam in Spam, and shows a Spam label of older imports
   // The same mailbox as an older import wrote it: spam under a label of that name.
   const spam = documentOf(folder("spam"));
   const label = spam.replace("system%3Aspam", "Spam");
-  const iri = (await client.messagesIn(account, "spam"))[0]!;
+  const iri = firstOf(await client.messagesIn(account, "spam"));
   for (const [from, to] of [
     [documentOf(iri), documentOf(iri)],
     [spam, label],
@@ -353,6 +371,9 @@ it("builds a link for the email app, and one without the text when it is too lon
   expect(emailAppLink({ to: ["bob@example.org"], cc: [], subject: "", text: "" }).href).toBe(
     "mailto:bob%40example.org",
   );
+  expect(
+    emailAppLink({ to: [], cc: [], bcc: ["dee@example.org"], subject: "", text: "" }).href,
+  ).toBe("mailto:?bcc=dee%40example.org");
   const long = emailAppLink({ ...message, text: "é".repeat(MAILTO_LIMIT) });
   expect(long.paste).toEqual(["text"]);
   expect(long.href).not.toContain("body=");

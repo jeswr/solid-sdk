@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { HEALTH, HealthSchedule } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
@@ -107,6 +108,18 @@ export interface ClinicalRecord {
   scheduleChanged?: Date | undefined;
   reminders: Date[];
 }
+export function schedule(
+  record: Pick<ClinicalRecord, "frequency" | "times" | "timeZone" | "repeat">,
+) {
+  const zone = record.timeZone.trim();
+  const times = new Intl.ListFormat("en-GB").format(record.times);
+  const at = zone ? `${times} (${zone})` : times;
+  if (record.frequency === "daily") return `Daily at ${at}`;
+  if (record.frequency === "weekly") return `Weekly at ${at}`;
+  if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;
+  return "As needed";
+}
+
 export type RecordDraft = Pick<
   ClinicalRecord,
   "name" | "note" | "dose" | "date" | "endDate" | "frequency" | "times" | "timeZone"

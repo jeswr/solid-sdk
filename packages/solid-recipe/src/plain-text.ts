@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Turning copied pages and typed notes into a recipe. Nothing here runs or renders the input. */
 import { durationFromMinutes } from "./format.js";
-import { type RecipeData, validateRecipe } from "./model.js";
+import { type RecipeData, RecipeInputError, validateRecipe } from "./model.js";
 import { readMeasures } from "./quantity.js";
 import { findTimers } from "./timers.js";
 
@@ -140,6 +140,27 @@ const LABELS = [
   ["author", /^(?:recipe )?by\s+/i],
 ] as const;
 
+/** Whether the numbered steps go on after a line such as "Notes": what counts on from the step
+ * before it is the method, and notes with numbers of their own start again at 1. */
+function goesOn(lines: readonly string[], at: number): boolean {
+  // A number by itself may be a rating or a count, unless the steps are numbered that way.
+  const alone = /^(?:step\s*)?\d+$/i;
+  const before = lines.slice(0, at).filter((line) => STEP.test(line));
+  const bare = alone.test(before.at(-1) ?? "");
+  const numbers = (part: readonly string[]) =>
+    part.flatMap((line) => {
+      const step = STEP.exec(line)?.[0];
+      return step && (bare || !/^\d+$/.test(line)) ? [Number(step.match(/\d+/)?.[0])] : [];
+    });
+  const last = numbers(before).at(-1);
+  if (last === undefined) return false;
+  const after = numbers(lines.slice(at + 1));
+  // Counting up from the notes' own numbers, or down from a higher one, isn't going on.
+  const next = after.findIndex((number, i) => number === last + 1 && after[i - 1] !== last);
+  const other = after.findIndex((number, i) => number > last + 1 && after[i - 1] !== number - 1);
+  return next >= 0 && (other < 0 || next < other);
+}
+
 /**
  * Read a recipe someone typed or copied: a title, then ingredients and method under their
  * headings. Without headings, the lines that start with an amount are the ingredients.
@@ -186,12 +207,12 @@ export function recipeFromText(source: string): RecipeData {
     steps = method;
   }
   if (start < 0 && method < 0)
-    throw new TypeError(
+    throw new RecipeInputError(
       "Couldn't find the ingredients or the method. Put “Ingredients” and “Method” on their own lines above each part.",
     );
   const section = (first: number, last: number) => {
     const part = lines.slice(first, last < 0 ? undefined : last);
-    const end = part.findIndex((line) => END.test(line));
+    const end = part.findIndex((line, index) => END.test(line) && !goesOn(part, index));
     return end < 0 ? part : part.slice(0, end);
   };
   const top = lines.slice(0, start >= 0 ? start : method);

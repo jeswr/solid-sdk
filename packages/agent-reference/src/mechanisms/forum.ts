@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
@@ -23,6 +24,8 @@ import type { TraceEventInput } from "../trace/types.js";
 import { verifyRecordedMessage } from "../wire/recorded-message.js";
 import { verifiedImplementationRecord } from "./implementation-record.js";
 import type { SigningKey } from "./jws.js";
+import { verifiesRun } from "./recorded-run.js";
+import { nextServiceRun } from "./service-gate.js";
 import {
   representationSchema,
   type StatementCheck,
@@ -216,7 +219,6 @@ function recordStatements(verified: Verified, messages: readonly AnyMessage[]) {
 }
 export class LocalForum {
   readonly identity: string;
-  private gateRun = 0;
   constructor(
     private readonly options: {
       identity: string;
@@ -305,6 +307,52 @@ export class LocalForum {
           permissions: [use, { type: "permission", ...toService }],
         };
   }
+  private decide(
+    gateRun: number,
+    outcome: "admit" | "refuse",
+    reason: TraceEventInput["reason"],
+    caption: string,
+  ) {
+    this.options.sink({
+      part: "inbound-gate",
+      kind: "decision",
+      gateRun,
+      outcome,
+      reason,
+      caption,
+    });
+  }
+  /** Ends a run that decides no case: one failed check, then the refusal. */
+  private refuse(gateRun: number, check: "integrity" | "fitness", reason: ReasonCode) {
+    this.check(gateRun, check, reason);
+    this.decide(gateRun, "refuse", reason, `The forum refuses the request: ${reason}.`);
+    return { ok: false as const, reason };
+  }
+  /** The outbound run for the record request the forum sends when it opens a case. */
+  private releaseRecordRequest(gateRun: number, c: Case) {
+    const event = { part: "outbound-gate", gateRun } as const;
+    for (const [check, verdict, reason, caption] of [
+      ["mandate", "not-applicable", "no-principal", "The forum acts for no principal."],
+      [
+        "recipient",
+        "pass",
+        "recipient-established",
+        `The forum requests ${c.claim.respondent}'s record by ${c.deadline}.`,
+      ],
+      ["disclosure", "pass", "minimal-disclosure", "The request names only the case it is for."],
+      ["data-terms", "not-applicable", "no-data", "The request carries no received data."],
+      ["limits-approval", "not-applicable", "no-action", "Asking for a record commits nobody."],
+      ["evidence", "pass", "evidence-complete", "The forum signs the request."],
+    ] as const)
+      this.options.sink({ ...event, kind: "check", check, verdict, reason, caption });
+    this.options.sink({
+      ...event,
+      kind: "decision",
+      outcome: "go",
+      reason: "evidence-complete",
+      caption: "The forum sends the record request.",
+    });
+  }
   private async decision(
     gateRun: number,
     c: Case,
@@ -339,19 +387,19 @@ export class LocalForum {
     c.decision = await signStatement(this.options.key, TYP.statement, statement);
     const cases = this.cases();
     const existing = cases[c.id]?.decision;
-    if (existing) return existing;
+    if (existing) {
+      this.decide(gateRun, "refuse", "expired", "The forum has already decided this case.");
+      return existing;
+    }
     this.record({ type: "forum-decision", case: c.id, reason, fault, point, ...ranges, settled });
     cases[c.id] = c;
     this.save(cases);
-    this.options.sink({
-      part: "inbound-gate",
-      kind: "decision",
+    this.decide(
       gateRun,
-      outcome:
-        reason === "record-unavailable" || reason === "evidence-invalid" ? "refuse" : "admit",
+      reason === "record-unavailable" || reason === "evidence-invalid" ? "refuse" : "admit",
       reason,
-      caption: `Forum decision: ${fault}; ${JSON.stringify(point)}. No core was re-run.`,
-    });
+      `Forum decision: ${fault}; ${JSON.stringify(point)}. No core was re-run.`,
+    );
     return c.decision;
   }
   private async readWitnessedPoint(point: WitnessedPoint) {
@@ -510,6 +558,8 @@ export class LocalForum {
       return key?.subject === segment.actor && key.party === segment.party ? key : undefined;
     };
     const checks = new Set<string>();
+    const byGate = new Map<unknown, LedgerEntry["record"][]>();
+    const closed = new Set<string>();
     for (const item of segment.entries) {
       if (
         item.entry.record?.producer === "core" &&
@@ -560,20 +610,26 @@ export class LocalForum {
             sequence: item.entry.seq,
           },
         };
-      if (item.entry.record?.type === "gate-check") checks.add(digestOf(item.entry.record));
+      const record = item.entry.record;
+      if (record?.type === "gate-check") {
+        checks.add(digestOf(record));
+        const rows = byGate.get(record.gate) ?? [];
+        rows.push(record);
+        byGate.set(record.gate, rows);
+      }
       if (
-        item.entry.record?.type === "gate-decision" &&
-        (!Array.isArray(item.entry.record.checks) ||
-          item.entry.record.checks.length === 0 ||
-          !(item.entry.record.checks as unknown[]).every(
-            (c) => typeof c === "string" && checks.has(c),
-          ))
+        record?.type === "gate-decision" &&
+        (!verifiesRun(record, byGate.get(record.gate) ?? [], closed, segment.actor) ||
+          !Array.isArray(record.checks) ||
+          record.checks.length === 0 ||
+          !record.checks.every((c) => typeof c === "string" && checks.has(c)))
       )
         return {
           ok: false,
           reason: "record-unavailable",
           point: { problem: "decision-check-missing", sequence: item.entry.seq },
         };
+      if (record?.type === "gate-decision") byGate.delete(record.gate);
     }
     const messages: AnyMessage[] = [];
     const messageEntries = new Map<string, LedgerEntry>();
@@ -695,15 +751,14 @@ export class LocalForum {
     };
   }
   /** A case id is used once. `noClaim` says that the case is not about the claim submitted. */
-  private caseTaken(current: Case, claim: Case["claim"]) {
+  private caseTaken(gateRun: number, current: Case, claim: Case["claim"]) {
     return {
-      ok: false,
-      reason: "evidence-invalid",
+      ...this.refuse(gateRun, "fitness", "evidence-invalid"),
       ...(digestOf(current.claim) === digestOf(claim) ? {} : { noClaim: true }),
     };
   }
   async submit(jws: string) {
-    const gateRun = ++this.gateRun;
+    const gateRun = nextServiceRun(this.options.ledger);
     const check = await verifyStatement(jws, {
       trust: this.options.trust,
       typ: "awp-forum-claim+jws",
@@ -715,10 +770,8 @@ export class LocalForum {
     });
     this.record(check.verification as unknown as { type: string; [key: string]: unknown });
     const claim = check.payload;
-    if (!claim || check.signer?.subject !== claim.actor || check.signer.party !== claim.party) {
-      this.check(gateRun, "integrity", "bad-signature");
-      return { ok: false, reason: "bad-signature", noClaim: true };
-    }
+    if (!claim || check.signer?.subject !== claim.actor || check.signer.party !== claim.party)
+      return { ...this.refuse(gateRun, "integrity", "bad-signature"), noClaim: true };
     this.check(gateRun, "integrity");
     this.check(gateRun, "source");
     this.check(gateRun, "authority");
@@ -732,7 +785,7 @@ export class LocalForum {
       request: "",
     };
     const current = this.cases()[c.id];
-    if (current) return this.caseTaken(current, claim);
+    if (current) return this.caseTaken(gateRun, current, claim);
     const segment = await this.segment(
       claim.segment,
       claim.party,
@@ -765,7 +818,6 @@ export class LocalForum {
       return { ok: false, reason: "record-unavailable" };
     }
     c.responseReceipt = { subject: responseTerminal.subject, witness: responseTerminal.party };
-    this.check(gateRun, "fitness");
     c.request = await signStatement(this.options.key, "awp-record-request+jws", {
       type: "RecordRequest",
       issuer: this.identity,
@@ -777,7 +829,8 @@ export class LocalForum {
     });
     const cases = this.cases();
     const opened = cases[c.id];
-    if (opened) return this.caseTaken(opened, claim);
+    if (opened) return this.caseTaken(gateRun, opened, claim);
+    this.check(gateRun, "fitness");
     this.record({
       type: "forum-record-requested",
       case: c.id,
@@ -787,18 +840,12 @@ export class LocalForum {
     });
     cases[c.id] = c;
     this.save(cases);
-    this.options.sink({
-      part: "outbound-gate",
-      kind: "check",
-      check: "recipient",
-      verdict: "pass",
-      reason: "recipient-established",
-      caption: `The forum requests ${claim.respondent}'s record by ${c.deadline}.`,
-    });
+    this.decide(gateRun, "admit", "authority-valid", "The forum opens the case.");
+    this.releaseRecordRequest(gateRun, c);
     return { ok: true, case: c.id, request: c.request };
   }
   async answer(jws: string) {
-    const gateRun = ++this.gateRun;
+    const gateRun = nextServiceRun(this.options.ledger);
     const check = await verifyStatement(jws, {
       trust: this.options.trust,
       typ: "awp-forum-answer+jws",
@@ -817,12 +864,14 @@ export class LocalForum {
       check.signer.party !== answer.party ||
       answer.party !== c.claim.respondent ||
       answer.request !== c.request
-    ) {
-      this.check(gateRun, "integrity", "evidence-invalid");
-      return { ok: false, reason: "evidence-invalid", ...(c ? {} : { noClaim: true }) };
-    }
-    if (c.decision) return { ok: false, reason: "expired" };
+    )
+      return {
+        ...this.refuse(gateRun, "integrity", "evidence-invalid"),
+        ...(c ? {} : { noClaim: true }),
+      };
+    if (c.decision) return this.refuse(gateRun, "integrity", "expired");
     if (Date.parse(this.options.now()) > Date.parse(c.deadline)) {
+      this.check(gateRun, "integrity", "expired");
       await this.missingResponse(gateRun, c, "record-unavailable", {
         problem: "response-deadline-missed",
       });
@@ -1162,10 +1211,13 @@ export class LocalForum {
   }
   async audit() {
     for (const c of Object.values(this.cases()))
-      if (!c.decision && Date.parse(this.options.now()) > Date.parse(c.deadline))
-        await this.missingResponse(++this.gateRun, c, "record-unavailable", {
+      if (!c.decision && Date.parse(this.options.now()) > Date.parse(c.deadline)) {
+        const gateRun = nextServiceRun(this.options.ledger);
+        this.check(gateRun, "fitness", "record-unavailable");
+        await this.missingResponse(gateRun, c, "record-unavailable", {
           problem: "party-did-not-answer",
         });
+      }
     return Object.values(this.cases()).map((c) => ({ case: c.id, answered: !!c.decision }));
   }
 }

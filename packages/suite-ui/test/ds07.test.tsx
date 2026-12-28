@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -6,7 +7,14 @@ import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Breadcrumbs, EditableText, FilterChips, TagInput, Toolbar } from "../src/index.js";
+import {
+  Breadcrumbs,
+  DirectionProvider,
+  EditableText,
+  FilterChips,
+  TagInput,
+  Toolbar,
+} from "../src/index.js";
 
 let available = 375;
 const observers = new Set<() => void>();
@@ -109,6 +117,21 @@ async function accessible(container: HTMLElement) {
 }
 
 describe("Toolbar", () => {
+  it("moves left to the next action in a right-to-left toolbar, including More", async () => {
+    const user = userEvent.setup();
+    render(
+      <DirectionProvider dir="rtl">
+        <Toolbar label="Files" actions={actions} />
+      </DirectionProvider>,
+    );
+    await user.tab();
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New folder" }));
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "More" }));
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New folder" }));
+  });
   it("measures overflow, invokes menu actions, and restores all actions after growth", async () => {
     const user = userEvent.setup();
     render(<Toolbar label="Files" actions={actions} />);
@@ -280,6 +303,7 @@ describe("FilterChips", () => {
   it("toggles, clears, and announces result count changes", async () => {
     const user = userEvent.setup();
     render(<Filters />);
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Work" }));
     expect(screen.getByRole("button", { name: "Work" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("status").textContent).toBe("1 result");
@@ -287,13 +311,25 @@ describe("FilterChips", () => {
     expect(screen.getByRole("status").textContent).toBe("12 results");
     await user.click(screen.getByRole("button", { name: "Personal" }));
     await user.click(screen.getByRole("button", { name: "Clear" }));
-    expect((screen.getByRole("button", { name: "Clear" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    // Nothing is left to clear, and the keyboard stays among the filters.
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getAllByRole("button")[0]);
   });
 });
 
 describe("EditableText", () => {
+  it("lets the name set its own direction, including while it changes", async () => {
+    const user = userEvent.setup();
+    render(<EditableText label="Name" value="خطة 2026" onCommit={vi.fn()} />);
+    const button = screen.getByRole("button", { name: "Name: خطة 2026" });
+    expect(button.dir).toBe("auto");
+    await user.click(button);
+    const input = screen.getByRole("textbox", { name: "Name" });
+    expect(input.dir).toBe("auto");
+    await user.clear(input);
+    await user.type(input, "New plan");
+    expect(input.dir).toBe("auto");
+  });
   it("edits by F2, validates, commits with Enter and returns focus", async () => {
     const user = userEvent.setup();
     render(<Name />);

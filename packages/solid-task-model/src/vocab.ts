@@ -207,6 +207,15 @@ export const VCARD_POSTAL_CODE = vcard("postal-code");
 export const VCARD_COUNTRY_NAME = vcard("country-name");
 /** `rdf:type vcard:Work` — the "work" kind stamped on a structured node (standard W3C vCard). */
 export const VCARD_WORK = vcard("Work");
+// AUTHORED-BY Claude Opus 5.6
+/** `vcard:hasValue` — the vCard ontology's own property for a structured node's value; read only. */
+export const VCARD_HAS_VALUE = vcard("hasValue");
+/** `vcard:hasURL` — declared equivalent to `vcard:url` in the ontology; read only. */
+export const VCARD_HAS_URL = vcard("hasURL");
+/** `vcard:title` — the position or job of the contact (vCard TITLE). */
+export const VCARD_TITLE = vcard("title");
+/** `vcard:role` — the function the contact has (vCard ROLE); SolidOS's form shows this one. */
+export const VCARD_ROLE = vcard("role");
 
 /** Prefix map for an n3 Writer that serialises this model (pretty Turtle output). */
 export const PREFIXES = {

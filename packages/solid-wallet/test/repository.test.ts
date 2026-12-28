@@ -274,7 +274,12 @@ it("checks linked preferences and index access during real private registration"
     name: "profile",
     contentType: "text/turtle",
   });
-  const repository = createWalletRepository({ storage, fetch: vi.fn(), webId: owner });
+  const repository = createWalletRepository({
+    storage,
+    // A new list is looked at once more after it is made.
+    fetch: vi.fn(async () => new Response()),
+    webId: owner,
+  });
   await repository.initialise();
   await repository.initialise();
   const { createTypeIndex } = await import("@jeswr/pod-type-index");

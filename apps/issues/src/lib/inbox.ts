@@ -34,10 +34,11 @@ export class ProfileUnreadableError extends Error {
 /**
  * A transport wrapper private to one load. The SDK shares discovery per transport, and the
  * bare global fetch may carry whichever account is signed in, so a load never reuses another
- * load's (possibly another account's) cached discovery (int10 615-F4). Refresh re-reads.
+ * load's (possibly another account's) cached discovery (int10 615-F4). Refresh re-reads, and
+ * asks the server each time: a browser may otherwise show the list it kept, without new notices.
  */
 function loadTransport(fetchImpl?: typeof fetch): typeof fetch {
-  return (input, init) => (fetchImpl ?? globalThis.fetch)(input, init);
+  return (input, init) => (fetchImpl ?? globalThis.fetch)(input, { ...init, cache: "no-cache" });
 }
 
 async function discoverOwnInbox(

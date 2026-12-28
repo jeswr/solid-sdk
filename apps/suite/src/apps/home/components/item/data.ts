@@ -28,13 +28,17 @@ export class ItemReadError extends Error {
     super("Couldn't open this item");
   }
 }
+/** The largest file Home reads to show its page. A larger one is only described. */
+export const FILE_READ_LIMIT = 25_000_000;
 export interface ItemRead {
   item: DomainItem;
-  body: string | Uint8Array<ArrayBuffer>;
+  /** Absent for a file over {@link FILE_READ_LIMIT}, whose contents are never read. */
+  body?: string | Uint8Array<ArrayBuffer>;
   binary?: boolean;
   contentType: string;
   writable: boolean;
-  size: number;
+  /** Absent when the server doesn't say how large a file over {@link FILE_READ_LIMIT} is. */
+  size?: number;
 }
 export function isContainer(item: DomainItem): boolean {
   return (
@@ -52,6 +56,39 @@ export function canWrite(url: string, storage: string, wac: string | null): bool
   if (allow.state === "unknown") return inStorage(url, storage);
   return allow.state === "known" && allow.write;
 }
+const isBinary = (contentType: string) =>
+  !SUPPORTED_RDF_MEDIA_TYPES.some((type) => type === extractMediaType(contentType));
+const contentTypeOf = (response: Response) => response.headers.get("content-type") ?? "text/turtle";
+const tooLarge = (response: Response) =>
+  isBinary(contentTypeOf(response)) &&
+  Number(response.headers.get("content-length")) > FILE_READ_LIMIT;
+/** A name with an extension that isn't a data format's: likely a file, which may be large. */
+const looksLikeFile = (url: string) => {
+  const name = new URL(url).pathname.split("/").pop() ?? "";
+  return /\.[^.]+$/.test(name) && !/\.(?:ttl|jsonld|json|n3|nt|nq|trig|rdf|acl|meta)$/i.test(name);
+};
+/** A file's bytes, or undefined, with the rest left unread, once there are more than the limit. */
+async function readFileBytes(response: Response): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  const reader = tooLarge(response) ? undefined : response.body?.getReader();
+  if (!reader) {
+    if (!response.body) return new Uint8Array();
+    void response.body.cancel().catch(() => {});
+    return undefined;
+  }
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > FILE_READ_LIMIT) {
+      void reader.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
 export async function readItem(
   session: HomeSession,
   url: string,
@@ -59,22 +96,28 @@ export async function readItem(
   signal?: AbortSignal,
 ): Promise<ItemRead> {
   const target = assertWithinPodScope(session.storageUrl, url);
-  const response = await session.fetch(target, {
+  const init = {
     redirect: "error",
     ...(signal ? { signal } : {}),
     headers: { accept: "text/turtle", "cache-control": "no-cache" },
-  });
+  } satisfies RequestInit;
+  // Ask how large a file is before asking for it. A server that won't say is asked for the file.
+  const head = looksLikeFile(target)
+    ? await session.fetch(target, { ...init, method: "HEAD" }).catch(() => undefined)
+    : undefined;
+  signal?.throwIfAborted();
+  const response = head?.ok && tooLarge(head) ? head : await session.fetch(target, init);
   if (!response.ok) throw new ItemReadError(response.status);
-  const contentType = response.headers.get("content-type") ?? "text/turtle";
-  const binary = !SUPPORTED_RDF_MEDIA_TYPES.some((type) => type === extractMediaType(contentType));
+  const contentType = contentTypeOf(response);
+  const binary = isBinary(contentType);
   // An RDF body is streamed under the same byte cap as every other Home RDF read (fetchRdf's
-  // default), so an oversized document is refused before it is buffered whole. Binary files are
-  // still read whole: capping them changes which files open and needs a product limit.
-  let body: string | Uint8Array<ArrayBuffer>;
-  let size: number;
+  // default), so an oversized document is refused before it is buffered whole. A file has its own
+  // limit, over which only its details are shown.
+  let body: string | Uint8Array<ArrayBuffer> | undefined;
+  let size: number | undefined;
   if (binary) {
-    body = new Uint8Array(await response.arrayBuffer());
-    size = body.byteLength;
+    if (response !== head) body = await readFileBytes(response);
+    size = body?.length ?? (Number(response.headers.get("content-length")) || undefined);
   } else {
     try {
       body = await readBoundedText(response, JSON_LD_MAX_BYTES, signal);
@@ -108,11 +151,11 @@ export async function readItem(
       containerUrl: new URL(".", target).href,
       ...(node.modified ? { modified: node.modified } : {}),
     },
-    body,
+    ...(body === undefined ? {} : { body }),
     ...(binary ? { binary: true } : {}),
     contentType,
     writable: canWrite(target, session.storageUrl, response.headers.get("wac-allow")),
-    size,
+    ...(size === undefined ? {} : { size }),
   };
 }
 /**

@@ -147,7 +147,7 @@ export function LabelsField({
       {selected.map((label) => (
         <span className="tsk-label-tag" key={label.id}>
           <LabelDot colour={labelColour(label.name, tasks.projects)} />
-          <span>{label.name}</span>
+          <span dir="auto">{label.name}</span>
           <button
             type="button"
             aria-label={`Remove ${label.name}`}

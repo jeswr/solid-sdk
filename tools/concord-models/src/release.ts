@@ -73,20 +73,20 @@ function withoutRuleClasses(ontology: string, shapes: string): string | undefine
   const store = new Store(new Parser({ blankNodePrefix: "" }).parse(ontology));
   const target = DataFactory.namedNode(TARGET_CLASS);
   const shaped = new Store(new Parser().parse(shapes));
+  const source = DataFactory.namedNode(`${OWL}annotatedSource`);
   // As Concord tells them apart: by their name, by holding a rule, and by nothing referring to them. Any
   // other class with a sh:targetClass is the ontology's own, so the generator still sees it.
-  const held = store
-    .getSubjects(target, null, null)
-    .filter(
-      (s) =>
-        s.termType === "NamedNode" &&
-        /-(rules|should|may)(-\d+)?$/.test(s.value) &&
-        store
-          .getObjects(s, SUBCLASS_OF, null)
-          .some((superclass) => superclass.termType === "BlankNode") &&
-        !store.countQuads(null, null, s, null) &&
-        !shaped.countQuads(null, target, s, null),
-    );
+  const held = store.getSubjects(target, null, null).filter(
+    (s) =>
+      s.termType === "NamedNode" &&
+      /-(rules|should|may)(-\d+)?$/.test(s.value) &&
+      store
+        .getObjects(s, SUBCLASS_OF, null)
+        .some((superclass) => superclass.termType === "BlankNode") &&
+      // A message or a comparison is a note on the class's own rule, not a use of the class.
+      store.countQuads(null, null, s, null) === store.countQuads(null, source, s, null) &&
+      !shaped.countQuads(null, target, s, null),
+  );
   if (!held.length) return undefined;
   const lists = store.extractLists();
   const writer = new Writer({
@@ -111,6 +111,7 @@ function withoutRuleClasses(ontology: string, shapes: string): string | undefine
   for (const subject of store.getSubjects(null, null, null)) {
     const used = subject.termType === "BlankNode" && store.countQuads(null, null, subject, null);
     if (used || gone.has(subject.value)) continue;
+    if (store.getObjects(subject, source, null).some((of) => gone.has(of.value))) continue;
     // Such as "these classes share no members", which nothing points to.
     const as = subject.termType === "BlankNode" ? DataFactory.blankNode(`b${loose++}`) : subject;
     for (const quad of store.getQuads(subject, null, null, null))

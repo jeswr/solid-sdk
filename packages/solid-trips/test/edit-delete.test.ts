@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -198,7 +199,11 @@ describe("bookings in use", () => {
   it("reads the trips again, so it sees what another tab put there", async () => {
     const { store } = await fixture();
     const [one, two] = [await store.addReservation(input), await store.addReservation(input)];
-    await store.saveTrip({ ...trip, reservations: [one.id] });
+    const first = await store.saveTrip({ ...trip, reservations: [one.id] });
+    expect(await store.bookingLinks()).toEqual({
+      trips: new Map([[one.id, [first.id.split("#")[0]]]]),
+      complete: true,
+    });
     expect(await store.bookingsInUse()).toEqual({ ids: new Set([one.id]), complete: true });
     await store.saveTrip({ ...trip, id: "pending:two", reservations: [two.id] });
     expect((await store.bookingsInUse()).ids).toEqual(new Set([one.id, two.id]));
@@ -261,4 +266,30 @@ describe("deleting a trip", () => {
     };
     await expect(store.deleteTrip(saved)).rejects.toThrow(UnconfirmedWriteError);
   });
+});
+
+it("restricts existing trip writes and deletes to the trip's own document", async () => {
+  const { store, storage } = await fixture();
+  const item = await store.addReservation(input);
+  const wrong = { ...trip, id: item.id, etag: item.etag };
+  const remove = vi.spyOn(storage, "delete");
+  const write = vi.spyOn(storage, "write");
+  await expect(store.saveTrip(wrong)).rejects.toThrow();
+  await expect(store.deleteTrip(wrong)).rejects.toThrow();
+  expect(remove).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  const base = `${root}trips/reservations/`;
+  for (const name of [
+    "a.acl",
+    "a.acr",
+    "a.meta",
+    "a?extra",
+    "a%2fb",
+    "%2eacl",
+    "x%5Cz",
+    "a%252fb",
+  ]) {
+    expect(store.owns({ id: `${base}${name}#it` })).toBe(false);
+    expect(store.ownsTicket(`${root}trips/tickets/${name}`)).toBe(false);
+  }
 });

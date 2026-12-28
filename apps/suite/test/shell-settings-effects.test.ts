@@ -237,13 +237,25 @@ describe("command palette sources", () => {
     const raw = JSON.stringify([
       { title: "Plan", href: "/docs/d/abc", viewedAt: "2026-12-01T10:00:00.000Z" },
       { title: "Settings", href: "/settings/storage", viewedAt: "2026-12-01T09:00:00.000Z" },
-      { title: "Drive", href: "/drive", viewedAt: "2026-12-01T08:00:00.000Z" },
+      { title: "My Drive", href: "/drive/my", viewedAt: "2026-12-01T08:00:00.000Z" },
+      { title: "Tasks · Solid Suite", href: "/tasks", viewedAt: "2026-12-01T07:00:00.000Z" },
     ]);
+    // Not Tasks: a page with only its app's name is in the palette already, under "Go to".
     expect(paletteRecentItems(raw)).toEqual([
       { id: "/docs/d/abc", title: "Plan", href: "/docs/d/abc", app: "docs" },
-      { id: "/drive", title: "Drive", href: "/drive", app: "drive" },
+      { id: "/drive/my", title: "My Drive", href: "/drive/my", app: "drive" },
     ]);
-    expect(paletteRecentItems(raw, 1)).toHaveLength(1);
+    expect(paletteRecentItems(raw, undefined, 1)).toHaveLength(1);
+    // Nor the page that is open.
+    const decks = ["one", "two"].map((deck) => ({
+      title: "Launch",
+      href: `/slides?deck=${deck}`,
+      viewedAt: "2026-12-01T10:00:00.000Z",
+    }));
+    expect(paletteRecentItems(JSON.stringify(decks), "/slides?deck=one")).toEqual([
+      { id: "/slides?deck=two", title: "Launch", href: "/slides?deck=two", app: "slides" },
+    ]);
+    expect(paletteRecentItems(raw, "/docs/d/abc").map(({ id }) => id)).toEqual(["/drive/my"]);
     expect(paletteRecentItems(null)).toEqual([]);
   });
   it("builds create actions that navigate to real routes", () => {
@@ -251,33 +263,55 @@ describe("command palette sources", () => {
     const actions = paletteCreateActions(navigate);
     expect(actions.map((action) => action.label)).toEqual([
       "New document",
+      "New spreadsheet",
+      "New presentation",
+      "New form",
+      "New email",
+      "New event",
+      "New contact",
+      "New conversation",
       "New note",
       "New task",
       "Upload file",
       "New folder",
       "New journal entry",
       "New transaction",
+      "New card",
     ]);
-    actions[0]?.run();
+    const run = (label: string) => actions.find((action) => action.label === label)?.run();
+    run("New document");
     expect(navigate).toHaveBeenCalledWith("/docs/new");
-    actions[1]?.run();
+    run("New note");
     expect(navigate).toHaveBeenCalledWith("/notes?create=note");
-    actions[4]?.run();
+    run("New folder");
     expect(navigate).toHaveBeenCalledWith("/drive/my?create=folder");
-    actions[5]?.run();
+    run("New journal entry");
     expect(navigate).toHaveBeenCalledWith("/journal?create=entry");
-    actions[6]?.run();
+    run("New transaction");
     expect(navigate).toHaveBeenCalledWith("/money/transactions?create=transaction");
+    for (const [label, href] of [
+      ["New spreadsheet", "/sheets/new"],
+      ["New presentation", "/slides?create=presentation"],
+      ["New form", "/forms?create=form"],
+      ["New email", "/mail/compose"],
+      ["New event", "/calendar/e/new"],
+      ["New contact", "/contacts/new"],
+      ["New conversation", "/chat/new"],
+      ["New card", "/wallet?view=new"],
+    ] as const) {
+      run(label);
+      expect(navigate).toHaveBeenLastCalledWith(href);
+    }
   });
   it("attaches create links to the matching launcher app only", () => {
     const navigate = vi.fn();
-    const [docs, drive, mail] = withCreateActions(
-      [{ slug: "docs" }, { slug: "drive" }, { slug: "mail" }] as const,
+    const [docs, drive, insights] = withCreateActions(
+      [{ slug: "docs" }, { slug: "drive" }, { slug: "insights" }] as const,
       navigate,
     );
     expect(docs?.create?.map((action) => action.label)).toEqual(["New document"]);
     expect(drive?.create?.map((action) => action.label)).toEqual(["Upload file", "New folder"]);
-    expect(mail).not.toHaveProperty("create");
+    expect(insights).not.toHaveProperty("create");
     docs?.create?.[0]?.onSelect();
     expect(navigate).toHaveBeenCalledWith(createLinks[0]?.href);
   });

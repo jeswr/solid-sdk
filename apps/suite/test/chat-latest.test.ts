@@ -34,18 +34,35 @@ it("summarises a room from one read of its last week: unread, newest message and
   const room = await client.createRoom({ name: "Garden", members: [BOB] });
   await client.send(room.url, "Long ago", at("2026-08-02T09:00:00Z"));
   vi.setSystemTime(NOW);
-  await bob.send(room.url, "Beans are up", at("2026-11-19T09:00:00Z"));
-  const mine = await client.send(room.url, "Lovely", at("2026-11-19T10:00:00Z"));
+  await client.send(room.url, "Lovely", at("2026-11-19T08:00:00Z"));
+  const beans = await bob.send(room.url, "Beans are up", at("2026-11-19T09:00:00Z"));
   const gone = await bob.send(room.url, "Oops", at("2026-11-19T11:00:00Z"));
   await bob.remove(room.url, gone.id);
   const read = vi.spyOn(client, "messages");
   const summaries = await client.roomSummaries([room]);
-  expect(summaries).toEqual({ [room.url]: { unread: 1, latest: mine, older: true } });
+  expect(summaries).toEqual({ [room.url]: { unread: 1, latest: beans, older: true } });
   // The same read the unread count has always used: nothing extra per room.
   expect(read).toHaveBeenCalledTimes(1);
   // A room made this week has no older days to look through.
   const fresh = await client.createRoom({ name: "Fresh", members: [] });
   expect((await client.roomSummaries([fresh]))[fresh.url]).toEqual({ unread: 0, older: false });
+});
+
+it("counts what came before one's own message in the room as read, whoever kept a read position", async () => {
+  vi.setSystemTime(NOW);
+  const room = await client.createRoom({ name: "Garden", members: [BOB] });
+  const beans = await bob.send(room.url, "Beans are up", at("2026-11-20T09:00:00Z"));
+  const unread = async () => (await client.roomSummaries([room]))[room.url]?.unread;
+  // A reply in a thread says nothing about the rest of the room.
+  await client.send(room.url, "Which beans?", {
+    ...at("2026-11-20T09:30:00Z"),
+    inReplyTo: beans.id,
+  });
+  expect(await unread()).toBe(1);
+  await client.send(room.url, "Lovely", at("2026-11-20T10:00:00Z"));
+  expect(await unread()).toBe(0);
+  await bob.send(room.url, "Come and see", at("2026-11-20T11:00:00Z"));
+  expect(await unread()).toBe(1);
 });
 
 it("finds a quiet room's latest message through its newest folders, once", async () => {
@@ -150,6 +167,24 @@ it("finds the newest day up to a date, over a quiet month, year or none at all",
   expect(await client.dayBefore(room.url, new Date("2025-03-30T00:00:00Z"))).toBeNull();
 });
 
+it("finds the oldest day from a date on, in the same way", async () => {
+  vi.setSystemTime(new Date("2025-01-01T09:00:00Z"));
+  const room = await client.createRoom({ name: "Quiet", members: [BOB] });
+  const after = async (day: string) =>
+    (await client.dayAfter(room.url, new Date(`${day}T00:00:00Z`)))?.toISOString().slice(0, 10);
+  expect(await client.dayAfter(room.url, new Date())).toBeNull();
+  await client.send(room.url, "First", at("2025-03-31T09:00:00Z"));
+  await bob.send(room.url, "Second", at("2025-11-20T09:00:00Z"));
+  await client.send(room.url, "Third", at("2026-08-03T09:00:00Z"));
+  vi.setSystemTime(NOW);
+  expect(await after("2020-01-01")).toBe("2025-03-31");
+  expect(await after("2025-03-31")).toBe("2025-03-31");
+  // Nothing more in that month, nor in that writer's year: on to the other member's folder.
+  expect(await after("2025-04-01")).toBe("2025-11-20");
+  expect(await after("2025-12-31")).toBe("2026-08-03");
+  expect(await client.dayAfter(room.url, new Date("2026-08-04T00:00:00Z"))).toBeNull();
+});
+
 it("matches what a reader sees: chip titles and file names, never the addresses behind them", async () => {
   vi.setSystemTime(NOW);
   const room = await client.createRoom({ name: "Search", members: [] });
@@ -171,4 +206,20 @@ it("knows a name once it has been read, and one's own from the start", async () 
   expect(client.knownName(BOB)).toBeUndefined();
   const name = await client.profile(BOB);
   expect(client.knownName(BOB)).toBe(name);
+});
+
+it("keeps a deleted reply in its thread", async () => {
+  vi.setSystemTime(NOW);
+  const room = await client.createRoom({ name: "Garden", members: [] });
+  const root = await client.send(room.url, "Beans are up", at("2026-11-20T09:00:00Z"));
+  const reply = await client.send(room.url, "Lovely", {
+    ...at("2026-11-20T10:00:00Z"),
+    inReplyTo: root.id,
+  });
+  await client.remove(room.url, reply.id);
+  const { messages } = await client.messages(room.url);
+  expect(messages.find(({ id }) => id === reply.id)).toMatchObject({
+    deleted: true,
+    inReplyTo: root.id,
+  });
 });

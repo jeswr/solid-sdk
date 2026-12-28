@@ -21,6 +21,8 @@ import {
   type ConversationTurn,
   decisionCovers,
   digestOf,
+  dueTime,
+  type Repeat,
   recordToTurtle,
   type Transmission,
 } from "@jeswr/agent-model";
@@ -29,6 +31,7 @@ import { storyDates } from "../../../lib/demo-pod/story/facts";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { accountBinding, readAccountSettings } from "./accounts";
 import { readArchive } from "./archive";
+import { messageWords } from "./attachments";
 import { plainText } from "./chips";
 import { type AgentClient, ConflictError } from "./client";
 import { nextTurnNumber, TURN_TEXT_LIMIT } from "./conversation";
@@ -57,6 +60,7 @@ import {
   readProposals,
   readTurns,
 } from "./readers";
+import { canRepeat, readRepeats } from "./repeats";
 import { agentStatus } from "./status";
 import { createAgentVerifier } from "./verify";
 
@@ -77,6 +81,8 @@ const ACCOUNT = "gmail";
 const SEND = `${AGENT}SendMessage`;
 /** How much of a message is repeated above its answer, when several are answered at once. */
 const QUOTE = 80;
+/** How an answer that comes by itself begins. */
+const AGAIN = "You asked me to answer this again today:";
 const shorten = (text: string, limit: number) =>
   text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text;
 const DEMO_NOTE = "This is a demo, so nothing left your browser.";
@@ -367,6 +373,10 @@ export function createDemoRuntime({
    */
   async function respond(turn: ConversationTurn, unanswered: ReadonlySet<string>) {
     const state = await requests();
+    if (turn.attachments?.length)
+      return {
+        text: "I'm the demo's agent and follow fixed rules, so I can't look at pictures or files. An agent of your own can: it reads pictures, PDFs and text files. Send me the words on their own and I'll answer those.",
+      };
     const own = requestId(turn);
     const replaced = state.proposals.find(({ id }) => id === own)?.intent.parameters.replaces;
     const earlier = state.proposals.filter(({ id }) => !unanswered.has(id));
@@ -417,7 +427,7 @@ export function createDemoRuntime({
     return turns
       .map((turn, index) => {
         const text = texts[index] as string;
-        return `“${shorten(plainText(turn.text).trim().replace(/\s+/g, " "), QUOTE)}”\n${text.length > room ? shorten(plainText(text), room) : text}`;
+        return `“${shorten(plainText(messageWords(turn)).trim().replace(/\s+/g, " "), QUOTE)}”\n${text.length > room ? shorten(plainText(text), room) : text}`;
       })
       .join("\n\n");
   }
@@ -467,6 +477,31 @@ export function createDemoRuntime({
       if (!isOwners(last) && (await writeTurn(conversation, last, text, refersTo))) return true;
       if (await halted()) return false;
     }
+  }
+  /** Answer a question again when its time has come, once for each time. */
+  async function repeat(entry: Repeat): Promise<void> {
+    const due = dueTime(entry, now());
+    const { conversation, question, owner } = entry;
+    if (!due || owner !== session.webId) return;
+    const done = (turn: ConversationTurn) =>
+      turn.text.startsWith(AGAIN) && dueTime(entry, new Date(turn.createdAt)) === due;
+    const slug = resourceSlug(conversation) as string;
+    const turns = loadedRecords(await readTurns(client, slug));
+    const asked = turns.find(({ id }) => id === question);
+    if (!asked || !isOwners(asked) || !canRepeat(asked) || turns.some(done)) return;
+    // Another message at that address isn't the one that was chosen.
+    if (entry.questionDigest !== undefined && entry.questionDigest !== digestOf(asked)) return;
+    // Named after its time as well, so that a request from an earlier day is not taken for this one.
+    const turn = {
+      ...asked,
+      id: `${asked.id}#${due}`,
+      createdAt: now().toISOString(),
+      refersToProposal: [],
+    };
+    const { text, request } = await respond(turn, new Set([requestId(turn)]));
+    if (await halted()) return;
+    const words = shorten(plainText(messageWords(asked)).trim().replace(/\s+/g, " "), QUOTE);
+    await say(conversation, `${AGAIN} “${words}”\n\n${text}`, request ? [request] : [], done);
   }
   /** What became of a request. */
   async function announce(proposal: ActionProposal, since: string, text: string): Promise<void> {
@@ -641,6 +676,7 @@ export function createDemoRuntime({
     async pass(): Promise<void> {
       if (await halted()) return;
       for (const conversation of await conversations()) await answer(conversation);
+      for (const entry of await readRepeats(client)) await repeat(entry);
       const state = await requests();
       if (!state.complete) return;
       await syncLedgerHead(client);

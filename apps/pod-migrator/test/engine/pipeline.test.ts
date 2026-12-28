@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+
 import { describe, expect, it } from "vitest";
 import {
   executeMigration,
@@ -6,6 +7,7 @@ import {
   MigrationAborted,
   planMigration,
 } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { ownerPolicy } from "../../src/engine/policy.js";
 import { acl, grant, pods, policy, resolve, stranger } from "./helpers.js";
 
@@ -180,7 +182,7 @@ describe("migration with an independently enforcing LDP server", () => {
       expect(result.copied.sort()).toEqual([`${target.root}notes/a`, `${target.root}notes/deep/b`]);
       expect(result.skipped).toContainEqual({
         url: item?.resourceUrl,
-        reason: "Already at the destination; kept as it is",
+        reason: reasons.already,
       });
       expect(target.access.get(target.acl(`${target.root}notes/`))).toEqual(before);
       expect(result.aclWritten).not.toContain(target.acl(`${target.root}notes/`));
@@ -197,16 +199,23 @@ describe("migration with an independently enforcing LDP server", () => {
       expect(result.copied).toEqual([]);
     });
 
-    it("refuses before any write when the folder is open to more people than its new files", async () => {
-      const { target, sides } = await existing("wac");
+    it("copies private files into a folder others can read, showing only their names", async () => {
+      const { source, target, sides } = await existing("wac");
       const folder = `${target.root}notes/`;
       const open = policy(grant(undefined, { appliesTo: "both" }));
       target.setAcl(folder, await acl(target, folder, open));
+      target.afterWrite = async (url) => {
+        // Whatever a stranger can open at this moment is empty.
+        if (url.startsWith(folder) && (await target.permissions(url)).size)
+          expect(target.data.get(url)?.bytes ?? new Uint8Array()).toHaveLength(0);
+      };
       const plan = await planMigration(sides);
-      expect(() => finalizePlan(plan, resolve(plan, { "target-exists": "per-resource" }))).toThrow(
-        "widens",
-      );
-      expect(target.requests.some((request) => request.method === "PUT")).toBe(false);
+      const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+      expect(result.failed).toEqual([]);
+      expect(result.verified).toBe(true);
+      const files = [...source.data.keys()].filter((url) => !url.endsWith("/"));
+      expect(result.copied).toHaveLength(files.length);
+      for (const url of result.copied) expect((await target.permissions(url)).size).toBe(0);
     });
 
     it("refuses when the folder is opened up between the review and the run", async () => {
@@ -229,13 +238,13 @@ describe("migration with an independently enforcing LDP server", () => {
       "acp",
     ] as const)("open to people the source folder is not (%s)", (system) => {
       const reader = grant([[{ kind: "agent", webId: stranger }]]);
-      it("asks before file names become visible, and suggests leaving it out", async () => {
+      it("asks before file names become visible, and suggests copying", async () => {
         const { target, sides } = await existing(system);
         const folder = `${target.root}notes/`;
         target.setAcl(folder, await acl(target, folder, policy(reader)));
         const plan = await planMigration(sides);
         const item = plan.report.find((entry) => entry.kind === "target-exists");
-        expect(item).toMatchObject({ recommended: "skip", widerFolder: true });
+        expect(item).toMatchObject({ recommended: "per-resource", widerFolder: true });
         const choices = resolve(plan, { "target-exists": "per-resource" });
         const result = await executeMigration(finalizePlan(plan, choices), sides);
         expect(result.verified).toBe(true);
@@ -337,7 +346,7 @@ describe("migration with an independently enforcing LDP server", () => {
       target.setAcl(file, await acl(target, file, policy(grant())));
       const plan = await planMigration(sides);
       expect(plan.report.find((entry) => entry.resourceUrl.endsWith("notes/a"))).toMatchObject({
-        recommended: "skip",
+        recommended: "per-resource",
       });
       expect(() => finalizePlan(plan, resolve(plan))).not.toThrow();
     });

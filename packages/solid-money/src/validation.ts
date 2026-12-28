@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { sanitizeText } from "@jeswr/model-runtime";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
-import type { Money, Range, Transaction } from "./types.js";
-import { parseDate } from "./values.js";
+import type { Money, Range, Transaction, TransactionPart } from "./types.js";
+import { addAmounts, compareAmounts, parseDate } from "./values.js";
 
 /**
  * True when `value` still has visible text after the generated writers strip
@@ -56,6 +57,26 @@ export function validateTransaction(value: Transaction): void {
     value.creditAccount,
   ])
     if (optional !== undefined) iri(optional);
+  if (value.parts !== undefined) validateParts(value, value.parts);
+}
+/** Parts stand for the whole payment, so they must be exactly it, and its only categories. */
+function validateParts(value: Transaction, parts: readonly TransactionPart[]): void {
+  for (const part of parts) {
+    validateMoney({ amount: part.amount, currency: value.currency });
+    if (part.category !== undefined) iri(part.category);
+  }
+  const sign = compareAmounts(value.amount, "0");
+  if (
+    value.category !== undefined ||
+    value.brokenParts !== undefined ||
+    parts.length < 2 ||
+    parts.some((part) => compareAmounts(part.amount, "0") !== sign || sign === 0) ||
+    compareAmounts(
+      parts.reduce((sum, part) => addAmounts(sum, part.amount), "0"),
+      value.amount,
+    ) !== 0
+  )
+    throw new TypeError("The parts of a transaction must add up to it");
 }
 /** False for a listed record that holds links the read could not show; it is read-only. */
 export function isTransactionWritable(value: Transaction): boolean {

@@ -129,9 +129,12 @@ export function sampleRuns(now: Date): SampleRun[] {
   }
   return runs;
 }
-/** A closed loop of the asked length, with bends, hills and an uneven pace. */
-export function runGpx({ name, start, km, place, pace }: SampleRun): string {
-  const count = Math.round(km * 30);
+/**
+ * A closed loop of the asked length, with bends, hills and an uneven pace. A point about every
+ * 60 m still draws a smooth line.
+ */
+export function runGpx({ name, start, km, place, pace }: SampleRun, pointsPerKm = 16): string {
+  const count = Math.round(km * pointsPerKm);
   const [first, second, third] = place.bends;
   const shape = Array.from({ length: count + 1 }, (_, index) => {
     const turn = (index / count) * 2 * Math.PI;

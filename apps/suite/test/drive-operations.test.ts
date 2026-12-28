@@ -1,5 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+
+import { buildDocument, docContainerUrls, serializeTurtle } from "@jeswr/solid-docs";
 import { DataFactory, Parser, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -34,9 +37,11 @@ import {
   emptyTrashIndex,
   serializeTrashIndex,
   type TrashEntry,
+  trashIndexFrom,
 } from "../src/apps/drive/lib/operations/trash-index";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { buildDemoStory } from "../src/lib/demo-pod/story";
 
 const NOW = Date.UTC(2026, 9, 26, 12);
 const DAY = 86_400_000;
@@ -388,6 +393,169 @@ describe("Drive writes against the demo pod", () => {
 });
 
 describe("app-managed trash against the demo pod", () => {
+  // The previous writer kept the source versions and document pairing, but
+  // did not append the copied file or folder's version when the move finished.
+  async function sourceOnlyRecords(client: DriveClient, entries: TrashEntry[], partial = false) {
+    const current = await client.readRdf(INDEX);
+    if (!current?.etag) throw new Error("Expected the Trash index");
+    const index = trashIndexFrom(current.dataset);
+    for (const entry of entries) {
+      const record = index.record(entry.url);
+      if (partial && entry.original.endsWith(".ttl")) record.status = "partial";
+      if (record.pairedWith)
+        expect(record.sourceVersions.delete(JSON.stringify([entry.url, entry.etag]))).toBe(true);
+      expect(record.sourceVersions.size).toBeGreaterThan(0);
+      for (const version of record.sourceVersions)
+        expect(JSON.parse(version)[0].startsWith(entry.original)).toBe(true);
+    }
+    await client.write(
+      INDEX,
+      await serializeTrashIndex(index),
+      { contentType: "text/turtle", ifMatch: current.etag },
+      { kind: "owner-only" },
+    );
+  }
+
+  it("restores documents, spreadsheets, presentations, files and folders recorded with source versions alone", async () => {
+    const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(NOW) });
+    const client = createSolidDriveClient({
+      storageUrl: DEMO_ROOT,
+      webId: DEMO_WEBID,
+      fetch: pod.fetch,
+    });
+    const doc = `${DEMO_ROOT}docs/harbour-map-brief.ttl`;
+    const tree = docContainerUrls(doc).container;
+    const book = `${DEMO_ROOT}sheets/harbour-map-budget/`;
+    const deck = `${DEMO_ROOT}slides/sample-garden.ttl`;
+    const folder = `${DRIVE}Archive/`;
+    const image = `${tree}assets/chart.png`;
+    expect(
+      (
+        await pod.fetch(image, {
+          method: "PUT",
+          body: "chart",
+          headers: { "content-type": "image/png" },
+        })
+      ).ok,
+    ).toBe(true);
+    const originals = [doc, tree, book, deck, NOTES, folder];
+    const files = [
+      doc,
+      image,
+      `${book}workbook.json`,
+      `${book}index.ttl`,
+      deck,
+      NOTES,
+      `${folder}Library%20signs/Hand-over%20notes.md`,
+    ];
+    const contents = () =>
+      Promise.all(
+        files.map(async (url) => {
+          const response = await pod.fetch(url);
+          expect(response.status, url).toBe(200);
+          return response.arrayBuffer();
+        }),
+      );
+    const before = await contents();
+    const items = await Promise.all(originals.map((url) => client.stat(url)));
+    const moved = await trashItems(client, DRIVE, items, { webId: DEMO_WEBID });
+    expect(moved.failed).toEqual([]);
+    await sourceOnlyRecords(client, moved.done);
+    for (const url of originals) expect(pod.has(url), url).toBe(false);
+    const entries = await listTrash(client, DRIVE);
+    expect(entries).toHaveLength(originals.length);
+    // Selecting the document also recovers its companion folder.
+    const restored = await restoreItems(
+      client,
+      DRIVE,
+      entries.filter(({ original }) => original !== tree),
+    );
+    expect(restored.failed).toEqual([]);
+    expect(restored.done.map(({ url }) => url).sort()).toEqual(originals.sort());
+    expect(await contents()).toEqual(before);
+    expect(await listTrash(client, DRIVE)).toEqual([]);
+  });
+
+  it.each([
+    "snapshot",
+    "folder",
+    "discovered snapshot",
+    "refreshed pair",
+    "older snapshot selected before a change",
+    "older partial snapshot selected before a change",
+    "while restoring",
+    "no version",
+    "weak version",
+    "changed selection",
+  ])("checks both versions of a document before returning either part (%s)", async (part) => {
+    const url = `${DEMO_ROOT}docs/brief.ttl`;
+    const layout = docContainerUrls(url);
+    const snapshot = (title: string) =>
+      serializeTurtle(buildDocument(url, { title, updateLog: layout.updateLog }));
+    const pod = createDemoPod({
+      root: DEMO_ROOT,
+      seed: [
+        { path: "docs/brief.ttl", body: await snapshot("Brief"), contentType: "text/turtle" },
+        { path: "docs/brief/assets/chart.png", body: "chart", contentType: "image/png" },
+      ],
+    });
+    const client = createSolidDriveClient({ storageUrl: DEMO_ROOT, fetch: pod.fetch });
+    const { done, failed } = await trashItems(
+      client,
+      DRIVE,
+      [await client.stat(url), await client.stat(layout.container)],
+      { webId: DEMO_WEBID },
+    );
+    expect(failed).toEqual([]);
+    const [file, folder] = done;
+    if (!file || !folder) throw new Error("Expected a document and its folder");
+    const target = part === "folder" ? `${folder.url}more.txt` : file.url;
+    const body = part === "folder" ? "More" : await snapshot("Other");
+    const replace = () =>
+      pod.fetch(target, {
+        method: "PUT",
+        body,
+        headers: {
+          "content-type": part === "folder" ? "text/plain" : "text/turtle",
+        },
+      });
+    const older = part.startsWith("older ");
+    if (older) await sourceOnlyRecords(client, done, part.includes("partial"));
+    const selection = older ? await listTrash(client, DRIVE) : done;
+    if (part === "while restoring") {
+      const write = client.write;
+      // A second writer arrives as Drive reserves the two destinations.
+      client.write = async function (...args) {
+        const result = await write.apply(this, args);
+        if (args[0] === INDEX) await replace();
+        return result;
+      };
+    } else expect((await replace()).ok).toBe(true);
+    if (["no version", "weak version", "changed selection"].includes(part)) {
+      const stat = client.stat;
+      client.stat = async function (url, options) {
+        if (url !== file.url) return stat.call(this, url, options);
+        const { etag: _etag, ...current } = await stat.call(this, url);
+        if (part === "no version") return current;
+        return { ...current, etag: part === "weak version" ? 'W/"version"' : '"other"' };
+      };
+    }
+    const selected =
+      part === "discovered snapshot"
+        ? [folder]
+        : part === "refreshed pair"
+          ? await listTrash(client, DRIVE)
+          : selection;
+    const result = await restoreItems(client, DRIVE, selected);
+    expect(result.done).toEqual([]);
+    expect(result.failed).toHaveLength(2);
+    expect(pod.has(url)).toBe(false);
+    expect(pod.has(layout.container)).toBe(false);
+    expect(await (await pod.fetch(target)).text()).toBe(body);
+    expect(await (await pod.fetch(`${folder.url}assets/chart.png`)).text()).toBe("chart");
+    expect(await listTrash(client, DRIVE)).toHaveLength(2);
+  });
+
   it("moves to UUID slots, stores PROV metadata, lists newest first and skips malformed dates", async () => {
     const { pod, client, fetch } = await setup();
     expect(await listTrash(client, DRIVE)).toEqual([]);
@@ -591,6 +759,10 @@ describe("app-managed trash against the demo pod", () => {
     const oldest = await trashOne(client, NOTES, NOW - 32 * DAY);
     const old = await trashOne(client, `${DRIVE}data.ttl`, NOW - 31 * DAY);
     const boundary = await trashOne(client, `${DRIVE}Photos/hills.png`, NOW - 30 * DAY);
+    expect(await purgeExpired(client, DRIVE, { now: new Date(Number.NaN) })).toEqual({
+      done: [],
+      failed: [],
+    });
     expect(await purgeExpired(client, DRIVE, { now: new Date(NOW), limit: 1 })).toEqual({
       done: [{ ...old, verifyHeaders: expect.any(Function) }],
       failed: [],

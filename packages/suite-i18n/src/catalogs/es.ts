@@ -98,7 +98,7 @@ export const es = {
     ends: "El acceso finaliza el",
     profile: "Cargando perfil…",
     selected: "Personas seleccionadas",
-    added: "Se añadió a {name}",
+    added: "{name}: selección hecha",
     removed: "Se quitó a {name}",
     duplicate: "Esta persona ya se ha añadido",
     lookup: "Busca contactos o introduce un correo o ID de cuenta",
@@ -172,6 +172,7 @@ export const es = {
       "Los menús y los nombres de las aplicaciones están traducidos. Gran parte del texto de las aplicaciones sigue en inglés. Las fechas y las horas siguen tu idioma.",
     partlyTranslated: "traducción parcial",
     automatic: "Usar idioma del navegador",
+    automaticDevice: "Usar idioma del dispositivo",
     saved: "Guardado",
     visitOnly: "Los cambios solo se guardan para esta visita",
     legacyReview: "Revisa tu plan de legado",
@@ -189,6 +190,8 @@ export const es = {
     followSystem: "Seguir el sistema",
     reduce: "Reducir",
     colours: "Mostrar colores de apps en la barra",
+    weekStart: "La semana empieza el",
+    appWeek: "Usar el ajuste de cada aplicación",
     timeFormat: "Formato de hora",
     timeSystem: "Predeterminado del sistema",
     time12: "12 horas",
@@ -325,6 +328,36 @@ export const es = {
     retry: "Reintentar",
     close: "Cerrar",
   },
+  picker: {
+    title:
+      "{kind, select, pictures {Añadir imágenes} picture {Añadir una imagen} files {Añadir archivos} other {Añadir un archivo}}",
+    description: "Elige desde este dispositivo, {drive} o {photos}.",
+    device: "Este dispositivo",
+    search: "Buscar en {place}",
+    recent: "Recientes",
+    folder: "Todos los archivos",
+    openFolder: "Carpeta {name}",
+    more: "Mostrar más",
+    add: "{count, plural, =0 {Añadir} one {Añadir # elemento} other {Añadir # elementos}}",
+    chosen: "{count, plural, one {# elegido} other {# elegidos}}",
+    adding: "Añadiendo {name}…",
+    failed: "No se pudo añadir {name}. Inténtalo de nuevo.",
+    unreadable: "No se pudo abrir {place}.",
+    offline: "No tienes conexión. Aún puedes elegir desde este dispositivo.",
+    tooLarge: "{name} es demasiado grande. El máximo es {size}.",
+    type: "{name} es un tipo de archivo que no se puede usar aquí.",
+    hidden:
+      "{count, plural, one {# archivo no se puede usar aquí.} other {# archivos no se pueden usar aquí.}}",
+    noFiles: "No hay archivos que mostrar aquí.",
+    noPhotos: "No hay fotos que mostrar aquí.",
+    noMatch: "No se encontró nada para «{query}».",
+    documents:
+      "Los documentos, las hojas de cálculo y las presentaciones se añaden como archivos de Word, Excel y PowerPoint. La búsqueda los encuentra por su nombre.",
+    incomplete:
+      "{name} se ha añadido sin algunas de sus imágenes o dibujos. Abre el archivo para ver qué falta.",
+    openFirst:
+      "Una parte de {name} solo se calcula mientras está abierta. Ábrela en Sheets, descárgala allí y añade después el archivo.",
+  },
   signin: {
     signingOut: "Terminando de cerrar sesión…",
     storage: {
@@ -337,6 +370,12 @@ export const es = {
       unavailable: "El inicio de sesión no está disponible aquí. Inténtalo de nuevo.",
       "issuer-not-authorized":
         "Esa cuenta no confía en este proveedor. Prueba con tu propio proveedor o tu WebID.",
+      "provider-unconfirmed":
+        "Ese proveedor no confirmó que el inicio de sesión fuera suyo, así que lo detuvimos. Elige otro proveedor o pide a ese que actualice su software.",
+      "provider-mismatch":
+        "Otro proveedor respondió a este inicio de sesión, así que lo detuvimos. Comprueba la dirección de tu proveedor e inténtalo de nuevo.",
+      "provider-unsupported":
+        "Ese proveedor no admite el inicio de sesión protegido que necesita esta aplicación. Elige otro proveedor.",
       "ambiguous-issuer":
         "Tu WebID indica varios proveedores. Introduce la dirección de tu proveedor para continuar.",
       cancelled: "Se canceló el inicio de sesión.",
@@ -351,6 +390,8 @@ export const es = {
         "Demasiados intentos de desbloqueo. Desbloquea el dispositivo con su código y vuelve a intentarlo.",
       "storage-full":
         "Este dispositivo guarda demasiados inicios de sesión. Cierra la sesión de esta cuenta y vuelve a iniciarla.",
+      "profile-closed":
+        "El perfil de esta cuenta no es público, así que no pudimos iniciar sesión. Las aplicaciones y los servidores necesitan poder leerlo. Quien gestiona tu servicio de pods puede volver a abrirlo.",
       "no-storage":
         "Esta cuenta no indica dónde está su pod. Pide a tu proveedor de pods que añada tu almacenamiento a tu perfil e inténtalo de nuevo.",
       "invalid-identity":

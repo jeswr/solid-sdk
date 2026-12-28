@@ -38,7 +38,7 @@ const MEANS: readonly (readonly [said: RegExp, heading: RegExp])[] = [
   [/\b(?:left|remaining|remains?|unspent)\b/gu, /\b(?:left|remaining|remains|balance)\b/iu],
   [
     /\bhow much (?:is|are|was|were)\b|\b(?:prices?|priced|costs?|expensive|cheap|cheaper|cheapest|dearer|dearest|pay|sell(?:s|ing)?|sold|charg(?:e|ing))\b/gu,
-    /\b(?:price|cost|amount)\b/iu,
+    /\b(?:price|cost|amount)\b(?! paid)|^total$/iu,
   ],
   [/\bopen(?:s|ing|ed)?(?: (?:hours|times))?\b/gu, /^(?:opens?|opening|open from)\b/iu],
   [
@@ -423,11 +423,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   }
   // "How many hours did I do?", when each person has a row.
   const isMine = /\b(?:i|my|me)\b/u.test(full);
-  if (
-    !picked &&
-    isMine &&
-    isPeople(sheet.columns[sheet.label[0] as number] as Column, sheet, corpus)
-  ) {
+  if (!picked && isMine && isPeople(sheet.columns[sheet.label[0] as number], sheet, corpus)) {
     const mine = rows.filter(({ labelStems }) => me && labelStems.includes(me));
     if (mine.length) {
       rows = mine;
@@ -1118,7 +1114,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     }
     // "Who still owes money?": the rows are people, with something above nothing.
     const [column] = numeric(columns);
-    if (!column || !isPeople(sheet.columns[sheet.label[0] as number] as Column, sheet, corpus))
+    if (!column || !isPeople(sheet.columns[sheet.label[0] as number], sheet, corpus))
       return undefined;
     says(/\b(?:money|anything|still)\b/gu);
     const found = plain.filter((row) => (numberIn(row.cells[column.at]) ?? 0) > 0);
@@ -1225,6 +1221,17 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   }
   if (rows.length > 12) return undefined;
   const shown = columns.length ? columns : others;
+  /** "INV-2 (Boiler repair)": the cell that says it is what was asked for, beside a number. */
+  const what = (row: Row) => {
+    if (!/\d/u.test(row.label)) return "";
+    const missing = need.filter((term) => !row.labelStems.includes(term));
+    const column = others.find((other) => {
+      const own = other.holds === "text" && !shown.includes(other) ? cell(row, other) : "";
+      const said = stems(own);
+      return own.length < 60 && missing.some((term) => said.includes(term));
+    });
+    return column ? ` (${cell(row, column)})` : "";
+  };
   const [one] = rows as [Row];
   // "How much water since the fifth reading?" is what came after it.
   if (/\bsince\b/u.test(full)) {
@@ -1269,7 +1276,28 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const text = labelled(one, shown);
     if (!text) return undefined;
     const number = shown.length === 1 ? numberIn(one.cells[(shown[0] as Column).at]) : undefined;
-    return finish("fact", `${stated} for ${name(one)}: ${text}.`, number);
+    // Another row has the same name, so what tells them apart has to be said: "Ecology (Essay plan)".
+    const alike = sheet.rows.filter(({ label, total }) => label === one.label && !total);
+    const more = sheet.rows.filter((row) => row !== one && !row.total);
+    const which = sheet.columns
+      .filter(
+        ({ at }) =>
+          !sheet.label.includes(at) &&
+          !shown.some((column) => column.at === at) &&
+          /^\p{L}/u.test(one.cells[at] ?? "") &&
+          new Set(sheet.rows.map((row) => row.cells[at])).size === sheet.rows.length,
+      )
+      .map(({ at }) => clean(one.cells[at] ?? "", 60));
+    const apart =
+      which[0] &&
+      more.length &&
+      (alike.length > 1 ||
+        more.some(({ label }, at) =>
+          more.some((row, other) => other !== at && row.label === label),
+        ))
+        ? ` (${which[0]})`
+        : what(one);
+    return finish("fact", `${stated} for ${name(one)}${apart}: ${text}.`, number);
   }
   if (filters.length && !columns.length)
     return finish(
@@ -1279,7 +1307,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   // A row with nothing there is no answer.
   const parts = rows
     .filter((row) => !columns.length || labelled(row, shown))
-    .map((row) => `${name(row)}, ${labelled(row, shown)}`);
+    .map((row) => `${name(row)}${what(row)}, ${labelled(row, shown)}`);
   return finish("list", `${stated.replace(/,$/u, "")}${on}: ${parts.join("; ")}.`);
 }
 const same = (one: string, two: string) => stems(one).join(" ") === stems(two).join(" ");
@@ -1289,7 +1317,8 @@ const isPerson = (name: string, { corpus }: Pick<Context, "corpus">) =>
 
 const people = new WeakMap<Corpus, WeakMap<Column, boolean>>();
 /** Whether nearly all of a column's cells are people that the pod knows, or the owner. */
-function isPeople(column: Column, { rows }: Sheet, corpus: Corpus): boolean {
+function isPeople(column: Column | undefined, { rows }: Sheet, corpus: Corpus): boolean {
+  if (!column) return false;
   if (WHO.test(column.name)) return column.holds === "text";
   const known = people.get(corpus) ?? new WeakMap<Column, boolean>();
   people.set(corpus, known);
@@ -1427,4 +1456,8 @@ const at = ({ start, end }: Token) => new RegExp(`(?<=^.{${start}}).{${end - sta
 /** A question that says which spreadsheet it is about. */
 export const namedSheet: Answerer = (context) => answer(context, true);
 /** A question whose every word is in one row, or in the headings of a spreadsheet. */
-export const cells: Answerer = (context) => answer(context, false);
+export const cells: Answerer = (context) =>
+  // "Did Maya find a flat?" is about the finding, which no row of costs has.
+  /^(?:did|has|have) .+ (?:find|found)\b/u.test(context.reading.full)
+    ? undefined
+    : answer(context, false);

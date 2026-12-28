@@ -22,8 +22,8 @@
 // unauthenticated global fetch and stays independent of the sign-in flow.
 
 import { RdfFetchError } from '@jeswr/fetch-rdf';
-import { ContainerDataset } from '@solid/object';
-import { DataFactory } from 'n3';
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { listedResources } from '@jeswr/pod-access';
 import { type Photo, parsePhoto } from '../photos/photograph.js';
 import { freshRdf } from '../pod/rdf.js';
 
@@ -136,11 +136,9 @@ export async function listGallery(
     throw error;
   }
 
-  const container = new ContainerDataset(containerDataset, DataFactory).container;
   const folders: FolderEntry[] = [];
   const photoUrls: string[] = [];
-  for (const child of container?.contains ?? []) {
-    if (child.id === url) continue; // the container's self-description
+  for (const child of listedResources(containerDataset, url)) {
     // The listing is pod data: a container the user can read but does not control could
     // list any URL. Only its own direct children are read (with the session fetch) or
     // offered as navigation targets.

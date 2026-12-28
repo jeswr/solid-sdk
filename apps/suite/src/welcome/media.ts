@@ -1,4 +1,7 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { createI18n, type Translator } from "@jeswr/suite-i18n";
+import { messages } from "./messages";
 export interface MediaEntry {
   id: string;
   title: string;
@@ -53,7 +56,10 @@ export function parseManifest(value: unknown): MediaManifest {
   return { videos: { tour: entry(videos.tour), feedback: entry(videos.feedback) }, clips };
 }
 export const mediaUrl = (file: string) => `/media/${file}`;
-export const durationLabel = (seconds: number) =>
+export const durationLabel = (
+  seconds: number,
+  t: Translator<typeof messages.english> = createI18n({ english: messages.english }).t,
+) =>
   seconds < 90
-    ? `${Math.max(1, Math.round(seconds))} seconds`
-    : `${Math.round(seconds / 60)} minutes`;
+    ? t("seconds", { count: Math.max(1, Math.round(seconds)) })
+    : t("minutes", { count: Math.round(seconds / 60) });

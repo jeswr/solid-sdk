@@ -6,8 +6,15 @@
  */
 import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH } from "@jeswr/agent-memory/contract";
 import type { ActionProposal } from "@jeswr/agent-model";
+import { asksAnother } from "./another-answer";
 import { plainText } from "./chips";
-import { type Addition, additionIn, asksReminder, type Unclear } from "./demo-additions";
+import {
+  type Addition,
+  additionIn,
+  asksReminder,
+  asksShopping,
+  type Unclear,
+} from "./demo-additions";
 import {
   DEMO_CONTACTS,
   type DemoPerson,
@@ -89,6 +96,8 @@ const ADDITIONS: Record<Addition["kind"] | Unclear, string> = {
     "I can't set up something that repeats in this demo. Tasks and Calendar can: open one of them and choose how often.",
   several: "I can only take one at a time in this demo. Ask me for one, and then the next.",
 };
+const NO_SHOPPING_LIST =
+  "I can't open your shopping list in this demo, so here is a task instead. Check it, then press Add to Tasks.";
 const NO_REMINDERS =
   "I can't set reminders in this demo, but a task with a date shows up when you ask me what's on. Check this one, then press Add to Tasks.";
 const ONE_AT_A_TIME =
@@ -525,10 +534,13 @@ async function fromPod(text: string, k: DemoKnowledge): Promise<DemoReply> {
     text: `${answer.text}${sources.length ? `\n\n${bullets(sources)}` : ""}${keptInMind(facts)}`,
   };
 }
+const SAME_ANSWER =
+  "I'm the demo agent. My answers come from fixed rules, so I would only say the same again. An agent that you run yourself can answer in another way, shorter or in more detail.";
 const lead = (text: string, command: string) => text.slice(command.length).trim();
 /** Answer one message from the owner. */
 export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoReply> {
   let text = message.trim();
+  if (asksAnother(text)) return { text: SAME_ANSWER };
   if (/^\/remember(?=\s|$)/i.test(text)) return remember(lead(text, "/remember"));
   if (/^change\s*:/i.test(text)) return change(text.slice(text.indexOf(":") + 1), k.changing);
   const proposing = /^\/propose(?=\s|$)/i.test(text);
@@ -542,9 +554,9 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
   const addition = proposing ? undefined : additionIn(plainText(text), k.now);
   if (addition) {
     const kind = typeof addition === "string" ? addition : addition.kind;
-    return {
-      text: kind === "task" && asksReminder(plainText(text)) ? NO_REMINDERS : ADDITIONS[kind],
-    };
+    const words = plainText(text);
+    if (kind === "task" && asksShopping(words)) return { text: NO_SHOPPING_LIST };
+    return { text: kind === "task" && asksReminder(words) ? NO_REMINDERS : ADDITIONS[kind] };
   }
   const request = REQUEST.exec(text);
   // "Can you tell Bob I am late?" asks the agent something. The message itself is no question.

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isWithinPodScope } from "@jeswr/guarded-fetch";
@@ -8,17 +9,26 @@ import { buildTask } from "@jeswr/solid-task-model/task";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { createConcurrentMapper } from "../../../../lib/parallel";
-import { ensureContainer, loadChat, loadMemberChat, type MemberReadOptions, saveChat } from "./io";
+import {
+  ChatIoError,
+  ensureContainer,
+  loadChat,
+  loadMemberChat,
+  type MemberReadOptions,
+  saveChat,
+} from "./io";
 import { readableContainers, readRoomLayout } from "./layout";
 import type { ChatMessage } from "./messages";
 import { roomContainer, roomIndex } from "./paths";
-import { ChatNode, NS, readRefs, readText } from "./rdf";
+import { ChatNode, NS, readDate, readRefs, readText } from "./rdf";
 import { httpIri, isoDate, text } from "./validation";
 
-/** What a person's own profile says: their name, and the storages they declare as theirs. */
+/** What a person's own profile says: their name, picture, and the storages they declare as theirs. */
 export interface PersonProfile {
   name: string | undefined;
   storages: string[];
+  /** The address of their picture, which may be anywhere (see `ChatClient.photo`). */
+  photo?: string | undefined;
 }
 export async function loadProfile(
   fetch: typeof globalThis.fetch,
@@ -47,13 +57,22 @@ export async function loadProfile(
     storages: readRefs(document.dataset, webId, `${NS.PIM}storage`).filter((root) =>
       root.endsWith("/"),
     ),
+    photo:
+      readRefs(document.dataset, webId, `${NS.VCARD}hasPhoto`)[0] ??
+      readRefs(document.dataset, webId, `${NS.FOAF}img`)[0],
   };
 }
+/** `modified` is filled with when the pod says each file was last changed. */
 export async function loadRoomFiles(
   fetch: typeof globalThis.fetch,
   room: string,
-  { reader, map = createConcurrentMapper() }: MemberReadOptions,
+  {
+    reader,
+    map = createConcurrentMapper(),
+    modified,
+  }: MemberReadOptions & { modified?: Map<string, string> },
 ): Promise<{ files: string[]; dropped: number }> {
+  if (!reader) throw new ChatIoError(403, null);
   const base = roomContainer(room);
   let layout: Awaited<ReturnType<typeof readRoomLayout>>;
   try {
@@ -64,7 +83,7 @@ export async function loadRoomFiles(
     if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
   }
   let pending: { url: string; root: string; owner: string | undefined }[] = (
-    layout && readableContainers(layout)
+    layout && readableContainers(layout, reader)
   )?.map((member) => ({ ...member, root: member.url })) ?? [
     { url: base, root: base, owner: undefined },
   ];
@@ -93,8 +112,11 @@ export async function loadRoomFiles(
         } else if (
           !new URL(resource.id).pathname.endsWith("/") &&
           !/\.(ttl|acl)$/.test(new URL(resource.id).pathname)
-        )
+        ) {
           files.push(resource.id);
+          const at = readDate(loaded.document.dataset, resource.id, `${NS.DCT}modified`);
+          if (at !== undefined) modified?.set(resource.id, at);
+        }
       }
     });
     pending = next;

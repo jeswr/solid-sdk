@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import {
+  confirmWacProtection,
   discoverWacAcl,
   MEMORY_PURPOSES,
   type MemoryPurpose,
+  removePrivateCopy,
   validateDedicatedWacAcl,
+  writeWithWac,
 } from "@jeswr/pkg-memory";
 import { DataFactory as df, Store } from "n3";
 import { requirePodScopedWriteUrl } from "./auth.js";
@@ -14,6 +17,7 @@ import { MemoryNode, status } from "./memory-context.js";
 import { PodOutput } from "./output.js";
 import { auditContainer, personalAclOptions } from "./personal-data.js";
 import { specialCategories } from "./personal-policy.js";
+import { beginPrivateWrite } from "./pod-operation.js";
 import type { PodConditions, PodPort, PodReadResult } from "./pod-port.js";
 
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -51,7 +55,7 @@ export async function auditSpecialRead(
 
   async function optional(target: string) {
     try {
-      return await output.read(target, { accept: "text/turtle" });
+      return await output.read(target, { accept: "text/turtle", redirect: "error" });
     } catch (error) {
       if (status(error) === 404) return undefined;
       throw error;
@@ -66,12 +70,11 @@ export async function auditSpecialRead(
   async function write(target: string, body: string, cond: PodConditions) {
     const scoped = requirePodScopedWriteUrl({ podRoot: pod.root }, target);
     // Every body comes from serializeBoundedTurtle, which caps UTF-8 output.
-    await pod.write(scoped, encoder.encode(body), "text/turtle", cond);
+    return pod.write(scoped, encoder.encode(body), "text/turtle", cond);
   }
-  async function protect(target: string, inherit: boolean) {
-    let acl: string;
+  async function association(target: string) {
     try {
-      acl = await discoverWacAcl(
+      return await discoverWacAcl(
         { root: pod.root, head: (url) => output.head(url) },
         target,
         personalAclOptions(pod),
@@ -80,16 +83,17 @@ export async function auditSpecialRead(
       // Never expose server URLs or backend errors through an audit denial.
       throw new Error("Audit protection unavailable");
     }
+  }
+  async function protect(target: string, inherit: boolean) {
+    const acl = await association(target);
     const existing = await optional(acl);
-    const cond = condition(existing);
+    let current: Store | undefined;
     if (existing) {
       try {
         if (existing.contentType.split(";")[0]?.trim().toLowerCase() !== "text/turtle")
           throw new Error();
-        validateDedicatedWacAcl(
-          await parseBoundedRdf(decoder.decode(existing.body), "text/turtle", acl),
-          target,
-        );
+        current = await parseBoundedRdf(decoder.decode(existing.body), "text/turtle", acl);
+        validateDedicatedWacAcl(current, target);
       } catch {
         throw new Error("Audit protection unavailable");
       }
@@ -104,7 +108,27 @@ export async function auditSpecialRead(
     for (const mode of ["Read", "Write", "Control"]) grants.push([`${ACL}mode`, ACL + mode]);
     if (inherit) grants.push([`${ACL}default`, target]);
     for (const [predicate, object] of grants) node.terms(predicate).add(df.namedNode(object));
-    await write(acl, serializeBoundedTurtle(dataset), cond);
+    // A replay can verify the existing owner-only rules without replacing them.
+    if (current?.size !== dataset.size || ![...dataset].every((quad) => current.has(quad)))
+      await write(acl, serializeBoundedTurtle(dataset), condition(existing));
+    const confirm = () =>
+      confirmWacProtection(
+        {
+          root: pod.root,
+          head: (url) => output.head(url),
+          read: (url) => output.read(url, { accept: "text/turtle", redirect: "error" }),
+        },
+        target,
+        acl,
+        dataset,
+        personalAclOptions(pod),
+      );
+    try {
+      await confirm();
+    } catch {
+      throw new Error("Audit protection unavailable");
+    }
+    return confirm;
   }
   // Retry compare-and-swap conflicts with a fresh read; never overwrite another call's activity.
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -133,9 +157,15 @@ export async function auditSpecialRead(
         : new Store();
       for (const quad of entry) dataset.addQuad(quad);
       const body = serializeBoundedTurtle(dataset);
-      await protect(url, false);
-      await write(url, body, condition(previous));
-      const persisted = await output.read(url, { accept: "text/turtle" });
+      const confirm = await protect(url, false);
+      const cond = condition(previous);
+      await writeWithWac(
+        () => write(url, body, cond),
+        confirm,
+        previous ? undefined : (ifMatch) => removePrivateCopy(pod, url, ifMatch),
+        beginPrivateWrite,
+      );
+      const persisted = await output.read(url, { accept: "text/turtle", redirect: "error" });
       const verified = await parseBoundedRdf(
         decoder.decode(persisted.body),
         persisted.contentType,

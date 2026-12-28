@@ -1,3 +1,4 @@
+# AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
@@ -800,3 +801,10 @@ ans:WitnessReceiptHeldShape a sh:NodeShape;
     sh:property [ sh:path ans:witnessReceipt; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:GateRecordAttributionShape sh:property awp:RecordedGateRunShape.
+awp:RecordedGateRunShape sh:path awp:recordGateRun;
+    sh:name "recordGateRun";
+    sh:datatype xsd:integer;
+    sh:maxCount 1;
+    sh:minInclusive 1.

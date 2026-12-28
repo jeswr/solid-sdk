@@ -1,7 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2-Astra
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { addGrant } from "@jeswr/pod-access/roles";
+import { addGrant, readAccessModes, readGrants, setGrants } from "@jeswr/pod-access/roles";
 // AUTHORED-BY Claude Opus 5.5
 import { serialize } from "@jeswr/rdf-serialize";
 import { AclResource } from "@solid/object";
@@ -27,6 +28,7 @@ import {
   type SharingSession,
 } from "../src/apps/drive/lib/sharing/adapter";
 import type { SharingRole, SharingSelection } from "../src/apps/drive/lib/sharing/types";
+import { UNMAPPED, verifyCommentAccess } from "../src/apps/drive/lib/sharing/verify";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import {
   ACP,
@@ -118,6 +120,131 @@ const select = (state: SharingSelection, role: SharingRole = "viewer"): SharingS
   ...state,
   people: [...state.people, { webId: BOB, role }],
 });
+
+async function modesForBob(session: SharingSession, url: string) {
+  const access = await readAccessModes(url, { fetch: session.fetch, root: ROOT, kind: "resource" });
+  return access.resource
+    .find(({ agent }) => agent.type === "webid" && agent.id === BOB)
+    ?.modes.slice()
+    .sort();
+}
+
+for (const model of ["wac", "acp"] as const) {
+  it(`leaves an inherited document role locked when the folder could grant Append on ${model}`, async () => {
+    const env = await setup(model);
+    await env.access(`${ROOT}docs/`, [[BOB, ["Read"]]]);
+    await env.pod.fetch(DOC + env.suffix, { method: "DELETE" });
+    await env.access(layout.container, [[BOB, ["Read"]]]);
+    const before = await env.load();
+    expect(before.state.people.find((p) => p.webId === BOB)).toMatchObject({
+      inherited: true,
+      role: "viewer",
+    });
+    const desired = {
+      ...before.state,
+      people: before.state.people.map((p) =>
+        p.webId === BOB ? { ...p, role: "commenter" as const } : p,
+      ),
+    };
+    env.fetch.mockClear();
+    await expect(applyDocumentSharing(env.session, before, desired)).rejects.toThrow(
+      "Inherited access",
+    );
+    expect(env.writes()).toEqual([]);
+    expect(await modesForBob(env.session, layout.comments)).toEqual(["read"]);
+  });
+  it.each([
+    "own",
+    "inherited",
+    "missing",
+  ])(`only a Commenter can add to the comments folder without editing the document (${model}, %s)`, async (policy) => {
+    const env = await setup(model, policy === "own");
+    if (policy === "missing") await env.pod.fetch(layout.comments, { method: "DELETE" });
+    const before = await env.load();
+    expect(before.needsSave).toBeUndefined();
+    const choice = select(before.state, "commenter");
+    const shared = await applyDocumentSharing(env.session, before, choice);
+    expect(shared.notice).toBeUndefined();
+    const reopened = await env.load();
+    expect(reopened.state.people).toContainEqual(
+      expect.objectContaining({ webId: BOB, role: "commenter" }),
+    );
+    const comment = layout.comments + "first.ttl";
+    const update = layout.updateLog + "next.ttl";
+    for (const url of [comment, update]) await env.pod.fetch(url, { method: "PUT", body: "" });
+    for (const url of [DOC, ...parts, comment, update])
+      expect(await modesForBob(env.session, url), url).toEqual(
+        url === layout.comments ? ["append", "read"] : ["read"],
+      );
+    // Keep his role across an unrelated edit, then downgrade, elevate and remove him entirely.
+    const extra = {
+      ...choice,
+      people: [...choice.people, { webId: CAROL, role: "viewer" as const }],
+    };
+    const added = await applyDocumentSharing(env.session, reopened, extra);
+    expect(await modesForBob(env.session, layout.comments)).toEqual(["append", "read"]);
+    const reader = await applyDocumentSharing(env.session, added, select(before.state));
+    expect(await modesForBob(env.session, layout.comments)).toEqual(["read"]);
+    const editor = await applyDocumentSharing(env.session, reader, select(before.state, "editor"));
+    expect(await modesForBob(env.session, DOC)).toContain("write");
+    const reduced = await applyDocumentSharing(env.session, editor, choice);
+    expect(await modesForBob(env.session, DOC)).toEqual(["read"]);
+    expect(await modesForBob(env.session, layout.comments)).toEqual(["append", "read"]);
+    expect(await modesForBob(env.session, comment)).toEqual(["read"]);
+    await applyDocumentSharing(env.session, reduced, before.state);
+    for (const url of [DOC, ...parts, comment, update])
+      expect(await modesForBob(env.session, url), url).toBeUndefined();
+  });
+
+  it(`refuses a comments folder granting Append on the comments themselves on ${model}`, async () => {
+    const env = await setup(model);
+    await env.access(layout.comments, [[BOB, ["Read", "Append"]]]);
+    env.fetch.mockClear();
+    await expect(env.load()).rejects.toThrow();
+    expect(env.writes()).toEqual([]);
+  });
+
+  it(`does not grant access to a comments folder replaced since the dialog opened on ${model}`, async () => {
+    const env = await setup(model);
+    const before = await env.load();
+    await env.access(layout.comments, [[CAROL, ["Read"]]]);
+    env.fetch.mockClear();
+    await expect(
+      applyDocumentSharing(env.session, before, select(before.state, "commenter")),
+    ).rejects.toThrow(SharingRefreshError);
+    expect(env.writes()).not.toContain(layout.comments + env.suffix);
+    expect(env.writes()).not.toContain(DOC + env.suffix);
+    for (const url of [DOC, ...parts])
+      expect(await modesForBob(env.session, url), url).toBeUndefined();
+  });
+
+  it(`refuses a new comment folder if the document points to another part on ${model}`, async () => {
+    const env = await setup(model);
+    await env.writeDocument({ ...layout, comments: layout.updateLog });
+    env.fetch.mockClear();
+    await expect(env.load()).rejects.toThrow(NOT_A_COMPANION);
+    expect(env.writes()).toEqual([]);
+  });
+
+  it(`takes back the comment grant if the entry point refuses the save on ${model}`, async () => {
+    const env = await setup(model);
+    const before = await env.load();
+    let refused = false;
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      if (url === DOC + env.suffix && init?.method === "PUT") {
+        refused = true;
+        return new Response(null, { status: 403 });
+      }
+      return env.session.fetch(url, init);
+    };
+    await expect(
+      applyDocumentSharing({ ...env.session, fetch }, before, select(before.state, "commenter")),
+    ).rejects.toThrow(SharingRefreshError);
+    expect(refused).toBe(true);
+    for (const url of [DOC, ...parts])
+      expect(await modesForBob(env.session, url), url).toBeUndefined();
+  });
+}
 
 it.each([
   "wac",
@@ -685,7 +812,10 @@ it("decides the Share button from the entry point and companion root without wal
   for (let index = 0; index < 20; index++)
     await env.pod.fetch(`${layout.updateLog}${index}.bin`, { method: "PUT", body: "" });
   env.fetch.mockClear();
-  expect(await checkDocumentSharing(env.session, DOC)).toEqual({ canManage: true });
+  expect(await checkDocumentSharing(env.session, DOC)).toEqual({
+    canManage: true,
+    shared: "—",
+  });
   const urls = env.fetch.mock.calls.map(([url]) => String(url));
   expect(urls.some((url) => url.startsWith(layout.updateLog))).toBe(false);
   expect(await checkDocumentSharing({ ...env.session, webId: BOB }, DOC)).toMatchObject({
@@ -960,4 +1090,288 @@ it("reports an inherited Append-only child's unconfirmed policy separately and s
   expect(publicFetch).not.toHaveBeenCalled();
   expect(env.writes()).toEqual([]);
   expect(await store.list()).toHaveLength(1);
+});
+
+it.each([
+  false,
+  true,
+])("gives a named commenter Read throughout and Append only on the comments folder with own policies %s", async (own) => {
+  const env = await setup("wac", own);
+  const snapshot = await env.load();
+  const shared = await applyDocumentSharing(
+    env.session,
+    snapshot,
+    select(snapshot.state, "commenter"),
+  );
+  expect(shared.state.people.find((p) => p.webId === BOB)?.role).toBe("commenter");
+  expect(shared.needsSave).toBeUndefined();
+  const modes = async (url: string) => {
+    const read = await readAccessModes(url, { fetch: env.fetch, root: ROOT });
+    return {
+      direct: read.resource.find((r) => r.agent.type === "webid" && r.agent.id === BOB)?.modes,
+      members: read.members.find((r) => r.agent.type === "webid" && r.agent.id === BOB)?.modes,
+    };
+  };
+  for (const url of [DOC, ...parts]) {
+    expect(await modes(url)).toEqual({
+      direct: url === layout.comments ? ["append", "read"] : ["read"],
+      members: url === DOC ? undefined : ["read"],
+    });
+  }
+  const reloaded = await env.load();
+  expect(reloaded.state.people.find((p) => p.webId === BOB)?.role).toBe("commenter");
+  const viewer = await applyDocumentSharing(env.session, reloaded, select(snapshot.state));
+  expect(await modes(layout.comments)).toEqual({ direct: ["read"], members: ["read"] });
+  expect(viewer.state.people.find((p) => p.webId === BOB)?.role).toBe("viewer");
+  await applyDocumentSharing(env.session, viewer, snapshot.state);
+  for (const url of [DOC, ...parts])
+    expect(await modes(url)).toEqual({ direct: undefined, members: undefined });
+});
+
+it("recognises a folder whose commenter grant was made by the roles client", async () => {
+  const env = await setup("wac");
+  const start = await env.load();
+  await applyDocumentSharing(env.session, start, select(start.state));
+  const options = {
+    kind: "document" as const,
+    fetch: env.fetch,
+    root: ROOT,
+    webId: ALICE,
+    model: "wac" as const,
+    commentsContainer: layout.comments,
+  };
+  const current = await readGrants(DOC, options);
+  const changes = current.grants.map((g) =>
+    g.agent.type === "webid" && g.agent.id === BOB ? { ...g, role: "commenter" as const } : g,
+  );
+  const result = await setGrants([DOC], changes, { ...options, expected: current });
+  expect(result.failed).toEqual([]);
+  const modes = await readAccessModes(layout.comments, { root: ROOT, fetch: env.fetch });
+  expect(modes.resource.find((r) => r.agent.type === "webid" && r.agent.id === BOB)?.modes).toEqual(
+    ["append", "read"],
+  );
+  expect(modes.members.find((r) => r.agent.type === "webid" && r.agent.id === BOB)?.modes).toEqual([
+    "read",
+  ]);
+  expect((await env.load()).state.people.find((p) => p.webId === BOB)?.role).toBe("commenter");
+});
+
+it("keeps existing commenters when editing people and link access", async () => {
+  const env = await setup("wac");
+  const start = await env.load();
+  const one = await applyDocumentSharing(env.session, start, select(start.state, "commenter"));
+  const both = await applyDocumentSharing(env.session, one, {
+    ...one.state,
+    people: [...one.state.people, { webId: CAROL, role: "commenter" }],
+  });
+  const roles = async () =>
+    (await env.load()).state.people.filter((p) => p.webId !== ALICE).map((p) => p.role);
+  expect(await roles()).toEqual(["commenter", "commenter"]);
+  const linked = await applyDocumentSharing(env.session, both, {
+    ...both.state,
+    link: "viewer",
+    public: "viewer",
+  });
+  expect(await roles()).toEqual(["commenter", "commenter"]);
+  const editing = await applyDocumentSharing(env.session, linked, {
+    ...linked.state,
+    people: linked.state.people.map((p) => (p.webId === CAROL ? { ...p, role: "editor" } : p)),
+  });
+  expect(await roles()).toEqual(["commenter", "editor"]);
+  const again = await applyDocumentSharing(env.session, editing, {
+    ...one.state,
+    link: "none",
+    public: "none",
+  });
+  expect(await roles()).toEqual(["commenter"]);
+  const count = env.writes().length;
+  await applyDocumentSharing(env.session, again, again.state);
+  expect(env.writes()).toHaveLength(count);
+  await applyDocumentSharing(env.session, again, start.state);
+  expect(await roles()).toEqual([]);
+  for (const url of [DOC, ...parts])
+    expect(await env.roles(url)).toEqual([[[ALICE, "owner"]], "none"]);
+});
+
+it("a concurrent commenter downgrade is respected during another change", async () => {
+  const env = await setup();
+  const start = await env.load();
+  const before = await applyDocumentSharing(env.session, start, select(start.state, "commenter"));
+  await applyDocumentSharing(env.session, await env.load(), select(start.state, "viewer"));
+  await expect(
+    applyDocumentSharing(env.session, before, {
+      ...before.state,
+      people: [...before.state.people, { webId: CAROL, role: "viewer" }],
+    }),
+  ).rejects.toBeInstanceOf(SharingRefreshError);
+  const current = await env.load();
+  expect(current.state.people.find((p) => p.webId === BOB)?.role).toBe("viewer");
+  expect(current.state.people.some((p) => p.webId === CAROL)).toBe(false);
+  expect(await env.roles(layout.comments)).toEqual([
+    [
+      [ALICE, "owner"],
+      [BOB, "viewer"],
+    ],
+    "none",
+  ]);
+});
+
+it("tells the owner of a comment right left behind by a lost reply, who can take it back or complete it", async () => {
+  const env = await setup();
+  const start = await env.load();
+  const disconnected = {
+    ...env.session,
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const result = await env.fetch(input, init);
+      if (String(input) === `${layout.comments}.acl` && init?.method === "PUT" && result.ok)
+        throw new TypeError("Offline");
+      return result;
+    },
+  };
+  await expect(
+    applyDocumentSharing(disconnected, start, select(start.state, "commenter")),
+  ).rejects.toBeInstanceOf(SharingRefreshError);
+  const confirmed = await env.load();
+  expect(confirmed.state.people.some((p) => p.webId === BOB)).toBe(false);
+  // The comments folder may have kept it, so the owner is told and can save again.
+  expect(confirmed.needsSave).toBe(true);
+  expect(confirmed.notice).toContain("comments/");
+  const repaired = await applyDocumentSharing(env.session, confirmed, confirmed.state);
+  expect((await env.roles(layout.comments))[0]).toEqual([[ALICE, "owner"]]);
+  const again = await applyDocumentSharing(
+    env.session,
+    repaired,
+    select(repaired.state, "commenter"),
+  );
+  expect(again.state.people.find((p) => p.webId === BOB)?.role).toBe("commenter");
+});
+
+it("keeps other split folder permissions out of the comments role", async () => {
+  const env = await setup();
+  const original = await env.load();
+  await applyDocumentSharing(env.session, original, select(original.state, "viewer"));
+  for (const [target, who, right] of [
+    [layout.comments, PUBLIC, "Append"],
+    [layout.comments, BOB, "Write"],
+    [layout.updateLog, BOB, "Append"],
+  ] as const) {
+    const doc = await env.access(target, [[who, ["Read"]]]);
+    authorization(doc, who, [right]);
+    await env.pod.fetch(doc.source, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serialize([...doc.dataset]),
+    });
+    await expect(env.load()).rejects.toThrow();
+    await env.pod.fetch(doc.source, { method: "DELETE" });
+  }
+});
+
+it("repairs a comments folder granting extra editing without presenting it as comment access", async () => {
+  const env = await setup();
+  const start = await env.load();
+  await applyDocumentSharing(env.session, start, select(start.state));
+  await env.access(layout.comments, [[BOB, ["Read", "Write"]]]);
+  const before = await env.load();
+  expect(before.state.people.find((p) => p.webId === BOB)?.role).toBe("viewer");
+  expect(before.needsSave).toBe(true);
+  expect(before.repairFirst).toBe(true);
+  const fresh = await applyDocumentSharing(env.session, before, before.state);
+  expect(fresh.needsSave).toBeUndefined();
+  expect((await env.roles(layout.comments))[0]).toContainEqual([BOB, "viewer"]);
+});
+
+it("checks inherited readers before changing any other part of sharing", async () => {
+  const env = await setup();
+  await env.access(`${ROOT}docs/`, [[BOB, ["Read"]]]);
+  await env.access(layout.container, [[BOB, ["Read"]]]);
+  await env.pod.fetch(`${DOC}.acl`, { method: "DELETE" });
+  const before = await env.load();
+  expect(before.state.people.find((p) => p.webId === BOB)?.inherited).toBe(true);
+  const selection: SharingSelection = {
+    ...before.state,
+    people: [
+      ...before.state.people.map((p) =>
+        p.webId === BOB ? { ...p, role: "commenter" as const } : p,
+      ),
+      { webId: CAROL, role: "viewer" },
+    ],
+  };
+  await expect(applyDocumentSharing(env.session, before, selection)).rejects.toThrow(/Inherited/);
+  expect(env.writes()).toEqual([]);
+});
+
+it("requires a direct, independently verified comments policy for the same folder", () => {
+  const resource = layout.comments;
+  const acl = document("wac", false, resource);
+  const capturing = (doc: typeof acl) => ({ resource, url: doc.source, dataset: doc.dataset });
+  expect(() => verifyCommentAccess(layout.assets, capturing(acl), [])).toThrow(UNMAPPED);
+  const acr = document("acp", false, resource);
+  policy(acr, BOB, ["Read"]);
+  expect(() => verifyCommentAccess(resource, capturing(acr), [])).toThrow(UNMAPPED);
+  expect(() => verifyCommentAccess(resource, capturing(acl), [])).toThrow(UNMAPPED);
+  const auth = authorization(acl, BOB, ["Read", "Append"]);
+  expect(() => verifyCommentAccess(resource, capturing(acl), [])).toThrow(UNMAPPED);
+  auth.default = resource;
+  expect(() => verifyCommentAccess(resource, capturing(acl), [])).toThrow(UNMAPPED);
+});
+
+it("retains named commenters when an owner adds and then removes a group of editors", async () => {
+  const env = await setup();
+  const start = await env.load();
+  const shared = await applyDocumentSharing(env.session, start, select(start.state, "commenter"));
+  const access = shared.groupPart;
+  if (!access) throw new Error("Expected a companion group policy");
+  const cancel = new AbortController();
+  await expect(access.change("not a group address", "viewer", cancel.signal)).rejects.toThrow();
+  await access.change(GROUP, "editor", cancel.signal);
+  const writes = env.writes().length;
+  await access.change(GROUP, "editor", cancel.signal);
+  expect(env.writes()).toHaveLength(writes);
+  expect(await access.read(cancel.signal)).toContainEqual(
+    expect.objectContaining({
+      agent: { type: "group", id: GROUP },
+      role: "editor",
+    }),
+  );
+  await access.change(GROUP, null, cancel.signal);
+  expect((await access.read()).some((row) => row.agent.type === "group")).toBe(false);
+  expect((await env.load()).state.people.find((p) => p.webId === BOB)?.role).toBe("commenter");
+  cancel.abort();
+  await expect(access.change(GROUP, "viewer", cancel.signal)).rejects.toThrow();
+  await env.access(layout.comments, [[BOB, ["Read"]]]);
+  await expect(access.change(GROUP, "viewer", new AbortController().signal)).rejects.toThrow();
+});
+
+it("checks a posted comment and reply at their own addresses before offering another attempt", async () => {
+  const env = await setup();
+  let posts = 0;
+  const send: typeof fetch = async (url, init) => {
+    const answer = await env.fetch(url, init);
+    if (init?.method !== "POST" || !answer.ok) return answer;
+    if (++posts === 1) throw new TypeError("Disconnected");
+    return new Response(null, { status: 503 });
+  };
+  const store = new DocumentCommentStore(layout.comments, DOC, send);
+  const root = await store.create("Read this", ALICE, quote, undefined, [BOB, CAROL]);
+  const reply = await store.reply(root, "Updated", BOB);
+  const list = await store.list();
+  expect(list).toEqual([{ root, replies: [reply] }]);
+  expect(posts).toBe(2);
+  expect(root.etag).toBeTruthy();
+  expect(reply.etag).toBeTruthy();
+});
+
+it("accepts only the exact comment confirmed at the new address", async () => {
+  const env = await setup();
+  const send: typeof fetch = async (url, init) => {
+    if (init?.method !== "POST") return env.fetch(url, init);
+    const body = String(init.body).replace("Read this", "Different");
+    const answer = await env.fetch(url, { ...init, body });
+    expect(answer.ok).toBe(true);
+    throw new TypeError("Disconnected");
+  };
+  const store = new DocumentCommentStore(layout.comments, DOC, send);
+  await expect(store.create("Read this", ALICE, quote)).rejects.toThrow("Disconnected");
+  expect((await store.list())[0]?.root.text).toBe("Different");
 });

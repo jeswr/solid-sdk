@@ -1,7 +1,10 @@
 /**
- * The demo persona fixture. KEEP IN SYNC with `walkthrough.persona` in
- * apps/tour/content/walkthrough.json — the seeded pod data must match the card
- * the tour renders. Everything is deterministic: same seed, same output.
+ * The demo persona fixture. To rename the persona, change three files together:
+ *  1. `persona` in apps/tour/content/walkthrough.json (the card the tour renders);
+ *  2. `personaName` and `personaIdentifier` below (the seeded data);
+ *  3. packages/data-model/shapes/persona.ttl: `sh:in` pins the identifier and
+ *     `sh:pattern` limits the form of the name.
+ * Everything is deterministic: same seed, same output.
  */
 import type { ShapeOverride } from "@jeswr/synthetic-rdf";
 import { DataFactory } from "n3";

@@ -1404,14 +1404,11 @@ describe("fail-closed video refusals", () => {
     ).rejects.toThrow(VideoLocationError);
   });
   it.each([
-    ["samr", "soun", "audio"],
-    [".mp3", "soun", "audio"],
+    ["mha1", "soun", "audio"],
+    ["QDM2", "soun", "audio"],
     ["ac-4", "soun", "audio"],
-    ["apac", "soun", "audio"],
+    ["dtsc", "soun", "audio"],
     ["zzzz", "tmcd", "timecode"],
-    ["tx3g", "text", "subtitle"],
-    ["tx3g", "sbtl", "subtitle"],
-    ["c608", "clcp", "subtitle"],
     ["zzzz", "hint", "kind"],
   ])("refuses a %s track with handler %s instead of silently deleting it", (format, handler, word) => {
     const { bytes } = staticFile("avc1", { handler, formats: [sample(format)] });
@@ -1421,13 +1418,13 @@ describe("fail-closed video refusals", () => {
     expect(bytes).toEqual(before);
   });
   it("names the kind of track but never file contents", () => {
-    const { bytes } = staticFile("avc1", { handler: "soun", formats: [sample("samr")] });
+    const { bytes } = staticFile("avc1", { handler: "soun", formats: [sample("QDM2")] });
     try {
       stripVideoLocation(bytes);
       expect.unreachable();
     } catch (error) {
       expect((error as Error).message).toContain("audio");
-      expect((error as Error).message).not.toContain("samr");
+      expect((error as Error).message).not.toContain("QDM2");
       expect((error as Error).message).not.toContain("+51");
     }
   });
@@ -1440,7 +1437,7 @@ describe("fail-closed video refusals", () => {
     for (const bytes of [
       box("moov", text("bad")),
       jpegFile("jpeg"),
-      staticFile("avc1", { handler: "soun", formats: [sample("samr")] }).bytes,
+      staticFile("avc1", { handler: "soun", formats: [sample("QDM2")] }).bytes,
     ]) {
       try {
         stripVideoLocation(bytes);
@@ -1777,14 +1774,15 @@ describe("elementary stream and FLAC checks", () => {
     [0x6b, true],
     [0x20, false],
     [0x6c, false],
-    [0xa5, false],
+    [0xa5, true],
     [0xdd, false],
   ])("mp4a with esds object type %s (decimal) is kept: %s", (oti, kept) => {
     const bytes = movie(
       track(1, { handler: "soun", formats: [box("mp4a", new Uint8Array(28), esdsBox(oti))] }),
     );
     if (kept) expect(stripVideoLocation(bytes)).toBeDefined();
-    else expect(() => stripVideoLocation(bytes)).toThrow("real format");
+    // Vorbis holds free-form tags, so it isn't kept either.
+    else expect(() => stripVideoLocation(bytes)).toThrow(oti === 0xdd ? "tags" : "real format");
     refusesUnchanged(
       movie(track(1, { handler: "soun", formats: [box("mp4a", new Uint8Array(28))] })),
     );
@@ -1849,7 +1847,7 @@ describe("track decisions for empty and mislabelled tracks", () => {
     );
   });
   it("gives a way forward that does not recommend the less private choice", () => {
-    const { bytes } = staticFile("avc1", { handler: "soun", formats: [sample("apac")] });
+    const { bytes } = staticFile("avc1", { handler: "soun", formats: [sample("dtsc")] });
     try {
       stripVideoLocation(bytes);
       expect.unreachable();

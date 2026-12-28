@@ -136,6 +136,7 @@ export interface PodHeadResult {
 
 // @public
 export interface PodPort {
+    audience?(url: string, owner: string): Promise<"private" | "shared" | "unverifiable">;
     delete(url: string, cond?: PodConditions): Promise<void>;
     head?(url: string): Promise<PodHeadResult>;
     list(container: string): Promise<PodEntry[]>;
@@ -294,6 +295,7 @@ export function sharedContextUrl(root: string): string;
 export interface SolidMcpConfig {
     fetch: typeof fetch;
     podRoot: string;
+    publicFetch?: typeof fetch;
     readOnly?: boolean;
     searchLimits?: {
         maxDepth?: number;

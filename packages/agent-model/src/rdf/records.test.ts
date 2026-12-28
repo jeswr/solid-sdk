@@ -128,6 +128,7 @@ const variations: Record<RecordType, fc.Arbitrary<unknown>> = {
     text: string,
     createdAt: timestamp,
     refersToProposal: fc.array(iri, { maxLength: 6 }),
+    attachments: optional(fc.array(iri, { minLength: 1, maxLength: 5 })),
   }),
   "action-proposal": fc.record({
     intent,

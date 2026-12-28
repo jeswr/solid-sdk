@@ -197,7 +197,7 @@ export function createAccessClient(options: AccessClientOptions): AccessClientWi
         else {
           const root = acr(doc.dataset, doc.target, doc.url, dialect());
           acpEntries(root, doc.url, dialect());
-          addAcp(root, doc.target, value, inherit, id, dialect());
+          addAcp(root, doc.target, value, inherit, id);
         }
       });
       await write(doc);
