@@ -1504,7 +1504,7 @@ export class AgentRuntime {
         return (this.state.paymentTotals[period] ?? 0) - ownAmount;
       },
       consumeApproval: (intent) => this.markApprovalConsumed(intent)?.(),
-      reservePayment: (intent, releaseId, staged = false) => {
+      reservePayment: (intent, releaseId) => {
         if (intent.action !== "pay" || this.state.paymentReleases[releaseId]) return;
         const capture: { paymentRule?: Iri } = {};
         const decision = this.authorise(
@@ -1575,23 +1575,22 @@ export class AgentRuntime {
           undo();
           throw error;
         }
-        if (!staged) {
-          this.persist();
-          return;
-        }
         // The runtime serializes release attempts. Keep the reservation in this attempt's
-        // state until carriage is allowed, and restore the previous values if it aborts.
-        return (reason) => {
-          undo();
-          this.record({
-            type: "payment-reservation-released",
-            releaseId,
-            period: key,
-            amountMinor,
-            totalMinor: previousTotal ?? 0,
-            reason,
-            at: this.now(),
-          });
+        // state until its outcome is saved, and restore the previous values if it aborts.
+        return {
+          undo,
+          release: (reason) => {
+            undo();
+            this.record({
+              type: "payment-reservation-released",
+              releaseId,
+              period: key,
+              amountMinor,
+              totalMinor: previousTotal ?? 0,
+              reason,
+              at: this.now(),
+            });
+          },
         };
       },
       organisationApprovals: (intent, rule, at) => {
@@ -11354,19 +11353,19 @@ export class AgentRuntime {
     const recordReady = await this.outbound.ensureRecord(plan.key);
     if (!allowed() || !recordReady) return refused(authorityRefusal ?? "record-unavailable");
     if (this.effectBindingRefusal(plan, planned)) return refused("approval-mismatch");
-    const abortPayment = this.outbound.sealEffect(plan.intent, plan.key, plan.params);
+    const payment = this.outbound.sealEffect(plan.intent, plan.key, plan.params);
     const releaseRecorded = await this.outbound.ensureRecord(plan.key).catch((error: unknown) => {
-      abortPayment?.("record-unavailable");
+      payment?.release("record-unavailable");
       throw error;
     });
     if (releaseRecorded) await this.refreshApprovalActors(plan.intent);
     if (!allowed() || !releaseRecorded) {
-      abortPayment?.(authorityRefusal ? "source-not-authoritative" : "record-unavailable");
+      payment?.release(authorityRefusal ? "source-not-authoritative" : "record-unavailable");
       return refused(authorityRefusal ?? "record-unavailable");
     }
     const approvalRefusal = this.finalEffectRefusal(plan, planned, authorization, recordContent);
     if (approvalRefusal) {
-      abortPayment?.(approvalRefusal);
+      payment?.release(approvalRefusal);
       return refused(approvalRefusal);
     }
     this.markApprovalConsumed(plan.intent, true)?.();
@@ -14535,46 +14534,92 @@ export class AgentRuntime {
       await recordStagedAbort(reason, staged, detail);
       throw new MessageReleaseError(this.result("rejected", { reason, detail, outbound: [] }));
     };
+    const refuseStagedRelease = (refusal: {
+      failure: ReleaseFailure;
+      record?: () => void;
+    }): Promise<never> => {
+      const { reason, detail } = refusal.failure;
+      abandonRelease(refusal.failure, { record: refusal.record, aborted: false });
+      return abortStagedRelease(reason, true, detail);
+    };
     type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
     type ReleaseFailure = { reason: string; detail?: string };
+    /** Why a release fails, and how to record that decision once its changes are undone. */
+    type Refusal = { failure: ReleaseFailure; record: () => void };
     // A stop can arrive during any wait, after the gate has passed the message.
-    const stopFailure = (): ReleaseFailure | undefined =>
-      this.outbound.stopBoundary(message.id, conv.id)
-        ? { reason: "stopped-by-principal" }
+    const stopRefusal = (): Refusal | undefined =>
+      this.stopped
+        ? {
+            failure: { reason: "stopped-by-principal" },
+            record: () => this.outbound.stopWaitingRelease(message.id, conv.id),
+          }
         : undefined;
     let announced = false;
-    const releaseFailure = (entry: OutboxEntry): ReleaseFailure | undefined => {
-      const stopped = announced ? undefined : stopFailure();
+    const releaseRefusal = (entry: OutboxEntry): Refusal | undefined => {
+      const stopped = announced ? undefined : stopRefusal();
       if (stopped) return stopped;
       const refusal = this.queuedReleaseRefusal(entry, message);
-      if (!refusal) return undefined;
-      this.outbound.refuseQueuedRelease(message, refusal);
-      return { reason: "not-authorised", detail: refusal.detail };
-    };
-    let abortStagedPayment: ((reason: string) => void) | undefined;
-    let rollbackReservation: (() => void) | undefined;
-    const rollbackStagedRelease = (entry: OutboxEntry): void => {
-      rollbackReservation?.();
-      // The staged message may already have advanced the conversation.
-      this.saveConversation(conv);
-      delete this.state.recordMessages[entry.id];
-      this.retainedMessageViews.delete(entry.id);
-      this.state.duties.transfers = this.state.duties.transfers.filter(
-        (transfer) => transfer.message !== entry.id,
+      return (
+        refusal && {
+          failure: { reason: "not-authorised", detail: refusal.detail },
+          record: () => this.outbound.refuseQueuedRelease(message, refusal),
+        }
       );
     };
-    const refuseRelease = (entry: OutboxEntry, failure: ReleaseFailure | undefined): void => {
-      if (!failure) return;
-      rollbackStagedRelease(entry);
+    // The release has rows in the record, and they still need an outcome.
+    let staged = false;
+    let abandoned = false;
+    let undoReservation: (() => void) | undefined;
+    let payment: ReturnType<OutboundGate["seal"]>["payment"];
+    /** The one way back for a release that does not go out: first all state, then the record. */
+    const abandonRelease = (
+      { reason, detail }: ReleaseFailure,
+      {
+        keepConversation = false,
+        record,
+        aborted = true,
+      }: { keepConversation?: boolean; record?: () => void; aborted?: boolean } = {},
+    ): void => {
+      staged = false;
+      abandoned = true;
+      const { id } = message;
+      undoReservation?.();
+      payment?.undo();
+      // The staged message may already have advanced the conversation.
+      if (!keepConversation) this.saveConversation(conv);
+      delete this.state.outbox[id];
+      delete this.state.recordMessages[id];
+      this.retainedMessageViews.delete(id);
+      const transfers = this.state.duties.transfers.filter(({ message }) => message === id);
+      this.state.duties.transfers = this.state.duties.transfers.filter(
+        ({ message }) => message !== id,
+      );
+      const notices = Object.values(this.state.notificationDuties).filter(({ use }) => use === id);
+      for (const notice of notices) delete this.state.notificationDuties[notice.id];
       this.outbound.discardPendingRelease(opts.intent);
-      abortStagedPayment?.(failure.reason);
-      this.record({ type: "message-release-aborted", id: entry.id, ...failure });
+      record?.();
+      payment?.release(reason);
+      for (const { item } of transfers)
+        this.record({ type: "item-release-aborted", item, message: id, reason, at: this.now() });
+      for (const notice of notices)
+        this.record({ type: "duty-cancelled", id: notice.id, use: id, reason, at: this.now() });
+      if (aborted)
+        this.record({
+          type: "message-release-aborted",
+          id,
+          reason,
+          ...(detail ? { detail } : {}),
+        });
+    };
+    const refuseRelease = (refusal: Refusal | undefined): void => {
+      if (!refusal) return;
+      abandonRelease(refusal.failure, { record: refusal.record });
       throw new MessageReleaseError(
-        this.result("rejected", { ...failure, conversation: conv.id, outbound: [] }),
+        this.result("rejected", { ...refusal.failure, conversation: conv.id, outbound: [] }),
       );
     };
     const publish = (entry: OutboxEntry, release?: PreparedPublication) => {
-      refuseRelease(entry, releaseFailure(entry));
+      refuseRelease(releaseRefusal(entry));
       const out = this.outboundFromEntry(entry, message);
       const publication: AgentRuntime["releasePublication"] = release
         ? { id: entry.id, recorded: false, trace: [] }
@@ -14591,6 +14636,8 @@ export class AgentRuntime {
         this.releasePublication = undefined;
         if (publication && !publication.recorded) delete this.state.outbox[entry.id];
         else {
+          // The go is recorded, so the message goes out whatever fails from here.
+          staged = false;
           // Link a committed response before handing its trace to the presentation sink.
           const seen = this.current ? this.state.seen[this.current.id] : undefined;
           if (this.current && seen && !seen.responses.includes(message.id)) {
@@ -14605,7 +14652,7 @@ export class AgentRuntime {
       return out;
     };
 
-    const prepareRelease = async <T>(
+    const stageRelease = async <T>(
       finish: (entry: OutboxEntry, release?: PreparedPublication) => T,
       pointers?: ReadonlyMap<string, EvidenceItem>,
     ): Promise<T> => {
@@ -14756,8 +14803,9 @@ export class AgentRuntime {
           });
         }
       };
-      refuseRelease(entry, stopFailure());
+      refuseRelease(stopRefusal());
       const mirroredRelease = !pointers && this.hasRecordMirror;
+      staged = true;
       if (pointers || mirroredRelease)
         this.record({ type: "message-release-intended", ...deliveryRecord });
       if (pointers) {
@@ -14769,81 +14817,46 @@ export class AgentRuntime {
         // Recovery can wait too, so recheck the bindings only once the record is ready.
         const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
         const failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (failure) return abortStagedRelease(failure);
+        if (failure) {
+          staged = false;
+          return abortStagedRelease(failure);
+        }
       }
-      if (pointers || relayed) refuseRelease(entry, stopFailure());
+      if (pointers || relayed) refuseRelease(stopRefusal());
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
       const budget = this.taskBudget(conversationId);
       const previousActions = [...budget.actions];
       const previousIdentifiers = this.state.knownIdentifiers[conversationId];
-      rollbackReservation = () => {
+      undoReservation = () => {
         budget.actions = previousActions;
         if (previousIdentifiers === undefined) delete this.state.knownIdentifiers[conversationId];
         else this.state.knownIdentifiers[conversationId] = previousIdentifiers;
       };
       this.countAction(conversationId);
-      let sealed: ReturnType<OutboundGate["seal"]>;
-      try {
-        sealed = this.outbound.seal(message, wire, {
-          vocabulary,
-          known,
-          ...(opts.intent ? { intent: opts.intent } : {}),
-          ...(this.operationOf(conv) ? { operation: this.operationOf(conv) as Iri } : {}),
-          // A mirror can still refuse the release, so hold the payment until it accepts.
-          stagePayment: relayed || mirroredRelease,
-        });
-      } catch (error) {
-        rollbackReservation();
-        if (relayed) await recordStagedAbort("execution-failed", true).catch(() => undefined);
-        throw error;
-      }
-      const { announce, abortPayment } = sealed;
-      if (!relayed) abortStagedPayment = abortPayment;
+      const sealed = this.outbound.seal(message, wire, {
+        vocabulary,
+        known,
+        ...(opts.intent ? { intent: opts.intent } : {}),
+        ...(this.operationOf(conv) ? { operation: this.operationOf(conv) as Iri } : {}),
+      });
+      const { announce } = sealed;
+      payment = sealed.payment;
       if (relayed) {
-        const transferStart = this.state.duties.transfers.length;
-        const rollback = (reason: string) => {
-          rollbackReservation?.();
-          const transfers = this.state.duties.transfers.splice(transferStart);
-          abortPayment?.(reason);
-          for (const transfer of transfers)
-            this.record({
-              type: "item-release-aborted",
-              item: transfer.item,
-              message: transfer.message,
-              reason,
-              at: this.now(),
-            });
-        };
-        let failure: string | undefined;
-        try {
-          this.recordItemTransfer(message, conv, false);
-          recordWithdrawal();
-          // Signatures, reservations, transfers and withdrawals must reach the principal before carriage.
-          const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
-          failure = ready ? recheckBindings(message) : "record-unavailable";
-          if (!failure && mirroredRelease) {
-            recordDelivery();
-            // Require the principal's copy of the delivery row before exposing the packet.
-            const delivered = await this.outbound.ensureRecord(message.id, {
-              retryBeforeDecision: true,
-            });
-            failure = delivered ? recheckBindings(message) : "record-unavailable";
-          }
-        } catch (error) {
-          // Report the first failure, even if the ledger also refuses the compensating rows.
-          try {
-            rollback("execution-failed");
-          } catch {
-            // The state is already restored. Only a compensating row is missing.
-          }
-          await recordStagedAbort("execution-failed", true).catch(() => undefined);
-          throw error;
+        this.recordItemTransfer(message, conv, false);
+        recordWithdrawal();
+        // Signatures, reservations, transfers and withdrawals must reach the principal before carriage.
+        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+        let failure = ready ? recheckBindings(message) : "record-unavailable";
+        if (!failure && mirroredRelease) {
+          recordDelivery();
+          // Require the principal's copy of the delivery row before exposing the packet.
+          const delivered = await this.outbound.ensureRecord(message.id, {
+            retryBeforeDecision: true,
+          });
+          failure = delivered ? recheckBindings(message) : "record-unavailable";
         }
-        const refusal = failure ? { reason: failure } : releaseFailure(entry);
-        if (refusal) {
-          rollback(refusal.reason);
-          return abortStagedRelease(refusal.reason, true, refusal.detail);
-        }
+        const refusal = failure ? { failure: { reason: failure } } : releaseRefusal(entry);
+        if (refusal) return refuseStagedRelease(refusal);
         rememberOffer();
       }
       if (pointers) {
@@ -14912,33 +14925,24 @@ export class AgentRuntime {
         }
         if (!ready) {
           // Nothing left: give back the action slot and any payment held for this release.
-          const reached = this.state.conversations[conv.id];
-          rollbackStagedRelease(entry);
-          // Only a withdrawal reopens its conversation. Any other message keeps the phase it
-          // reached, and recovery settles a receipt that can no longer be sent.
-          if (!withdrawal && reached) this.saveConversation(reached);
           try {
-            abortPayment?.("record-unavailable");
-            if (withdrawal)
-              this.record({
-                type: "message-release-aborted",
-                id: message.id,
-                reason: "record-unavailable",
-              });
+            // Only a withdrawal reopens its conversation. Any other message keeps the phase it
+            // reached, and recovery settles a receipt that can no longer be sent.
+            abandonRelease(
+              { reason: "record-unavailable" },
+              { keepConversation: !withdrawal, aborted: withdrawal || !!pointers },
+            );
           } catch {
             // Report the mirror failure, not a ledger that also refuses the compensating row.
           }
           throw failure;
         }
         if (withdrawal) {
-          const refusal = releaseFailure(entry);
-          if (refusal) {
-            rollbackStagedRelease(entry);
-            return abortStagedRelease(refusal.reason, true, refusal.detail);
-          }
+          const refusal = releaseRefusal(entry);
+          if (refusal) return refuseStagedRelease(refusal);
         }
       }
-      if (pointers) refuseRelease(entry, releaseFailure(entry));
+      if (pointers) refuseRelease(releaseRefusal(entry));
       if (pointers || relayed || withdrawal) {
         if (opts.intent?.purpose)
           this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
@@ -14954,6 +14958,21 @@ export class AgentRuntime {
         entry,
         mirroredRelease ? { ...(!relayed ? { recordDelivery } : {}), announce } : undefined,
       );
+    };
+    const prepareRelease: typeof stageRelease = async (finish, pointers) => {
+      try {
+        return await stageRelease(finish, pointers);
+      } catch (error) {
+        // Report the first failure, even if the ledger also refuses the compensating rows.
+        if (staged)
+          try {
+            abandonRelease({ reason: "execution-failed" }, { aborted: !relayed });
+            if (relayed) await recordStagedAbort("execution-failed", true);
+          } catch {
+            // The state is already restored. Only a compensating row is missing.
+          }
+        throw error;
+      }
     };
 
     if (!pod || kind !== "deliver" || !opts.intent || opts.intent.parameters.access === undefined)
@@ -15026,19 +15045,12 @@ export class AgentRuntime {
         throw error;
       }
     } catch (error) {
-      rollbackReservation?.();
-      this.saveConversation(conv);
-      delete this.state.recordMessages[message.id];
-      this.retainedMessageViews.delete(message.id);
-      this.state.duties.transfers = this.state.duties.transfers.filter(
-        (transfer) => transfer.message !== message.id,
-      );
       if (
         error instanceof MessageReleaseError &&
         ["not-authorised", "stopped-by-principal"].includes(String(error.result.reason))
       )
         throw error;
-      this.record({ type: "message-release-aborted", id: message.id, reason: "execution-failed" });
+      if (!abandoned) abandonRelease({ reason: "execution-failed" });
       this.outbound.stopAccessRelease();
       throw new MessageReleaseError(
         this.result("rejected", {

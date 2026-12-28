@@ -10,6 +10,7 @@ import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { declaredPurpose } from "../src/gates/outbound.js";
 import { signMandate } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
@@ -399,7 +400,16 @@ async function fixture({
       conversation = releaseConversation,
       planPurpose = purpose,
       bare = false,
-    }: { agent?: AgentRuntime; conversation?: string; planPurpose?: string; bare?: boolean } = {},
+      relayed = !bare,
+    }: {
+      agent?: AgentRuntime;
+      conversation?: string;
+      planPurpose?: string;
+      /** Send neither content nor evidence. */
+      bare?: boolean;
+      /** Send the evidence with the content it covers. */
+      relayed?: boolean;
+    } = {},
   ) =>
     agent.startInvocation({
       peer: sender,
@@ -408,7 +418,8 @@ async function fixture({
       basis: { kind: "public" },
       purpose: planPurpose,
       models: [],
-      ...(bare ? {} : { content: [part], evidence: [evidence] }),
+      ...(bare ? {} : { evidence: [evidence] }),
+      ...(relayed ? { content: [part] } : {}),
       configuration: CONFIG_ED25519,
       discover: false,
       conversation,
@@ -1120,6 +1131,136 @@ it.each([
   expect(count("item-release-aborted")).toBe(count("item-released"));
   expect(count("message-release-aborted")).toBe(1);
   expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
+const moneySections = [
+  "outbox",
+  "recordMessages",
+  "duties",
+  "notificationDuties",
+  "paymentTotals",
+  "paymentOrders",
+  "paymentOrderKeys",
+  "paymentReleases",
+  "paymentReservations",
+] as const;
+
+/** Refuse the first ledger row that matches once the payment is reserved. */
+function failRow(f: Controls, matches: (row: JsonObject) => boolean) {
+  const error = new Error("Fictional append failure");
+  const append = f.ledger.append.bind(f.ledger);
+  let reserved = false;
+  let failed = false;
+  vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+    const row = record as unknown as JsonObject;
+    if (reserved && !failed && matches(row)) {
+      failed = true;
+      throw error;
+    }
+    if (row.type === "payment-reserved") reserved = true;
+    return append(record, ...rest);
+  });
+  return error;
+}
+
+const mirror = { recordMirror: { flush: async () => true } };
+it.each([
+  ["evidence check", false, (row: JsonObject) => row.type === "gate-check"],
+  ["go", false, (row: JsonObject) => row.outcome === "go"],
+  ["item", false, (row: JsonObject) => row.type === "item-released"],
+  ["evidence check", true, (row: JsonObject) => row.type === "gate-check"],
+  ["item", true, (row: JsonObject) => row.type === "item-released"],
+  ["message", true, (row: JsonObject) => row.type === "message-out"],
+  ["go", true, (row: JsonObject) => row.outcome === "go"],
+])("gives a payment back when its %s row fails (mirror: %s, sst-ans.182)", async (_, mirrored, matches) => {
+  const f = await fixture({ payment: true, gates: () => (mirrored ? mirror : {}) });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  const start = f.ledger.entries().length;
+  const error = failRow(f, matches);
+  await expect(f.send(evidence, { relayed: false })).rejects.toBe(error);
+  await f.runtime.checkpoint();
+  const after = f.store.load();
+  for (const section of moneySections)
+    expect.soft(after[section] ?? {}, section).toEqual(before[section] ?? {});
+  expect.soft(after.conversations[releaseConversation]?.phase).toBe("open");
+  expect.soft(after.taskBudgets?.[`task:${releaseConversation}`]?.actions).toEqual([]);
+  const types = ledgerTypes(f).slice(start);
+  const count = (type: string) => types.filter((t) => t === type).length;
+  expect(count("payment-reservation-released")).toBe(count("payment-reserved"));
+  expect(count("item-release-aborted")).toBe(count("item-released"));
+  expect(count("message-release-aborted")).toBe(1);
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+});
+
+it.each([
+  ["relay", true, 4],
+  ["payment", false, 2],
+])("gives the money back when the stop of a %s cannot be recorded (sst-ans.59)", async (_, relayed, flush) => {
+  const pause = pausePoint();
+  let sending = false;
+  let flushes = 0;
+  const f = await fixture({
+    payment: true,
+    gates: () => ({
+      recordMirror: {
+        flush: async () => {
+          if (sending && ++flushes === flush) await pause.here();
+          return true;
+        },
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  sending = true;
+  const error = failRow(f, (row) => row.reason === "stopped-by-principal");
+  const sent = f.send(evidence, { relayed }).catch((failure: unknown) => failure);
+  const stopped = await pause.during(async () => f.runtime.stop(await f.instruction("stop", 1)));
+  expect(await sent).toBe(error);
+  expect(await stopped()).toMatchObject({ disposition: "local" });
+  const after = f.store.load();
+  for (const section of moneySections)
+    expect.soft(after[section] ?? {}, section).toEqual(before[section] ?? {});
+});
+
+it("owes no notice for a use that a stop held back (sst-ans.59)", async () => {
+  const pause = pausePoint();
+  let sending = false;
+  let flushes = 0;
+  const f = await fixture({
+    payment: true,
+    gates: () => ({
+      recordMirror: {
+        flush: async () => {
+          if (sending && ++flushes === 2) await pause.here();
+          return true;
+        },
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const standing = {
+    ok: true,
+    rule: { id: "urn:rule:fictional-standing", duties: [{ notify: ["principal", "contact"] }] },
+  };
+  // biome-ignore lint/suspicious/noExplicitAny: the rule stands in for a whole standing-access case
+  vi.spyOn(f.runtime as any, "standingAccess").mockImplementation((...args) =>
+    // Only the step that creates the duties, not the authorisation before it.
+    flushes && args.length === 1 ? standing : undefined,
+  );
+  sending = true;
+  const sent = f.send(evidence, { relayed: false });
+  const stopped = await pause.during(async () => f.runtime.stop(await f.instruction("stop", 1)));
+  refused(await sent, "stopped-by-principal");
+  await stopped();
+  expect(f.store.load().notificationDuties).toEqual({});
+  const rows = records(f);
+  const ids = (type: string) => rows.filter((row) => row.type === type).map((row) => row.id);
+  expect(ids("duty-created")).toHaveLength(2);
+  expect(ids("duty-cancelled")).toEqual(ids("duty-created"));
+  expect(rows.filter((row) => row.type === "item-release-aborted")).toHaveLength(1);
 });
 
 it.each([

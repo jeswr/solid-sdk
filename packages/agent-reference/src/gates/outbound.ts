@@ -183,6 +183,14 @@ type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffec
 
 type ToolKind = keyof import("../runtime/operations.js").ImplementationTools;
 
+/** Money reserved for one release. It is held in memory until the runtime next saves its state. */
+export interface PaymentHold {
+  /** Put back the totals and the order. Safe to repeat. */
+  undo(): void;
+  /** Undo, then record why the money was given back. */
+  release(reason: string): void;
+}
+
 export interface OutboundDeps {
   readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
   readonly stopped?: () => boolean;
@@ -237,11 +245,7 @@ export interface OutboundDeps {
     releaseId?: string,
   ) => number;
   readonly consumeApproval?: (intent: ActionIntent) => void;
-  readonly reservePayment?: (
-    intent: ActionIntent,
-    releaseId: string,
-    staged?: boolean,
-  ) => ((reason: string) => void) | undefined;
+  readonly reservePayment?: (intent: ActionIntent, releaseId: string) => PaymentHold | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
     rule: ApprovalsRule,
@@ -1546,6 +1550,16 @@ export class OutboundGate {
     this.recordSubject = attemptSubject("release", subject, conversation);
     this.stopForPrincipal(subject, conversation);
     return true;
+  }
+
+  /**
+   * Record a stop that arrives while a checked message waits to be signed or recorded. Its checks
+   * are already past the limits phase, so that run stays suspended and the stop has its own
+   * (CORE-C-1c, CORE-C-1d).
+   */
+  stopWaitingRelease(subject: string, conversation: Iri): void {
+    this.deps.gate.sink?.beginRun?.("outbound-gate");
+    this.stopBoundary(subject, conversation);
   }
 
   private budgetApprovalAllowed(intent: ActionIntent, verifiedPayee?: Iri): boolean {
@@ -4783,12 +4797,12 @@ export class OutboundGate {
   }
 
   /** Give a staged payment back when the evidence for its release cannot be written. */
-  private withReservation(abort: ((reason: string) => void) | undefined, write: () => void): void {
+  private withReservation(payment: PaymentHold | undefined, write: () => void): void {
     try {
       write();
     } catch (error) {
       try {
-        abort?.("execution-failed");
+        payment?.release("execution-failed");
       } catch {
         // The totals are already restored. Report the first failure.
       }
@@ -4805,7 +4819,6 @@ export class OutboundGate {
       operation?: Iri;
       vocabulary?: ContentVocabulary;
       known?: KnownContent;
-      stagePayment?: boolean;
     },
   ) {
     const envelope =
@@ -4817,9 +4830,7 @@ export class OutboundGate {
     )
       this.bindMessage(message);
     const verdicts: CheckVerdict[] = [];
-    const abortPayment = opts.intent
-      ? this.deps.reservePayment?.(opts.intent, envelope.id, opts.stagePayment)
-      : undefined;
+    const payment = opts.intent ? this.deps.reservePayment?.(opts.intent, envelope.id) : undefined;
     this.discardPendingRelease(opts.intent);
     const signed =
       wire.format === "awp-jws-compact/0.1" ||
@@ -4828,7 +4839,7 @@ export class OutboundGate {
       wire.format === "awp-jws-compact/0.1" ? (decodeJws(wire.jws).header ?? {}) : { alg: "EdDSA" };
     const credential = this.credentialVerdict;
     this.credentialVerdict = undefined;
-    this.withReservation(abortPayment, () => {
+    this.withReservation(payment, () => {
       if (credential?.subject === envelope.id)
         this.verdict(verdicts, credential.subject, "evidence", "pass", credential.text, {
           rule: {
@@ -4883,7 +4894,7 @@ export class OutboundGate {
         { kind: "payload", value: { message, wire } },
       );
     };
-    return { announce, abortPayment };
+    return { announce, payment };
   }
 
   discardPendingRelease(intent: ActionIntent | undefined): void {
@@ -4906,10 +4917,10 @@ export class OutboundGate {
   /** Evidence, then go, for an effect (no message): the activity is recorded first. */
   sealEffect(intent: ActionIntent, releaseId: string, params: unknown) {
     this.setAction(intent);
-    const abortPayment = this.deps.reservePayment?.(intent, releaseId, true);
+    const payment = this.deps.reservePayment?.(intent, releaseId);
     this.pendingGo.delete(actionDigest(intent));
     const verdicts: CheckVerdict[] = [];
-    this.withReservation(abortPayment, () => {
+    this.withReservation(payment, () => {
       this.verdict(
         verdicts,
         actionDigest(intent),
@@ -4931,7 +4942,7 @@ export class OutboundGate {
         this.releaseObservation(intent, [intent.parameters, params]),
       );
     });
-    return abortPayment;
+    return payment;
   }
 
   /** The principal starts something in chat. */

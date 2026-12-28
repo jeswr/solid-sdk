@@ -10,6 +10,7 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import type { MemoryLedger } from "../src/store/ledger.js";
@@ -612,6 +613,7 @@ it.each([
     expect.objectContaining({ type: "message-release-aborted", reason: "stopped-by-principal" }),
   );
   expect(await runtime.auditRecord()).toMatchObject({ ok: true, judged: 0, unjudged: 0 });
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
   await runtime.resume(await f.instruction("resume", 2));
   expect((await f.start(runtime)).outbound).toHaveLength(1);
 });
