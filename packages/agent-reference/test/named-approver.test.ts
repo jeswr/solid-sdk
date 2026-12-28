@@ -1006,7 +1006,10 @@ it("checks the current WebID actor binding when that identity suite is selected"
   expect(changed.released()).toBe(0);
 });
 
-it("releases nothing when a named approval lapses while the record recovers (sst-ans.143)", async () => {
+it.each([
+  ["releases", "is still valid", "2026-11-13T09:00:30.000Z"],
+  ["releases nothing", "lapses", "2026-11-13T09:01:00.000Z"],
+])("%s when a named approval %s once the record has recovered (sst-ans.143)", async (outcome, _, recoveredAt) => {
   const validUntil = "2026-11-13T09:01:00.000Z";
   let available = true;
   let recovered = 0;
@@ -1014,11 +1017,13 @@ it("releases nothing when a named approval lapses while the record recovers (sst
   const f = await fixture({
     webId: true,
     invoke: true,
+    // The mandate permits the action, and its own rule asks for the named person as well.
+    autonomousRules: [{ ...permission, approvals: namedRule }],
     recordMirror: {
       flush: async () => available,
       recover: async () => {
         recovered++;
-        advance?.(validUntil);
+        advance?.(recoveredAt);
         available = true;
       },
     },
@@ -1031,8 +1036,12 @@ it("releases nothing when a named approval lapses while the record recovers (sst
   });
   const result = await f.submit({ validUntil });
   expect(recovered).toBe(1);
-  expect(result).toMatchObject({ disposition: "rejected", reason: "not-authorised", outbound: [] });
-  expect(Object.keys(f.runtime["state"].outbox)).toHaveLength(0);
+  expect(result).toMatchObject(
+    outcome === "releases"
+      ? { disposition: "accepted", outbound: [{ kind: "invoke" }] }
+      : { disposition: "rejected", reason: "not-authorised", outbound: [] },
+  );
+  expect(Object.keys(f.runtime["state"].outbox)).toHaveLength(result.outbound.length);
 });
 
 it("rechecks a named person's WebID binding when transmitting an approved message", async () => {
