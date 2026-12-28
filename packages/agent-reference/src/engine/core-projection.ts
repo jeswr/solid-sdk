@@ -199,7 +199,7 @@ export function projectCore(
   /** What a question to a person, or the answer, is about. */
   const questioned = (event: TraceEvent): Subject | undefined => {
     const action = actions.get(`${event.agent} ${event.actionDigest}`)?.findLast((s) => s.open);
-    const last = held.get(event.agent);
+    const last = event.messageId === undefined ? held.get(event.agent) : undefined;
     // One that names an action is not about another action that is held.
     const message = received.some(({ subject }) => subject === last);
     return action ?? (event.actionDigest && !message ? undefined : last);
@@ -345,8 +345,12 @@ export function projectCore(
     } else if (event.kind === "decision") {
       gaps.push({ gap: "unplaced-decision", subject: `${event.agent}@${event.seq}` });
     } else if (event.kind === "ask-principal" && event.rule) {
+      const rule = event.rule.id;
       const approval = questioned(event)?.approvals.at(-1);
-      if (approval) approval.rule = event.rule.id;
+      if (approval) approval.rule = rule;
+      // A question about a statement holds nothing. It belongs to the message that carried it.
+      else if (event.messageId)
+        received.findLast((r) => r.event.agent === event.agent)?.subject.approvals.push({ rule });
     } else if (event.kind === "principal-reply" && event.approvalDecision) {
       const subject = questioned(event);
       const approval = subject?.approvals.at(-1);

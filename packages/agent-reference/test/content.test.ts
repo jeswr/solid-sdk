@@ -142,9 +142,9 @@ describe("UNS context and text", () => {
       reason: "context-not-clear",
     });
     expect(recorder.events().some((e) => e.outcome === "go")).toBe(false);
-    expect(recorder.events().find((e) => e.kind === "ask-principal")?.chat?.text).toContain(
-      "31400",
-    );
+    const question = recorder.events().find((e) => e.kind === "ask-principal");
+    expect(question?.chat?.text).toContain("31400");
+    expect(question?.rule?.id).toBe("UNS-9");
   });
   it("stops when the mandate does not allow the principal to approve text", () => {
     expect(fixture(false).gate.checkMessage(receipt(), { operation: OP.id })).toMatchObject({
