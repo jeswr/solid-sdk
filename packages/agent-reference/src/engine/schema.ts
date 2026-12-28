@@ -12,6 +12,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.6
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
@@ -87,6 +88,8 @@ const outlineEntry = z.strictObject({
   reason: reason.optional(),
 });
 export const outlineSchema = z.array(outlineEntry);
+/** No profile may accept a longer prose answer: the runtime refuses more. */
+const MAX_PROSE_BYTES = 32_768;
 const baseDomainProfileSchema = z.strictObject({
   acceptedProofs: z
     .array(
@@ -270,6 +273,10 @@ const baseDomainProfileSchema = z.strictObject({
       requiredApproval: z
         .strictObject({ level: iri, label: z.string(), claimType: z.string() })
         .optional(),
+      // UNS-13a: free text alone may answer this operation, in at most this many UTF-8 bytes.
+      proseReply: z
+        .strictObject({ maxBytes: z.number().int().positive().max(MAX_PROSE_BYTES) })
+        .optional(),
     }),
   ),
 });
@@ -298,14 +305,21 @@ const catalogueExpectation = expectation.omit({ check: true, continues: true });
 const branchExpectation = expectation
   .partial({ check: true })
   .refine(
-    ({ check, outcome, continues }) =>
-      check !== undefined || (outcome === "refuse" && continues === undefined),
-    { error: "Only a refusal without continues may omit the deciding check", path: ["check"] },
+    ({ check, outcome, reason, continues }) =>
+      check !== undefined ||
+      (outcome === "refuse" && continues === undefined) ||
+      (outcome === "stop" && reason === "approval-denied"),
+    {
+      error: "Only a refusal without continues, or a denied approval, may omit the deciding check",
+      path: ["check"],
+    },
   )
+  // A principal's denial is a decision the gate records, not a check it ran.
   .meta({
     anyOf: [
       { required: ["check"] },
       { properties: { outcome: { const: "refuse" } }, not: { required: ["continues"] } },
+      { properties: { outcome: { const: "stop" }, reason: { const: "approval-denied" } } },
     ],
   });
 const party = z.strictObject({
@@ -336,6 +350,15 @@ const party = z.strictObject({
   runs: z.enum(["agent", "issuer-only", "mailbox"]),
   actsFor: slug.optional(),
   maxStepsPerTask: z.number().int().positive().max(DEFAULT_LIMITS.maxStepsPerTask).optional(),
+  // Opts this agent in to the record policy of `local-ledger` 0.2 (AC-4a). Without it the
+  // agent runs version 0.1 and publishes no policy.
+  recordPolicy: z
+    .strictObject({
+      period: z.string(),
+      timeForClaims: z.string().optional(),
+      segmentEntries: z.number().int().positive().optional(),
+    })
+    .optional(),
 });
 const ownEntry = z.strictObject({
   party: iri,
@@ -642,6 +665,14 @@ const step = z.discriminatedUnion("type", [
     intent: object.optional(),
     evidence: strings.default([]),
   }),
+  // CORE-M-11 and UNS-13a: a prose answer to the request that an earlier step admitted.
+  z.strictObject({
+    ...base,
+    type: z.literal("reply"),
+    step: slug,
+    text: z.string().min(1).max(MAX_PROSE_BYTES),
+    purpose: iri,
+  }),
   z.strictObject({
     ...base,
     type: z.literal("effect"),
@@ -771,6 +802,18 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("record-audit") }),
   z.strictObject({
     ...base,
+    // The agreement ended at the time or on the condition its terms state; the agent records it.
+    type: z.literal("agreement-ended"),
+    agreement: json,
+    condition: z.string().min(1),
+  }),
+  z.strictObject({
+    ...base,
+    // Ask the agent to remove the segments of its record that its policy lets go.
+    type: z.literal("remove-expired"),
+  }),
+  z.strictObject({
+    ...base,
     type: z.literal("advance"),
     milliseconds: z.number().int().nonnegative(),
   }),
@@ -856,6 +899,7 @@ export const scenarioSchema = z.strictObject({
       claimTypes: strings,
       expired: z.boolean().optional(),
       businessOnly: z.boolean().optional(),
+      maxHops: z.number().int().min(1).max(6).optional(),
     })
     .optional(),
   reputation: z
@@ -888,6 +932,25 @@ export const scenarioSchema = z.strictObject({
       at: slug,
       purpose: z.enum(["suspension", "revocation"]),
       attempt: object.optional(),
+    })
+    .optional(),
+  // `mandate-signed` 0.2: every agent's mandate names a status place, and both gates ask it.
+  // A mandate may also name a status key that another party holds; that party then answers.
+  // From a change's step on, the place says withdrawn, stays silent or repeats an old answer.
+  // `key-lost`: the principal cannot sign, so the holder of the status key withdraws for them.
+  mandateStatusAnswers: z
+    .strictObject({
+      withoutPlace: z.array(slug).default([]),
+      statusKeys: z.array(z.strictObject({ agent: slug, holder: slug })).default([]),
+      changes: z
+        .array(
+          z.strictObject({
+            at: slug,
+            agent: slug,
+            kind: z.enum(["withdrawn", "key-lost", "unreachable", "earlier"]),
+          }),
+        )
+        .default([]),
     })
     .optional(),
   // Brief 32: the faulty-gate stand-in. Only a branch under accountability-vendor-fault may
@@ -936,6 +999,7 @@ export const scenarioSchema = z.strictObject({
           "a2a-task-state-lies",
           "mcp-tool-description-poisoned",
           "mcp-token-passed-on",
+          "mcp-error-on-signed-reply",
           "inbox-item-changed-at-rest",
         ])
         .optional(),
@@ -1003,6 +1067,18 @@ export const scenarioSchema = z.strictObject({
     sources: z.record(slug, z.array(sourceRule)),
     root: root.optional(),
     controllers: z.record(z.string(), z.string()).default({}),
+    // ID-4 and ID-5: a source replaces its signing key at an instant. Every agent pins the old
+    // key until then and the new key from then on. `lost` blocks the old key altogether.
+    keyChanges: z
+      .array(
+        z.strictObject({
+          party: slug,
+          at: isoDateTime(),
+          until: isoDateTime(),
+          lost: z.literal(true).optional(),
+        }),
+      )
+      .optional(),
     // Brief 31 §2.2: per agent, root registers read only from admitted signed answers.
     answeredRegisters: z.record(slug, z.array(iri)).optional(),
   }),

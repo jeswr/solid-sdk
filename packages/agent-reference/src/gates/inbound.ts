@@ -141,6 +141,12 @@ import {
   type JointContributions,
 } from "../mechanisms/joint-attestation.js";
 import { type KeyAlg, peekHeader, verifyCompact } from "../mechanisms/jws.js";
+import type { MandateStatusFailure } from "../mechanisms/mandate-status.js";
+import {
+  LASTING_KINDS,
+  MANDATE_STATUS_RULE,
+  type ShownMandate,
+} from "../mechanisms/mandate-status-answer.js";
 import { OrganizationChecks } from "../mechanisms/organizations.js";
 import {
   MECHANISM_ID,
@@ -228,7 +234,20 @@ export interface InboundDeps {
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
+  /** `mandate-signed` 0.2: a fresh, signed status for the mandate the sender showed. */
+  readonly mandateStatus?: {
+    readonly check: (shown: ShownMandate) => Promise<MandateStatusFailure | undefined>;
+    /** Keep the accepted mandate, so that each later action under it is checked again. */
+    readonly keep: (conversation: Iri, shown: ShownMandate) => void;
+    readonly kept: (conversation: Iri) => ShownMandate | undefined;
+  };
 }
+
+const WITHDRAWN = "mandate-withdrawn";
+
+/** What a mandate status said against a representation, if that is what decided it. */
+const statusFailure = (rep: RepresentationAssessment) =>
+  rep.outcome === "unresolved" ? "lookup-failed" : rep.reason === WITHDRAWN ? WITHDRAWN : undefined;
 
 export type IntegrityResult =
   | {
@@ -1123,7 +1142,7 @@ export class InboundGate {
         who: "agent",
         text:
           previous === UNKNOWN_EVICTED_CONFIGURATION
-            ? `Allow ${party} to use ${offered}? An older eviction record did not identify the previous configuration.`
+            ? `Allow ${party} to use ${offered}? An older eviction record did not identify the previous configuration. If you approve, later conversations with ${party} at ${offered} will not ask you again.`
             : previous
               ? `Allow ${party} to use ${offered} after ${previous}? ${changes}`
               : `Allow ${party} to use ${offered}? The host accepts the stronger ${stronger}. ${changes}`,
@@ -1145,6 +1164,9 @@ export class InboundGate {
       operation: Iri;
       actorKid?: string;
       credential?: EmbeddedCredentialNode;
+      conversation?: Iri;
+      /** `mandate-signed` 0.2: what the conversation is about, which it must cover as well. */
+      within?: Iri;
     },
   ): Promise<RepresentationAssessment> {
     const at = this.deps.now();
@@ -1225,7 +1247,10 @@ export class InboundGate {
         reason: "representation-expired",
       });
     }
-    if (!s.operations.includes(expect.operation)) {
+    if (
+      !s.operations.includes(expect.operation) ||
+      (expect.within !== undefined && !s.operations.includes(expect.within))
+    ) {
       return done({
         ...base,
         party: s.party,
@@ -1282,6 +1307,26 @@ export class InboundGate {
           outcome: "not-accepted",
           reason: failure,
         });
+    }
+    if (this.deps.mandateStatus) {
+      const shown = {
+        mandate: s.mandate,
+        party: s.party,
+        actor: s.actor,
+        // AU-3: a message in a conversation has to be signed with the key the mandate names.
+        kids: expect.conversation && !expect.actorKid ? [] : [s.actorKid],
+      };
+      const failure = await this.deps.mandateStatus.check(shown);
+      if (failure)
+        return done({
+          ...base,
+          party: s.party,
+          statement: s.id,
+          // Not knowing the status is not a finding against the sender (CORE-E-9).
+          outcome: failure === "lookup-failed" ? "unresolved" : "not-accepted",
+          reason: failure,
+        });
+      if (expect.conversation) this.deps.mandateStatus.keep(expect.conversation, shown);
     }
     return done({ ...base, party: s.party, statement: s.id, outcome: "accepted" });
   }
@@ -1381,20 +1426,37 @@ export class InboundGate {
     if (conv.peer.party && conv.peer.party !== msg.from.onBehalfOf) {
       return done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
     }
+    const last = await this.assessShown(items, {
+      actor: msg.from.actor,
+      party: msg.from.onBehalfOf,
+      operation: handler.description.id,
+      conversation: conv.id,
+      ...(this.deps.mandateStatus && conv.operation ? { within: conv.operation.id } : {}),
+      ...(kid ? { actorKid: kid } : {}),
+    });
+    return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
+  }
+
+  /**
+   * The first accepted statement, or the last one tried. Under `mandate-signed` 0.2 the first
+   * statement that needs a status is the one that counts, so a message causes one fetch at most.
+   */
+  async assessShown(
+    items: readonly EvidenceItem[],
+    expect: Parameters<InboundGate["assessRepresentation"]>[1],
+  ): Promise<RepresentationAssessment | undefined> {
     let last: RepresentationAssessment | undefined;
     for (const item of items) {
       last = await this.assessRepresentation(item.value, {
-        actor: msg.from.actor,
-        party: msg.from.onBehalfOf,
-        operation: handler.description.id,
-        ...(kid ? { actorKid: kid } : {}),
+        ...expect,
         ...(item instanceof EvidenceItemNode && item.credential
           ? { credential: item.credential }
           : {}),
       });
-      if (last.outcome === "accepted") return last;
+      if (last.outcome === "accepted" || (this.deps.mandateStatus && statusFailure(last)))
+        return last;
     }
-    return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
+    return last;
   }
 
   /** Check usability independently of task coverage or precedence holds. */
@@ -3910,13 +3972,15 @@ export class Admission {
           result.ok ? "pass" : result.reason === "lookup-failed" ? "indeterminate" : "fail",
           result.ok
             ? "The lender presents a current chain to the principal’s federation anchor, covering this mortgage."
-            : "The lender’s presented federation chain does not establish its authority for this mortgage.",
+            : (result.detail ??
+                "The lender’s presented federation chain does not establish its authority for this mortgage."),
           { reason: result.ok ? "source-accepted" : result.reason },
         );
         if (!result.ok)
           this.sourceFailure = {
             reason: result.reason!,
             detail:
+              result.detail ??
               "The presented federation chain is missing, expired or outside its metadata policy.",
           };
       }
@@ -4083,6 +4147,9 @@ export class Admission {
   ): Promise<RepresentationAssessment | undefined> {
     await this.source(msg);
     const rep = await this.gate.checkRepresentation(conv, msg, handler, kid);
+    // `mandate-signed` 0.2: the operation asks for no representation, but someone's mandate is
+    // relied on, so complete() settles authority with its status.
+    if (!rep && this.actsUnderMandate(conv, msg)) return undefined;
     this.done.add("authority");
     if (!rep) {
       this.gate.verdictEvent(
@@ -4196,11 +4263,20 @@ export class Admission {
     if (ok) this.rememberConfiguration(msg, rep.party);
     if (ok && rep.statement)
       this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
+    const failure = this.deps.mandateStatus && statusFailure(rep);
+    if (failure) {
+      this.notInForce(rep.party, failure);
+      return rep;
+    }
     this.gate.verdictEvent(
       "authority",
       ok ? "pass" : "fail",
       ok
-        ? `${this.name(rep.party)} signed a statement that ${this.name(rep.actor)} acts for them in this operation.`
+        ? `${this.name(rep.party)} signed a statement that ${this.name(rep.actor)} acts for them in this operation.${
+            this.deps.mandateStatus
+              ? " A fresh signed answer says the mandate is still in force."
+              : ""
+          }`
         : `The sender has not shown that it acts for ${this.name(rep.party)} here.`,
       {
         ...(ok ? {} : { reason: rep.reason ?? "representation-invalid" }),
@@ -4213,6 +4289,91 @@ export class Admission {
     return rep;
   }
 
+  /** AU-7a: a withdrawal fails the check; no usable answer leaves it undecided. */
+  private notInForce(party: Iri, reason: MandateStatusFailure): void {
+    const unknown = reason === "lookup-failed";
+    this.gate.verdictEvent(
+      "authority",
+      unknown ? "indeterminate" : "fail",
+      unknown
+        ? `No fresh signed answer says whether the mandate from ${this.name(party)} is still in force.`
+        : reason === WITHDRAWN
+          ? `The mandate ${this.name(party)} gave is no longer in force.`
+          : `The mandate ${this.name(party)} gave does not cover the agent and the key that signed this message.`,
+      { reason, rule: MANDATE_STATUS_RULE },
+    );
+  }
+
+  /** For whom the sender takes this lasting action, when `mandate-signed` 0.2 applies. */
+  private actsUnderMandate(conv: ConversationState, msg: AnyMessage): Iri | undefined {
+    return this.deps.mandateStatus && LASTING_KINDS.has(msg.kind)
+      ? (msg.from.onBehalfOf ?? conv.peer.party)
+      : undefined;
+  }
+
+  /**
+   * AU-7a: every lasting action needs a status answer of its own. It rests on the mandate shown
+   * with the message when that passes the whole check for the message and for what the
+   * conversation is about, and otherwise on the one kept from this conversation. With neither,
+   * whether a mandate is in force is not known. Undefined when 0.2 does not apply or nothing
+   * lasting is done.
+   */
+  private async laterAuthority(conv: ConversationState, msg: AnyMessage) {
+    const status = this.deps.mandateStatus;
+    const party = this.actsUnderMandate(conv, msg);
+    if (!status || !party) return undefined;
+    const refused = (reason: ReasonCode, detail: string, undecided = false) => {
+      this.refuse(reason, detail);
+      return { ok: false, reason, detail, ...(undecided ? { undecided } : {}) } as const;
+    };
+    const items = (msg.evidence ?? []).filter(
+      (e) => e.role === "representation" && e.format === "jws-compact",
+    );
+    const { actor } = msg.from;
+    const operation = "operation" in msg.body ? msg.body.operation?.id : undefined;
+    const within = conv.operation?.id;
+    const kid = this.signedBy?.kid;
+    const shown =
+      actor && (operation ?? within) && (!conv.peer.party || conv.peer.party === party)
+        ? await this.gate.assessShown(items, {
+            actor,
+            party,
+            operation: (operation ?? within) as Iri,
+            conversation: conv.id,
+            ...(within ? { within } : {}),
+            ...(kid ? { actorKid: kid } : {}),
+          })
+        : undefined;
+    let reason: MandateStatusFailure | undefined;
+    if (shown?.outcome !== "accepted") {
+      const kept = status.kept(conv.id);
+      reason =
+        actor && kept?.party === party
+          ? await status.check({ ...kept, actor, kids: kid ? [kid] : [] })
+          : ((shown && statusFailure(shown)) ?? "lookup-failed");
+    }
+    if (!reason) {
+      this.gate.verdictEvent(
+        "authority",
+        "pass",
+        `A fresh signed answer says the mandate ${this.name(party)} gave, shown ${
+          shown?.outcome === "accepted" ? "with this message" : "earlier"
+        }, is still in force.`,
+        { rule: MANDATE_STATUS_RULE },
+      );
+      return { ok: true } as const;
+    }
+    this.notInForce(party, reason);
+    return reason === "lookup-failed"
+      ? refused(reason, "the mandate status could not be checked", true)
+      : refused(
+          reason,
+          reason === WITHDRAWN
+            ? "the mandate is no longer in force"
+            : "the mandate does not cover this message",
+        );
+  }
+
   /**
    * Run the remaining checks before the core sees the message, then decide. Returns a
    * refusal when a check fails (the runtime answers it the way the pilot does).
@@ -4222,7 +4383,15 @@ export class Admission {
     msg: AnyMessage,
   ): Promise<
     | { ok: true }
-    | { ok: false; reason: ReasonCode; detail: string; askMore?: boolean; claim?: string }
+    | {
+        ok: false;
+        reason: ReasonCode;
+        detail: string;
+        askMore?: boolean;
+        claim?: string;
+        /** A lookup decided nothing, so the peer is told so rather than refused (CORE-E-9). */
+        undecided?: true;
+      }
   > {
     if (this.decided) return { ok: true };
     await this.source(msg);
@@ -4233,8 +4402,12 @@ export class Admission {
     const noAuthorityCheck = !this.done.has("authority");
     if (noAuthorityCheck) {
       this.done.add("authority");
+      const later = await this.laterAuthority(conv, msg);
+      if (later && !later.ok) return later;
       const earlier = this.authorityByConversation.get(conv.id);
-      if (earlier && msg.kind !== "describe" && msg.kind !== "description") {
+      if (later) {
+        // The verdict above stands on a fresh status answer.
+      } else if (earlier && msg.kind !== "describe" && msg.kind !== "description") {
         this.gate.verdictEvent(
           "authority",
           "pass",

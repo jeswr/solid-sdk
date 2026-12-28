@@ -39,6 +39,8 @@ import {
   translateTerms,
   withinTerms,
 } from "../mechanisms/access-translation.js";
+import type { MandateStatusFailure } from "../mechanisms/mandate-status.js";
+import { LASTING_KINDS, MANDATE_STATUS_RULE } from "../mechanisms/mandate-status-answer.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import { tightenUsage } from "../mechanisms/usage-model.js";
 import { MessageEnvelopeNode } from "../model/envelope.js";
@@ -55,7 +57,7 @@ import type {
   ProtocolObjects,
   SettlementSuite,
 } from "../settlement/types.js";
-import type { PodGrant } from "../standins/pod-access.js";
+import { type PodGrant, WITHDRAW_ACCESS } from "../standins/pod-access.js";
 import { negotiatedRequestMatches } from "../suites/meaning-negotiated.js";
 import {
   actionSubject,
@@ -113,6 +115,7 @@ import {
   PILOT_ODRL_SUBSET,
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
+import { OWN_STATUS_KEY } from "../mechanisms/status-key.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { configurationById } from "../profile/configurations.js";
 import {
@@ -183,6 +186,21 @@ type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffec
 
 type ToolKind = keyof import("../runtime/operations.js").ImplementationTools;
 
+export interface MandateStatusRefusal {
+  readonly reason: MandateStatusFailure;
+  /** Whose mandate: this agent's principal, or the party it acts for in the conversation. */
+  readonly party: Iri;
+}
+
+/** Why a message that was checked earlier must not be handed over now. */
+export interface ReleaseRefusal {
+  readonly detail: string;
+  readonly block?: Resolution;
+  readonly recipient?: boolean;
+  /** Set when the mandate is the reason. Otherwise `not-authorised`. */
+  readonly reason?: MandateStatusFailure;
+}
+
 export interface OutboundDeps {
   readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
   readonly stopped?: () => boolean;
@@ -202,6 +220,11 @@ export interface OutboundDeps {
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
   readonly now: () => string;
   readonly mandate: () => OwnerMandate | undefined;
+  /**
+   * `mandate-signed` 0.2: why the mandates an action rests on are not shown to be in force,
+   * read from the status fetched for this action (its digest, or the id of a message).
+   */
+  readonly mandateStatus?: (action: string) => MandateStatusRefusal | undefined;
   readonly gate: GateContext;
   readonly memory: GateMemory;
   readonly policyEngine?: PolicyEngine;
@@ -248,6 +271,15 @@ export interface OutboundDeps {
     at: string,
   ) => ApprovalState;
   readonly requestNamedApproval?: (intent: ActionIntent, people: readonly Iri[]) => void;
+  /**
+   * The checked input that the tool gets if this exact action goes ahead: as text for the person
+   * who approves it, with the names of its fields, and the key when the approval binds it too.
+   */
+  readonly effectInput?: (
+    intent: ActionIntent,
+  ) =>
+    | { readonly text: string; readonly fields: readonly string[]; readonly key?: string }
+    | undefined;
   readonly personApproved?: (intent: ActionIntent, at?: string) => boolean;
   readonly demandedApproval?: (
     intent: ActionIntent,
@@ -330,6 +362,7 @@ function mandateReason(decision: AuthorisationDecision): string {
     ].includes(decision.reason)
   )
     return decision.reason;
+  if (decision.reason.includes(OWN_STATUS_KEY)) return "representation-invalid";
   if (decision.reason.startsWith("mandate-invalid")) return "mandate-invalid";
   if (decision.outcome === "indeterminate") return "indeterminate-policy";
   return "not-authorised";
@@ -477,23 +510,27 @@ export class OutboundGate {
     return `Approve the pending ${action} action? Action digest: ${actionDigest(intent)}. ${count} approval(s) required.`;
   }
 
-  refuseQueuedRelease(
-    message: AnyMessage,
-    refusal: { detail: string; block?: Resolution; recipient?: boolean },
-  ): void {
+  /** The mandate is no longer shown to be in force, just before a checked message leaves. */
+  statusRefusal(status: MandateStatusRefusal): ReleaseRefusal {
+    return { detail: this.unshownText(status), reason: status.reason };
+  }
+
+  refuseQueuedRelease(message: AnyMessage, refusal: ReleaseRefusal): void {
     const gate = this.deps.gate;
     const check = refusal.recipient ? "recipient" : "evidence";
+    const reason = refusal.reason ?? "not-authorised";
     this.bindMessage(message);
     gate.sink?.emit({
       part: "outbound-gate",
       kind: "check",
       check,
-      verdict: "fail",
+      verdict: reason === "lookup-failed" ? "indeterminate" : "fail",
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
       ...checkRefs(gate, check),
-      reason: "not-authorised",
+      reason,
+      ...(refusal.reason ? { rule: MANDATE_STATUS_RULE } : {}),
       ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
     });
     gate.sink?.emit({
@@ -504,7 +541,7 @@ export class OutboundGate {
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
-      reason: "not-authorised",
+      reason,
     });
   }
   private credentialVerdict?: { readonly subject: string; readonly text: string };
@@ -682,7 +719,10 @@ export class OutboundGate {
       approval ? "limits-approval" : "evidence",
       "fail",
       `The effect is stopped before execution: ${reason}.`,
-      { reason, ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}) },
+      {
+        reason,
+        ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}),
+      },
     );
     this.decide(
       "stop",
@@ -750,17 +790,22 @@ export class OutboundGate {
     return reason;
   }
 
+  /** Whether the last write to the record failed first, so that the release had to wait. */
+  recordRecovered = false;
+
   /** Independent record availability is an evidence precondition, never a core assertion. */
   async ensureRecord(
     subject: string,
     { deferWaitDecision = false, retryBeforeDecision = false } = {},
   ): Promise<boolean> {
+    this.recordRecovered = false;
     const mirror = this.deps.gate.recordMirror;
     if (!mirror) return true;
     const retry = async () => {
       if (!mirror.recover) return false;
       await mirror.recover();
-      return mirror.flush();
+      this.recordRecovered = await mirror.flush();
+      return this.recordRecovered;
     };
     if (retryBeforeDecision) {
       // A failed relay flush can reject. Try recovery before reporting unavailability.
@@ -1247,6 +1292,31 @@ export class OutboundGate {
     }.${limitText ? ` ${limitText}` : ""} May I go ahead?`;
   }
 
+  /**
+   * What a tool would do, for the person who approves it (CORE-OUT-7). The parameters are the
+   * checked input that the tool itself receives. Facts that only the rules read are named apart,
+   * so nobody approves them in place of the input. This text is for the principal and for role
+   * holders. A named approver gets `namedApprovalPrompt`, which carries none of it.
+   */
+  private effectDetails(intent: ActionIntent): string {
+    const effect = this.deps.effectInput?.(intent);
+    if (!effect) {
+      if (intent.effectAdapter === undefined) return "";
+      return ` Facts checked against the rules: ${JSON.stringify(intent.parameters)}. The input of the tool cannot be shown.`;
+    }
+    const facts = Object.fromEntries(
+      Object.entries(intent.parameters).filter(([name]) => !effect.fields.includes(name)),
+    );
+    return [
+      effect.fields.length > 0 ? ` Parameters: ${effect.text}` : "",
+      // Some tools find their endpoint by the key. It is quoted, so no key can read as other text.
+      effect.key === undefined ? "" : ` Key: ${JSON.stringify(effect.key)}`,
+      Object.keys(facts).length > 0
+        ? ` For the rules only, not sent to the tool: ${JSON.stringify(facts)}`
+        : "",
+    ].join("");
+  }
+
   private referenceApproval(intent: ActionIntent): string {
     if (!this.deps.gate.accessPod) return "";
     const access = accessRequests.safeParse(intent.parameters.access);
@@ -1609,7 +1679,10 @@ export class OutboundGate {
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
         reason,
-        chat: { who: "agent", text: this.approvalRequest(intent, text, evidence) },
+        chat: {
+          who: "agent",
+          text: this.approvalRequest(intent, text, evidence) + this.effectDetails(intent),
+        },
         caption: "The gate asks the principal to approve this exact action over the task budget.",
       });
     return outcome;
@@ -1792,6 +1865,14 @@ export class OutboundGate {
     };
   }
 
+  private unshownText({ reason, party }: MandateStatusRefusal): string {
+    if (reason === "lookup-failed")
+      return `No fresh signed answer says whether the mandate from ${this.name(party)} is still in force.`;
+    return reason === "mandate-withdrawn"
+      ? `The mandate from ${this.name(party)} that this action rests on has been withdrawn.`
+      : `The mandate ${this.name(party)} signed does not cover this agent's key and this time.`;
+  }
+
   /** Checks 1 to 5 for a proposed action, around the pilot's mandate decision. */
   private checkAction(
     intent: ActionIntent,
@@ -1815,16 +1896,44 @@ export class OutboundGate {
         : (this.deps.gate.mandateCredential?.outbound() ??
           this.deps.gate.authorizationGrant?.outbound?.());
     if (statusFailure) decision = { ...decision, outcome: "deny", reason: statusFailure };
+    const status =
+      decision.policy.evaluator === "grant-withdrawal"
+        ? undefined
+        : this.deps.mandateStatus?.(actionDigest(intent));
+    // An action the mandate denies outright stays denied, whatever its status.
+    const unshown =
+      status?.reason === "lookup-failed" && decision.outcome === "deny" ? undefined : status;
+    if (unshown)
+      decision = {
+        ...decision,
+        outcome: unshown.reason === "lookup-failed" ? "indeterminate" : "deny",
+        reason:
+          unshown.reason === "representation-invalid"
+            ? "mandate-invalid: does not name this agent's key"
+            : unshown.reason,
+      };
     const scope = IntentScopeNode.fromIntent(intent);
     this.activePayment = undefined;
     this.activePaymentDocument = undefined;
     const subject = actionDigest(intent);
     const verdicts: CheckVerdict[] = [];
-    const stopForRequiredApproval = (detail: string): Release => {
-      const reason = "approval-required";
-      this.verdict(verdicts, subject, "limits-approval", "fail", detail, { reason });
+    /**
+     * Stop where the gate would otherwise ask. The record keeps the check that asked and its
+     * reason; the caller still learns that an approval it cannot ask for is what is missing.
+     */
+    const stopForRequiredApproval = (
+      detail: string,
+      fact?: string,
+      reason = "approval-required",
+      check: OutboundCheck = "limits-approval",
+    ): Release => {
+      if (fact) this.verdict(verdicts, subject, check, "fail", `${fact} ${detail}`, { reason });
       this.decide("stop", detail, reason);
-      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: "approval-required" },
+      };
     };
     const ctx = this.deps.gate;
     const at = this.deps.now();
@@ -1972,14 +2081,12 @@ export class OutboundGate {
                 ? "required"
                 : "unneeded",
       });
-      if (!result.ok && result.ask && actionApprovalUnavailable)
-        return stopForRequiredApproval(actionApprovalUnavailable);
       for (const v of result.verdicts)
         this.verdict(
           verdicts,
           subject,
           v.check === "receipt" ? "receipt" : v.check,
-          v.ok ? "pass" : v.ask ? "ask-principal" : "fail",
+          v.ok ? "pass" : v.ask && !actionApprovalUnavailable ? "ask-principal" : "fail",
           (v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact,
           {
             reason: v.reason ?? PASS_CODE[v.check],
@@ -1990,6 +2097,8 @@ export class OutboundGate {
         );
       if (result.ok) {
         this.checkedPayments.set(subject, facts);
+      } else if (result.ask && actionApprovalUnavailable) {
+        return stopForRequiredApproval(actionApprovalUnavailable, undefined, result.reason);
       } else if (result.ask) {
         paymentApprovalReason = result.reason ?? "approval-required";
       } else {
@@ -2031,7 +2140,9 @@ export class OutboundGate {
           outcome: "approval-required",
           reason,
         };
-        const text = this.paymentApprovalRequest(facts, held?.agreement?.service, limit);
+        const text =
+          this.paymentApprovalRequest(facts, held?.agreement?.service, limit) +
+          this.effectDetails(intent);
         const budgetNotice = budget
           ? `This also goes over the task budget of ${budget.maxSteps} proposal steps and ${budget.maxActions} actions per ${budget.actionWindowMs / 1000} seconds. This exception covers this exact payment once in any action window until the approval expires. Do you also approve this exception?`
           : undefined;
@@ -2074,17 +2185,21 @@ export class OutboundGate {
         subject,
         "mandate",
         decision.outcome === "deny" ? "fail" : "indeterminate",
-        decision.outcome === "deny"
-          ? `${this.owner}'s mandate does not allow this: ${this.describeAction(intent)}.`
-          : "The mandate cannot be decided for this action, so it is not allowed.",
+        unshown
+          ? this.unshownText(unshown)
+          : decision.outcome === "deny"
+            ? `${this.owner}'s mandate does not allow this: ${this.describeAction(intent)}.`
+            : "The mandate cannot be decided for this action, so it is not allowed.",
         {
           reason,
-          rule: {
-            id: decision.policy.id,
-            text: `No rule in ${this.owner}'s mandate lets the agent ${this.describeAction(intent)}${
-              scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
-            } (${decision.reason}).`,
-          },
+          rule: unshown
+            ? MANDATE_STATUS_RULE
+            : {
+                id: decision.policy.id,
+                text: `No rule in ${this.owner}'s mandate lets the agent ${this.describeAction(intent)}${
+                  scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
+                } (${decision.reason}).`,
+              },
         },
       );
       this.decide("stop", "The action is stopped; nothing leaves.", reason);
@@ -2097,7 +2212,11 @@ export class OutboundGate {
       "pass",
       decision.policy.evaluator === "grant-withdrawal"
         ? "The original grant authorizes removal of its own access rule at expiry."
-        : `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.`,
+        : `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.${
+            this.deps.mandateStatus && scope.operation !== WITHDRAW_ACCESS
+              ? " A fresh signed answer says it is still in force."
+              : ""
+          }`,
       ruleRef,
     );
 
@@ -2391,8 +2510,15 @@ export class OutboundGate {
           verdicts,
           decision: { ...decision, outcome: "deny", reason: "source-not-authoritative" },
         };
+      const unapproved =
+        "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.";
       if (!approved && actionApprovalUnavailable)
-        return stopForRequiredApproval(actionApprovalUnavailable);
+        return stopForRequiredApproval(
+          actionApprovalUnavailable,
+          unapproved,
+          "approval-required",
+          "disclosure",
+        );
       this.verdict(
         verdicts,
         subject,
@@ -2400,7 +2526,7 @@ export class OutboundGate {
         approved ? "pass" : "ask-principal",
         approved
           ? "The principals approved this exact definition of irregular income for this exchange."
-          : "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.",
+          : unapproved,
         { reason: approved ? "minimal-disclosure" : "approval-required" },
       );
       if (!approved) {
@@ -2510,10 +2636,15 @@ export class OutboundGate {
         return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
       }
       if (!approved) {
-        if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+        if (actionApprovalUnavailable)
+          return stopForRequiredApproval(
+            actionApprovalUnavailable,
+            "Only the principal may choose whether to rely on this self-made statement.",
+            "method-not-accepted",
+          );
         this.relianceBinding = { subject, digest: binding };
         const request =
-          `Action: ${JSON.stringify(intent)}. Action digest: ${subject}. ` +
+          `Action: ${JSON.stringify(intent)}. Action digest: ${subject}.${this.effectDetails(intent)} ` +
           reliance
             .map(
               (h) =>
@@ -2607,7 +2738,11 @@ export class OutboundGate {
       (person && !approvals && decision.outcome === "approval-required") ||
       (emailDecision && !this.deps.personApproved?.(intent, at));
     if ((approvalState === "missing" && approvals) || principalDecision) {
-      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+      if (actionApprovalUnavailable)
+        return stopForRequiredApproval(
+          actionApprovalUnavailable,
+          "The required people must decide this exact action.",
+        );
       const roles = approvals?.roles ?? [];
       const people = approvals?.people ?? [];
       const approvers = [...roles, ...people];
@@ -2617,7 +2752,7 @@ export class OutboundGate {
       const namedPrompt = people.length && this.namedApprovalPrompt(intent, approvals?.count ?? 1);
       const request =
         namedPrompt ||
-        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}. Parameters: ${JSON.stringify(intent.parameters)}`;
+        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}.${this.effectDetails(intent) || ` Parameters: ${JSON.stringify(intent.parameters)}`}`;
       if (namedPrompt) this.deps.requestNamedApproval?.(intent, people);
       this.verdict(
         verdicts,
@@ -2726,12 +2861,19 @@ export class OutboundGate {
       effective.outcome === "approval-required" &&
       (!budgetExceeded || ownerLimitText || demandText)
     ) {
-      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
       const reason = ownerLimitText ? "limit-exceeded" : "approval-required";
+      if (actionApprovalUnavailable)
+        return stopForRequiredApproval(
+          actionApprovalUnavailable,
+          ownerLimitText
+            ? `This is outside ${this.owner}'s limits.`
+            : (demandText ?? `The mandate says to ask ${this.owner} first.`),
+          reason,
+        );
       const request =
-        demandText && demanded
+        (demandText && demanded
           ? this.strongerApprovalRequest(intent, demanded.label)
-          : this.approvalRequest(intent, ownerLimitText, evidence);
+          : this.approvalRequest(intent, ownerLimitText, evidence)) + this.effectDetails(intent);
       this.verdict(
         verdicts,
         subject,
@@ -3854,6 +3996,22 @@ export class OutboundGate {
         statusFailure,
       );
       return finish("stop", statusFailure);
+    }
+    const unshown = LASTING_KINDS.has(envelope.messageKind)
+      ? this.deps.mandateStatus?.(opts.intent ? actionDigest(opts.intent) : message.id)
+      : undefined;
+    if (unshown) {
+      const { reason } = unshown;
+      this.verdict(
+        verdicts,
+        digest,
+        "mandate",
+        reason === "lookup-failed" ? "indeterminate" : "fail",
+        this.unshownText(unshown),
+        { reason, rule: MANDATE_STATUS_RULE },
+      );
+      this.decide("stop", "The message stays inside the gate.", reason);
+      return finish("stop", reason);
     }
     if (
       opts.intent?.action === "pay" &&

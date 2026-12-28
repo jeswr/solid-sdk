@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -19,9 +20,27 @@ export function decisionsOf(trace) {
   }));
 }
 
+// test/example-runs.test.ts and the reviewed outlines cover these scenarios.
+const exampleRuns = new Set([
+  "change-approval",
+  "change-not-carried-out",
+  "mortgage-discovery-mismatch",
+  "mortgage-key-rotation",
+  "mortgage-reply-correlation",
+  "mortgage-tool-error",
+  "mortgage-trust-root",
+  "payment-over-task-budget",
+  "repair-reply",
+]);
+
 export function inDecisionOracle(scenario, path) {
+  if (exampleRuns.has(scenario)) return false;
   // The named approver tests cover the two paths introduced after the pre-RDF snapshot.
   if (scenario === "named-approver") return false;
+  // The record policy scenario test covers its path, which is also newer than the snapshot.
+  if (scenario === "record-policy") return false;
+  // The mandate status scenario test covers the paths with a signed status answer.
+  if (scenario === "mortgage-status-answer") return false;
   // The mortgage suite scenario test covers the subject-scoped payroll branch.
   return scenario !== "mortgage-income-answer" || path !== "query-about-second-person";
 }

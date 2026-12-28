@@ -138,7 +138,7 @@
       "tests": ["test/engine.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "With #885 in the same train every runnable default or alternative path is compared with its committed outline and fails on drift, and scripts/run-scenarios.mjs writes outlines only in the explicit --record-outlines step, never for an empty outline; still not met: 75 branch definitions in scenarios/*.json carry an empty inline outline array (most branches of scenarios/mortgage-main.json among them) while all 336 files in outlines/ are nonempty, no outline is marked as reviewed apart from the run that recorded it, and no Core projection is published for a claim to Answerable Core alone."
+      "note": "With #885 in the same train every runnable default or alternative path is compared with its committed outline and fails on drift, and scripts/run-scenarios.mjs writes outlines only in the explicit --record-outlines step, never for an empty outline; still not met: 75 branch definitions in scenarios/*.json carry an empty inline outline array (most branches of scenarios/mortgage-main.json among them) while all 343 files in outlines/ are nonempty, no outline is marked as reviewed apart from the run that recorded it, and no Core projection is published for a claim to Answerable Core alone."
     },
     {
       "id": "CF-10",

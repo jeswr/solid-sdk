@@ -77,6 +77,21 @@
               "@id": "awps:pins",
               "@container": "@list"
             },
+            "keyChanges": {
+              "@id": "awps:keyChanges",
+              "@container": "@list",
+              "@context": {
+                "at": {
+                  "@id": "awps:keyChangedAt",
+                  "@type": "xsd:dateTime"
+                },
+                "until": {
+                  "@id": "awps:newKeyUntil",
+                  "@type": "xsd:dateTime"
+                },
+                "lost": "awps:oldKeyLost"
+              }
+            },
             "ownLists": {
               "@id": "awps:ownLists",
               "@container": "@index",
@@ -899,6 +914,27 @@
         }
       }
     },
+    "mandateStatusAnswers": {
+      "@id": "awps:mandateStatusAnswers",
+      "@context": {
+        "changes": {
+          "@id": "awps:mandateStatusChanges",
+          "@container": "@list",
+          "@context": {
+            "at": "awps:atStepSlug",
+            "kind": "awps:mandateStatusChange"
+          }
+        },
+        "statusKeys": {
+          "@id": "awps:statusKeys",
+          "@container": "@list"
+        },
+        "withoutPlace": {
+          "@id": "awps:withoutStatusPlace",
+          "@container": "@list"
+        }
+      }
+    },
     "mandateStatusFault": {
       "@id": "awps:mandateStatusFault",
       "@context": {
@@ -935,6 +971,8 @@
     "maxAgeDays": "awps:maxAgeDays",
     "maxAgeSeconds": "awps:maxAgeSeconds",
     "maxAmount": "awps:maxAmount",
+    "maxBytes": "awps:maxBytes",
+    "maxHops": "awps:maxHops",
     "maxLoanIncomeRatio": "awps:maxLoanIncomeRatio",
     "maxPresentationBytes": "awps:maxPresentationBytes",
     "maxResultSize": "awps:maxResultSize",
@@ -1100,6 +1138,14 @@
       "@context": {
         "id": "awps:slug",
         "maxStepsPerTask": "awps:maxStepsPerTask",
+        "recordPolicy": {
+          "@id": "awps:recordPolicy",
+          "@context": {
+            "period": "awps:recordPeriod",
+            "timeForClaims": "awps:timeForClaims",
+            "segmentEntries": "awps:segmentEntries"
+          }
+        },
         "configurations": {
           "@id": "awps:partyConfigurations",
           "@container": "@list"
@@ -1195,6 +1241,7 @@
     },
     "proofQuery": "awps:proofQuery",
     "proposer": "awps:proposer",
+    "proseReply": "awps:proseReply",
     "protocol": {
       "@id": "awps:queryProtocol",
       "@context": {
@@ -1473,6 +1520,12 @@
           "@context": { "queryStep": "awps:queryStep" }
         },
         "advance": "awps:AdvanceStep",
+        "agreement-ended": {
+          "@id": "awps:AgreementEndedStep",
+          "@context": {
+            "condition": "awps:endingCondition"
+          }
+        },
         "agreement-present": "awps:AgreementPresentStep",
         "agreement-request": {
           "@id": "awps:AgreementRequestStep",
@@ -1579,6 +1632,7 @@
         "record-audit": "awps:RecordAuditStep",
         "record-segment": "awps:RecordSegmentStep",
         "reference-read": "awps:ReferenceReadStep",
+        "remove-expired": "awps:RemoveExpiredStep",
         "request-structured": "awps:RequestStructuredStep",
         "retry-challenge": "awps:RetryChallengeStep",
         "revoke-mandate": "awps:RevokeMandateStep",

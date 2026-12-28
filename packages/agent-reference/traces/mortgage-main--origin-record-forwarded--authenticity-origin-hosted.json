@@ -4,7 +4,7 @@
   "useCase": "mortgage-in-principle",
   "path": {
     "index": 23,
-    "what": "The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the evidence check would stop it next."
+    "what": "The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the accountability check would stop it next."
   },
   "parties": [
     {
@@ -82,7 +82,7 @@
   ],
   "scenario": {
     "id": "mortgage-main--origin-record-forwarded",
-    "title": "A mortgage in principle: The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the evidence check would stop it next.",
+    "title": "A mortgage in principle: The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the accountability check would stop it next.",
     "steps": {
       "1": "Sam signs a mandate.",
       "2": "Sam asks for a mortgage in principle.",
@@ -187,9 +187,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "fc4d90ffb3ec61d7122ab1e77a2e5b4340a0138e",
     "core": "scripted",
-    "statement": "sha-256:d6d934c4f12d792da794eee9bb739c12c485df4070203602b56562c26eb1bc8f"
+    "statement": "sha-256:9b3ca09b015398facef4514bfe7a72412ba270df237455ff5059e1154b847b8b"
   },
   "standIns": [
     {
@@ -228,7 +228,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:503c108c533d74350770b82e139794ee7a953f00f245f874d5a376fa14b8d484"
+        "sha-256:f7de14eabfd1ebb80bbfccacb79faee0db93e8dd49e6af72108ace5488045a82"
       ]
     },
     {
@@ -430,7 +430,7 @@
       "caption": "The fictional lender's unsigned product record is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:29a7603f0fc15cf55c8b0db7c08096b9498a9863ecff3198720dd84e4eb5da81"
+        "sha-256:48a79c93ec447beb0b9b8f9f01741df3f6b8981d15d7f293ab74392bf1406d96"
       ]
     },
     {
@@ -640,7 +640,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0f120a81bd7c8b9cdf00093b6cc6ca64223684b778533684f117d0eae63cf425"
+        "sha-256:b64dab94379c1a82050d5b2a1aaadda5a8501148070f7491e08c759ca63e8a80"
       ]
     },
     {
@@ -942,7 +942,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f05c649ec0b172e529a38cd24866e17391d22bf81b33f251384ab1071cd73c48"
+        "sha-256:c552118358224dce003cf9670bed7155b0f716d2aa944a0adb0e2ac451c1bb31"
       ]
     },
     {
@@ -1294,7 +1294,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:798025fde6db2329ac821c2c4684669d2c2bedd5042af87248efddca06039840"
+        "sha-256:06116d0ed4facbb51d356d7208e868489c70723881a03352e333c424d45a1852"
       ]
     },
     {
@@ -1674,7 +1674,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e54bab2b15f9cfcc1c0ec6c57feb8fd7783580a3751ad98b1ae0300ce3521e83"
+        "sha-256:0095f680e8c56148c730398ae200b88a675ffbd3f90a0583451ff21a6e9f44aa"
       ]
     },
     {
@@ -2428,7 +2428,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5dcdea9f4e859bc2d94a148d26742159b3c24124f91e71b648afc37b7f73ff58"
+        "sha-256:a9055540d0b21fa0b0c1f36f7685ae41b95b9ca07391784ac30b56b8553ad3ad"
       ]
     },
     {
@@ -2573,7 +2573,7 @@
       "gateRun": 2,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:a8622f06fb55e977208447abebc5101901e04bd22a3fce3774367db72c91a996"
+        "sha-256:a0e66268e85e1a20015bc373554b87f13498a9cdd2c7e4ed3dbae8b9bbed3fa9"
       ]
     }
   ],

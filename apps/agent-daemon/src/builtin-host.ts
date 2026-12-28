@@ -163,12 +163,12 @@ export function createBuiltinHost(o: BuiltinHostOptions): CliHost {
     return {
       gate,
       accounts: [],
-      bindings: {},
       project: createDaemonOutboxProjector({
         bindings: {},
         accounts: {},
         sign: (proposal) => gate.release(proposal),
       }),
+      enqueue: refuseSend,
       executor: createExecutor({
         ownerWebId,
         agentWebId,

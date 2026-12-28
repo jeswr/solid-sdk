@@ -96,7 +96,12 @@ import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
 import { instantBefore, isIsoInstant, validateMessage } from "../core/schema.js";
 import type { ActionIntent, Agreement } from "../core/types.js";
 import { sameAmount } from "../gates/payment.js";
-import { actionDigest, mandateSchema, type OwnerMandate } from "../mechanisms/mandate.js";
+import {
+  actionDigest,
+  mandateSchema,
+  type OwnerMandate,
+  type statusMandateSchema,
+} from "../mechanisms/mandate.js";
 import { solidOdrlEngine } from "../mechanisms/policy-engine.js";
 import { unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import { approvalSchema, TYP } from "../mechanisms/statements.js";
@@ -113,6 +118,7 @@ export async function verifyPaymentProofs(
   now: string,
   credentialProtocol?: AgreementCredentialProtocol,
   requireCredential = false,
+  schema: typeof mandateSchema | typeof statusMandateSchema = mandateSchema,
 ): Promise<boolean> {
   const agreement = facts.heldAgreement;
   if (!agreement?.offerProof || !agreement.acceptanceProof) return false;
@@ -217,7 +223,7 @@ export async function verifyPaymentProofs(
     limits: DEFAULT_LIMITS,
   });
   if (checked.outcome !== "valid" || checked.pinned.subject !== facts.payer) return false;
-  const parsed = mandateSchema.safeParse(checked.payload);
+  const parsed = schema.safeParse(checked.payload);
   if (!parsed.success) return false;
   const mandate = parsed.data as unknown as OwnerMandate;
   if (

@@ -1,3 +1,4 @@
+# AUTHORED-BY Claude Opus 5.6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
@@ -1145,6 +1146,16 @@ awps:key a rdf:Property;
     rdfs:comment "Records the property index key supplied by a compact map in a fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:string.
+awps:keyChangedAt a rdf:Property;
+    rdfs:label "key changed at";
+    rdfs:comment "The instant at which a source stops using its old signing key and starts using its new one.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:dateTime.
+awps:keyChanges a rdf:Property;
+    rdfs:label "key changes";
+    rdfs:comment "Lists the sources that replace their signing key during the scenario.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
 awps:kind a rdf:Property;
     rdfs:label "kind";
     rdfs:comment "Records kind in the authored fixture.";
@@ -1190,6 +1201,21 @@ awps:mandateStatus a rdf:Property;
     rdfs:comment "Records mandate status in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:string.
+awps:mandateStatusAnswers a rdf:Property;
+    rdfs:label "mandate status answers";
+    rdfs:comment "Records the places that sign mandate status in the authored fixture.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+awps:mandateStatusChange a rdf:Property;
+    rdfs:label "mandate status change";
+    rdfs:comment "Records what a mandate status place does from a step on.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+awps:mandateStatusChanges a rdf:Property;
+    rdfs:label "mandate status changes";
+    rdfs:comment "Records the changes to mandate status places in the authored fixture.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
 awps:mandateStatusFault a rdf:Property;
     rdfs:label "mandate status fault";
     rdfs:comment "Records mandate status fault in the authored fixture.";
@@ -1225,6 +1251,16 @@ awps:maxAmount a rdf:Property;
     rdfs:comment "Records max amount in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:decimal.
+awps:maxBytes a rdf:Property;
+    rdfs:label "max bytes";
+    rdfs:comment "Records the most UTF-8 bytes that a prose answer may hold.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+awps:maxHops a rdf:Property;
+    rdfs:label "max hops";
+    rdfs:comment "Lowers the number of delegations an agent accepts between a federation root and a party.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
 awps:maxLoanIncomeRatio a rdf:Property;
     rdfs:label "max loan income ratio";
     rdfs:comment "Records max loan income ratio in the authored fixture.";
@@ -1353,6 +1389,11 @@ awps:notBefore a rdf:Property;
     rdfs:comment "Records not before in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:decimal.
+awps:newKeyUntil a rdf:Property;
+    rdfs:label "new key until";
+    rdfs:comment "The instant at which the new signing key of a source stops being valid.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:dateTime.
 awps:note a rdf:Property;
     rdfs:label "note";
     rdfs:comment "Records note in the authored fixture.";
@@ -1396,6 +1437,11 @@ awps:OffgateCopyStep a owl:Class;
     rdfs:label "offgate copy step";
     rdfs:comment "A script step with the authored instruction kind “offgate-copy”.";
     rdfs:subClassOf awps:ScriptStep.
+awps:oldKeyLost a rdf:Property;
+    rdfs:label "old key lost";
+    rdfs:comment "Records that the old signing key was lost or stolen, so every agent blocks it.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:boolean.
 awps:on a rdf:Property;
     rdfs:label "on";
     rdfs:comment "Records on in the authored fixture.";
@@ -1700,6 +1746,11 @@ awps:ProveStep a owl:Class;
     rdfs:label "prove step";
     rdfs:comment "A script step with the authored instruction kind “prove”.";
     rdfs:subClassOf awps:ScriptStep.
+awps:proseReply a rdf:Property;
+    rdfs:label "prose reply";
+    rdfs:comment "Lets free text alone answer an operation, up to a size limit.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
 awps:provider a rdf:Property;
     rdfs:label "provider";
     rdfs:comment "Records provider in the authored fixture.";
@@ -2250,6 +2301,11 @@ awps:statusReference a rdf:Property;
     rdfs:comment "Records status reference in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
+awps:statusKeys a rdf:Property;
+    rdfs:label "status keys";
+    rdfs:comment "Records which party holds the status key that an agent's mandate names in the authored fixture.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
 awps:step a rdf:Property;
     rdfs:label "step";
     rdfs:comment "Records step in the authored fixture.";
@@ -2499,6 +2555,11 @@ awps:withinSeconds a rdf:Property;
     rdfs:comment "Records within seconds in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:decimal.
+awps:withoutStatusPlace a rdf:Property;
+    rdfs:label "without status place";
+    rdfs:comment "Lists the agents whose mandate names no status place in the authored fixture.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
 awps:witness a rdf:Property;
     rdfs:label "witness";
     rdfs:comment "Records witness in the authored fixture.";
@@ -2571,5 +2632,38 @@ awps:consentedRuleDigests a rdf:Property;
 awps:maxAnswers a rdf:Property;
     rdfs:label "maximum answers";
     rdfs:comment "Caps releases across every grant that embeds the same subject consent.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+awps:AgreementEndedStep a owl:Class;
+    rdfs:label "agreement ended step";
+    rdfs:comment "A script step in which an agent records that an agreement ended on a condition its terms state.";
+    rdfs:subClassOf awps:ScriptStep.
+awps:RemoveExpiredStep a owl:Class;
+    rdfs:label "remove expired step";
+    rdfs:comment "A script step that asks an agent to remove the segments of its record that its published record policy lets go.";
+    rdfs:subClassOf awps:ScriptStep.
+awps:endingCondition a rdf:Property;
+    rdfs:label "ending condition";
+    rdfs:comment "The condition stated in the agreement's terms that ended it.";
+    rdfs:domain awps:AgreementEndedStep;
+    rdfs:range xsd:string.
+awps:recordPolicy a rdf:Property;
+    rdfs:label "record policy";
+    rdfs:comment "The durations of the record policy an agent of the fixture publishes.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+awps:recordPeriod a rdf:Property;
+    rdfs:label "record period";
+    rdfs:comment "How long the agent keeps an entry of its record, in whole days.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+awps:timeForClaims a rdf:Property;
+    rdfs:label "time for claims";
+    rdfs:comment "How long after an exchange closes a claim about it may be brought, in whole days.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+awps:segmentEntries a rdf:Property;
+    rdfs:label "segment entries";
+    rdfs:comment "How many entries each segment of the agent's record holds in the fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:integer.

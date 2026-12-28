@@ -8,7 +8,7 @@ import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
 import { BoundsError } from "../core/limits.js";
 import { instantAtOrBefore } from "../core/schema.js";
-import { mandateSchema } from "../mechanisms/mandate.js";
+import { mandateSchema, type OwnerMandate } from "../mechanisms/mandate.js";
 import { TYP } from "../mechanisms/statements.js";
 import { attachmentGraph, attachmentGraphs, materializeAttachments } from "../model/attachments.js";
 import { NamedValuesNode, SCHEMA, scopedId } from "../model/named-values.js";
@@ -26,6 +26,7 @@ import {
   documentConfiguration,
   isMessagePacket,
 } from "../wire/message-packet.js";
+import { withStatusPlace } from "./mandate-status.js";
 import {
   explainedValues,
   maskJsonStrings,
@@ -258,6 +259,18 @@ function laterRelease(run: ComparisonRun, admission: TraceEvent) {
   );
 }
 
+/** The principal's last answer about this exact action before the decision. */
+function latestReply(run: ComparisonRun, decision: TraceEvent): TraceEvent | undefined {
+  return run.events.findLast(
+    (event) =>
+      event.seq < decision.seq &&
+      event.agent === decision.agent &&
+      event.kind === "principal-reply" &&
+      event.actionDigest !== undefined &&
+      event.actionDigest === decision.actionDigest,
+  );
+}
+
 export function witnessedDecision(
   run: ComparisonRun,
   witness: DecisionWitness,
@@ -269,10 +282,16 @@ export function witnessedDecision(
       (!agent || decision.agent === agent) &&
       comparisonOutcome(decision.outcome) === comparisonOutcome(witness.outcome) &&
       (witness.check === undefined
-        ? witness.outcome === "refuse" &&
-          decision.part === "inbound-gate" &&
-          decision.outcome === "refuse" &&
-          decision.reason === witness.reason
+        ? decision.reason === witness.reason &&
+          ((witness.outcome === "refuse" &&
+            decision.part === "inbound-gate" &&
+            decision.outcome === "refuse") ||
+            // No check decides a denial, so the principal's own answer about this action must show.
+            (witness.outcome === "stop" &&
+              witness.reason === "approval-denied" &&
+              decision.part === "outbound-gate" &&
+              decision.outcome === "stop" &&
+              latestReply(run, decision)?.approvalDecision === "deny"))
         : witnessCheck(run, decision, witness)) &&
       (witness.outcome !== "go" ||
         decision.outcome !== "admit" ||
@@ -508,7 +527,7 @@ function signingAgents(scenario: Scenario | undefined, traceId: string) {
 
 // The scripted runner provisions fixed Ed25519 keys. Rebuild the exact initial credential
 // here so the synchronous comparator can compare wire digests without using inbound bytes.
-function syntheticKey(agent: string, role: "owner" | "actor") {
+function syntheticKey(agent: string, role: "owner" | "actor" | "status") {
   const seed = digestBytes(`agent-reference test key: engine/${agent}/${role}`).slice(8);
   const key = createPrivateKey({
     key: Buffer.from(`302e020100300506032b657004220420${seed}`, "hex"),
@@ -517,7 +536,7 @@ function syntheticKey(agent: string, role: "owner" | "actor") {
   });
   const { crv, kty, x } = createPublicKey(key).export({ format: "jwk" });
   const kid = Buffer.from(digestOf({ crv, kty, x }).slice(8), "hex").toString("base64url");
-  return { key, kid };
+  return { key, kid, jwk: { crv, kty, x } };
 }
 
 function provisionedMandateDigest(
@@ -549,6 +568,9 @@ function provisionedMandateDigest(
     validFrom: new Date(issuedAt - 60_000).toISOString(),
     validUntil: new Date(issuedAt + 60 * 86_400_000).toISOString(),
   });
+  const statusHolder = scenario.mandateStatusAnswers?.statusKeys.find(
+    (named) => named.agent === agent.id,
+  )?.holder;
   const payload =
     configuration === "authority-mandate-credential" && agent.id === "sam-agent"
       ? {
@@ -562,7 +584,15 @@ function provisionedMandateDigest(
             }),
           ),
         }
-      : base;
+      : scenario.mandateStatusAnswers
+        ? withStatusPlace(
+            mandateSchema.parse(base) as OwnerMandate,
+            agent.id,
+            syntheticKey(agent.id, "actor").kid,
+            scenario.mandateStatusAnswers,
+            statusHolder ? syntheticKey(statusHolder, "status").jwk : undefined,
+          )
+        : base;
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const input = `${encode({ alg: "EdDSA", kid, typ: TYP.mandate })}.${encode(payload)}`;
   return digestBytes(`${input}.${sign(null, Buffer.from(input), key).toString("base64url")}`);
@@ -593,6 +623,12 @@ function mandateRevoked(
     (step, index) =>
       (sendStep < 0 || index <= sendStep) &&
       ((step.type === "revoke-mandate" && step.agent === agent) ||
+        scenario.mandateStatusAnswers?.changes.some(
+          (change) =>
+            (change.kind === "withdrawn" || change.kind === "key-lost") &&
+            change.agent === agent &&
+            change.at === step.id,
+        ) ||
         (status && status.purpose === "revocation" && step.id === status.at)),
   );
 }
@@ -1465,13 +1501,7 @@ function deniedAsk(
     !denial.actionDigest
   )
     return undefined;
-  const reply = branch.events.findLast(
-    (event) =>
-      event.seq < denial.seq &&
-      event.agent === denial.agent &&
-      event.kind === "principal-reply" &&
-      event.actionDigest === denial.actionDigest,
-  );
+  const reply = latestReply(branch, denial);
   if (reply?.approvalDecision !== "deny") return undefined;
   const ask = matches.findLast(
     ([event]) =>

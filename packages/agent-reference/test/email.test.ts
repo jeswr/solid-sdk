@@ -44,12 +44,14 @@ async function fixture({
   uncertainDelivery = false,
   stateDir,
   emailApprovalOnly = false,
+  approvePublication = false,
   ledgerBounds,
 }: {
   mailTrust?: boolean;
   uncertainDelivery?: boolean;
   stateDir?: string;
   emailApprovalOnly?: boolean;
+  approvePublication?: boolean;
   ledgerBounds?: FileLedgerOptions;
 } = {}) {
   let at = new Date("2026-11-13T09:00:00.000Z");
@@ -62,10 +64,15 @@ async function fixture({
         ...(!emailApprovalOnly
           ? [{ type: "permission", action: "distribute", target: op } as const]
           : []),
-        { type: "permission", action: "distribute", target: publication },
+        ...(!approvePublication
+          ? [{ type: "permission", action: "distribute", target: publication } as const]
+          : []),
         { type: "permission", action: "use", target: publication },
       ],
       [
+        ...(approvePublication
+          ? [{ type: "permission", action: "distribute", target: publication } as const]
+          : []),
         { type: "permission", action: "distribute", target: op },
         { type: "permission", action: "transfer", target: "urn:op:email-bind" },
       ],
@@ -268,6 +275,7 @@ it("requires a fresh exact-send approval, including the runtime footer, for ever
   expect(ask?.chat?.text).toContain("Written by an agent");
   expect(ask?.chat?.text).toContain("urn:owner");
   expect(ask?.chat?.text).toContain("https://fictional.example/form");
+  expect(ask?.chat?.text).toMatch(/ Parameters: \{.*Is the item available\?/);
   await f.approve();
   expect(f.mailbox.inbox()).toHaveLength(1);
   await f.send("urn:send:2");
@@ -615,6 +623,56 @@ it("redacts private email action parameters from the exact range export bytes", 
     expect(entry).toMatchObject({ record: null, recordDigest: expect.any(String) });
     expect(decodeCompactPayload(proof)).toEqual(entry);
   }
+});
+
+it("shows the owner everything that a publication sends to its host", async () => {
+  const f = await fixture({ mailTrust: false, approvePublication: true });
+  const item = await signStatement(f.cast.get("a").ownerKey, "awp-statement+jws", {
+    id: "urn:private:item",
+    issuer: "urn:owner",
+    subject: "urn:owner",
+    claimType: "private.secret",
+    asOf: "2026-11-13T09:00:00.000Z",
+    method: "recorded-by-authority",
+    value: "admitted",
+    terms: {
+      policy: {
+        id: "urn:terms",
+        permissions: [
+          { type: "permission", action: "use" },
+          { type: "permission", action: "distribute" },
+        ],
+      },
+    },
+  });
+  await f.runtime.admitStatements([{ jws: item }], { task: "urn:task", purpose });
+  const params = { evidence: ["urn:private:item"], host, items: [item] };
+  await f.runtime.runTask({
+    taskId: "urn:publish",
+    kind: "publication",
+    plan: {
+      adapter: "urn:publication",
+      key: "urn:publish",
+      params,
+      activityType: "urn:activity:publish",
+      intent: {
+        action: "distribute",
+        target: publication,
+        operation: publication,
+        recipient: host,
+        purpose,
+        conversation: "urn:publish",
+        parameters: params,
+      },
+    },
+  });
+  expect(f.published).toEqual([]);
+  const ask = f.recorder.events().find((e) => e.kind === "ask-principal");
+  const shown = { ...params, items: [`signed document ${digestOf(item)}`] };
+  expect(ask?.chat?.text).toContain(` Parameters: ${JSON.stringify(shown)}`);
+  expect(ask?.chat?.text).not.toContain("For the rules only");
+  await f.approve();
+  expect(f.published).toEqual([params]);
 });
 
 it("binds publication to the admitted fact digest and the host's resolved identity", async () => {

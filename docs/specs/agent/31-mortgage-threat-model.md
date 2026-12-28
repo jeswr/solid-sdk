@@ -29,7 +29,7 @@ accepts the lender's offer once Sam approves it.
 
 | Layer | Profile | What version 0.2 adds |
 |---|---|---|
-| Delegated authority | `mandate-signed` | The form of a status answer, how new it has to be (AU-7a), and a status key that the mandate names |
+| Delegated authority | `mandate-signed` | The form of a status answer, how new it has to be (AU-7a), from where it may be fetched, and a status key that the mandate names |
 | Trust framework | `register-chain` | A cap of three signed replies in one lookup, and a status in every answer |
 | Usage control | `odrl-rules` | When a limit on elapsed time starts, a closed set of terms, and what follows when the terms do not settle a use |
 | Commitments | `signed-offer-acceptance` | The four ways an agreement ends, its state read before each step, and a pending state |
@@ -73,7 +73,7 @@ approval, from a signature alone to a check by an identity provider.
 | TH-7 Something no longer true is used | Bounded | Income is at most three months old, and a balance one month. For an action with lasting effect, a receiver uses a status answer made after it received the message, and a held action needs one made after it resumes (AU-7a) | The time between the answer and the action. Actions that a receiver does not count as lasting can go ahead on an older answer. Whoever holds the status key can go on saying that a withdrawn mandate is in force. A register's answer is used until it expires |
 | TH-8 One message read two ways | Prevented | A limit on elapsed time starts when the receiver admits the item, and is passed on as a date and time. Terms outside the closed set are refused | Two people who understand the same defined term differently |
 | TH-9 Moved to something weaker | Prevented | A lookup that would need a fourth signed reply stops, and gives no acceptance. The length of a chain no longer depends on the implementation. A receiver that uses only the plain baseline does not accept a mortgage purpose (MG-5) | A genuine lender whose lookup needs a fourth reply cannot be established. The order among several roots the principal accepts. A principal's policy that accepts a weaker configuration in a new conversation |
-| TH-11 An address its sender chose is fetched | Does not arise for keys and registers. Open for a mandate's status | Nothing in the text limits where the place may be. A receiver now fetches from it for every action with lasting effect, so there are more fetches | A sender can point it inside the receiver's network, or at a server that never answers. An implementation has to limit both |
+| TH-11 An address its sender chose is fetched | Does not arise for keys and registers. Bounded for a mandate's status | A status answer is fetched over HTTPS from a public address only, with no credentials. The receiver bounds how long it waits, and how often it fetches for one principal and from one host | The text sets no figures for those bounds. The place still learns when a receiver checks. A deployment that lists addresses in its own closed network opens those to whoever writes a mandate |
 | TH-12 A wrong reading of prose or a picture | Prevented for a claim that supports an application. Bounded elsewhere | No claim in this domain accepts a model's reading as its method, and the principal's own figure cannot support an application | The domain profile lets a document that Sam holds from a bank or payroll provider stand in for their statement, and does not say who may read it or how. The core can still be influenced by what it reads, in what it proposes |
 | TH-21 Data to an impostor, or for a forbidden purpose | Prevented for the choice of recipient. Open for its web address | The recipient has to be listed as authorized for mortgage lending. The mandate asks the principal about each sharing with a lender | Someone who takes over the lender's web address reads what is sent. A value the core restates, and a purpose stated falsely (TH-24, TH-16) |
 | TH-27 A receiver breaks the terms | Evidenced once the misuse comes to light | The source's terms allow one purpose, forbid marketing and let only authorized lenders receive the data. Each item is to be deleted within 90 days of Sam's agent admitting it, and that is passed on as a fixed date and time | A copy cannot be recalled, and a leak nobody notices leaves no evidence. A fresh statement from the source starts a new 90 days |
@@ -106,12 +106,12 @@ TH-35, TH-37, TH-41 and TH-45. This domain adds something to four of them.
 - **The lender sees Sam's limits (TH-45).** Nothing selected here hides them. `mandate-credential` with
   `selective-disclosure` could, in a different configuration. `selective-disclosure` is only a sketch
   today, so no configuration can select it yet.
-- **A sender decides where a receiver fetches a status answer (TH-11).** The text sets no limit.
 - **The status key adds a party.** It removes the need for the principal to be present. A holder that
   is slow or offline stops every action with lasting effect, and so does one that withdraws the
   mandate unasked, which can stop a purchase close to its end. A holder that lies can hide a
   withdrawal until the mandate ends, which in the story is at most 30 days. The principal's way round
-  that is to sign a withdrawal with their own key and give it to the agent and to each receiver.
+  that is to sign a withdrawal with their own key and give it to the agent and to each receiver,
+  which has to accept it.
 - **The record ends.** The domain profile states no time for bringing a claim, so each side's own
   period decides how long its evidence lasts. Where nothing was agreed, as when an application is
   refused, that can be 30 days after the conversation closes, and the lender's may end first. For an
@@ -132,8 +132,8 @@ agent can check that only by asking a second index or the lender.
   part of the configuration notices.
 - **The lender's own checks.** Undisclosed debts, and whether the loan is wise, are outside this domain
   profile.
-- **The deployment.** As for the baseline, with two additions: who holds the status key, and where the
-  receiver allows itself to fetch from.
+- **The deployment.** As for the baseline, with two additions: who holds the status key, and which
+  closed-network addresses, if any, the receiver allows itself to fetch from.
 
 ## Open questions
 
@@ -142,10 +142,7 @@ agent can check that only by asking a second index or the lender.
 2. **A time for claims.** Whether the domain profile should state how long after an exchange a claim can
    be brought, so that both sides keep their records at least that long (AC-4a). The [domain
    profile](30-profile-mortgage.md) asks the same.
-3. **Where a status answer may be fetched.** Whether `mandate-signed` should require a public HTTPS
-   address and bound the fetches, as the [draft on trust roots](21-trust-roots.md) does for keys
-   (TA-19).
-4. **Deletion and the lender's own duties.** Whether 90 days (MG-1) can work for a real lender. US rules
+3. **Deletion and the lender's own duties.** Whether 90 days (MG-1) can work for a real lender. US rules
    have a creditor keep the records of a credit application for 25 months after telling the applicant
    the outcome, in most cases ([12 CFR 1002.12(b)](https://www.consumerfinance.gov/rules-policy/regulations/1002/12/)).
    A lender that cannot delete in time cannot accept the terms.

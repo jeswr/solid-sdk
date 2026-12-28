@@ -297,7 +297,12 @@ export interface EffectAdapter {
   /** Host-installed plain-text email boundary: exact parameters, endpoint pins, context and approval. */
   readonly plainTextEmail?: boolean;
   readonly bindsParameters?: boolean;
-  /** A record release binds all actual parameters and includes runtime-owned disclosure labels. */
+  /**
+   * A record release binds all actual parameters and includes runtime-owned disclosure labels.
+   * An adapter that files with a forum concludes `not-executed` when the forum took no claim,
+   * and `completed` whenever a claim may exist, even one the forum refused on its merits. Under
+   * a record policy only the first lets go of the filed range without a decision.
+   */
   readonly releasesRecord?: boolean;
   readonly recordRecipient?: Iri;
   readonly recordRangeOnly?: boolean;

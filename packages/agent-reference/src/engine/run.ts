@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
@@ -25,6 +26,7 @@ import { Store } from "n3";
 import { ScriptedMailbox } from "../bindings/email.js";
 import { digestBytes, digestContent, digestOf, scopedUrn } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { instantBefore } from "../core/schema.js";
 import type { ActionIntent, EvidenceItem, Iri, Json, JsonObject } from "../core/types.js";
 import { SPARQ_AGGREGATE } from "../derive/adapters/aggregate-metadata.js";
 import { availableAdapters } from "../derive/adapters/index.js";
@@ -62,7 +64,7 @@ import {
   recordSegmentSchema,
 } from "../mechanisms/forum.js";
 import { JOINT_OPERATIONS, JointParty, jointPayloadSchema } from "../mechanisms/joint.js";
-import type { SigningKey } from "../mechanisms/jws.js";
+import type { PublicKeyRecord, SigningKey } from "../mechanisms/jws.js";
 import {
   actionDigest,
   mandateSchema,
@@ -114,6 +116,7 @@ import { idSource, testKey } from "../reference/keys.js";
 import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent.js";
 import type {
   AgreementPlan,
+  EffectResult,
   HandlerContext,
   HandlerReply,
   OperationHandler,
@@ -185,6 +188,7 @@ import {
 import { installHandler } from "./handlers.js";
 import { applyIdentityNames } from "./identity-names.js";
 import { scenarioProfile, validateReferences } from "./load.js";
+import { MandateStatusPlaces } from "./mandate-status.js";
 import {
   advertisedConfigurations,
   directHttpTrace,
@@ -459,6 +463,16 @@ export function afterRefusalProblem(
   return undefined;
 }
 
+/** The runtime options of an agent that opts in to a record policy. */
+function recordPolicyOptions(policy: Scenario["parties"][number]["recordPolicy"]) {
+  if (!policy) return {};
+  const { period, timeForClaims, segmentEntries } = policy;
+  return {
+    recordPolicy: { period, ...(timeForClaims === undefined ? {} : { timeForClaims }) },
+    ...(segmentEntries === undefined ? {} : { segmentMaxEntries: segmentEntries }),
+  };
+}
+
 function evidenceIds(packet: TraceEvent["packet"]): string[] {
   const evidence = packet?.layers.evidence.raw;
   return Array.isArray(evidence)
@@ -575,6 +589,12 @@ function jointRefusalReply(
       })
   );
 }
+
+const FAILING_ADAPTERS: Readonly<Record<string, EffectResult>> = {
+  "urn:scenario:failing-effect": { conclusion: "not-executed", reason: "execution-failed" },
+  "urn:scenario:silent-effect": { conclusion: "uncertain", reason: "result-uncertain" },
+};
+const ACCEPT_ROOT_ADAPTER = "urn:scenario:accept-trust-root";
 
 /** Run every path independently, including branches whose world changes affect setup. */
 export async function runScenario(
@@ -1183,6 +1203,23 @@ async function runPath(
       if (!required(cast.trust.get(agent.id)).keys.some((k) => k.kid === key.kid))
         cast.pinIssuer(agent.id, party.identity, key);
   }
+  const keyChanges = new Map<
+    string,
+    { at: string; until: string; lost: boolean; next: SigningKey }
+  >();
+  for (const { party, at, until, lost } of scenario.trust.keyChanges ?? []) {
+    if (!sourceKeys.has(party) || agents.some((a) => a.actsFor === party) || keyChanges.has(party))
+      throw new Error("A key change needs one source that no agent acts for");
+    const next = await testKey(`engine/${party}/issuer/next`);
+    keyChanges.set(party, { at, until, lost: lost === true, next });
+  }
+  // The source signs with the key it holds when it issues the statement.
+  const sourceKeyAt = (party: string, issuedAt: unknown): SigningKey => {
+    const change = keyChanges.get(party);
+    return change && typeof issuedAt === "string" && !instantBefore(issuedAt, change.at)
+      ? change.next
+      : required(sourceKeys.get(party));
+  };
   let mandateLists: MandateStatusLists | undefined;
   let agreementStatus: MandateStatusLists | undefined;
   if (configuration.id === "commitments-agreement-credential") {
@@ -1217,6 +1254,11 @@ async function runPath(
         mandate: mandateJws,
       }),
     });
+  }
+  let statusPlaces: MandateStatusPlaces | undefined;
+  if (scenario.mandateStatusAnswers) {
+    statusPlaces = new MandateStatusPlaces(cast, now);
+    await statusPlaces.install(scenario.mandateStatusAnswers);
   }
   let authorizationServer: FictionalAuthorizationServer | undefined;
   let authorizationGrant: string | undefined;
@@ -1338,7 +1380,7 @@ async function runPath(
     const issuer = required(parties.get(statement.issuer));
     const key = cast.agents.has(issuer.id)
       ? cast.get(issuer.id).ownerKey
-      : required(sourceKeys.get(issuer.id));
+      : sourceKeyAt(issuer.id, statement.value.issuedAt);
     const issuerIdentity = issuer.actsFor
       ? required(parties.get(issuer.actsFor)).identity
       : issuer.identity;
@@ -1373,6 +1415,26 @@ async function runPath(
       // Local scenario setup is the reviewed pinning step, never a key supplied by a packet.
       if (!required(cast.trust.get(agent.id)).keys.some((k) => k.kid === key.kid))
         cast.pinIssuer(agent.id, issuerIdentity, key);
+    }
+  }
+  for (const [party, change] of keyChanges) {
+    const old = required(sourceKeys.get(party));
+    for (const agent of agents) {
+      cast.pinIssuer(agent.id, required(parties.get(party)).identity, change.next);
+      const trust = required(cast.trust.get(agent.id));
+      cast.trust.set(agent.id, {
+        ...trust,
+        keys: trust.keys.map((key) =>
+          key.kid === old.kid
+            ? { ...key, validUntil: change.at }
+            : key.kid === change.next.kid
+              ? { ...key, validFrom: change.at, validUntil: change.until }
+              : key,
+        ),
+        ...(change.lost
+          ? { blockedKeys: [...(trust.blockedKeys ?? []), { kid: old.kid, from: change.at }] }
+          : {}),
+      });
     }
   }
   for (const agent of agents)
@@ -1667,6 +1729,13 @@ async function runPath(
         businessOnly: federationSettings.businessOnly,
       })
     : undefined;
+  const acceptedRootKeys: PublicKeyRecord[] = [];
+  const acceptsRoot = (agent: string) =>
+    federationSettings?.reader === agent &&
+    scenario.script.some(
+      (step) =>
+        step.type === "effect" && step.agent === agent && step.adapter === ACCEPT_ROOT_ADAPTER,
+    );
   const reputationSettings =
     configuration.layers.trust === "reputation" ? scenario.reputation : undefined;
   const ratingEvidence = reputationSettings
@@ -2289,6 +2358,9 @@ async function runPath(
   const openings = new Map<string, unknown>();
   const responses = new Map<string, { reply?: unknown; agreementPlan?: unknown }>();
   const partyName = (party: Scenario["parties"][number]) => profile.parties[party.id] ?? party.name;
+  /** The name of the party an agent acts for. */
+  const principalName = (agent: string) =>
+    partyName(required(parties.get(required(parties.get(agent)?.actsFor))));
   const labels = new LabelIndex();
   for (const [iri, label] of Object.entries(profile.labels)) labels.add(iri, label);
   for (const operation of profile.operations) labels.add(operation.id, operation.label);
@@ -2573,6 +2645,24 @@ async function runPath(
                 });
                 return failure;
               },
+            },
+          }
+        : {}),
+      ...(statusPlaces
+        ? {
+            mandateStatusAnswers: {
+              resolver: statusPlaces.resolver(
+                (about, says) =>
+                  recorder.sink(agent.traceId ?? agent.id).emit({
+                    part: "transport",
+                    kind: "record",
+                    caption: `The place that ${principalName(about)}'s mandate names ${says}.`,
+                  }),
+                {
+                  principal: principalName,
+                  holder: (party) => partyName(required(parties.get(party))),
+                },
+              ),
             },
           }
         : {}),
@@ -2864,7 +2954,9 @@ async function runPath(
           },
           {
             anchor: required(parties.get(federationSettings.anchor)).identity,
-            keys: [publicPart(anchor)],
+            // TF-3: a root the script asks about has no key here until the principal accepts it.
+            keys: acceptsRoot(agent.id) ? acceptedRootKeys : [publicPart(anchor)],
+            maxHops: federationSettings.maxHops,
             subject: required(parties.get(federationSettings.subject)).identity,
             purpose: federationSettings.purpose,
             claimTypes: federationSettings.claimTypes,
@@ -2940,7 +3032,7 @@ async function runPath(
               (h) => h.description.id === op.id && h.description.version === op.version,
             ),
         )
-        .map<OperationHandler>((op) => {
+        .map<OperationHandler>(({ proseReply, ...op }) => {
           const reply = (ctx: HandlerContext): HandlerReply =>
             resolveTemplate(
               responses.get(agent.id)?.reply ?? { type: "none" },
@@ -2991,6 +3083,8 @@ async function runPath(
             requiresRepresentation: op.requiresRepresentation,
             agreementDelivery: op.agreementDelivery,
             requiredApproval: op.requiredApproval,
+            // The profile says which operations a prose answer may answer (UNS-13a).
+            ...(proseReply ? { contentProfile: { vocabulary: {}, proseReply } } : {}),
             intentForProposal: intent,
             intentForInvoke: intent,
             onProposal: reply,
@@ -3026,6 +3120,7 @@ async function runPath(
           };
         }),
     ];
+    const agentState = new MemoryStateStore();
     const created = await cast.runtime(
       agent.id,
       handlers.map((handler) =>
@@ -3198,6 +3293,11 @@ async function runPath(
                     params.operation === "submit"
                       ? await required(forum).submit(String(params.request))
                       : await required(forum).answer(String(params.request));
+                  if ("noClaim" in result && "reason" in result)
+                    return {
+                      conclusion: "not-executed" as const,
+                      reason: `the forum took no claim: ${result.reason}`,
+                    };
                   return {
                     conclusion: "completed" as const,
                     observed: JSON.parse(JSON.stringify(result)) as JsonObject,
@@ -3235,6 +3335,64 @@ async function runPath(
                   reason: "the host holds nothing for this key",
                 },
         },
+        // The principal's decision on a trust root (TF-3). The gate asks about the root and the
+        // thumbprint the principal received from its operator. The key is taken up only when
+        // the principal approved this exact action, whatever the mandate allows the agent alone,
+        // and the published key has that thumbprint.
+        ...(federationSettings && acceptsRoot(agent.id)
+          ? [
+              {
+                id: ACCEPT_ROOT_ADAPTER,
+                bindsParameters: true,
+                execute: async (effect: string, params: JsonObject) => {
+                  const digest = agentState.load().effects[effect]?.intentDigest;
+                  const records = (type: string) =>
+                    required(ledgers.get(agent.id))
+                      .entries()
+                      .flatMap(({ record }) =>
+                        record.type === type && digest && record.actionDigest === digest
+                          ? record
+                          : [],
+                      );
+                  const used = records("approval-consumed").at(-1);
+                  if (
+                    !records("approval").some((a) => a.id === used?.id && a.decision === "approve")
+                  )
+                    return {
+                      conclusion: "not-executed" as const,
+                      reason: "The principal did not approve this exact root.",
+                    };
+                  const key = publicPart(required(sourceKeys.get(federationSettings.anchor)));
+                  const root = required(parties.get(federationSettings.anchor)).identity;
+                  if (params.root !== root || params.thumbprint !== key.kid)
+                    return {
+                      conclusion: "not-executed" as const,
+                      reason: "The published root key does not have the approved thumbprint.",
+                    };
+                  acceptedRootKeys.push(key);
+                  return { conclusion: "completed" as const, observed: params };
+                },
+                reconcile: async () =>
+                  acceptedRootKeys.length
+                    ? { conclusion: "completed" as const, observed: {} }
+                    : { conclusion: "not-executed" as const, reason: "The root is not accepted." },
+              },
+            ]
+          : []),
+        // Outside systems that refuse the work, or never say what they did. Each is installed only
+        // where a step names it, so no other agent's implementation statement lists it.
+        ...Object.entries(FAILING_ADAPTERS)
+          .filter(([id]) =>
+            scenario.script.some(
+              (step) => step.type === "effect" && step.agent === agent.id && step.adapter === id,
+            ),
+          )
+          .map(([id, result]) => ({
+            id,
+            bindsParameters: true,
+            execute: async () => result,
+            reconcile: async () => result,
+          })),
         {
           id: "urn:scenario:effect",
           execute: async (_key, params) => ({ conclusion: "completed", observed: params }),
@@ -3247,6 +3405,7 @@ async function runPath(
       advertisedConfigurations(agent.configurations, configuration),
       {
         gates: gate,
+        store: agentState,
         emailChallengeNonce: () => required(fixtureEmailNonce),
         settlement,
         ...(settlement.id !== "rdf-order"
@@ -3290,6 +3449,7 @@ async function runPath(
         )
           ? { sourceKey: cast.get(agent.id).ownerKey }
           : {}),
+        ...recordPolicyOptions(agent.recordPolicy),
         core: {
           id: "urn:agent-reference:scripted-core",
           version: digestOf(scenario),
@@ -3376,6 +3536,20 @@ async function runPath(
         .emit({ part: "outbound-gate", kind: "record", caption: FAULTY_GATE_CAPTION });
     }
     if (agreementStatus) await agreementStatus.refresh();
+    for (const { at, agent, kind } of scenario.mandateStatusAnswers?.changes ?? []) {
+      if (at !== step.id) continue;
+      required(statusPlaces).change(agent, kind);
+      recorder.sink(parties.get(agent)?.traceId ?? agent).emit({
+        part: "principal",
+        kind: "record",
+        caption: {
+          withdrawn: `${principalName(agent)} withdraws the mandate and signs that at the place it names.`,
+          "key-lost": `${principalName(agent)} has lost the signing key and asks for the mandate to be withdrawn. Whoever holds its status key does that.`,
+          unreachable: `The place that ${principalName(agent)}'s mandate names stops answering.`,
+          earlier: `The place that ${principalName(agent)}'s mandate names starts to repeat an earlier answer.`,
+        }[kind],
+      });
+    }
     solidStep = step.id;
     if (authorizationServer) await authorizationServer.refreshStatus();
     if (mandateLists) {
@@ -4453,6 +4627,29 @@ async function runPath(
           result = { disposition: "rejected", reason: error.message, outbound: [] };
         }
         break;
+      case "reply": {
+        const request = required(outputs[step.step]) as StepResult;
+        const conversation = required(runtime.conversation(required(request.conversation)));
+        const operation = required(conversation.operation).id;
+        const inReplyTo = required(request.messageId);
+        result = await runtime.sendMessage(conversation.id, {
+          kind: "reply",
+          inReplyTo,
+          digest: required(request.messageDigest),
+          text: step.text,
+          intent: {
+            action: "use",
+            operation,
+            target: operation,
+            recipient: conversation.peer.party,
+            conversation: conversation.id,
+            purpose: step.purpose,
+            parameters: { inReplyTo, contentDigest: digestContent(step.text) },
+          },
+        });
+        enqueue(step.agent, result as StepResult);
+        break;
+      }
       case "effect":
         effectIntent = template<ActionIntent>(step.intent);
         result = await runtime.runTask({
@@ -4627,7 +4824,7 @@ async function runPath(
             ? await testKey(`engine/${scenario.id}/unregistered/${step.id}`)
             : cast.agents.has(issuer.id)
               ? cast.get(issuer.id).ownerKey
-              : required(sourceKeys.get(issuer.id));
+              : sourceKeyAt(issuer.id, value.issuedAt);
         const jws = await signClaim(key, value);
         const item = {
           jws,
@@ -4860,6 +5057,12 @@ async function runPath(
         break;
       case "duties":
         result = runtime.notificationDuties();
+        break;
+      case "agreement-ended":
+        await runtime.recordAgreementEnded(template<string>(step.agreement), step.condition);
+        break;
+      case "remove-expired":
+        result = await runtime.removeExpiredRecord();
         break;
       case "advance":
         clock += step.milliseconds;
