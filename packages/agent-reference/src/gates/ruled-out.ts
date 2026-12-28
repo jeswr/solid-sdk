@@ -26,6 +26,23 @@ export const CANDIDATE_REASONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The check a verdict counts as here. Only an item's failure can be left out of a message, so a
+ * verdict on the message as a whole counts as a check of its own. Such a verdict is the one on the
+ * message's terms, which names no terms rule (an item's always does), and the one on what the
+ * operation needs, which names CORE-IN-20 or CORE-IN-21.
+ */
+export function guardedCheck(
+  part: string,
+  check: string | undefined,
+  rule: string | undefined,
+): string | undefined {
+  const onMessage =
+    part === "inbound-gate" &&
+    ((check === "terms" && !rule) || rule === "CORE-IN-20" || rule === "CORE-IN-21");
+  return onMessage ? `message ${check}` : check;
+}
+
+/**
  * What comes before each outcome in the order of CORE-C-3a. Inbound: refuse, the hold, ask for
  * more, admit. Outbound: stop, ask for more, step-up authorization, go.
  */

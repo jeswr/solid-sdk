@@ -27,6 +27,10 @@ const verdict = (
     actionDigest: "sha-256:action",
     caption: "A check.",
   }) as TraceEventInput;
+const itemVerdict = (given: string, check: string) => ({
+  ...verdict("inbound-gate", given, check),
+  rule: { id: `default-${check}`, text: "The rule for the item." },
+});
 const decision = (part: Part, outcome: string): TraceEventInput =>
   ({
     part,
@@ -121,6 +125,9 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["P1", "fail"],
     ["source", "ask-more"],
     ["terms", "ask-more"],
+    // With no terms rule named, the verdict is on the message's own terms and not an item's.
+    ["terms", "fail"],
+    ["terms", "indeterminate"],
     ["fitness", "ask-principal"],
   ])("a message cannot be admitted when %s gave %s", async (check, given) => {
     const { sink, trace, ledger } = await sinkFixture();
@@ -141,7 +148,7 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["authority", "not-applicable"],
   ])("a message can be admitted when %s gave %s", async (check, given) => {
     const { sink, trace } = await sinkFixture();
-    sink.emit(verdict("inbound-gate", given, check));
+    sink.emit(itemVerdict(given, check));
     sink.emit(decision("inbound-gate", "admit"));
     expect(gateRunProblems(trace.events())).toEqual([]);
   });

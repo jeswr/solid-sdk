@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # Reference engine conformance matrix
 
 Each JSON file follows one document in [the agent specification](../../../docs/specs/agent/).
@@ -49,3 +50,25 @@ Run `pnpm exec vitest run test/conformance-matrix.test.ts` from this package.
 Use `--reporter=default` to see the per-document counts in environments with an agent
 reporter. The checks verify coverage and trace references. The status and its supporting
 interpretation still require review when behavior or the spec changes.
+
+## Checking a run against Answerable Core
+
+`pnpm run check:core` derives the Core projection (section 2.1 of the conformance document)
+of every published trace and lists what each trace lacks. `pnpm run check:core --records`
+runs the reviewed scenarios again and checks each agent's whole record against CORE-R-1 to
+CORE-R-3 and CORE-E-4. Add `--trace=<file>` to print one projection. Nothing is written, and
+the output is a report, not a claim.
+
+The record check does not need this engine. Another implementation writes its record as JSON in
+the `CoreRecord` form of `src/engine/core-record.ts` and runs
+`pnpm run check:core --record=<file>`. That form has no chain, record type name or check name of
+ours: it states what each entry is about, by identifier and digest, and whether the writer can detect a change. The
+projection still reads this engine's trace format only.
+
+`core-permitted-reasons.json` gives, for each outcome or reply that carries a reason, the
+codes a correct run may give and the facts behind them. `recordings` holds the sets for the
+committed traces, by the scenario their traces name, and says which published scenario each one
+shows: several carry the name of a scenario they no longer show. `required` holds the sets for
+the nine scenarios that a baseline claim needs, taken from the mortgage profile's text. None of
+those is recorded yet, so nothing is compared with them. Change a set when the facts of
+a scenario change, never to make a run pass. Its `review` field says who has read it.

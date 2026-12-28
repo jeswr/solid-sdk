@@ -4128,14 +4128,16 @@ export class OutboundGate {
         purpose,
         at: this.deps.now(),
       };
-      const excluded =
-        mandate &&
-        [mandate.autonomous, mandate.withApproval].some(
-          (policy) =>
-            (this.deps.policyEngine ?? solidOdrlEngine).evaluate(policy, request).effect ===
-            "prohibited",
-        );
-      if (excluded) {
+      // A public read needs no permission, so only the prohibitions are asked about. One that
+      // cannot be decided stops the read, as it stops every other action.
+      const effects = (mandate ? [mandate.autonomous, mandate.withApproval] : []).map(
+        ({ id, assignee, prohibitions }) =>
+          (this.deps.policyEngine ?? solidOdrlEngine).evaluate(
+            { id, assignee, prohibitions },
+            request,
+          ).effect,
+      );
+      if (effects.includes("prohibited")) {
         this.verdict(
           verdicts,
           digest,
@@ -4146,6 +4148,18 @@ export class OutboundGate {
         );
         this.decide("stop", "The public read is prohibited.", "prohibited");
         return finish("stop", "prohibited");
+      }
+      if (effects.includes("indeterminate")) {
+        this.verdict(
+          verdicts,
+          digest,
+          "mandate",
+          "indeterminate",
+          "The mandate cannot be decided for this public read, so it is not allowed.",
+          { reason: "indeterminate-policy" },
+        );
+        this.decide("stop", "The read is stopped; nothing leaves.", "indeterminate-policy");
+        return finish("stop", "indeterminate-policy");
       }
       if (
         publicBody.unknown ||

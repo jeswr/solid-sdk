@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Claude Opus 5.5
-import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
+import { type DatasetCore, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { digestQuads } from "@jeswr/solid-vc";
 import jsonld from "jsonld";
@@ -58,6 +58,9 @@ export function refusal(error: unknown): Refusal {
       reason: ["not-json", "duplicate-key"].includes(error.code) ? "malformed" : "bounds-exceeded",
       detail: error.code,
     };
+  // The graph parser stopped at a limit, such as the number of statements.
+  if (error instanceof RdfFetchError && error.code === "PARSE_LIMIT")
+    return { ok: false, reason: "bounds-exceeded", detail: "parse-limit" };
   return { ok: false, reason: "malformed", detail: "invalid-rdf-document" };
 }
 
