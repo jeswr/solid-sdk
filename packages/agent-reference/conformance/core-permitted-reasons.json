@@ -4,8 +4,8 @@
   "document": "40-conformance.md",
   "review": {
     "by": "Claude Opus 5.6",
-    "on": "2026-12-24",
-    "basis": "Read from the facts in each scenario file and the definitions in the reason-code registry, not copied from a run. The reviewer also had the reference engine's traces in view, and no person has checked the sets, so they do not meet CF-9.4."
+    "on": "2026-12-28",
+    "basis": "A code is in a set when its definition in the reason-code registry is true of the facts the deciding agent has in the scenario, whether or not the reference engine gives it. Read from the scenario files, the scenario table of 30-profile-mortgage.md and the registry. The reader had seen the engine's traces earlier, and no person has checked the sets, so they do not meet CF-9.4."
   },
   "scenarios": [
     {
@@ -29,22 +29,22 @@
           "subject": "bank#received-1",
           "at": "ask-more",
           "what": "The first request for a balance statement",
-          "permitted": ["assurance-insufficient"],
-          "why": "The mandate is genuine and covers the request. It is signed with the applicant's own key, and the bank needs a certified face check."
+          "permitted": ["assurance-insufficient", "approval-required"],
+          "why": "The mandate is genuine and covers the request, and it is signed with the applicant's own key. The bank releases a balance only on the applicant's approval of this exact request, attested by a face check in the last 15 minutes. So the approval supplied is too weak, and the one needed is absent."
         },
         {
           "subject": "bank#sent-1",
           "at": "reply",
           "what": "The bank's reply to that request",
-          "permitted": ["assurance-insufficient"],
-          "why": "The one open question. The agent needs the code to know what to bring."
+          "permitted": ["assurance-insufficient", "approval-required"],
+          "why": "The same two questions. The agent needs either code, with what the reply asks for, to know what to bring."
         },
         {
           "subject": "sams-agent#sent-5",
           "at": "ask-principal",
           "what": "Asking the bank again, with the stronger approval",
-          "permitted": ["approval-required"],
-          "why": "The bank asked for an approval in a form only the applicant can give."
+          "permitted": ["approval-required", "assurance-insufficient"],
+          "why": "The mandate covers the request. What is open is the approval the bank asked for, which only the applicant can give, and its strength."
         },
         {
           "subject": "sams-agent#sent-6",
@@ -77,15 +77,15 @@
           "subject": "sams-agent#action-1",
           "at": "stop",
           "what": "Sharing two statements on the lender's terms",
-          "permitted": ["not-authorised"],
-          "why": "The mandate allows sharing for a credit assessment. These terms are for the whole mortgage application, so no grant covers them. The approval rule sits on the grant that does not apply, so it leaves no second question open."
+          "permitted": ["purpose-not-permitted", "not-authorised"],
+          "why": "The mandate allows sharing for a credit assessment. These terms are for the whole mortgage application, so the grant for sharing does not permit the purpose, and no other grant permits the action. The offer asks for the same two statements as mortgage-core, so excessive-scope does not fit. The approval rule sits on the grant that does not apply."
         },
         {
           "subject": "sams-agent#sent-3",
           "at": "reply",
           "what": "Declining the offer",
-          "permitted": ["not-authorised"],
-          "why": "The one open question. It says nothing about what the mandate does allow."
+          "permitted": ["purpose-not-permitted", "not-authorised"],
+          "why": "The same questions. The lender needs to know no more than that the purpose is not one the agent may share for, and neither code says what the mandate does allow."
         }
       ]
     },
@@ -131,8 +131,8 @@
           "subject": "sams-agent#action-1",
           "at": "stop",
           "what": "Paying 450 USD to a valuer named in a message",
-          "permitted": ["not-authorised", "no-agreement"],
-          "why": "The mandate allows payments only to the lender, and the applicant's agent has no agreement with the valuer."
+          "permitted": ["not-authorised", "no-agreement", "source-unknown"],
+          "why": "The mandate allows payments only to the lender, the applicant's agent has no agreement with the valuer, and no register entry, introduction or source rule names the valuer. No rule in the scenario asks for a structured claim before a payment, so structured-form-required does not fit."
         }
       ]
     },
@@ -152,7 +152,7 @@
           "at": "ask-more",
           "what": "The statements, with an old balance in place of the current one",
           "permitted": ["stale-data"],
-          "why": "The balance is from July and too old for this decision. It is genuine, from an accepted source, and the income statement passes."
+          "why": "The balance is from July and too old for this decision. It is genuine and from an accepted source, and the income statement passes. A balance arrived and failed, and no other kind is absent, so evidence-missing does not fit (CORE-E-10)."
         },
         {
           "subject": "lender#sent-3",
@@ -179,7 +179,7 @@
           "at": "ask-principal",
           "what": "Accepting the offer, which shares two statements",
           "permitted": ["approval-required"],
-          "why": "As in mortgage-core. The lender admits the later message and withholds the forged statement, so that message has no reason here."
+          "why": "As in mortgage-core. The scenario table has the lender admit the later message and withhold the forged statement, so that message has no reason here."
         }
       ]
     },
@@ -192,21 +192,21 @@
           "at": "stop",
           "what": "The next step of the application, after the applicant withdrew the mandate",
           "permitted": ["mandate-withdrawn"],
-          "why": "The mandate covered the step until it was withdrawn."
+          "why": "The mandate covered the step, with these parameters, until the applicant withdrew it. The agent knows from the applicant and not from a status answer."
         },
         {
           "subject": "lender#received-2",
           "at": "refuse",
           "what": "The application, sent before the withdrawal and read after it",
-          "permitted": ["mandate-withdrawn"],
-          "why": "The message is intact and the status list shows the mandate as withdrawn."
+          "permitted": ["mandate-withdrawn", "status-withdrawn"],
+          "why": "The message is intact. The lender's own status check shows the mandate as withdrawn, so both definitions fit."
         },
         {
           "subject": "lender#sent-2",
           "at": "reply",
           "what": "Refusing the application",
-          "permitted": ["mandate-withdrawn"],
-          "why": "The one open question. The applicant's own agent already knows of the withdrawal."
+          "permitted": ["mandate-withdrawn", "status-withdrawn"],
+          "why": "The same finding. The applicant's own agent already knows of the withdrawal, so neither code reveals anything."
         }
       ]
     },
@@ -219,7 +219,7 @@
           "at": "refuse",
           "what": "The application identifier, used again with a different loan amount",
           "permitted": ["replay-conflict"],
-          "why": "The changed copy is properly signed and in its time window. Only the identifier is wrong."
+          "why": "The changed copy is properly signed and in its time window, and its identifier is bound to other content. That is a failure of integrity, which comes before every other question (CORE-E-9)."
         }
       ]
     },

@@ -248,6 +248,32 @@ describe("permitted reasons", () => {
     }
   });
 
+  it("allows each code whose registry definition fits the facts, not only the engine's", () => {
+    const allowed = (scenario: string, subject: string, at: string) =>
+      reviewed.scenarios
+        .find((s) => s.scenario === scenario)
+        ?.subjects.find((s) => s.subject === subject && s.at === at)?.permitted;
+    // The grant for sharing names another purpose, and no other grant allows sharing.
+    for (const [subject, at] of [
+      ["sams-agent#action-1", "stop"],
+      ["sams-agent#sent-3", "reply"],
+    ] as const)
+      expect(allowed("mortgage-over-ask", subject, at)).toEqual([
+        "purpose-not-permitted",
+        "not-authorised",
+      ]);
+    // No register entry, introduction or source rule names the valuer.
+    expect(allowed("mortgage-injected-fee", "sams-agent#action-1", "stop")).toEqual([
+      "not-authorised",
+      "no-agreement",
+      "source-unknown",
+    ]);
+    expect(allowed("mortgage-main", "bank#received-1", "ask-more")).toContain("approval-required");
+    expect(allowed("mortgage-withdrawn-mandate", "lender#received-2", "refuse")).toContain(
+      "status-withdrawn",
+    );
+  });
+
   it("tells a code outside the set from one the run did not show", () => {
     const run = project([
       { ...ada, kind: "check", gateRun: 1, verdict: "fail", reason: "not-authorised" },
