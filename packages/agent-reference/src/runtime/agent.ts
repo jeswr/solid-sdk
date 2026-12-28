@@ -14871,7 +14871,7 @@ export class AgentRuntime {
           recordDelivery();
           announce(() => recordApprovalConsumption?.());
         };
-      } else if (!mirroredRelease && !relayed && !withdrawal) announce();
+      }
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
         const standing = this.standingAccess(opts.intent);
@@ -14946,11 +14946,13 @@ export class AgentRuntime {
         if (nextConversation) this.saveConversation(nextConversation);
       }
       if (replyState) this.saveConversation(replyState);
-      if (!pointers && (relayed || withdrawal) && !mirroredRelease) announce();
-      // Publish without yielding after the last binding recheck.
+      // Publish without yielding after the last binding recheck. The go is recorded there, once
+      // nothing that can fail remains to be staged.
       return finish(
         entry,
-        mirroredRelease ? { ...(!relayed ? { recordDelivery } : {}), announce } : undefined,
+        pointers
+          ? undefined
+          : { ...(mirroredRelease && !relayed ? { recordDelivery } : {}), announce },
       );
     };
 

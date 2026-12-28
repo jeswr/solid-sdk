@@ -17,11 +17,12 @@ import {
 } from "./helpers/runtime-controls.js";
 
 /** A receiver that holds no pin for the sender; a directory vouches for the sender's key. */
-async function fixture(validity: Partial<PinnedKey> = {}) {
+async function fixture(validity: Partial<PinnedKey> = {}, approved = false) {
   const resolveDeclared = vi.fn();
   const resolve = vi.fn();
   const recipient = vi.fn(async (): Promise<undefined> => undefined);
-  const f = await controlsFixture();
+  // With `approved`, the principal decides each answer.
+  const f = await controlsFixture(approved, !approved);
   const data = required(f.cast.trust.get(principal.name));
   const key = required(data.keys.find((k) => k.role === "actor" && k.subject === sender.actor));
   // An unrelated pin with a window makes the store judge a repeat at its first receipt (ID-5).
@@ -55,6 +56,7 @@ async function fixture(validity: Partial<PinnedKey> = {}) {
       gates: {
         sink: f.trace.sink(principal.name),
         resolver,
+        ...(approved ? { personDecisions: [{ action: "use" as const }] } : {}),
         webId: { resolve, resolveDeclared, recipient },
       },
     });
@@ -131,6 +133,39 @@ it.each([
   expect(f.recipient).toHaveBeenCalled();
   expect(result.outbound).toHaveLength(sent);
   expect(f.runtime.undeliveredOutbound()).toHaveLength(sent);
+});
+
+// The last check on a release can still stop it, so nothing says "go" before that check (CORE-C-1a).
+it.each([
+  ["answer", false, 999],
+  ["answer", false, 1000],
+  ["approved answer", true, 999],
+  ["approved answer", true, 1000],
+])("records one decision for an %s (approved: %s) whose recipient check ends after %i ms", async (_, approved, ms) => {
+  const f = await fixture(oneSecond, approved);
+  const pending = approved
+    ? required((await f.runtime.receive(await f.signed(1))).pendingApproval)
+    : undefined;
+  f.recipient.mockClear().mockImplementationOnce(async () => {
+    f.advance(ms);
+    return undefined;
+  });
+  const events = f.trace.events().length;
+  const result = pending
+    ? await f.runtime.submitApproval(
+        await f.cast.approval(principal.name, pending.actionDigest, pending.intent.conversation),
+      )
+    : await f.runtime.receive(await f.signed(1));
+  const sent = ms < 1000;
+  expect(f.recipient).toHaveBeenCalled();
+  expect(result.outbound).toHaveLength(sent ? 1 : 0);
+  if (!sent) expect(result).toMatchObject(unbound);
+  const recorded = f.trace.events().slice(events);
+  const decisions = recorded.filter((e) => e.part === "outbound-gate" && e.kind === "decision");
+  expect(decisions.map(({ outcome }) => outcome)).toEqual([sent ? "go" : "stop"]);
+  expect(recorded.filter(({ kind }) => kind === "message-out")).toHaveLength(sent ? 1 : 0);
+  const used = Object.keys(f.store.load()?.usedApprovals ?? {});
+  expect(used).toHaveLength(approved && sent ? 1 : 0);
 });
 
 // The rows with a key that starts 1 ms after the lookup are controls.
