@@ -8070,20 +8070,10 @@ export class AgentRuntime {
       if (head?.seq !== LEDGER_GENESIS.seq) {
         const entries = this.auditEntries();
         const prefix = head ? entries.filter(({ seq }) => seq <= head.seq) : entries;
-        const check =
-          head || this.ledger.requiresTrustedCheckpoint
-            ? verifyLedgerAtHead(prefix, head)
-            : verifyLedger(prefix);
+        const check = verifyLedgerAtHead(prefix, head);
         if (!check.ok) warning = check.problem ?? "ledger verification failed";
-        // Only a headless legacy record may split at the first bad row: its self-consistent prefix
-        // is all such a record ever offered. With a trusted head (or a required one), rows before
-        // a failure are not authenticated by it, so none of them count as verified.
-        const splittable =
-          !head &&
-          !this.ledger.requiresTrustedCheckpoint &&
-          check.firstBadIndex !== undefined &&
-          verifyLedger(prefix.slice(0, check.firstBadIndex)).ok;
-        const verified = check.ok ? prefix : splittable ? prefix.slice(0, check.firstBadIndex) : [];
+        // Rows before a failure are not authenticated by the head, so none of them count as verified.
+        const verified = check.ok ? prefix : [];
         for (const row of verified) {
           const eviction = readEviction(row);
           if (eviction) restore(eviction);
@@ -11883,6 +11873,16 @@ export class AgentRuntime {
       startedAt: at,
     };
     if (queryGrant) this.recordDatasetQueryGrant(ownerId, queryGrant);
+    this.state.effects[plan.key] = attempting;
+    this.countAction(ownerId);
+    this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
+    const result = await this.callAdapter(
+      () => adapter.execute(plan.key, effectAdapterParameters(plan)),
+      "adapter",
+    );
+    return this.conclude(attempting, result, "direct-response");
+  }
+
   /** Write the row of an effect's result, and show a result that is not a success. */
   private recordResult(
     effect: EffectState,
@@ -11924,16 +11924,6 @@ export class AgentRuntime {
             ? "The result of the released action is not known, and the record says so."
             : "The released action was not carried out. The record holds that result after the decision.",
       });
-  }
-
-    this.state.effects[plan.key] = attempting;
-    this.countAction(ownerId);
-    this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
-    const result = await this.callAdapter(
-      () => adapter.execute(plan.key, effectAdapterParameters(plan)),
-      "adapter",
-    );
-    return this.conclude(attempting, result, "direct-response");
   }
 
   private async verifyDatasetQueryGrant(recipient: string | undefined, requestJws: unknown) {
@@ -16626,6 +16616,16 @@ export class AgentRuntime {
       const transfer = canonicalJson([message, item]);
       if (type === "payment-reservation-released") payments.delete(payment);
       else if (type === "item-release-aborted") transfers.delete(transfer);
+      else if (type === "duty-cancelled") notices.delete(String(id));
+      else if (type === "message-release-aborted") messages.delete(String(id));
+      // Later rows belong to steps that were saved whole.
+      else if (seq > step.until) continue;
+      else if (type === "payment-reserved") payments.set(payment, record);
+      else if (type === "item-released") transfers.set(transfer, record);
+      // Only a duty that a release brought with it names its use.
+      else if (type === "duty-created" && use) notices.set(String(id), record);
+      else if (type === "message-release-intended") messages.add(String(id));
+    }
     // An outcome says which message, question, rule and configuration it is about (CORE-R-2).
     const about = (message: unknown): JsonObject => {
       const last = (is: (record: LedgerEntry["record"]) => boolean) =>
@@ -16647,16 +16647,6 @@ export class AgentRuntime {
         ),
       );
     };
-      else if (type === "duty-cancelled") notices.delete(String(id));
-      else if (type === "message-release-aborted") messages.delete(String(id));
-      // Later rows belong to steps that were saved whole.
-      else if (seq > step.until) continue;
-      else if (type === "payment-reserved") payments.set(payment, record);
-      else if (type === "item-released") transfers.set(transfer, record);
-      // Only a duty that a release brought with it names its use.
-      else if (type === "duty-created" && use) notices.set(String(id), record);
-      else if (type === "message-release-intended") messages.add(String(id));
-    }
     const reason = "execution-failed";
     const at = this.now();
     const append = <T extends LedgerRecord>(record: T) =>
@@ -16700,7 +16690,6 @@ export class AgentRuntime {
   /** Why a release that failed ends. A row that cannot be written is no verdict (CORE-OUT-9a). */
   private failureReason(cause: unknown): string {
     if (cause instanceof MessageReleaseError && cause.result.reason) return cause.result.reason;
-    const before = this.ledger.head()?.seq ?? 0;
     return cause !== undefined && cause === this.lostWrite
       ? "record-unavailable"
       : "execution-failed";
@@ -16711,7 +16700,10 @@ export class AgentRuntime {
    * without that outcome, so it is tried again, unless the ledger failed after it took the row.
    */
   private recordEnding<T extends LedgerRecord>(record: T): LedgerEntry {
+    const before = this.ledger.head()?.seq ?? 0;
     try {
+      return this.record(record);
+    } catch {
       const last = this.ledger.entries().at(-1);
       const written =
         !!last &&
@@ -16721,8 +16713,6 @@ export class AgentRuntime {
             value === undefined || digestOf(last.record[name] ?? null) === digestOf(value),
         );
       return written ? last : this.record(record);
-    } catch {
-      return this.record(record);
     }
   }
 
