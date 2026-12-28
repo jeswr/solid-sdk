@@ -122,7 +122,7 @@ they are what the explorer site replays.
 Answerable Core, the documents that are part of it (03, 04 and 05), the layer documents (10
 to 19), the baseline, the domain profile and conformance are normative. Answerable Decision
 Semantics is normative only for an implementation that claims it. An agent can conform to
-Answerable Core without it. The reference architecture, the two threat models, the use
+Answerable Core without it. The reference architecture, the three threat models, the use
 cases, requirements and alignment, and evaluation are not normative.
 
 The property documents follow the paper’s order for identifiers, semantic interoperability,
