@@ -22,7 +22,6 @@
 import type { EventEmitter } from "node:events";
 import type { DatasetCore, Quad } from "@rdfjs/types";
 import contentType from "content-type";
-import { JsonLdParser } from "jsonld-streaming-parser";
 import { Parser, type ParserOptions, Store, StreamParser } from "n3";
 import {
   budgetFactory,
@@ -38,6 +37,7 @@ import {
 import { boundContextWork } from "./context-work.js";
 import { parseDocumentLoader } from "./document-loader.js";
 import { RdfFetchError } from "./errors.js";
+import { MapSafeJsonLdParser } from "./jsonld-parser.js";
 import { createLexer } from "./lexer.js";
 import { SUPPORTED_RDF_MEDIA_TYPES } from "./media-types.js";
 import { abortable, abortError, checkAbort, isAbortError } from "./operation.js";
@@ -56,7 +56,7 @@ const JSON_LD_FAMILY = new Set<string>(["application/ld+json"]);
 export type RdfBody = string | ReadableStream<Uint8Array>;
 
 /** Minimal structural type for the parsers we use — both n3's
- * `StreamParser` and `JsonLdParser` are `readable-stream` `Transform`
+ * `StreamParser` and `MapSafeJsonLdParser` are `readable-stream` `Transform`
  * streams, which work identically in Node and browsers (the
  * `readable-stream` package is the userland portable shim). We
  * deliberately use only the EventEmitter / `write` / `drain` / `end`
@@ -308,7 +308,7 @@ function parseDefault(
     parser.destroy(asError);
   };
   if (isJsonLd) {
-    const jsonLdParser = new JsonLdParser({
+    const jsonLdParser = new MapSafeJsonLdParser({
       baseIRI,
       dataFactory: factory,
       documentLoader: parseDocumentLoader(options, signal, fail),
@@ -387,7 +387,7 @@ function createStore(options: ParseRdfOptions): Store {
  *
  * Hand-rolled rather than using `node:stream/promises#pipeline` so the
  * module stays runnable in browsers — both `n3.StreamParser` and
- * `JsonLdParser` are `readable-stream` Transforms, which expose
+ * `MapSafeJsonLdParser` are `readable-stream` Transforms, which expose
  * `write` / `drain` / `error` / `end` identically in Node and the
  * browser. The two pieces of stream hygiene we still need to do
  * ourselves:

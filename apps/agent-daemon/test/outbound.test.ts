@@ -244,18 +244,20 @@ async function fixture(mode: "permit" | "ask" | "deny" = "permit", mapped = true
       },
     },
   };
-  const executor = execution.createExecutor({
-    ...stores,
-    ownerWebId: agent.party,
-    agentWebId: agent.actor,
-    tokens,
-    bindings,
-    summarize: daemon.summarizeGateDecision,
-    approvals: { findVerified: verify },
-    mandates: { load: async () => mandate },
-    policy: solidOdrlEngine,
-    dryRun: false,
-  });
+  const executorWith = (bindings: Record<string, execution.SendBinding>) =>
+    execution.createExecutor({
+      ...stores,
+      ownerWebId: agent.party,
+      agentWebId: agent.actor,
+      tokens,
+      bindings,
+      summarize: daemon.summarizeGateDecision,
+      approvals: { findVerified: verify },
+      mandates: { load: async () => mandate },
+      policy: solidOdrlEngine,
+      dryRun: false,
+    });
+  const executor = executorWith(bindings);
   async function project(
     draft = proposal,
     sign: typeof gate.release = (value) => gate.release(value),
@@ -281,6 +283,7 @@ async function fixture(mode: "permit" | "ask" | "deny" = "permit", mapped = true
     gate,
     stores,
     executor,
+    executorWith,
     verify,
     project,
     tokens,
@@ -1185,7 +1188,6 @@ it("renders a valid release using sign: gate.release only after its linked decis
     await daemon
       .createDaemon({
         gate,
-        bindings,
         accounts: [
           {
             id: "fixture",
@@ -1208,7 +1210,7 @@ it("renders a valid release using sign: gate.release only after its linked decis
           privateTypeIndex: `${podRoot}settings/privateTypeIndex.ttl`,
         }),
         notifications: { subscribe: vi.fn(), plan: vi.fn() },
-        executor: f.executor,
+        executor: f.executorWith(bindings),
         lease: state.lease,
         checkpoints: state.checkpoints,
         proposalResults: state.proposalResults,
@@ -1241,6 +1243,7 @@ it("renders a valid release using sign: gate.release only after its linked decis
         },
         isFlagged: async () => false,
         project,
+        enqueue: async () => undefined,
         audit: {
           append: async (record, at) => ledger.append(record, at),
           entries: () => ledger.entries(),
@@ -1251,7 +1254,7 @@ it("renders a valid release using sign: gate.release only after its linked decis
         now: () => now().getTime(),
       })
       .once();
-    // The projector renders once; the daemon re-renders to rebuild the exact approval preview.
+    // The projector renders once; the executor re-renders the entry to check it.
     expect(render).toHaveBeenCalledTimes(2);
     const entry = await project.mock.results[0]?.value;
     expect(
