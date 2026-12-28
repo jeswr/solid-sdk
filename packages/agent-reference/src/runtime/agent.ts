@@ -3646,6 +3646,7 @@ export class AgentRuntime {
         return refuse("not-authorised");
       }
       announce();
+      this.recordSent(id);
       this.state.outbox[id] = entry;
       return entry;
     };
@@ -16344,6 +16345,7 @@ export class AgentRuntime {
         );
       }
       announce();
+      this.recordSent(message.id);
       return this.outboundFromEntry(opts.again);
     }
     const refuseStagedRelease = async (refusal: Refusal | undefined): Promise<void> => {

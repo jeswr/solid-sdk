@@ -413,6 +413,20 @@ it("delivers a typed approval request to the named person's runtime and releases
   ]);
   const [request] = requests;
   expect(f.store.load().outbox[request!.messageId]).toBeDefined();
+  // The request is a message like any other: the record shows its go, that it left, and the result.
+  const { messageId } = request!;
+  expect(
+    f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter((row) => [row.messageId, row.id, row.activity].includes(messageId))
+      .filter(({ type }) => type !== "gate-check")
+      .map(({ type, outcome, status, conclusion }) => [type, outcome ?? status ?? conclusion]),
+  ).toEqual([
+    ["gate-decision", "go"],
+    ["activity", "started"],
+    ["outcome", "queued"],
+  ]);
   const send = vi.fn<import("../src/runtime/transmission.js").TransmissionIo["send"]>(
     async ({ wire, endpoints, message }) => {
       expect(endpoints).toEqual(["mailto:agent@reviewer.example"]);
