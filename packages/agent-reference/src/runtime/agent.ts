@@ -1385,6 +1385,7 @@ export class AgentRuntime {
       mandate: () =>
         this.mandate && !this.isRevoked(this.mandate) ? this.mandate.mandate : undefined,
       policyEngine: options.policyEngine,
+      assessSource: (lookup) => this.trust.assessSource(lookup),
       gate,
       memory,
       isReplyTo: (id, party) => {

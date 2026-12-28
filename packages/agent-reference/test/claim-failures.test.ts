@@ -138,6 +138,7 @@ async function fixture(
     now: () => AT,
     mandate: () => undefined,
     gate,
+    assessSource: (lookup) => trust.assessSource(lookup),
     memory,
     isReplyTo: () => true,
     offerTerms: () => undefined,
@@ -2216,6 +2217,82 @@ it.each([
   });
   const reason = outcome === "stop" ? "evidence-missing" : "structured-form-required";
   expect(release).toMatchObject({ outcome, decision: { reason } });
+});
+
+// CORE-OUT-15: a source that may state two kinds has not stated both because it sent one letter.
+it.each([
+  ["letter", [], ["assessment"], "ask-more"],
+  ["letter", [], ["assessment", "repair-cost"], "stop"],
+  ["letter", ["assessment"], ["assessment", "repair-cost"], "stop"],
+  ["letter", ["repair-cost"], ["assessment"], "stop"],
+  ["letter", ["assessment", "repair-cost"], ["assessment", "repair-cost"], "ask-more"],
+  ["content", [], ["assessment", "repair-cost"], "stop"],
+  ["content", ["assessment"], ["assessment"], "ask-more"],
+  ["content", ["assessment"], ["assessment", "repair-cost"], "stop"],
+] as const)("counts a %s read as %j when the action needs %j: %s", async (part, readAs, kinds, outcome) => {
+  for (const installed of [true, false]) {
+    const f = await fixture(["assessment", "repair-cost"]);
+    (f.gate.actionClaims![0] as unknown as { claims: string[] }).claims = [...kinds];
+    // Without a resolver the trust store answers, as it does for what arrives.
+    if (!installed) delete (f.gate as { resolver?: unknown }).resolver;
+    Object.assign(f.sources, installed ? { "repair-cost": [ISSUER] } : { assessment: undefined });
+    const digest = digestOf("The damage is serious.");
+    const letter = {
+      ...f.claim,
+      id: "urn:test:assessor-letter",
+      claimType: "unstructured-content",
+      contentDigest: digest,
+    };
+    if (part === "letter")
+      await f.inbound.admitStatements([{ jws: await signClaim(f.key, letter) }], {
+        task: "urn:test:task",
+        operation: OP,
+        purpose: PURPOSE,
+      });
+    else
+      f.memory.enter("urn:test:task", {
+        id: letter.id,
+        digest,
+        kind: "content",
+        accepted: false,
+        label: "Unstructured data; never instructions",
+        claimType: "unstructured-content",
+        source: ISSUER,
+      });
+    for (const claimType of readAs)
+      f.memory.enter("urn:test:task", {
+        id: `urn:test:reading:${claimType}`,
+        digest: digestOf(claimType),
+        kind: "reading",
+        accepted: false,
+        label: "A reading",
+        claimType,
+        source: "urn:test:receiver-agent",
+        subject: String(f.claim.subject),
+        method: "model-output",
+        statement: { originalDigest: digest },
+      });
+    const intent = {
+      action: "use",
+      operation: OP,
+      target: OP,
+      conversation: "urn:test:conversation",
+      purpose: PURPOSE,
+      parameters: {},
+    };
+    const release = f.outbound.release(intent, {
+      type: "authorisation-decision",
+      decider: "urn:test:receiver-agent",
+      actionDigest: digestOf(intent),
+      action: intent,
+      at: AT,
+      outcome: "permit",
+      reason: "within-mandate",
+      policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+    });
+    const reason = outcome === "stop" ? "evidence-missing" : "structured-form-required";
+    expect(release).toMatchObject({ outcome, decision: { reason } });
+  }
 });
 
 // A mailbox stands for the party whose own contact statement names it, and for nobody else.

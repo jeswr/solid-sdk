@@ -206,6 +206,8 @@ export interface OutboundDeps {
   readonly gate: GateContext;
   readonly memory: GateMemory;
   readonly policyEngine?: PolicyEngine;
+  /** The trust store's answer about a source, used when no resolver is installed. */
+  readonly assessSource?: TrustStore["assessSource"];
   /** Whether `party` opened this conversation (a reply to its verified agent). */
   readonly isReplyTo: (conversation: Iri, party: Iri) => boolean;
   /** The offered terms with this digest, as received in this agent's conversations. */
@@ -2269,21 +2271,22 @@ export class OutboundGate {
             decision: { ...decision, outcome: "deny", reason: refusal },
           };
         }
-        const listed = ctx.claimSources?.[claimType];
-        const acceptedFor = (source: string | undefined, about: string | undefined) =>
-          !!source &&
-          (listed ? listed.includes(source) : !!ctx.resolver) &&
-          (ctx.resolver?.resolveSource({
+        const acceptedFor = (kind: string, source: string | undefined, about?: string) => {
+          if (!source || ctx.claimSources?.[kind]?.includes(source) === false) return false;
+          const lookup = {
             evaluator: this.deps.identity.actor,
             source,
-            claimType,
+            claimType: kind,
             ...(about ? { subject: about } : {}),
             at: this.deps.now(),
-          }).outcome ?? "accepted") === "accepted";
-        // CORE-OUT-15, branch 4: unstructured content counts for a kind only when it came from a
-        // source accepted for that kind. A reading counts through whoever made it, or through the
-        // content it was made from. Prose from a mailbox comes from the party whose own admitted
-        // contact statement names that mailbox.
+          };
+          const assessed = ctx.resolver?.resolveSource(lookup) ?? this.deps.assessSource?.(lookup);
+          return assessed?.outcome === "accepted";
+        };
+        // CORE-OUT-15, branch 4: unstructured content counts for a kind only when something links
+        // it to that kind and it came from a source accepted for that kind. A reading counts
+        // through whoever made it, or through the content it was made from. Prose from a mailbox
+        // comes from the party whose own admitted contact statement names that mailbox.
         const contentSource = (source: string | undefined) =>
           [...this.deps.memory.facts.values()].find(
             (fact) =>
@@ -2292,27 +2295,49 @@ export class OutboundGate {
               fact.source === fact.subject &&
               !fact.supersededBy,
           )?.source ?? source;
-        const letter = taskItems.find(
-          (item) =>
-            item.kind === "statement" &&
-            item.accepted &&
-            item.claimType === "unstructured-content" &&
-            this.deps.memory.facts.get(item.id)?.digest === item.digest &&
-            acceptedFor(item.source, item.subject),
-        );
         const originalOf = (item: ContextItem) =>
           taskItems.find((i) => i.digest === item.statement?.originalDigest);
+        // What links content to a kind is a reading of it as that kind. Content that nobody read
+        // is linked only when its source may state exactly one of the kinds this action needs.
+        const linkedFrom = (digest: unknown, source: string | undefined, about?: string) => {
+          const readings = taskItems.filter(
+            (i) => i.kind === "reading" && i.statement?.originalDigest === digest,
+          );
+          const kinds = readings.length
+            ? readings.map((i) => i.claimType)
+            : [...new Set(requiredClaims)].filter(
+                (kind) => kind !== "unstructured-content" && acceptedFor(kind, source, about),
+              );
+          return (
+            (readings.length > 0 || kinds.length === 1) &&
+            kinds.includes(claimType) &&
+            acceptedFor(claimType, source, about)
+          );
+        };
+        const letter = taskItems.find((item) => {
+          if (
+            item.kind !== "statement" ||
+            !item.accepted ||
+            item.claimType !== "unstructured-content"
+          )
+            return false;
+          const fact = this.deps.memory.facts.get(item.id);
+          return (
+            fact?.digest === item.digest &&
+            linkedFrom(fact?.statement?.contentDigest, item.source, item.subject)
+          );
+        });
         const reading = taskItems.find(
           (i) =>
             i.kind === "reading" &&
             i.claimType === claimType &&
             [i.source, contentSource(originalOf(i)?.source)].some((source) =>
-              acceptedFor(source, i.subject),
+              acceptedFor(claimType, source, i.subject),
             ),
         );
         // What a part says, and about whom, is not known until it is read.
         const content = taskItems.find(
-          (i) => i.kind === "content" && acceptedFor(contentSource(i.source), undefined),
+          (i) => i.kind === "content" && linkedFrom(i.digest, contentSource(i.source)),
         );
         if (!reading && !letter && !content) {
           this.verdict(verdicts, subject, "fitness", "fail", claimRequest(ctx, claimType), {
@@ -2325,8 +2350,8 @@ export class OutboundGate {
             decision: { ...decision, outcome: "deny", reason: "evidence-missing" },
           };
         }
-        const acceptedSources = (listed ?? []).filter((source) =>
-          acceptedFor(source, reading?.subject),
+        const acceptedSources = (ctx.claimSources?.[claimType] ?? []).filter((source) =>
+          acceptedFor(claimType, source, reading?.subject),
         );
         const requestSource =
           letter?.source ??
