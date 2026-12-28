@@ -351,6 +351,7 @@ import {
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority } from "../trust/resolver.js";
+import { type AnswerInUse, endsAnswer, type SignedAnswer } from "../trust/signed-answers.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
 import {
   effectAdapterParameters,
@@ -674,7 +675,7 @@ type TransmitStep =
   | { readonly send: number; readonly resend: boolean };
 
 /** A sender's key that a directory verified, and the signed answers it rests on. */
-type DiscoveredSender = PinnedKey & { readonly backing?: readonly string[] };
+type DiscoveredSender = PinnedKey & { readonly backing?: readonly AnswerInUse[] };
 
 /** One verdict of a gate run that is still open. */
 interface GateVerdict {
@@ -2355,9 +2356,9 @@ export class AgentRuntime {
         verified = true;
         this.rememberSender(key);
       },
+      answered: (answers) => this.forgetEndedSenders(answers),
       charge: (message, kid) => this.chargeSender(message, kid, replayId),
     });
-    if (!checked.ok && checked.withdrawn) this.forgetWithdrawnSenders(checked.withdrawn);
     if (verified || checked.ok || checked.rateRefused) return checked;
     const { signed, kid } = gate.senderHint(wire);
     if (signed) {
@@ -4069,7 +4070,7 @@ export class AgentRuntime {
   private rememberDiscoveredSender(
     message: AnyMessage,
     key: PinnedKey,
-    backing: readonly string[] | undefined,
+    backing: readonly AnswerInUse[] | undefined,
   ): void {
     const id = JSON.stringify([message.conversation, key.subject]);
     const prior = this.discoveredSenders.get(id);
@@ -4111,10 +4112,11 @@ export class AgentRuntime {
       : this.discoveredSenders.get(JSON.stringify([conversation, actor]));
   }
 
-  /** Bind no more replies to any key that rests on an answer its issuer has withdrawn. */
-  private forgetWithdrawnSenders(withdrawn: readonly string[]): void {
+  /** Bind no more replies to any key that a newer signed answer withdraws or no longer lists. */
+  private forgetEndedSenders(answers: readonly SignedAnswer[]): void {
     for (const [id, { backing }] of this.discoveredSenders)
-      if (backing?.some((name) => withdrawn.includes(name))) this.discoveredSenders.delete(id);
+      if (backing?.some((used) => answers.some((answer) => endsAnswer(answer, used))))
+        this.discoveredSenders.delete(id);
   }
 
   private recordBlockedSender(

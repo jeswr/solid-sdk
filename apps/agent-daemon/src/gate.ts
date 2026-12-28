@@ -1393,9 +1393,11 @@ function registerRuntime(
             r.type === "verification" && r.outcome === "valid" && r.verificationMaterial === kid,
         );
       // An accepted lookup is recorded only when the runtime verified the message with that
-      // key: forged traffic naming a cached key leaves no audit record of its own.
+      // key: forged traffic naming a cached key leaves no audit record of its own. One that
+      // brought a signed answer ending an earlier key is kept: its issuer is the evidence.
       const records = scope.records.filter(
-        (lookup) => lookup.outcome !== "accepted" || verifiedWith(lookup.kid),
+        (lookup) =>
+          lookup.outcome !== "accepted" || verifiedWith(lookup.kid) || scope.ending.has(lookup),
       );
       if (scope.accepted && verifiedWith(scope.accepted.kid)) lookups.confirm(scope);
       let basis: AdmissionBasis | undefined;

@@ -429,7 +429,7 @@ scope; no acceptance outlives it.
   (read again on every reuse) and still holds: nothing in it blocked, and the same pin or the
   same register scope and root keys in effect, and for a register basis the actor still
   unpinned (an operator pin, under any key, ends register reuse), its answer unexpired, and no
-  later signed suspension or withdrawal of an answer it rested on, also after a restart. So
+  later signed answer that ends its key (see "Later answers"), also after a restart. So
   what a register-only sender told the gate is recalled for as long as the register's answer
   lasts, at most `maxAnswerSeconds`. A verdict without a
   receipt, a missing or pruned basis, or a changed one refuses `unknown-key`; the sender must
@@ -454,18 +454,16 @@ scope; no acceptance outlives it.
   scope refuses `source-not-authoritative`. So does a signed `metadata.answerable.status` of
   `suspended` or `withdrawn` on the party's registration (TF-5; an answer that states no
   status is read as authorized); on a delegation it refuses `status-withdrawn`. The integrity
-  check records the same reason. No register listing the party refuses `source-unknown`. A
-  message refused `lookup-failed` was never received, so the same bytes sent again are
+  check records the same reason. A status counts only within what the register's superiors let it
+  answer for (TA-3); outside that it refuses `source-not-authoritative` and ends nothing. No register
+  listing the party refuses `source-unknown`. A message refused `lookup-failed` was never received, so the same bytes sent again are
   evaluated again (TA-20). Each call waits at most 5 s (`registerTimeoutMs`), and one deadline
   (8 s, `registerDeadlineMs`) bounds all register calls of a lookup.
 - **Caching and budget:** an accepted chain is kept per register, party and key, verified
   again for every message, and reused until the earlier of the register's
-  `maxAnswerSeconds` and the chain's signed expiry. A refused chain is never kept. A cached chain that no longer verifies
-  gets one fresh fetch. A "no entry" answer is kept per party for one minute. It removes
-  every chain cached from that register for the party. A signed `suspended` or `withdrawn`
-  status removes every chain that rests on the withdrawn answer, whichever key or party was
-  asked about, and an answer its issuer signed no later than that is refused as superseded,
-  also after a restart; a failed fetch is kept
+  `maxAnswerSeconds` and the chain's signed expiry. A refused chain is never kept. A cached
+  chain that no longer verifies gets one fresh fetch. A "no entry" answer is kept per party for one minute. It removes
+  every chain cached from that register for the party. A failed fetch is kept
   per party and key, so another key's failed fetch never hides a current chain. Only
   fetches are budgeted, after the cache. Every fetch spends the window's total (default 60
   a minute) and needs room in the party's own count (default 6, `registerLimits`), but the
@@ -475,11 +473,21 @@ scope; no acceptance outlives it.
   Over budget, nothing is fetched or recorded and the message refuses
   `lookup-failed`; a sender whose current chain is cached goes on to the runtime's
   signature check whatever other traffic claims its identity.
+- **Later answers (TA-7):** a signed answer replaces an earlier one only within its scope: who
+  signed it, about whom and for which purpose. A `suspended` or `withdrawn` status ends every
+  answer signed no later than it. Any other answer ends the keys it no longer lists in answers
+  signed before it. What rested on them ends too: cached chains, saved admissions and reply
+  bindings, whichever key or party was asked about, and also after a restart. The signed time
+  decides, not the order of arrival: when a register sends an answer older than one the gate has,
+  the gate uses the chain it kept, or refuses the older answer as superseded. An answer that only
+  shortens a key's stated window does not shorten earlier uses of that key.
 - **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before
   the gate decision it supports, content-free as described for `awp gate status`. Its path
   has one step for each issuer's verified answer, with the times that issuer signed, and a
-  refusal ends at the issuer where it stopped. An
-  accepted lookup is recorded only when the runtime verified the message with that key;
+  refusal ends at the issuer where it stopped. When the party's own statement decided, it has a
+  separate step after the registration, which names the party by digest. An
+  accepted lookup is recorded only when the runtime verified the message with that key, or when
+  it brought a signed answer that ends an earlier key;
   block records have their own window (default 120 a minute).
 - **Resolver:** the gate always passes a trust resolver backed by operator pins and blocks.
   A register answer never makes a source an authority: the engine's source query carries the
@@ -494,8 +502,8 @@ scope; no acceptance outlives it.
 
 A register-only sender's invocation is admitted, and the runtime can answer it: the reply is
 bound to the key the register lookup verified for that sender in that conversation. The
-binding ends when the register's answer or the key expires, when a signed status withdraws an
-answer it rests on, or when the gate restarts, and it covers no other conversation. A saved
+binding ends when the register's answer or the key expires, when a later signed answer ends the
+key, or when the gate restarts, and it covers no other conversation. A saved
 reply that never left waits until its sender delivers a message in that conversation again. The document path (`resolveDeclared`) reads the kid, sender,
 party and purpose the unverified document declares, so blocks and register lookups apply
 there as they do to compact JWS, before the runtime processes the message. `awp gate status` counts verdicts as the live gate

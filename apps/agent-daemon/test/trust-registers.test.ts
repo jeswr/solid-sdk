@@ -23,6 +23,7 @@ import { A2A_BINDING, a2aRequest } from "@jeswr/agent-reference/bindings/a2a";
 import { MessageNode } from "@jeswr/agent-reference/model/message-nodes";
 import { craftSigned, signClaim } from "@jeswr/agent-reference/scenarios/common";
 import { addSourceRule, pinIssuer, saveTrust } from "@jeswr/agent-reference/setup";
+import { endsAnswer, type SignedAnswer } from "@jeswr/agent-reference/trust/signed-answers";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
 import { writeMessagePacket } from "@jeswr/agent-reference/wire/message-packet";
 import { randomUUID } from "crypto";
@@ -288,6 +289,8 @@ type Shape = {
   purpose?: string | null;
   /** The invocation asks for an answer, so the gate replies to the sender. */
   reply?: boolean;
+  /** Spoil the signature. */
+  forged?: boolean;
 };
 function messageOf(o: ReturnType<typeof options>, shape: Shape = {}) {
   messageCounter++;
@@ -324,7 +327,8 @@ async function signedJws(o: ReturnType<typeof options>, shape: Shape = {}) {
   return jws;
 }
 async function signedInput(o: ReturnType<typeof options>, shape: Shape = {}) {
-  const jws = await signedJws(o, shape);
+  const signed = await signedJws(o, shape);
+  const jws = shape.forged ? signed.replace(/[^.]+$/, (s) => [...s].reverse().join("")) : signed;
   const direct = createDirectReader(
     { inboxes: new Map(), accepted: new Map() },
     new RecordingTokenProvider(),
@@ -576,7 +580,7 @@ describe("register-chain lookups in the daemon gate", () => {
     ["a wrongly signed answer", true, () => answer({ entrySigner: keys.attacker })],
     [
       "a party's own statement that has expired",
-      true,
+      "party",
       () =>
         answer({
           edit: ([, , , own]) => Object.assign(own as object, { exp: own?.iat }),
@@ -598,7 +602,8 @@ describe("register-chain lookups in the daemon gate", () => {
           delegationPurposes: ["urn:purpose:business-only"],
         }),
     ],
-  ])("refuses %s as lookup-failed (root verified: %s)", async (_label, rooted, respond) => {
+    // A truncated chain and one that is not text are controls, and so is every verdict here.
+  ] as const)("refuses %s as lookup-failed (verified: %s)", async (_label, rooted, respond) => {
     const o = options();
     await configure(o);
     const gate = await daemon.openGate({ ...o, registerFetch: fetcher({ [REGISTER]: respond }) });
@@ -614,7 +619,12 @@ describe("register-chain lookups in the daemon gate", () => {
           { kind: "own-list", says: "no-entry" },
           // TF-6: the path as far as it was established, and where it stopped.
           ...(rooted ? [{ at: ROOT, kind: "root", says: "delegates" }] : []),
-          { at: REGISTER, kind: "register", says: "unverifiable" },
+          ...(rooted === "party"
+            ? [
+                { at: REGISTER, says: "accepted", issuedAt: expect.any(String) },
+                { at: digestBytes(peer.identity.actor), kind: "party", says: "unverifiable" },
+              ]
+            : [{ at: REGISTER, kind: "register", says: "unverifiable" }]),
         ],
       });
     } finally {
@@ -1880,7 +1890,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
       4,
       "withdrawn",
       "source-not-authoritative",
-      { at: SUB_REGISTER, says: "withdrawn-by-party" },
+      { kind: "party", says: "withdrawn-by-party", ...signedAt(4) },
     ],
   ] as const)("TA-9: names the issuer that ended %s (statement %i, %s: %s)", async (_, index, status, reason, last) => {
     const o = options();
@@ -1894,10 +1904,10 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
       });
       const lookup = (await gate.status()).trustLookups.at(-1);
       expect(lookup).toMatchObject({ outcome: "not-accepted", reason });
-      const stopped = Math.min(index, 3);
+      const party = { at: digestBytes(peer.identity.actor) };
       expect(lookup?.path).toMatchObject([
-        ...chain.slice(0, stopped),
-        { ...chain[stopped], ...last },
+        ...chain.slice(0, index),
+        { ...(chain[index] ?? party), ...last },
       ]);
       expect(integrityChecks(o)).toEqual([expect.objectContaining({ verdict: "fail", reason })]);
       // The record names no party that did not sign the message.
@@ -2081,6 +2091,97 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
       expect(await gate.check(input)).toMatchObject({ outcome: "refused" });
     } finally {
       await gate.close();
+    }
+  });
+
+  // The first answer admits a message from key A. The second arrives with one from key B.
+  const signedAtMinute = (n: number) => START.getTime() / 1000 + n * 60;
+  const both = () => [peer.actorKey, keys.sub];
+  type Given = Parameters<typeof answer>[0];
+  const onlyOther = () => ({ iat: signedAtMinute(20), partyKeys: [keys.sub] });
+  it.each<
+    [string, number, () => Given, { forged?: boolean; other: string | undefined; keeps: boolean }]
+  >([
+    [
+      "TA-3: a withdrawal by a register that may not answer for this purpose",
+      10,
+      () => ({
+        iat: signedAtMinute(20),
+        partyKeys: both(),
+        status: "withdrawn",
+        delegationPurposes: [OTHER_PURPOSE],
+      }),
+      { other: "source-not-authoritative", keeps: true },
+    ],
+    [
+      "TA-7: a withdrawal signed before the registration in use",
+      20,
+      () => ({ iat: signedAtMinute(10), partyKeys: both(), status: "withdrawn" }),
+      { other: undefined, keeps: true },
+    ],
+    [
+      "TA-7: a later registration that lists only the other key",
+      10,
+      onlyOther,
+      { other: undefined, keeps: false },
+    ],
+    [
+      "TA-7: such a registration, fetched for a forged message",
+      10,
+      onlyOther,
+      { forged: true, other: "bad-signature", keeps: false },
+    ],
+    [
+      "TA-7: an earlier registration that lists only the other key",
+      20,
+      () => ({ iat: signedAtMinute(10), partyKeys: [keys.sub] }),
+      { other: undefined, keeps: true },
+    ],
+  ])("%s", async (_, first, second, { forged, other, keeps }) => {
+    for (const restart of [false, true]) {
+      const o = { ...options(), directory: join(root, `gate-${restart}`) };
+      clock = START;
+      await configure(o);
+      clock = new Date(START.getTime() + 30 * 60_000);
+      const registerFetch = vi.fn<RegisterFetch>(async () => {
+        throw new Error("unreachable fixture register");
+      });
+      const next = async (given: Given) => registerFetch.mockResolvedValueOnce(await answer(given));
+      const initial = { iat: signedAtMinute(first), partyKeys: both() };
+      let gate = await daemon.openGate({ ...o, registerFetch });
+      const reopen = async () => {
+        if (!restart) return;
+        await gate.close();
+        gate = await daemon.openGate({ ...o, registerFetch });
+      };
+      try {
+        await next(initial);
+        const { input } = await signedInput(o);
+        await expectAdmission(o, () => gate.check(input));
+        await reopen();
+        await next(second());
+        const shape = { signer: { ...peer, actorKey: keys.sub }, forged };
+        const verdict = await gate.check((await signedInput(o, shape)).input);
+        // After a restart the later registration is known but no longer held, so an outdated
+        // withdrawal leaves the other key undecided.
+        const undecided = restart && second().status && !other;
+        const reason = undecided ? "lookup-failed" : other;
+        expect(verdict).toMatchObject(
+          reason ? { outcome: "refused", reason } : { outcome: "admitted" },
+        );
+        await reopen();
+        expect(await gate.check(input), `saved, restart: ${restart}`).toMatchObject({
+          outcome: keeps ? "admitted" : "refused",
+        });
+        // The register gives its first answer again.
+        await next(initial);
+        clock = new Date(clock.getTime() + 61_000);
+        expect(await gate.check((await signedInput(o)).input)).toMatchObject(
+          keeps ? { outcome: "admitted" } : { outcome: "refused", reason: "unknown-key" },
+        );
+      } finally {
+        await gate.close();
+      }
     }
   });
 
@@ -2705,6 +2806,7 @@ describe("the gate's trust resolver", () => {
           role: "actor",
         }),
         backing: expect.any(Array),
+        answers: expect.any(Array),
       },
       source: expect.not.stringMatching(/^accepted$/),
       blocked: "blocked",
@@ -2726,7 +2828,7 @@ describe("the gate's trust resolver", () => {
       ok: false,
       reason: "source-not-authoritative",
       revoked: true,
-      withdrawn: expect.any(Array),
+      answers: expect.any(Array),
     });
     expect(await seam(() => answer(), { actor: blocked })).toEqual({ ...refused, revoked: true });
     expect(await seam(async () => null)).toEqual(refused);
@@ -2738,13 +2840,15 @@ describe("the gate's trust resolver", () => {
     expect(await seam(() => answer({ status: "suspended" }), { purpose: null })).toBeUndefined();
   });
 
-  it("names the answers a withdrawal ends as the key that rests on them names them", async () => {
+  it("gives the engine the signed answers that end a key, and those the key rests on", async () => {
     const o = options();
     let index = 0;
+    let second = 0;
     const lookups = await resolverFixture({
       fetch: async () =>
         answer({
-          partyKeys: [peer.actorKey, keys.sub],
+          iat: now().getTime() / 1000 - 60 + second,
+          partyKeys: second ? [keys.sub] : [peer.actorKey, keys.sub],
           edit: (statements) => {
             const { metadata } = statements[index] as { metadata: { answerable: object } };
             if (index) Object.assign(metadata.answerable, { status: "withdrawn" });
@@ -2757,13 +2861,23 @@ describe("the gate's trust resolver", () => {
     };
     const accepted = await seam();
     if (!accepted?.ok) throw new Error("The fixture key was not accepted");
+    const other = { signer: { ...peer, actorKey: keys.sub } };
+    const ended = (answers: readonly SignedAnswer[] = []) =>
+      answers.some((one) => accepted.backing.some((used) => endsAnswer(one, used)));
+    expect(ended(accepted.answers)).toBe(false);
+    // The party's other key brings the news.
     for (index of [1, 2, 3]) {
-      // The party's other key brings the news.
-      const refused = await seam({ signer: { ...peer, actorKey: keys.sub } });
-      if (refused?.ok !== false || !("withdrawn" in refused))
-        throw new Error("The withdrawal was not passed on");
-      expect(refused.withdrawn?.some((name) => accepted.backing.includes(name))).toBe(true);
+      clock = new Date(clock.getTime() + 1000);
+      const refused = await seam(other);
+      expect(refused).toMatchObject({ ok: false, revoked: true });
+      expect(ended(refused?.answers)).toBe(true);
     }
+    // So does an accepted answer that lists only that key.
+    index = 0;
+    second = 1;
+    const listed = await seam(other);
+    expect(listed).toMatchObject({ ok: true });
+    expect(ended(listed?.answers)).toBe(true);
   });
 
   it("keeps each receive's acceptance its own while another receive holds one", async () => {

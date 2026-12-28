@@ -30,6 +30,12 @@ import {
   type Resolution,
   TrustResolver,
 } from "@jeswr/agent-reference/trust/resolver";
+import {
+  type AnswerInUse,
+  endsAnswer,
+  type SignedAnswer,
+  SignedAnswers,
+} from "@jeswr/agent-reference/trust/signed-answers";
 import { decodeJws } from "@jeswr/agent-reference/wire/inspect";
 import type { DeclaredRouting } from "@jeswr/agent-reference/wire/message-packet";
 import { AsyncLocalStorage } from "async_hooks";
@@ -217,9 +223,9 @@ export interface AnswerFreshness {
   readonly expires?: string;
 }
 export interface LookupStep extends AnswerFreshness {
-  /** The own list, a root or a register, by IRI. */
+  /** The own list, a root or a register, by IRI. The party itself appears only as its digest. */
   readonly at: string;
-  readonly kind: "own-list" | "root" | "register";
+  readonly kind: "own-list" | "root" | "register" | "party";
   readonly says:
     | "no-entry"
     | "blocked"
@@ -231,7 +237,7 @@ export interface LookupStep extends AnswerFreshness {
     /** The party's own signed statement gives up the registration. */
     | "withdrawn-by-party"
     | "key-not-listed"
-    /** An older answer than the signed suspension or withdrawal this gate already has. */
+    /** This gate already has a later signed answer that says otherwise. */
     | "superseded"
     | "unreachable"
     | "unverifiable";
@@ -254,14 +260,11 @@ export interface TrustLookup {
   readonly expires?: string;
   readonly cached?: true;
   readonly path: readonly LookupStep[];
-  /** The answers that a signed suspension or withdrawal found by this lookup ends. */
-  readonly withdrawal?: Withdrawal;
-}
-/** Answers are named by `answerName`, so the record holds digests only. */
-export interface Withdrawal {
-  readonly answers: readonly string[];
-  /** When the issuer signed the status. Only an answer signed later replaces it. */
-  readonly issuedAt: string;
+  /**
+   * The signed answers that this lookup fetched and verified, each within its issuer's scope.
+   * They are named by `answerName` and list key thumbprints, so the record holds digests only.
+   */
+  readonly answers?: readonly SignedAnswer[];
 }
 type Accepted = TrustLookup & {
   readonly party: string;
@@ -269,7 +272,7 @@ type Accepted = TrustLookup & {
   readonly key: PinnedKey;
   readonly scope: TrustRegister;
   /** The signed answers the key rests on. */
-  readonly backing: readonly string[];
+  readonly backing: readonly AnswerInUse[];
 };
 /**
  * What an admission rested on, recorded in the gate ledger after the admitting receive and
@@ -288,8 +291,15 @@ export interface AdmissionBasis {
   readonly pinnedParty?: string;
   readonly register?: string;
   readonly policy?: string;
-  readonly backing?: readonly string[];
+  readonly backing?: readonly AnswerInUse[];
   readonly expires?: string;
+}
+/** What one lookup found out besides its outcome, for the engine. */
+interface LookupNews {
+  /** A signed status refused the key. */
+  readonly revoked?: boolean;
+  /** Every signed answer it verified. */
+  readonly news?: readonly SignedAnswer[];
 }
 type SeamReason = Exclude<LookupReason, "source-unknown">;
 /** The state of one runtime receive. Nothing outlives it. */
@@ -306,6 +316,8 @@ export interface ReceiveScope {
   readonly envelopes: Set<string>;
   /** The key thumbprint a signed document declared at the seam. */
   documentKid?: string;
+  /** Lookups whose answers end the use of a key: recorded whether or not the message verified. */
+  readonly ending: Set<TrustLookup>;
   /** The party, register and requested thumbprint for each fetch. */
   readonly fetches: { readonly party: string; readonly register: string; readonly kid: string }[];
 }
@@ -315,6 +327,16 @@ export const OWN_LIST = "urn:awp:own-list";
 
 export const TRUST_ADMISSION_EVENT = "trust-admission";
 const digestSchema = z.string().regex(/^sha-256:[a-f0-9]{64}$/);
+const signedAnswer = z.object({
+  name: digestSchema,
+  issuedAt: z.iso.datetime(),
+  keys: z.array(z.string().regex(KID)).max(8).optional(),
+});
+const answerInUse = z.object({
+  name: digestSchema,
+  issuedAt: z.iso.datetime(),
+  key: z.string().regex(KID),
+});
 const admissionRecord = z.object({
   type: z.literal(TRUST_ADMISSION_EVENT),
   admission: z.uuid(),
@@ -325,25 +347,23 @@ const admissionRecord = z.object({
   pinnedParty: digestSchema.optional(),
   register: z.string().optional(),
   policy: digestSchema.optional(),
-  backing: z.array(digestSchema).min(1).max(16).optional(),
+  backing: z.array(answerInUse).min(1).max(16).optional(),
   expires: z.iso.datetime().optional(),
 });
-export const withdrawalSchema = z.object({
-  answers: z.array(digestSchema).min(1).max(2),
-  issuedAt: z.iso.datetime(),
-});
-const withdrawalRecord = z.object({
+const answersRecord = z.object({
   type: z.literal(TRUST_LOOKUP_EVENT),
-  withdrawal: withdrawalSchema,
+  answers: z.array(signedAnswer).max(16),
 });
 type LedgerRecords = readonly { readonly record: Record<string, unknown> }[];
 
 /**
- * The admission bases retained in the gate ledger, keyed by their admission receipt. A signed
- * suspension or withdrawal recorded after a basis removes it when one of its answers is named.
+ * The admission bases retained in the gate ledger, keyed by their admission receipt, without
+ * those that a recorded signed answer has ended.
  */
 export function admissionBases(entries: LedgerRecords): Map<string, AdmissionBasis> {
   const bases = new Map<string, AdmissionBasis>();
+  const ends = (answers: readonly SignedAnswer[], { backing }: AdmissionBasis) =>
+    backing?.some((used) => answers.some((answer) => endsAnswer(answer, used)));
   for (const { record } of entries) {
     const parsed = admissionRecord.safeParse(record);
     if (parsed.success) {
@@ -351,10 +371,9 @@ export function admissionBases(entries: LedgerRecords): Map<string, AdmissionBas
       bases.set(basis.admission, basis);
       continue;
     }
-    const answers = withdrawalRecord.safeParse(record).data?.withdrawal.answers;
+    const answers = answersRecord.safeParse(record).data?.answers;
     if (!answers) continue;
-    for (const [admission, { backing }] of bases)
-      if (backing?.some((name) => answers.includes(name))) bases.delete(admission);
+    for (const [admission, basis] of bases) if (ends(answers, basis)) bases.delete(admission);
   }
   return bases;
 }
@@ -391,6 +410,7 @@ const answerNames = (
   answerName(issuer, subject, register.purpose),
   ...(subject === party && issuer !== party ? [partyAnswer(register, party)] : []),
 ];
+const withdrawn = ({ status }: FederationAnswer) => status !== undefined && status !== "authorized";
 
 const step = (
   at: string,
@@ -406,8 +426,10 @@ const signedTimes = ({ issuedAt, expires }: FederationAnswer) => ({
 
 /**
  * TF-6: one step for each verified answer about someone other than its issuer, with that answer's
- * own times, ending in `says`. A chain that could not be verified further ends at the issuer whose
- * answer was needed next. No step names the party: only an accepted lookup does.
+ * own times, ending in `says`. The party's own statement gets a step, after the registration it
+ * answers, only when it is what decided. A chain that could not be verified further ends at the
+ * issuer whose answer was needed next. The party appears by digest: only an accepted lookup
+ * names it.
  */
 function chainSteps(
   register: TrustRegister,
@@ -417,22 +439,28 @@ function chainSteps(
   seen: AnswerFreshness,
 ): LookupStep[] {
   const at = (id: string, word: LookupStep["says"], times: AnswerFreshness) =>
-    step(id, id === register.root ? "root" : "register", word, times);
-  const given = answers.filter(({ issuer, subject }) => issuer !== subject);
-  const last = given.at(-1);
-  const next = answers.at(-1)?.subject;
-  if (says !== "unverifiable")
-    return given.map((answer) =>
-      at(answer.issuer, answer === last ? says : "delegates", { ...seen, ...signedTimes(answer) }),
-    );
-  // The register's answer verified and the party's own statement did not.
-  const complete = last?.subject === party;
-  return [
-    ...(complete ? given.slice(0, -1) : given).map((answer) =>
-      at(answer.issuer, "delegates", { ...seen, ...signedTimes(answer) }),
-    ),
-    at((complete ? last?.issuer : next) ?? register.id, says, seen),
-  ];
+    id === party
+      ? step(digestBytes(party), "party", word, times)
+      : step(id, id === register.root ? "root" : "register", word, times);
+  const last = answers.at(-1);
+  const others = answers.filter(({ issuer, subject }) => issuer !== subject);
+  const decides =
+    says === "accepted" || says === "out-of-scope"
+      ? others.at(-1)
+      : says === "unverifiable"
+        ? undefined
+        : last;
+  const steps = [...others, ...(decides && !others.includes(decides) ? [decides] : [])].map(
+    (answer) => {
+      const word = answer.subject === party ? "accepted" : "delegates";
+      return at(answer.issuer, answer === decides ? says : word, {
+        ...seen,
+        ...signedTimes(answer),
+      });
+    },
+  );
+  // The next statement could not be verified: it is by the subject of the last one that was.
+  return says === "unverifiable" ? [...steps, at(last?.subject ?? register.id, says, seen)] : steps;
 }
 
 /** The purpose a signed message declares for itself (an invocation, or proposed terms). */
@@ -486,7 +514,7 @@ type CachedAnswer = {
   readonly fetchedAt: number;
   readonly until: number;
   /** The signed answers in a verified chain. */
-  readonly backing?: readonly string[];
+  readonly backing?: readonly AnswerInUse[];
 };
 
 /**
@@ -498,8 +526,8 @@ export class RegisterLookups {
   // ES private state: the reference runtime walks its gate context for known identifiers,
   // so nothing here is enumerable (and the resolver back-reference cannot form a cycle).
   readonly #answers = new Map<string, CachedAnswer>();
-  /** Per answer, when its issuer signed the latest suspension or withdrawal seen, in seconds. */
-  readonly #withdrawn = new Map<string, number>();
+  /** Every signed answer this gate has verified, by scope. */
+  readonly #signed = new SignedAnswers();
   readonly #scope = new AsyncLocalStorage<ReceiveScope>();
   readonly #resolver: TrustResolver;
   readonly #budget: LookupBudget;
@@ -544,19 +572,22 @@ export class RegisterLookups {
     return this.options.trust;
   }
 
-  /** Take over the signed suspensions and withdrawals an earlier run of this gate recorded. */
+  /** Take over the signed answers that an earlier run of this gate recorded. */
   restore(entries: LedgerRecords): void {
-    for (const { record } of entries) {
-      const withdrawal = withdrawalRecord.safeParse(record).data?.withdrawal;
-      if (withdrawal) this.withdraw(withdrawal);
-    }
+    for (const { record } of entries)
+      for (const answer of answersRecord.safeParse(record).data?.answers ?? []) this.learn(answer);
   }
 
-  private withdraw({ answers, issuedAt }: Withdrawal): void {
-    const signed = Date.parse(issuedAt) / 1000;
-    for (const name of answers)
-      this.#withdrawn.set(name, Math.max(signed, this.#withdrawn.get(name) ?? 0));
-    this.dropChains(answers);
+  /**
+   * TA-7: a signed answer replaces the earlier ones in its scope, and what rests on them. Returns
+   * whether it withdraws anything that an earlier one gave.
+   */
+  private learn(answer: SignedAnswer): boolean {
+    const { name, keys } = answer;
+    const listed = this.#signed.latest(name)?.keys;
+    this.#signed.add(answer);
+    this.dropChains((used) => endsAnswer(answer, used));
+    return !keys || !!listed?.some((key) => !keys.includes(key));
   }
 
   /** The scope of the receive in progress, if any. */
@@ -566,7 +597,12 @@ export class RegisterLookups {
 
   /** Run one runtime receive in its own scope and return what its checks recorded. */
   async receive<T>(work: () => Promise<T>): Promise<{ result: T; scope: ReceiveScope }> {
-    const scope: ReceiveScope = { records: [], envelopes: new Set(), fetches: [] };
+    const scope: ReceiveScope = {
+      records: [],
+      ending: new Set(),
+      envelopes: new Set(),
+      fetches: [],
+    };
     const result = await this.#scope.run(scope, work);
     return { result, scope };
   }
@@ -822,19 +858,18 @@ export class RegisterLookups {
   private refuse(
     scope: ReceiveScope | undefined,
     decision: LookupReason,
-    { block, withdrawal }: { block?: string; withdrawal?: Withdrawal } = {},
+    { block, revoked, news }: { block?: string } & LookupNews = {},
   ) {
     // The seam has no reason for a block, or for a party that no register lists.
     const reason: SeamReason =
       block !== undefined || decision === "source-unknown" ? "unknown-key" : decision;
     if (scope) scope.refusal = { seam: reason, decision, ...(block !== undefined && { block }) };
     // Only a signed status or the operator's block withdraws a key. No entry is not a withdrawal.
-    const revoked = withdrawal !== undefined || block !== undefined;
     return {
       ok: false as const,
       reason,
-      ...(revoked && { revoked: true as const }),
-      ...(withdrawal && { withdrawn: withdrawal.answers }),
+      ...((revoked || block !== undefined) && { revoked: true as const }),
+      ...(news?.length && { answers: news }),
     };
   }
 
@@ -911,9 +946,14 @@ export class RegisterLookups {
     const looked = await this.lookup(actor, kid, registers);
     // Over budget: no fetch and no record, so a flood cannot drive register traffic.
     if (!looked) return this.refuse(scope, "lookup-failed");
-    scope.records.push(record(looked));
+    const recorded = record(looked);
+    scope.records.push(recorded);
+    if (looked.ending) scope.ending.add(recorded);
     if (looked.outcome !== "accepted" || !("key" in looked))
-      return this.refuse(scope, looked.reason ?? "lookup-failed", looked);
+      return this.refuse(scope, looked.reason ?? "lookup-failed", {
+        revoked: looked.revoked,
+        news: looked.news,
+      });
     scope.accepted = looked;
     // The engine may reply to this key, so it stops with the answer that vouched for it. That
     // expiry is never later than the key's own.
@@ -921,6 +961,7 @@ export class RegisterLookups {
       ok: true as const,
       key: { ...looked.key, validUntil: looked.expires },
       backing: looked.backing,
+      answers: looked.news ?? [],
     };
   }
 
@@ -933,17 +974,18 @@ export class RegisterLookups {
     party: string,
     kid: string,
     registers: readonly TrustRegister[],
-  ): Promise<TrustLookup | Accepted | undefined> {
+  ): Promise<((TrustLookup | Accepted) & LookupNews & { ending?: boolean }) | undefined> {
     const deadline = Date.now() + (this.options.deadlineMs ?? DEFAULT_DEADLINE_MS);
     // Set only when every answer used came from the statement cache.
     let cached: boolean | undefined;
     let at = this.options.now().toISOString();
     const path: LookupStep[] = [step(OWN_LIST, "own-list", "no-entry", { checkedAt: at })];
-    const result = (
-      outcome: LookupOutcome,
-      reason: LookupReason,
-      withdrawal?: Withdrawal,
-    ): TrustLookup => ({
+    // Every signed answer that was verified, and those that a register has only now given.
+    const news: SignedAnswer[] = [];
+    const fetched: SignedAnswer[] = [];
+    let ending = false;
+    const found = () => ({ ...(fetched.length && { answers: fetched }), news, ending });
+    const result = (outcome: LookupOutcome, reason: LookupReason, revoked = false) => ({
       partyDigest: digestBytes(party),
       kid,
       outcome,
@@ -951,7 +993,8 @@ export class RegisterLookups {
       checkedAt: at,
       ...(cached && { cached: true as const }),
       path,
-      ...(withdrawal && { withdrawal }),
+      revoked,
+      ...found(),
     });
     for (const register of registers) {
       const root = this.options.config.roots.find(({ id }) => id === register.root);
@@ -968,6 +1011,9 @@ export class RegisterLookups {
         // Verify at the time the answer arrived, not when the question was sent.
         at = this.options.now().toISOString();
         checked = await this.check(register, root, party, kid, answered, at);
+        news.push(...checked.answers);
+        if (!answered.cached) fetched.push(...checked.answers);
+        for (const answer of checked.answers) if (this.learn(answer)) ending = true;
         // A cached chain that no longer verifies (expired, or without this key) gets one
         // budgeted refresh before it decides.
         if (!answered.cached || !Array.isArray(answered.answer) || checked.kind === "accepted")
@@ -975,11 +1021,18 @@ export class RegisterLookups {
         refresh = true;
       }
       path.push(...checked.steps);
+      if (checked.kind === "failed" && checked.outdated) {
+        const current = await this.checkKept(register, root, party, kid, at);
+        if (current) {
+          checked = current;
+          path.push(...checked.steps);
+        }
+      }
       if (checked.kind === "no-entry") continue;
       if (checked.kind === "failed")
         return checked.reason === "lookup-failed"
           ? result("unresolved", checked.reason)
-          : result("not-accepted", checked.reason, checked.withdrawal);
+          : result("not-accepted", checked.reason, checked.revoked);
       return {
         partyDigest: digestBytes(party),
         party,
@@ -993,15 +1046,42 @@ export class RegisterLookups {
         key: { ...checked.key, role: "actor", subject: party, party },
         scope: register,
         backing: checked.backing,
+        ...found(),
       };
     }
     return result("no-route", "source-unknown");
   }
 
   /**
+   * The register sent an answer older than one this gate already verified. The later one decides
+   * (TA-7), if a chain with it is still kept for any key of the party.
+   */
+  private async checkKept(
+    register: TrustRegister,
+    root: TrustRoot,
+    party: string,
+    kid: string,
+    at: string,
+  ) {
+    const cacheKey = JSON.stringify([register.id, party, kid]);
+    for (const [key, kept] of [...this.#answers].reverse()) {
+      const [from, about, listed] = JSON.parse(key) as string[];
+      if (from !== register.id || about !== party || listed === undefined) continue;
+      if (!Array.isArray(kept.answer)) continue;
+      const answered = { ...kept, cached: true, cacheKey };
+      const checked = await this.check(register, root, party, kid, answered, at);
+      if (checked.kind !== "accepted") continue;
+      this.keep(cacheKey, { ...kept, until: checked.expiresMs, backing: checked.backing });
+      return checked;
+    }
+    return undefined;
+  }
+
+  /**
    * Verify one register answer for this exact question. Only a verified, accepted chain is kept
    * for reuse, and never past its signed expiry (TA-6): bytes that were refused once are fetched
-   * again before they can count.
+   * again before they can count. `answers` are the signed answers it verified, each only for the
+   * scope that its issuer was authorised for (TA-3).
    */
   private async check(
     register: TrustRegister,
@@ -1011,20 +1091,23 @@ export class RegisterLookups {
     answered: CachedAnswer & { readonly cached: boolean; readonly cacheKey: string },
     at: string,
   ): Promise<
-    | { kind: "no-entry"; steps: LookupStep[] }
-    | {
-        kind: "failed";
-        reason: Exclude<LookupReason, "source-unknown">;
-        steps: LookupStep[];
-        withdrawal?: Withdrawal;
-      }
-    | {
-        kind: "accepted";
-        key: FederationSubjectKey;
-        expiresMs: number;
-        steps: LookupStep[];
-        backing: readonly string[];
-      }
+    { steps: LookupStep[]; answers: readonly SignedAnswer[] } & (
+      | { kind: "no-entry" }
+      | {
+          kind: "failed";
+          reason: Exclude<LookupReason, "source-unknown">;
+          /** A signed status refused the key. */
+          revoked?: boolean;
+          /** A later signed answer than this one, which still lists the party, is known. */
+          outdated?: boolean;
+        }
+      | {
+          kind: "accepted";
+          key: FederationSubjectKey;
+          expiresMs: number;
+          backing: readonly AnswerInUse[];
+        }
+    )
   > {
     const statements = answered.answer;
     const seen = { checkedAt: at, fetchedAt: instant(answered.fetchedAt) };
@@ -1034,9 +1117,10 @@ export class RegisterLookups {
         step(register.id, "register", says, { ...seen, expires: instant(answered.until) }),
       ];
       return statements === null
-        ? { kind: "no-entry", steps }
-        : { kind: "failed", reason: "lookup-failed", steps };
+        ? { kind: "no-entry", steps, answers: [] }
+        : { kind: "failed", reason: "lookup-failed", steps, answers: [] };
     }
+    const signed: SignedAnswer[] = [];
     const failed = (
       reason: Exclude<LookupReason, "source-unknown">,
       says: LookupStep["says"],
@@ -1045,6 +1129,7 @@ export class RegisterLookups {
       kind: "failed" as const,
       reason,
       steps: chainSteps(register, party, answers, says, seen),
+      answers: signed,
     });
     if (
       !Array.isArray(statements) ||
@@ -1070,7 +1155,7 @@ export class RegisterLookups {
       },
       at,
     );
-    const { answers, reason, withdrawal: refusing } = checked;
+    const { answers, reason } = checked;
     // The register the root delegated to must be the one the operator configured. A verified
     // route through another register fails before its scope is interpreted.
     if (checked.path.length > 1 && checked.path[1] !== register.id) {
@@ -1078,31 +1163,53 @@ export class RegisterLookups {
       const [root] = chainSteps(register, party, answers.slice(0, 2), "delegates", seen);
       return { ...rest, steps: root ? [root, ...steps] : steps };
     }
-    const names = (answer: FederationAnswer) => answerNames(answer, register, party);
     const refusalFor = ({ subject }: FederationAnswer) =>
       subject === party ? "source-not-authoritative" : "status-withdrawn";
-    if (refusing) {
-      const withdrawal = {
-        answers: names(refusing),
-        issuedAt: instant(refusing.issuedAt * 1000),
-      };
-      this.withdraw(withdrawal);
-      const says = refusing.status === "withdrawn" ? "withdrawn" : "suspended";
-      return {
-        ...failed(
-          refusalFor(refusing),
-          refusing.issuer === party ? "withdrawn-by-party" : says,
-          answers,
-        ),
-        withdrawal,
-      };
+    const backing: AnswerInUse[] = [];
+    for (const [i, answer] of answers.entries()) {
+      const ended = withdrawn(answer);
+      // Beyond its issuer's scope an answer says nothing (TA-3). The chain is refused below.
+      if (!answer.inScope) continue;
+      const issuedAt = instant(answer.issuedAt * 1000);
+      const names = answerNames(answer, register, party);
+      // The key this answer is relied on for: the party's, or the one that signed the next answer.
+      const key = answer.subject === party ? kid : answers[i + 1]?.signedBy;
+      const used = key === undefined ? [] : names.map((name) => ({ name, issuedAt, key }));
+      const refuses = ended || (answer.subject === party && !answer.keys.includes(kid));
+      // TA-7: order of signing decides, not order of arrival.
+      const later = names
+        .map((name) => this.#signed.latest(name))
+        .find((known) => known && Date.parse(known.issuedAt) > answer.issuedAt * 1000);
+      const overtaken = refuses ? later : used.some((x) => this.#signed.ends(x));
+      for (const name of names)
+        signed.push({ name, issuedAt, ...(!ended && { keys: answer.keys }) });
+      if (overtaken) {
+        const latest = later ?? this.#signed.latest(names[0] as string);
+        const lists = latest?.keys;
+        const listed = !!lists && (answer.subject !== party || lists.includes(kid));
+        return {
+          ...failed(
+            listed ? "lookup-failed" : lists ? "unknown-key" : refusalFor(answer),
+            "superseded",
+            answers.slice(0, i + 1),
+          ),
+          outdated: listed,
+          revoked: !lists,
+        };
+      }
+      if (ended) {
+        const says = answer.status === "withdrawn" ? "withdrawn" : "suspended";
+        return {
+          ...failed(
+            refusalFor(answer),
+            answer.issuer === party ? "withdrawn-by-party" : says,
+            answers,
+          ),
+          revoked: true,
+        };
+      }
+      backing.push(...used);
     }
-    // TA-7: an answer signed no later than a withdrawal this gate has seen is superseded.
-    const old = answers.findIndex((answer) =>
-      names(answer).some((name) => (this.#withdrawn.get(name) ?? 0) >= answer.issuedAt),
-    );
-    const superseded = answers[old];
-    if (superseded) return failed(refusalFor(superseded), "superseded", answers.slice(0, old + 1));
     if (reason === "source-not-authoritative") return failed(reason, "out-of-scope", answers);
     if (reason === "unknown-key") return failed(reason, "key-not-listed", answers);
     const expiresMs = Math.min(
@@ -1111,7 +1218,6 @@ export class RegisterLookups {
     );
     if (!checked.ok || !checked.key || !(Date.parse(at) < expiresMs))
       return failed("lookup-failed", "unverifiable", answers);
-    const backing = answers.flatMap(names);
     if (!answered.cached)
       this.keep(answered.cacheKey, {
         answer: statements,
@@ -1120,7 +1226,7 @@ export class RegisterLookups {
         backing,
       });
     const steps = chainSteps(register, party, answers, "accepted", seen);
-    return { kind: "accepted", key: checked.key, expiresMs, steps, backing };
+    return { kind: "accepted", key: checked.key, expiresMs, steps, backing, answers: signed };
   }
 
   /**
@@ -1162,7 +1268,10 @@ export class RegisterLookups {
     // register's word about the party, and it withdraws every chain cached from this register
     // for the party and purpose. A chain is kept once `check` has accepted it.
     const cacheKey = answer === null ? negativeKey : positiveKey;
-    if (answer === null) this.dropChains([partyAnswer(register, party)]);
+    if (answer === null) {
+      const own = partyAnswer(register, party);
+      this.dropChains(({ name }) => name === own);
+    }
     if (answer === null || answer === "unreachable")
       this.keep(cacheKey, { answer, fetchedAt, until });
     return { answer, cached: false, fetchedAt, until, cacheKey };
@@ -1177,10 +1286,10 @@ export class RegisterLookups {
     }
   }
 
-  /** Drop every cached chain that rests on one of these answers, whichever key asked. */
-  private dropChains(answers: readonly string[]) {
+  /** Drop every cached chain that rests on an ended answer, whichever key asked. */
+  private dropChains(ended: (used: AnswerInUse) => boolean) {
     for (const [key, { backing }] of this.#answers)
-      if (backing?.some((name) => answers.includes(name))) this.#answers.delete(key);
+      if (backing?.some(ended)) this.#answers.delete(key);
   }
 
   private async fetch(register: TrustRegister, party: string, purpose: string, deadline: number) {
@@ -1215,7 +1324,15 @@ export class RegisterLookups {
 
 /** The content-free record of a lookup. */
 function record(lookup: TrustLookup | Accepted): TrustLookup {
-  const { key: _key, scope: _scope, backing: _backing, ...rest } = lookup as Accepted;
+  const {
+    key: _key,
+    scope: _scope,
+    backing: _backing,
+    news: _news,
+    ending: _ending,
+    revoked: _revoked,
+    ...rest
+  } = lookup as Accepted & LookupNews & { ending?: boolean };
   return rest;
 }
 
@@ -1330,11 +1447,18 @@ const current = (lookup: TrustLookup, at: string) =>
   !!lookup.expires && Date.parse(at) < Date.parse(lookup.expires);
 
 function registerPath(lookup: TrustLookup): PathStep[] {
-  return lookup.path.map(({ at, kind, says, checkedAt, expires }) => ({
-    at,
-    kind,
-    says: `${says} (checked ${checkedAt}${expires ? `, usable until ${expires}` : ""})`,
-  }));
+  return lookup.path.flatMap(({ at, kind, says, checkedAt, expires }) =>
+    // The party's own statement has a step only where it refused.
+    kind === "party"
+      ? []
+      : [
+          {
+            at,
+            kind,
+            says: `${says} (checked ${checkedAt}${expires ? `, usable until ${expires}` : ""})`,
+          },
+        ],
+  );
 }
 
 /** Operator-facing summary: identifiers, thumbprints and the effective limits only. */

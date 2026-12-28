@@ -168,6 +168,7 @@ import { packetView } from "../trace/packet.js";
 import type { TraceObservation, TraceSink, VerifiedStatement } from "../trace/recorder.js";
 import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import { assessSourceAuthority, type Resolution, type SourceQuery } from "../trust/resolver.js";
+import type { AnswerInUse, SignedAnswer } from "../trust/signed-answers.js";
 import {
   type AdmittedFact,
   type AuthorityRefusal,
@@ -240,7 +241,7 @@ export type IntegrityResult =
       readonly signedBy?: VerifiedSender;
       readonly fetchedKey?: PinnedKey;
       /** The signed answers `fetchedKey` rests on, by the directory's names for them. */
-      readonly fetchedBacking?: readonly string[];
+      readonly fetchedBacking?: readonly AnswerInUse[];
     }
   | {
       readonly ok: false;
@@ -254,8 +255,6 @@ export type IntegrityResult =
       readonly unverified?: true;
       /** The kid that key discovery positively withdrew. */
       readonly revokedKid?: string;
-      /** Signed answers that key discovery found withdrawn, by the directory's names for them. */
-      readonly withdrawn?: readonly string[];
       readonly configurationFloorMismatch?: true;
       readonly unsupportedSender?: VerifiedSender;
     };
@@ -691,6 +690,8 @@ export class InboundGate {
       allowDiscovery?: () => boolean;
       recordFailure?: (verification: VerificationResult) => void;
       verified: (key: PinnedKey) => void;
+      /** The signed answers a directory verified, whatever becomes of this message. */
+      answered?: (answers: readonly SignedAnswer[]) => void;
       charge: (message: AnyMessage, kid?: string) => boolean;
     },
     approvedKey?: PinnedKey,
@@ -753,6 +754,7 @@ export class InboundGate {
             hint,
             declaredRouting(wire),
           );
+          if (webId?.answers) rate?.answered?.(webId.answers);
         }
         if (webId && !webId.ok)
           return {
@@ -760,7 +762,6 @@ export class InboundGate {
             reason: webId.reason,
             detail: discoveryFailure(webId.reason),
             ...(webId.revoked ? { revokedKid: this.senderHint(wire).kid } : {}),
-            ...(webId.withdrawn ? { withdrawn: webId.withdrawn } : {}),
             extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
           };
         fetched = webId?.key;
@@ -843,13 +844,13 @@ export class InboundGate {
           }
         }
         webId = await directory?.resolve(jws);
+        if (webId?.answers) rate?.answered?.(webId.answers);
         if (webId && !webId.ok)
           return {
             ok: false,
             reason: webId.reason,
             detail: discoveryFailure(webId.reason),
             ...(webId.revoked ? { revokedKid: this.senderHint(wire).kid } : {}),
-            ...(webId.withdrawn ? { withdrawn: webId.withdrawn } : {}),
             extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
           };
         fetched = webId?.key;

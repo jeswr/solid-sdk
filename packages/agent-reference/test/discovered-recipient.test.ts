@@ -232,25 +232,38 @@ it("answers a sender who named no party, unless the party its key is bound to is
   }
 });
 
-it("stops writing to a key once an answer it rests on is withdrawn, whoever's key was asked", async () => {
+it.each([
+  ["withdraws the party", undefined, 1, 0],
+  ["no longer lists the key", ["another-key"], 1, 0],
+  ["withdrew the party before", undefined, -1, 1],
+  ["still lists the key", ["another-key", "the-key"], 1, 1],
+])("judges a bound key by the later answer, whoever's key was asked: one that %s", async (_, keys, later, sent) => {
   const f = await fixture();
-  f.resolve.mockResolvedValue({ ok: true, key: f.key, backing: ["answer:party", "answer:unit"] });
+  const signed = (ms = 0) => new Date(f.now().getTime() + ms).toISOString();
+  const rests = (...names: string[]) => ({
+    ok: true,
+    key: f.key,
+    backing: names.map((name) => ({ name, issuedAt: signed(), key: "the-key" })),
+  });
+  f.resolve.mockResolvedValue(rests("answer:party", "answer:unit"));
   const first = await f.opened(1);
-  f.resolve.mockResolvedValue({ ok: true, key: f.key, backing: ["answer:other"] });
+  f.resolve.mockResolvedValue(rests("answer:other"));
   const second = await f.opened(2);
   f.resolve.mockResolvedValue({
     ok: false,
     reason: "source-not-authoritative",
-    withdrawn: ["answer:party"],
+    answers: [{ name: "answer:party", issuedAt: signed(later), ...(keys && { keys }) }],
   });
   const wire = await f.signed(4);
   const [head, body] = wire.jws.split(".");
-  // The issuer signed the withdrawal, so it counts even when this message proves nothing.
+  // The issuer signed the answer, so it counts even when this message proves nothing.
   expect(await f.runtime.receive({ ...wire, jws: [head, body, "AAAA"].join(".") })).toMatchObject({
     disposition: "rejected",
     reason: "source-not-authoritative",
   });
-  expect(await first()).toMatchObject(unbound);
+  const answered = await first();
+  expect(answered.outbound).toHaveLength(sent);
+  if (!sent) expect(answered).toMatchObject(unbound);
   expect((await second()).outbound).toHaveLength(1);
 });
 

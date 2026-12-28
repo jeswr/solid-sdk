@@ -30,6 +30,7 @@ import type { Namer } from "../trace/packet.js";
 import type { TraceSink } from "../trace/recorder.js";
 import type { Check, TraceEventInput, TraceRef, Verdict } from "../trace/types.js";
 import type { Resolution, TrustResolver } from "../trust/resolver.js";
+import type { AnswerInUse, SignedAnswer } from "../trust/signed-answers.js";
 
 /** The record each check returns. No check's verdict can make up for another's. */
 export interface CheckVerdict {
@@ -631,8 +632,10 @@ export interface GateContext {
       | {
           readonly ok: true;
           readonly key: import("../mechanisms/trust.js").PinnedKey;
-          /** Names for the signed answers this key rests on, matched with `withdrawn` below. */
-          readonly backing?: readonly string[];
+          /** The signed answers this key rests on. */
+          readonly backing?: readonly AnswerInUse[];
+          /** Every signed answer the directory verified for this. It may end earlier keys. */
+          readonly answers?: readonly SignedAnswer[];
         }
       | {
           readonly ok: false;
@@ -650,11 +653,11 @@ export interface GateContext {
            */
           readonly revoked?: true;
           /**
-           * The answers a verified, signed status has just withdrawn, by the names `backing`
-           * uses. Replies to every key that rests on one of them stop, whoever sent the message
-           * that caused the lookup: the issuer's signature is the evidence.
+           * Every signed answer the directory verified before it refused. Replies to a key that
+           * rests on one that these end stop, whoever sent the message that caused the lookup:
+           * the issuer's signature is the evidence.
            */
-          readonly withdrawn?: readonly string[];
+          readonly answers?: readonly SignedAnswer[];
         }
       | undefined
     >;
