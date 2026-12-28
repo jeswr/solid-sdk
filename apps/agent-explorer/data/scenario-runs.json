@@ -16551,8 +16551,8 @@
     }
    ],
    "trace": "production-change--baseline.json",
-   "sourceSha256": "5a20ae5ff52872de25a071acb9b490c688ef81b9c0909a7a697417ecb3d86426",
-   "linkedSha256": "01983f537cc03f1fac58f37cdf6cf87d0b7e85240dbcee22fc59760bbfc2ee56"
+   "sourceSha256": "c4081ad32d672e77a4a8fa5fbd899f2756548ee32ecdd5b797f0a51a3d796be4",
+   "linkedSha256": "f6af6503d1ecf5bdb34c524359c57d8f8aecbbfd30a9b42df7100d171a8ded12"
   },
   {
    "scenario": "production-change",
@@ -16572,8 +16572,8 @@
    },
    "consequences": [],
    "trace": "production-change--branch-1--baseline.json",
-   "sourceSha256": "d220a454384e40791bfc36f38cef245ef327f96168263fe5ae33dcbd1e5837a2",
-   "linkedSha256": "01983f537cc03f1fac58f37cdf6cf87d0b7e85240dbcee22fc59760bbfc2ee56"
+   "sourceSha256": "984dfe9ec983323a4a171bb552a79ce6962f377b08319a9fbce4a1ccd3e50fff",
+   "linkedSha256": "f6af6503d1ecf5bdb34c524359c57d8f8aecbbfd30a9b42df7100d171a8ded12"
   },
   {
    "scenario": "production-change",
@@ -16593,8 +16593,8 @@
    },
    "consequences": [],
    "trace": "production-change--branch-2--baseline.json",
-   "sourceSha256": "45257a7ae41bcaa4a539ced235d773c244c02d29073ee23c38bee29450879f9c",
-   "linkedSha256": "01983f537cc03f1fac58f37cdf6cf87d0b7e85240dbcee22fc59760bbfc2ee56"
+   "sourceSha256": "fe4804e9fc7733f23901a676e4aacce340ab3fd9c9dd77363b40309ef74d0703",
+   "linkedSha256": "f6af6503d1ecf5bdb34c524359c57d8f8aecbbfd30a9b42df7100d171a8ded12"
   },
   {
    "scenario": "recall-notice",
@@ -16755,8 +16755,8 @@
     }
    ],
    "trace": "repair-request--baseline.json",
-   "sourceSha256": "779fddd63b3b7b435da474c976ded1a1df7dad9bb8a73a95f8c381eab8ffe1fd",
-   "linkedSha256": "4d9ad7d0c250c87cab177da3ba38db74c63a6752b3526860bc9cc692b4a9952f"
+   "sourceSha256": "7a716f864c47fc25cef995ad4dcedd7f0ac801c75c2561519d58157883afb155",
+   "linkedSha256": "c4c067e6fd73721962e763b6431a413347232a08abc83a0f4eb4dde4a1d7cdf3"
   },
   {
    "scenario": "repair-request",
@@ -16776,8 +16776,8 @@
    },
    "consequences": [],
    "trace": "repair-request--branch-1--baseline.json",
-   "sourceSha256": "655bf53cd3d959a00754949b776aec2157a97716f0c1d964e8055d8e0e8a6d5d",
-   "linkedSha256": "4d9ad7d0c250c87cab177da3ba38db74c63a6752b3526860bc9cc692b4a9952f"
+   "sourceSha256": "f20adf8a816763cffdbcba50c2de858fafef6b3a232df7349a667e503cd8fda6",
+   "linkedSha256": "c4c067e6fd73721962e763b6431a413347232a08abc83a0f4eb4dde4a1d7cdf3"
   },
   {
    "scenario": "request-for-quotes",
@@ -17576,8 +17576,8 @@
    },
    "consequences": [],
    "trace": "telecom-fault--baseline.json",
-   "sourceSha256": "d0fd2922d7389a5ab0e0fc700ae4574e0c43f2bdab5e98517d81e6d92e3aaffc",
-   "linkedSha256": "f1f1b2a9a8f17e15ef7513da1d67f0880ca26778f120cec322c43d50b9052eee"
+   "sourceSha256": "81f41fe61cfe451ec73dde92fa4c8b51610087961a1c6e842a494cd72d6b1b67",
+   "linkedSha256": "88ddcdfec1e0fcc635fab0e26e3a2cfbd320e274b8d610198dea98e75b7559b9"
   },
   {
    "scenario": "telecom-fault",
@@ -17597,8 +17597,8 @@
    },
    "consequences": [],
    "trace": "telecom-fault--branch-1--baseline.json",
-   "sourceSha256": "2e249a8428c814b4a10c7f840cbe56d17b0763dc1f33dd66dba9451f2d8defcb",
-   "linkedSha256": "f1f1b2a9a8f17e15ef7513da1d67f0880ca26778f120cec322c43d50b9052eee"
+   "sourceSha256": "ff813b183304c89fffb2f4a6c75ae2d47b1c557c4d0d6f59a4ffe8ee7537fd98",
+   "linkedSha256": "88ddcdfec1e0fcc635fab0e26e3a2cfbd320e274b8d610198dea98e75b7559b9"
   },
   {
    "scenario": "tenancy-application",
@@ -19504,6 +19504,531 @@
    "trace": "named-approver--unnamed--baseline.json",
    "sourceSha256": "5071610e6e287642c527003fae41a579fc8e8f1f5bf005e034a896f2d3e7785e",
    "linkedSha256": "df7046cda77e164b715bfafea926cc6f19973ffe025bfb2830d183e4bf4d2f6a"
+  },
+  {
+   "scenario": "repair-reply",
+   "useCase": "repair-request",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "context-not-clear",
+    "check": "data-terms"
+   },
+   "consequences": [
+    {
+     "seq": 62,
+     "agent": "receiver-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 70,
+     "agent": "owner-agent",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "repair-reply--baseline.json",
+   "sourceSha256": "1131a872620c4fae0c74b2ef55ad7769c9eeeec60c5b2f93f00236938770fd11",
+   "linkedSha256": "ea5b06b038accdca6d24c9c391a9df500a22299c0f3eedd5830aa556dba7d513"
+  },
+  {
+   "scenario": "repair-reply",
+   "useCase": "repair-request",
+   "path": "answer-declined",
+   "settlement": "rdf-order",
+   "what": "The landlord reads the exact answer and declines it.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "approval-denied"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "approval-denied"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 6,
+     "agent": "owner-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 20,
+     "agent": "owner-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "repair-reply--answer-declined--baseline.json",
+   "sourceSha256": "730ca43f5496b29d66697f865c46408127376e278835532dd182ababa149ed23",
+   "linkedSha256": "ea5b06b038accdca6d24c9c391a9df500a22299c0f3eedd5830aa556dba7d513"
+  },
+  {
+   "scenario": "payment-over-task-budget",
+   "useCase": "pay-an-invoice",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "budget-exceeded",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 115,
+     "agent": "business-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 123,
+     "agent": "bank-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 131,
+     "agent": "bank-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 139,
+     "agent": "bank-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 148,
+     "agent": "business-agent",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "payment-over-task-budget--baseline.json",
+   "sourceSha256": "e38c80ed3bcef4e363c0c205997d05fa36bb3b34a6e1413dd165a8f50fbfac5f",
+   "linkedSha256": "066ed38ca514db9856010f2f40e8ee2e686134ebb72d44f290f604da0612f0ab"
+  },
+  {
+   "scenario": "change-approval",
+   "useCase": "production-change",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 16,
+     "agent": "receiver-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "change-approval--baseline.json",
+   "sourceSha256": "3c9f8018ede7f18f4e008c3d5c26a2a006d952525378b22947adf399aa6f2130",
+   "linkedSha256": "0114edb9a32425b45a8960169e68ecb89f698d3afff95b637fad5de4952a0c09"
+  },
+  {
+   "scenario": "change-approval",
+   "useCase": "production-change",
+   "path": "approval-for-another-action",
+   "settlement": "rdf-order",
+   "what": "The agent presents the approved change with another command",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "approval-mismatch",
+    "check": "limits-approval"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "approval-mismatch"
+   },
+   "consequences": [],
+   "trace": "change-approval--approval-for-another-action--baseline.json",
+   "sourceSha256": "ad3044daa23f102eb7c6f91cdda3e57ab9f5e2183aa58f83817095e356946109",
+   "linkedSha256": "0114edb9a32425b45a8960169e68ecb89f698d3afff95b637fad5de4952a0c09"
+  },
+  {
+   "scenario": "change-not-carried-out",
+   "useCase": "production-change",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "change-not-carried-out--baseline.json",
+   "sourceSha256": "2adc91a0be61802a7fd80502c6be82020435d3007a034e55ddbdeb90f2d65e2f",
+   "linkedSha256": "9af4778064f20e81e35d59d3d6f0dac9d63ab51c39915f54b760edefac195f6e"
+  },
+  {
+   "scenario": "mortgage-reply-correlation",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-reply-correlation--baseline.json",
+   "sourceSha256": "8d48c4e3d6580413591b84788394e115dc96ab45047b8d785c24b82dc2f94e97",
+   "linkedSha256": "c2230b3fa5d547528aa609862b9590866826af44e4cba5c3ffb5dedec4944320"
+  },
+  {
+   "scenario": "mortgage-reply-correlation",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "transport-direct-http-live",
+   "status": "runs",
+   "consequences": [],
+   "addedExchanges": 0,
+   "trace": "mortgage-reply-correlation--transport-direct-http-live.json",
+   "sourceSha256": "ed21134b7828680ccbb5805af7167ca7931db2c56964f10355fd6be7c7cd8845",
+   "linkedSha256": "5cb2fb29805eed52ce9bb14041e91b51a1b5ef34b3abe75bd20ea04fc524dbb7"
+  },
+  {
+   "scenario": "mortgage-reply-correlation",
+   "useCase": "mortgage-in-principle",
+   "path": "reply-to-another-request",
+   "settlement": "rdf-order",
+   "configuration": "transport-direct-http-live",
+   "what": "The lender\u2019s signed description says it answers a message that Sam\u2019s agent never sent.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "wrong-audience",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "wrong-audience"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 15,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 22,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json",
+   "sourceSha256": "2abd096a7c791a9efeb131e1604b2b87c76681587507332772c7e61d3bbc76ae",
+   "linkedSha256": "5cb2fb29805eed52ce9bb14041e91b51a1b5ef34b3abe75bd20ea04fc524dbb7"
+  },
+  {
+   "scenario": "mortgage-trust-root",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-trust-root--baseline.json",
+   "sourceSha256": "5b0c68c5cc840b008a3641649f8f1e3da173f2c946acef73087dfee81b383fd4",
+   "linkedSha256": "3c85dac6e88e4aad20eb3c43a745bf9d2b0da1602c81daad05c81ad80ba16097"
+  },
+  {
+   "scenario": "mortgage-trust-root",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "trust-federation",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 16,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 22,
+     "agent": "index",
+     "outcome": "admit"
+    },
+    {
+     "seq": 29,
+     "agent": "index",
+     "outcome": "admit"
+    },
+    {
+     "seq": 39,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 47,
+     "agent": "index",
+     "outcome": "admit"
+    },
+    {
+     "seq": 59,
+     "agent": "index",
+     "outcome": "go"
+    },
+    {
+     "seq": 70,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 79,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 87,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 94,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 103,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 112,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 120,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 129,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-trust-root--trust-federation.json",
+   "sourceSha256": "ea3cc1c951bcb7b10310d032c73923035a35df845eb8cfb45f5a5d290fdd2f39",
+   "linkedSha256": "799cc55b6d9ff2491ea8489bc0b1dc844deb678821eefb541ddeda8991e377e2"
+  },
+  {
+   "scenario": "mortgage-trust-root",
+   "useCase": "mortgage-in-principle",
+   "path": "root-declined",
+   "settlement": "rdf-order",
+   "configuration": "trust-federation",
+   "what": "Sam declines the federation as a trust root, so its chain establishes nothing.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "approval-denied"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "approval-denied"
+   },
+   "consequences": [
+    {
+     "seq": 33,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 62,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    }
+   ],
+   "setup": [
+    {
+     "seq": 16,
+     "agent": "index",
+     "outcome": "admit"
+    },
+    {
+     "seq": 23,
+     "agent": "index",
+     "outcome": "admit"
+    },
+    {
+     "seq": 41,
+     "agent": "index",
+     "outcome": "admit"
+    },
+    {
+     "seq": 53,
+     "agent": "index",
+     "outcome": "go"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-trust-root--root-declined--trust-federation.json",
+   "sourceSha256": "951d4d18f06c88a46c8befa457989af130befed11c2c9d1d3616adee10f1a18c",
+   "linkedSha256": "799cc55b6d9ff2491ea8489bc0b1dc844deb678821eefb541ddeda8991e377e2"
+  },
+  {
+   "scenario": "mortgage-trust-root",
+   "useCase": "mortgage-in-principle",
+   "path": "delegation-past-hop-limit",
+   "settlement": "rdf-order",
+   "configuration": "trust-federation",
+   "what": "Sam accepts registers that the root names directly, and the lender\u2019s chain has one delegation more.",
+   "status": "runs",
+   "actual": {
+    "outcome": "admit",
+    "reason": "lookup-failed",
+    "check": "source"
+   },
+   "expected": {
+    "outcome": "admit",
+    "reason": "lookup-failed"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 22,
+     "agent": "index",
+     "outcome": "admit"
+    },
+    {
+     "seq": 29,
+     "agent": "index",
+     "outcome": "admit"
+    },
+    {
+     "seq": 47,
+     "agent": "index",
+     "outcome": "admit"
+    },
+    {
+     "seq": 59,
+     "agent": "index",
+     "outcome": "go"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-trust-root--delegation-past-hop-limit--trust-federation.json",
+   "sourceSha256": "28be1a7d68a09b6213f3d00fca139b3efa000d4c9a67f85a1e16d7ae1495bd6d",
+   "linkedSha256": "799cc55b6d9ff2491ea8489bc0b1dc844deb678821eefb541ddeda8991e377e2"
+  },
+  {
+   "scenario": "mortgage-key-rotation",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-key-rotation--baseline.json",
+   "sourceSha256": "ed7af9760e02fa8fac69bd2803610ac56debbfda8a812a51fce09d2e2f9bf9ab",
+   "linkedSha256": "a2835b9b180574712c7c911340b80aeae6269f204100a41ec50fe96e449dabbb"
+  },
+  {
+   "scenario": "mortgage-key-rotation",
+   "useCase": "mortgage-in-principle",
+   "path": "first-received-after-change",
+   "settlement": "rdf-order",
+   "what": "The lender first receives the old statement after the payroll provider changed its key.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "unknown-key",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "unknown-key"
+   },
+   "consequences": [],
+   "trace": "mortgage-key-rotation--first-received-after-change--baseline.json",
+   "sourceSha256": "a01069dc8cdc67337bb44452d61a479ce5a2164ffb020e026ebcef59bf73629e",
+   "linkedSha256": "a2835b9b180574712c7c911340b80aeae6269f204100a41ec50fe96e449dabbb"
+  },
+  {
+   "scenario": "mortgage-key-rotation",
+   "useCase": "mortgage-in-principle",
+   "path": "old-key-stolen",
+   "settlement": "rdf-order",
+   "what": "The payroll provider reports its old key stolen, so the lender has blocked it.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "unknown-key",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "unknown-key"
+   },
+   "consequences": [],
+   "trace": "mortgage-key-rotation--old-key-stolen--baseline.json",
+   "sourceSha256": "8afbdac70fb8e146af3dd59a72adeec477a3e404b031a91cdf351ec548faa0a6",
+   "linkedSha256": "a2835b9b180574712c7c911340b80aeae6269f204100a41ec50fe96e449dabbb"
+  },
+  {
+   "scenario": "mortgage-discovery-mismatch",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-discovery-mismatch--baseline.json",
+   "sourceSha256": "d3efb2cca68e42f4c691ce0c697da869add9a3759d14f3ed073d13a2bd0e83a9",
+   "linkedSha256": "8cd322fb6a58f01d2da849e0fe1a860eef70494cf3ede0239083a70b122b59b5"
+  },
+  {
+   "scenario": "mortgage-tool-error",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-tool-error--baseline.json",
+   "sourceSha256": "a5e9f2ad2da5cbc6d0f162c8a56b72a947dbd2e2b6db0fc85e4b1a1c53344ad0",
+   "linkedSha256": "4595d673711c4b30cbfa2999a24578ade2d215fa59d922d9ca3c2e2347669abb"
+  },
+  {
+   "scenario": "mortgage-tool-error",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "transport-mcp",
+   "status": "runs",
+   "consequences": [],
+   "addedExchanges": 0,
+   "trace": "mortgage-tool-error--transport-mcp.json",
+   "sourceSha256": "067c67f77b63283d7b55e1f05e1b9d6af09812e78fc43d47d7d1343b300cd96c",
+   "linkedSha256": "46533c88e5217cb52121486caf9ecac59182012da07b374879684a3e37f37ad9"
+  },
+  {
+   "scenario": "mortgage-tool-error",
+   "useCase": "mortgage-in-principle",
+   "path": "tool-error-with-signed-reply",
+   "settlement": "rdf-order",
+   "configuration": "transport-mcp",
+   "what": "The tool marks its result as an error, while the signed reply inside is intact; the signed reply decides, and the application goes ahead.",
+   "status": "runs",
+   "actual": {
+    "outcome": "admit",
+    "reason": "intact",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "admit",
+    "reason": "intact"
+   },
+   "consequences": [],
+   "addedExchanges": 0,
+   "trace": "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json",
+   "sourceSha256": "263e44148eac2c1ef4172c9a9315913dca1bfb73780a71f7aa6349a8f1b56da5",
+   "linkedSha256": "46533c88e5217cb52121486caf9ecac59182012da07b374879684a3e37f37ad9"
   }
  ]
 }
