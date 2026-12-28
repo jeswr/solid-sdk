@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, AuthorisationDecision } from "../src/core/types.js";
 import { GateMemory } from "../src/gates/common.js";
-import { OutboundGate } from "../src/gates/outbound.js";
+import { type OutboundDeps, OutboundGate } from "../src/gates/outbound.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -15,6 +15,109 @@ import { FictionalDeliberationPlatform } from "../src/standins/deliberation.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
+
+/** An unapproved term that the agents agreed on, and the two ways out that depend on it. */
+async function unapprovedTerm(over: Partial<OutboundDeps> = {}) {
+  const f = await fixture();
+  await f.service.record(f.signed, f.accepted, []);
+  const offered = {
+    evidenceRequest: [
+      { claimType: "income.gross.monthly-series", incomeDefinition: { term: f.proposal.term } },
+    ],
+  };
+  const { operation } = f.service.settings;
+  const at = "2026-11-13T09:00:00Z";
+  const events: TraceEventInput[] = [];
+  const gate = new OutboundGate({
+    identity: { actor: "urn:agent:sam", party: "urn:sam" },
+    now: () => at,
+    mandate: () => undefined,
+    memory: new GateMemory(),
+    isReplyTo: () => true,
+    offerTerms: () => offered,
+    ...over,
+    gate: {
+      configuration: BASELINE,
+      name: String,
+      resolver: new TrustResolver({
+        principal: "Sam",
+        name: String,
+        trust: f.trust,
+        ownList: [{ party: "urn:lender", tasks: [operation] }],
+      }),
+      sink: { agent: "urn:sam", emit: (event) => events.push(event) },
+      negotiatedMeaning: {
+        operation,
+        term: f.proposal.term,
+        platform: f.service.identity,
+        approved: () => false,
+      },
+      ...over.gate,
+    },
+  });
+  const intent: ActionIntent = {
+    action: "distribute",
+    operation,
+    conversation: f.proposal.exchange,
+    target: "urn:requested-income-evidence",
+    recipient: "urn:lender",
+    parameters: { termsDigest: digestOf(offered) },
+  };
+  const release = (budgetExceeded: boolean) =>
+    gate.release(
+      intent,
+      {
+        action: intent,
+        actionDigest: actionDigest(intent),
+        type: "authorisation-decision",
+        decider: "urn:agent:sam",
+        at,
+        policy: { id: "urn:mandate", digest: "sha-256:test", evaluator: "test" },
+        outcome: "permit",
+        reason: "within-mandate",
+      },
+      [],
+      budgetExceeded,
+    );
+  const accept = (budgetExceeded: boolean) =>
+    gate.checkMessage(
+      {
+        profile: "https://w3id.org/jeswr/awp#profile/pilot/0.1",
+        configuration: BASELINE.pilotConfiguration,
+        id: "urn:accept:negotiated-term",
+        conversation: f.proposal.exchange,
+        kind: "accept",
+        from: { actor: "urn:agent:sam", onBehalfOf: "urn:sam" },
+        to: { actor: "urn:agent:lender", party: "urn:lender" },
+        createdAt: at,
+        expiresAt: "2026-11-13T10:00:00Z",
+        body: {
+          proposal: "urn:lender:proposal",
+          agreement: "urn:lender:agreement",
+          termsDigest: digestOf(offered),
+        },
+      } as AnyMessage,
+      { operation, intent, budgetExceeded },
+    );
+  return { release, accept, events };
+}
+
+// CORE-C-3a: nobody is asked to approve a definition for something that the budget stops anyway.
+it.each([
+  "release",
+  "accept",
+] as const)("asks for approval of the term only inside the budget (%s)", async (path) => {
+  for (const over of [false, true]) {
+    const f = await unapprovedTerm();
+    expect(f[path](over)).toMatchObject({ outcome: over ? "stop" : "ask-principal" });
+    expect(f.events.filter((e) => e.kind === "decision")).toMatchObject([
+      over
+        ? { outcome: "stop", reason: "budget-exceeded" }
+        : { outcome: "ask-principal", reason: "approval-required" },
+    ]);
+    expect(f.events.some((e) => e.verdict === "ask-principal")).toBe(!over);
+  }
+});
 
 async function fixture() {
   const [platform, proposer, peer, sam, lender] = await Promise.all([

@@ -4,7 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { digestOf } from "../src/core/canonical.js";
 import type { AnyMessage, JsonObject } from "../src/core/types.js";
@@ -146,6 +146,23 @@ describe("UNS context and text", () => {
       "31400",
     );
   });
+  it("does not ask about a text that a budget stops anyway", () => {
+    const { gate, recorder } = fixture();
+    const over = { operation: OP.id, budgetExceeded: true };
+    const mayRaise = vi.spyOn(gate as never, "budgetApprovalAllowed");
+    mayRaise.mockReturnValue(false as never);
+    expect(gate.checkMessage(receipt(), over)).toMatchObject({
+      outcome: "stop",
+      reason: "budget-exceeded",
+    });
+    expect(recorder.events().some((e) => e.kind === "ask-principal")).toBe(false);
+    // Where a person may raise it, the question about the text stands.
+    mayRaise.mockReturnValue(true as never);
+    expect(gate.checkMessage(receipt(), over)).toMatchObject({
+      outcome: "ask-principal",
+      reason: "context-not-clear",
+    });
+  });
   it.each([
     ["a prohibited statement", terms, "stop", "purpose-not-permitted"],
     ["an allowed statement", undefined, "ask-principal", "context-not-clear"],
@@ -181,6 +198,14 @@ describe("UNS context and text", () => {
       { outcome, reason },
     ]);
     expect(recorder.events().some((e) => e.kind === "ask-principal")).toBe(outcome !== "stop");
+    // The statement's own terms were read before the question about the text was put.
+    const events = recorder.events();
+    const read = events.findIndex(
+      (e) => e.check === "data-terms" && e.caption?.startsWith("a second balance"),
+    );
+    expect(events[read]?.verdict).toBe(outcome === "stop" ? "fail" : "pass");
+    if (outcome !== "stop")
+      expect(read).toBeLessThan(events.findIndex((e) => e.kind === "ask-principal"));
   });
   it("stops when the mandate does not allow the principal to approve text", () => {
     expect(fixture(false).gate.checkMessage(receipt(), { operation: OP.id })).toMatchObject({

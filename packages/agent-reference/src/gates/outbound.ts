@@ -2351,6 +2351,113 @@ export class OutboundGate {
         decision: { ...decision, outcome: "deny", reason: "evidence-invalid" },
       };
     }
+    const relianceDigest = digestOf(reliance.map((h) => h.digest).sort());
+    const relianceApproved = this.deps.personApproved?.(intent, at) === true;
+    const approvalState = approvals
+      ? (this.deps.organisationApprovals?.(intent, approvals, decision.at) ?? "missing")
+      : "pass";
+    const mayAskOverBudget =
+      !!budgetExceeded && mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
+    /**
+     * The stops of the limits part, in their order. They come before any question, so nobody is
+     * asked to approve what the same run stops anyway (CORE-C-3a).
+     */
+    const stopBeforeAsking = (): Release | undefined => {
+      if (reliance.length) {
+        const unsafe =
+          scope.action === "pay" ||
+          ((scope.action === "distribute" ||
+            (Array.isArray(intent.parameters.evidence) && intent.parameters.evidence.length > 0)) &&
+            reliance.some((h) => scope.recipient !== h.statement.issuer));
+        const termsFailure = reliance
+          .map((h) =>
+            evaluateItemTerms(h.statement.terms as ItemTerms | undefined, {
+              name: this.deps.gate.name,
+              agent: this.deps.identity.actor,
+              action: "use",
+              target: String(h.statement.id),
+              purpose: scope.purpose,
+              at: this.deps.now(),
+            }),
+          )
+          .find((v) => v.verdict !== "pass");
+        const changed =
+          relianceApproved && this.deps.memory.relianceBindings[subject] !== relianceDigest;
+        if (unsafe || termsFailure || changed) {
+          const reason = unsafe
+            ? "not-authorised"
+            : changed
+              ? "approval-denied"
+              : (termsFailure?.reason ?? "terms-not-acceptable");
+          this.verdict(
+            verdicts,
+            subject,
+            "limits-approval",
+            "fail",
+            "Personal reliance cannot override this action's safety, evidence binding or terms.",
+            { reason },
+          );
+          this.decide("stop", "The action cannot rely on this statement.", reason);
+          return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+        }
+      }
+      if (approvalState === "invalid" || approvalState === "mismatch") {
+        const reason =
+          approvalState === "mismatch"
+            ? "approval-mismatch"
+            : hasNamedApprover
+              ? "approval-denied"
+              : "not-authorised";
+        this.verdict(
+          verdicts,
+          subject,
+          "limits-approval",
+          "fail",
+          approvalState === "mismatch"
+            ? "An approval names a different action digest."
+            : hasNamedApprover
+              ? DESIGNATED_APPROVER_FAILURE
+              : "An approver lacks a current admitted role or is the requester.",
+          { reason },
+        );
+        this.decide("stop", "The separation of duties requirement is not met.", reason);
+        return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+      }
+      if (paymentExceeded && !exception) {
+        this.verdict(
+          verdicts,
+          subject,
+          "limits-approval",
+          "fail",
+          limitText ?? "Payment limit exceeded.",
+          { reason: "limit-exceeded" },
+        );
+        this.decide(
+          "stop",
+          "The mandate does not allow approval beyond this limit.",
+          "limit-exceeded",
+        );
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: "limit-exceeded" },
+        };
+      }
+      if (
+        budgetExceeded &&
+        (askPayment
+          ? !mayAskOverBudget || typeof budgetExceeded !== "object"
+          : !mayAskOverBudget && !actionApprovalUnavailable)
+      ) {
+        this.holdBudget(intent, subject, verdicts, false);
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: "budget-exceeded" },
+        };
+      }
+    };
+
     // 2. Recipient.
     if (
       !this.recipient(
@@ -2396,8 +2503,11 @@ export class OutboundGate {
           verdicts,
           decision: { ...decision, outcome: "deny", reason: "source-not-authoritative" },
         };
-      if (!approved && actionApprovalUnavailable)
-        return stopForRequiredApproval(actionApprovalUnavailable);
+      if (!approved) {
+        const stopped = stopBeforeAsking();
+        if (stopped) return stopped;
+        if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+      }
       this.verdict(
         verdicts,
         subject,
@@ -2476,59 +2586,13 @@ export class OutboundGate {
 
     if (this.deps.stopped?.()) return { outcome: "stop", verdicts, decision };
 
-    // Nobody is asked to approve an action over a budget that no approval can raise (CORE-C-3a).
-    const mayAskOverBudget =
-      !!budgetExceeded && mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
-    if (budgetExceeded && !mayAskOverBudget && !actionApprovalUnavailable) {
-      this.holdBudget(intent, subject, verdicts, false);
-      return {
-        outcome: "stop",
-        verdicts,
-        decision: { ...decision, outcome: "deny", reason: "budget-exceeded" },
-      };
-    }
+    const stopped = stopBeforeAsking();
+    if (stopped) return stopped;
 
     if (reliance.length) {
-      const unsafe =
-        scope.action === "pay" ||
-        ((scope.action === "distribute" ||
-          (Array.isArray(intent.parameters.evidence) && intent.parameters.evidence.length > 0)) &&
-          reliance.some((h) => scope.recipient !== h.statement.issuer));
-      const termsFailure = reliance
-        .map((h) =>
-          evaluateItemTerms(h.statement.terms as ItemTerms | undefined, {
-            name: this.deps.gate.name,
-            agent: this.deps.identity.actor,
-            action: "use",
-            target: String(h.statement.id),
-            purpose: scope.purpose,
-            at: this.deps.now(),
-          }),
-        )
-        .find((v) => v.verdict !== "pass");
-      const binding = digestOf(reliance.map((h) => h.digest).sort());
-      const approved = this.deps.personApproved?.(intent, at) === true;
-      const changed = approved && this.deps.memory.relianceBindings[subject] !== binding;
-      if (unsafe || termsFailure || changed) {
-        const reason = unsafe
-          ? "not-authorised"
-          : changed
-            ? "approval-denied"
-            : (termsFailure?.reason ?? "terms-not-acceptable");
-        this.verdict(
-          verdicts,
-          subject,
-          "limits-approval",
-          "fail",
-          "Personal reliance cannot override this action's safety, evidence binding or terms.",
-          { reason },
-        );
-        this.decide("stop", "The action cannot rely on this statement.", reason);
-        return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
-      }
-      if (!approved) {
+      if (!relianceApproved) {
         if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
-        this.relianceBinding = { subject, digest: binding };
+        this.relianceBinding = { subject, digest: relianceDigest };
         const request =
           `Action: ${JSON.stringify(intent)}. Action digest: ${subject}. ` +
           reliance
@@ -2575,49 +2639,16 @@ export class OutboundGate {
     }
 
     // 5. Limits and approval. Each applicable requirement must pass.
-    const approvalState = approvals
-      ? (this.deps.organisationApprovals?.(intent, approvals, decision.at) ?? "missing")
-      : "pass";
-    if (approvalState === "invalid" || approvalState === "mismatch") {
-      const reason =
-        approvalState === "mismatch"
-          ? "approval-mismatch"
-          : hasNamedApprover
-            ? "approval-denied"
-            : "not-authorised";
-      this.verdict(
-        verdicts,
-        subject,
-        "limits-approval",
-        "fail",
-        approvalState === "mismatch"
-          ? "An approval names a different action digest."
-          : hasNamedApprover
-            ? DESIGNATED_APPROVER_FAILURE
-            : "An approver lacks a current admitted role or is the requester.",
-        { reason },
-      );
-      this.decide("stop", "The separation of duties requirement is not met.", reason);
-      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
-    }
     let paymentBudgetToAsk: PaymentTaskBudget | undefined;
-    if (askPayment && budgetExceeded) {
-      if (!mayAskOverBudget || typeof budgetExceeded !== "object") {
-        this.holdBudget(intent, subject, verdicts, false);
-        return {
-          outcome: "stop",
-          verdicts,
-          decision: { ...decision, outcome: "deny", reason: "budget-exceeded" },
-        };
-      }
-      if (
-        !paymentApproved ||
+    if (
+      askPayment &&
+      typeof budgetExceeded === "object" &&
+      (!paymentApproved ||
         approval?.decision !== "approve" ||
         !approval.payment?.taskBudget ||
-        digestOf(approval.payment.taskBudget) !== digestOf(budgetExceeded)
-      )
-        paymentBudgetToAsk = budgetExceeded;
-    }
+        digestOf(approval.payment.taskBudget) !== digestOf(budgetExceeded))
+    )
+      paymentBudgetToAsk = budgetExceeded;
     const holdPayment = paymentApprovalReason || paymentBudgetToAsk ? askPayment : undefined;
     const principalDecision =
       (person && !approvals && decision.outcome === "approval-required") ||
@@ -2684,26 +2715,6 @@ export class OutboundGate {
     if (designatedApproved && decision.outcome === "approval-required")
       decision = { ...decision, outcome: "permit", reason: "approval-given" };
 
-    if (paymentExceeded && !exception) {
-      this.verdict(
-        verdicts,
-        subject,
-        "limits-approval",
-        "fail",
-        limitText ?? "Payment limit exceeded.",
-        { reason: "limit-exceeded" },
-      );
-      this.decide(
-        "stop",
-        "The mandate does not allow approval beyond this limit.",
-        "limit-exceeded",
-      );
-      return {
-        outcome: "stop",
-        verdicts,
-        decision: { ...decision, outcome: "deny", reason: "limit-exceeded" },
-      };
-    }
     const limitRule =
       ctx.principalLimits && ownerLimitText ? { id: ctx.principalLimits.id } : undefined;
     // CORE-OUT-8: the recipient asked for a stronger approval; ask the principal in that form.
@@ -3778,8 +3789,15 @@ export class OutboundGate {
       this.stopPurposeConflict(digest, verdicts);
       return finish("stop", "purpose-not-permitted");
     }
+    // Checked before every question: no approval can raise this budget (CORE-C-3a).
+    const stopOverBudget = () =>
+      opts.budgetExceeded && !opts.approved && !this.budgetApprovalAllowed(intent)
+        ? finish(this.holdBudget(intent, digest, verdicts, false), "budget-exceeded")
+        : undefined;
     // Brief 31 §2.1: an undecided use of the principal's own statement is held for them.
     const holdForPrincipal = (what: string) => {
+      const over = stopOverBudget();
+      if (over) return over;
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
       this.decide(
@@ -3828,6 +3846,8 @@ export class OutboundGate {
         )
       )
         return finish("stop", "source-not-authoritative");
+      const over = approved ? undefined : stopOverBudget();
+      if (over) return over;
       this.verdict(
         verdicts,
         digest,
@@ -4611,6 +4631,8 @@ export class OutboundGate {
       );
     }
     if (this.deps.stopped?.()) return finish("stop", "stopped-by-principal");
+    const over = stopOverBudget();
+    if (over) return over;
     if (askAboutText) {
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
@@ -4633,10 +4655,7 @@ export class OutboundGate {
       return finish("ask-principal", "context-not-clear");
     }
     if (opts.budgetExceeded && !opts.approved)
-      return finish(
-        this.holdBudget(intent, digest, verdicts, this.budgetApprovalAllowed(intent)),
-        "budget-exceeded",
-      );
+      return finish(this.holdBudget(intent, digest, verdicts, true), "budget-exceeded");
     if (!opts.intent)
       this.verdict(
         verdicts,
