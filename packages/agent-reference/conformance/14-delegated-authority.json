@@ -63,22 +63,26 @@
       "code": [
         "src/mechanisms/mandate-status.ts",
         "src/mechanisms/current-status.ts",
-        "src/mechanisms/mandate-status-answer.ts"
+        "src/mechanisms/mandate-status-answer.ts",
+        "src/mechanisms/status-key.ts"
       ],
       "tests": [
         "test/mandate-status.test.ts",
         "test/mandate-status-answer.test.ts",
+        "test/mandate-status-key.test.ts",
         "test/mandate-status-runtime.test.ts",
+        "test/mandate-status-review.test.ts",
         "test/mandate-status-scenario.test.ts"
       ],
       "traces": [
         "mortgage-main--mandate-suspended--authority-mandate-credential.json",
         "mortgage-status-answer--baseline.json",
         "mortgage-status-answer--withdrawn-in-transit--baseline.json",
+        "mortgage-status-answer--principal-key-lost--baseline.json",
         "mortgage-status-answer--withdrawn-while-held--baseline.json"
       ],
       "reasons": [],
-      "note": "The profile documents signed status, freshness and the meaning of suspension and revocation. Both mandate profiles have running code: the principal's signed answer of mandate-signed 0.2 in src/mechanisms/mandate-status-answer.ts, which a host or scenario turns on, and the status list of mandate-credential in src/mechanisms/mandate-status.ts."
+      "note": "The profile documents signed status, freshness and the meaning of suspension and revocation. Both mandate profiles have running code: the status list of mandate-credential in src/mechanisms/mandate-status.ts, and the signed answer of mandate-signed 0.2 in src/mechanisms/mandate-status-answer.ts, which a host or scenario turns on. An answer of mandate-signed 0.2 is signed with the key that signed the mandate or with the status key the mandate gives (src/mechanisms/status-key.ts). The status key is read from the verified mandate only, is accepted for no other statement, and makes the mandate invalid when it is a key the checker knows as the agent's. A withdrawal by either key stands. In the recorded scenario an independent service holds the status key of Sam's mandate, and one branch has it withdraw the mandate because Sam lost the signing key."
     },
     {
       "id": "AU-7a",
@@ -86,6 +90,7 @@
       "code": [
         "src/mechanisms/mandate-status-answer.ts",
         "src/mechanisms/mandate-status.ts",
+        "src/runtime/mandate-status-gate.ts",
         "src/gates/inbound.ts",
         "src/gates/outbound.ts",
         "src/runtime/agent.ts"
@@ -93,20 +98,24 @@
       "tests": [
         "test/mandate-status.test.ts",
         "test/mandate-status-answer.test.ts",
+        "test/mandate-status-key.test.ts",
         "test/mandate-status-runtime.test.ts",
-        "test/mandate-status-scenario.test.ts"
+        "test/mandate-status-review.test.ts",
+        "test/mandate-status-scenario.test.ts",
+        "test/solid-by-reference.test.ts"
       ],
       "traces": [
         "mortgage-main--mandate-suspended--authority-mandate-credential.json",
         "mortgage-status-answer--baseline.json",
         "mortgage-status-answer--withdrawn-in-transit--baseline.json",
+        "mortgage-status-answer--principal-key-lost--baseline.json",
         "mortgage-status-answer--withdrawn-while-held--baseline.json",
         "mortgage-status-answer--earlier-answer-repeated--baseline.json",
         "mortgage-status-answer--status-unreachable--baseline.json",
         "mortgage-status-answer--no-status-place--baseline.json"
       ],
       "reasons": [],
-      "note": "Added 15 December 2026. Met by mandate-signed 0.2 where a host or scenario turns signed status answers on (mandateStatusAnswers). Each gate then fetches the answer before an action with lasting effect, uses one that says in force only when it was made at or after the message arrived, the action was proposed or a held action resumed, and refuses an answer with no expiry, a past expiry or a time in the future. The own gate checks again just before a held message leaves. The specification does not define lasting effect: the code takes it as every propose, accept, invoke and deliver message and every action the own gate authorises. A verified withdrawal that has not expired ends the mandate even when it was signed before the message arrived, because a withdrawn mandate does not come back. Not met elsewhere: mandate-credential still uses a checked status list again for up to one minute, does not compare its time with the time of the action, and does not fetch it again when a held action resumes; the mandates of the other recorded scenarios name no status place and run version 0.1 of mandate-signed, whose gates do not ask."
+      "note": "Added 15 December 2026. Met by mandate-signed 0.2 for the actions named here, where a host or scenario turns signed status answers on (mandateStatusAnswers). The specification does not define lasting effect: the code takes it as every propose, accept, invoke and deliver message, received or sent, and every action the own gate authorises. For each, a gate fetches the answer and uses one that says in force only when it was made at or after the message arrived, the action was proposed or a hold ended, and before it expires. An answer with no expiry, a past expiry or a time in the future is not used. A failed record write that recovers counts as a hold. The result is judged once more, without waiting, right before a message is handed over, also when it is handed over again, and right before an effect runs, so an answer that expired or a mandate that was withdrawn during a wait stops both. Checking a received message causes one fetch at most, with its own time limit and a cap for each principal and host, and a stop or withdrawal by the agent's principal ends the wait for one. A lasting message on someone's behalf with no mandate shown in the conversation is indeterminate (lookup-failed). A verified withdrawal that has not expired ends the mandate even when it was signed before the message arrived, because a withdrawn mandate does not come back. Ending access that the agent gave is not held for a status (CORE-E-11). Not met: mandate-credential still uses a checked status list again for up to one minute, does not compare its time with the time of the action, and does not fetch it again when a held action resumes. Also not covered with the option on: storing an item in the principal's own pod (storeInEvidencePod), reading an item by reference (readByReference), and holding an incoming request for a named approval, whose requester's mandate is not checked. The approval that answers such a request does need the approver's own mandate to be in force. The mandates of the other recorded scenarios name no status place and run version 0.1 of mandate-signed, whose gates do not ask."
     },
     {
       "id": "AU-8",

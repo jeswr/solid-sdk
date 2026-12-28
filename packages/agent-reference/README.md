@@ -303,12 +303,33 @@ Brief 12 adds the following bounded capabilities without new dependencies:
   documents restrict introduced organization/agent keys. Organization-signed mandate
   credentials and issuer-signed status lists establish current scoped authority. Supplier
   onboarding uses a local resolver, with no live DID-method claim.
-- `mandateStatusAnswers` on an agent's options turns on the signed status answer of
-  `mandate-signed` 0.2. Each mandate names a `statusPlace`; the host's document resolver
-  fetches from it a short-lived answer signed with the key that signed the mandate. Both
-  gates fetch a new one before every action with lasting effect and when a held action
-  resumes. `submitMandateWithdrawal()` takes a signed withdrawal directly. Without the
-  option the runtime keeps version 0.1. The `mortgage-status-answer` scenario shows it.
+- `mandateStatusAnswers` in an agent's `gates` options turns on the signed status answer of
+  `mandate-signed` 0.2. Each mandate names a `statusPlace` (an `https` address with no
+  userinfo) and can give a `statusKey`, a public JWK. An answer verifies with that key or with
+  the key that signed the mandate, and no other. Its `issuer` is always the principal; the
+  JWS `kid` says which key signed. A mandate whose status key is a key of the agent is refused.
+  - What is checked: each propose, accept, invoke and deliver message, received or sent, and
+    each action the agent's own gate authorises. The status is fetched for that message or
+    action, fetched again when a hold ends or a failed record write recovers, and judged once
+    more, without waiting, right before the message is handed over or the effect runs. A
+    delivery therefore shows the deliverer's mandate, to whoever asked. Ending access that the
+    agent gave needs no status.
+  - A lasting message on someone's behalf with no mandate shown, now or earlier in the
+    conversation, is `indeterminate` (`lookup-failed`). Turn the option on for agents whose
+    peers all use version 0.2.
+  - `submitMandateWithdrawal()` takes a signed withdrawal directly. From then on nothing more
+    leaves under the mandate, and a wait for a status place ends. The call itself returns after
+    the turn that is running. Use `checkedOutbound()` to list messages to hand over:
+    `undeliveredOutbound` cannot ask, so it leaves out lasting ones.
+  - The host's resolver does the fetch, of an address that the other party chose. It MUST refuse
+    private, loopback and link-local addresses (also after redirects and name resolution), limit
+    redirects and cap the size of an answer; `@jeswr/guarded-fetch` does. This package limits
+    the time (`timeoutMs`) and the number of fetches for each principal and host.
+  - Not covered: `storeInEvidencePod()`, `readByReference()` and an incoming request for a named
+    approval do not check a status.
+
+  Without the option the runtime keeps version 0.1 and refuses a mandate with either member.
+  The `mortgage-status-answer` scenario shows it.
 - `issueSelectiveCredential()` signs salted claim digests using existing JWS/SHA-256.
   `presentSelective()` reveals selected disclosures; integrity, source, fitness and outbound
   disclosure checks inspect those actual claims. API salts use cryptographic randomness;
