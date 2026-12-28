@@ -145,8 +145,16 @@ describe("the rules for a gate run", () => {
     // CORE-C-3a: nobody is asked to approve a message that the same run already refuses.
     const hold = { ...admit, outcome: "ask-principal" } as const;
     expect(gateRunProblems([into("authority", "ask-principal"), hold])).toEqual([]);
+    // An item that failed is left out of a held message, as it is of an admitted one.
     expect(
       gateRunProblems([into("source", "indeterminate"), into("authority", "ask-principal"), hold]),
+    ).toEqual([]);
+    expect(
+      gateRunProblems([
+        into("authority", "indeterminate"),
+        into("authority", "ask-principal"),
+        hold,
+      ]),
     ).toHaveLength(1);
     expect(
       gateRunProblems([into("authority", "fail"), into("authority", "ask-principal"), hold]),

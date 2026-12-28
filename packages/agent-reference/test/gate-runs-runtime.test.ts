@@ -66,7 +66,8 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
   ] as const)("the %s cannot record %s over %s", async (part, outcome, blocking) => {
     const { sink, trace, ledger } = await sinkFixture();
     const before = ledger.entries().length;
-    sink.emit(verdict(part, blocking));
+    // An item that failed is left out, so only the message's own checks can rule out a hold.
+    sink.emit(verdict(part, blocking, part === "inbound-gate" ? "authority" : "mandate"));
     const recorded = ledger.entries().length;
     expect(recorded).toBeGreaterThan(before);
     expect(() => sink.emit(decision(part, outcome))).toThrow(
@@ -141,6 +142,28 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     sink.emit(verdict("inbound-gate", given, check));
     sink.emit(decision("inbound-gate", "admit"));
     expect(gateRunProblems(trace.events())).toEqual([]);
+  });
+  // It used to throw, so the hold was lost and the sender's retry was taken for a duplicate.
+  it.each([
+    ["source", "fail"],
+    ["terms", "indeterminate"],
+    ["fitness", "ask-more"],
+  ])("a message can be held for a decision when an item's %s gave %s", async (check, given) => {
+    const { sink, trace } = await sinkFixture();
+    const item = verdict("inbound-gate", given, check);
+    const hold = verdict("inbound-gate", "ask-principal", "authority");
+    for (const event of check === "source" ? [item, hold] : [hold, item]) sink.emit(event);
+    sink.emit(decision("inbound-gate", "ask-principal"));
+    expect(gateRunProblems(trace.events())).toEqual([]);
+  });
+  it("gives an approved message with no action stage its own run", async () => {
+    // It used to join a run that an earlier evaluation left open, and cite that one's checks.
+    const { runtime, sink, trace } = await sinkFixture();
+    sink.emit(verdict("outbound-gate", "fail"));
+    runtime["outbound"].beginMessageRun();
+    sink.emit(verdict("outbound-gate", "pass"));
+    sink.emit(decision("outbound-gate", "go"));
+    expect(trace.events().map((e) => e.gateRun)).toEqual([1, 2, 2]);
   });
   it("lets a new run go after the run that asked has ended", async () => {
     const { sink, trace } = await sinkFixture();

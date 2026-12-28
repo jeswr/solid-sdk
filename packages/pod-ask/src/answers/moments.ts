@@ -7,11 +7,12 @@ import { fold } from "../words.js";
 import { inPeriod } from "./common.js";
 
 const DAY =
-  "(?:\\d{1,2}(?:st|nd|rd|th)|\\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\p{L}*|(?:mon|tue|wed|thu|fri|sat|sun)\\p{L}*|today|tomorrow|tonight|january|february|march|april|may|june|july|august|september|october|november|december)";
-const TIME =
-  "(?:\\d{1,2}(?::|\\.)\\d\\d|\\d{1,2} ?[ap]m|(?:past|to|at|about|by) \\d{1,2}|noon|midnight)";
+  "(?:\\d{1,2}(?:st|nd|rd|th)|\\d{4}-\\d\\d-\\d\\d|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\p{L}*|(?:mon|tue|wed|thu|fri|sat|sun)\\p{L}*|today|tomorrow|tonight|january|february|march|april|may|june|july|august|september|october|november|december|(?:next|this|every|in the) (?:week|weekend|month|year|day|morning|afternoon|evening|spring|summer|autumn|winter)|christmas|boxing day|new year['’]?s?|easter)";
+const HOUR = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter)";
+const TIME = `(?:\\d{1,2}(?::|\\.)\\d\\d|\\d{1,2} ?[ap]m|(?:past|to|at|about|by|around|from|until) (?:\\d{1,2}|${HOUR})|(?!(?:19|20)\\d\\d)(?:[01]\\d|2[0-3])[0-5]\\d|noon|midday|midnight)`;
 export const MOMENT = new RegExp(`\\b(?:${DAY}|${TIME}|within \\d+)\\b`, "iu");
-export const PRICE = /[£$€]\s?\d/u;
+export const PRICE =
+  /[£$€]\s?\d|\b\d[\d,.]*\s?(?:pounds?|quid|euros?|dollars?|pence|p|gbp|eur|usd|chf)\b|\b(?:gbp|eur|usd|chf)\s?\d|\b(?:tenner|fiver|free of charge|no charge|for free)\b/iu;
 
 /** Whether what a message says is of the time that is asked about. */
 function isWithin(meant: Period, asked: Period): boolean {

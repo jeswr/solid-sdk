@@ -1,0 +1,70 @@
+// AUTHORED-BY Claude Opus 5.6
+/** What a message says plainly is an answer, however it writes a price or a time. */
+import { describe, expect, it } from "vitest";
+import { answer, from } from "./rows.js";
+
+const chat = (who: string, text: string) => from("chat", who, who, "2026-12-22T10:00:00Z", text);
+const NOTHING = "Nothing in your pod";
+
+describe("a price or a time in other forms", () => {
+  // These used to be told "Nothing in your pod answers that", though the message does.
+  it.each([
+    ["How much is the deposit?", "The deposit is 250 pounds, payable by card."],
+    ["How much is the deposit?", "The deposit is GBP 250."],
+    ["How much is the villa deposit?", "The villa deposit is 250 euros."],
+    ["How much is the window cleaner?", "The window cleaner is a tenner"],
+    ["How much is the window cleaner?", "The window cleaner is twelve a visit."],
+    ["When is the school trip?", "The school trip is on 14/01/2027."],
+    ["When is the school trip?", "The school trip is on 2027-01-14."],
+    ["When is the school trip?", "The school trip is next week."],
+    ["When does the concert start?", "The concert starts at seven in the hall."],
+    ["When is the plumber coming?", "The plumber is coming the day after Boxing Day"],
+    ["When is the flight?", "The flight lands 1745 on Christmas Eve"],
+    ["When can I collect my parcel?", "You may collect your parcel from 4pm."],
+    ["What is the wifi password?", "The wifi password is bluefish22, might be slow though"],
+  ])("%s %s", (question, text) => {
+    const reply = answer(question, [chat("Ivy Stone", text)]);
+    expect(reply.text).toContain(text.replace(/\.$/u, ""));
+    expect(reply.text).not.toContain(NOTHING);
+  });
+  it.each([
+    ["How much is the deposit?", "How much is the deposit?"],
+    ["When is the school trip?", "The school trip might be in May."],
+    ["What is the wifi password?", "Maybe the wifi password is bluefish22"],
+    ["How much is the boiler?", "The boiler man comes at 4pm."],
+  ])("still says that nothing answers: %s %s", (question, text) => {
+    const reply = answer(question, [chat("Ivy Stone", text)]);
+    expect(reply.text).toContain(NOTHING);
+    expect(reply.text).not.toContain(text);
+  });
+});
+
+describe("a message in other words, of somebody or something else", () => {
+  it.each([
+    ["Did Sam pass his driving test?", "Sam Fox", "Ben failed his driving test today"],
+    ["When will Rob arrive?", "Rob Tan", "The parcel should be with you about 7"],
+    ["How much does the plumber charge?", "Ivy Stone", "Got a plumber coming. Cinema was £30"],
+  ])("is not given as the answer: %s", (question, who, text) => {
+    const reply = answer(question, [chat(who, text)]);
+    if (reply.text.includes("“")) expect(reply.text).toContain(NOTHING);
+  });
+  it("is given where it is of them", () => {
+    const reply = answer("Did Sam pass his driving test?", [
+      chat("Sam Fox", "I failed my driving test today"),
+    ]);
+    expect(reply.text).toContain("I failed my driving test today");
+    expect(reply.text).not.toContain(NOTHING);
+  });
+});
+
+it("keeps a name that the message leads to, and drops one that signs it", () => {
+  const mail = (text: string) =>
+    from("email", "School Office", "Raffle", "2026-12-22T10:00:00Z", text);
+  expect(
+    answer("Who won the raffle?", [mail("The raffle was won by the family below.\nMrs Patel")])
+      .text,
+  ).toContain("Mrs Patel");
+  expect(
+    answer("Who won the raffle?", [mail("The raffle was won by the Khans.\nMrs Patel")]).text,
+  ).not.toContain("Mrs Patel");
+});

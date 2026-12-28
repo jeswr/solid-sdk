@@ -13306,6 +13306,8 @@ export class AgentRuntime {
           outbound: [],
         });
       }
+      // With no action stage, the message must not join a run that another evaluation left open.
+      if (cont.undecidedUse) this.outbound.beginMessageRun();
       const out = await this.emit(conv.id, message.kind, message.body, {
         resume: message,
         ...(cont.document ? { resumePacket: cont.document } : {}),

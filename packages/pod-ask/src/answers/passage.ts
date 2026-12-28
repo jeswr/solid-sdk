@@ -83,7 +83,10 @@ function signsOff(line: string, before: readonly string[], sender: ReadonlySet<s
   if (!/[.!,)]$/u.test(before.at(-1) ?? "")) return false;
   const [name = "", role = "", more] = line.split(",");
   return (
-    (HONORIFIC.test(fold(line)) && said.length <= 4) ||
+    // "The raffle was won by the family below. Mrs Patel" is no signature of the school's office.
+    (HONORIFIC.test(fold(line)) &&
+      said.length <= 4 &&
+      !/\b(?:below|follow(?:s|ing)|these|here|by)[.!,)]+$/iu.test(before.at(-1) ?? "")) ||
     (more === undefined &&
       words(role).length > 0 &&
       words(fold(role)).every(isPlain) &&
@@ -244,9 +247,17 @@ export function wrote(entry: Entry, terms: readonly string[], corpus: Corpus): s
   );
 }
 
-/** What asks, offers or guesses is no answer to anything. */
+/** What is only offered or guessed is no answer. "You may collect it from 4pm" is a yes. */
 const GUESS =
-  /\?["”']?$|\b(?:maybe|perhaps|might|may (?!\d)|not sure|no promises|who knows|hopefully|fingers crossed|only heard)\b/iu;
+  /\b(?:maybe|perhaps|might|(?<!\b(?:you|we) )may(?! \d)|not sure|no promises|who knows|hopefully|fingers crossed|only heard)\b/iu;
+/** The parts of a sentence that tell something: nothing of a question, and no guess. */
+const toldIn = (sentence: string) =>
+  /\?["”']?$/u.test(sentence)
+    ? ""
+    : sentence
+        .split(/(?<=[,;])\s+/u)
+        .filter((clause) => !GUESS.test(clause))
+        .join(" ");
 /**
  * Whether what somebody else wrote only comes near to an answer: it asks the same, guesses, or has
  * a price or a time of something else. Quoting that beside the question reads as the answer.
@@ -260,36 +271,40 @@ export function isNearMiss(
   const { item, title, body } = entry;
   if (!["email", "chat"].includes(item.kind) || !item.from || corpus.isOwner(item.from))
     return false;
-  const kind = /^(?:and )?how much (?:is|are|was|were|does|do|did|will|would)\b/u.test(full)
-    ? PRICE
+  const [kind, other] = /^(?:and )?how much (?:is|are|was|were|does|do|did|will|would)\b/u.test(
+    full,
+  )
+    ? [PRICE, MOMENT]
     : /^(?:and )?(?:when|what (?:time|day|date))\b/u.test(full)
-      ? MOMENT
-      : undefined;
+      ? [MOMENT, PRICE]
+      : [];
   const wanted = terms.filter((term) => body.has(term) || title.has(term));
   const passage = bestPassage(entry, terms, corpus);
   if (period && MOMENT.test(passage) && !isOfTime(entry, passage, period, corpus)) return true;
   const sentences = passage.split(/(?<=[.!?])\s+/u);
   const has = (sentence: string | undefined, term: string) =>
     !!sentence && stems(sentence).includes(term);
+  const told = sentences.map(toldIn);
   // What is only asked about is not told.
-  const told = sentences.filter((sentence) => !GUESS.test(sentence)).join(" ");
-  if (wanted.some((term) => !title.has(term) && has(passage, term) && !has(told, term)))
+  if (
+    !told.some(Boolean) ||
+    wanted.some((term) => !title.has(term) && has(passage, term) && !has(told.join(" "), term))
+  )
     return true;
-  const about = sentences.map((sentence) => wanted.some((term) => has(sentence, term)));
-  return !sentences.some((sentence, at) => {
-    if (GUESS.test(sentence) || (kind && !kind.test(sentence))) return false;
+  // It says something of it, in a way that is not known here as a price or a time.
+  if (!kind || !(kind.test(passage) || other?.test(passage))) return false;
+  const about = told.map((sentence) => wanted.some((term) => has(sentence, term)));
+  return !told.some((sentence, at) => {
+    if (!kind.test(sentence)) return false;
     // "It is ready. Collect it at 4pm": the sentence before says what this one is about.
-    if (about[at] || (about[at - 1] && !sentences[at - 1]?.endsWith("?")))
+    if (about[at] || about[at - 1])
       // "The return is still being arranged" tells of another one than "It leaves at 09:20".
-      return (
-        !kind ||
-        wanted.every(
-          (term) =>
-            title.has(term) ||
-            has(sentence, term) ||
-            has(sentences[at - 1], term) ||
-            !sentences.some((other) => has(other, term)),
-        )
+      return wanted.every(
+        (term) =>
+          title.has(term) ||
+          has(sentence, term) ||
+          has(told[at - 1], term) ||
+          !told.some((one) => has(one, term)),
       );
     return !about.includes(true) && (!wanted.length || wanted.some((term) => title.has(term)));
   });

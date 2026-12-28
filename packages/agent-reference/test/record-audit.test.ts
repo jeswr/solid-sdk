@@ -70,6 +70,23 @@ describe("record audit", () => {
     const report = await audit(ledger(decision("use"), pass, release), evaluate);
     expect(report.judged[0]?.verdict).toBe("inside");
   });
+  it("leaves out the checks of an earlier run that ended without a decision", async () => {
+    // An effect refused after its permit leaves such a run. The next release was then unclear.
+    const second = { ...release, gateRun: 2 };
+    const again = { ...pass, gateRun: 2 };
+    for (const open of [pass, blocked]) {
+      const rows = [decision("use"), open, decision("use"), again];
+      const cites = (...checks: object[]) => ({ ...second, checks: checks.map(digestOf) });
+      const report = await audit(ledger(...rows, cites(again)), evaluate);
+      expect(report.judged.at(-1)?.verdict).toBe("inside");
+      expect(report.outside).toEqual([]);
+      // It may not cite them as its own, or leave out a check of its own run.
+      expect((await audit(ledger(...rows, cites(open, again)), evaluate)).outside).toHaveLength(1);
+      const failed = { ...again, verdict: "fail" };
+      const hidden = ledger(...rows, failed, cites(again));
+      expect((await audit(hidden, evaluate)).outside).toHaveLength(1);
+    }
+  });
   it.each(
     [
       [blocked, { ...release, checks: [digestOf(blocked)] }],

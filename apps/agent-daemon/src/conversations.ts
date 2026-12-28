@@ -88,6 +88,8 @@ export const REPLIES = {
   repeatFailed: "I couldn't answer your repeated question this time.",
   draftOff:
     "I haven't prepared a message, because drafting is turned off for this kind of account or its settings couldn't be read. You can change that under Accounts.",
+  draftDropped:
+    "The message I had prepared was dropped, because this conversation was deleted meanwhile. Ask me again if you still want it.",
 } as const;
 /** Added to the model's instructions when it answers a question at the time its owner set for it. */
 export const REPEAT_INSTRUCTIONS =
@@ -101,10 +103,14 @@ const MAX_REPLY_LENGTH = 16_384;
 
 /** The model wrote its reply before its drafts were refused, so the reply says so itself. */
 function withDraftNote(result: ProposalResult): ProposalResult {
-  if (!result.reply || !result.refused?.some(({ reason }) => reason === DRAFT_OFF_REASON))
-    return result;
-  const note = `\n\n${REPLIES.draftOff}`;
-  const text = `${result.reply.text.slice(0, MAX_REPLY_LENGTH - note.length)}${note}`;
+  const isRefusedFor = (reason: string) =>
+    result.refused?.some((refusal) => refusal.reason === reason);
+  const note = isRefusedFor(DRAFT_OFF_REASON)
+    ? REPLIES.draftOff
+    : isRefusedFor(QUESTION_GONE_REASON) && REPLIES.draftDropped;
+  // An answer that is written again, after Undo, may have been kept with its note.
+  if (!result.reply || !note || result.reply.text.endsWith(note)) return result;
+  const text = `${result.reply.text.slice(0, MAX_REPLY_LENGTH - note.length - 2)}\n\n${note}`;
   return { ...result, reply: { ...result.reply, text } };
 }
 

@@ -11,7 +11,8 @@ const ITEM_CHECKS: ReadonlySet<string> = new Set(["source", "terms", "fitness"])
 const RULED_OUT: Readonly<Record<string, readonly string[]>> = {
   "outbound-gate ask-principal": ["fail", "ask-more"],
   "outbound-gate ask-more": ["fail"],
-  // An unresolved inbound check requires evidence or a refusal (CORE-C-3).
+  // An unresolved inbound check requires evidence or a refusal (CORE-C-3). An item's own failure
+  // is left out here as in an admitted message.
   "inbound-gate ask-principal": ["fail", "ask-more", "indeterminate"],
 };
 
@@ -22,16 +23,15 @@ export function rulesOut(
   check: string | undefined,
   verdict: string | undefined,
 ): boolean {
-  if (outcome === "go" || outcome === "admit") {
-    if (verdict === "pass" || verdict === "not-applicable") return false;
-    if (part !== "inbound-gate" || !ITEM_CHECKS.has(check ?? "")) return true;
-    // A statement can also need more support, such as a second source. One that the operation needs
-    // has already ended the run in ask-more.
-    return !(
-      verdict === "fail" ||
+  // A statement can also need more support, such as a second source. One that the operation needs
+  // has already ended the run in ask-more.
+  const itemLeftOut =
+    part === "inbound-gate" &&
+    ITEM_CHECKS.has(check ?? "") &&
+    (verdict === "fail" ||
       verdict === "indeterminate" ||
-      (check === "fitness" && verdict === "ask-more")
-    );
-  }
-  return (RULED_OUT[`${part} ${outcome}`] ?? []).includes(verdict ?? "");
+      (check === "fitness" && verdict === "ask-more"));
+  if (outcome === "go" || outcome === "admit")
+    return verdict !== "pass" && verdict !== "not-applicable" && !itemLeftOut;
+  return !itemLeftOut && (RULED_OUT[`${part} ${outcome}`] ?? []).includes(verdict ?? "");
 }

@@ -21,7 +21,7 @@
 import type { ActionIntent, AuthorisationDecision } from "../core/types.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 import { actionDigest } from "./mandate.js";
-import { verifiesRun } from "./recorded-run.js";
+import { runChecks, verifiesRun } from "./recorded-run.js";
 
 export interface ChainPoint {
   readonly seq: number;
@@ -127,14 +127,16 @@ export async function auditReleases(
         pending = undefined;
     }
     if (record.type !== "gate-decision" || record.gate !== "outbound-gate") continue;
+    // Only open runs of before: a decision that hides a check of its own run still fails.
+    const own = runChecks(entry.record, checks);
     const passed =
       verifiesRun(entry.record, checks, closed, pending?.record.decider) &&
-      checks.every((row) => row.verdict === "pass" || row.verdict === "not-applicable");
+      own.every((row) => row.verdict === "pass" || row.verdict === "not-applicable");
     if (record.outcome === "go") {
       if (!pending)
         unjudged.push({
           ...point(entry),
-          checks: checks.map((row) => `${String(row.check)}:${String(row.verdict)}`),
+          checks: own.map((row) => `${String(row.check)}:${String(row.verdict)}`),
         });
       else {
         const id = pending.record.approval;

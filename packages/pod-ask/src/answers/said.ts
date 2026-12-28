@@ -208,6 +208,9 @@ const WORDINGS: readonly Wording[] = [
 /** What asks or offers, and what is only a perhaps, is no answer. */
 const UNSURE =
   /\?|\b(?:maybe|perhaps|might|could be|not sure|thinking|who knows|reckons?|hoping|hopefully|fingers crossed|shall we|tempted|wish me luck|if)\b/iu;
+/** What a sentence tells about, where that is not who wrote it: "The parcel should", "Ben failed". */
+const SUBJECT =
+  /^(?:(?:[Tt]he|[Aa]n?|[Hh]is|[Hh]er|[Yy]our|[Tt]heir) (\p{L}+(?: \p{L}+)?)|(?!(?:I|We|It|This|That|Just|Should|Count|Got|Have|Will|Can|Been|Was|Am|Never)\b)(\p{Lu}\p{Ll}+) (?:has|is|was|will|had|can|can['’]t|won['’]t|got|sailed|\p{L}+ed)\b)/u;
 const ADVERT = /\b\d+% off\b|\bshop now\b|\bunsubscribe\b/iu;
 
 /** Everything on the contact card of who wrote it: "plumber", or "next door neighbour". */
@@ -244,10 +247,11 @@ export function said(reading: Reading, corpus: Corpus): PodAnswer | undefined {
       ),
     ];
   };
+  const asked = tokens.flatMap((token) => reading.termOf(token));
   const asksWhen = /^(?:and )?(?:when|what (?:time|day|date))\b/u.test(full);
   const asksPrice = /^(?:and )?how much\b/u.test(full);
   const asksWhy = /^why\b/u.test(full);
-  const hits: { entry: Entry; text: string; score: number }[] = [];
+  const hits: { entry: Entry; text: string; score: number; sure: boolean }[] = [];
   for (const entry of corpus.entries) {
     const { item, title, side } = entry;
     if ((item.kind !== "chat" && item.kind !== "email") || !item.text || !entry.date) continue;
@@ -297,7 +301,20 @@ export function said(reading: Reading, corpus: Corpus): PodAnswer | undefined {
         )
       )
         return;
-      hits.push({ entry, text: shown, score: near + used.length * 1.5 });
+      /** Whether a sentence tells of something that the question does not ask about. */
+      const isOfAnother = (part: string) => {
+        const told = SUBJECT.exec(part);
+        const subject = new Set(stems(told?.[1] ?? told?.[2] ?? ""));
+        return !!told && !asked.some((term) => has(subject, term));
+      };
+      const isOfThem = [...names].every((name) => own.has(name)) || !isOfAnother(sentence);
+      // "Got a plumber coming. Cinema was £30" has no price of a plumber.
+      const priced =
+        !asksPrice ||
+        !shown
+          .split(/(?<=[.!?])\s+/u)
+          .some((part) => /\d|\bhalf\b/u.test(part) && isOfAnother(part));
+      hits.push({ entry, text: shown, score: near + used.length * 1.5, sure: isOfThem && priced });
     });
   }
   if (!hits.length) return undefined;
@@ -308,9 +325,11 @@ export function said(reading: Reading, corpus: Corpus): PodAnswer | undefined {
   const author = corpus.isOwner(item.from) ? "You" : clean(item.from ?? "Someone", 80);
   const place = item.kind === "email" ? ` in ${quote(titleOf(item), 100)}` : "";
   const when = date ? ` ${onDay(date.day, corpus.calendar.today)}` : "";
+  // "Ben failed his test", from Sam, is not how Sam's went.
+  const caution = best.sure ? "" : "Nothing in your pod says so directly. The closest I found: ";
   return result(
     "excerpt",
-    ended(`${author} wrote${place}${when}: ${quote(best.text, 320)}`),
+    ended(`${caution}${author} wrote${place}${when}: ${quote(best.text, 320)}`),
     [best.entry],
     `What a message says about ${quote(fold(full).replace(/[?.! ]+$/u, ""), 80)}`,
   );

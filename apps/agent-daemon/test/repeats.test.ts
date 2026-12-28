@@ -219,7 +219,13 @@ describe("a question answered again at a set time", () => {
       await h.watcher().pass();
       expect(await h.texts()).toEqual([...before, "agent: Answer 1"]);
       expect(h.converse).toHaveBeenCalledOnce();
-      expect((await h.results.get(digestOf({ repeat: `${C1}0.ttl`, conversation: C1, due: "2026-12-28T23:59" })))?.reply?.state).toBe("written");
+      expect(
+        (
+          await h.results.get(
+            digestOf({ repeat: `${C1}0.ttl`, conversation: C1, due: "2026-12-28T23:59" }),
+          )
+        )?.reply?.state,
+      ).toBe("written");
     }
   });
   it("is answered when its time comes, although nothing in the pod changed", async () => {
@@ -346,42 +352,47 @@ describe("a question answered again at a set time", () => {
 });
 
 describe("whose questions, and which", () => {
-  it.each(["halted", "deleted", "cancelled", "changed"] as const)(
-    "audits the completed call and durably drops its drafts when %s during the call",
-    async (why) => {
-      const h = harness();
-      await h.asked();
-      h.clock.now = at("08:00");
-      const key = digestOf({ repeat: `${C1}0.ttl`, conversation: C1, due: "2026-12-28T08:00" });
-      h.converse.mockImplementationOnce(async () => {
-        if (why === "halted") h.running.mockResolvedValue(false);
-        if (why === "cancelled") await h.repeats();
-        if (why === "changed") await h.repeats({ time: "09:00" });
-        if (why === "deleted") {
-          for (const name of ["0.ttl", "1.ttl"]) {
-            const url = C1 + name;
-            await h.pod.storage.delete(url, { ifMatch: (await h.pod.storage.head(url)).etag ?? "" });
-          }
+  it.each([
+    "halted",
+    "deleted",
+    "cancelled",
+    "changed",
+  ] as const)("audits the completed call and durably drops its drafts when %s during the call", async (why) => {
+    const h = harness();
+    await h.asked();
+    h.clock.now = at("08:00");
+    const key = digestOf({ repeat: `${C1}0.ttl`, conversation: C1, due: "2026-12-28T08:00" });
+    h.converse.mockImplementationOnce(async () => {
+      if (why === "halted") h.running.mockResolvedValue(false);
+      if (why === "cancelled") await h.repeats();
+      if (why === "changed") await h.repeats({ time: "09:00" });
+      if (why === "deleted") {
+        for (const name of ["0.ttl", "1.ttl"]) {
+          const url = C1 + name;
+          await h.pod.storage.delete(url, { ifMatch: (await h.pod.storage.head(url)).etag ?? "" });
         }
-        return { reply: "My answer.", calls: [countedCall], proposals: [proposal] };
-      });
-      const audit = vi.fn(async () => {
-        expect(await h.results.get(key)).toMatchObject({ proposals: [], calls: [countedCall] });
-      });
-      await h.watcher({ recordCalls: audit }).pass();
-      expect(audit).toHaveBeenCalledExactlyOnceWith([countedCall], expect.objectContaining({
-        taskId: `task-${key.slice(8)}`,
-      }));
-      expect(h.options.publish).not.toHaveBeenCalled();
-      expect(await h.texts()).toEqual(why === "deleted" ? [] : before);
+      }
+      return { reply: "My answer.", calls: [countedCall], proposals: [proposal] };
+    });
+    const audit = vi.fn(async () => {
       expect(await h.results.get(key)).toMatchObject({ proposals: [], calls: [countedCall] });
-      if (why === "deleted") await h.asked();
-      h.running.mockResolvedValue(true);
-      await h.watcher().pass();
-      expect(h.converse).toHaveBeenCalledOnce();
-      expect(h.options.publish.mock.calls.flatMap(([, result]) => result.proposals)).toEqual([]);
-    },
-  );
+    });
+    await h.watcher({ recordCalls: audit }).pass();
+    expect(audit).toHaveBeenCalledExactlyOnceWith(
+      [countedCall],
+      expect.objectContaining({
+        taskId: `task-${key.slice(8)}`,
+      }),
+    );
+    expect(h.options.publish).not.toHaveBeenCalled();
+    expect(await h.texts()).toEqual(why === "deleted" ? [] : before);
+    expect(await h.results.get(key)).toMatchObject({ proposals: [], calls: [countedCall] });
+    if (why === "deleted") await h.asked();
+    h.running.mockResolvedValue(true);
+    await h.watcher().pass();
+    expect(h.converse).toHaveBeenCalledOnce();
+    expect(h.options.publish.mock.calls.flatMap(([, result]) => result.proposals)).toEqual([]);
+  });
 
   it("never writes after deletion, even while the next turn name is being saved", async () => {
     const h = harness();
@@ -481,7 +492,10 @@ describe("whose questions, and which", () => {
 });
 
 describe("when something goes wrong", () => {
-  it.each(["read", "save"] as const)("keeps the call in the audit after a failed %s, with no draft to revive", async (fault) => {
+  it.each([
+    "read",
+    "save",
+  ] as const)("keeps the call in the audit after a failed %s, with no draft to revive", async (fault) => {
     const h = harness();
     await h.asked();
     h.clock.now = at("08:00");
@@ -493,7 +507,8 @@ describe("when something goes wrong", () => {
       await save(key, value);
     });
     h.converse.mockImplementationOnce(async () => {
-      if (fault === "read") vi.spyOn(h.workspace, "repeats").mockRejectedValueOnce(new Error("lost contact"));
+      if (fault === "read")
+        vi.spyOn(h.workspace, "repeats").mockRejectedValueOnce(new Error("lost contact"));
       return { reply: "Late", proposals: [proposal], calls: [countedCall] };
     });
     await h.watcher().pass();
@@ -522,7 +537,10 @@ describe("when something goes wrong", () => {
     await h.watcher().pass();
     await h.watcher().pass();
     expect(left).toBe(0);
-    expect(await h.texts()).toEqual([...before, "agent: I couldn't answer your repeated question this time."]);
+    expect(await h.texts()).toEqual([
+      ...before,
+      "agent: I couldn't answer your repeated question this time.",
+    ]);
   });
 
   it("leaves one plain notice when all retry windows end, even after a restart", async () => {
@@ -536,7 +554,10 @@ describe("when something goes wrong", () => {
       if (window + 1 < MAX_WINDOWS) expect(await h.texts()).toEqual(before);
       h.clock.now += RECHECK_MS;
     }
-    expect(await h.texts()).toEqual([...before, "agent: I couldn't answer your repeated question this time."]);
+    expect(await h.texts()).toEqual([
+      ...before,
+      "agent: I couldn't answer your repeated question this time.",
+    ]);
     await h.watcher().pass();
     expect(h.converse).toHaveBeenCalledTimes(MAX_ATTEMPTS * MAX_WINDOWS);
     expect(h.options.recordCalls).toHaveBeenCalledTimes(MAX_ATTEMPTS * MAX_WINDOWS);

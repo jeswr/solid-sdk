@@ -114,7 +114,7 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
     }
     const numbered = attack.startsWith("run-") && actor === 2;
     const run = { gate: "outbound-gate", agent: `urn:actor:${actor}`, gateRun: 1 };
-    const check = {
+    let check = {
       type: "gate-check",
       ...(attack === "core-record" && actor === 2 ? { producer: "core" } : {}),
       gate: "inbound",
@@ -122,13 +122,18 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
       reason: "intact",
       ...(numbered ? { ...run, verdict: attack === "run-held" ? "ask-principal" : "pass" } : {}),
     };
+    // An evaluation that ended without a decision, such as an aborted release.
+    if (attack === "run-open" && numbered) {
+      ledger.append({ ...check, verdict: "fail" }, AT);
+      check = { ...check, gateRun: 2 };
+    }
     ledger.append(check, AT);
     if (attack === "run-omission" && numbered) ledger.append({ ...check, verdict: "fail" }, AT);
     const choice = {
       type: "gate-decision",
       checks: [attack === "citation" && actor === 2 ? "sha-256:absent" : digestOf(check)],
       ...(numbered ? { ...run, outcome: "go" } : {}),
-      ...(attack === "run-mismatch" && numbered ? { gateRun: 2 } : {}),
+      ...(["run-mismatch", "run-open"].includes(attack) && numbered ? { gateRun: 2 } : {}),
     };
     ledger.append(choice, AT);
     if (attack === "run-again" && numbered) ledger.append(choice, AT);
@@ -486,6 +491,7 @@ it("verifies each segment independently and identifies tampering, sequence gaps,
     "signature",
     "core-record",
     "run-valid",
+    "run-open",
     "run-held",
     "run-again",
     "run-omission",
@@ -507,6 +513,7 @@ it("verifies each segment independently and identifies tampering, sequence gaps,
         signature: "evidence-invalid",
         "core-record": "record-unavailable",
         "run-valid": "evidence-missing",
+        "run-open": "evidence-missing",
         "run-held": "record-unavailable",
         "run-again": "record-unavailable",
         "run-omission": "record-unavailable",

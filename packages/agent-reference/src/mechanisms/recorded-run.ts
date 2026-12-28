@@ -3,6 +3,23 @@ import { digestOf } from "../core/canonical.js";
 import { rulesOut } from "../gates/ruled-out.js";
 import type { LedgerEntry } from "../store/ledger.js";
 
+/** The checks of a decision's own run. An earlier evaluation can have ended without a decision,
+ * such as an aborted release, and its checks are not this decision's. */
+export function runChecks(
+  { gate, gateRun }: LedgerEntry["record"],
+  checks: readonly LedgerEntry["record"][],
+): LedgerEntry["record"][] {
+  return checks.filter(
+    (row) =>
+      !(
+        typeof gateRun === "number" &&
+        typeof row.gateRun === "number" &&
+        row.gate === gate &&
+        row.gateRun < gateRun
+      ),
+  );
+}
+
 /** Numbered decisions must cite exactly their own checks, in order, from the same actor.
  * Older ledgers still go through each reader's original checks. Never downgrade mid-chain. */
 export function verifiesRun(
@@ -21,6 +38,7 @@ export function verifiesRun(
     gateRun < 1
   )
     return false;
+  const own = runChecks(decision, checks);
   const key = `${gate}|${gateRun}`;
   if (closed.has(key)) return false;
   closed.add(key);
@@ -28,10 +46,10 @@ export function verifiesRun(
     typeof agent === "string" &&
     agent === actor &&
     typeof outcome === "string" &&
-    checks.length > 0 &&
+    own.length > 0 &&
     Array.isArray(cited) &&
-    checks.length === cited.length &&
-    checks.every(
+    own.length === cited.length &&
+    own.every(
       (row, i) =>
         row.agent === agent &&
         row.gate === gate &&

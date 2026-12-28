@@ -435,25 +435,43 @@ it.each([
   { enabled: false, legacy: false },
   { enabled: true, legacy: false },
   { enabled: true, legacy: true },
-])("a recorded call never releases a refused repeat on retry (Draft now $enabled, old cache $legacy)", async ({ enabled, legacy }) => {
+])("a recorded call never releases a refused repeat on retry (Draft now $enabled, old cache $legacy)", async ({
+  enabled,
+  legacy,
+}) => {
   const h = harness();
   const first = await h.turn(0, "Any news?");
   await h.turn(1, "No.", { role: "agent", attributedTo: AGENT_ID });
-  vi.spyOn(h.workspace, "repeats").mockResolvedValue([{
-    conversation: CONVERSATION,
-    question: first.id,
-    owner: OWNER,
-    days: ["Sunday"],
-    time: "12:00",
-    timeZone: "UTC",
-    since: first.createdAt,
-  }]);
+  vi.spyOn(h.workspace, "repeats").mockResolvedValue([
+    {
+      conversation: CONVERSATION,
+      question: first.id,
+      owner: OWNER,
+      days: ["Sunday"],
+      time: "12:00",
+      timeZone: "UTC",
+      since: first.createdAt,
+    },
+  ]);
   let draft = false;
-  h.executor.accountAccess.mockImplementation(async () => ({ read: true, triage: true, draft, send: true }));
-  const once = () => createDaemon({
-    ...h.options,
-    accounts: [{ id: "off", binding: { id: sendProposal.intent.binding }, category: "chat", enabled: false } as never],
-  }).once();
+  h.executor.accountAccess.mockImplementation(async () => ({
+    read: true,
+    triage: true,
+    draft,
+    send: true,
+  }));
+  const once = () =>
+    createDaemon({
+      ...h.options,
+      accounts: [
+        {
+          id: "off",
+          binding: { id: sendProposal.intent.binding },
+          category: "chat",
+          enabled: false,
+        } as never,
+      ],
+    }).once();
   h.converse.mockResolvedValueOnce({
     reply: "Done.",
     proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:r" }],
@@ -469,7 +487,10 @@ it.each([
   if (legacy) {
     // Older daemons reserved a name by overwriting the decision with the model output.
     if (!initial.reply) throw new Error("Missing reply");
-    await h.state.proposalResults.put(key, { ...initial, reply: { ...initial.reply, turn: `${CONVERSATION}2.ttl` } });
+    await h.state.proposalResults.put(key, {
+      ...initial,
+      reply: { ...initial.reply, turn: `${CONVERSATION}2.ttl` },
+    });
   } else {
     expect(await h.state.proposalResults.get(key)).toMatchObject({
       proposals: [],
@@ -492,11 +513,24 @@ it("re-checks Draft after an audited call when the proposal never reached the po
   const h = harness();
   await h.turn(0, "/propose a reply");
   let draft = true;
-  h.executor.accountAccess.mockImplementation(async () => ({ read: true, triage: true, draft, send: true }));
-  const once = () => createDaemon({
-    ...h.options,
-    accounts: [{ id: "personal", binding: { id: sendProposal.intent.binding }, category: "chat", enabled: false } as never],
-  }).once();
+  h.executor.accountAccess.mockImplementation(async () => ({
+    read: true,
+    triage: true,
+    draft,
+    send: true,
+  }));
+  const once = () =>
+    createDaemon({
+      ...h.options,
+      accounts: [
+        {
+          id: "personal",
+          binding: { id: sendProposal.intent.binding },
+          category: "chat",
+          enabled: false,
+        } as never,
+      ],
+    }).once();
   h.converse.mockResolvedValueOnce({
     reply: "Done.",
     proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:interrupted" }],
@@ -984,11 +1018,36 @@ it("writes an answer again when an owner brings back what they had deleted", asy
   expect(h.converse).toHaveBeenCalledOnce();
 });
 
+// The reply used to say that a message was waiting for approval, when none was.
+it("says that a draft was dropped when its conversation is deleted and brought back", async () => {
+  const h = harness();
+  await h.turn(0, "Ask Sam to lunch");
+  h.converse.mockImplementationOnce(async () => {
+    const first = `${CONVERSATION}0.ttl`;
+    await h.pod.storage.delete(first, { ifMatch: (await h.pod.storage.head(first)).etag ?? "" });
+    return {
+      reply: "I drafted a message to Sam for you to approve.",
+      proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:one" }],
+      calls: [call("one")],
+    };
+  });
+  const daemon = h.daemon();
+  await daemon.once();
+  await h.turn(0, "Ask Sam to lunch");
+  await daemon.once();
+  expect(h.records("proposal")).toEqual([]);
+  expect((await h.turns()).at(-1)?.text).toBe(
+    `I drafted a message to Sam for you to approve.\n\n${REPLIES.draftDropped}`,
+  );
+});
+
 it("does not release a draft or write to a conversation replaced at the same address", async () => {
   const h = harness();
   const request = await h.turn(0, "First question");
   h.converse.mockImplementationOnce(async () => {
-    await h.pod.storage.delete(request.id, { ifMatch: (await h.pod.storage.head(request.id)).etag ?? "" });
+    await h.pod.storage.delete(request.id, {
+      ifMatch: (await h.pod.storage.head(request.id)).etag ?? "",
+    });
     await h.turn(0, "New question");
     return {
       reply: "Private answer.",

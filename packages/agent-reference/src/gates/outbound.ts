@@ -3635,6 +3635,11 @@ export class OutboundGate {
     this.decide("stop", `${this.owner} declined; the action is stopped.`, "approval-denied");
   }
 
+  /** Open the run of a message that no action stage came before (CORE-C-1d). */
+  beginMessageRun(): void {
+    this.deps.gate.sink?.beginRun?.("outbound-gate");
+  }
+
   /** UNS-9 / CORE-OUT-12: a real release boundary, independent of trace collection. */
   checkMessage(message: AnyMessage, opts: Parameters<OutboundGate["checkMessageRelease"]>[1] = {}) {
     // With an action, or for a text a person has just approved, the action stage came first
