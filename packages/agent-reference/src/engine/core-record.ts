@@ -366,7 +366,10 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
       }
     } else {
       rests = restsOn(outcome, evaluation);
-      const claimed = [outcome, ...rests].some((entry) => entry.reason === "approval-given");
+      // A question about another subject is reported as that, and claims nothing for this one.
+      const claimed = [outcome, ...rests.filter((q) => same(q, outcome))].some(
+        ({ reason }) => reason === "approval-given",
+      );
       if (hold ? !answer : claimed && ahead)
         find("CORE-R-1", "reply-missing", nameOf(outcome), outcome);
     }
