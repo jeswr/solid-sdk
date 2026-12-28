@@ -77,7 +77,7 @@ named). Inbound mandate, to tie the agent's key to the mandate.
 
 ### `pinned-key`
 
-*Versions.* The use of an approval pin by the recipient check of a reply, added on 24 December
+*Versions.* The use of an approval pin by the recipient check of a reply, added on 28 December
 2026, is version 0.2 of `pinned-key`. Version 0.1 is the text its registry entry pins
 (`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is
 not bound by it. Version 0.2 has no description in the registry on 28 December 2026, so it

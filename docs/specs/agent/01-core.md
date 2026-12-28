@@ -512,12 +512,12 @@ check that gives several verdicts in one evaluation has several entries.
   request to the principal and the reply, an action taken, or a result observed. Each of them
   MUST identify, by code or digest, what was asked, answered, done or observed. A request also
   states who was asked, the rule that requires the approval and the reason code of the hold. A
-  reply also states who gave it, and an observed result its reason code where it has one. Messages refused for the rate limit
-  alone (CORE-E-12) are the one exception to an entry of their own. The agent MAY record a run
-  of them in one entry, which MUST state how many there were, the times of the first and the
-  last, the reason, and the digests of at least the most recent, up to a bound the agent sets,
-  which is at least one. The entry says how many digests were left out, if any were. No message
-  that passed the rate limit may be recorded this way.
+  reply also states who gave it, and an observed result its reason code where it has one.
+  Messages refused for the rate limit alone (CORE-E-12) are the one exception to an entry of
+  their own. The agent MAY record a run of them in one entry, which MUST state how many there
+  were, the times of the first and the last, the reason, and the digests of at least the most
+  recent, up to a bound the agent sets, which is at least one. The entry says how many digests
+  were left out, if any were. No message that passed the rate limit may be recorded this way.
 - **CORE-R-3.** The record MUST be append-only and MUST make later alteration detectable, for
   example by chaining each entry to the one before it.
 - **CORE-R-4.** The integrity of a record shows that its entries were not changed. It does

@@ -351,21 +351,21 @@ needs. Each is replaced by the kind of thing it names and a number. The
 first of its kind to appear is 1, the next new one is 2, and so on, in the order of the subject
 keys of the messages and actions they appear in. Where one message or action is the first to
 carry two of the same kind, the scenario says which member holds which. The same identifier
-always gets the same number, and two identifiers of one kind never share one, so a reply under the wrong agreement does not
-match. One identifier used for two kinds does not match either. Where Core allows two courses
-(below), each course is numbered on its own. An identifier that the scenario fixes in advance is not replaced.
-Every other digest that depends on the run resolves the same way, such as the digest of the
-mandate in an attested approval and the digest of the ledger in a receipt. A key, a key
-identifier or a thumbprint in a body is replaced by the scenario's name for that key. A
-scenario names each key it authorizes, by party and by role, such as "Sam's agent, signing key"
-or "the lender, key after rotation". The scenario publishes each named key (its thumbprint, or
-the seed it is made from), and a run's key takes a name only when it is that published key. A
-run cannot name its own keys. A key that the scenario does not name is not replaced. It
-compares as itself, so it matches nothing in the projection. A grant, a mandate or a
-confirmation bound to the wrong key therefore never matches, and neither does an old key where
-the scenario names the key it was rotated to. That covers a key in a mandate, in a confirmation
-claim (`cnf`), in a grant, in terms and in evidence. Such a key says who may act or who is
-spoken about, so it is never left out.
+always gets the same number, and two identifiers of one kind never share one, so a reply under
+the wrong agreement does not match. One identifier used for two kinds does not match either.
+Where Core allows two courses (below), each course is numbered on its own. An identifier that
+the scenario fixes in advance is not replaced. Every other digest that depends on the run
+resolves the same way, such as the digest of the mandate in an attested approval and the digest
+of the ledger in a receipt. A key, a key identifier or a thumbprint in a body is replaced by
+the scenario's name for that key. A scenario names each key it authorizes, by party and by
+role, such as "Sam's agent, signing key" or "the lender, key after rotation". The scenario
+publishes each named key (its thumbprint, or the seed it is made from), and a run's key takes a
+name only when it is that published key. A run cannot name its own keys. A key that the
+scenario does not name is not replaced. It compares as itself, so it matches nothing in the
+projection. A grant, a mandate or a confirmation bound to the wrong key therefore never
+matches, and neither does an old key where the scenario names the key it was rotated to. That
+covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms and in
+evidence. Such a key says who may act or who is spoken about, so it is never left out.
 
 Every other value is compared. That includes the time after which a message is not
 to be accepted, every time and period in the terms, the time and freshness of each item of
