@@ -4708,6 +4708,12 @@ export class AgentRuntime {
     this.persist();
     return { ok: true as const, statement, jws };
   }
+  /** Whether the principal's stop holds back a derived value. The stop is recorded. */
+  derivationStopped(subject: string): boolean {
+    if (!this.outbound.stopBoundary(subject)) return false;
+    this.persist();
+    return true;
+  }
   derivationRelease(
     input: Parameters<OutboundGate["checkDerivationRelease"]>[0],
     contributionSession?: FixedJointSession,

@@ -357,10 +357,18 @@ export class JointParty {
       contributionSession,
     );
   }
+  /** A stopped agent makes nothing, saves nothing and gives nothing back (CORE-OUT-10). */
+  private get stopped() {
+    return this.options.runtime().derivationStopped(this.options.fixed.question.subject)
+      ? { ok: false as const, reason: "stopped-by-principal" }
+      : undefined;
+  }
   async contribute() {
     const release = this.claim("own-contribution");
     if (!release) return { ok: false as const, reason: "replay-conflict" };
     try {
+      const refused = this.stopped;
+      if (refused) return refused;
       const s = this.load();
       if (!s.opened) throw new Error("joint session was not opened");
       if (s.own) return { ok: false as const, reason: "replay-conflict" };
@@ -411,7 +419,6 @@ export class JointParty {
         count,
         sum,
       });
-      const state = this.load();
       let token: string | undefined;
       if (!computeOnly) {
         const statement = buildAttestation(
@@ -422,11 +429,19 @@ export class JointParty {
           runtime.jointMethodOrder(fixed),
         );
         if (!statement) throw new Error("joint inputs are unavailable or invalid");
-        token = await runtime.signJointInputAttestation(statement);
+        try {
+          token = await runtime.signJointInputAttestation(statement);
+        } catch (error) {
+          const stopped = this.stopped;
+          if (stopped) return stopped;
+          throw error;
+        }
         if (token.length > JOINT_ATTESTATION_MAX_BYTES)
           throw new BoundsError("too-large", "joint input attestation exceeds its size allowance");
       }
-      const updated = token ? this.load() : state;
+      const stopped = this.stopped;
+      if (stopped) return stopped;
+      const updated = this.load();
       updated.contributions[this.options.party] = result.contribution;
       if (token) updated.attestations[this.options.party] = token;
       updated.own = result as unknown as JsonObject;
@@ -443,6 +458,8 @@ export class JointParty {
     const release = this.claim("own-partial");
     if (!release) return { ok: false as const, reason: "replay-conflict" };
     try {
+      const refused = this.stopped;
+      if (refused) return refused;
       const s = this.load();
       if (!s.opened) throw new Error("joint session was not opened");
       if (s.partials[this.options.party])
@@ -457,6 +474,8 @@ export class JointParty {
         shares: Object.values(s.shares),
         local: s.own?.local as JsonObject | undefined,
       });
+      const stopped = this.stopped;
+      if (stopped) return stopped;
       if (
         !this.release("joint partial", {
           evidenceOk: result.ok,
@@ -489,6 +508,8 @@ export class JointParty {
     const release = this.claim("own-outcome");
     if (!release) return { ok: false as const, reason: "replay-conflict" };
     try {
+      const refused = this.stopped;
+      if (refused) return refused;
       const s = this.load();
       if (!s.opened) throw new Error("joint session was not opened");
       if (s.outcome) return { ok: false as const, reason: "replay-conflict" };
@@ -543,6 +564,8 @@ export class JointParty {
         });
         return { ok: false as const, reason: "derivation-not-verified" };
       }
+      const stopped = this.stopped;
+      if (stopped) return stopped;
       const suppressed = ["below-minimum-group", "too-few-contributors"].includes(outcome.type);
       const released = this.release("joint outcome", {
         suppressed,
