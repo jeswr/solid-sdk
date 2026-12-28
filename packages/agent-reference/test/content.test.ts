@@ -149,19 +149,23 @@ describe("UNS context and text", () => {
   it("does not ask about a text that a budget stops anyway", () => {
     const { gate, recorder } = fixture();
     const over = { operation: OP.id, budgetExceeded: true };
-    const mayRaise = vi.spyOn(gate as never, "budgetApprovalAllowed");
-    mayRaise.mockReturnValue(false as never);
+    const mayRaise = vi.spyOn(
+      OutboundGate.prototype as unknown as { budgetApprovalAllowed(): boolean },
+      "budgetApprovalAllowed",
+    );
+    mayRaise.mockReturnValue(false);
     expect(gate.checkMessage(receipt(), over)).toMatchObject({
       outcome: "stop",
       reason: "budget-exceeded",
     });
     expect(recorder.events().some((e) => e.kind === "ask-principal")).toBe(false);
     // Where a person may raise it, the question about the text stands.
-    mayRaise.mockReturnValue(true as never);
+    mayRaise.mockReturnValue(true);
     expect(gate.checkMessage(receipt(), over)).toMatchObject({
       outcome: "ask-principal",
       reason: "context-not-clear",
     });
+    mayRaise.mockRestore();
   });
   it.each([
     ["a prohibited statement", terms, "stop", "purpose-not-permitted"],

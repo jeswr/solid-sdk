@@ -2045,7 +2045,10 @@ export class OutboundGate {
           demanded && !demanded.approvedBy
             ? `After you approve, ${demanded.label} is still required.`
             : undefined;
-        this.decide("ask-principal", detail, reason);
+        // One question covers both, and the first check that asked gives its reason (CORE-C-3a).
+        // The runtime still reads the exception from the returned reason.
+        const asked = verdicts.find(({ verdict }) => verdict === "ask-principal")?.reason;
+        this.decide("ask-principal", detail, asked ?? reason);
         this.emit({
           part: "principal",
           kind: "ask-principal",
