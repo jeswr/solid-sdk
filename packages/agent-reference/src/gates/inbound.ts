@@ -345,6 +345,7 @@ export class InboundGate {
   private activePaymentDocument: unknown;
   private recordSubject?: GateSubject;
   private deferredTrace?: (() => void)[];
+  private repeatedChecks?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
   private readonly unavailableLegacyCredentials = new Set<string>();
@@ -488,8 +489,28 @@ export class InboundGate {
       ...event,
       ...(this.activePaymentDocument ? { settlementDocument: this.activePaymentDocument } : {}),
     };
-    if (this.deferredTrace) this.deferredTrace.push(() => sink.emit(input, observation));
-    else sink.emit(input, observation);
+    const send = () => sink.emit(input, observation);
+    if (this.deferredTrace) this.deferredTrace.push(send);
+    else if (this.repeatedChecks && event.kind === "check") this.repeatedChecks.push(send);
+    else {
+      this.checkAgain();
+      send();
+    }
+  }
+
+  /**
+   * The message is held already, and this is a copy of it. Its checks are written down only when
+   * something comes of them, so a copy that changes nothing opens no gate run (CORE-C-1d).
+   */
+  awaitChange(): void {
+    this.repeatedChecks = [];
+  }
+
+  /** This copy is evaluated like any message, from the checks already made. */
+  checkAgain(): void {
+    const made = this.repeatedChecks ?? [];
+    this.repeatedChecks = undefined;
+    for (const send of made) send();
   }
 
   /** Integrity verified the message under this accepted configuration: records cite it. */
@@ -513,6 +534,7 @@ export class InboundGate {
   leave(): void {
     this.recordSubject = undefined;
     this.activePaymentDocument = undefined;
+    this.repeatedChecks = undefined;
   }
 
   /** A wire unit arrived over the carriage. Opens its admission. */

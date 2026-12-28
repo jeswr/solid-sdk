@@ -1116,14 +1116,11 @@ export class AgentRuntime {
               : event.actionDigest
                 ? actionSubject(event.actionDigest)
                 : attemptSubject(`evaluate:${event.part}`, event.messageId ?? this.identity.actor));
-          const {
-            configuration: subjectConfiguration,
-            statementDigest,
-            ...evaluated
-          } = attribution;
+          const { configuration: evaluatedUnder, statementDigest, ...evaluated } = attribution;
           const checks = recordChecks[event.part] ?? [];
           const answered =
             event.kind === "decision" && !checks.length ? this.answerTo(evaluated) : undefined;
+          const subjectConfiguration = evaluatedUnder ?? answered?.configuration;
           const subject = answered?.subject ?? evaluated;
           const subjectId = "messageId" in subject ? subject.messageId : subject.actionId;
           // The configuration in force is the receiver's own (PR 885 review H1): the
@@ -1164,6 +1161,7 @@ export class AgentRuntime {
             ruleClause ??
             (event.check ? CHECK_CLAUSE[event.check] : undefined) ??
             matched?.rule ??
+            (answered?.denied && reason === "approval-denied" ? "CORE-C-7" : undefined) ??
             (event.part === "inbound-gate"
               ? "CORE-IN-16"
               : event.part === "outbound-gate"
@@ -4418,7 +4416,7 @@ export class AgentRuntime {
       // The same answer can be tried again when the first try could not be finished.
       if (
         !this.ledger.entries().some(({ record: row }) => row.type === "approval" && row.id === id)
-      )
+      ) {
         this.record({
           type: "approval",
           id,
@@ -4430,7 +4428,14 @@ export class AgentRuntime {
           ...this.aboutRow((row) => row.type === "trust-requested" && row.requestId === requestId),
           reason: decision === "approve" ? "approval-given" : "approval-denied",
         });
-      if (approval.approval.decision === "deny") {
+        this.outbound.principal(
+          approval.approval.note ??
+            (decision === "approve" ? "Yes, trust this key." : "No, do not trust this key."),
+          `${decision === "approve" ? "Trusts" : "Declines to trust"} the sender's key by signing an answer bound to this question.`,
+          { actionDigest: hold.digest, decision },
+        );
+      }
+      if (decision === "deny") {
         this.state.usedApprovals[approval.approval.id] = true;
         delete this.state.trustHolds[requestId];
         this.state.trustRefusals[digestOf(hold.message)] = true;
@@ -4441,10 +4446,13 @@ export class AgentRuntime {
           verdict: "fail",
           outcome: "refuse",
           reason: "approval-denied",
+          messageId: hold.message.id,
           caption: "The held message is refused.",
-          recordSubject:
-            this.answerTo({ actionDigest: hold.digest }).subject ??
-            messageSubject(digestOf(hold.message), "message-object", hold.message.id),
+          recordSubject: {
+            ...messageSubject(digestOf(hold.message), "message-object", hold.message.id),
+            // Held only once this was verified and accepted.
+            configuration: hold.message.configuration,
+          },
         });
         this.persist();
         return this.result("rejected", { reason: "approval-denied", outbound: [] });
@@ -7574,6 +7582,14 @@ export class AgentRuntime {
       admission.failIntegrity("capacity", "replay set is full; refusing new input");
       this.reject("capacity", "replay set is full; refusing new input");
     }
+    const heldAlready =
+      Object.values(this.state.trustHolds).some(
+        ({ message }) => message.id === msg.id && digestOf(message) === msgDigest,
+      ) ||
+      Object.values(this.state.configurationHolds ?? {}).some(
+        ({ messageId, intent }) => messageId === msg.id && intent.parameters.message === msgDigest,
+      );
+    if (heldAlready && !this.trustRetry && !configurationDecision) this.inbound.awaitChange();
     admission.passIntegrity(checked);
     if (senderBlocked) return refuseBlockedSender(senderBlocked);
     if (this.options.gates?.trust && checked.signedBy) {
@@ -7608,6 +7624,7 @@ export class AgentRuntime {
         if (prior) {
           if (digestOf(prior.message) !== digestOf(msg))
             this.reject("replay-conflict", "held message id reused with different bytes");
+          this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
           return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
         }
         for (const [id, hold] of Object.entries(this.state.trustHolds))
@@ -7726,6 +7743,7 @@ export class AgentRuntime {
       }
       return blocked;
     }
+    this.inbound.checkAgain();
     this.gateMemory.rememberIdentifiers(msg.conversation, peerConfigurationNotice(msg) ?? msg);
     const rememberCredentials = isMessagePacket(wire)
       ? this.inbound.stageCredentials(msg)
@@ -8236,7 +8254,7 @@ export class AgentRuntime {
         offered: msg.configuration,
         at: this.now(),
       });
-    }
+    } else this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
     this.persist();
     return this.result("pending-approval", {
       conversation: msg.conversation,
@@ -13081,7 +13099,7 @@ export class AgentRuntime {
 
   /** The question a person has answered about this action or message, and what was held for it. */
   private answerTo(decided: { actionDigest?: string; messageDigest?: string }) {
-    const { messageId, messageDigest, digestBasis, check } = this.aboutRow(
+    const { messageId, messageDigest, digestBasis, check, configuration, reason } = this.aboutRow(
       (row) =>
         row.type === "approval" &&
         (decided.actionDigest
@@ -13093,6 +13111,8 @@ export class AgentRuntime {
         ? { subject: { messageId, messageDigest, digestBasis: digestBasis as MessageDigestBasis } }
         : {}),
       check,
+      configuration,
+      denied: reason === "approval-denied",
     };
   }
 
