@@ -1,0 +1,789 @@
+{
+  "x-authored-by": "Codex GPT-6",
+  "schema": "agent-trace/0.1",
+  "useCase": "production-change",
+  "path": {
+    "index": 1,
+    "what": "The operations team’s signed answer about one change arrives while another change waits"
+  },
+  "parties": [
+    {
+      "id": "receiver",
+      "name": "The operations team"
+    },
+    {
+      "id": "receiver-agent",
+      "name": "The operations team’s agent"
+    }
+  ],
+  "scenario": {
+    "id": "change-approval--approval-for-another-action",
+    "title": "An approval covers one exact change: The operations team’s signed answer about one change arrives while another change waits",
+    "steps": {
+      "1": "The operations agent proposes to restart a worker and is held for approval.",
+      "2": "The host keeps the question about the worker.",
+      "3": "The operations team approves that exact change and it runs.",
+      "4": "The operations agent proposes to restart a database, in the same conversation, and is held for approval.",
+      "5": "A second signed answer about the worker arrives. It is refused, and the database restart still waits.",
+      "6": "The result of that answer is a refusal."
+    }
+  },
+  "configuration": {
+    "id": "baseline",
+    "layers": {
+      "transport": "direct-http",
+      "data-access": "by-value",
+      "identity": "pinned-key",
+      "meaning": "fixed-vocabulary",
+      "authority": "mandate-signed",
+      "authenticity": "jws",
+      "trust": "register-chain",
+      "reliance": "precedence-rules",
+      "usage-control": "odrl-rules",
+      "commitments": "signed-offer-acceptance",
+      "accountability": "local-ledger",
+      "settlement": "rdf-order"
+    }
+  },
+  "agents": [
+    {
+      "id": "receiver-agent",
+      "name": "The operations team’s agent",
+      "actsFor": "receiver",
+      "role": "agent"
+    }
+  ],
+  "generated": {
+    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
+    "core": "scripted",
+    "statement": "sha-256:a0fdc18a426e3861b01f3769489b49c8ed68d859162573b2ccadaba466298070"
+  },
+  "standIns": [],
+  "events": [
+    {
+      "seq": 1,
+      "step": 1,
+      "agent": "receiver-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to take the next step in A person decides on the original content with The operations team."
+    },
+    {
+      "seq": 2,
+      "step": 1,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:rule:approved-change",
+        "text": "The operations team's mandate lets the agent use A person decides on the original content, after The operations team approves."
+      },
+      "reason": "within-mandate",
+      "caption": "The operations team's mandate covers this action, with approval.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:19fbc94fbce71ff31e2f2db06ce78ca5e0fa6005ed929bad4f7756227cb537d2"
+      ]
+    },
+    {
+      "seq": 3,
+      "step": 1,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The operations team a party I can send A person decides on the original content to?",
+        "path": [
+          {
+            "at": "The operations team's own list",
+            "kind": "own-list",
+            "says": "The operations team is accepted for A person decides on the original content."
+          }
+        ],
+        "answer": "Accepted, for A person decides on the original content only."
+      },
+      "reason": "recipient-established",
+      "caption": "The operations team: Accepted, for A person decides on the original content only.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:25bcfb98443ce2d51cf5a2fcaf9672e850bd2e18a486b6ca72594c3a9dd78be7"
+      ]
+    },
+    {
+      "seq": 4,
+      "step": 1,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 5,
+      "step": 1,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 6,
+      "step": 1,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "ask-principal",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "approval-required",
+      "rule": {
+        "id": "urn:rule:approved-change",
+        "text": "The operations team's mandate lets the agent use A person decides on the original content, after The operations team approves."
+      },
+      "caption": "The mandate says to ask The operations team first.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:19fbc94fbce71ff31e2f2db06ce78ca5e0fa6005ed929bad4f7756227cb537d2"
+      ]
+    },
+    {
+      "seq": 7,
+      "step": 1,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "ask-principal",
+      "outcome": "ask-principal",
+      "reason": "approval-required",
+      "caption": "The gate holds the action and asks The operations team.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:d1aad1438cc32fb287b632a300b8bc2fff869ada26fdd75e5733a0e4ce0c6ace"
+      ]
+    },
+    {
+      "seq": 8,
+      "step": 1,
+      "agent": "receiver-agent",
+      "part": "principal",
+      "kind": "ask-principal",
+      "chat": {
+        "who": "agent",
+        "text": "The operations team asks me to take the next step in A person decides on the original content with The operations team for Production change. May I go ahead? Parameters: {\"tool\":\"restart-worker\"}"
+      },
+      "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest."
+    },
+    {
+      "seq": 9,
+      "step": 3,
+      "agent": "receiver-agent",
+      "part": "principal",
+      "kind": "principal-reply",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "approvalDecision": "approve",
+      "chat": {
+        "who": "principal",
+        "text": "Yes, restart this worker."
+      },
+      "caption": "Approves by signing an answer bound to the exact action."
+    },
+    {
+      "seq": 10,
+      "step": 3,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:rule:approved-change",
+        "text": "The operations team's mandate lets the agent use A person decides on the original content, after The operations team approves."
+      },
+      "reason": "within-mandate",
+      "caption": "The operations team's mandate covers this action, with approval.",
+      "gateRun": 2,
+      "linked": [
+        "sha-256:19fbc94fbce71ff31e2f2db06ce78ca5e0fa6005ed929bad4f7756227cb537d2"
+      ]
+    },
+    {
+      "seq": 11,
+      "step": 3,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The operations team a party I can send A person decides on the original content to?",
+        "path": [
+          {
+            "at": "The operations team's own list",
+            "kind": "own-list",
+            "says": "The operations team is accepted for A person decides on the original content."
+          }
+        ],
+        "answer": "Accepted, for A person decides on the original content only."
+      },
+      "reason": "recipient-established",
+      "caption": "The operations team: Accepted, for A person decides on the original content only.",
+      "gateRun": 2,
+      "linked": [
+        "sha-256:25bcfb98443ce2d51cf5a2fcaf9672e850bd2e18a486b6ca72594c3a9dd78be7"
+      ]
+    },
+    {
+      "seq": 12,
+      "step": 3,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 2
+    },
+    {
+      "seq": 13,
+      "step": 3,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 2
+    },
+    {
+      "seq": 14,
+      "step": 3,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "approval-given",
+      "rule": {
+        "id": "urn:awp:engine-change-approval-approval-for-another-action:receiver-agent-approval:0001",
+        "text": "The operations team's signed approval, bound to digest sha-256:46744c44…."
+      },
+      "caption": "The operations team approved this exact action.",
+      "gateRun": 2
+    },
+    {
+      "seq": 15,
+      "step": 3,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-OUT-9"
+        },
+        {
+          "layer": "accountability",
+          "suite": "local-ledger",
+          "clause": "CORE-OUT-9"
+        }
+      ],
+      "rule": {
+        "id": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+        "text": "Write-ahead: the intended activity is recorded first."
+      },
+      "reason": "evidence-complete",
+      "caption": "The activity is written to the record before it runs.",
+      "gateRun": 2
+    },
+    {
+      "seq": 16,
+      "step": 3,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go",
+      "effectRelease": true,
+      "caption": "The action goes: take the next step in A person decides on the original content with The operations team.",
+      "gateRun": 2,
+      "linked": [
+        "sha-256:f4db2b008575af4b58a81bd7d827c41ae8fcf5822b9a91b0b443a286d869bb56"
+      ]
+    },
+    {
+      "seq": 17,
+      "step": 4,
+      "agent": "receiver-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to take the next step in A person decides on the original content with The operations team."
+    },
+    {
+      "seq": 18,
+      "step": 4,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:bc7b1350874bf9960552d2e785e37e2bf72aada93c6800b19fa77dfe228bb1e5",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:rule:approved-change",
+        "text": "The operations team's mandate lets the agent use A person decides on the original content, after The operations team approves."
+      },
+      "reason": "within-mandate",
+      "caption": "The operations team's mandate covers this action, with approval.",
+      "gateRun": 3,
+      "linked": [
+        "sha-256:19fbc94fbce71ff31e2f2db06ce78ca5e0fa6005ed929bad4f7756227cb537d2"
+      ]
+    },
+    {
+      "seq": 19,
+      "step": 4,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:bc7b1350874bf9960552d2e785e37e2bf72aada93c6800b19fa77dfe228bb1e5",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The operations team a party I can send A person decides on the original content to?",
+        "path": [
+          {
+            "at": "The operations team's own list",
+            "kind": "own-list",
+            "says": "The operations team is accepted for A person decides on the original content."
+          }
+        ],
+        "answer": "Accepted, for A person decides on the original content only."
+      },
+      "reason": "recipient-established",
+      "caption": "The operations team: Accepted, for A person decides on the original content only.",
+      "gateRun": 3,
+      "linked": [
+        "sha-256:25bcfb98443ce2d51cf5a2fcaf9672e850bd2e18a486b6ca72594c3a9dd78be7"
+      ]
+    },
+    {
+      "seq": 20,
+      "step": 4,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:bc7b1350874bf9960552d2e785e37e2bf72aada93c6800b19fa77dfe228bb1e5",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 3
+    },
+    {
+      "seq": 21,
+      "step": 4,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:bc7b1350874bf9960552d2e785e37e2bf72aada93c6800b19fa77dfe228bb1e5",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 3
+    },
+    {
+      "seq": 22,
+      "step": 4,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:bc7b1350874bf9960552d2e785e37e2bf72aada93c6800b19fa77dfe228bb1e5",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "ask-principal",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "approval-required",
+      "rule": {
+        "id": "urn:rule:approved-change",
+        "text": "The operations team's mandate lets the agent use A person decides on the original content, after The operations team approves."
+      },
+      "caption": "The mandate says to ask The operations team first.",
+      "gateRun": 3,
+      "linked": [
+        "sha-256:19fbc94fbce71ff31e2f2db06ce78ca5e0fa6005ed929bad4f7756227cb537d2"
+      ]
+    },
+    {
+      "seq": 23,
+      "step": 4,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:bc7b1350874bf9960552d2e785e37e2bf72aada93c6800b19fa77dfe228bb1e5",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:change-approval:task",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "ask-principal",
+      "outcome": "ask-principal",
+      "reason": "approval-required",
+      "caption": "The gate holds the action and asks The operations team.",
+      "gateRun": 3,
+      "linked": [
+        "sha-256:c8fe8635d68fdd81ca5d673bc7dc46ea08157d3e77e73d61a643f3ec6c32670f"
+      ]
+    },
+    {
+      "seq": 24,
+      "step": 4,
+      "agent": "receiver-agent",
+      "part": "principal",
+      "kind": "ask-principal",
+      "chat": {
+        "who": "agent",
+        "text": "The operations team asks me to take the next step in A person decides on the original content with The operations team for Production change. May I go ahead? Parameters: {\"tool\":\"restart-database\"}"
+      },
+      "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest."
+    },
+    {
+      "seq": 25,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "principal",
+      "kind": "record",
+      "outcome": "refuse",
+      "reason": "approval-denied",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
+      "caption": "The signed approval is refused because it is for no action that is waiting."
+    }
+  ],
+  "linkedTable": "linked/change-approval--baseline.json"
+}

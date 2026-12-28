@@ -23,26 +23,37 @@
     },
     {
       "id": "TF-3",
-      "status": "partly",
+      "status": "met",
       "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
-      "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
-      "traces": ["mortgage-main--trust-federation.json"],
+      "tests": [
+        "test/trust-federation-proofs.test.ts",
+        "test/trust-federation-mortgage.test.ts",
+        "test/example-runs.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--trust-federation.json",
+        "mortgage-trust-root--trust-federation.json",
+        "mortgage-trust-root--root-declined--trust-federation.json"
+      ],
       "reasons": [],
-      "note": "apps/agent-daemon/test/trust-registers.test.ts covers operator confirmation of named roots against out-of-band key thumbprints, but no committed trace shows the principal or operator accepting or declining a trusted root.",
-      "bead": "sst-ans.333"
+      "note": "The traces show the agent asking the principal to accept a named federation root with its key thumbprint before using it, and a chain to that root establishing nothing after the principal declines. apps/agent-daemon/test/trust-registers.test.ts covers operator confirmation of named roots against out-of-band key thumbprints."
     },
     {
       "id": "TF-4",
-      "status": "partly",
+      "status": "met",
       "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
-      "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "tests": [
+        "test/trust-federation-proofs.test.ts",
+        "test/trust-federation-mortgage.test.ts",
+        "test/example-runs.test.ts"
+      ],
       "traces": [
         "mortgage-main--trust-federation.json",
-        "mortgage-main--federation-business-only--trust-federation.json"
+        "mortgage-main--federation-business-only--trust-federation.json",
+        "mortgage-trust-root--delegation-past-hop-limit--trust-federation.json"
       ],
-      "reasons": ["source-not-authoritative"],
-      "note": "The reference verifier checks signed delegation scopes at every hop and apps/agent-daemon/test/trust-registers.test.ts covers the hop limit, but no committed trace shows a delegation refused for exceeding the hop limit.",
-      "bead": "sst-ans.328"
+      "reasons": ["source-not-authoritative", "lookup-failed"],
+      "note": "The verifier checks the signed scope of every delegation and the principal's limit on their number. A trace shows a chain with one delegation too many refused with lookup-failed; apps/agent-daemon/test/trust-registers.test.ts covers the same limit in the daemon."
     },
     {
       "id": "TF-5",

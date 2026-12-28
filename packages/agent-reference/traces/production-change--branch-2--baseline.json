@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
     "core": "scripted",
     "statement": "sha-256:de37668ef39378cbff217c506d1a1d8c9b5348bc11e186997d790c10ca8cd855"
   },
@@ -247,7 +247,7 @@
       "caption": "The monitoring service's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a4a28dc420c5c75d0b3d6fc45a7423e8ab9b0fdb08d11fa996231124e688726c"
+        "sha-256:1af2147085693a81019a086e71fae2f90ee3a0a80172036aacc693d97770748d"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The monitoring service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d58b94d92b467bee8004fdbaaade7db0df23e91b773298b2bf6c0a48babfaf94"
+        "sha-256:3ba84265fed471f0cef360402119489ea3962fd45f1289d9f667205f46d7c105"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5e0b913a5674cffc9ec688a8f2c2501af2ba028bdeb468625cd559678ea2d375"
+        "sha-256:5f4d46a8a4fc74a9a11a0105bba022dd1c56f446969a1411b732ac5cbcc7e19c"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:74bf4d564470f6e638e134a4affe04e05aef10331c83fa463bbadbaf7dbc8b86"
+        "sha-256:e88b4e1780b9f0063df6f12400925d238f570717b23eaf3d162eefae10f2a084"
       ]
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ba86e555a5cc730d07ee576053e3e69b8b62152d2680e64996c41a1a142eea60"
+        "sha-256:931edbece78356bbb051b746c2a368c073c6b0f80894330c9bd0bd1fab712a29"
       ]
     },
     {
@@ -2544,7 +2544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4ade6201e8441e5441806809411d92f0eaa13397fa83c7f12e259edd12a1c568"
+        "sha-256:b298aa0e11c0a7393ac11407d7bb240c7bb99fb058e6cc671328759722a2dc73"
       ]
     },
     {
@@ -2808,7 +2808,7 @@
       "caption": "The gate holds the action and asks The operations team.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2624e16d7d0660b764ca1cb16e4696ebb483fae1bab3406d4b47fc8ad99ea570"
+        "sha-256:e00b7e45cbe40ca483f6700ea74dc906ac7c327d9d953e5a935181e626be8f4f"
       ]
     },
     {
@@ -2819,7 +2819,7 @@
       "kind": "ask-principal",
       "chat": {
         "who": "agent",
-        "text": "The operations team asks me to take the next step in A person decides on the original content with The operations team for Production change. May I go ahead?"
+        "text": "The operations team asks me to take the next step in A person decides on the original content with The operations team for Production change. May I go ahead? Parameters: {\"tool\":\"restart-worker\"} For the rules only, not sent to the tool: {\"support\":[\"urn:scenario:production-change:original\"]}"
       },
       "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest."
     }

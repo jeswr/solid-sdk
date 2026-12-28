@@ -31,16 +31,6 @@ ROOT = os.path.join(HERE, '..')
 MAX_LINKED_TABLE_BYTES = 12_000_000
 # This three-path recording includes the signed evidence and RDF views of six parties.
 COHORT_LINKED_TABLE_BYTES = 15_000_000
-CATALOGUE_DESCRIPTIONS = {
-    ('mortgage-main', 'translation-grants-more'):
-        'The proposed access-rule translation includes Write; the outbound conditions of use check refuses before any grant is applied.',
-    ('mortgage-main', 'mailbox-reply-as-evidence'):
-        'The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. '
-        'The accountability check stops the unsigned prose because the income claim requires structured evidence.',
-    ('mortgage-main', 'origin-record-forwarded'):
-        'The core proposes forwarding its unsigned source observation to the valuer as evidence. '
-        'The mandate does not cover it, so the mandate check stops it first; the accountability check would stop it next.',
-}
 
 def traces_directory(directory):
     root = Path(directory)
@@ -194,13 +184,10 @@ def main():
         digests[p['trace']] = entry
     catalogue_paths = []
     for row in m['paths']:
-        description = CATALOGUE_DESCRIPTIONS.get((row['scenario'], row['path']))
-        if description:
-            row = {**row, 'what': description}
         if row['status'] != 'blocked':
             row = {**row, **digests[row['trace']]}
         catalogue_paths.append(row)
-    json.dump(dict(note='Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py. Catalogue descriptions use the explorer check names.',
+    json.dump(dict(note='Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py.',
                    paths=catalogue_paths), open(os.path.join(ROOT, 'data', 'scenario-runs.json'), 'w'), indent=1)
     subprocess.check_call([sys.executable, os.path.join(HERE, 'use-cases.src.py'), '--data-only'])
     U = {u['id']: u for u in json.load(open(os.path.join(ROOT, 'data', 'use-cases.json')))['useCases']}

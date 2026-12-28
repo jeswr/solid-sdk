@@ -20,7 +20,13 @@ export interface FederationPolicy {
   readonly purpose: string | readonly string[];
   readonly claimTypes: readonly string[];
   readonly expectedSubjectKey: string;
+  /** The most delegations accepted between the anchor and the subject (TF-4). At most six. */
+  readonly maxHops?: number;
 }
+/** One limit for the whole chain, whatever a principal configures. */
+const MAX_CHAIN_HOPS = 6;
+const HOP_LIMIT_DETAIL =
+  "The presented federation chain has more delegations than the principal accepts.";
 /** What one verified statement in the chain said, and how fresh it is (TF-6). Times in seconds. */
 export interface FederationAnswer {
   readonly issuer: string;
@@ -60,6 +66,8 @@ export async function verifyFederationChain(
 ): Promise<{
   ok: boolean;
   reason?: FederationReason;
+  /** Why the chain was not followed, where the reason code alone does not say. */
+  detail?: string;
   path: readonly string[];
   /** The statements verified, in order, up to where the check stopped. */
   answers: readonly FederationAnswer[];
@@ -78,7 +86,12 @@ export async function verifyFederationChain(
     const statements = evidence.filter(
       (e) => e.role === "membership" && e.format === "openid-entity-statement+jwt",
     );
-    if (statements.length < 3 || statements.length > 8) return missing;
+    // The chain opens with the anchor's own statement and closes with the subject's, so every
+    // other statement is one delegation. The limit is checked before any delegate is believed.
+    const hops = statements.length - 2;
+    if (hops > Math.min(policy.maxHops ?? MAX_CHAIN_HOPS, MAX_CHAIN_HOPS))
+      return { ok: false, reason: "lookup-failed", detail: HOP_LIMIT_DETAIL, path, answers };
+    if (hops < 1) return missing;
     // The fixture presents anchor -> superior statements -> entity configuration. Each JWT
     // is checked before its subject keys or policy can influence the next verification.
     let keys: readonly FederationKey[] = policy.keys,
@@ -255,7 +268,9 @@ export class PresentedFederationResolver extends TrustResolver {
         {
           at: "The principal’s federation anchor",
           kind: "own-list",
-          says: "The principal independently holds this federation authority’s key.",
+          says: this.policy.keys.length
+            ? "The principal independently holds this federation authority’s key."
+            : "The principal has accepted no key for this federation authority.",
         },
         ...(this.checked?.path ?? []).map((_, i) => ({
           at:
@@ -278,7 +293,7 @@ export class PresentedFederationResolver extends TrustResolver {
               ? "The presented federation chain is not valid."
               : refused || !scope
                 ? "The federation policy does not cover this claim or purpose."
-                : "The presented federation chain cannot be established.",
+                : (this.checked?.detail ?? "The presented federation chain cannot be established."),
       outcome: ok ? "accepted" : refused || !scope ? "not-accepted" : "unresolved",
       checkedAt: at,
     };

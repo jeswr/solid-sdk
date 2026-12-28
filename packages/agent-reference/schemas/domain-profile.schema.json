@@ -1680,6 +1680,20 @@
               "claimType"
             ],
             "additionalProperties": false
+          },
+          "proseReply": {
+            "type": "object",
+            "properties": {
+              "maxBytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 32768
+              }
+            },
+            "required": [
+              "maxBytes"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

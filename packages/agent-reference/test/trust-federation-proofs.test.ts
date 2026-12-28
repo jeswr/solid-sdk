@@ -565,3 +565,38 @@ describe("a chain that does not verify", () => {
     expect(checked.answers).toHaveLength(verified);
   });
 });
+
+it("counts the delegations between the anchor and the subject against the principal's limit", async () => {
+  const [root, superior, lender, actor] = await Promise.all(
+    ["root", "superior", "lender", "actor"].map((x) => testKey(`federation/${x}`)),
+  );
+  const at = "2026-11-13T09:00:00.000Z";
+  const evidence = await presentFederation({
+    anchor: { id: "https://federation.example/authority", key: root! },
+    superior: { id: "https://federation.example/superior", key: superior! },
+    subject: { id: "https://lender.example/", key: lender!, actorKey: actor! },
+    purpose: "urn:purpose:residential",
+    claimTypes: ["mortgage.product"],
+    at,
+  });
+  const verify = (maxHops?: number) =>
+    verifyFederationChain(
+      evidence,
+      {
+        anchor: "https://federation.example/authority",
+        keys: [root!],
+        subject: "https://lender.example/",
+        purpose: "urn:purpose:residential",
+        claimTypes: ["mortgage.product"],
+        expectedSubjectKey: lender!.kid,
+        ...(maxHops === undefined ? {} : { maxHops }),
+      },
+      at,
+    );
+  const delegations = evidence.length - 2;
+  expect((await verify()).ok).toBe(true);
+  expect((await verify(delegations)).ok).toBe(true);
+  const over = await verify(delegations - 1);
+  expect(over).toMatchObject({ ok: false, reason: "lookup-failed", path: [] });
+  expect(over.detail).toContain("more delegations than the principal accepts");
+});

@@ -4,6 +4,7 @@
 // files out, so without these inputs a reference-only change could replay a cached pass here
 // and the drift would surface only at the next deploy (PR #882 review). The bundler also
 // hashes the reference traces and reads conformance, contexts and the agent specs (L5).
+// The evaluation test compares the shown summaries with the reference's committed rows.
 {
   "$schema": "https://turborepo.dev/schema.json",
   "extends": ["//"],
@@ -16,6 +17,9 @@
         "$TURBO_ROOT$/packages/agent-reference/traces/**",
         "$TURBO_ROOT$/packages/agent-reference/conformance/**",
         "$TURBO_ROOT$/packages/agent-reference/vocab/context/**",
+        "$TURBO_ROOT$/packages/agent-reference/eval/agentdojo/tables.mjs",
+        "$TURBO_ROOT$/packages/agent-reference/eval/agentdojo/results/e1-tasks.csv",
+        "$TURBO_ROOT$/packages/agent-reference/eval/agentdojo/e2/e2-tasks.csv",
         "$TURBO_ROOT$/docs/specs/agent/**"
       ]
     }

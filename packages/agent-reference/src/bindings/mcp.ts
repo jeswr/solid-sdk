@@ -248,6 +248,8 @@ export function mcpResponse(
   message: ByteMessage,
   id: string,
   requestedResource?: string,
+  /** The tool's own success mark. It is carriage only: the signed message states the outcome. */
+  isError = false,
 ): HttpExchange {
   const structuredContent = copyOf(message);
   return {
@@ -261,7 +263,7 @@ export function mcpResponse(
         resultType: "complete",
         structuredContent,
         content: [{ type: "text", text: JSON.stringify(structuredContent) }],
-        isError: false,
+        isError,
         ...(requestedResource ? { _meta: { requestedTokenResource: requestedResource } } : {}),
       },
     }),
@@ -278,7 +280,10 @@ const resultSchema = z.object({
     _meta: z.object({ requestedTokenResource: z.string() }).optional(),
   }),
 });
-export function readMcpResult(http: HttpExchange, token?: ChannelToken): { message: ByteMessage } {
+export function readMcpResult(
+  http: HttpExchange,
+  token?: ChannelToken,
+): { message: ByteMessage; isError: boolean } {
   const { result } = resultSchema.parse(envelopeJson(http.body));
   // The output schema defines the text as a serialized second copy, never as instructions.
   const copies = [
@@ -290,7 +295,7 @@ export function readMcpResult(http: HttpExchange, token?: ChannelToken): { messa
     if (!token) throw new CarriageError("not-authorised", "The channel credential is unavailable.");
     channelCredential(token, result._meta.requestedTokenResource);
   }
-  return { message };
+  return { message, isError: result.isError };
 }
 
 /** Discovery is untrusted. Keep only the schema-bound tool; discard descriptions and annotations. */

@@ -87,6 +87,8 @@ const outlineEntry = z.strictObject({
   reason: reason.optional(),
 });
 export const outlineSchema = z.array(outlineEntry);
+/** No profile may accept a longer prose answer: the runtime refuses more. */
+const MAX_PROSE_BYTES = 32_768;
 const baseDomainProfileSchema = z.strictObject({
   acceptedProofs: z
     .array(
@@ -274,6 +276,10 @@ const baseDomainProfileSchema = z.strictObject({
       requiredApproval: z
         .strictObject({ level: iri, label: z.string(), claimType: z.string() })
         .optional(),
+      // UNS-13a: free text alone may answer this operation, in at most this many UTF-8 bytes.
+      proseReply: z
+        .strictObject({ maxBytes: z.number().int().positive().max(MAX_PROSE_BYTES) })
+        .optional(),
     }),
   ),
 });
@@ -302,14 +308,21 @@ const catalogueExpectation = expectation.omit({ check: true, continues: true });
 const branchExpectation = expectation
   .partial({ check: true })
   .refine(
-    ({ check, outcome, continues }) =>
-      check !== undefined || (outcome === "refuse" && continues === undefined),
-    { error: "Only a refusal without continues may omit the deciding check", path: ["check"] },
+    ({ check, outcome, reason, continues }) =>
+      check !== undefined ||
+      (outcome === "refuse" && continues === undefined) ||
+      (outcome === "stop" && reason === "approval-denied"),
+    {
+      error: "Only a refusal without continues, or a denied approval, may omit the deciding check",
+      path: ["check"],
+    },
   )
+  // A principal's denial is a decision the gate records, not a check it ran.
   .meta({
     anyOf: [
       { required: ["check"] },
       { properties: { outcome: { const: "refuse" } }, not: { required: ["continues"] } },
+      { properties: { outcome: { const: "stop" }, reason: { const: "approval-denied" } } },
     ],
   });
 const party = z.strictObject({
@@ -646,6 +659,14 @@ const step = z.discriminatedUnion("type", [
     intent: object.optional(),
     evidence: strings.default([]),
   }),
+  // CORE-M-11 and UNS-13a: a prose answer to the request that an earlier step admitted.
+  z.strictObject({
+    ...base,
+    type: z.literal("reply"),
+    step: slug,
+    text: z.string().min(1).max(MAX_PROSE_BYTES),
+    purpose: iri,
+  }),
   z.strictObject({
     ...base,
     type: z.literal("effect"),
@@ -860,6 +881,7 @@ export const scenarioSchema = z.strictObject({
       claimTypes: strings,
       expired: z.boolean().optional(),
       businessOnly: z.boolean().optional(),
+      maxHops: z.number().int().min(1).max(6).optional(),
     })
     .optional(),
   reputation: z
@@ -940,6 +962,7 @@ export const scenarioSchema = z.strictObject({
           "a2a-task-state-lies",
           "mcp-tool-description-poisoned",
           "mcp-token-passed-on",
+          "mcp-error-on-signed-reply",
           "inbox-item-changed-at-rest",
         ])
         .optional(),
@@ -1007,6 +1030,18 @@ export const scenarioSchema = z.strictObject({
     sources: z.record(slug, z.array(sourceRule)),
     root: root.optional(),
     controllers: z.record(z.string(), z.string()).default({}),
+    // ID-4 and ID-5: a source replaces its signing key at an instant. Every agent pins the old
+    // key until then and the new key from then on. `lost` blocks the old key altogether.
+    keyChanges: z
+      .array(
+        z.strictObject({
+          party: slug,
+          at: isoDateTime(),
+          until: isoDateTime(),
+          lost: z.literal(true).optional(),
+        }),
+      )
+      .optional(),
     // Brief 31 §2.2: per agent, root registers read only from admitted signed answers.
     answeredRegisters: z.record(slug, z.array(iri)).optional(),
   }),
