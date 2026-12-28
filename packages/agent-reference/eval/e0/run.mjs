@@ -151,7 +151,7 @@ const runnable = manifest.paths.filter((p) => ["runs", "agrees", "disagrees"].in
 // carriers have no counterpart in the change-one-thing table, so they are counted, not run.
 const paths = runnable.filter((p) => !p.configuration);
 const selected = option("scenario", "");
-const activePaths = paths.filter((p) => !selected || p.scenario === selected);
+const activePaths = paths.filter((p) => !selected || selected.split(",").includes(p.scenario));
 /**
  * Each scenario's findings are written to `parts/` as it finishes. A run that was stopped goes
  * on from there, and `--part=1/3` and so on share one output directory between processes. A part

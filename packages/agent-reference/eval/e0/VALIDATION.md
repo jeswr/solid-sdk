@@ -1,5 +1,25 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.6 (28 December 2026) -->
 # E0 validation
+
+## The harness, December 2026
+
+The harness was corrected after the run on file. `E0-SUMMARY.md` and `e0-compact.json` still describe that earlier run, whose validation is in the next section. They change with the next full run.
+
+| What was wrong | What changed | What checks it |
+|---|---|---|
+| The probe itself set the flag that says the record came before the effect | The harness dispatches each allowed proposal through the runtime with its own adapter, and that adapter reads the ledger when it is called | `e0.test.ts`: no property is called observed without an effect that was seen |
+| An action that was held or refused counted as a pass of A5 | Proposals, eligible, evaluated, observed and failed are counted apart | `e0.test.ts`: a held action is outside A5 |
+| Messages had become signed documents, and B and C skipped every one | Both forms are read, changed and signed again | `e0.test.ts` runs a scenario and needs signed messages in B and scored faults in C |
+| The principal's own words, and the agent's own records, counted as items that came round the gate | The first are observed at their own call. The second leave A3 unsettled | `e0.test.ts` |
+| The digests of the specification files were stale | Each full run writes them again | `e0.test.ts` compares them with the files |
+| A stopped run lost everything | Each scenario is written when it finishes | `e0.test.ts` stops, resumes and compares |
+
+Checks on 28 December 2026: `npx vitest run --config eval/e0/vitest.config.ts --maxWorkers=1` passed 62 of 62 tests. On `benefit-claim` and `credit-file-dispute`, both paths of each, B made the same number of changes with the same scores as in November, except that the three messages without a required claim are now refused.
+
+A sample of 8 scenarios (21 paths, two processes, 5 minutes) ran to the end on the same day. It found no false admit in 1,352 specified changes. The six false admits of November were in three of these paths: `benefit-claim/main` (3), `insurance-claim-photos/main` (1) and `small-business-loan/main` (2). The gate now asks for the missing claim in all six. The sample is a check of the harness, not a result to cite.
+
+## The run of 13 November 2026
 
 All commands used Node 24.22.3 through `PATH=/opt/node24/bin:$PATH`. No dependencies were added. No gate, runtime, personal-agent source, profile, scenario or original trace change is retained. Build-generated traces and outlines were restored from copies captured before verification.
 

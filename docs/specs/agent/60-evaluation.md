@@ -382,6 +382,15 @@ checks made on the harness in `VALIDATION.md`. Three things qualify them.
   adjudication. Method B found 6 false admits in 5,780 specified changes. Method C named
   the right party in 292 of 389 fault variants. Section 7 says how to read these.
 
+The harness has since been corrected, and a full run with it has not been made yet. It now
+counts eligible, evaluated, observed and failed proposals apart. It calls the order of
+record and action observed only when it saw the action run, in an adapter of its own that
+read the ledger at that moment. It also changes and re-signs messages in the signed document
+form that the prototype now sends. `VALIDATION.md` lists the corrections and the test for
+each. The six false admits came from messages without a required claim. A partial run on
+28 December 2026 covered 21 paths, among them the three paths with those messages. The gate
+admitted none of the six.
+
 ## 12. Corrections made on 15 December 2026
 
 For readers who cite earlier figures. Each row says where the figure is in this document.
@@ -412,3 +421,4 @@ For readers who cite earlier figures. Each row says where the figure is in this 
 | Section 10, losses | Differences between totals, not counts of particular tasks | 9 and 52 particular runs were lost, and none was gained |
 | Section 10, stops | 127 of 132 stops were reads: not reproducible from the committed totals | Reproduced from the committed rows |
 | Section 10, Q1 | Section 9 does not answer Q1 as section 2 defines it | Section 9 now gives the count that section 2 defines |
+| Section 11 | Counts of eligible, evaluated and observed proposals were not kept, and the harness set the record-before-action flag itself | The harness counts them apart and observes the order. The figures are still those of November until the next full run |
