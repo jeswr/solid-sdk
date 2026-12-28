@@ -657,6 +657,14 @@ function failNextAppend(ledger: MemoryLedger) {
   });
 }
 
+/** How often the record shows each instruction applied, as "stop 5". */
+const applied = (ledger: MemoryLedger) =>
+  ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter((row) => row.type === "principal-instruction" && row.outcome === "applied")
+    .map((row) => `${row.action} ${row.sequence}`);
+
 it("keeps a stop whose own record failed against an older resume and a restart (sst-ans.59)", async () => {
   const f = await controlsFixture();
   const runtime = await f.make();
@@ -675,6 +683,7 @@ it("keeps a stop whose own record failed against an older resume and a restart (
   expect((await f.start(reopened)).outbound).toEqual([]);
   await reopened.resume(await f.instruction("resume", 6));
   expect((await f.start(reopened)).outbound).toHaveLength(1);
+  expect(applied(f.ledger)).toEqual(["stop 5", "resume 6"]);
 });
 
 it("completes a repeated stop whose first record failed, and refuses the next copy (sst-ans.59)", async () => {
@@ -692,6 +701,43 @@ it("completes a repeated stop whose first record failed, and refuses the next co
   expect(third).toMatchObject({ value: { disposition: "rejected" } });
   expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 5 });
   expect(await runtime.auditRecord()).toMatchObject({ ok: true });
+  expect(applied(f.ledger)).toEqual(["stop 5"]);
+});
+
+it.each([
+  ["its record is refused", "append", false],
+  ["its record is refused", "append", true],
+  ["its last save fails", "save", false],
+  ["its last save fails", "save", true],
+] as const)("records a stop once when %s (%s, restart: %s) and it is given again (sst-ans.59)", async (_, failing, restart) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const stop = await f.instruction("stop", 5);
+  if (failing === "append") {
+    const append = f.ledger.append.bind(f.ledger);
+    vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+      if (record.type === "principal-instruction") throw new Error("Fictional failure");
+      return append(record, ...rest);
+    });
+  } else {
+    const save = f.store.save.bind(f.store);
+    let saves = 0;
+    vi.spyOn(f.store, "save").mockImplementation((state) => {
+      if (++saves === 2) throw new Error("Fictional failure");
+      return save(state);
+    });
+  }
+  await expect(runtime.stop(stop)).rejects.toThrow("Fictional failure");
+  vi.restoreAllMocks();
+  const later = restart ? await f.make() : runtime;
+  expect(await later.stop(stop)).toMatchObject({ disposition: "local" });
+  expect(await later.stop(stop)).toMatchObject({ disposition: "rejected" });
+  expect(applied(f.ledger)).toEqual(["stop 5"]);
+  expect(await later.resume(await f.instruction("resume", 6))).toMatchObject({
+    disposition: "local",
+  });
+  expect(applied(f.ledger)).toEqual(["stop 5", "resume 6"]);
+  expect((await f.start(later)).outbound).toHaveLength(1);
 });
 
 it("keeps an agent stopped when its resume cannot be recorded or saved", async () => {
@@ -714,6 +760,7 @@ it("keeps an agent stopped when its resume cannot be recorded or saved", async (
   expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 1 });
   expect((await f.start(runtime)).outbound).toEqual([]);
   expect(await runtime.resume(resume)).toMatchObject({ disposition: "local" });
+  expect(applied(f.ledger)).toEqual(["stop 1", "resume 2"]);
 });
 
 it.each([

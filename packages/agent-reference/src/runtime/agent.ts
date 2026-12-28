@@ -560,6 +560,17 @@ interface ConfigurationIngress {
   readonly replay?: Omit<SeenEntry, "disposition" | "responses">;
 }
 
+/** The saved-state entry for a stop that holds but whose own step has not finished. */
+const UNFINISHED_STOP_KEY = "_unfinishedStop";
+
+interface UnfinishedStop {
+  readonly action: "stop" | "resume";
+  readonly sequence: number;
+  readonly issuer: Iri;
+  readonly digest: string;
+  readonly verification: Awaited<ReturnType<typeof verifyStatement>>["verification"];
+}
+
 /** Why a message must not leave again. When `decided`, the gate has recorded its decision. */
 type DispatchRefusal = {
   readonly reason: "expired" | "not-authorised" | "condition-failed" | "approval-required";
@@ -2182,10 +2193,18 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       const { check, instruction: accepted } = await (arrived ?? verify());
       const at = this.now();
+      const digest = check.verification.protectedObject;
+      // Finish an earlier stop whose own step failed. A copy of that stop asks for no more.
+      const finished = this.finishStop(at);
+      if (accepted && finished?.digest === digest) {
+        if (waiting) this.waitingStops.delete(waiting);
+        this.outbound.principalInstruction(action);
+        return this.result("local", { outbound: [] });
+      }
       const previous = this.state.principalControl;
       // Another instruction may have been applied since this one arrived.
       const instruction =
-        accepted && this.followsPrincipalControl(action, accepted.sequence, waiting)
+        accepted && this.followsPrincipalControl(action, accepted.sequence, digest, waiting)
           ? accepted
           : undefined;
       // Stops this instruction completes or supersedes, including one whose own step failed.
@@ -2203,14 +2222,9 @@ export class AgentRuntime {
         sequence: instruction.sequence,
         ...(stoppedAt ? { stoppedAt } : {}),
       };
-      if (control?.stopped) {
-        // A stop outlives a failure to record it or to clear the approvals it cancels.
-        this.state.principalControl = control;
-        this.saveState();
-      }
-      this.record(check.verification);
       if (!instruction || !control) {
         if (waiting) this.waitingStops.delete(waiting);
+        this.record(check.verification);
         this.record({
           type: "principal-instruction",
           action,
@@ -2221,43 +2235,88 @@ export class AgentRuntime {
         this.persist();
         return this.result("rejected", { reason: "not-authorised", outbound: [] });
       }
-      // A resume finishes this for a stop that failed before it could.
-      if (this.stopped) this.cancelApprovals(at);
-      this.record({
-        type: "principal-instruction",
-        action,
-        sequence: instruction.sequence,
-        issuer: instruction.issuer,
-        digest: check.verification.protectedObject,
-        outcome: "applied",
-        at,
-      });
-      this.state.principalControl = control;
-      try {
-        this.persist();
-      } catch (error) {
-        // An agent runs again only once its resume is saved.
-        if (!control.stopped) this.state.principalControl = previous;
-        throw error;
+      const { sequence, issuer } = instruction;
+      const applied = { action, sequence, issuer, digest };
+      if (control.stopped) {
+        // Save the stop with what it still has to do, so that it outlives a failure to do it.
+        this.state.principalControl = control;
+        const pending: UnfinishedStop = { ...applied, verification: check.verification };
+        this.setDomain(UNFINISHED_STOP_KEY, pending as unknown as Json);
+        for (const stop of stops) this.waitingStops.delete(stop);
+        this.saveState();
+        this.finishStop(at);
+      } else {
+        // A resume finishes this for a stop that failed before it could.
+        if (this.stopped) this.cancelApprovals(at);
+        this.recordInstruction(applied, check.verification, at);
+        this.state.principalControl = control;
+        try {
+          this.persist();
+        } catch (error) {
+          // An agent runs again only once its resume is saved.
+          this.state.principalControl = previous;
+          throw error;
+        }
+        for (const stop of stops) this.waitingStops.delete(stop);
       }
-      for (const stop of stops) this.waitingStops.delete(stop);
       this.outbound.principalInstruction(action);
       return this.result("local", { outbound: [] });
     });
+  }
+
+  private unfinishedStop(): UnfinishedStop | undefined {
+    return this.state.domain[UNFINISHED_STOP_KEY] as unknown as UnfinishedStop | undefined;
+  }
+
+  /** Cancel the approvals of a saved stop and record it, where its own step failed to. */
+  private finishStop(at: string): UnfinishedStop | undefined {
+    const stop = this.unfinishedStop();
+    if (!stop) return undefined;
+    this.cancelApprovals(at);
+    const { verification, ...applied } = stop;
+    this.recordInstruction(applied, verification, at);
+    delete this.state.domain[UNFINISHED_STOP_KEY];
+    try {
+      this.persist();
+    } catch (error) {
+      this.state.domain[UNFINISHED_STOP_KEY] = stop as unknown as Json;
+      throw error;
+    }
+    return stop;
+  }
+
+  /** Record an applied instruction. After a failed attempt this adds only the missing rows. */
+  private recordInstruction(
+    applied: Omit<UnfinishedStop, "verification">,
+    verification: UnfinishedStop["verification"],
+    at: string,
+  ): void {
+    // Recovery drops rows that no saved state covers, so it goes before the comparison.
+    this.ensureRecordWritable();
+    const rows = this.auditEntries().map(({ record }) => record);
+    const { digest } = applied;
+    const own = (row: LedgerRecord) => row.type === "principal-instruction";
+    if (rows.some((row) => own(row) && row.outcome === "applied" && row.digest === digest)) return;
+    const last = rows.findLast(
+      (row) => own(row) || (row.type === verification.type && row.protectedObject === digest),
+    );
+    if (last?.type !== verification.type) this.record(verification);
+    this.record({ type: "principal-instruction", ...applied, outcome: "applied", at });
   }
 
   /** Each instruction has a higher number than every verified one. A failed stop may be repeated. */
   private followsPrincipalControl(
     action: "stop" | "resume",
     sequence: number,
+    digest: string,
     self?: PrincipalInstruction,
   ): boolean {
     const applied = this.state.principalControl?.sequence ?? 0;
-    const others = [...this.waitingStops].filter((stop) => stop !== self);
-    return action === "stop"
-      ? sequence > applied ||
-          (sequence === applied && others.some((stop) => stop.sequence === sequence))
-      : sequence > applied && others.every((stop) => sequence > stop.sequence);
+    if (action === "stop") return sequence > applied || this.unfinishedStop()?.digest === digest;
+    return (
+      sequence > applied &&
+      [...this.waitingStops].every((stop) => stop === self || sequence > stop.sequence)
+    );
   }
 
   /** The instruction, when the pinned principal signed it for this actor and it is current. */
@@ -2273,7 +2332,11 @@ export class AgentRuntime {
       instruction.issuer === this.trust.data.owner &&
       instruction.actor === this.identity.actor &&
       instruction.action === action &&
-      this.followsPrincipalControl(action, instruction.sequence) &&
+      this.followsPrincipalControl(
+        action,
+        instruction.sequence,
+        check.verification.protectedObject,
+      ) &&
       instantAtOrBefore(
         instruction.issuedAt,
         new Date(Date.parse(at) + this.limits.principalInstructionClockSkewMs).toISOString(),
