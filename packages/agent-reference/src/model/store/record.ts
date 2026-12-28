@@ -158,6 +158,15 @@ const transfer: PayloadSpec = {
     at,
   },
 };
+const check = enumeration("check", "check", [...INBOUND_CHECKS, ...OUTBOUND_CHECKS]);
+const verdict = enumeration("verdict", "verdict", [
+  "pass",
+  "fail",
+  "ask-more",
+  "ask-principal",
+  "not-applicable",
+  "indeterminate",
+]);
 const approval: PayloadSpec = {
   className: "ApprovalRecord",
   fields: {
@@ -175,6 +184,19 @@ const approval: PayloadSpec = {
     detail: text("detail", true),
     jws: text(APPROVAL_JWS, true),
     at: field("time", "at", true),
+    // What the question to a person is about, and what the answer decides (CORE-R-2). Older rows
+    // give only the digest of the action above.
+    messageId: gateAttribution.messageId,
+    messageDigest: gateAttribution.messageDigest,
+    actionId: gateAttribution.actionId,
+    digestBasis: gateAttribution.digestBasis,
+    check: { ...check, optional: true },
+    verdict: { ...verdict, optional: true },
+    reason,
+    rule: gateAttribution.rule,
+    appliedRule: gateAttribution.appliedRule,
+    appliedRuleId: gateAttribution.appliedRuleId,
+    configuration: gateAttribution.configuration,
   },
 };
 
@@ -307,15 +329,10 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       agent: iri("recordAgent"),
       gate: text("recordGate"),
       ...gateAttribution,
-      check: enumeration("check", "check", [...INBOUND_CHECKS, ...OUTBOUND_CHECKS]),
-      verdict: enumeration("verdict", "verdict", [
-        "pass",
-        "fail",
-        "ask-more",
-        "ask-principal",
-        "not-applicable",
-        "indeterminate",
-      ]),
+      // The one statement of the message that the check is about.
+      statementDigest: text("recordStatementDigest", true),
+      check,
+      verdict,
       reason,
       at,
       standIn,
@@ -337,6 +354,8 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       ]),
       reason,
       checks: list("recordChecks"),
+      // Only a decision that rests on no check of its own states its question here.
+      check: { ...check, optional: true },
       at,
     },
   },

@@ -555,6 +555,17 @@ describe("what a projection links by", () => {
       replies("expired", M, "Someone else"),
       ["expired"],
     ],
+    [
+      "a changed copy was refused, and then the first came again",
+      [
+        ...stale,
+        replies("stale-data", M),
+        ...evaluated(2, "replay-conflict", arrives(M, 2, {}, "sha-256:changed")),
+        arrives(M, 3),
+      ],
+      replies("stale-data", M),
+      ["stale-data"],
+    ],
     ["the reply is to someone who sent nothing", stale, replies("stale-data", M, "Nobody"), []],
     [
       "the header names an actor who sent nothing",
@@ -566,7 +577,8 @@ describe("what a projection links by", () => {
   ])("explains a reply by the latest delivery it can answer: %s", (_, before, reply, expected) => {
     // What is decided after the reply explains nothing about it.
     const { reasons } = project([...before, reply, ...evaluated(9, "terms-incompatible")]);
-    expect(reasons.find(({ at }) => at === "reply")?.notEstablished).toEqual(expected);
+    const replied = reasons.filter(({ at, code }) => at === "reply" && code !== undefined);
+    expect(replied.at(-1)?.notEstablished).toEqual(expected);
   });
 
   it("credits a reply with no stopped action, which no trace links to it", () => {
@@ -751,6 +763,163 @@ describe("what a projection links by", () => {
       project([...heldMessage(), question(A), says(answered), end]).reasons.at(-1)?.notEstablished;
     expect(shown("sha-256:a")).toEqual(["approval-denied"]);
     expect(shown("sha-256:b")).toEqual([]);
+    // The decision has to be about what was asked and denied, as far as it says.
+    const ends = (more: object) =>
+      project([
+        ...heldMessage(),
+        question(A),
+        says("sha-256:a"),
+        refused(M, 2, "approval-denied", more),
+      ]).reasons.at(-1)?.notEstablished;
+    expect(ends({ messageDigest: digest, ...A })).toEqual(["approval-denied"]);
+    expect(ends({ messageDigest: digest, actionDigest: "sha-256:b" })).toEqual([]);
+  });
+
+  it("finds a message shown without its digest, and keeps the digest its events state", () => {
+    const bare = arrives(M, 1);
+    delete bare.packet.layers.header?.digest;
+    const states = (messageDigest: string) => ({ messageId: undefined, messageDigest });
+    const check = { ...failed, ...states(digest) };
+    const run = (...events: object[]) => {
+      const { outcomes, reasons, gaps } = project([bare, ...events]);
+      return [outcomes.length, reasons[0]?.notEstablished, gaps.map(({ gap }) => gap)];
+    };
+    const lost = [2, [], ["no-packet", "no-outcome"]];
+    const decision = refused(M, 1, "stale-data", states(digest));
+    expect(run(check, decision)).toEqual([1, ["stale-data"], []]);
+    expect(run(check, refused(M, 1, "stale-data", states("sha-256:other")))).toEqual(lost);
+    expect(run(check, { ...decision, gateRun: 2 })).toEqual([1, [], []]);
+    // Beside another message in the same run, a digest alone does not say which one is meant.
+    expect(run(arrives("urn:m:2", 1), check, decision)[0]).toBe(3);
+    expect(project([bare, check, decision, arrives(M, 2)]).outcomes[1]).toMatchObject({
+      repeats: "shop#received-1",
+    });
+  });
+
+  // One more whole delivery between any two steps of a run with nothing missing. It keeps its own
+  // outcome, and the run keeps its own. Only a reply sent after it can be about it.
+  const integrity = (gateRun: number, reason: string, sent: object) => {
+    const own = evaluated(gateRun, reason, sent) as [object, object, object];
+    return [own[0], { ...own[1], check: "integrity" }, own[2]];
+  };
+  const elsewhere = { actionDigest: "sha-256:b" };
+  const others: Record<string, { events: object[]; code?: string }> = {
+    "a late copy": { events: integrity(9, "expired", arrives(M, 9)), code: "expired" },
+    "a changed copy": {
+      events: integrity(9, "replay-conflict", arrives(M, 9, {}, "sha-256:changed")),
+      code: "replay-conflict",
+    },
+    "an identical retry": { events: [arrives(M, 9)] },
+    "another message that was held and refused": {
+      events: [
+        ...heldMessage("urn:m:2", 9),
+        // Two messages can wait here, so a digest alone would not say which one is meant.
+        question({ messageId: "urn:m:2", messageDigest: "sha-256:urn:m:2", ...elsewhere }),
+        says("sha-256:b"),
+        refused("urn:m:2", 10, "approval-denied"),
+      ],
+    },
+  };
+  const waits = { ...failed, verdict: "ask-principal", reason: "approval-required" };
+  const holds = refused(M, 1, "approval-required", { outcome: "ask-principal" });
+  const complete: Record<string, object[]> = {
+    refused: [arrives(M, 1), failed, refused(M, 1, "stale-data"), replies("stale-data", M)],
+    "held and denied": [
+      arrives(M, 1),
+      waits,
+      holds,
+      question(A),
+      says("sha-256:a"),
+      refused(M, 2, "approval-denied", A),
+      replies("approval-denied", M),
+    ],
+    "held, approved and refused for another reason": [
+      arrives(M, 1),
+      waits,
+      holds,
+      question(A),
+      says("sha-256:a", "approve"),
+      { ...failed, gateRun: 2, messageId: M },
+      refused(M, 2, "stale-data"),
+      replies("stale-data", M),
+    ],
+    "held and approved": [
+      arrives(M, 1),
+      waits,
+      holds,
+      question(A),
+      says("sha-256:a", "approve"),
+      admitted(2),
+    ],
+    "held and not answered": [arrives(M, 1), waits, holds, question(A)],
+  };
+  // The same runs again, with a message shown without its digest and named by that alone.
+  for (const [name, events] of Object.entries(complete))
+    complete[`${name}, without the packet's digest,`] = events.map((event) => {
+      const own = structuredClone(event) as { part: string; kind: string; packet: unknown };
+      if (own.kind === "message-in")
+        delete (own as unknown as ReturnType<typeof arrives>).packet.layers.header?.digest;
+      if (own.part !== "inbound-gate") return own;
+      return { ...own, messageId: undefined, messageDigest: digest };
+    });
+  const pairs = Object.keys(complete).flatMap((run) =>
+    Object.keys(others).map((block) => [run, block] as const),
+  );
+  it.each(pairs)("keeps apart a run that was %s and %s", (name, block) => {
+    const run = complete[name] as object[];
+    const { events, code } = others[block] as (typeof others)[string];
+    /** What the projection says of one delivery, without its position. */
+    const about = (found: ReturnType<typeof project>, key: string) => ({
+      outcome: found.outcomes.find((o) => o.subject === key)?.outcome,
+      reasons: found.reasons.filter((r) => r.subject === key).map((r) => ({ ...r, subject: "" })),
+      approvals: found.approvals
+        .filter((a) => a.subject === key)
+        .map(({ rule, reply }) => [rule?.toString(), reply]),
+      gaps: found.gaps.filter((g) => g.subject === key).map(({ gap }) => gap),
+    });
+    const first = "shop#received-1";
+    const alone = about(project(run), first);
+    for (let at = 0; at <= run.length; at++) {
+      // A retry before the first delivery is the first delivery, and one that comes before any
+      // event gives the digest of the first cannot be known for a retry.
+      const known = name.includes("without") ? 2 : 1;
+      if (events.length === 1 && at < known) continue;
+      const found = project(run.toSpliced(at, 0, ...events));
+      const [mine, its] = at === 0 ? ["shop#received-2", first] : [first, "shop#received-2"];
+      const label = `after ${at}`;
+      expect(about(found, mine), label).toEqual(alone);
+      if (events.length > 1)
+        expect(about(found, its), label).toEqual(about(project(events), first));
+      else expect(found.outcomes[1], label).toEqual({ subject: its, outcome: [], repeats: first });
+      const reply = found.reasons.find((r) => r.at === "reply");
+      if (!reply || at === run.length) continue;
+      // The step before the reply ends the run. A copy refused after that is the latest delivery.
+      const latest = code && at === run.length - 1 ? code : reply.code;
+      expect(reply.notEstablished, label).toEqual([latest]);
+    }
+  });
+
+  it("keeps two actions apart, wherever one is evaluated during the other", () => {
+    const evaluatedAction = (n: string, run: number, answered: string) => {
+      const own = { ...hold, actionDigest: `sha-256:${n}`, agent: "shop", gateRun: run };
+      return [
+        { ...own, kind: "check", verdict: "ask-principal", reason: "approval-required" },
+        { ...own, reason: "approval-required" },
+        question({ actionDigest: own.actionDigest }),
+        says(own.actionDigest, answered),
+        { ...own, gateRun: run + 1, outcome: "stop", reason: "approval-denied" },
+      ];
+    };
+    const run = evaluatedAction("a", 1, "deny");
+    const other = evaluatedAction("b", 3, "approve");
+    for (let at = 0; at <= run.length; at++) {
+      const { outcomes, reasons } = project(run.toSpliced(at, 0, ...other));
+      expect(outcomes.map((o) => o.outcome)).toEqual(Array(2).fill(["ask-principal", "stop"]));
+      const stops = reasons.filter((own) => own.at === "stop").map((own) => own.notEstablished);
+      const [mine, its] = [["approval-denied"], []];
+      // They are in the order of their first decisions, and the first step is a check.
+      expect(stops, `after ${at}`).toEqual(at <= 1 ? [its, mine] : [mine, its]);
+    }
   });
 
   it("answers a question about a statement by its identifier and digest", () => {
@@ -1134,12 +1303,9 @@ describe("permitted reasons", () => {
       for (const { entries, head } of main.records?.values() ?? []) {
         const { clauses, findings } = verifyCoreRecord(entries, head);
         expect(clauses["CORE-R-3"]).toBe("holds");
-        // A decision about a message rests on questions about the action it carries out, and the
-        // entry for the message sent gives another digest. CORE-R-2 and CORE-E-4 do not hold yet
-        // either: see conformance/01-core.json.
-        const missing = findings.filter(({ clause }) => clause === "CORE-R-1");
-        expect([...new Set(missing.map(({ problem }) => problem))].sort()).toEqual([
-          "digest-differs",
+        // A decision about a message rests on questions about the action it carries out. No entry
+        // can say so yet.
+        expect([...new Set(findings.map(({ problem }) => problem))]).toEqual([
           "question-elsewhere",
         ]);
       }

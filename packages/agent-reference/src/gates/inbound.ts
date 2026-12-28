@@ -347,6 +347,8 @@ const OUTCOME_VERDICT: Record<InboundOutcome, Verdict> = {
 export class InboundGate {
   private activePaymentDocument: unknown;
   private recordSubject?: GateSubject;
+  /** The statement under check, by the digest of its bytes. */
+  private statementDigest?: string;
   private deferredTrace?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
@@ -490,7 +492,14 @@ export class InboundGate {
     if (!sink) return;
     const input = {
       ...(this.recordSubject && (event.kind === "check" || event.kind === "decision")
-        ? { recordSubject: this.recordSubject }
+        ? {
+            recordSubject:
+              event.kind === "check" &&
+              this.statementDigest &&
+              this.recordSubject.digestBasis !== "statement"
+                ? { ...this.recordSubject, statementDigest: this.statementDigest }
+                : this.recordSubject,
+          }
         : {}),
       ...event,
       ...(this.activePaymentDocument ? { settlementDocument: this.activePaymentDocument } : {}),
@@ -2517,7 +2526,10 @@ export class InboundGate {
     ...args: Parameters<InboundGate["checkClaim"]>
   ): ReturnType<InboundGate["checkClaim"]> {
     const [item, , , phase, cache] = args;
-    const passed = await this.checkClaim(...args);
+    this.statementDigest = digestBytes(item.value);
+    const passed = await this.checkClaim(...args).finally(() => {
+      this.statementDigest = undefined;
+    });
     if (phase !== "source") {
       if (!passed) this.releaseProofRequest(cache, item.value);
       else if (phase === "fitness") this.openProofs.get(cache)?.delete(item.value);

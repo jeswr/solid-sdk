@@ -159,6 +159,49 @@ it("keeps an approved held message usable until its conversation exists (sst-ans
   expect(runtime.pendingTrustRequests()).toEqual({});
 });
 
+it("records a refused sender as one decision about the held message (sst-ans.346)", async () => {
+  const f = await controlsFixture();
+  const make = () => f.make({ gates: trustGate });
+  let runtime = await make();
+  const messages = [1, 2].map((id) => {
+    const message = f.message(id);
+    return { ...message, body: { ...message.body, purpose } } as AnyMessage;
+  });
+  for (const message of messages) await runtime.receive(await craftSigned(f.peer, message));
+  // The later message is refused by the process that received it, the earlier one after a restart.
+  for (const message of messages.toReversed()) {
+    const [id, hold] = required(
+      Object.entries(runtime.pendingTrustRequests()).find(([, h]) => h.message.id === message.id),
+    );
+    const before = f.ledger.entries().length;
+    const calls = f.onInvoke.mock.calls.length;
+    expect(
+      await runtime.submitTrustDecision(
+        id,
+        await f.cast.approval(principal.name, hold.digest, message.conversation, "deny"),
+      ),
+    ).toMatchObject({ disposition: "rejected", reason: "approval-denied", outbound: [] });
+    const rows = f.ledger
+      .entries()
+      .slice(before)
+      .map(({ record }) => record);
+    expect(rows).toMatchObject([
+      { type: "approval", decision: "deny", messageId: message.id },
+      {
+        type: "gate-decision",
+        outcome: "refuse",
+        reason: "approval-denied",
+        check: "source",
+        messageId: message.id,
+      },
+    ]);
+    expect(f.onInvoke).toHaveBeenCalledTimes(calls);
+    runtime.close();
+    runtime = await make();
+  }
+  expect(runtime.pendingTrustRequests()).toEqual({});
+});
+
 /** A message that needs the principal's decision on its sender and then on its configuration. */
 async function bothApprovals() {
   const f = await controlsFixture();

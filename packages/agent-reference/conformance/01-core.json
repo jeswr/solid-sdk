@@ -421,7 +421,7 @@
         "mortgage-main--mirror-unreachable--accountability-pod-mirror.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on what is established before an action is taken through CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-5 and CORE-OUT-9, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-2, CORE-OUT-3, CORE-OUT-4 and CORE-OUT-9 remain; the record verifier also finds that the one message-out entry is written before the decision to send, so no entry after dispatch records the result."
+      "note": "The engine meets this outcome obligation on what is established before an action is taken through CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-5 and CORE-OUT-9, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-2, CORE-OUT-3, CORE-OUT-4 and CORE-OUT-9 remain; after the decision to send, the record says that the message left for the outbox and is queued, and no entry says whether the carrier delivered it."
     },
     {
       "id": "CORE-E-13",
@@ -788,7 +788,7 @@
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "On the main path of the ten reviewed recordings (conformance/core-permitted-reasons.json), the record verifier (scripts/check-core.mjs --records) finds that a decision to send names the message while most of its questions, and any hold and answer, name only the action it carries out, that every message-out entry gives the digest of the message object while its decision gives that of the document sent, that a request and an answer give no action identifier and so belong to no hold, and that activity and outcome entries name no subject. A message held for the principal gets no request or reply entry (consent-for-a-child branch-1, flat-share main and branch-1), a second ask for one action gets no second request entry (master-data-change main), the hold of a free text names an action digest that none of its questions name (trip-booking branch-1), the executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
+      "note": "On the main path of the ten reviewed recordings (conformance/core-permitted-reasons.json), the record verifier (scripts/check-core.mjs --records) finds that a decision to send names the message while most of its questions, and any hold and answer, name only the action it carries out. No entry says which action a message carries. The executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
       "bead": "sst-ans.44"
     },
     {
@@ -802,10 +802,15 @@
         "src/trace/recorder.ts",
         "src/engine/core-record.ts"
       ],
-      "tests": ["test/record-rdf.test.ts", "test/trace-linked.test.ts", "test/core-record.test.ts"],
+      "tests": [
+        "test/record-rdf.test.ts",
+        "test/trace-linked.test.ts",
+        "test/core-record.test.ts",
+        "test/live-records.test.ts"
+      ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "Entries for questions and outcomes carry the time, the message or action digest, the question, its result, the reason, the rule and the configuration, but the record verifier finds no question, reason, rule or configuration on message-out, approval-requested, approval, activity and outcome entries, no result on message-out, approval-requested and activity entries, no action identifier on approval-requested and approval entries, and no subject on activity and outcome entries."
+      "note": "Entries for questions and outcomes carry the time, the message or action digest, the question, its result, the reason, the rule and the configuration, and the entries for a request, an answer, an action and its result take these from the decision they follow from (test/live-records.test.ts). That test runs six scenarios. The other scenarios are not checked against this clause."
     },
     {
       "id": "CORE-R-3",

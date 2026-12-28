@@ -61,8 +61,10 @@ interpretation still require review when behavior or the spec changes.
 `pnpm run check:core` derives the Core projection (section 2.1 of the conformance document)
 of every published trace and lists what each trace lacks. `pnpm run check:core --records`
 runs the reviewed scenarios again and checks each agent's whole record against CORE-R-1 to
-CORE-R-3 and CORE-E-4. Add `--trace=<file>` to print one projection. Nothing is written, and
-the output is a report, not a claim.
+CORE-R-3, CORE-E-1 (nothing is admitted over an open question), CORE-E-4, CORE-E-9 (what is turned
+down gives the reason of a question that was not established) and CORE-C-1d (a gate run ends with its
+decision). Add `--trace=<file>` to print one projection. Nothing is written, and the output is a
+report, not a claim.
 
 The record check does not need this engine. Another implementation writes its record as JSON in
 the `CoreRecord` form of `src/engine/core-record.ts` and runs
@@ -71,13 +73,26 @@ ours: it states what each entry is about, by identifier and digest, and whether 
 projection still reads this engine's trace format only.
 
 Both link by rules that the head of each source file states. In a record, two entries belong
-together only when they name the same subject, identifier and digest. Each question, answer, action
-and result is used once, and so is an approval in the whole record. After a no or a timeout, the next
-decision stands alone with `approval-denied` (CORE-C-7). An entry does not say whether its subject is
-a message or an action, so the check accepts both `refuse` and `stop` there. In a trace, two events
-belong together when no identifier or digest differs and they share a message, an action digest, or
-the identifier and digest of one message. An event that states nothing belongs to the only thing in
-hand. Anything else is reported as a finding or a gap.
+together only when they name the same subject, identifier and digest. The unit is an evaluation: the
+questions about one subject up to its outcome. A hold ends one, and so does the answer to it. One
+outcome covers every question of its evaluation, whether it names one of them or states it. `go` and
+`admit` fail when one of those questions was not established. A question that does not arise counts as
+established only with one of the five reasons that section 9 of Core lists. A `go` is followed by the
+action and its result, or by a result that says it was not taken. Two evaluations of one subject that
+overlap count as one. Each question, answer, action and result is used once, and so is an approval
+in the whole record. After a no or a timeout, the next decision stands alone with `approval-denied`
+(CORE-C-7). An entry does not say whether its subject is a message or an action, so the check accepts
+both `refuse` and `stop` there.
+
+A message can be admitted without one of its statements (CORE-E-2). The failed question is then
+about the statement, and its entry has to say so. Our inbound gate gives the digest of that statement
+(`statementDigest`) beside the message. A record cannot show whether the message could do without the
+statement, so the check does not judge that.
+
+In a trace, two events belong together when no identifier or digest differs and they share a
+message, an action digest, or the identifier and digest of one message. An event that states nothing
+belongs to the only thing in hand. A copy of a held message ends the hold only when it is the renewed
+evaluation. Anything else is reported as a finding or a gap.
 
 `core-permitted-reasons.json` gives, for each outcome or reply that carries a reason, the
 codes a correct run may give and the facts behind them. `recordings` holds the sets for the

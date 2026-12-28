@@ -4155,6 +4155,8 @@ export class OutboundGate {
       );
       if (!approved) {
         this.setAction(intent);
+        // The question was about the message, so the hold is too.
+        this.bindMessage(message, digest, digestBasis);
         const outcome = opts.again ? "stop" : "ask-principal";
         this.decide(
           outcome,
@@ -5471,7 +5473,7 @@ export class OutboundGate {
     const payment = this.deps.reservePayment?.(intent, releaseId);
     this.pendingGo.delete(actionDigest(intent));
     const verdicts: CheckVerdict[] = [];
-    const write = () => {
+    const write = (commit?: () => void) => {
       this.verdict(
         verdicts,
         actionDigest(intent),
@@ -5493,10 +5495,12 @@ export class OutboundGate {
         this.releaseObservation(intent, [intent.parameters, params]),
       );
       this.deps.consumeApproval?.(intent, true);
+      commit?.();
     };
-    const announce = () => {
+    /** `commit` is the last part of the write: when it fails, no decision was made. */
+    const announce = (commit?: () => void) => {
       this.setAction(intent);
-      this.withReservation(payment, () => this.decideOnRecord(write));
+      this.withReservation(payment, () => this.decideOnRecord(() => write(commit)));
     };
     return { payment, announce };
   }
