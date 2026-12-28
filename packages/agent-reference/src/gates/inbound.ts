@@ -695,6 +695,9 @@ export class InboundGate {
   ): Promise<IntegrityResult> {
     const { identity, limits } = this.deps;
     const at = this.deps.now();
+    // When the sender's key was checked: after the lookup, if there was one. The record keeps
+    // this time, and a repeat of the same bytes is judged at it (ID-5).
+    let checkedAt = at;
     if (!wire || typeof wire !== "object")
       return { ok: false, reason: "malformed", detail: "wire message is not an object" };
     const recordFailure =
@@ -760,7 +763,7 @@ export class InboundGate {
           };
         fetched = webId?.key;
         // A new item is judged now, after the lookup; one received before, at its receipt (ID-5).
-        const checkedAt = fetched ? this.deps.now() : at;
+        if (fetched) checkedAt = this.deps.now();
         const keyAt = this.deps.trust.receiptTime(digestBytes(wire.jsonld), checkedAt);
         const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
         resolve = (id) => {
@@ -780,7 +783,7 @@ export class InboundGate {
             property: "integrity-and-key-attribution",
             mechanism: suite,
             verifier: identity.actor,
-            at,
+            at: checkedAt,
             outcome: checked.reason === "bad-signature" ? "invalid" : "unknown-key",
             limitations: [checked.detail],
           };
@@ -812,7 +815,7 @@ export class InboundGate {
           ? `${suite}${fetched ? " with resolved identity document discovery" : ""}`
           : "none",
         verifier: identity.actor,
-        at,
+        at: checkedAt,
         ...(pinned ? { verificationMaterial: pinned.kid, attributedTo: pinned.subject } : {}),
         outcome: pinned ? "valid" : "not-applicable",
         limitations: [
@@ -849,7 +852,7 @@ export class InboundGate {
           };
         fetched = webId?.key;
         // A new item is judged now, after the lookup; one received before, at its receipt (ID-5).
-        const checkedAt = fetched ? this.deps.now() : at;
+        if (fetched) checkedAt = this.deps.now();
         const keyAt = this.deps.trust.receiptTime(digestBytes(jws), checkedAt);
         const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
         v = await verify((kid) => (!fetched || kid === fetched.kid ? actorKey(kid) : undefined));
@@ -860,7 +863,7 @@ export class InboundGate {
         property: "integrity-and-key-attribution",
         mechanism: `${MECHANISM_ID} typ=${TYP.message}${webId?.ok ? " with resolved identity document discovery" : ""}`,
         verifier: identity.actor,
-        at,
+        at: checkedAt,
         ...(v.kid ? { verificationMaterial: v.kid } : {}),
         ...(v.outcome === "valid" ? { attributedTo: v.pinned.subject } : {}),
         outcome: v.outcome,

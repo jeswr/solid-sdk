@@ -7470,7 +7470,7 @@ export class AgentRuntime {
         digest: msgDigest,
         jws: isMessagePacket(wire) ? encodeMessageProof(wire) : (wire as { jws: string }).jws,
         credentialsAdmitted: false,
-        recordedAt: at,
+        recordedAt: checked.verification.at,
         envelopeDigest: isMessagePacket(wire)
           ? digestBytes(wire.jsonld)
           : digestBytes((wire as { jws: string }).jws),

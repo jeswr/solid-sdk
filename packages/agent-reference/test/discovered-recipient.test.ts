@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.290)
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
+import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import type { StepResult } from "../src/runtime/agent.js";
@@ -23,7 +24,21 @@ async function fixture(validity: Partial<PinnedKey> = {}) {
   const f = await controlsFixture();
   const data = required(f.cast.trust.get(principal.name));
   const key = required(data.keys.find((k) => k.role === "actor" && k.subject === sender.actor));
-  const trust = await TrustStore.load({ ...data, keys: data.keys.filter((k) => k !== key) });
+  // An unrelated pin with a window makes the store judge a repeat at its first receipt (ID-5).
+  const { key: other } = await generateSigningKey("EdDSA");
+  const unrelated: PinnedKey = {
+    role: "actor",
+    subject: "urn:agent:unrelated",
+    kid: other.kid,
+    alg: other.alg,
+    publicJwk: other.publicJwk,
+    validFrom: "2026-11-01T00:00:00.000Z",
+    validUntil: "2027-11-01T00:00:00.000Z",
+  };
+  const trust = await TrustStore.load({
+    ...data,
+    keys: [...data.keys.filter((k) => k !== key), unrelated],
+  });
   // The own list accepts the sender and holds no key for it, so only a missing key or a block
   // can stop a message to it.
   const tasks = [operation.id];
@@ -86,10 +101,11 @@ it("answers a sender whose key a directory verified, in that conversation only",
 
 const oneSecond = { validUntil: "2026-11-13T09:00:01.000Z" };
 
+// Controls: the engine gave both results before a discovered key was bound to a recipient.
 it.each([
   ["just inside", 999, 1],
   ["at the end of", 1000, 0],
-])("answers from its handler %s the verified key's window: %i ms", async (_, ms, sent) => {
+])("control: answers from its handler %s the verified key's window: %i ms", async (_, ms, sent) => {
   const f = await fixture(oneSecond);
   const answer = required(f.onInvoke.getMockImplementation());
   f.onInvoke.mockImplementationOnce((ctx) => {
@@ -101,6 +117,7 @@ it.each([
   expect(result.outbound).toHaveLength(sent);
 });
 
+// Just inside the window is a control.
 it.each([
   ["just inside", 999, 1],
   ["at the end of", 1000, 0],
@@ -116,6 +133,7 @@ it.each([
   expect(f.runtime.undeliveredOutbound()).toHaveLength(sent);
 });
 
+// The rows with a key that starts 1 ms after the lookup are controls.
 it.each([
   ["compact", 0, "accepted"],
   ["document", 0, "accepted"],
@@ -142,6 +160,12 @@ it.each([
           created: message.createdAt,
         });
   expect(await f.runtime.receive(wire)).toMatchObject({ disposition });
+  if (late) return;
+  // The check that passed stands: the same bytes are a repeat, also after a restart (CORE-IN-2a).
+  const answer = await (form === "compact" ? f.resolve : f.resolveDeclared).mock.results[0]?.value;
+  f.resolve.mockResolvedValue(answer);
+  f.resolveDeclared.mockResolvedValue(answer);
+  expect(await (await f.make()).receive(wire)).toMatchObject({ disposition: "duplicate" });
 });
 
 it("holds a saved answer after a restart until its sender shows a verified key again", async () => {
