@@ -11886,20 +11886,21 @@ export class AgentRuntime {
   /** Write the row of an effect's result, and show a result that is not a success. */
   private recordResult(
     effect: EffectState,
-    { result, method, at }: NonNullable<EffectState["unrecorded"]>,
+    { result, method, at, after }: NonNullable<EffectState["unrecorded"]>,
     /** The write was begun before, so its row can be there already. */
     again: boolean,
   ): void {
-    if (
-      again &&
-      this.ledger
+    if (again) {
+      // Rows past the saved head do not stay, so they are taken out before the row is looked for.
+      this.writing(() => this.ensureRecordWritable());
+      const written = this.ledger
         .entries()
         .some(
-          ({ record }) =>
-            record.type === "outcome" && record.activity === effect.activity && record.at === at,
-        )
-    )
-      return;
+          ({ seq, record }) =>
+            seq > after && record.type === "outcome" && record.activity === effect.activity,
+        );
+      if (written) return;
+    }
     const entry = this.recordEnding({
       type: "outcome",
       activity: effect.activity,
@@ -11970,7 +11971,7 @@ export class AgentRuntime {
   ): Promise<OutboundMessage[]> {
     const at = this.now();
     if (result.conclusion === "not-executed") this.endUnfinishedRun(effect.key, undefined);
-    const observed = unrecorded ?? { result, method, at };
+    const observed = unrecorded ?? { result, method, at, after: this.ledger.head().seq };
     if (effect.status === "attempting" && !unrecorded) {
       // Saved first: a result that was observed gets its row, also when this write is lost.
       this.state.effects[effect.key] = { ...effect, unrecorded: observed };
@@ -16605,12 +16606,13 @@ export class AgentRuntime {
   private settleInterruptedStep(): void {
     const step = this.getDomain(INTERRUPTED_KEY) as InterruptedStep | undefined;
     if (!step) return;
-    const payments = new Map<string, LedgerEntry["record"]>();
+    const payments = new Map<string, LedgerEntry>();
     const transfers = new Map<string, LedgerEntry["record"]>();
     const notices = new Map<string, LedgerEntry["record"]>();
     const messages = new Set<string>();
     const entries = this.interruptedEntries();
-    for (const { seq, record } of entries) {
+    for (const entry of entries) {
+      const { seq, record } = entry;
       const { type, id, releaseId, period, item, message, use } = record;
       const payment = canonicalJson([releaseId, period]);
       const transfer = canonicalJson([message, item]);
@@ -16620,19 +16622,26 @@ export class AgentRuntime {
       else if (type === "message-release-aborted") messages.delete(String(id));
       // Later rows belong to steps that were saved whole.
       else if (seq > step.until) continue;
-      else if (type === "payment-reserved") payments.set(payment, record);
+      else if (type === "payment-reserved") payments.set(payment, entry);
       else if (type === "item-released") transfers.set(transfer, record);
       // Only a duty that a release brought with it names its use.
       else if (type === "duty-created" && use) notices.set(String(id), record);
       else if (type === "message-release-intended") messages.add(String(id));
     }
     // An outcome says which message, question, rule and configuration it is about (CORE-R-2).
-    const about = (message: unknown): JsonObject => {
-      const last = (is: (record: LedgerEntry["record"]) => boolean) =>
-        entries.findLast(({ record }) => is(record))?.record;
-      const checked = last((r) => r.type === "gate-check" && r.messageId === message);
+    const about = (message: unknown, reserved?: LedgerEntry): JsonObject => {
+      const last = (is: (record: LedgerEntry["record"], seq: number) => boolean) =>
+        entries.findLast(({ record, seq }) => is(record, seq))?.record;
+      const checked =
+        last((r) => r.type === "gate-check" && r.messageId === message) ??
+        // The payment of an effect is reserved straight after the checks of its action.
+        (reserved &&
+          last(
+            (r, seq) => r.type === "gate-check" && r.gate === "outbound-gate" && seq < reserved.seq,
+          ));
       const intended = last((r) => r.type === "message-release-intended" && r.id === message);
       const fields = {
+        actionDigest: checked?.actionDigest,
         messageDigest: checked?.messageDigest ?? intended?.digest,
         digestBasis: checked?.digestBasis,
         check: checked?.check,
@@ -16651,9 +16660,11 @@ export class AgentRuntime {
     const at = this.now();
     const append = <T extends LedgerRecord>(record: T) =>
       this.appendSealedRecord(record, at, this.#implementation.digest);
-    for (const { releaseId, period, amountMinor } of payments.values())
+    for (const reserved of payments.values()) {
+      const { releaseId, period, amountMinor } = reserved.record;
       append({
         type: "payment-reservation-released",
+        ...about(releaseId, reserved),
         releaseId,
         period,
         amountMinor,
@@ -16661,8 +16672,9 @@ export class AgentRuntime {
         reason,
         at,
       });
+    }
     for (const { item, message } of transfers.values())
-      append({ type: "item-release-aborted", item, message, reason, at });
+      append({ type: "item-release-aborted", item, message, ...about(message), reason, at });
     for (const { id, use } of notices.values())
       append({ type: "duty-cancelled", id, use, ...about(use), reason, at });
     const detail = "The agent stopped before it saved this message, so it was never sent.";

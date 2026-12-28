@@ -76,6 +76,19 @@ it("gives back an effect's payment once, then pays, after a crash before the att
         .map(({ record }) => record.type)
         .filter((type) => String(type).startsWith("payment-reserv")),
     ).toEqual(["payment-reserved", "payment-reservation-released", "payment-reserved"]);
+    // CORE-R-2: the row that gives the payment back says which action it was for, and why.
+    const rows = disk.rows().map(({ record }) => record as JsonObject);
+    const ended = rows.findIndex(({ type }) => type === "payment-reservation-released");
+    const first = rows.findIndex(({ type }) => type === "payment-reserved");
+    const checked = required(
+      rows
+        .slice(0, first)
+        .findLast(({ type, gate }) => type === "gate-check" && gate === "outbound-gate"),
+    );
+    const { actionDigest, check, rule, configuration } = checked;
+    for (const value of [actionDigest, check, rule, configuration])
+      expect(value).toEqual(expect.any(String));
+    expect(rows[ended]).toMatchObject({ actionDigest, check, rule, configuration });
     runtime.close();
   } finally {
     disk.remove();
