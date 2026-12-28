@@ -1531,11 +1531,16 @@ export class OutboundGate {
   }
 
   /** Check 5 of a stopped release. The earlier checks retain their own verdicts. */
-  stopForPrincipal(subject: string, conversation?: Iri, verdicts: CheckVerdict[] = []): void {
+  stopForPrincipal(
+    subject: string,
+    conversation?: Iri,
+    verdicts: CheckVerdict[] = [],
+    check: "limits-approval" | "evidence" = "limits-approval",
+  ): void {
     this.bindStopSubject(subject, conversation);
     const reason = "stopped-by-principal";
     const text = "This action stopped because the principal stopped the agent.";
-    this.verdict(verdicts, subject, "limits-approval", "fail", text, {
+    this.verdict(verdicts, subject, check, "fail", text, {
       reason,
       rule: { id: "CORE-OUT-10", text: "A stopped agent cannot release any action." },
     });
@@ -1545,22 +1550,28 @@ export class OutboundGate {
 
   stopBoundary(subject: string, conversation?: Iri): boolean {
     if (!this.deps.stopped?.()) return false;
-    this.activeAction = {};
-    this.activePayment = undefined;
-    this.activePaymentDocument = undefined;
-    this.recordSubject = attemptSubject("release", subject, conversation);
-    this.stopForPrincipal(subject, conversation);
+    this.stopRelease(subject, conversation, "limits-approval");
     return true;
   }
 
   /**
-   * Record a stop that arrives while a checked message waits to be signed or recorded. Its checks
-   * are already past the limits phase, so that run stays suspended and the stop has its own
-   * (CORE-C-1c, CORE-C-1d).
+   * Record a stop that arrives while a checked message waits to be signed or recorded. Its gate
+   * run is past the limits phase, so its last check ends that run (CORE-C-1c, CORE-C-1d).
    */
   stopWaitingRelease(subject: string, conversation: Iri): void {
-    this.deps.gate.sink?.beginRun?.("outbound-gate");
-    this.stopBoundary(subject, conversation);
+    this.stopRelease(subject, conversation, "evidence");
+  }
+
+  private stopRelease(
+    subject: string,
+    conversation: Iri | undefined,
+    check: "limits-approval" | "evidence",
+  ): void {
+    this.activeAction = {};
+    this.activePayment = undefined;
+    this.activePaymentDocument = undefined;
+    this.recordSubject = attemptSubject("release", subject, conversation);
+    this.stopForPrincipal(subject, conversation, [], check);
   }
 
   private budgetApprovalAllowed(intent: ActionIntent, verifiedPayee?: Iri): boolean {

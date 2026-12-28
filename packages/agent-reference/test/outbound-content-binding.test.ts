@@ -1178,6 +1178,7 @@ it.each([
   const evidence = await f.admit("urn:statement:catalogue", { subject });
   const before = f.store.load();
   const start = f.ledger.entries().length;
+  const traced = f.trace.events().length;
   const error = failRow(f, matches);
   await expect(f.send(evidence, { relayed: false })).rejects.toBe(error);
   await f.runtime.checkpoint();
@@ -1191,6 +1192,47 @@ it.each([
   expect(count("payment-reservation-released")).toBe(count("payment-reserved"));
   expect(count("item-release-aborted")).toBe(count("item-released"));
   expect(count("message-release-aborted")).toBe(1);
+  // The record never says that a message it takes back went out.
+  const decisions = records(f).slice(start);
+  expect(decisions.filter(({ outcome }) => outcome === "go")).toEqual([]);
+  expect(
+    f.trace
+      .events()
+      .slice(traced)
+      .map(({ kind }) => kind),
+  ).not.toContain("message-out");
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+});
+
+it.each([
+  false,
+  true,
+])("keeps a payment whose go is recorded, whatever fails after it (mirror: %s, sst-ans.182)", async (mirrored) => {
+  const error = new Error("Fictional display failure");
+  let sending = false;
+  const f = await fixture({
+    payment: true,
+    gates: (controls) => {
+      const sink = controls.trace.sink("receiver");
+      const emit: typeof sink.emit = (event, ...rest) => {
+        if (sending && event.kind === "message-out") throw error;
+        return sink.emit(event, ...rest);
+      };
+      return { ...(mirrored ? mirror : {}), sink: { ...sink, emit } };
+    },
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const start = f.ledger.entries().length;
+  const queued = Object.keys(f.store.load().outbox).length;
+  sending = true;
+  await expect(f.send(evidence, { relayed: false })).rejects.toBe(error);
+  await f.runtime.checkpoint();
+  const rows = records(f).slice(start);
+  expect(rows.filter(({ outcome }) => outcome === "go")).toHaveLength(1);
+  expect(
+    rows.map(({ type }) => String(type)).filter((type) => /abort|released$/.test(type)),
+  ).toEqual(["item-released"]);
+  expect(Object.keys(f.store.load().outbox)).toHaveLength(queued + 1);
   expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
 });
 
@@ -1214,6 +1256,7 @@ it.each([
   });
   const evidence = await f.admit("urn:statement:catalogue", { subject });
   const before = f.store.load();
+  const start = f.ledger.entries().length;
   sending = true;
   const error = failRow(f, (row) => row.reason === "stopped-by-principal");
   const sent = f.send(evidence, { relayed }).catch((failure: unknown) => failure);
@@ -1223,6 +1266,15 @@ it.each([
   const after = f.store.load();
   for (const section of moneySections)
     expect.soft(after[section] ?? {}, section).toEqual(before[section] ?? {});
+  // Each compensation is written, although the row for the stop itself was refused.
+  const rows = records(f).slice(start);
+  const named = (type: string) => rows.filter((row) => row.type === type);
+  expect(named("payment-reserved")).toHaveLength(1);
+  expect(named("payment-reservation-released")).toHaveLength(1);
+  expect(named("item-released")).toHaveLength(1);
+  const message = named("item-released")[0]?.message;
+  expect(named("item-release-aborted")).toMatchObject([{ message }]);
+  expect(named("message-release-aborted")).toMatchObject([{ id: message }]);
 });
 
 it("owes no notice for a use that a stop held back (sst-ans.59)", async () => {

@@ -122,23 +122,17 @@ describe("the rules for a gate run", () => {
     ).toEqual([]);
     expect(() => assertGateRuns("a", [out("mandate"), decide("go")])).not.toThrow();
   });
-  it("leaves a release suspended when the principal's stop is decided in the next run", () => {
+  it("ends an evaluation that the principal's stop interrupts in that run, not in a later one", () => {
     const waiting = [...action, "evidence"].map((check) => out(check));
     const reason = "stopped-by-principal";
-    const stop = [out("limits-approval", "fail", 2), decide("stop", { gateRun: 2, reason })];
-    expect(gateRunProblems([...waiting, ...stop])).toEqual([]);
-    const open = ["a outbound-gate run 1 has verdicts and no decision"];
-    expect(gateRunProblems(waiting)).toEqual(open);
-    expect(gateRunProblems([...waiting, stop[0] as Event, decide("stop", { gateRun: 2 })])).toEqual(
-      open,
-    );
     expect(
-      gateRunProblems([...waiting, out("mandate", "pass", 2), decide("go", { gateRun: 2 })]),
-    ).toEqual(open);
-    // Only the run it interrupts, and only at the same gate of the same agent.
-    expect(gateRunProblems([into("integrity"), ...stop])).toHaveLength(1);
-    expect(gateRunProblems([{ ...out("mandate"), agent: "b" }, ...stop])).toHaveLength(1);
-    expect(gateRunProblems([...waiting, ...stop, out("evidence")])).not.toEqual([]);
+      gateRunProblems([...waiting, out("evidence", "fail"), decide("stop", { reason })]),
+    ).toEqual([]);
+    // A stop of something else leaves the missing decision in view.
+    const stop = [out("limits-approval", "fail", 2), decide("stop", { gateRun: 2, reason })];
+    expect(gateRunProblems([...waiting, ...stop])).toEqual([
+      "a outbound-gate run 1 has verdicts and no decision",
+    ]);
   });
   it.each([
     ["fail", "go"],

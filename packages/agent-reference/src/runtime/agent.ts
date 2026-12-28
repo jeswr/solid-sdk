@@ -14594,19 +14594,21 @@ export class AgentRuntime {
     let recordApprovalConsumption: (() => void) | undefined;
     const withdrawal = kind === "refuse" && (body as JsonObject).termsDigest !== undefined;
     const relayed = bindings.length > 0;
-    const recordStagedAbort = async (
-      reason: string,
-      staged = false,
-      detail?: string,
-    ): Promise<void> => {
-      this.outbound.discardPendingRelease(opts.intent);
-      // The message ID also compensates any staged offer withdrawal.
+    // The message ID also compensates any staged offer withdrawal.
+    const recordAbort = (reason: string, detail?: string) =>
       this.record({
         type: "message-release-aborted",
         id: message.id,
         reason,
         ...(detail ? { detail } : {}),
       });
+    const recordStagedAbort = async (
+      reason: string,
+      staged = false,
+      detail?: string,
+    ): Promise<void> => {
+      this.outbound.discardPendingRelease(opts.intent);
+      recordAbort(reason, detail);
       if (reason !== "record-unavailable" && reason !== "stopped-by-principal")
         this.outbound.stopEvidence(message.id, reason);
       if (staged) {
@@ -14625,12 +14627,17 @@ export class AgentRuntime {
       await recordStagedAbort(reason, staged, detail);
       throw new MessageReleaseError(this.result("rejected", { reason, detail, outbound: [] }));
     };
-    const refuseStagedRelease = (refusal: {
+    const refuseStagedRelease = async (refusal: {
       failure: ReleaseFailure;
       record?: () => void;
     }): Promise<never> => {
       const { reason, detail } = refusal.failure;
-      abandonRelease(refusal.failure, { record: refusal.record, aborted: false });
+      try {
+        abandonRelease(refusal.failure, { record: refusal.record, aborted: false });
+      } catch (error) {
+        await recordStagedAbort(reason, true, detail);
+        throw error;
+      }
       return abortStagedRelease(reason, true, detail);
     };
     type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
@@ -14660,12 +14667,10 @@ export class AgentRuntime {
         };
       return undefined;
     };
-    let announced = false;
     const releaseRefusal = (entry: OutboxEntry): Refusal | undefined => {
-      const stopped = announced ? undefined : stopRefusal();
+      const stopped = stopRefusal();
       if (stopped) return stopped;
-      const refusal =
-        this.queuedReleaseRefusal(entry, message) ?? (announced ? undefined : lapse());
+      const refusal = this.queuedReleaseRefusal(entry, message) ?? lapse();
       return (
         refusal && {
           failure: { reason: "not-authorised", ...refusal },
@@ -14704,19 +14709,30 @@ export class AgentRuntime {
       const notices = Object.values(this.state.notificationDuties).filter(({ use }) => use === id);
       for (const notice of notices) delete this.state.notificationDuties[notice.id];
       this.outbound.discardPendingRelease(opts.intent);
-      record?.();
-      payment?.release(reason);
-      for (const { item } of transfers)
-        this.record({ type: "item-release-aborted", item, message: id, reason, at: this.now() });
-      for (const notice of notices)
-        this.record({ type: "duty-cancelled", id: notice.id, use: id, reason, at: this.now() });
-      if (aborted)
-        this.record({
-          type: "message-release-aborted",
-          id,
-          reason,
-          ...(detail ? { detail } : {}),
-        });
+      const at = this.now();
+      const writes = [
+        () => record?.(),
+        () => payment?.release(reason),
+        ...transfers.map(
+          ({ item }) =>
+            () =>
+              this.record({ type: "item-release-aborted", item, message: id, reason, at }),
+        ),
+        ...notices.map(
+          (notice) => () =>
+            this.record({ type: "duty-cancelled", id: notice.id, use: id, reason, at }),
+        ),
+        () => aborted && recordAbort(reason, detail),
+      ];
+      // One row that cannot be written does not keep back the others.
+      const failures: unknown[] = [];
+      for (const write of writes)
+        try {
+          write();
+        } catch (error) {
+          failures.push(error);
+        }
+      if (failures.length) throw failures[0];
     };
     const refuseRelease = (refusal: Refusal | undefined): void => {
       if (!refusal) return;
@@ -14978,9 +14994,6 @@ export class AgentRuntime {
           recordDelivery();
           announce(() => recordApprovalConsumption?.());
         };
-      } else if (!mirroredRelease && !relayed && !withdrawal) {
-        announce();
-        announced = true;
       }
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
@@ -15058,14 +15071,13 @@ export class AgentRuntime {
         if (nextConversation) this.saveConversation(nextConversation);
       }
       if (replyState) this.saveConversation(replyState);
-      if (!pointers && (relayed || withdrawal) && !mirroredRelease) {
-        announce();
-        announced = true;
-      }
-      // Publish without yielding after the last binding recheck.
+      // Publish without yielding after the last binding recheck. The go is recorded there, once
+      // nothing that can fail remains to be staged.
       return finish(
         entry,
-        mirroredRelease ? { ...(!relayed ? { recordDelivery } : {}), announce } : undefined,
+        pointers
+          ? undefined
+          : { ...(mirroredRelease && !relayed ? { recordDelivery } : {}), announce },
       );
     };
     const prepareRelease: typeof stageRelease = async (finish, pointers) => {

@@ -50,16 +50,12 @@ interface Run {
   limits: boolean;
   refused: boolean;
   decided: boolean;
-  suspended?: boolean;
-  /** The run that this one replaced before it had a decision. */
-  readonly open?: Run;
 }
 
 /** What is wrong with the gate runs of a trace, in plain words. Empty when nothing is. */
 export function gateRunProblems(events: readonly GateEvent[]): string[] {
   const problems: string[] = [];
   const runs = new Map<string, Run>();
-  const latest = new Map<string, Run>();
   events.forEach((event, index) => {
     const { part, kind } = event;
     if (part !== "inbound-gate" && part !== "outbound-gate") return;
@@ -72,8 +68,6 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
     const name = `${event.agent} ${part} run ${event.gateRun}`;
     let run = runs.get(name);
     if (!run) {
-      const gate = `${event.agent} ${part}`;
-      const previous = latest.get(gate);
       run = {
         name,
         verdicts: [],
@@ -81,18 +75,12 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
         limits: false,
         refused: false,
         decided: false,
-        ...(previous && !previous.decided ? { open: previous } : {}),
       };
       runs.set(name, run);
-      latest.set(gate, run);
     }
-    if (run.decided || run.suspended)
-      problems.push(`${at}: ${name} has a ${kind} after its decision`);
+    if (run.decided) problems.push(`${at}: ${name} has a ${kind} after its decision`);
     if (kind === "decision") {
       run.decided = true;
-      // A principal's stop is decided in its own run. The release it interrupts stays suspended.
-      if (run.open && event.outcome === "stop" && event.reason === "stopped-by-principal")
-        run.open.suspended = true;
       const over = new Set(
         run.verdicts
           .filter(({ check, verdict }) => rulesOut(part, event.outcome, check, verdict))
@@ -118,7 +106,7 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
     run.phase = phase;
   });
   for (const run of runs.values())
-    if (!run.decided && !run.suspended) problems.push(`${run.name} has verdicts and no decision`);
+    if (!run.decided) problems.push(`${run.name} has verdicts and no decision`);
   return problems;
 }
 
