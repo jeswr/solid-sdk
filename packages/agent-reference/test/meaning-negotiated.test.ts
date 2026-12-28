@@ -404,4 +404,15 @@ it.each([
       );
     }
   }
+  if (!test.blocked && !test.noPolicy && !test.invalidPlatform && !test.approvals) {
+    events.length = 0;
+    const stopped = gate.release(intent, decision, [], false, undefined, true, "No action ask.");
+    expect(stopped).toMatchObject({ outcome: "stop", decision: { reason: "approval-required" } });
+    expect(stopped.verdicts.at(-1)).toMatchObject({
+      check: "disclosure",
+      verdict: "fail",
+      reason: "approval-required",
+    });
+    expect(events.some(({ kind }) => kind === "ask-principal")).toBe(false);
+  }
 });

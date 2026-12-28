@@ -102,3 +102,27 @@ describe("stream failure teardown", () => {
     });
   });
 });
+
+describe("telling a bad document from a lost connection", () => {
+  const causeOf = async (result: Promise<unknown>) => {
+    const error = await result.catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(RdfFetchError);
+    return (error as RdfFetchError).cause;
+  };
+
+  it("never reports what a JSON-LD document says as a TypeError", async () => {
+    const body = '{"@id":"urn:s","urn:p":{"@value":5,"@direction":"ltr"}}';
+    const cause = await causeOf(parseRdf(body, "application/ld+json"));
+    expect(cause).toMatchObject({ message: expect.stringContaining("@direction") });
+    expect(cause).not.toBeInstanceOf(TypeError);
+  });
+
+  it("keeps the TypeError of a body or a context that could not be fetched", async () => {
+    const lost = new TypeError("fetch failed");
+    const stream = new ReadableStream<Uint8Array>({ pull: (controller) => controller.error(lost) });
+    expect(await causeOf(parseRdf(stream, "application/ld+json"))).toBe(lost);
+    const body = '{"@id":"urn:s","urn:p":{"@context":"https://ctx.example/","@id":"urn:o"}}';
+    const documentLoader = { load: () => Promise.reject(lost) };
+    expect(await causeOf(parseRdf(body, "application/ld+json", { documentLoader }))).toBe(lost);
+  });
+});

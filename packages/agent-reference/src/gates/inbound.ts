@@ -1162,7 +1162,7 @@ export class InboundGate {
         who: "agent",
         text:
           previous === UNKNOWN_EVICTED_CONFIGURATION
-            ? `Allow ${party} to use ${offered}? An older eviction record did not identify the previous configuration.`
+            ? `Allow ${party} to use ${offered}? An older eviction record did not identify the previous configuration. If you approve, later conversations with ${party} at ${offered} will not ask you again.`
             : previous
               ? `Allow ${party} to use ${offered} after ${previous}? ${changes}`
               : `Allow ${party} to use ${offered}? The host accepts the stronger ${stronger}. ${changes}`,

@@ -667,3 +667,47 @@ it.each([
   });
   expect(f.events().at(-1)).toMatchObject({ kind: "decision", outcome: "stop", reason });
 });
+
+const unavailable = "Action-level approval is unavailable for prose replies.";
+
+it("records the payment checks and the exceeded limit when no approval can be asked for", async () => {
+  const f = fixture();
+  const stopped = f.release(f.intent, f.decision, [], false, undefined, true, unavailable);
+  expect(stopped).toMatchObject({
+    outcome: "stop",
+    decision: { outcome: "deny", reason: "approval-required" },
+  });
+  const held = fixture();
+  const asked = held.release(held.intent, held.decision, [], false, undefined, true);
+  const payment = asked.verdicts.filter(({ check }) => /^P\d$/.test(check));
+  expect(payment.at(-1)).toMatchObject({ verdict: "ask-principal", reason: "limit-exceeded" });
+  expect(stopped.verdicts).toEqual(
+    payment.map((v) => (v.verdict === "ask-principal" ? { ...v, verdict: "fail" } : v)),
+  );
+  expect(f.asks()).toEqual([]);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});
+
+it("records which stronger approval was asked for when it cannot be asked for", () => {
+  const f = fixture(
+    {
+      personApproved: () => true,
+      paymentApprovalMatches: () => true,
+      demandedApproval: () => ({
+        approval: "urn:approval:stronger",
+        label: "a witnessed approval",
+      }),
+    },
+    { limited: false },
+  );
+  expect(f.release(f.intent, f.decision, [], false, approval, true, unavailable)).toMatchObject({
+    outcome: "stop",
+    decision: { outcome: "deny", reason: "approval-required" },
+  });
+  expect(f.lastCheck()).toMatchObject({
+    check: "limits-approval",
+    verdict: "fail",
+    caption: expect.stringContaining("asked for a witnessed approval"),
+  });
+  expect(f.asks()).toEqual([]);
+});

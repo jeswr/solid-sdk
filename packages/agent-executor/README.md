@@ -25,8 +25,13 @@ that summary and renders the channel wire. It refuses a binding with no `send.pr
 function as `unsupported-binding` before the gate is asked to sign. `composeApprovalPreview` places the one-line
 summary under `What the gate decided:`, followed by a blank line and the exact channel
 preview. The heading is reserved and the composed text must fit 16,384 characters.
-`approvalPreview(summary, binding, wire, renderable)` is the exact check both use: a host
-that publishes entries can call it to rebuild the expected preview before showing it.
+`approvalPreview(summary, binding, wire, renderable)` is the exact check both use. A host
+that publishes entries calls `executor.checkEntry(entry, release)` first: it runs every
+content check a send repeats (wire, account binding, terms digest, preview) with the
+executor's own bindings, compares the entry with the release, and refuses an account whose
+owner record is for another kind. A missing or unreadable account record passes here and
+holds the send instead. It writes nothing and returns the refusal reason. Store the entry in
+the outbox only after it passes, or the executor can send an entry the host refused.
 Both the projector and executor check that a channel carrying the signed envelope
 shows the released JWS payload. The gate summary must also pass the channel previews'
 character validation. `assertPreviewableText(text)` lets a host check free text, raw and
