@@ -18852,29 +18852,41 @@
           "outcome": "go"
         },
         {
+          "seq": 101,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "authority-valid"
+        },
+        {
           "seq": 108,
+          "agent": "forum",
+          "outcome": "go",
+          "reason": "evidence-complete"
+        },
+        {
+          "seq": 115,
           "agent": "bank-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 117,
+          "seq": 124,
           "agent": "bank-agent",
           "outcome": "go"
         },
         {
-          "seq": 123,
+          "seq": 130,
           "agent": "forum",
           "outcome": "admit",
           "reason": "not-authorised"
         },
         {
-          "seq": 137,
+          "seq": 144,
           "agent": "sam-agent",
           "outcome": "admit"
         },
         {
-          "seq": 144,
+          "seq": 151,
           "agent": "bank-agent",
           "outcome": "admit"
         }

@@ -145,7 +145,7 @@
     "scenarios/probing-counterparty.json": "sha-256:be83db4dfe3231f5670b8882f470b10be803a0a4b378667311d19f8fa925d7ce",
     "scenarios/production-change.json": "sha-256:5520c21932337357d7a182b3da48ebcb1125131edea182aee4505b1bbea1729e",
     "scenarios/recall-notice.json": "sha-256:95544d43d980bc9b13c4995448af5d1b9004d156bc64288eeac8062782a38236",
-    "scenarios/record-policy.json": "sha-256:3258eeb26ba22612a8369575a5ce3abb4f53b1d7ed09fdc0d4fd08399f39288b",
+    "scenarios/record-policy.json": "sha-256:1677e39a8ed87d75a36f155cfd34f60bc1b311e67ecc87561b4e724a63b61da0",
     "scenarios/records-to-new-practice.json": "sha-256:7d4371fe3999e5eee5c40a02dcd93287ddb95f54175529a8ef2f1886782f00f2",
     "scenarios/recycled-content.json": "sha-256:bc51a36db29b294efaa77e414185a85aa784ab8c346e2647191cc7af6c2f488b",
     "scenarios/repair-request.json": "sha-256:d176cf1efcd0d4447a2258a76ca986eeed50065a37638671829ccd5ff3fe3406",
