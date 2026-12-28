@@ -30,6 +30,7 @@ import { type FinishSpend, meteredStream } from "./proxy-stream.js";
 export {
   createMemoryRateLimitStore,
   createMemorySpendStore,
+  estimateReservation,
   type ModelPrice,
   type RateLimitStore,
   type SpendStore,
@@ -431,7 +432,10 @@ export function createModelProxy(
           if (own !== true) return errorResponse(headers, 503, budgetError);
           addressKey = key;
         }
-        const accepted = await spend.store.reserve(day, reserved, spend.dailyCapMicroDollars);
+        // A failed write refuses the request like a full budget does, and returns the share below.
+        const accepted = await spend.store
+          .reserve(day, reserved, spend.dailyCapMicroDollars)
+          .catch(() => undefined);
         if (accepted !== true) {
           // Return the address share; if that write fails the address stays over-counted.
           if (addressKey !== undefined) await spend.store.adjust(addressKey, -reserved);
