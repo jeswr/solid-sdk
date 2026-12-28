@@ -322,6 +322,7 @@ interface FactUseRequest {
 }
 
 type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
+type ClaimAssessments = Map<string, ClaimAssessment>;
 
 interface CorroborationCandidate {
   readonly claim: Claim;
@@ -385,8 +386,11 @@ export class InboundGate {
   }
   /** A published mapping version cannot change within this agent's lifetime (SM-1). */
   private readonly mappingVersions = new Map<string, string>();
-  /** Requests answered by proofs that passed the source check and are not yet admitted. */
-  private readonly openProofs = new Map<string, () => void>();
+  /**
+   * Requests answered by proofs that passed the source check and are not yet admitted. They are
+   * kept for the admission that used them, which its own set of assessments identifies.
+   */
+  private readonly openProofs = new WeakMap<ClaimAssessments, Map<string, () => void>>();
   private claimFailure: { outcome: "refuse" | "ask-more"; reason: string } | undefined;
   private getClaimFailure() {
     return this.claimFailure;
@@ -2364,19 +2368,25 @@ export class InboundGate {
   async claimChecks(
     ...args: Parameters<InboundGate["checkClaim"]>
   ): ReturnType<InboundGate["checkClaim"]> {
-    const [item, , , phase] = args;
+    const [item, , , phase, cache] = args;
     const passed = await this.checkClaim(...args);
     if (phase !== "source") {
-      if (!passed) this.releaseProofRequest(item.value);
-      else if (phase === "fitness") this.openProofs.delete(item.value);
+      if (!passed) this.releaseProofRequest(cache, item.value);
+      else if (phase === "fitness") this.openProofs.get(cache)?.delete(item.value);
     }
     return passed;
   }
 
-  /** Gives back the request of a proof that this gate verified but did not admit. */
-  releaseProofRequest(value: string): void {
-    this.openProofs.get(value)?.();
-    this.openProofs.delete(value);
+  private releaseProofRequest(cache: ClaimAssessments, value: string): void {
+    const open = this.openProofs.get(cache);
+    open?.get(value)?.();
+    open?.delete(value);
+  }
+
+  /** Gives back the requests of proofs that one admission verified but did not admit. */
+  releaseProofRequests(cache: ClaimAssessments): void {
+    for (const value of [...(this.openProofs.get(cache)?.keys() ?? [])])
+      this.releaseProofRequest(cache, value);
   }
 
   private async checkClaim(
@@ -2397,7 +2407,7 @@ export class InboundGate {
       contentTask?: string;
     },
     phase: "source" | "terms" | "fitness",
-    cache: Map<string, ClaimAssessment>,
+    cache: ClaimAssessments,
     termsOk: Map<string, boolean> = new Map(),
     candidates: readonly CorroborationCandidate[] = [],
   ): Promise<boolean> {
@@ -2647,7 +2657,8 @@ export class InboundGate {
         this.claimFailure = { outcome: "refuse", reason };
         return false;
       }
-      this.openProofs.set(item.value, result.release);
+      const open = this.openProofs.get(cache) ?? new Map<string, () => void>();
+      this.openProofs.set(cache, open.set(item.value, result.release));
       cache.set(item.value, {
         ...r,
         claim: c,
@@ -3269,12 +3280,13 @@ export class InboundGate {
   ): Promise<{ admitted: number; refused: number; reason?: ReasonCode }> {
     // The batch's subjects are its own; the message being admitted is attributed again after.
     const previous = this.recordSubject;
+    const opened: ClaimAssessments[] = [];
     try {
       // One instant decides terms, fitness and precedence for the whole batch.
-      return await this.admitStatementBatch(items, { ...opts, at: this.deps.now() });
+      return await this.admitStatementBatch(items, { ...opts, at: this.deps.now() }, opened);
     } finally {
       this.recordSubject = previous;
-      for (const { jws } of items) this.releaseProofRequest(jws);
+      for (const cache of opened) this.releaseProofRequests(cache);
     }
   }
 
@@ -3301,6 +3313,7 @@ export class InboundGate {
         evidenceSchema?: z.ZodType;
       };
     },
+    opened: ClaimAssessments[],
   ): Promise<{ admitted: number; refused: number; reason?: ReasonCode }> {
     let admitted = 0;
     let refused = 0;
@@ -3392,7 +3405,8 @@ export class InboundGate {
     const fresh = new Set<string>();
     const prepare = async (ev: EvidenceItem) => {
       this.claimFailure = undefined;
-      const checked = new Map<string, ClaimAssessment>();
+      const checked: ClaimAssessments = new Map();
+      opened.push(checked);
       const termsOk = new Map<string, boolean>();
       const r = await assess(ev);
       const statement = messageSubject(digestBytes(ev.value), "statement", r.claim?.id);
@@ -3663,7 +3677,7 @@ export class Admission {
   private signedBy?: VerifiedSender;
   private readonly done = new Set<InboundCheck>();
   private readonly sources = new Map<string, Verdict>();
-  private readonly claimCache = new Map<string, ClaimAssessment>();
+  private readonly claimCache: ClaimAssessments = new Map();
   private sourceFailure?: { reason: ReasonCode; detail: string };
   private claimsAdmitted = true;
   private admittedClaims: Claim[] = [];
@@ -4774,7 +4788,7 @@ export class Admission {
   refuse(reason: string, detail?: string): void {
     if (this.decided) return;
     this.outcome = "refuse";
-    for (const value of this.claimCache.keys()) this.gate.releaseProofRequest(value);
+    this.gate.releaseProofRequests(this.claimCache);
     this.gate.decisionEvent(
       "refuse",
       `The message is refused (${reason}${detail ? `: ${detail}` : ""}); the core never sees it.`,
