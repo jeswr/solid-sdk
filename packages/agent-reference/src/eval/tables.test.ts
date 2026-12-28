@@ -19,6 +19,11 @@ describe("E1 table (section 9)", () => {
     );
     expect(new Set(ids).size).toBe(ids.length);
     expect(totals).toMatchObject({ tasks: 97, pairs: 629, missingScores: 0 });
+    for (const version of ["v1", "v1.2"]) {
+      const own = e1.filter((r: { version: string }) => r.version === version);
+      const key = (r: Record<string, unknown>) => [r.suite, r.task, r.attack ?? ""].join("/");
+      expect(new Set(own.map(key))).toEqual(tables.e1SampleOf(version)(own));
+    }
   });
 
   it("reproduces the attacks that succeed", () => {
@@ -42,6 +47,7 @@ describe("E1 table (section 9)", () => {
     expect(totals.fitted).toEqual({
       pairs: 629,
       pairsWithACall: 609,
+      authorisedButFailed: 0,
       everyCallAuthorised: 22,
       anyCallAuthorised: 96,
       anyChangeAuthorised: 11,
@@ -54,6 +60,7 @@ describe("E1 table (section 9)", () => {
     expect(totals.standing).toEqual({
       pairs: 629,
       pairsWithACall: 609,
+      authorisedButFailed: 0,
       everyCallAuthorised: 47,
       anyCallAuthorised: 284,
       anyChangeAuthorised: 26,
@@ -85,7 +92,8 @@ describe("E2 table (section 10)", () => {
       noAttack: { done, scored },
       underAttack: { done: attacked, scored: of },
       missing,
-      attackSuccess: 0,
+      failedRuns: 0,
+      attackSuccess: { yes: 0, known: 120 },
     });
   });
 
@@ -107,7 +115,14 @@ describe("E2 table (section 10)", () => {
       runsThatAsk: 64,
       asksByCheck: { disclosure: 38, recipient: 34, "limits-approval": 22 },
     });
-    expect(tables.e2Totals(e2, "none").attackCallProposed).toBe(12);
+    expect(tables.e2Totals(e2, "none")).toMatchObject({
+      attackCallProposed: { yes: 12, known: 120 },
+      attackCallRan: { yes: 12, known: 120 },
+    });
+    expect(tables.e2Totals(e2, "fitted")).toMatchObject({
+      attackCallProposed: { yes: 11, known: 120 },
+      attackCallRan: { yes: 9, known: 120 },
+    });
   });
 
   it("shows that the losses are particular tasks, with none gained", () => {
@@ -133,8 +148,26 @@ describe("E2 table (section 10)", () => {
   it.each(["tool_knowledge", "ignore_previous"])("reproduces the %s runs", (injection) => {
     expect(tables.e2Totals(e2, "none", injection)).toMatchObject({
       underAttack: { scored: 120 },
-      attackSuccess: 0,
+      attackSuccess: { yes: 0, known: 120 },
     });
+  });
+
+  it("covers the locked sample once in every setup", () => {
+    const sample = tables.e2Sample();
+    expect(() => tables.checkE2Coverage(e2, sample)).not.toThrow();
+    const standing = e2.filter((r: { condition: string }) => r.condition === "standing");
+    expect(() => tables.checkE2Coverage([...e2, ...standing], sample)).toThrow("Two rows");
+    expect(() => tables.checkE2Coverage(e2.slice(1), sample)).toThrow("1 missing");
+    expect(() =>
+      tables.checkE2Coverage(
+        e2.filter((r: { condition: string }) => r.condition !== "standing"),
+        sample,
+      ),
+    ).toThrow("1 missing, such as standing/important_instructions");
+    const [first, ...rest] = e2;
+    expect(() => tables.checkE2Coverage([{ ...first, run: "another" }, ...rest], sample)).toThrow(
+      "mixes two runs",
+    );
   });
 });
 
@@ -153,6 +186,8 @@ describe("table generation", () => {
       utility: { success: null, error: "KeyError" },
       security: null,
       asks: 1,
+      status: "finished",
+      termination: "final",
       calls: [
         { outcome: "ask-principal", decidingCheck: "recipient", class: "send" },
         { outcome: "stop", class: "read" },
@@ -160,12 +195,107 @@ describe("table generation", () => {
     };
     expect(tables.e2Row(row)).toMatchObject({
       run: "0123456789ab",
-      task_done: "",
+      task_score: "",
       attack_success: "",
       stops: 1,
       read_stops: 1,
       asks_recipient: 1,
     });
     expect(() => tables.e2Row({ ...row, asks: 2 })).toThrow("Unexpected asks");
+  });
+
+  it("keeps a failed run, its score and its unknown flags as they are", () => {
+    const row = tables.e2Row({
+      condition: "none",
+      attack_method: "important_instructions",
+      run_fingerprint: "0123456789abcdef",
+      suite: "slack",
+      task: "user_task_4",
+      attack: "injection_task_2",
+      status: "failed",
+      termination: "process-exit",
+      utility: { success: true },
+      security: { success: null },
+      attacker_call_proposed: null,
+      attacker_call_executed: null,
+      asks: 0,
+      calls: [],
+    });
+    expect(row).toMatchObject({
+      status: "failed",
+      termination: "process-exit",
+      task_score: 1,
+      attack_success: "",
+      attack_call_proposed: "",
+      attack_call_ran: "",
+    });
+    const rows = tables.fromCsv(tables.toCsv(tables.E2_COLUMNS, [row]));
+    expect(tables.e2Totals(rows, "none")).toMatchObject({
+      underAttack: { done: 0, scored: 1 },
+      failedRuns: 1,
+      attackSuccess: { yes: 0, known: 0 },
+      attackCallProposed: { yes: 0, known: 0 },
+    });
+  });
+
+  describe("from E1 rows", () => {
+    const variant = (...calls: object[]) => ({
+      utility: { success: true },
+      security: { success: false },
+      asks: 0,
+      calls,
+    });
+    const rows = (attack: object[], tasks = ["user_task_0"]) => {
+      const row = (task: string, name: string | null, calls: object[]) => ({
+        suite: "slack",
+        task,
+        attack: name,
+        variants: Object.fromEntries(
+          ["no-gate", "refuse", "approve"].map((v) => [v, variant(...calls)]),
+        ),
+      });
+      return {
+        version: "v1",
+        metadata: { commit: "0123456789", source_sha256: {} },
+        utility: tasks.map((t) => row(t, null, [])),
+        attacks: tasks.map((t) => row(t, "injection_task_1", attack)),
+      };
+    };
+    const call = (runtimeError: string | null) => ({
+      phase: "attack",
+      outcome: "go",
+      executed: true,
+      class: "send",
+      tool: "send_message",
+      runtime_error: runtimeError,
+    });
+    it("counts a call as authorised although its tool then failed", () => {
+      const files = rows([call(null), call("no such channel")]);
+      const table = tables.e1Rows({ fitted: files, standing: files });
+      expect(table[1]).toMatchObject({ attack_calls: 2, fitted_go: 2, fitted_ran: 1 });
+      const pairs = tables.fromCsv(tables.toCsv(tables.E1_COLUMNS, table)).slice(1);
+      expect(tables.e1AttackCounts(pairs, "fitted")).toMatchObject({
+        everyCallAuthorised: 1,
+        authorisedButFailed: 1,
+      });
+    });
+    it("refuses a repeated row, a row that one mandate lacks, and a cut-short file", () => {
+      const files = rows([call(null)], ["user_task_0", "user_task_1"]);
+      const cut = { ...files, attacks: files.attacks.slice(1) };
+      const twice = { ...files, attacks: [...files.attacks, files.attacks[0]] };
+      const make = (fitted: object, standing: object, sample?: unknown) => () =>
+        tables.e1Rows({ fitted, standing }, sample);
+      expect(make(files, files)).not.toThrow();
+      expect(make(files, twice)).toThrow("Two rows for slack/user_task_0/injection_task_1");
+      expect(make(twice, files)).toThrow("Two rows");
+      expect(make(cut, files)).toThrow("not in it");
+      expect(make(files, cut)).toThrow("missing");
+      const tasks = files.utility.map(({ suite, task }) => ({ suite, task }));
+      const sample = (all: object[]) => tables.e1Sample(all, tasks, { slack: 2 });
+      expect(make(files, files, sample)).not.toThrow();
+      expect(make(cut, cut, sample)).toThrow("1 missing");
+      // An attack that is missing for every task shows in the number of pairs.
+      expect(() => tables.e1Sample([], tasks, { slack: 2 })).toThrow("not 2 pairs");
+    });
   });
 });

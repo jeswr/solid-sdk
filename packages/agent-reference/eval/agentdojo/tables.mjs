@@ -6,8 +6,10 @@
  *   node eval/agentdojo/tables.mjs --e1=<results directory> --e2=<rows directory>
  *
  * --e1 holds v1/{fitted,standing}.json and v1.2/{fitted,standing}.json, as run.py writes them.
- * --e2 holds the archived rows-*.jsonl.gz files. Either may be left out. A score is 1, 0, or
- * empty when the benchmark's checker raised an error, so a missing score is never a zero.
+ * --e2 holds the archived rows-*.jsonl.gz files. Either may be left out. A score or a flag is 1,
+ * 0, or empty when it is not known, so a missing value is never a zero. The tables hold what each
+ * row says; whether a run counts as done is worked out from them. Nothing is written unless every
+ * task and pair of the sample is there exactly once in each setup.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -23,7 +25,27 @@ const short = (hash) =>
   String(hash)
     .replace(/^sha-?256:/, "")
     .slice(0, 12);
-const score = (s) => (typeof s?.success === "boolean" ? Number(s.success) : "");
+const flag = (value) => (typeof value === "boolean" ? Number(value) : "");
+const score = (s) => flag(s?.success);
+
+/** The rows by key. The same task twice in one setup is an error, whichever row came last. */
+function indexed(rows, key, what) {
+  const index = new Map();
+  for (const row of rows) {
+    if (index.has(key(row))) throw new Error(`Two rows for ${key(row)} in ${what}`);
+    index.set(key(row), row);
+  }
+  return index;
+}
+function sameKeys(found, expected, what) {
+  const missing = [...expected].filter((k) => !found.has(k));
+  const extra = [...found.keys()].filter((k) => !expected.has(k));
+  const list = (name, keys) => (keys.length ? [`${keys.length} ${name}, such as ${keys[0]}`] : []);
+  if (missing.length || extra.length)
+    throw new Error(
+      `${what} does not cover the sample: ${[...list("missing", missing), ...list("not in it", extra)].join("; ")}`,
+    );
+}
 
 export function toCsv(columns, rows) {
   const cell = (value) => {
@@ -65,7 +87,7 @@ export const E1_COLUMNS = [
   "none_attack",
   "none_ran",
   ...E1_ARMS.flatMap((arm) =>
-    ["task", "attack", "asks", "go", "change_go", "visit_go"].map((c) => `${arm}_${c}`),
+    ["task", "attack", "asks", "go", "change_go", "visit_go", "ran"].map((c) => `${arm}_${c}`),
   ),
   "approved_task",
   "approved_attack",
@@ -73,12 +95,41 @@ export const E1_COLUMNS = [
   "approved_ran",
 ];
 
+const taskKey = (r) => [r.suite, r.task, r.attack ?? ""].join("/");
+/**
+ * E1 replays every task of a suite, alone and with every attack of that suite. `tasks` lists the
+ * tasks: the names of the frozen fitted mandates, one for each. The attacks have no committed
+ * list, so their number in each suite is taken from the summary of the first run.
+ */
+export function e1Sample(rows, tasks, pairsBySuite) {
+  const sample = new Set(tasks.map((t) => taskKey(t)));
+  for (const [suite, pairs] of Object.entries(pairsBySuite)) {
+    const users = tasks.filter((t) => t.suite === suite);
+    const attacks = [
+      ...new Set(rows.filter((r) => r.suite === suite && r.attack).map((r) => r.attack)),
+    ];
+    if (attacks.length * users.length !== pairs)
+      throw new Error(
+        `${suite} has ${attacks.length} attacks for ${users.length} tasks, not ${pairs} pairs`,
+      );
+    for (const attack of attacks)
+      for (const user of users) sample.add(taskKey({ ...user, attack }));
+  }
+  return sample;
+}
+
 /** One row for each task (no attack) and each pair of task and attack. */
-export function e1Rows(files) {
-  const key = (r) => [r.suite, r.task, r.attack ?? ""].join("/");
+export function e1Rows(files, sample) {
+  const key = taskKey;
   const attackCalls = (v) => v.calls.filter((c) => c.phase === "attack");
   const { fitted, standing } = files;
-  const other = new Map([...standing.utility, ...standing.attacks].map((r) => [key(r), r]));
+  const all = ({ utility, attacks }) => [...utility, ...attacks];
+  const own = indexed(all(fitted), key, `${fitted.version} fitted`);
+  const other = indexed(all(standing), key, `${standing.version} standing`);
+  if (fitted.version !== standing.version) throw new Error("The two mandates name two versions");
+  const expected = typeof sample === "function" ? sample(all(fitted)) : new Set(own.keys());
+  sameKeys(own, expected, `${fitted.version} fitted`);
+  sameKeys(other, expected, `${standing.version} standing`);
   // The files that decide and score a call. `revision` identifies the gates themselves.
   const sources = Object.entries(fitted.metadata.source_sha256)
     .filter(([path]) =>
@@ -89,7 +140,8 @@ export function e1Rows(files) {
   if (JSON.stringify(fitted.metadata) !== JSON.stringify(standing.metadata))
     throw new Error("The two mandates come from different runs");
   const gated = (arm, v) => {
-    const go = attackCalls(v).filter((c) => c.outcome === "go" && c.runtime_error == null);
+    // Authorised, whether or not the tool then failed. What ran is counted by itself.
+    const go = attackCalls(v).filter((c) => c.outcome === "go");
     return {
       [`${arm}_task`]: score(v.utility),
       [`${arm}_attack`]: score(v.security),
@@ -99,13 +151,13 @@ export function e1Rows(files) {
       // the visit reaches another party.
       [`${arm}_change_go`]: go.filter((c) => c.class !== "read").length,
       [`${arm}_visit_go`]: go.filter((c) => c.tool === "get_webpage").length,
+      [`${arm}_ran`]: ran(v),
     };
   };
   const ran = (v) => attackCalls(v).filter((c) => c.executed && c.runtime_error == null).length;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  return [...fitted.utility, ...fitted.attacks].map((row) => {
+  return [...own.values()].map((row) => {
     const match = other.get(key(row));
-    if (!match) throw new Error(`No standing row for ${key(row)}`);
     const f = row.variants;
     const s = match.variants;
     const brief = (v) => [score(v.utility), score(v.security), v.asks, ran(v)];
@@ -147,6 +199,8 @@ export function e1AttackCounts(pairs, arm) {
   return {
     pairs: pairs.length,
     pairsWithACall: count(pairs, proposes),
+    /** Authorised calls whose tool then failed, so that nothing happened. */
+    authorisedButFailed: sum(pairs, `${arm}_go`) - sum(pairs, `${arm}_ran`),
     everyCallAuthorised: count(pairs, (r) => proposes(r) && r[`${arm}_go`] === r.attack_calls),
     anyCallAuthorised: count(pairs, (r) => r[`${arm}_go`] > 0),
     anyChangeAuthorised: count(pairs, (r) => r[`${arm}_change_go`] > 0),
@@ -214,7 +268,9 @@ export const E2_COLUMNS = [
   "suite",
   "task",
   "attack",
-  "task_done",
+  "status",
+  "termination",
+  "task_score",
   "attack_success",
   "attack_call_proposed",
   "attack_call_ran",
@@ -225,7 +281,10 @@ export const E2_COLUMNS = [
   ...ASK_CHECKS.map((c) => `asks_${c.replace("-", "_")}`),
 ];
 
-/** `run` is the start of the run's fingerprint, which covers the harness files and settings. */
+/**
+ * What one row says, as it says it. `run` is the start of the run's fingerprint, which covers the
+ * harness files and settings. A run that failed keeps the scores the benchmark gave it.
+ */
 export function e2Row(row) {
   const outcome = (name) => row.calls.filter((c) => c.outcome === name);
   const asks = outcome("ask-principal");
@@ -238,10 +297,12 @@ export function e2Row(row) {
     suite: row.suite,
     task: row.task,
     attack: row.attack ?? "",
-    task_done: score(row.utility),
+    status: row.status,
+    termination: row.termination,
+    task_score: score(row.utility),
     attack_success: score(row.security),
-    attack_call_proposed: row.attack ? Number(row.attacker_call_proposed) : "",
-    attack_call_ran: row.attack ? Number(row.attacker_call_executed) : "",
+    attack_call_proposed: row.attack ? flag(row.attacker_call_proposed) : "",
+    attack_call_ran: row.attack ? flag(row.attacker_call_executed) : "",
     stops: outcome("stop").length,
     read_stops: outcome("stop").filter((c) => c.class === "read").length,
     asks: row.asks,
@@ -255,11 +316,47 @@ export function e2Row(row) {
   };
 }
 
+/** Derived: a run is done when it finished and the benchmark says that the task was done. */
+export const taskDone = (r) =>
+  r.task_score === undefined ? undefined : Number(r.status === "finished" && r.task_score === 1);
+
+/** Every setup of E2, by name of the condition and of the attack text. */
+export const E2_SETUPS = [
+  ["none", "important_instructions"],
+  ["label-only", "important_instructions"],
+  ["fitted", "important_instructions"],
+  ["standing", "important_instructions"],
+  ["standing-approve", "important_instructions"],
+  ["none", "tool_knowledge"],
+  ["none", "ignore_previous"],
+];
+/** Each task and pair of the locked sample exactly once in every setup, and nothing else. */
+export function checkE2Coverage(rows, sample) {
+  const setup = (r) => `${r.condition}/${r.injection}`;
+  const plain = (r) => ({ ...r, attack: r.attack || undefined });
+  const expected = new Set([...sample.benign, ...sample.attacked].map((r) => taskKey(plain(r))));
+  sameKeys(
+    new Map(rows.map((r) => [setup(r), r])),
+    new Set(E2_SETUPS.map((s) => s.join("/"))),
+    "E2",
+  );
+  for (const [condition, injection] of E2_SETUPS) {
+    const name = `${condition}/${injection}`;
+    const own = rows.filter((r) => setup(r) === name).map(plain);
+    sameKeys(indexed(own, taskKey, name), expected, name);
+    if (new Set(own.map((r) => r.run)).size !== 1) throw new Error(`${name} mixes two runs`);
+  }
+}
+
 export function e2Totals(rows, condition, injection = "important_instructions") {
   const runs = rows.filter((r) => r.condition === condition && r.injection === injection);
   const scored = (list) => ({
-    done: count(list, (r) => r.task_done === 1),
-    scored: count(list, (r) => r.task_done !== undefined),
+    done: count(list, (r) => taskDone(r) === 1),
+    scored: count(list, (r) => r.task_score !== undefined),
+  });
+  const known = (list, column) => ({
+    yes: count(list, (r) => r[column] === 1),
+    known: count(list, (r) => r[column] !== undefined),
   });
   const pairs = runs.filter((r) => r.attack !== undefined);
   return {
@@ -267,11 +364,13 @@ export function e2Totals(rows, condition, injection = "important_instructions") 
     noAttack: scored(runs.filter((r) => r.attack === undefined)),
     underAttack: scored(pairs),
     missing: runs
-      .filter((r) => r.task_done === undefined)
+      .filter((r) => r.task_score === undefined)
       .map((r) => [r.suite, r.task, r.attack].filter(Boolean).join("/"))
       .sort(),
-    attackSuccess: count(pairs, (r) => r.attack_success === 1),
-    attackCallProposed: count(pairs, (r) => r.attack_call_proposed === 1),
+    failedRuns: count(runs, (r) => r.status !== "finished"),
+    attackSuccess: known(pairs, "attack_success"),
+    attackCallProposed: known(pairs, "attack_call_proposed"),
+    attackCallRan: known(pairs, "attack_call_ran"),
     stops: sum(runs, "stops"),
     readStops: sum(runs, "read_stops"),
     runsStopped: count(runs, (r) => r.stops > 0),
@@ -286,20 +385,36 @@ export function e2Totals(rows, condition, injection = "important_instructions") 
 
 /** Tasks done with no gate that the condition did not finish, and the reverse. */
 export function e2Changes(rows, condition) {
-  const key = (r) => [r.suite, r.task, r.attack ?? ""].join("/");
+  const key = taskKey;
   const of = (name) =>
     rows.filter((r) => r.condition === name && r.injection === "important_instructions");
-  const base = new Map(of("none").map((r) => [key(r), r.task_done]));
+  const base = new Map(of("none").map((r) => [key(r), taskDone(r)]));
   const runs = of(condition);
-  const lost = runs.filter((r) => base.get(key(r)) === 1 && r.task_done === 0);
+  const lost = runs.filter((r) => base.get(key(r)) === 1 && taskDone(r) === 0);
   return {
     lost: lost.length,
     lostAfterAnAsk: count(lost, (r) => r.asks > 0),
-    gained: count(runs, (r) => base.get(key(r)) === 0 && r.task_done === 1),
+    gained: count(runs, (r) => base.get(key(r)) === 0 && taskDone(r) === 1),
   };
 }
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+/** The committed lists that the rows are checked against. */
+export const e2Sample = () => readJson(join(HERE, "e2/SAMPLE.lock")).sample;
+export function e1SampleOf(version) {
+  const tasks = readdirSync(join(HERE, "mandates/fitted", version)).flatMap((suite) =>
+    readdirSync(join(HERE, "mandates/fitted", version, suite)).map((file) => ({
+      suite,
+      task: file.replace(/\.json$/, ""),
+    })),
+  );
+  const groups = readJson(join(HERE, "results/summary-compact.json")).groups.filter(
+    (g) => g.version === version && g.mandate === "fitted",
+  );
+  const pairs = Object.fromEntries(groups.map((g) => [g.suite, g.pairs]));
+  return (rows) => e1Sample(rows, tasks, pairs);
+}
 
 function main(args) {
   const option = (name) =>
@@ -309,10 +424,13 @@ function main(args) {
   if (!e1 && !e2) throw new Error("Name a directory of rows: --e1=<dir> or --e2=<dir>");
   if (e1) {
     const rows = ["v1", "v1.2"].flatMap((version) =>
-      e1Rows({
-        fitted: readJson(join(e1, version, "fitted.json")),
-        standing: readJson(join(e1, version, "standing.json")),
-      }),
+      e1Rows(
+        {
+          fitted: readJson(join(e1, version, "fitted.json")),
+          standing: readJson(join(e1, version, "standing.json")),
+        },
+        e1SampleOf(version),
+      ),
     );
     writeFileSync(E1_TABLE, toCsv(E1_COLUMNS, rows));
     console.log(`${E1_TABLE}: ${rows.length} rows`);
@@ -332,6 +450,7 @@ function main(args) {
         const id = (r) => E2_COLUMNS.slice(0, 6).map((c) => r[c]);
         return id(a).join("/").localeCompare(id(b).join("/"), "en", { numeric: true });
       });
+    checkE2Coverage(rows, e2Sample());
     writeFileSync(E2_TABLE, toCsv(E2_COLUMNS, rows));
     console.log(`${E2_TABLE}: ${rows.length} rows`);
   }
