@@ -57,6 +57,7 @@
       h += '<div class="risk-head"><span class="risk-id">' + esc(r.id) + '</span><h3>' + esc(r.name) + '</h3><span class="status ' + esc(r.status) + '">' + esc(STATUS[r.status] || r.status) + '</span></div>';
       h += '<p class="risk-text"><span class="lbl">Risk</span>' + esc(r.risk) + '</p>';
       h += '<p><span class="lbl">Our answer</span>' + esc(r.answer) + '</p>';
+      if (r.seen) h += '<p><span class="lbl">What the run shows</span>' + esc(r.seen) + '</p>';
       if (r.gap) h += '<p class="gap">' + esc(r.gap) + '</p>';
       h += '<div><span class="lbl">Where</span>' + whereChips(r.where) + '</div>';
       if (r.trace) {
