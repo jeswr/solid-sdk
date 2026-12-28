@@ -4,7 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { digestOf } from "../src/core/canonical.js";
 import type { AnyMessage, JsonObject } from "../src/core/types.js";
@@ -31,6 +31,7 @@ import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { recordWait } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { type MessagePacket, packetDocumentDigest } from "../src/wire/message-packet.js";
 
 function required<T>(value: T | undefined): T {
@@ -383,7 +384,7 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
       purpose: PURPOSE,
     }),
   ).toEqual({ admitted: 1, refused: 0 });
-  return { rt, cast, start, store, create, claim, handler, issuer, clock, gates };
+  return { rt, cast, start, store, ledger, create, claim, handler, issuer, clock, gates };
 }
 
 it("releases nothing when the approval of an exact text ends while the record recovers (CORE-OUT-9a)", async () => {
@@ -436,8 +437,51 @@ it("releases nothing when the approval of an exact text ends while the record re
   expect(required(waited).gateRun).toBeLessThan(required(decisions[0]?.gateRun));
 });
 
+it.each([
+  ["go", "gate-decision"],
+  ["use of its approval", "approval-consumed"],
+])("releases an exact text and uses its approval in one write, and neither when the %s is lost (CORE-OUT-9a)", async (_, lost) => {
+  const { rt, cast, start, store, ledger, create, gates } = await runtimeFixture();
+  const conv = start.conversation as string;
+  const held = await rt.sendReceipt(conv, {
+    activity: "urn:test:activity",
+    outcome: "completed",
+    observed: { unusualField: "The private balance is 31400." },
+    final: false,
+  });
+  const { actionDigest } = required(held.pendingApproval);
+  const approval = await cast.approval("s", actionDigest, conv);
+  const id = String(decodeCompactPayload(approval).id);
+  const trace = new TraceRecorder();
+  Object.assign(gates, { sink: trace.sink("sam") });
+  const resumed = await create();
+  const before = Object.keys(store.load().outbox);
+  const rows = () => ledger.entries().map(({ record }) => record as JsonObject);
+  const append = ledger.append.bind(ledger);
+  let losses = 0;
+  const spy = vi.spyOn(ledger, "append").mockImplementation((record, ...rest) => {
+    if (
+      record.type === lost &&
+      (lost !== "gate-decision" || (record as JsonObject).outcome === "go")
+    ) {
+      losses++;
+      throw new Error("Fictional append failure");
+    }
+    return append(record, ...rest);
+  });
+  await expect(resumed.submitApproval(approval)).rejects.toThrow("Fictional append failure");
+  expect(losses).toBe(1);
+  expect(Object.keys(resumed["state"].outbox)).toEqual(before);
+  expect(resumed["state"].usedApprovals).not.toHaveProperty([id]);
+  expect(rows().filter(({ type }) => type === "approval-consumed")).toEqual([]);
+  expect(
+    trace.events().filter(({ part, kind }) => part === "outbound-gate" && kind === "decision"),
+  ).toMatchObject([{ outcome: "stop", reason: "record-unavailable" }]);
+  spy.mockRestore();
+});
+
 it("holds before the outbox, survives restart, approves exact text once, and preserves provenance", async () => {
-  const { rt, cast, start, store, create, claim } = await runtimeFixture();
+  const { rt, cast, start, store, ledger, create, claim } = await runtimeFixture();
   const conv = start.conversation as string;
   const before = Object.keys(store.load().outbox);
   const held = await rt.sendReceipt(conv, {
@@ -461,6 +505,9 @@ it("holds before the outbox, survives restart, approves exact text once, and pre
   const resumed = await create();
   const result = await resumed.submitApproval(approved);
   expect(result.outbound).toHaveLength(1);
+  const types = ledger.entries().map(({ record }) => record.type);
+  const used = types.lastIndexOf("approval-consumed");
+  expect(types.slice(used - 1, used + 1)).toEqual(["gate-decision", "approval-consumed"]);
   expect(await packetDocumentDigest(result.outbound[0]!.wire as MessagePacket, "jws")).toBe(
     pending.intent.parameters.messageDigest,
   );
