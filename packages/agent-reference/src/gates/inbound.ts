@@ -2049,20 +2049,73 @@ export class InboundGate {
   }
 
   /**
-   * Whether some statement of this kind could pass. Where the profile accepts no source or no
-   * method for it, none could, so the gate refuses and never asks for more (Decision
-   * Semantics 5.2). A derived answer needs no listed source: its rule and proof stand behind
-   * it. Without a source list the trust framework decides and may accept one.
+   * Whether some statement of this kind could pass (Decision Semantics 5.2, "Curability comes
+   * first"). The gate establishes it from its rules and never from the reason code: a reliance
+   * rule covers the kind and accepts a method, and enough sources are accepted now for the
+   * subject. Where nothing could pass, the gate refuses and never asks for more.
    */
-  curable(claimType: string): boolean {
-    const { claimSources, reliance } = this.deps.gate;
-    const rule = reliance?.rules.find((r) =>
+  curable(claimType: string, subject?: string, seen: readonly string[] = []): boolean {
+    if (seen.includes(claimType)) return false;
+    const { gate } = this.deps;
+    const rule = gate.reliance?.rules.find((r) =>
       r.claimType.endsWith(".*")
         ? claimType.startsWith(r.claimType.slice(0, -1))
         : r.claimType === claimType,
     );
-    if (rule?.methods.length === 0) return false;
-    return claimSources?.[claimType]?.length !== 0 || !!rule?.methods.includes("derived");
+    if (!rule?.methods.length) return false;
+    const path = [...seen, claimType];
+    if (rule.completeness && !this.curable(rule.completeness, subject, path)) return false;
+    if (this.enoughSources(claimType, subject, rule.corroboration)) return true;
+    if (!rule.methods.includes("derived")) return false;
+    // A derived answer needs no listed source of its own. Its inputs do, unless a proof, a
+    // deriver or a joint protocol the profile accepts stands behind it.
+    return !!gate.rules?.some(
+      (r) =>
+        r.output === claimType &&
+        (r.inputsFrom.every((input) => this.enoughSources(input, subject)) ||
+          [
+            ...(gate.acceptedProofs ?? []),
+            ...(gate.attestedDerivers ?? []),
+            ...(gate.acceptedJoint ?? []),
+            ...(gate.queryProofPolicies ?? []),
+          ].some((accepted) => accepted.rule === r.id)),
+    );
+  }
+
+  /** Whether as many sources as the rule asks for are accepted now for this kind and subject. */
+  private enoughSources(
+    claimType: string,
+    subject: string | undefined,
+    corroboration?: { readonly sources: number; readonly independent: boolean },
+  ): boolean {
+    const { claimSources, resolver, federation, reputation } = this.deps.gate;
+    const at = this.deps.now();
+    // The sender can bring what makes one of these accept a source: a register answer, a
+    // federation chain or a rating. Only the principal's block is final then.
+    const evidenced = !!(resolver?.readsAnswers || federation || reputation);
+    const listed = claimSources?.[claimType];
+    if (!listed && (evidenced || !resolver)) return true;
+    const accepted = (listed ?? resolver!.sourcesNamedFor(claimType, at)).filter((source) => {
+      const lookup = {
+        evaluator: this.deps.identity.actor,
+        source,
+        claimType,
+        ...(subject ? { subject } : {}),
+        at,
+      };
+      const { outcome } = resolver?.resolveSource(lookup) ?? this.deps.trust.assessSource(lookup);
+      return (
+        outcome === "accepted" ||
+        // A missing route means "cannot establish", not "no": another chain could reach the source.
+        outcome === "no-route" ||
+        (outcome !== "blocked" && evidenced) ||
+        // A rule for named subjects cannot answer until the subject is known.
+        (outcome === "unresolved" && !subject)
+      );
+    });
+    if (!corroboration?.independent) return accepted.length >= (corroboration?.sources ?? 1);
+    const controllers = accepted.flatMap((s) => this.deps.trust.data.controllers?.[s] ?? []);
+    return Math.min(accepted.length, new Set(controllers).size) >= corroboration.sources;
   }
 
   /** Whether the profile requires this kind for the operation. */
@@ -2079,7 +2132,7 @@ export class InboundGate {
    * incurable kind first: `undefined` never means that the statement passed. */
   requiredFailure(c: Claim, reason: string, operation?: string): string | undefined {
     const needed = this.needs(operation, c.claimType);
-    if (needed && !this.curable(c.claimType)) return undefined;
+    if (needed && !this.curable(c.claimType, c.subject)) return undefined;
     if (this.deps.gate.statedConfidence && reason === "confidence-too-low")
       return "A source confidence measurement with an accepted calibration method meeting this task’s threshold is required.";
     if (
@@ -3552,7 +3605,7 @@ export class InboundGate {
           const incurable =
             !!r.claim &&
             this.needs(opts.operation, r.claim.claimType) &&
-            !this.curable(r.claim.claimType);
+            !this.curable(r.claim.claimType, r.claim.subject);
           this.decisionEvent(
             reference || incurable
               ? "refuse"
@@ -4435,12 +4488,12 @@ export class Admission {
     // "Curability comes first": one needed kind that no statement could cover decides. The
     // operation needs its kinds whether or not they arrived. An agreed disclosure, or a kind
     // already covered by earlier evidence, counts once a statement of it arrives and fails.
-    const hopeless = required.filter((kind) => !this.gate.curable(kind));
+    const hopeless = required.filter((kind) => !this.gate.curable(kind, subject));
     const failedHopeless = [...this.claimCache.values()].find(
       ({ claim }) =>
         claim &&
         !freshClaims.has(claim) &&
-        !this.gate.curable(claim.claimType) &&
+        !this.gate.curable(claim.claimType, claim.subject) &&
         (required.includes(claim.claimType) ||
           (agreementDisclosure(claim.claimType) && this.gate.needs(disclosure, claim.claimType))),
     )?.claim;
@@ -4458,7 +4511,8 @@ export class Admission {
             : letterFor(kind)
               ? "structured-form-required"
               : "evidence-missing")) as ReasonCode;
-        const detail = `No statement of the kind ${kind} would be accepted here, so the request cannot go ahead.`;
+        const block = blocked.get(kind)?.detail;
+        const detail = `No statement of the kind ${kind} would be accepted here, so the request cannot go ahead.${block ? ` ${block}` : ""}`;
         this.gate.verdictEvent("fitness", "fail", detail, {
           reason,
           refs: this.coverageRefs(missing.length ? missing : [kind]),

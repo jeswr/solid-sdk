@@ -23,6 +23,7 @@ import {
   factProvenance,
   type GateContext,
   GateMemory,
+  type RelianceRule,
 } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
@@ -105,6 +106,13 @@ async function fixture(
             precedence: { sources: [ISSUER], freshness: "newer-first" },
           }),
         },
+        ...claims.slice(1).map((claimType) => ({
+          id: `urn:test:fitness:${claimType}`,
+          claimType,
+          methods: ["recorded-by-authority" as const],
+          maxAgeDays: 30,
+          text: "Require the accepted assessor's recent record.",
+        })),
         {
           id: "urn:test:letter-fitness",
           claimType: "unstructured-content",
@@ -487,16 +495,50 @@ it.each([
   expect(f.memory.facts.size).toBe(0);
 });
 
-it("still asks for a derived answer, which needs no listed source", async () => {
+it.each([
+  { rule: "with inputs from an accepted source", from: "unstructured-content", asks: true },
+  { rule: "with inputs no accepted source states", from: "unsourced-reading", asks: false },
+  { rule: "missing", from: undefined, asks: false },
+])("asks for a derived answer only where one could pass: rule $rule", async ({ from, asks }) => {
   const f = await fixture();
   f.sources.assessment = [];
   for (const rule of f.gate.reliance?.rules ?? [])
     if (rule.claimType === "assessment") Object.assign(rule, { methods: ["derived"] });
-  expect(await messageAdmission(f, [])).toMatchObject({
-    ok: false,
-    reason: "evidence-missing",
-    askMore: true,
-  });
+  if (from)
+    Object.assign(f.gate, {
+      rules: [{ id: "urn:test:derivation", output: "assessment", inputsFrom: [from] }],
+    });
+  const result = await messageAdmission(f, []);
+  expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
+  expect("askMore" in result).toBe(asks);
+  expect(f.recorder.events().at(-1)?.outcome).toBe(asks ? "ask-more" : "refuse");
+});
+
+it.each([
+  "listed issuer the trust rules do not accept",
+  "no reliance rule",
+  "no completeness source",
+  "too few sources",
+  "register that may still accept the issuer",
+] as const)("decides from its rules whether a missing kind could be supplied: %s", async (variant) => {
+  const f = await fixture();
+  const rules = f.gate.reliance!.rules as RelianceRule[];
+  const rule = rules.find(({ claimType }) => claimType === "assessment")!;
+  if (variant === "listed issuer the trust rules do not accept")
+    f.sources.assessment = ["urn:test:stranger"];
+  if (variant === "no reliance rule") rules.splice(rules.indexOf(rule), 1);
+  if (variant === "no completeness source")
+    Object.assign(rule, { completeness: "assessment.completeness" });
+  if (variant === "too few sources")
+    Object.assign(rule, { corroboration: { sources: 2, independent: false } });
+  const asks = variant === "register that may still accept the issuer";
+  if (asks) {
+    f.sources.assessment = ["urn:test:stranger"];
+    Object.assign(f.gate, { federation: { policy: {}, resolveSource: () => undefined } });
+  }
+  const result = await messageAdmission(f, []);
+  expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
+  expect("askMore" in result).toBe(asks);
 });
 
 it("refuses when no method is accepted for a needed kind", async () => {
@@ -600,12 +642,14 @@ it.each(
       : (party ?? "own-list policy is unavailable");
 
   if (direction === "inbound") {
-    expect(await messageAdmission(f, [])).toMatchObject({
+    const result = await messageAdmission(f, []);
+    expect(result).toMatchObject({
       ok: false,
-      askMore: true,
       reason: "source-not-authoritative",
       detail: expect.stringContaining(detail),
     });
+    // While the principal blocks the only issuer or its register, no new statement could pass.
+    expect("askMore" in result).toBe(party === undefined);
   } else {
     expect(release()).toMatchObject({
       outcome: "stop",
@@ -835,7 +879,8 @@ it.each([
     });
   if (admission === "legacy") {
     ownList.push({ party, tasks: [], block: true });
-    await expectMissingProvenance(f);
+    // With the party blocked, too few sources are left for a new statement to pass.
+    await expectMissingProvenance(f, false);
     ownList.pop();
     expect(await messageAdmission(f, [assessment, corroboration])).toMatchObject({ ok: true });
     expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
@@ -900,10 +945,14 @@ function removeProvenanceVersion(memory: GateMemory): void {
     .map(({ provenanceVersion: _version, ...item }) => ({ ...item, authorities: [] }));
 }
 
-async function expectMissingProvenance(f: Awaited<ReturnType<typeof fixture>>): Promise<void> {
-  expect(await messageAdmission(f, [])).toMatchObject({
+async function expectMissingProvenance(
+  f: Awaited<ReturnType<typeof fixture>>,
+  curable = true,
+): Promise<void> {
+  const result = await messageAdmission(f, []);
+  expect("askMore" in result).toBe(curable);
+  expect(result).toMatchObject({
     ok: false,
-    askMore: true,
     reason: "source-not-authoritative",
     detail: expect.stringContaining("Retained evidence authority provenance is missing."),
   });
@@ -1609,10 +1658,15 @@ it("binds coverage to the explicitly referenced item's subject, with explicit su
 
 it("asks for the required claim and accepted sources/methods, keeps failed evidence outside context, and admits only a cured retry", async () => {
   for (const reason of ["method-not-accepted", "stale-data", "source-not-authoritative"]) {
-    const f = await fixture();
+    const other = "urn:test:other-assessor";
+    const f = await fixture(["assessment"], false, [], undefined, {
+      id: other,
+      key: await testKey(other),
+      claim: "assessment",
+    });
     if (reason === "method-not-accepted") f.claim.method = "self-reported";
     if (reason === "stale-data") f.claim.asOf = "2025-01-01T00:00:00.000Z";
-    if (reason === "source-not-authoritative") f.sources.assessment = ["urn:test:other-assessor"];
+    if (reason === "source-not-authoritative") f.sources.assessment = [other];
     const opts = { task: "urn:test:task", operation: OP, purpose: PURPOSE };
     const bad = { jws: await signClaim(f.key, f.claim) };
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1680,8 +1734,13 @@ it.each([
   "other",
   "structured",
 ] as const)("uses the issuer of admitted prose to request structured evidence (%s)", async (variant) => {
-  const f = await fixture();
-  if (variant === "other") f.sources.assessment = ["urn:test:another-assessor"];
+  const other = "urn:test:another-assessor";
+  const f = await fixture(["assessment"], false, [], undefined, {
+    id: other,
+    key: await testKey(other),
+    claim: "assessment",
+  });
+  if (variant === "other") f.sources.assessment = [other];
   const content = {
     ...f.claim,
     id: "urn:test:assessor-letter",
