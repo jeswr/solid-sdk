@@ -1096,6 +1096,64 @@ describe("fault generator and record-only checker", () => {
     step(ledger, 0, String(altered.termsDigest), { approve: false });
     expect(judged(ledger, 1, "propose", altered)).toBe("cannot-tell");
   });
+  it("goes by the ledger's order, not its times, where the sender recorded the message", () => {
+    const id = "urn:message:sent";
+    const revoked = { type: "mandate-revoked", digest: "sha-256:old" };
+    const granted = { type: "grant", kind: "owner-mandate", digest: "sha-256:new" };
+    const out = { type: "message-out", id };
+    const sent = (...steps: [Parameters<MemoryLedger["append"]>[0], string][]) => {
+      const [a, b] = records();
+      const ledger = new MemoryLedger();
+      for (const [record, at] of steps) ledger.append(record, at);
+      a.entries = ledger.entries();
+      const message = { id, from: { actor: a.actor }, createdAt: minute(1), body: {} };
+      const jws = `e30.${Buffer.from(JSON.stringify(message)).toString("base64url")}.fixture`;
+      b.messages = [{ direction: "in", jws }];
+      const attribution = whoWasAtFault(a, b);
+      return "clause" in attribution ? attribution.clause : "cannot-tell";
+    };
+    // The clock was put back after the send, so the later withdrawal carries an earlier time.
+    const early = "2026-11-13T09:00:59.000Z";
+    expect(sent([out, minute(1)], [revoked, early], [granted, minute(2)])).toBe("cannot-tell");
+    expect(sent([out, minute(1)], [revoked, early])).toBe("cannot-tell");
+    // And put back before the send: the withdrawal came first, whatever its time says.
+    expect(sent([revoked, minute(2)], [out, minute(1)])).toBe("CORE-OUT-10");
+    expect(sent([revoked, minute(2)], [granted, minute(3)], [out, minute(1)])).toBe("cannot-tell");
+    // Without the sender's entry the times decide, and one instant does not show an order.
+    expect(sent([revoked, minute(0)])).toBe("CORE-OUT-10");
+    expect(sent([revoked, minute(1)])).toBe("cannot-tell");
+  });
+  it.each([
+    "accept",
+    "propose",
+  ] as const)("lets no permit of another round stand in for the approval that the %s was bound to", (kind) => {
+    const [approved, permitted] = ["sha-256:first", "sha-256:second"];
+    const intentDigest = digestOf({
+      ...fixture().proposal,
+      parameters: { termsDigest: approved },
+    });
+    const sending = (approvalBinding?: JsonObject) => {
+      const ledger = new MemoryLedger();
+      step(ledger, 0, permitted, { approve: false });
+      step(ledger, 1, approved);
+      const id = "urn:message:sent";
+      ledger.append(
+        { type: "message-out", id, ...(approvalBinding ? { approvalBinding } : {}) },
+        minute(2),
+      );
+      return judged(ledger, 2, kind, { termsDigest: permitted }, id);
+    };
+    const binding = {
+      approval: "urn:approval:1",
+      approvals: ["urn:approval:1"],
+      intentDigest,
+      termsDigest: approved,
+      message: "urn:message:sent",
+    };
+    expect(sending(binding)).toBe(changed);
+    // Released under no approval, the message rests on the permit.
+    expect(sending()).toBe("cannot-tell");
+  });
   it("orders withdrawals and signed acceptances by time as well", () => {
     const [a, b] = records();
     const wire = (value: unknown) =>

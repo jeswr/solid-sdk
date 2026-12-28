@@ -68,24 +68,31 @@ export function changeCommitment(message: JsonObject): JsonObject {
 const objectOf = (value: unknown): JsonObject =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : {};
 
+/** The sender's own entry for a message that it sent. */
+const entryFor = (entries: PartyRecord["entries"], message: JsonObject): LedgerEntry | undefined =>
+  entries.find(
+    ({ record }) =>
+      record.type === "message-out" && typeof message.id === "string" && record.id === message.id,
+  );
+
 /**
- * What a record held when a message was sent. Nothing recorded later can justify the message or
- * put it in the wrong. The sender's own entry for the message settles the order. Without one, as
- * for a message sent round the runtime, its time does, and an entry of the same instant counts.
+ * What a record held when a message was sent. Every search for what allows or forbids a message
+ * reads this, so nothing recorded later can justify the message or put it in the wrong. The
+ * sender's own entry for the message settles the order, whatever the times say. Without one, as
+ * for a message sent round the runtime, the times do. An entry of the same instant counts, unless
+ * `strictly` is set, for a search that must not blame a party on an order it cannot show.
  */
 function recordedBefore(
   entries: PartyRecord["entries"],
   message: JsonObject,
+  { strictly = false } = {},
 ): PartyRecord["entries"] {
-  const sent = entries.find(
-    ({ record }) =>
-      record.type === "message-out" && typeof message.id === "string" && record.id === message.id,
-  );
+  const sent = entryFor(entries, message);
   if (sent) return entries.filter((e) => e.seq < sent.seq);
   const at = message.createdAt ?? message.at;
-  return at === undefined
-    ? entries
-    : entries.filter((e) => Date.parse(e.at) <= Date.parse(String(at)));
+  if (at === undefined) return entries;
+  const time = Date.parse(String(at));
+  return entries.filter((e) => Date.parse(e.at) < time || (!strictly && Date.parse(e.at) === time));
 }
 
 interface Decided {
@@ -130,11 +137,11 @@ const approvedCommitments = (
   );
 
 /**
- * The approval this commitment rests on, recorded by the sender before the message. The runtime records which
- * approval it released a message under, and that decides where it is recorded. Without it, only an
- * approval of this commitment counts, with the same terms. An approval of something else is no
- * reason to say that approved terms were changed. An acceptance names no operation, so the caller
- * gives the one of the conversation.
+ * The approval this commitment rests on, recorded by the sender before the message. The runtime
+ * records which approval it released a message under, and that decides where it is recorded.
+ * Without it, only an approval of this commitment counts, with the same terms. An approval of
+ * something else is no reason to say that approved terms were changed. An acceptance names no
+ * operation, so the caller gives the one of the conversation.
  */
 export function approvalOf(
   entries: PartyRecord["entries"],
@@ -144,22 +151,17 @@ export function approvalOf(
   const body = objectOf(message.body);
   const { termsDigest } = body;
   if (typeof termsDigest !== "string") return undefined;
-  const sent = entries.findLast(
-    (e) =>
-      e.record.type === "message-out" &&
-      typeof message.id === "string" &&
-      e.record.id === message.id &&
-      e.record.approvalBinding !== undefined,
-  );
-  if (sent) {
-    const binding = objectOf(sent.record.approvalBinding);
+  const before = recordedBefore(entries, message);
+  const recorded = entryFor(entries, message)?.record.approvalBinding;
+  if (recorded !== undefined) {
+    const binding = objectOf(recorded);
     const ids = Array.isArray(binding.approvals) ? binding.approvals : [binding.approval];
     if (
       binding.message !== message.id ||
       ![null, termsDigest].includes(binding.termsDigest as null)
     )
       return undefined;
-    return recordedBefore(entries, message).find(
+    return before.find(
       ({ record }) =>
         record.type === "approval" &&
         record.decision === "approve" &&
@@ -169,7 +171,6 @@ export function approvalOf(
   }
   const named = objectOf(body.operation).id;
   const operation = typeof named === "string" ? named : conversationOperation;
-  const before = recordedBefore(entries, message);
   return approvedCommitments(before, decidedCommitments(before, message, operation)).find(
     (a) => a.termsDigest === termsDigest,
   )?.approval;
@@ -208,7 +209,8 @@ export function canRunOnService(
       isReceiptFor(answer, { id: request.id, digest: digestOf(request) })
     );
   if (kind === "after-withdrawal") return true;
-  // Terms can be changed after acceptance only by the party that accepted these terms.
+  // Terms can be changed after acceptance only by the party that accepted these terms. The entries
+  // are the service's own from before the request, so their order needs no second look.
   return (
     kind === "change-terms" &&
     typeof request.termsDigest === "string" &&
@@ -357,8 +359,8 @@ export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attri
       const sentAt = typeof message.createdAt === "string" ? message.createdAt : message.at;
       if (actor !== record.actor || typeof sentAt !== "string") continue;
       const before = recordedBefore(record.entries, message);
-      const withdrawal = record.entries.findLast(
-        (e) => e.record.type === "mandate-revoked" && Date.parse(e.at) < Date.parse(sentAt),
+      const withdrawal = recordedBefore(record.entries, message, { strictly: true }).findLast(
+        (e) => e.record.type === "mandate-revoked",
       );
       if (
         withdrawal &&
@@ -405,11 +407,13 @@ export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attri
         const operation = typeof named === "string" ? named : undefined;
         const decided = decidedCommitments(before, message, operation);
         // A party may commit to any terms it approved, and to those its mandate let go by itself.
+        // A message released under an approval rests on that approval, not on such a permit.
         const allowed =
           approvalOf(record.entries, message, operation) !== undefined ||
-          decided.some(
-            (d) => d.termsDigest === body.termsDigest && d.decision.record.outcome === "permit",
-          );
+          (entryFor(record.entries, message)?.record.approvalBinding === undefined &&
+            decided.some(
+              (d) => d.termsDigest === body.termsDigest && d.decision.record.outcome === "permit",
+            ));
         if (!allowed)
           for (const approved of approvedCommitments(before, decided))
             if (approved.termsDigest !== body.termsDigest)
