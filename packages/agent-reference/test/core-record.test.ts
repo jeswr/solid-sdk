@@ -870,7 +870,16 @@ describe("checkCoreRecord", () => {
       "CORE-E-4 decision-missing",
       "CORE-R-1 result-unmatched",
     ]);
-    expect(problems([entry("result", { result: "not taken" })])).toEqual(R1("result-unmatched"));
+    const alone = entry("result", { result: "not taken" });
+    expect(problems([alone])).toEqual(R1("result-unmatched"));
+    // Each decision has one such result at the most, and a hold has none.
+    expect(problems([...held(none), alone])).toEqual(R1("result-unmatched"));
+    const stop = [question("s", failed), stopped(["s"])];
+    expect(problems([...stop, alone])).toEqual([]);
+    expect(problems([...stop, alone, alone])).toEqual(R1("result-unmatched"));
+    expect(problems([...inOrder("q1", "hold", "request"), alone])).toEqual(
+      R1("hold-open", "result-unmatched"),
+    );
   });
 
   it("says of each clause whether the record tests it", () => {
@@ -992,6 +1001,16 @@ describe("verifyCoreRecord", () => {
     ["runs", ["intended", "check", "go", "started", "completed"], []],
     ["is refused by the other side", ["check", "go", "started", "not-executed"], []],
     ["is settled later", ["check", "go", "started", "uncertain", "completed"], []],
+    [
+      "is tried again after a new decision",
+      ["check", "go", "started", "uncertain", "check", "go", "started", "completed"],
+      [],
+    ],
+    [
+      "is tried again without one",
+      ["check", "go", "started", "uncertain", "started", "completed"],
+      ["CORE-E-4 decision-missing", "CORE-R-1 result-unmatched"],
+    ],
     ["is released and never starts", ["intended", "check", "go", "not-executed"], []],
     ["is stopped", ["intended", "failed", "stop", "not-executed"], []],
     [
@@ -1032,6 +1051,25 @@ describe("verifyCoreRecord", () => {
     const steps = [...decided.slice(0, -1), other, go, sent, queued] as LedgerRecord[];
     expect(verify(steps).findings).toEqual([]);
     expect(verify([...decided, other, outcome]).clauses["CORE-E-4"]).toBe("fails");
+  });
+
+  it("reads a record that an older version began, and what a newer one added to it", () => {
+    const old = ledger();
+    const { messageId: _, messageDigest: __, ...rest } = says;
+    const later = { ...rest, messageId: "urn:example:m2", messageDigest: "sha-256:m2" };
+    const row = { ...later, check: "limits-approval" };
+    const pass = { ...row, type: "gate-check", verdict: "pass" };
+    const added = [
+      { ...row, type: "message-out", id: later.messageId, digest: "sha-256:another-form" },
+      pass,
+      { ...row, type: "gate-decision", outcome: "go", checks: [digestOf(pass as never)] },
+      { ...row, type: "activity", id: later.messageId, status: "started" },
+      { ...row, type: "outcome", activity: later.messageId, conclusion: "queued" },
+    ] as unknown as LedgerRecord[];
+    expect(verify(added).findings).toEqual([]);
+    expect(verify([...old, ...added]).findings).toEqual([]);
+    const missing = verify([...old.filter(({ type }) => type !== "message-out"), ...added]);
+    expect(missing.findings.map(({ problem }) => problem)).toContain("action-missing");
   });
 
   it("reads the digest a person was asked about beside the message that is held", () => {
