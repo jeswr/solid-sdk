@@ -15,6 +15,10 @@ Revised 17 December 2026: the changes of 15 December 2026 to `mandate-signed` an
 `mandate-credential` are version 0.2 of each profile, as each section now says. Version 0.1,
 the pinned text, is unchanged.
 
+Revised 28 December 2026: under version 0.2 of `mandate-signed`, a mandate can name a status
+key, which signs its status answers so that the principal's own key need not. Version 0.2 had
+not been registered, so its number is unchanged. Version 0.1 is not affected.
+
 **Question: may this agent do this for this person?**
 
 ## What this layer decides
@@ -86,10 +90,11 @@ step-up authorization.
 ### `mandate-signed`
 
 *Versions.* The form of a status answer, and the rule for a mandate that names no place to
-check status, added on 15 December 2026 are version 0.2 of `mandate-signed`. Version 0.1 is
-the text its registry entry pins (`ans:definedAt`), and it is unchanged (CORE-L-15): a
-configuration that selects version 0.1 is not bound by them. Version 0.2 has no description
-in the registry on 17 December 2026, so it cannot yet be selected.
+check status, added on 15 December 2026, and the status key, added on 28 December 2026, are
+version 0.2 of `mandate-signed`. Version 0.1 is the text its registry entry pins
+(`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1
+is not bound by them. Version 0.2 has no description in the registry on 28 December 2026, so
+it cannot yet be selected.
 
 The mandate is an ODRL policy, signed as a JWS with a key the principal controls. It names
 the agent by its key thumbprint (AU-3), lists permissions and prohibitions, and marks the
@@ -126,16 +131,44 @@ that action (CORE-OUT-7, CORE-OUT-8).
 The receiver checks the identity provider through its trust framework profile, like any other
 source: is this provider accepted for attesting approvals at this level.
 
-**Status.** A mandate ends at its end date. To end it sooner the principal signs a
-withdrawal, which the agent's own gate obeys at once (CORE-OUT-10) and which is published
-where the mandate says status can be checked. The mandate names that place. A status
-answer is a statement the principal has signed, verified with the key that the mandate's
-own signature verifies with. It names the mandate by digest, says whether the mandate is
-withdrawn, and states the time it was made and the time it expires. A withdrawn mandate does not come back: the
+**Status.** A mandate ends at its end date. To end it sooner the principal withdraws it with a
+signed withdrawal, which the agent's own gate obeys at once (CORE-OUT-10) and which is
+published where the mandate says status can be checked. The mandate names that place. A status
+answer is a signed statement. It names the mandate by digest, says whether the mandate is
+withdrawn, and states the time it was made and the time it expires. A withdrawal is a status
+answer that says the mandate is withdrawn. A withdrawn mandate does not come back: the
 principal signs a new one. A receiver checks status before any action with lasting
 effect, and AU-7a says how fresh the answer must be. A mandate that names no place to
 check status cannot be shown to be in force: for an action with lasting effect the check
 gives `indeterminate` (`lookup-failed`).
+
+**The status key.** AU-7a asks for a new answer for each action with lasting effect, and the
+principal is not always there to sign one. A passkey, for example, signs only when its owner is
+present. So the mandate SHOULD name a status key: a public key, given in full in the mandate,
+that signs status answers for this mandate. The principal chooses who holds it, such as a
+service that is always online. These rules hold.
+
+- A status answer is verified with the status key that the mandate names, or with the key that
+  the mandate's own signature verifies with. A statement signed with any other key is not a
+  status answer for that mandate. A mandate that names no status key leaves only the second.
+- The mandate is what makes the status key count. A checker takes the key from the mandate
+  after verifying the mandate's signature, and from nowhere else. To change the key, the
+  principal withdraws the mandate and signs a new one.
+- A signature by the status key MUST NOT be accepted for anything except a status answer about
+  a mandate that names it. It cannot sign, widen or extend a mandate, approve an action, or
+  bring back a mandate that was withdrawn.
+- A withdrawal signed with either key counts, whatever the other key signs afterwards.
+- The status key MUST NOT be the agent's key, because an agent that answered for itself could
+  hide its own withdrawal. A checker refuses such a mandate with `representation-invalid`. For
+  the same reason the holder of the status key SHOULD be independent of the agent's operator.
+
+Whoever holds the status key can say that a mandate is in force after the principal asked for it
+to be withdrawn, until the mandate's end date. The principal can still sign a withdrawal with
+their own key and hand it to the agent and to receivers directly. The holder can also withdraw a
+mandate unasked, which stops the agent and gives it no power, and it sees when a mandate's status
+is checked. How the holder knows that a request to withdraw comes from the principal is
+settled between the two. It should not need the principal's signing key, so that a principal who
+has lost that key can still withdraw.
 
 **What it reveals.** The whole mandate is shown to each receiver. A principal who does not
 want a lender to see that the agent may also deal with other lenders needs one mandate per
