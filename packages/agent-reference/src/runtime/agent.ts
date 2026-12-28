@@ -185,7 +185,7 @@ import {
 } from "../gates/outbound.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
-import { rulesOut } from "../gates/ruled-out.js";
+import { endsRun, rulesOut } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
   DATASET_QUERY_OPERATION,
@@ -1031,6 +1031,8 @@ export class AgentRuntime {
           )
             throw new Error(`A gate run cannot end in ${event.outcome} over a blocking verdict`);
         }
+        if (event.kind === "check" && run?.verdicts.some((v) => endsRun(event.part, v.verdict)))
+          throw new Error("A gate run cannot check anything after a hold");
         if (options.retainApprovalPrompts && event.actionDigest) {
           if (event.part === "outbound-gate" && event.kind === "decision")
             this.approvalQuestions.delete(event.actionDigest);

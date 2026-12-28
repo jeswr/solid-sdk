@@ -6,7 +6,7 @@
  * (CORE-C-1d), and it never goes ahead over a verdict that should have stopped it or asked
  * (CORE-C-2, CORE-C-3a). The scenario runner applies this before it writes a trace.
  */
-import { rulesOut } from "../gates/ruled-out.js";
+import { endsRun, rulesOut } from "../gates/ruled-out.js";
 import type { TraceEvent } from "../trace/types.js";
 
 type GateEvent = Pick<
@@ -100,6 +100,8 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
     }
     const check = event.check ?? "";
     if (run.refused) problems.push(`${at}: ${name} checks ${check} after integrity failed`);
+    if (run.verdicts.some(({ verdict }) => endsRun(part, verdict)))
+      problems.push(`${at}: ${name} checks ${check} after a hold`);
     run.verdicts.push({
       check,
       verdict: event.verdict ?? "",

@@ -9,10 +9,10 @@
 const ITEM_CHECKS: ReadonlySet<string> = new Set(["source", "terms", "fitness"]);
 
 /**
- * The candidate reasons of section 5.2. Another statement from the sender may cure such a failure,
- * and only the gate's own rules say whether one would, so these guards leave it to the gate.
+ * The candidate reasons of section 5.2, for an item. Another statement from the sender may cure
+ * such a failure, and only the gate's own rules say whether one would.
  * `missing-context` is not here, because it is a candidate only where the reliance check found a
- * qualifier missing. That is an item's failure, which these guards already leave to the gate.
+ * qualifier missing.
  */
 export const CANDIDATE_REASONS: ReadonlySet<string> = new Set([
   "source-unknown",
@@ -36,6 +36,11 @@ const RULED_OUT: Readonly<Record<string, readonly string[]>> = {
   "inbound-gate ask-more": ["fail", "indeterminate", "ask-principal"],
 };
 
+/** An inbound verdict that holds the message ends its run: no check follows it (CORE-C-3a). */
+export function endsRun(part: string, verdict: string | undefined): boolean {
+  return part === "inbound-gate" && verdict === "ask-principal";
+}
+
 /** Whether a gate run that holds this verdict must not end in this outcome. */
 export function rulesOut(
   part: string,
@@ -54,12 +59,13 @@ export function rulesOut(
   if (outcome === "go" || outcome === "admit")
     return verdict !== "pass" && verdict !== "not-applicable" && !itemLeftOut;
   // A message that the sender could still cure is an ask for more, not a refusal (CORE-C-3).
-  // Nothing cures a message whose integrity did not pass.
+  // Outside the item checks the gate asks again over one failure only: a mandate that another
+  // mandate credential could widen (CORE-IN-7). A candidate reason says nothing more there.
   const mayBeCured =
     part === "inbound-gate" &&
     failed &&
-    check !== "integrity" &&
-    CANDIDATE_REASONS.has(reason ?? "");
+    check === "authority" &&
+    reason === "representation-out-of-scope";
   return (
     !itemLeftOut && !mayBeCured && (RULED_OUT[`${part} ${outcome}`] ?? []).includes(verdict ?? "")
   );

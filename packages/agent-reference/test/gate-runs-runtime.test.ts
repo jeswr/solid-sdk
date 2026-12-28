@@ -145,16 +145,24 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     sink.emit(decision("inbound-gate", "admit"));
     expect(gateRunProblems(trace.events())).toEqual([]);
   });
-  // It used to throw, so the hold was lost and the sender's retry was taken for a duplicate.
-  it.each([
-    ["source", "fail"],
-    ["terms", "indeterminate"],
-    ["fitness", "ask-more"],
-  ])("a message can be held for a decision when an item's %s gave %s", async (check, given) => {
+  it("holds a message for a decision when one of its items failed the source check", async () => {
     const { sink, trace } = await sinkFixture();
-    const item = verdict("inbound-gate", given, check);
-    const hold = verdict("inbound-gate", "ask-principal", "authority");
-    for (const event of check === "source" ? [item, hold] : [hold, item]) sink.emit(event);
+    sink.emit(verdict("inbound-gate", "fail", "source"));
+    sink.emit(verdict("inbound-gate", "ask-principal", "authority"));
+    sink.emit(decision("inbound-gate", "ask-principal"));
+    expect(gateRunProblems(trace.events())).toEqual([]);
+  });
+  // CORE-C-3a: a hold ends the run, so the checks after it wait for the answer.
+  it.each([
+    ["terms", "indeterminate"],
+    ["terms", "fail"],
+    ["fitness", "pass"],
+  ])("does not record %s %s after a hold", async (check, given) => {
+    const { sink, trace, ledger } = await sinkFixture();
+    sink.emit(verdict("inbound-gate", "ask-principal", "authority"));
+    const recorded = ledger.entries().length;
+    expect(() => sink.emit(verdict("inbound-gate", given, check))).toThrow(/after a hold/);
+    expect(ledger.entries()).toHaveLength(recorded);
     sink.emit(decision("inbound-gate", "ask-principal"));
     expect(gateRunProblems(trace.events())).toEqual([]);
   });
@@ -162,7 +170,6 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
   it.each([
     ["ask-more", "assurance-insufficient"],
     ["fail", "representation-out-of-scope"],
-    ["indeterminate", "stale-data"],
   ])("a message can be held when its %s with %s is one the sender could cure", async (given, reason) => {
     const { sink, trace } = await sinkFixture();
     sink.emit({
@@ -172,6 +179,18 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     sink.emit(verdict("inbound-gate", "ask-principal", "authority"));
     sink.emit(decision("inbound-gate", "ask-principal"));
     expect(gateRunProblems(trace.events())).toEqual([]);
+  });
+  it.each([
+    ["fail", "stale-data"],
+    ["indeterminate", "stale-data"],
+    ["indeterminate", "representation-missing"],
+  ])("cannot hold or ask over an authority %s with %s", async (given, reason) => {
+    for (const outcome of ["ask-principal", "ask-more"] as const) {
+      const { sink } = await sinkFixture();
+      sink.emit({ ...verdict("inbound-gate", given, "authority"), reason } as TraceEventInput);
+      sink.emit(verdict("inbound-gate", outcome, "authority"));
+      expect(() => sink.emit(decision("inbound-gate", outcome))).toThrow(/over a blocking/);
+    }
   });
   it("gives an approved message with no action stage its own run", async () => {
     // It used to join a run that an earlier evaluation left open, and cite that one's checks.

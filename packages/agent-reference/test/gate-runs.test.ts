@@ -167,19 +167,24 @@ describe("the rules for a gate run", () => {
     const hold = into("authority", "ask-principal");
     const askMore = into("authority", "ask-more");
     expect(ends("ask-principal", askMore, hold)).toEqual([]);
-    expect(ends("ask-principal", hold, into("fitness", "ask-more"))).toEqual([]);
+    expect(ends("ask-principal", hold, into("fitness", "ask-more"))).toEqual([
+      "event 1: a inbound-gate run 1 checks fitness after a hold",
+    ]);
+    expect(ends("refuse", hold, into("terms", "fail"))).toHaveLength(1);
     expect(ends("ask-more", askMore)).toEqual([]);
     expect(ends("ask-more", askMore, hold)).toHaveLength(1);
     expect(ends("refuse", askMore, hold)).toEqual([]);
     for (const verdict of ["fail", "indeterminate"]) {
       const curable = into("authority", verdict, 1, "representation-out-of-scope");
       const refused = into("authority", verdict, 1, "representation-invalid");
-      // A candidate reason says nothing about a message whose integrity did not pass.
+      // A candidate reason cures an item. It says nothing about the message as a whole.
+      const stale = into("authority", verdict, 1, "stale-data");
       const integrity = into("integrity", verdict, 1, "stale-data");
       for (const outcome of ["ask-principal", "ask-more"]) {
         const asked = outcome === "ask-more" ? askMore : hold;
         expect(ends(outcome, curable, asked)).toEqual([]);
         expect(ends(outcome, refused, asked)).toHaveLength(1);
+        expect(ends(outcome, stale, asked)).toHaveLength(1);
         expect(ends(outcome, integrity)).toHaveLength(1);
       }
     }
