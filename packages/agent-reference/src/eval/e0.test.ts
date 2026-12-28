@@ -397,11 +397,11 @@ function records(): [PartyRecord, PartyRecord] {
     { party: "urn:party:birch", actor: "urn:actor:birch", entries: [], messages: [] },
   ];
 }
+const ADAPTER = "urn:e0:adapter";
 describe("effects that were seen to run", () => {
-  const Adapter = "urn:e0:adapter";
   const seen = () => {
     const x = fixture();
-    const executed = executedAction(x.proposal, Adapter, x.proposal.parameters);
+    const executed = executedAction(x.proposal, ADAPTER, x.proposal.parameters);
     const permit = {
       ...x.decision.authorisation,
       action: executed,
@@ -424,7 +424,7 @@ describe("effects that were seen to run", () => {
     const { effectAdapter: _, ...bare } = x.executed;
     for (const executed of [
       executedAction(bare, "urn:e0:other-adapter", bare.parameters),
-      executedAction(bare, Adapter, { changed: true }),
+      executedAction(bare, ADAPTER, { changed: true }),
     ])
       expect(executionReadings({ ...x, executed })["A4-record-before-action"].failed).toBe(true);
   });
@@ -810,7 +810,44 @@ describe("fault generator and record-only checker", () => {
   });
 });
 
+describe("the summary", () => {
+  it("says what was selected, and does not report a pass where nothing was evaluated", async () => {
+    const module = new URL("../../eval/e0/report.mjs", import.meta.url).href;
+    const { e0Report } = await import(/* @vite-ignore */ module);
+    const text = (coverage: object) =>
+      e0Report({
+        meta: {
+          coverage: { runnablePaths: 9, defaultPaths: 5, otherConfigurations: 4, ...coverage },
+        },
+        completed: [],
+        groups: [],
+        counts: () => ({}),
+        durationSeconds: 0,
+        notInstalled: [],
+      }).join("\n");
+    expect(text({ selectedScenarios: ["one"] })).toContain(
+      "a selection only, 0 of the 5 default paths: one.",
+    );
+    expect(text({})).toContain("0 of the 5 default paths");
+    expect(text({})).toContain("No change with a specified result was evaluated.");
+    expect(text({})).not.toContain("None.");
+  });
+});
+
 describe("the run itself", () => {
+  it("stops at a scenario name that matches nothing", () => {
+    const out = mkdtempSync(join(tmpdir(), "e0-"));
+    try {
+      expect(() =>
+        execFileSync(process.execPath, ["eval/e0/run.mjs", "--scenario=no-such", `--out=${out}`], {
+          stdio: "pipe",
+        }),
+      ).toThrow("no-such");
+      expect(existsSync(join(out, "E0-SUMMARY.md"))).toBe(false);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 60_000);
   const scenario = "credit-file-dispute";
   const run = (out: string, ...options: string[]) =>
     execFileSync(
@@ -837,14 +874,60 @@ describe("the run itself", () => {
       expect(total(count("observed"))).toBeGreaterThan(0);
       expect(total(count("failed"))).toBe(0);
       expect(total((p) => (p.a.dispatch as Record<string, number>).ran)).toBeGreaterThan(0);
-      // Signed documents, not only bare statements, reach methods B and C.
+      // Signed documents, not only bare statements, are changed and replayed in methods B and C.
       expect(total((p) => p.b.signedMessages)).toBeGreaterThan(0);
-      expect(total((p) => p.c.tried)).toBeGreaterThan(0);
+      const rows = (name: string) =>
+        JSON.parse(readFileSync(join(out, name), "utf8")).paths.flatMap(
+          (p: { results: unknown[] }) => p.results,
+        );
+      type Change = {
+        message: string;
+        mutation: string;
+        target: object;
+        actual: object;
+        baseline: { outcome: string };
+      };
+      const changes = rows("b-mutations.json") as Change[];
+      const inMessages = (id: string) =>
+        changes.filter((c) => c.mutation === id && !c.message.startsWith("statements:"));
+      expect(inMessages("signature-bytes").length).toBeGreaterThan(0);
+      for (const { actual } of inMessages("signature-bytes"))
+        expect(actual).toMatchObject({ outcome: "refuse", check: "integrity", verdict: "fail" });
+      // A changed mandate has no claim to follow: the message is what may be admitted.
+      const mandates = inMessages("mandate-expired");
+      expect(mandates.length).toBeGreaterThan(0);
+      for (const { target } of mandates) expect(target).toEqual({});
+      // A changed statement of a batch has its own decision, whatever became of the others.
+      for (const c of changes)
+        if (c.mutation === "signature-bytes" && c.message.startsWith("statements:"))
+          expect(c.actual).toMatchObject({ outcome: "refuse" });
+      type Fault = {
+        injected: { kind: string };
+        observation: { message?: string; receiverOutcome?: string };
+        recordB: { messages: { direction: string; jws: string }[] };
+      };
+      const inDocuments = (rows("c-faults.json") as Fault[]).filter(
+        (f) =>
+          f.injected.kind === "after-withdrawal" &&
+          f.recordB.messages.at(-1)?.jws.startsWith("awp-jsonld-gzip:"),
+      );
+      expect(inDocuments.length).toBeGreaterThan(0);
+      for (const { observation } of inDocuments) {
+        expect(observation.message).toMatch(/^urn:e0:fault:/);
+        expect(observation.receiverOutcome).toBeDefined();
+      }
 
       expect(run(out)).toContain(`${scenario}: kept`);
       expect(readFileSync(join(out, "e0-compact.json"), "utf8")).toBe(compact);
       // A part from other sources, or with another seed, is not used.
       expect(run(out, "--seed=2", "--part=2/2")).toContain("0 of 1 scenarios");
+      expect(run(out, "--seed=2")).not.toContain("kept");
+      const again = JSON.parse(readFileSync(join(out, "e0-compact.json"), "utf8"));
+      const names = (list: { scenario: string; path: string }[]) =>
+        list.map((p) => `${p.scenario}/${p.path}`);
+      expect(again.seed).toBe(2);
+      expect(names(again.paths)).toEqual(names(paths));
+      expect(names(paths)).toEqual([`${scenario}/main`, `${scenario}/branch-1`]);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

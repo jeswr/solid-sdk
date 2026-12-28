@@ -751,6 +751,13 @@ const savedAdmit = AgentRuntime.prototype.admitStatements;
 async function replay(runtime, input, direct, change = {}) {
   const events = [];
   const fork = await forkRuntime(runtime, events, change, !direct);
+  // The runtime takes the statement off an event before it passes the event on. Keep it here.
+  const bySubject = [];
+  const emit = fork.inbound.emit;
+  fork.inbound.emit = function (event, ...rest) {
+    bySubject.push({ subject: this.recordSubject?.messageDigest, event });
+    return emit.call(this, event, ...rest);
+  };
   let result;
   replayed = undefined;
   try {
@@ -768,6 +775,7 @@ async function replay(runtime, input, direct, change = {}) {
   }));
   return {
     events,
+    bySubject,
     result,
     outcome:
       decision?.outcome ??
@@ -785,8 +793,10 @@ async function replay(runtime, input, direct, change = {}) {
  * belongs to another statement, or to the comparison of what is held afterwards.
  */
 function decidedAlone(replay, jws) {
-  const own = replay.events.filter((e) => e.recordSubject?.messageDigest === digestBytes(jws));
+  const digest = digestBytes(jws);
+  const own = replay.bySubject.filter((e) => e.subject === digest).map((e) => e.event);
   const decision = own.findLast((e) => e.part === "inbound-gate" && e.kind === "decision");
+  // A read by reference, or an unreadable batch, is decided as a whole.
   if (!decision) return replay;
   const claim = decode(jws);
   return {
