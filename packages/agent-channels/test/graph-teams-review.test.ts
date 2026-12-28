@@ -123,29 +123,47 @@ it.each([
 it.each([
   ["a followed conversation", { [chatKey]: at(10) }, at(10)],
   ["a new conversation", {}, "baseline"],
-])("keeps a row that fits a nearly full cursor when its continuation does not: %s", async (_name, seen, mark) => {
+])("keeps a row that fills the cursor when its continuation does not fit: %s", async (_name, seen, mark) => {
   const link = (letter: string) => `${base}${path}?$skiptoken=${letter.repeat(7_800)}`;
   const jobs = [chatJob(2), ...Array.from({ length: 127 }, (_, i) => `${link("j")}${i}`)];
   const start = watermarked({ jobs, seen });
-  const room = 1024 * 1024 - Buffer.byteLength(start);
-  const fitting = page(
-    [
-      row({
-        id: "fits",
-        lastModifiedDateTime: at(12),
-        body: { contentType: "text", content: "x".repeat(room - 3_000) },
-      }),
-    ],
-    link("s"),
-  );
-  const r = reader([fitting, fitting]);
-  const result = await r.binding.ingest.list(account, start, { ...bounds, maxItems: 2 });
-  expect(r.requests.map((request) => request.url.searchParams.get("$top"))).toEqual(["2", "1"]);
-  expect(ids(result.items)).toEqual(["fits"]);
-  expect(result.refusals).toMatchObject([
-    { id: `${chatKey}:gap:${mark}`, reason: "bounds-exceeded" },
-  ]);
-  expect(state(result.next).jobs).toEqual(jobs.slice(1));
+  const filled = (size: number) =>
+    row({
+      id: "fits",
+      lastModifiedDateTime: at(12),
+      body: { contentType: "text", content: "x".repeat(size) },
+    });
+  // The cursor that holds the row and nothing about the rest: not even the gap has room.
+  const held = watermarked({
+    jobs: jobs.slice(1),
+    seen,
+    pending: [{ id: `${chatKey}:fits`, raw: JSON.stringify({ path, message: filled(0) }) }],
+    scan: { [chatKey]: { pages: 1, mark: at(12) } },
+  });
+  const room = 1024 * 1024 - Buffer.byteLength(held);
+  const list = async (size: number, maxItems: number) => {
+    const r = reader(Array.from({ length: 2 }, () => page([filled(size)], link("s"))));
+    const result = await r.binding.ingest.list(account, start, { ...bounds, maxItems });
+    expect(r.requests.map((request) => request.url.searchParams.get("$top"))).toEqual(["2", "1"]);
+    expect(result.refusals).toMatchObject([
+      { id: `${chatKey}:gap:${mark}`, reason: "bounds-exceeded" },
+    ]);
+    return result;
+  };
+  const both = await list(room, 2);
+  expect(ids(both.items)).toEqual(["fits"]);
+  expect(state(both.next).jobs).toEqual(jobs.slice(1));
+  // Returned one at a time, the row waits in a cursor of exactly the largest size.
+  const first = await list(room, 1);
+  expect(first.items).toEqual([]);
+  expect(Buffer.byteLength(first.next)).toBe(1024 * 1024);
+  const second = await reader([]).binding.ingest.list(account, first.next, {
+    ...bounds,
+    maxItems: 1,
+  });
+  expect(ids(second.items)).toEqual(["fits"]);
+  // One byte more and the row itself does not fit.
+  expect(state((await list(room + 1, 1)).next).pending).toEqual([]);
 });
 
 it("resumes from a cursor that holds a row its page bounds allowed", async () => {

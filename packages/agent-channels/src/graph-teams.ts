@@ -252,13 +252,13 @@ function commit(state: State): void {
   }
 }
 /** Refuse a conversation's unread remainder as one explicit `bounds-exceeded` gap. */
-function gap(state: State, key: string, mark: string | undefined, next: string): void {
+function gap(key: string, mark: string | undefined, next: string): InboundRefusal {
   const value = JSON.stringify({ conversation: key, watermark: mark ?? null, next });
-  state.pending.push({
+  return {
     id: `${key}:gap:${mark ?? "baseline"}`,
     digest: digestBytes(value),
     reason: "bounds-exceeded",
-  });
+  };
 }
 function conversation(path: string): string {
   const url = collection(`${BASE}${path}`);
@@ -411,7 +411,7 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
           const oversize = () => {
             if (top > 1) state.jobs.unshift(withQuery(url, Math.floor(top / 2)));
             else if (url.searchParams.has("$expand")) state.jobs.unshift(withQuery(url, undefined));
-            else gap(state, key, mark, url.href);
+            else state.pending.push(gap(key, mark, url.href));
           };
           let response: Response;
           try {
@@ -500,9 +500,11 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
               read.jobs.unshift(next);
               // Never skip silently: refuse the unread remainder as one bounds-exceeded gap. That is
               // also all that is left to give up when a single row and its continuation do not fit.
+              // The gap is returned by this call, so it takes no room from the row in the cursor.
               if (progress.pages >= CONVERSATION_PAGES || (top === 1 && !fits())) {
                 read.jobs.shift();
-                gap(read, key, mark, next);
+                delete progress.rows;
+                if (fits()) refusals.push(gap(key, mark, next));
               }
             }
             // Rows are JSON inside the cursor's JSON, so escaping can grow a page that fitted its
