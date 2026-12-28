@@ -84,6 +84,18 @@ it("ignores the message pointer, checks the independent register and never turns
   expect(
     await verifier.verify(item, TrustStore.empty("urn:sam"), at, "urn:sam-agent", () => {}),
   ).toBeUndefined();
+  const blocked = new TrustResolver({
+    principal: "Sam",
+    trust,
+    name: (id) => id ?? "unknown",
+    ownList: [{ party: register, tasks: [], block: true }],
+  });
+  const requests = directory.requests.length;
+  expect(
+    await verifier.verify(item, trust, at, "urn:sam-agent", () => {}, blocked),
+    "the principal's own block of the address register",
+  ).toBeUndefined();
+  expect(directory.requests).toHaveLength(requests);
   for (const response of [
     new Response("", { status: 302, headers: { location: "https://attacker.example/" } }),
     new Response("{}", { headers: { "content-type": "text/plain" } }),

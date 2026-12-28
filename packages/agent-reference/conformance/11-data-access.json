@@ -115,7 +115,7 @@
         "mortgage-deposit--wrong-subject--baseline.json"
       ],
       "reasons": ["rule-not-accepted"],
-      "note": "The holder uses its own accepted-joint entry and records the failed check locally."
+      "note": "The holder uses its own accepted-joint entry and records the failed check locally. An entry can name the statement kinds it maps to the item; without them the generic count and sum kinds are read, which name no item, and the published profiles still use those."
     },
     {
       "id": "DA-9",

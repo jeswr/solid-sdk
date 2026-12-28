@@ -552,7 +552,7 @@ export class LocalForum {
         reason: "record-unavailable",
         point: { problem: "terminal implementation statement mismatch", sequence: terminal.seq },
       };
-    const resolveActorKey = this.options.trust.resolver("actor");
+    const resolveActorKey = this.options.trust.resolver("actor", undefined, this.options.now());
     const resolveSegmentKey = (kid: string) => {
       const key = resolveActorKey(kid);
       return key?.subject === segment.actor && key.party === segment.party ? key : undefined;
