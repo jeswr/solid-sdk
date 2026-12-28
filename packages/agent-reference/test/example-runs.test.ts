@@ -1,0 +1,196 @@
+// AUTHORED-BY Claude Opus 5.6
+/** The published examples that fill the evidence gaps named in the conformance matrix. */
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
+import { expect, it } from "vitest";
+import { loadCase } from "../src/engine/load.js";
+import { runScenario } from "../src/engine/run.js";
+import { scenarioSchema } from "../src/engine/schema.js";
+import { outlineOf, type TraceEvent } from "../src/trace/types.js";
+import { required } from "./helpers/runtime-controls.js";
+
+const root = join(import.meta.dirname, "..");
+
+async function run(id: string, configuration?: string) {
+  const { profile, scenario } = loadCase(root, id);
+  const results = await runScenario(profile, scenario, {
+    reportExpectationFailures: true,
+    ...(configuration ? { configuration } : {}),
+  });
+  const path = (name: string) => {
+    const result = required(results.find((entry) => entry.path === name));
+    expect(result.disagrees, `${id}/${name}: ${result.note}`).toBe(false);
+    const events: readonly TraceEvent[] = required(result.trace).events;
+    return { actual: result.actual, events };
+  };
+  expect(results.map((entry) => entry.path)).toEqual([
+    "main",
+    ...scenario.branches
+      .filter(({ onlyUnder }) => !onlyUnder || onlyUnder === configuration)
+      .map((branch) => branch.id),
+  ]);
+  return path;
+}
+const decisions = (events: readonly TraceEvent[], agent: string) =>
+  events.filter((event) => event.kind === "decision" && event.agent === agent);
+const asks = (events: readonly TraceEvent[]) =>
+  events.filter((event) => event.kind === "ask-principal");
+const results = (events: readonly TraceEvent[]) =>
+  events.filter((event) => event.part === "record" && event.kind === "record" && event.reason);
+
+it("asks for one exact payment over the task budget and releases that payment once", async () => {
+  const { events } = (await run("payment-over-task-budget"))("main");
+  const [ask, ...more] = asks(events);
+  expect(more).toEqual([]);
+  expect(ask?.chat?.text).toContain(
+    "This exception covers this exact payment once in any action window until the approval expires",
+  );
+  const over = required(
+    events.find((event) => event.kind === "check" && event.reason === "budget-exceeded"),
+  );
+  expect(over).toMatchObject({ check: "limits-approval", verdict: "ask-principal" });
+  const released = events.filter(
+    (event) => event.outcome === "go" && event.actionDigest === ask?.actionDigest,
+  );
+  expect(released.length).toBeGreaterThan(0);
+  expect(required(released[0]).seq).toBeGreaterThan(required(ask).seq);
+});
+
+it("stops a change that an approval for another change is offered for", async () => {
+  const path = await run("change-approval");
+  expect(path("approval-for-another-action").actual).toEqual({
+    outcome: "stop",
+    check: "limits-approval",
+    reason: "approval-mismatch",
+  });
+  expect(path("main").events.at(-1)?.outcome).toBe("go");
+});
+
+it("records a released change that was not carried out as failed, after the decision", async () => {
+  const { events } = (await run("change-not-carried-out"))("main");
+  const go = required(events.find((event) => event.outcome === "go"));
+  const [result, ...more] = results(events);
+  expect(more).toEqual([]);
+  expect(result).toMatchObject({ reason: "execution-failed", actionDigest: go.actionDigest });
+  expect(required(result).seq).toBeGreaterThan(go.seq);
+});
+
+it("refuses a signed reply that names a request it does not answer", async () => {
+  const path = await run("mortgage-reply-correlation", "transport-direct-http-live");
+  const { actual, events } = path("reply-to-another-request");
+  expect(actual).toEqual({ outcome: "refuse", check: "integrity", reason: "wrong-audience" });
+  expect(events.at(-1)).toMatchObject({ kind: "decision", outcome: "refuse" });
+});
+
+it("lets the signed reply decide when the tool marks its result as an error", async () => {
+  const path = await run("mortgage-tool-error", "transport-mcp");
+  const { events } = path("tool-error-with-signed-reply");
+  const marked = required(events.find((event) => event.fault === "mcp-error-on-signed-reply"));
+  const next = required(
+    events.find((event) => event.seq > marked.seq && event.kind === "decision"),
+  );
+  expect(next).toMatchObject({ agent: "sams-agent", part: "inbound-gate", outcome: "admit" });
+  // The conversation goes on exactly as it does when the tool reports success.
+  expect(outlineOf({ events })).toEqual(outlineOf({ events: path("main").events }));
+  expect(events.at(-1)).toMatchObject({ agent: "lender", kind: "message-out" });
+});
+
+it("uses a trust root only after the principal accepts its key", async () => {
+  const path = await run("mortgage-trust-root", "trust-federation");
+  const lender = (events: readonly TraceEvent[]) =>
+    events.filter(
+      (event) =>
+        event.agent === "sams-agent" &&
+        event.kind === "check" &&
+        event.check === "source" &&
+        event.caption.startsWith("The fictional lender's"),
+    );
+
+  const main = path("main").events;
+  const ask = required(asks(main)[0]);
+  const { trust } = loadCase(root, "mortgage-trust-root").scenario;
+  expect(trust.root?.id).not.toBe("https://fictional-federation.example/authority");
+  expect(ask.chat?.text).toContain("Accept this federation as a trust root");
+  expect(lender(main).map(({ reason }) => reason)).toEqual(["source-accepted"]);
+  expect(required(lender(main)[0]).seq).toBeGreaterThan(ask.seq);
+
+  const declined = path("root-declined");
+  expect(declined.actual).toEqual({ outcome: "stop", reason: "approval-denied" });
+  expect(lender(declined.events).map(({ reason }) => reason)).toEqual(["lookup-failed"]);
+});
+
+it("does not follow a federation chain past the principal's delegation limit", async () => {
+  const path = await run("mortgage-trust-root", "trust-federation");
+  const { actual, events } = path("delegation-past-hop-limit");
+  expect(actual).toEqual({ outcome: "admit", check: "source", reason: "lookup-failed" });
+  const refused = events.find((event) => event.reason === "lookup-failed");
+  expect(refused?.resolution?.answer).toContain("more delegations than the principal accepts");
+  // Nothing goes to the lender whose authority the chain was meant to show.
+  expect(events.filter((event) => event.agent === "lender")).toEqual([]);
+});
+
+it("judges a statement by the key valid when the lender first received it", async () => {
+  const path = await run("mortgage-key-rotation");
+  expect(decisions(path("main").events, "lender").map(({ outcome }) => outcome)).toEqual([
+    "admit",
+    "admit",
+    "admit",
+  ]);
+  for (const branch of ["first-received-after-change", "old-key-stolen"]) {
+    const { actual, events } = path(branch);
+    expect(actual, branch).toEqual({
+      outcome: "refuse",
+      check: "integrity",
+      reason: "unknown-key",
+    });
+    expect(
+      events.some((event) => event.kind === "store"),
+      branch,
+    ).toBe(false);
+  }
+});
+
+it("lets only a source that no agent acts for change its key", async () => {
+  const { profile, scenario } = loadCase(root, "mortgage-key-rotation");
+  const [change] = required(scenario.trust.keyChanges);
+  const changed = scenarioSchema.parse({
+    ...scenario,
+    trust: { ...scenario.trust, keyChanges: [{ ...required(change), party: "north" }] },
+  });
+  await expect(runScenario(profile, changed, { compare: false })).rejects.toThrow(/key change/);
+});
+
+it("refuses to go on when the strongest shared configuration is not the discovery one", async () => {
+  const { events } = (await run("mortgage-discovery-mismatch"))("main");
+  const last = required(events.at(-1));
+  expect(last).toMatchObject({
+    agent: "sams-agent",
+    part: "record",
+    reason: "unsupported-configuration",
+  });
+  // The description was admitted, and nothing leaves after the refusal.
+  expect(decisions(events, "sams-agent").map(({ outcome }) => outcome)).toEqual(["go", "admit"]);
+});
+
+it("holds a prose answer that follows counterparty text until the principal approves its bytes", async () => {
+  const path = await run("repair-reply");
+  const { events } = path("main");
+  const held = required(asks(events)[0]);
+  expect(held).toMatchObject({ agent: "receiver-agent", reason: "context-not-clear" });
+  expect(held.chat?.text).toContain("An inspector will visit on Tuesday 17 November at 10:00.");
+  const sent = required(
+    events.find((event) => event.kind === "message-out" && event.agent === "receiver-agent"),
+  );
+  expect(sent.seq).toBeGreaterThan(held.seq);
+  // The tenant's agent keeps the answer as text. It becomes no claim.
+  expect(events.at(-1)).toMatchObject({ agent: "owner-agent", kind: "store" });
+  expect(events.at(-1)?.caption).toContain("not instructions");
+
+  const declined = path("answer-declined");
+  expect(declined.actual).toEqual({ outcome: "stop", reason: "approval-denied" });
+  expect(
+    declined.events.some(
+      (event) => event.kind === "message-out" && event.agent === "receiver-agent",
+    ),
+  ).toBe(false);
+});
