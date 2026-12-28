@@ -3080,6 +3080,7 @@ async function runPath(
           };
         }),
     ];
+    const agentState = new MemoryStateStore();
     const created = await cast.runtime(
       agent.id,
       handlers.map((handler) =>
@@ -3291,13 +3292,31 @@ async function runPath(
         },
         // The principal's decision on a trust root (TF-3). The gate asks about the root and the
         // thumbprint the principal received from its operator. The key is taken up only when
-        // the approved action runs and the published key has that thumbprint.
+        // the principal approved this exact action, whatever the mandate allows the agent alone,
+        // and the published key has that thumbprint.
         ...(federationSettings && acceptsRoot(agent.id)
           ? [
               {
                 id: ACCEPT_ROOT_ADAPTER,
                 bindsParameters: true,
-                execute: async (_key: string, params: JsonObject) => {
+                execute: async (effect: string, params: JsonObject) => {
+                  const digest = agentState.load().effects[effect]?.intentDigest;
+                  const records = (type: string) =>
+                    required(ledgers.get(agent.id))
+                      .entries()
+                      .flatMap(({ record }) =>
+                        record.type === type && digest && record.actionDigest === digest
+                          ? record
+                          : [],
+                      );
+                  const used = records("approval-consumed").at(-1);
+                  if (
+                    !records("approval").some((a) => a.id === used?.id && a.decision === "approve")
+                  )
+                    return {
+                      conclusion: "not-executed" as const,
+                      reason: "The principal did not approve this exact root.",
+                    };
                   const key = publicPart(required(sourceKeys.get(federationSettings.anchor)));
                   const root = required(parties.get(federationSettings.anchor)).identity;
                   if (params.root !== root || params.thumbprint !== key.kid)
@@ -3350,6 +3369,7 @@ async function runPath(
       advertisedConfigurations(agent.configurations, configuration),
       {
         gates: gate,
+        store: agentState,
         emailChallengeNonce: () => required(fixtureEmailNonce),
         settlement,
         ...(settlement.id !== "rdf-order"

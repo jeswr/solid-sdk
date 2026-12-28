@@ -117,6 +117,48 @@ it("uses a trust root only after the principal accepts its key", async () => {
   const declined = path("root-declined");
   expect(declined.actual).toEqual({ outcome: "stop", reason: "approval-denied" });
   expect(lender(declined.events).map(({ reason }) => reason)).toEqual(["lookup-failed"]);
+  const anchor = (event?: TraceEvent) =>
+    event?.resolution?.path.find(({ at }) => at === "The principal’s federation anchor")?.says;
+  expect(anchor(lender(main)[0])).toContain("independently holds this federation authority’s key");
+  expect(anchor(lender(declined.events)[0])).toContain("has accepted no key");
+});
+
+it("accepts no root key from an agent whose mandate lets it accept roots alone", async () => {
+  const { profile, scenario } = loadCase(root, "mortgage-trust-root");
+  const mandate = required(scenario.mandates.find(({ agent }) => agent === "sam-agent"));
+  const rule = required(
+    mandate.withApproval.find(({ target }) => String(target).endsWith("#op/accept-trust-root")),
+  );
+  mandate.withApproval.splice(mandate.withApproval.indexOf(rule), 1);
+  mandate.autonomous.push(rule);
+  const { change } = required(scenario.branches.find(({ id }) => id === "root-declined"));
+  const { world } = required(scenario.configurations.find(({ id }) => id === "trust-federation"));
+  // The steps that follow a root that was not accepted, with nobody asked about it.
+  const beforeApplying = <T extends { id: string }>(steps: readonly T[]) =>
+    steps.slice(
+      0,
+      steps.findIndex(({ id }) => id === "apply"),
+    );
+  scenario.script = beforeApplying(scenario.script);
+  world.script = beforeApplying(change.script as { id: string }[])
+    .filter(({ id }) => id !== "decide-root")
+    .map((step) => (step.id === "propose-root" ? { ...step, segmentEnd: "added" } : step));
+  const [path] = await runScenario(
+    profile,
+    { ...scenario, branches: [] },
+    { configuration: "trust-federation", reportExpectationFailures: true, compare: false },
+  );
+  const events: readonly TraceEvent[] = required(path?.trace).events;
+  expect(asks(events)).toEqual([]);
+  expect(results(events)[0]).toMatchObject({ agent: "sams-agent", reason: "execution-failed" });
+  expect(
+    events.find(
+      (event) =>
+        event.agent === "sams-agent" &&
+        event.check === "source" &&
+        event.caption.startsWith("The fictional lender's"),
+    )?.reason,
+  ).toBe("lookup-failed");
 });
 
 it("does not follow a federation chain past the principal's delegation limit", async () => {

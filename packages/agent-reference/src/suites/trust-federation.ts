@@ -151,7 +151,9 @@ export class PresentedFederationResolver extends TrustResolver {
         {
           at: "The principal’s federation anchor",
           kind: "own-list",
-          says: "The principal independently holds this federation authority’s key.",
+          says: this.policy.keys.length
+            ? "The principal independently holds this federation authority’s key."
+            : "The principal has accepted no key for this federation authority.",
         },
         ...(this.checked?.path ?? []).map((_, i) => ({
           at:
