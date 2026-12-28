@@ -343,6 +343,7 @@ export class InboundGate {
   private deferredTrace?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
+  private readonly registrationRefused = new WeakSet<RepresentationAssessment>();
   private readonly unavailableLegacyCredentials = new Set<string>();
   private observeVerified(claim: Claim, item: EvidenceItem): void {
     if (!this.deps.gate.sink?.observePayloads) return;
@@ -1176,6 +1177,18 @@ export class InboundGate {
   }
 
   /**
+   * Whether another mandate credential from the sender could cover the operation. It cannot widen
+   * a delegation chain or what the agent is registered for.
+   */
+  mandateCouldWiden(rep: RepresentationAssessment): boolean {
+    return (
+      rep.reason === "representation-out-of-scope" &&
+      !this.deps.gate.authorityChains &&
+      !this.registrationRefused.has(rep)
+    );
+  }
+
+  /**
    * Assess one representation statement: verified against the PINNED party key, and it
    * must name this actor (and key), this party, this operation, and be currently valid.
    * Records and returns the assessment. Establishes representation only — no permission.
@@ -1284,14 +1297,17 @@ export class InboundGate {
         s.actorKid,
         expect.operation,
       );
-      if (failure)
-        return done({
+      if (failure) {
+        const refused = done({
           ...base,
           party: s.party,
           statement: s.id,
           outcome: "not-accepted",
           reason: failure,
         });
+        this.registrationRefused.add(refused);
+        return refused;
+      }
     }
     if (this.deps.gate.authorizationGrant) {
       const failure = await this.deps.gate.authorizationGrant.check(
@@ -4270,20 +4286,14 @@ export class Admission {
     if (this.sourceFailure && (!ok || handler.requiredApproval))
       return this.refuseAuthority(rep, this.sourceFailure.reason, this.sourceFailure.detail);
     const operation = handler.description.id;
-    if (
-      !ok &&
-      msg.kind === "invoke" &&
-      rep.reason === "representation-out-of-scope" &&
-      !this.deps.gate.authorityChains
-    ) {
-      if (this.deps.gate.agentRegistry) this.authorityEvent(rep);
-      else
-        this.gate.verdictEvent(
-          "authority",
-          "ask-more",
-          "A current mandate credential covering this operation and its required role is needed.",
-          { reason: rep.reason },
-        );
+    if (!ok && rep.reason && msg.kind === "invoke" && this.gate.mandateCouldWiden(rep)) {
+      // The verdict marks a message that can be challenged, so no guard has to infer it.
+      this.gate.verdictEvent(
+        "authority",
+        "ask-more",
+        "A current mandate credential covering this operation and its required role is needed.",
+        { reason: rep.reason },
+      );
       const roles = this.deps.gate.organizations?.policy.requiredRoles[operation]?.join(", ");
       return this.askUnlessRefused(conv, msg, rep, {
         outcome: "ask-more",

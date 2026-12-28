@@ -176,7 +176,7 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
   // CORE-C-3a: the hold comes before an ask for more, and only a refusal comes before the hold.
   it.each([
     ["ask-more", "assurance-insufficient"],
-    ["fail", "representation-out-of-scope"],
+    ["ask-more", "representation-out-of-scope"],
   ])("a message can be held when its %s with %s is one the sender could cure", async (given, reason) => {
     const { sink, trace } = await sinkFixture();
     sink.emit({
@@ -189,6 +189,8 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
   });
   it.each([
     ["fail", "stale-data"],
+    ["fail", "representation-out-of-scope"],
+    ["indeterminate", "representation-out-of-scope"],
     ["indeterminate", "stale-data"],
     ["indeterminate", "representation-missing"],
   ])("cannot hold or ask over an authority %s with %s", async (given, reason) => {

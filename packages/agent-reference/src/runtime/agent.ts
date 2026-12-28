@@ -684,7 +684,6 @@ type TransmitStep =
 interface GateVerdict {
   readonly check?: string;
   readonly verdict?: string;
-  readonly reason?: string;
 }
 
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
@@ -1028,8 +1027,8 @@ export class AgentRuntime {
           if (!run.verdicts.length && event.outcome !== "stop" && event.outcome !== "refuse")
             throw new Error(`A gate run cannot end in ${event.outcome} without a verdict`);
           if (
-            run.verdicts.some(({ check, verdict, reason }) =>
-              rulesOut(event.part, event.outcome, check, verdict, reason),
+            run.verdicts.some(({ check, verdict }) =>
+              rulesOut(event.part, event.outcome, check, verdict),
             )
           )
             throw new Error(`A gate run cannot end in ${event.outcome} over a blocking verdict`);
@@ -1165,7 +1164,6 @@ export class AgentRuntime {
           run.verdicts.push({
             check: guardedCheck(event.part, event.check, event.rule?.id),
             verdict: event.verdict,
-            reason: event.reason,
           });
         if (run && event.kind === "decision") {
           run.released = run.id++;

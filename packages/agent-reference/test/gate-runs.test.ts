@@ -175,15 +175,16 @@ describe("the rules for a gate run", () => {
     expect(ends("ask-more", askMore, hold)).toHaveLength(1);
     expect(ends("refuse", askMore, hold)).toEqual([]);
     for (const verdict of ["fail", "indeterminate"]) {
-      const curable = into("authority", verdict, 1, "representation-out-of-scope");
       const refused = into("authority", verdict, 1, "representation-invalid");
-      // A candidate reason cures an item. It says nothing about the message as a whole.
+      // A candidate reason cures an item. It says nothing about the message as a whole, so a
+      // mandate that the sender can replace gives ask-more itself.
+      const outOfScope = into("authority", verdict, 1, "representation-out-of-scope");
       const stale = into("authority", verdict, 1, "stale-data");
       const integrity = into("integrity", verdict, 1, "stale-data");
       for (const outcome of ["ask-principal", "ask-more"]) {
         const asked = outcome === "ask-more" ? askMore : hold;
-        expect(ends(outcome, curable, asked)).toEqual([]);
         expect(ends(outcome, refused, asked)).toHaveLength(1);
+        expect(ends(outcome, outOfScope, asked)).toHaveLength(1);
         expect(ends(outcome, stale, asked)).toHaveLength(1);
         expect(ends(outcome, integrity)).toHaveLength(1);
       }

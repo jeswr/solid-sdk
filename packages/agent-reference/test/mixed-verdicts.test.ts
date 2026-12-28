@@ -6,6 +6,7 @@ import type { AnyMessage, EvidenceItem, RepresentationAssessment } from "../src/
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
+import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntimeOptions } from "../src/runtime/agent.js";
@@ -120,9 +121,12 @@ async function blockedMapping(f: Fixture) {
   };
 }
 
-/** A receiver whose register or mandate check answers as told; every other check is real. */
+/**
+ * A receiver whose register or mandate check answers as told; every other check is real. Without
+ * an answer that check is real too.
+ */
 async function receive(
-  answer: Partial<RepresentationAssessment>,
+  answer: Partial<RepresentationAssessment> | undefined,
   input: Record<string, unknown>,
   over: Partial<OperationHandler> = {},
   proposal = false,
@@ -142,16 +146,17 @@ async function receive(
       ...extra?.gates,
     },
   });
-  vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValue({
-    type: "representation-assessment",
-    evaluator: principal.actor,
-    actor: sender.actor,
-    party: sender.party,
-    operation: operation.id,
-    at: f.now().toISOString(),
-    outcome: "accepted",
-    ...answer,
-  });
+  if (answer)
+    vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValue({
+      type: "representation-assessment",
+      evaluator: principal.actor,
+      actor: sender.actor,
+      party: sender.party,
+      operation: operation.id,
+      at: f.now().toISOString(),
+      outcome: "accepted",
+      ...answer,
+    });
   const message = f.message(1);
   const result = await runtime.receive(
     await craftSigned(f.peer, {
@@ -210,6 +215,42 @@ describe("the order of CORE-C-3a, inbound", () => {
     // Nobody is asked: not our own person, and not the sender.
     expect(run.events.some((e) => e.kind === "ask-principal")).toBe(false);
     expect(run.result.outbound.some((m) => m.message.kind === "challenge")).toBe(false);
+    expect(run.onInvoke).not.toHaveBeenCalled();
+  });
+  // Another mandate credential can widen what a statement covers. It cannot widen the registration.
+  it.each([
+    ["asks over a statement", ["urn:op:other"], undefined, "ask-more"],
+    ["refuses over a registration", [operation.id], "representation-out-of-scope", "refuse"],
+  ] as const)("%s that does not cover the operation", async (_, operations, registered, outcome) => {
+    const run = await receive(undefined, {}, {}, false, async (f) => ({
+      gates: { agentRegistry: { check: async () => registered } },
+      evidence: [
+        {
+          role: "representation",
+          format: "jws-compact",
+          value: await signStatement(f.peer.ownerKey, TYP.representation, {
+            type: "RepresentationStatement",
+            id: "urn:test:representation",
+            party: sender.party,
+            actor: sender.actor,
+            actorKid: f.peer.actorKey.kid,
+            operations,
+            validFrom: "2026-11-01T00:00:00.000Z",
+            validUntil: "2026-12-01T00:00:00.000Z",
+            issuedAt: "2026-11-01T00:00:00.000Z",
+          }),
+        },
+      ],
+    }));
+    expect(run.verdicts.at(-1)).toEqual([
+      "authority",
+      outcome === "refuse" ? "fail" : outcome,
+      "representation-out-of-scope",
+    ]);
+    expect(run.decisions).toEqual([[outcome, "representation-out-of-scope"]]);
+    expect(run.result.outbound.map((m) => m.message.kind)).toEqual([
+      outcome === "refuse" ? "refuse" : "challenge",
+    ]);
     expect(run.onInvoke).not.toHaveBeenCalled();
   });
   it("leaves no trace of the look at the later checks when it asks", async () => {

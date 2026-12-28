@@ -64,7 +64,6 @@ export function rulesOut(
   outcome: string | undefined,
   check: string | undefined,
   verdict: string | undefined,
-  reason?: string,
 ): boolean {
   const failed = verdict === "fail" || verdict === "indeterminate";
   // A statement can also need more support, such as a second source. One that the operation needs
@@ -75,15 +74,7 @@ export function rulesOut(
     (failed || (check === "fitness" && verdict === "ask-more"));
   if (outcome === "go" || outcome === "admit")
     return verdict !== "pass" && verdict !== "not-applicable" && !itemLeftOut;
-  // A message that the sender could still cure is an ask for more, not a refusal (CORE-C-3).
-  // Outside the item checks the gate asks again over one failure only: a mandate that another
-  // mandate credential could widen (CORE-IN-7). A candidate reason says nothing more there.
-  const mayBeCured =
-    part === "inbound-gate" &&
-    failed &&
-    check === "authority" &&
-    reason === "representation-out-of-scope";
-  return (
-    !itemLeftOut && !mayBeCured && (RULED_OUT[`${part} ${outcome}`] ?? []).includes(verdict ?? "")
-  );
+  // A message that the sender could still cure is an ask for more, not a refusal (CORE-C-3), and
+  // its verdict says so. A failure of the message itself is never one, whatever its reason code.
+  return !itemLeftOut && (RULED_OUT[`${part} ${outcome}`] ?? []).includes(verdict ?? "");
 }

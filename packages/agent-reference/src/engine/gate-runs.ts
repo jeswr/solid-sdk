@@ -48,7 +48,6 @@ interface Run {
   readonly verdicts: {
     readonly check: string;
     readonly verdict: string;
-    readonly reason?: string;
   }[];
   phase: number;
   limits: boolean;
@@ -87,9 +86,7 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
       run.decided = true;
       const over = new Set(
         run.verdicts
-          .filter(({ check, verdict, reason }) =>
-            rulesOut(part, event.outcome, check, verdict, reason),
-          )
+          .filter(({ check, verdict }) => rulesOut(part, event.outcome, check, verdict))
           .map(({ verdict }) => verdict),
       );
       if (over.size)
@@ -105,7 +102,6 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
     run.verdicts.push({
       check: guardedCheck(part, check, event.rule?.id) ?? "",
       verdict: event.verdict ?? "",
-      ...(event.reason && { reason: event.reason }),
     });
     if (part === "inbound-gate" && check === "integrity" && event.verdict !== "pass")
       run.refused = true;
