@@ -23,6 +23,7 @@ import {
   factProvenance,
   type GateContext,
   GateMemory,
+  type RelianceRule,
 } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
@@ -83,6 +84,7 @@ async function fixture(
   }
   const trust = await TrustStore.load(cast.trust.get("receiver"));
   const memory = new GateMemory();
+  const agreed: { terms?: JsonObject } = {};
   const recorder = new TraceRecorder();
   const sources = { assessment: [ISSUER] };
   const gate: GateContext = {
@@ -104,6 +106,13 @@ async function fixture(
             precedence: { sources: [ISSUER], freshness: "newer-first" },
           }),
         },
+        ...claims.slice(1).map((claimType) => ({
+          id: `urn:test:fitness:${claimType}`,
+          claimType,
+          methods: ["recorded-by-authority" as const],
+          maxAgeDays: 30,
+          text: "Require the accepted assessor's recent record.",
+        })),
         {
           id: "urn:test:letter-fitness",
           claimType: "unstructured-content",
@@ -122,7 +131,7 @@ async function fixture(
     record: () => {},
     gate,
     memory,
-    agreementTerms: () => undefined,
+    agreementTerms: () => agreed.terms,
   });
   const outbound = new OutboundGate({
     identity: { actor: "urn:test:receiver-agent" },
@@ -145,6 +154,7 @@ async function fixture(
   return {
     inbound,
     outbound,
+    agreed,
     key,
     trust,
     memory,
@@ -402,6 +412,167 @@ it("covers required kinds with this message or same-task fit evidence; missing a
   }
 });
 
+// Decision Semantics 5.2, "Curability comes first" (sst-ans.348).
+it.each([
+  { situation: "a replaceable failure", kinds: ["assessment"], sent: true },
+  { situation: "a configured case", kinds: ["assessment"], sent: true, confidence: true },
+  { situation: "a kind that did not arrive", kinds: ["assessment"], sent: false },
+  {
+    situation: "a stale statement beside a missing kind",
+    kinds: ["income", "assessment"],
+    sent: true,
+  },
+])("refuses when no source is accepted for a needed kind: $situation", async (row) => {
+  const run = async (accepted: string[]) => {
+    const f = await fixture(row.kinds);
+    f.claim.asOf = "2026-01-01T00:00:00.000Z";
+    if (row.confidence)
+      Object.assign(f.gate, {
+        statedConfidence: {
+          receivers: [],
+          rules: [
+            {
+              claimType: "assessment",
+              minimum: 0.9,
+              metric: "urn:test:metric",
+              methods: ["urn:test:calibration"],
+            },
+          ],
+        },
+      });
+    if (row.confidence) f.claim.asOf = AT;
+    f.sources.assessment = accepted;
+    const result = await messageAdmission(f, row.sent ? [await signClaim(f.key, f.claim)] : []);
+    return { result, decision: f.recorder.events().at(-1), facts: f.memory.facts.size };
+  };
+  const curable = await run([ISSUER]);
+  expect(curable.result).toMatchObject({ ok: false, askMore: true });
+  const hopeless = await run([]);
+  const reason =
+    row.sent && row.kinds.length === 1 ? "source-not-authoritative" : "evidence-missing";
+  expect(hopeless.result).toMatchObject({ ok: false, reason });
+  expect(hopeless.result).not.toHaveProperty("askMore");
+  expect(hopeless.decision).toMatchObject({ kind: "decision", outcome: "refuse", reason });
+  expect(hopeless.facts).toBe(0);
+});
+
+// Evidence under an agreement is needed by the disclosure rule, not by the wire operation.
+it.each([
+  { when: "a source and a method are accepted", outcome: "ask-more", reason: "stale-data" },
+  {
+    when: "no source is accepted",
+    sources: [],
+    outcome: "refuse",
+    reason: "source-not-authoritative",
+  },
+  { when: "no method is accepted", methods: [], outcome: "refuse", reason: "method-not-accepted" },
+  { when: "the evidence is optional", sources: [], optional: true, outcome: "admit" },
+])("decides a stale statement delivered under an agreement: $when", async (row) => {
+  const f = await fixture();
+  const action = "https://w3id.org/jeswr/awp#op/evidence-disclosure";
+  Object.assign(f.gate, { actionClaims: [{ action, claims: ["assessment"] }] });
+  f.agreed.terms = {
+    evidenceRequest: [{ claimType: "assessment", ...(row.optional && { optional: true }) }],
+  };
+  if (row.sources) f.sources.assessment = row.sources;
+  if (row.methods)
+    for (const rule of f.gate.reliance?.rules ?? [])
+      if (rule.claimType === "assessment") Object.assign(rule, { methods: row.methods });
+  f.claim.asOf = "2026-01-01T00:00:00.000Z";
+  const agreement = "urn:test:agreement";
+  const operation = { id: OP, version: "1" };
+  const message = MessageNode.toNode({
+    profile: PILOT_PROFILE,
+    configuration: CONFIG_ED25519,
+    id: "urn:test:message",
+    conversation: "urn:test:conversation",
+    kind: "deliver",
+    from: { actor: "urn:test:subject-agent", onBehalfOf: "urn:test:subject" },
+    to: { actor: "urn:test:receiver-agent" },
+    createdAt: AT,
+    expiresAt: "2026-11-13T10:00:00.000Z",
+    body: { ref: agreement, operation, basis: { kind: "agreement", agreement }, output: {} },
+    evidence: [
+      { role: "credential", format: "jws-compact", value: await signClaim(f.key, f.claim) },
+    ],
+  }).live;
+  const conversation = {
+    ...openConversation({
+      id: message.conversation,
+      role: "responder",
+      peer: { actor: "urn:test:subject-agent" },
+      at: AT,
+    }),
+    operation,
+    agreement,
+    phase: "agreed" as const,
+  };
+  const result = await f.inbound.arrive({}, undefined, message).complete(conversation, message);
+  expect(f.recorder.events().at(-1)).toMatchObject({
+    kind: "decision",
+    outcome: row.outcome,
+    ...(row.reason && { reason: row.reason }),
+  });
+  expect(result).toMatchObject({ ok: row.outcome === "admit" });
+  expect("askMore" in result).toBe(row.outcome === "ask-more");
+  expect(f.memory.facts.size).toBe(0);
+});
+
+it.each([
+  { rule: "with inputs from an accepted source", from: "unstructured-content", asks: true },
+  { rule: "with inputs no accepted source states", from: "unsourced-reading", asks: false },
+  { rule: "missing", from: undefined, asks: false },
+])("asks for a derived answer only where one could pass: rule $rule", async ({ from, asks }) => {
+  const f = await fixture();
+  f.sources.assessment = [];
+  for (const rule of f.gate.reliance?.rules ?? [])
+    if (rule.claimType === "assessment") Object.assign(rule, { methods: ["derived"] });
+  if (from)
+    Object.assign(f.gate, {
+      rules: [{ id: "urn:test:derivation", output: "assessment", inputsFrom: [from] }],
+    });
+  const result = await messageAdmission(f, []);
+  expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
+  expect("askMore" in result).toBe(asks);
+  expect(f.recorder.events().at(-1)?.outcome).toBe(asks ? "ask-more" : "refuse");
+});
+
+it.each([
+  "listed issuer the trust rules do not accept",
+  "no reliance rule",
+  "no completeness source",
+  "too few sources",
+  "register that may still accept the issuer",
+] as const)("decides from its rules whether a missing kind could be supplied: %s", async (variant) => {
+  const f = await fixture();
+  const rules = f.gate.reliance!.rules as RelianceRule[];
+  const rule = rules.find(({ claimType }) => claimType === "assessment")!;
+  if (variant === "listed issuer the trust rules do not accept")
+    f.sources.assessment = ["urn:test:stranger"];
+  if (variant === "no reliance rule") rules.splice(rules.indexOf(rule), 1);
+  if (variant === "no completeness source")
+    Object.assign(rule, { completeness: "assessment.completeness" });
+  if (variant === "too few sources")
+    Object.assign(rule, { corroboration: { sources: 2, independent: false } });
+  const asks = variant === "register that may still accept the issuer";
+  if (asks) {
+    f.sources.assessment = ["urn:test:stranger"];
+    Object.assign(f.gate, { federation: { policy: {}, resolveSource: () => undefined } });
+  }
+  const result = await messageAdmission(f, []);
+  expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
+  expect("askMore" in result).toBe(asks);
+});
+
+it("refuses when no method is accepted for a needed kind", async () => {
+  const f = await fixture();
+  for (const rule of f.gate.reliance?.rules ?? [])
+    if (rule.claimType === "assessment") Object.assign(rule, { methods: [] });
+  const result = await messageAdmission(f, [await signClaim(f.key, f.claim)]);
+  expect(result).toMatchObject({ ok: false, reason: "method-not-accepted" });
+  expect(result).not.toHaveProperty("askMore");
+});
+
 const claimRegister = {
   id: "urn:test:assessment-register",
   name: "Assessment register",
@@ -494,12 +665,14 @@ it.each(
       : (party ?? "own-list policy is unavailable");
 
   if (direction === "inbound") {
-    expect(await messageAdmission(f, [])).toMatchObject({
+    const result = await messageAdmission(f, []);
+    expect(result).toMatchObject({
       ok: false,
-      askMore: true,
       reason: "source-not-authoritative",
       detail: expect.stringContaining(detail),
     });
+    // While the principal blocks the only issuer or its register, no new statement could pass.
+    expect("askMore" in result).toBe(party === undefined);
   } else {
     expect(release()).toMatchObject({
       outcome: "stop",
@@ -729,7 +902,8 @@ it.each([
     });
   if (admission === "legacy") {
     ownList.push({ party, tasks: [], block: true });
-    await expectMissingProvenance(f);
+    // With the party blocked, too few sources are left for a new statement to pass.
+    await expectMissingProvenance(f, false);
     ownList.pop();
     expect(await messageAdmission(f, [assessment, corroboration])).toMatchObject({ ok: true });
     expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
@@ -794,10 +968,14 @@ function removeProvenanceVersion(memory: GateMemory): void {
     .map(({ provenanceVersion: _version, ...item }) => ({ ...item, authorities: [] }));
 }
 
-async function expectMissingProvenance(f: Awaited<ReturnType<typeof fixture>>): Promise<void> {
-  expect(await messageAdmission(f, [])).toMatchObject({
+async function expectMissingProvenance(
+  f: Awaited<ReturnType<typeof fixture>>,
+  curable = true,
+): Promise<void> {
+  const result = await messageAdmission(f, []);
+  expect("askMore" in result).toBe(curable);
+  expect(result).toMatchObject({
     ok: false,
-    askMore: true,
     reason: "source-not-authoritative",
     detail: expect.stringContaining("Retained evidence authority provenance is missing."),
   });
@@ -1503,10 +1681,15 @@ it("binds coverage to the explicitly referenced item's subject, with explicit su
 
 it("asks for the required claim and accepted sources/methods, keeps failed evidence outside context, and admits only a cured retry", async () => {
   for (const reason of ["method-not-accepted", "stale-data", "source-not-authoritative"]) {
-    const f = await fixture();
+    const other = "urn:test:other-assessor";
+    const f = await fixture(["assessment"], false, [], undefined, {
+      id: other,
+      key: await testKey(other),
+      claim: "assessment",
+    });
     if (reason === "method-not-accepted") f.claim.method = "self-reported";
     if (reason === "stale-data") f.claim.asOf = "2025-01-01T00:00:00.000Z";
-    if (reason === "source-not-authoritative") f.sources.assessment = [];
+    if (reason === "source-not-authoritative") f.sources.assessment = [other];
     const opts = { task: "urn:test:task", operation: OP, purpose: PURPOSE };
     const bad = { jws: await signClaim(f.key, f.claim) };
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1574,8 +1757,13 @@ it.each([
   "other",
   "structured",
 ] as const)("uses the issuer of admitted prose to request structured evidence (%s)", async (variant) => {
-  const f = await fixture();
-  if (variant === "other") f.sources.assessment = ["urn:test:another-assessor"];
+  const other = "urn:test:another-assessor";
+  const f = await fixture(["assessment"], false, [], undefined, {
+    id: other,
+    key: await testKey(other),
+    claim: "assessment",
+  });
+  if (variant === "other") f.sources.assessment = [other];
   const content = {
     ...f.claim,
     id: "urn:test:assessor-letter",

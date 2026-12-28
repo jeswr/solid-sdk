@@ -619,6 +619,29 @@ export class TrustResolver {
     );
   }
 
+  /** Every source that a rule or a register entry of this agent names for a kind of claim. */
+  sourcesNamedFor(claimType: string, at: string): Iri[] {
+    const entries = [
+      ...this.opts.trust.data.sourceAuthority,
+      ...(this.opts.root && !this.pinnedOnly
+        ? this.delegates(this.opts.root, at).flatMap((register) =>
+            register.entries.map(({ party, claimTypes }) => ({ source: party, claimTypes })),
+          )
+        : []),
+    ];
+    return [
+      ...new Set(
+        entries
+          .filter(({ claimTypes }) =>
+            claimTypes?.some((t) =>
+              t.endsWith(".*") ? claimType.startsWith(t.slice(0, -1)) : t === claimType,
+            ),
+          )
+          .map(({ source }) => source),
+      ),
+    ];
+  }
+
   /** May `party` take part in `task` (an operation id)? Own list, root, then register. */
   resolveRecipient(input: {
     party: Iri;

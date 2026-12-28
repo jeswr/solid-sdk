@@ -383,6 +383,7 @@ export class OutboundGate {
     const { action, target, operation, conversation, recipient, purpose, parameters } = intent;
     const { evidence, ...otherParameters } = parameters;
     const digest = actionDigest(intent);
+    if (this.activeAction.actionDigest !== digest) this.askingRule = undefined;
     this.activeAction = {
       actionDigest: digest,
       actionScope: {
@@ -573,6 +574,9 @@ export class OutboundGate {
     return this.name(this.deps.identity.party);
   }
 
+  /** The rule of the last verdict that asked the principal. The question names it (CORE-E-7). */
+  private askingRule: TraceEventInput["rule"];
+
   private emit(event: TraceEventInput, observation?: TraceObservation): void {
     if (
       this.deps.stopped?.() &&
@@ -590,6 +594,9 @@ export class OutboundGate {
           ? { recordSubject: this.recordSubject }
           : {}),
         ...event,
+        ...(event.kind === "ask-principal" && !event.rule && this.askingRule
+          ? { rule: this.askingRule }
+          : {}),
         ...(this.activePayment
           ? { settlementFacts: this.activePayment }
           : this.activePaymentDocument
@@ -609,6 +616,7 @@ export class OutboundGate {
     extra: Partial<TraceEventInput> = {},
   ): void {
     this.recordSubject ??= attemptSubject("evaluate-release", subject);
+    if (verdict === "ask-principal") this.askingRule = extra.rule;
     // Every verdict carries a code; a pass without one of its own takes the check's pass code.
     if (verdict === "pass" && !extra.reason) extra = { ...extra, reason: PASS_CODE[check] };
     out.push({
@@ -3843,6 +3851,10 @@ export class OutboundGate {
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
         reason: "approval-required",
+        rule: {
+          id: "CORE-OUT-7",
+          text: `No rule in ${this.owner}'s mandate decides this use, so ${this.owner} decides.`,
+        },
         chat: {
           who: "agent",
           text: `${this.name(intent.recipient)} asks for ${what} for ${purpose ? idWords(purpose, this.name) : "an undeclared purpose"}. No rule in your mandate decides this. May I send it? Message digest: ${digest}.`,
@@ -4083,14 +4095,16 @@ export class OutboundGate {
         purpose,
         at: this.deps.now(),
       };
-      const excluded =
-        mandate &&
-        [mandate.autonomous, mandate.withApproval].some(
-          (policy) =>
-            (this.deps.policyEngine ?? solidOdrlEngine).evaluate(policy, request).effect ===
-            "prohibited",
-        );
-      if (excluded) {
+      // A public read needs no permission, so only the prohibitions are asked about. One that
+      // cannot be decided stops the read, as it stops every other action.
+      const effects = (mandate ? [mandate.autonomous, mandate.withApproval] : []).map(
+        ({ id, assignee, prohibitions }) =>
+          (this.deps.policyEngine ?? solidOdrlEngine).evaluate(
+            { id, assignee, prohibitions },
+            request,
+          ).effect,
+      );
+      if (effects.includes("prohibited")) {
         this.verdict(
           verdicts,
           digest,
@@ -4101,6 +4115,18 @@ export class OutboundGate {
         );
         this.decide("stop", "The public read is prohibited.", "prohibited");
         return finish("stop", "prohibited");
+      }
+      if (effects.includes("indeterminate")) {
+        this.verdict(
+          verdicts,
+          digest,
+          "mandate",
+          "indeterminate",
+          "The mandate cannot be decided for this public read, so it is not allowed.",
+          { reason: "indeterminate-policy" },
+        );
+        this.decide("stop", "The read is stopped; nothing leaves.", "indeterminate-policy");
+        return finish("stop", "indeterminate-policy");
       }
       if (
         publicBody.unknown ||
@@ -4548,6 +4574,10 @@ export class OutboundGate {
             kind: "ask-principal",
             actionDigest: actionDigest(intent),
             reason: "context-not-clear",
+            rule: {
+              id: "UNS-9",
+              text: "Free text leaves without approval only when every item behind it could be sent too.",
+            },
             chat: {
               who: "agent",
               text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}`,

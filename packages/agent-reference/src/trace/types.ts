@@ -7,6 +7,7 @@
  * of the architecture. The gates and the runtime emit these events themselves; a scenario
  * driver never writes agent events. Ids follow the explorer model (model.json 0.2).
  */
+import type { JsonObject } from "../core/types.js";
 import type { LayerId, SuiteId } from "../suites/registry.js";
 
 export const TRACE_SCHEMA = "agent-trace/0.1" as const;
@@ -214,6 +215,13 @@ export interface TraceFile {
   readonly generated: {
     readonly commit: string;
     readonly core: "scripted" | "recorded-model";
+    /**
+     * Present when the scenario, its configuration or its branch changed the published profile:
+     * each change, in the order it was applied. Together they are the policy the run was judged
+     * against. The last one is what the settlement suite or the naming scheme substituted, if
+     * either did; a `null` in it removes that name.
+     */
+    readonly profile?: { readonly id: string; readonly changes: readonly JsonObject[] };
     /** Statement in force for the first runtime in the trace's agent order. */
     readonly statement?: string;
     readonly method?: string;

@@ -134,7 +134,7 @@ describe("headless shopping", { timeout: 300_000 }, () => {
     await host.tools.buyProduct(jacket);
     expect(await paymentMessages(host)).toHaveLength(0);
     expect(await outline(host)).toContain(
-      "errand | outbound-gate | check | P5 | pass |  | limit-exceeded",
+      "errand | outbound-gate | check | P5 | pass |  | within-mandate",
     );
     expect(await outline(host)).toContain(
       "errand | outbound-gate | check | P6 | ask-principal |  | approval-required",

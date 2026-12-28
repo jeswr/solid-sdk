@@ -184,7 +184,7 @@ import {
 } from "../gates/outbound.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
-import { rulesOut } from "../gates/ruled-out.js";
+import { guardedCheck, rulesOut } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
   DATASET_QUERY_OPERATION,
@@ -612,6 +612,9 @@ export interface StepResult {
   readonly conversation?: Iri;
   readonly phase?: string;
   readonly outbound: readonly OutboundMessage[];
+  /** A refusal for the rate alone, before the message was judged: from this time the same
+   * message can be judged. A caller must not keep the refusal as the message's verdict. */
+  readonly retryAfter?: string;
   readonly pendingApproval?: { readonly actionDigest: string; readonly intent: ActionIntent };
   readonly decisions: readonly AuthorisationDecision[];
 }
@@ -1191,7 +1194,10 @@ export class AgentRuntime {
         }
         if (run && event.kind === "check") {
           run.open = true;
-          run.verdicts.push({ check: event.check, verdict: event.verdict });
+          run.verdicts.push({
+            check: guardedCheck(event.part, event.check, event.rule?.id),
+            verdict: event.verdict,
+          });
         }
         if (run && event.kind === "decision") {
           run.open = false;
@@ -2564,7 +2570,9 @@ export class AgentRuntime {
       this.rateRefusalDetails.shift();
     this.rateRefusalDetails.push({ wireDigest: wireDigest ?? null, at: this.now() });
     this.inboundCheckpointPending = true;
-    return this.result("rejected", { reason: "bounds-exceeded", outbound: [] });
+    // Every message now counted has left the window by then.
+    const retryAfter = new Date(this.clock().getTime() + this.limits.senderWindowMs).toISOString();
+    return this.result("rejected", { reason: "bounds-exceeded", retryAfter, outbound: [] });
   }
 
   /**
