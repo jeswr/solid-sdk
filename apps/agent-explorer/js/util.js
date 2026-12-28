@@ -159,6 +159,7 @@
   };
   var specDocs = { ...propertySpecs, transport: "10-transport", "data-access": "11-data-access" };
   var specOrder = Object.values(specDocs);
+  Ax.repositoryUrl = "https://github.com/jeswr/solid-sdk";
   Ax.propertySpecDocs = Object.values(propertySpecs);
   Ax.specDocumentRank = function (id) {
     var index = specOrder.indexOf(id);
@@ -515,10 +516,8 @@
           ) {
             throw new Error("The trace file does not match the explorer index.");
           }
-          t = prepareTrace(Object.assign({}, index, t));
-          return Ax.linked.load(t, index.traceUrl).then(function () {
-            return t;
-          });
+          // Its linked RDF table is several times its size, and waits for a reader to open it.
+          return prepareTrace(Object.assign({}, index, t));
         })
         .catch(function (error) {
           traceLoads.delete(index.key); // an explicit retry may try again
@@ -970,9 +969,16 @@
       // its closing decision. An approval hold (a pass whose last decision asks the principal)
       // stays open until the gate's next decision in either kind of trace, even when the
       // recording gives the resolution a new run: the hold then shows its outcome while the
-      // principal is asked, and its checks stay beside the decision that resolves it.
+      // principal is asked, and its checks stay beside the decision that resolves it. A new run
+      // whose action is recorded as a different one is not about the hold, and starts a pass.
       var hasRun = cur?.gateRun != null && e.gateRun != null;
-      var hold = !!cur && !cur.closed && cur.decisions.length > 0;
+      var otherAction =
+        hasRun &&
+        cur.gateRun !== e.gateRun &&
+        cur.held != null &&
+        e.actionDigest != null &&
+        cur.held !== e.actionDigest;
+      var hold = !!cur && !cur.closed && cur.decisions.length > 0 && !otherAction;
       if (
         e.kind === "message-in" ||
         !cur ||
@@ -988,6 +994,7 @@
       } else if (e.kind === "decision") {
         cur.decisions.push({ i: i, outcome: e.outcomeKey });
         cur.closed = e.outcomeKey !== "ASK_PRINCIPAL";
+        cur.held = cur.closed ? null : e.actionDigest;
       }
     });
     t._passes = passes;
@@ -1000,7 +1007,13 @@
     var res = { checks: Object.create(null), outcome: null, idle: true };
     if (!pass) return res;
     pass.checks.forEach(function (c) {
-      if (c.i <= i) res.checks[c.check] = c.verdict;
+      if (c.i > i) return;
+      // One pass can run a check on several items. The light keeps a failure, and an item the
+      // check does not apply to says nothing about the others; a hold may be settled by either.
+      var had = res.checks[c.check];
+      if (had === "fail" && c.verdict === "pass") return;
+      if (had && had !== "ask-principal" && c.verdict === "not-applicable") return;
+      res.checks[c.check] = c.verdict;
     });
     res.outcome = pass.decisions.findLast((decision) => decision.i <= i)?.outcome ?? null;
     res.idle = !(i >= pass.start && i <= pass.end);
@@ -1040,6 +1053,14 @@
     mirror(h, !(opts && opts.replace) && !same);
     if (!(opts && opts.silent) && Ax.route) return Ax.route();
   };
+  // A link cut short in an email can end in half an escape: read it as it stands.
+  function decode(text) {
+    try {
+      return decodeURIComponent(text);
+    } catch (e) {
+      return text;
+    }
+  }
   Ax.parseHash = function (hash) {
     var h = (hash == null ? Ax.hash.cur : hash).replace(/^#\/?/, "");
     var q = h.indexOf("?");
@@ -1051,7 +1072,7 @@
         .forEach(function (kv) {
           if (!kv) return;
           var p = kv.split("=");
-          params[decodeURIComponent(p[0])] = decodeURIComponent(p.slice(1).join("=") || "");
+          params[decode(p[0])] = decode(p.slice(1).join("="));
         });
     }
     return { view: view, params: params };
