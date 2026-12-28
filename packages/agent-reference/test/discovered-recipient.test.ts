@@ -16,7 +16,7 @@ import {
 } from "./helpers/runtime-controls.js";
 
 /** A receiver that holds no pin for the sender; a directory vouches for the sender's key. */
-async function fixture(window: Partial<PinnedKey> = {}) {
+async function fixture(validity: Partial<PinnedKey> = {}) {
   const resolveDeclared = vi.fn();
   const resolve = vi.fn();
   const recipient = vi.fn(async (): Promise<undefined> => undefined);
@@ -44,7 +44,7 @@ async function fixture(window: Partial<PinnedKey> = {}) {
       },
     });
   const runtime = await make();
-  resolve.mockResolvedValue({ ok: true, key: { ...key, ...window } });
+  resolve.mockResolvedValue({ ok: true, key: { ...key, ...validity } });
   const answer = (step: StepResult, recipient?: string) => {
     const conversation = required(step.conversation);
     const ref = required(step.messageId);

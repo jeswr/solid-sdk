@@ -2716,8 +2716,8 @@ describe("the gate's trust resolver", () => {
 
   it("tells the engine a key is revoked only on a signed status or a block", async () => {
     const o = options();
-    const seam = async (fetch: RegisterFetch, shape: Shape = {}) => {
-      const lookups = await resolverFixture({ fetch });
+    const seam = async (register: RegisterFetch, shape: Shape = {}) => {
+      const lookups = await resolverFixture({ fetch: register });
       const jws = await signedJws(o, shape);
       return (await lookups.receive(() => lookups.keySeam.resolve(jws))).result;
     };

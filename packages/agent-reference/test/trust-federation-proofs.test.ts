@@ -279,8 +279,8 @@ const seconds = (at: string) => Date.parse(at) / 1000;
 const windowKey = (
   payload: JsonObject | undefined,
   index: number,
-  window: { nbf?: number; exp?: number },
-) => Object.assign((payload!.jwks as { keys: JsonObject[] }).keys[index]!, window);
+  validity: { nbf?: number; exp?: number },
+) => Object.assign((payload!.jwks as { keys: JsonObject[] }).keys[index]!, validity);
 const setStatus = (payload: JsonObject | undefined, status: string) =>
   Object.assign((payload!.metadata as { answerable: JsonObject }).answerable, { status });
 
@@ -358,15 +358,15 @@ it("ID-4: a subject cannot widen its key's window, and may narrow it", async () 
 });
 
 it("ID-4: refuses a statement signed with a key outside the window its superior stated", async () => {
-  for (const [window, ok] of [
+  for (const [validity, ok] of [
     [{ exp: seconds("2026-11-13T09:00:01.000Z") }, true],
     [{ exp: seconds("2026-11-13T09:00:00.000Z") }, false],
     [{ nbf: seconds("2026-11-13T09:00:00.000Z") }, true],
     [{ nbf: seconds("2026-11-13T09:00:01.000Z") }, false],
   ] as const) {
-    const f = await editableChain((payloads) => windowKey(payloads[1], 0, window));
+    const f = await editableChain((payloads) => windowKey(payloads[1], 0, validity));
     const checked = await f.check();
-    expect(checked.ok, JSON.stringify(window)).toBe(ok);
+    expect(checked.ok, JSON.stringify(validity)).toBe(ok);
     if (!ok) expect(checked.reason).toBe("lookup-failed");
   }
 });
