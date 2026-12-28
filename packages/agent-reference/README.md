@@ -589,9 +589,10 @@ What to know before turning this on:
 - `src/mechanisms/record-kinds.ts` says for each type of entry whether it belongs to a
   conversation. Some name it by the digest of a message, an action or content that another entry
   places. One written while a message was still being examined names none, is kept as long as
-  the conversations it could belong to, and extends none. An entry that should name its conversation and doesn't, which records written
-  before the option contain, is kept with every conversation it could belong to. A test fails
-  for a new type of entry until it is classified there.
+  the conversations it could belong to, and extends none. An entry that should name its
+  conversation and doesn't, which records written before the option contain, counts as a
+  further entry of every conversation it could belong to. A test fails for a new type of entry
+  until it is classified there.
 - Removing entries from a record with a `recordMirror` is refused. The record policy of
   `pod-mirror` is not implemented.
 
