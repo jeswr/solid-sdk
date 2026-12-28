@@ -14,7 +14,10 @@ import { digestOf } from "../src/core/canonical.js";
 import { openConversation } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
+import { SPARQ_ZK_QUERY } from "../src/derive/adapters/sparq-zk-query.js";
+import { SPARQ_ZK_RESULT } from "../src/derive/adapters/sparq-zk-result.js";
 import { ruleSchema } from "../src/derive/rules.js";
+import { verifierRegistry } from "../src/derive/verifiers.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import type { Scenario } from "../src/engine/schema.js";
@@ -42,6 +45,7 @@ import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
 import { ReputationResolver } from "../src/suites/trust-reputation.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { type OwnListEntry, TrustResolver, type TrustRoot } from "../src/trust/resolver.js";
+import { ToyProofSystem } from "./doubles/proof.js";
 
 const AT = "2026-11-13T09:00:00.000Z";
 const OP = "urn:test:claim-operation";
@@ -671,6 +675,7 @@ const RECOMPUTED = {
     completeness: "unstructured-content.complete",
   },
 };
+const THRESHOLD = { input: "unstructured-content", operator: "gte", value: 100 };
 const COMPLETE = {
   id: "urn:test:complete-fitness",
   claimType: "unstructured-content.complete",
@@ -706,7 +711,7 @@ const corroborate = (f: Fixture, sources: number, independent = false) =>
   Object.assign(assessmentRule(f), { corroboration: { sources, independent } });
 
 // Section 5.2, "Curability comes first": could any new statement that the rules permit pass?
-const CURABILITY: [string, boolean, (f: Fixture) => void][] = [
+const CURABILITY: [string, boolean, (f: Fixture) => unknown][] = [
   ["a source and a method are accepted", true, () => {}],
   ["the listed issuer is not accepted", false, (f) => (f.sources.assessment = [STRANGER])],
   [
@@ -834,17 +839,356 @@ const CURABILITY: [string, boolean, (f: Fixture) => void][] = [
     false,
     (f) => deriveOnly(f, { ...RECOMPUTED, assurances: ["proved"] }, [ISSUER]),
   ],
+  ["it is derived with a proof that the profile accepts", true, (f) => proofOf(f)],
   [
-    "it is derived with a proof that the profile accepts",
+    "it is derived with a proof, and the issuer is accepted for this subject only",
     true,
-    (f) => {
-      deriveOnly(f, { ...RECOMPUTED, assurances: ["proved"] });
-      Object.assign(f.gate, {
-        acceptedProofs: [{ rule: RECOMPUTED.id, method: "m", assurance: "proved" }],
-      });
+    async (f) => {
+      await realProof(f, SPARQ_ZK_RESULT.method);
+      Object.assign(trustRules(f)[0]!, { subjects: ["urn:test:subject"] });
     },
   ],
+  [
+    "it is derived with a proof, and the issuer is accepted for another subject only",
+    false,
+    async (f) => {
+      await realProof(f, SPARQ_ZK_RESULT.method);
+      Object.assign(trustRules(f)[0]!, { subjects: ["urn:test:someone"] });
+    },
+  ],
+  [
+    "it needs three independent sources, and two of the four have the same controller",
+    true,
+    (f) => fourSources(f, { d: "urn:b" }),
+  ],
+  [
+    "it needs three independent sources, and the four have two controllers",
+    false,
+    (f) => fourSources(f, { c: "urn:a", d: "urn:b" }),
+  ],
+  [
+    "it is derived with a proof, and no verifier for it is installed",
+    false,
+    async (f) => {
+      await proofOf(f);
+      Object.assign(f.gate, { proofSystems: new Map() });
+    },
+  ],
+  [
+    "it is derived with a proof, and no issuer key is accepted for it",
+    false,
+    async (f) => {
+      await proofOf(f);
+      Object.assign(f.gate, { proofIssuerKeys: [] });
+    },
+  ],
+  [
+    "it is derived with a proof that is accepted for another purpose",
+    false,
+    (f) => proofOf(f, "urn:test:other-purpose"),
+  ],
+  [
+    "it is derived with a proof, and the profile accepts neither it nor a holder",
+    false,
+    async (f) => {
+      await proofOf(f);
+      Object.assign(f.gate, { acceptedProofs: undefined });
+    },
+  ],
+  [
+    "it is derived with a proof, and a holder may attest the answer",
+    true,
+    (f) => proofOf(f, undefined, PURPOSE),
+  ],
+  [
+    "it is derived with a proof, and a holder may attest the answer for another purpose",
+    false,
+    (f) => proofOf(f, undefined, "urn:test:other-purpose"),
+  ],
+  [
+    "it is derived through a rule whose only issuer the outer rule does not read",
+    false,
+    (f) => nested(f, [STRANGER]),
+  ],
+  [
+    "it is shown by a result proof from an issuer that the rule reads",
+    true,
+    (f) => realProof(f, SPARQ_ZK_RESULT.method),
+  ],
+  [
+    "it is shown by a result proof from an issuer that the rule does not read",
+    false,
+    (f) => realProof(f, SPARQ_ZK_RESULT.method, [STRANGER]),
+  ],
+  [
+    "it is shown by a query proof over the credentials that the receiver pinned",
+    true,
+    (f) => realProof(f, SPARQ_ZK_QUERY.method),
+  ],
+  [
+    "it is shown by a query proof over credentials pinned for somebody else",
+    false,
+    async (f) => {
+      await realProof(f, SPARQ_ZK_QUERY.method);
+      Object.assign(f.gate.queryProofPolicies![0]!, { subject: "urn:test:someone" });
+    },
+  ],
+  [
+    "it is derived through a rule whose only issuer the outer rule reads",
+    true,
+    (f) => nested(f, [STRANGER, ISSUER]),
+  ],
+  [
+    "it is derived, and two of its rules read the same third rule",
+    true,
+    (f) => {
+      deriveOnly(f, undefined);
+      rulesOf(
+        f,
+        booleanRule("assessment", "all-of", { inputs: ["left", "right"] }),
+        booleanRule("left", "any-of", { inputs: ["shared"] }),
+        booleanRule("right", "any-of", { inputs: ["shared"] }),
+        booleanRule("shared", "threshold", THRESHOLD),
+      );
+    },
+  ],
+  [
+    "it is derived, and its rules are nested deeper than the evaluator follows",
+    false,
+    (f) => {
+      deriveOnly(f, undefined);
+      rulesOf(
+        f,
+        booleanRule("assessment", "all-of", { inputs: ["first"] }),
+        booleanRule("first", "all-of", { inputs: ["second"] }),
+        booleanRule("second", "all-of", { inputs: ["third"] }),
+        booleanRule("third", "threshold", THRESHOLD),
+      );
+    },
+  ],
+  [
+    "it is derived, and no independent source has a known controller",
+    false,
+    (f) => {
+      deriveOnly(f, RECOMPUTED, [ISSUER]);
+      corroborate(f, 2, true);
+    },
+  ],
+  [
+    "it is derived, and one independent source is enough but has no known controller",
+    false,
+    (f) => {
+      deriveOnly(f, RECOMPUTED);
+      corroborate(f, 1, true);
+    },
+  ],
+  [
+    "it is derived, and one independent source is enough and has a known controller",
+    true,
+    (f) => {
+      deriveOnly(f, RECOMPUTED);
+      corroborate(f, 1, true);
+      Object.assign(f.trust.data, { controllers: { [ISSUER]: "urn:c" } });
+    },
+  ],
+  [
+    "it is derived, and an input needs a second source",
+    false,
+    (f) => {
+      deriveOnly(f, RECOMPUTED);
+      Object.assign(letterRule(f), { corroboration: { sources: 2, independent: false } });
+    },
+  ],
+  [
+    "it is derived, and an input needs a statement that nobody can make",
+    false,
+    (f) => {
+      deriveOnly(f, RECOMPUTED);
+      Object.assign(letterRule(f), { completeness: "urn:test:nobody" });
+    },
+  ],
+  [
+    "it is derived, and a source accepted to attest it can state it",
+    true,
+    (f) => {
+      deriveOnly(f, { ...RECOMPUTED, assurances: ["attested"] }, [ISSUER]);
+      Object.assign(f.gate, { attestedDerivers: attesting(PURPOSE, ISSUER) });
+    },
+  ],
+  [
+    "it is derived, and the party that may attest it is no source for it",
+    false,
+    (f) => {
+      deriveOnly(f, { ...RECOMPUTED, assurances: ["attested"] }, [ISSUER]);
+      Object.assign(f.gate, { attestedDerivers: attesting(PURPOSE) });
+    },
+  ],
+  [
+    "it is derived, and the party that may attest it may not for this purpose",
+    false,
+    (f) => {
+      deriveOnly(f, { ...RECOMPUTED, assurances: ["attested"] }, [ISSUER]);
+      Object.assign(f.gate, { attestedDerivers: attesting("urn:test:other-purpose", ISSUER) });
+    },
+  ],
+  // Every template can be worked out from made-up inputs, so that no rule is refused by mistake.
+  ...(
+    [
+      ["count", RECOMPUTED.params],
+      ["min", RECOMPUTED.params],
+      ["max", { ...RECOMPUTED.params, field: "amount" }],
+      ["annualise-consecutive-months", { input: "unstructured-content", months: 3 }],
+      [
+        "annualise-consecutive-months",
+        {
+          input: "unstructured-content",
+          months: 2,
+          period: { start: "2026-09", end: "2026-10" },
+        },
+      ],
+      [
+        "ratio",
+        { numerator: "unstructured-content", denominator: "unstructured-content.complete" },
+      ],
+      ["threshold", THRESHOLD],
+      ["threshold", { ...THRESHOLD, aggregate: "sum" }],
+      [
+        "threshold",
+        {
+          input: "unstructured-content",
+          operator: "lt",
+          compareWith: "unstructured-content.complete",
+        },
+      ],
+      ["all-of", { inputs: ["unstructured-content", "unstructured-content.complete"] }],
+      ["any-of", { inputs: ["unstructured-content"] }],
+      ["membership", { input: "unstructured-content", values: ["a", "b"] }],
+      ...(
+        [
+          ["gte", 3],
+          ["lte", 3],
+          ["eq", "yes"],
+          ["not-in", ["no"]],
+        ] as const
+      ).map(
+        ([operator, value]) =>
+          [
+            "all-of",
+            {
+              inputs: ["unstructured-content"],
+              conditions: [{ input: "unstructured-content", operator, value }],
+            },
+          ] as const,
+      ),
+    ] as const
+  ).map(([template, params]): [string, boolean, (f: Fixture) => void] => [
+    `it is derived by ${template} from ${JSON.stringify(params)}`,
+    true,
+    (f) => deriveOnly(f, { ...RECOMPUTED, template, params }),
+  ]),
 ];
+function booleanRule(output: string, template: string, params: object) {
+  return { ...RECOMPUTED, id: `urn:test:rule:${output}`, output, template, params };
+}
+function rulesOf(f: Fixture, ...rules: object[]) {
+  Object.assign(f.gate, { rules: rules.map((rule) => ruleSchema.parse(rule)) });
+}
+/** Four issuers can state the assessment, each controlled by a party of its own unless named. */
+function fourSources(f: Fixture, shared: Record<string, string>) {
+  corroborate(f, 3, true);
+  const names = ["a", "b", "c", "d"];
+  f.sources.assessment = names.map((name) => `urn:test:source:${name}`);
+  for (const source of f.sources.assessment)
+    trustRules(f).push({ ...trustRules(f)[0]!, id: `${source}:rule`, source });
+  Object.assign(f.trust.data, {
+    controllers: Object.fromEntries(
+      names.map((name) => [`urn:test:source:${name}`, shared[name] ?? `urn:${name}`]),
+    ),
+  });
+}
+/** The assessment reads a second rule, which reads the letter from the only accepted issuer. */
+function nested(f: Fixture, inputsFrom: string[]) {
+  deriveOnly(f, undefined);
+  rulesOf(
+    f,
+    { ...booleanRule("assessment", "all-of", { inputs: ["inner"] }), inputsFrom },
+    booleanRule("inner", "threshold", THRESHOLD),
+  );
+}
+/** A receiver that accepts one of the real proof methods. Its verifier is never called. */
+async function realProof(f: Fixture, method: string, inputsFrom: string[] = [ISSUER]) {
+  await proofOf(f);
+  const claimTypes = ["unstructured-content"];
+  const key = { publicKey: "ab".repeat(32) };
+  const binds = ["rule", "issuers", "fresh", "complete"] as const;
+  const system = {
+    method,
+    kind: "real",
+    binds,
+    verify: () => {
+      throw new Error("The gate asked an installed verifier about a proof that nobody made.");
+    },
+  };
+  const [accepted] = f.gate.acceptedProofs!;
+  const rule = ruleSchema.parse({ ...f.gate.rules![0]!, inputsFrom });
+  Object.assign(f.gate, {
+    rules: [rule],
+    proofSystems: new Map([[method, system]]),
+    acceptedProofs: [{ ...accepted, method, binds }],
+    proofIssuerKeys: [{ issuer: ISSUER, key, claimTypes }],
+    proofStatusPolicy: {
+      resultSnapshots: [
+        { issuer: ISSUER, snapshot: { status_list: "urn:test:list", version: 1, bits: [0] } },
+      ],
+    },
+    queryProofPolicies: [
+      {
+        rule: rule.id,
+        subject: "urn:test:subject",
+        coverage: [{ issuer: ISSUER, key, claimTypes }],
+        policy: {
+          bounds: { credentials: 1, quadsPerCredential: 8, rowsPerTable: 8 },
+          audience: "urn:test:receiver-agent",
+          notBefore: 0,
+          notAfter: 4_000_000_000,
+          inputCommitment: "cd".repeat(32),
+        },
+      },
+    ],
+  });
+}
+const letterRule = (f: Fixture) =>
+  (f.gate.reliance!.rules as RelianceRule[]).find(
+    ({ claimType }) => claimType === "unstructured-content",
+  )!;
+const attesting = (purpose: string, deriver = "urn:test:holder") => [
+  { deriver, rule: RECOMPUTED.id, purposes: [purpose] },
+];
+/** Everything the receiver needs to accept a proof of the assessment, or the holder's word. */
+async function proofOf(f: Fixture, purpose = PURPOSE, holderFor?: string) {
+  const system = new ToyProofSystem();
+  const { publicKey: key } = await system.issuerKeygen(new Uint8Array([1]));
+  deriveOnly(f, {
+    ...RECOMPUTED,
+    template: "threshold",
+    params: THRESHOLD,
+    assurances: ["attested"],
+  });
+  const accepted = {
+    rule: RECOMPUTED.id,
+    method: system.method,
+    assurance: "attested",
+    binds: [...system.binds],
+    purposes: [purpose],
+  };
+  Object.assign(f.gate, {
+    ...verifierRegistry([system]),
+    proofIssuerKeys: [{ issuer: ISSUER, key, claimTypes: ["unstructured-content"] }],
+    ...(holderFor === undefined
+      ? { acceptedProofs: [accepted] }
+      : { attestedDerivers: attesting(holderFor) }),
+  });
+}
 const resolverOf = (f: Fixture, over: Partial<ConstructorParameters<typeof TrustResolver>[0]>) =>
   new TrustResolver({ principal: "Receiver", name: String, trust: f.trust, ...over });
 
@@ -852,12 +1196,29 @@ it.each(
   CURABILITY,
 )("asks for a missing kind only where one could pass: %s", async (_, asks, change) => {
   const f = await fixture();
-  change(f);
-  expect(f.inbound.curable("assessment", "urn:test:subject")).toBe(asks);
+  await change(f);
+  const before = structuredClone([f.memory.facts, f.memory.contexts, f.gate.derivedRequests]);
+  expect(await f.inbound.curable("assessment", "urn:test:subject", PURPOSE)).toBe(asks);
+  // The question itself leaves nothing behind.
+  expect([f.memory.facts, f.memory.contexts, f.gate.derivedRequests]).toEqual(before);
+  expect(f.recorder.events()).toEqual([]);
   const result = await messageAdmission(f, []);
   expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
   expect("askMore" in result).toBe(asks);
   expect(f.recorder.events().at(-1)?.outcome).toBe(asks ? "ask-more" : "refuse");
+});
+
+it("asks for a product that a quality certificate could cover, from an accepted source only", async () => {
+  const kind = "mortgage.product";
+  const f = await fixture([kind]);
+  const asks = () => f.inbound.curable(kind, "urn:test:subject", PURPOSE);
+  expect(await asks()).toBe(true);
+  Object.assign(f.gate.reliance!.rules[0]!, { methods: [] });
+  expect(await asks()).toBe(false);
+  Object.assign(f.gate, { qualityCertificate: {} });
+  expect(await asks()).toBe(true);
+  Object.assign(f.sources, { [kind]: [STRANGER] });
+  expect(await asks()).toBe(false);
 });
 
 it("refuses an incomplete statement when its kind needs a second source and has none", async () => {

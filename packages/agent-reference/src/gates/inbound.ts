@@ -146,6 +146,7 @@ import { OrganizationChecks } from "../mechanisms/organizations.js";
 import {
   MECHANISM_ID,
   representationSchema,
+  type StatementCheck,
   TYP,
   verifyStatement,
 } from "../mechanisms/statements.js";
@@ -181,7 +182,7 @@ import {
   factAuthorities,
   factProvenance,
   type GateContext,
-  type GateMemory,
+  GateMemory,
   type ItemTerms,
   MISSING_FACT_PROVENANCE,
   NOT_APPLICABLE,
@@ -190,7 +191,7 @@ import {
   refsFor,
   resolutionTrace,
 } from "./common.js";
-import { couldPass } from "./curable.js";
+import { couldPass, type MadeUp, TRIAL_TASK, type Trial } from "./curable.js";
 import {
   acceptsOfferedTerms,
   evaluateItemTerms,
@@ -1747,6 +1748,44 @@ export class InboundGate {
     };
   }
 
+  protected readSigned(
+    jws: string,
+    role: "issuer" | "party" | "actor",
+    at: string,
+  ): Promise<StatementCheck<Claim>> {
+    return verifyStatement(jws, {
+      trust: this.deps.trust,
+      typ: TYP.statement,
+      role,
+      schema: claimSchema,
+      limits: this.deps.limits,
+      verifier: this.deps.identity.actor,
+      at,
+    });
+  }
+
+  /** What this gate knows about the keys and status lists that a result proof relies on. */
+  protected resultMetadata(
+    policy: unknown,
+    presentation: unknown,
+    publisherPins: Parameters<typeof admittedResultPolicy>[3],
+    purpose: Iri | undefined,
+  ): ReturnType<typeof admittedResultPolicy> {
+    return admittedResultPolicy(
+      this.deps.memory,
+      policy,
+      presentation,
+      publisherPins,
+      this.deps.gate.proofIssuerKeys ?? [],
+      {
+        agent: this.deps.identity.actor,
+        purpose,
+        at: this.deps.now(),
+        reliance: this.deps.gate.reliance,
+      },
+    );
+  }
+
   async assessClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
@@ -1808,16 +1847,7 @@ export class InboundGate {
         ...(resolution ? { resolution } : {}),
       };
     }
-    const verify = (role: "issuer" | "party" | "actor") =>
-      verifyStatement(item.value, {
-        trust: this.deps.trust,
-        typ: TYP.statement,
-        role,
-        schema: claimSchema,
-        limits: this.deps.limits,
-        verifier: this.deps.identity.actor,
-        at,
-      });
+    const verify = (role: "issuer" | "party" | "actor") => this.readSigned(item.value, role, at);
     let check =
       item.format === "selective-disclosure+jws"
         ? ((await verifySelectivePresentation(
@@ -1825,7 +1855,7 @@ export class InboundGate {
             this.deps.trust,
             at,
             this.deps.identity.actor,
-          )) as import("../mechanisms/statements.js").StatementCheck<Claim>)
+          )) as StatementCheck<Claim>)
         : await verify(requiredRole ?? "issuer");
     // A party pinned at its introduction (an organization's own key) may also make statements.
     if (!requiredRole && check.verification.outcome === "unknown-key")
@@ -2105,9 +2135,34 @@ export class InboundGate {
   }
 
   /** Whether some new statement of this kind could still pass (Decision Semantics 5.2). */
-  curable(claimType: string, subject?: string): boolean {
-    const { gate, trust, identity, now } = this.deps;
-    return couldPass(gate, trust, identity.actor, now(), claimType, subject);
+  async curable(claimType: string, subject?: string, purpose?: Iri): Promise<boolean> {
+    const { gate, trust, identity, limits } = this.deps;
+    const at = this.deps.now();
+    return couldPass(
+      {
+        gate,
+        trust,
+        at,
+        ...(subject === undefined ? {} : { subject }),
+        ...(purpose === undefined ? {} : { purpose }),
+        // The copy shares nothing that it could write to.
+        trial: (trialGate, trialTrust) =>
+          new TrialGate(
+            {
+              identity,
+              limits,
+              trust: trialTrust,
+              gate: trialGate,
+              memory: new GateMemory(),
+              now: () => at,
+              record: () => {},
+              agreementTerms: () => undefined,
+            },
+            purpose,
+          ),
+      },
+      claimType,
+    );
   }
 
   /** Whether the profile requires this kind for the operation. */
@@ -2122,9 +2177,14 @@ export class InboundGate {
 
   /** What to ask for after this failure, if a replacement could help. The caller refuses an
    * incurable kind first: `undefined` never means that the statement passed. */
-  requiredFailure(c: Claim, reason: string, operation?: string): string | undefined {
+  async requiredFailure(
+    c: Claim,
+    reason: string,
+    operation: string | undefined,
+    purpose: Iri | undefined,
+  ): Promise<string | undefined> {
     const needed = this.needs(operation, c.claimType);
-    if (needed && !this.curable(c.claimType, c.subject)) return undefined;
+    if (needed && !(await this.curable(c.claimType, c.subject, purpose))) return undefined;
     if (this.deps.gate.statedConfidence && reason === "confidence-too-low")
       return "A source confidence measurement with an accepted calibration method meeting this task’s threshold is required.";
     if (
@@ -2348,7 +2408,7 @@ export class InboundGate {
     return result;
   }
 
-  private derivationSourceCheck(authorities = new Set<Iri>()) {
+  protected derivationSourceCheck(authorities = new Set<Iri>()) {
     const recordedBlocks = new Set<string>();
     return (issuer: string, claimType: string, subject: string | undefined): boolean => {
       const lookup = {
@@ -2673,19 +2733,7 @@ export class InboundGate {
         receiver: this.deps.identity.party ?? this.deps.identity.actor,
         acceptsSource: (issuer, kind) => acceptsSource(issuer, kind, c?.subject ?? subject),
         checkResultMetadata: (policy, presentation, publisherPins) =>
-          admittedResultPolicy(
-            this.deps.memory,
-            policy,
-            presentation,
-            publisherPins,
-            this.deps.gate.proofIssuerKeys ?? [],
-            {
-              agent: this.deps.identity.actor,
-              purpose: need.purpose,
-              at: this.deps.now(),
-              reliance: this.deps.gate.reliance,
-            },
-          ),
+          this.resultMetadata(policy, presentation, publisherPins, need.purpose),
         verifyAttestations: this.checkInputAttestations.bind(this),
         event: (event) =>
           this.verdictEvent("source", event.ok ? "pass" : "fail", event.text, {
@@ -3636,13 +3684,15 @@ export class InboundGate {
               ? this.deps.memory.refusals[`statement:${r.claim.id ?? digestOf(r.claim)}`]
               : r.reason);
           const request =
-            r.claim && reason ? this.requiredFailure(r.claim, reason, opts.operation) : undefined;
+            r.claim && reason
+              ? await this.requiredFailure(r.claim, reason, opts.operation, opts.purpose)
+              : undefined;
           // Terms that cannot be read refuse the message, whatever else could be asked for.
           const unreadable = termsOk.get(ev.value) === false && reason === "unsupported-term";
           const incurable =
             !!r.claim &&
             this.needs(opts.operation, r.claim.claimType) &&
-            !this.curable(r.claim.claimType, r.claim.subject);
+            !(await this.curable(r.claim.claimType, r.claim.subject, opts.purpose));
           this.decisionEvent(
             reference || incurable || unreadable
               ? "refuse"
@@ -3738,6 +3788,55 @@ export class InboundGate {
         "Both statements stay on record. The better source is used for this purpose.",
       );
     return { admitted, refused };
+  }
+}
+
+/**
+ * A gate that `curable` asks about statements that nobody made. It checks them as the real gate
+ * does, except that nothing signed them, and it writes only to the memory it is given.
+ */
+class TrialGate extends InboundGate implements Trial {
+  readonly memory: GateMemory;
+  readonly accepts: Trial["accepts"];
+  private readonly given = new Map<string, MadeUp>();
+
+  constructor(
+    deps: InboundDeps,
+    private readonly purpose: Iri | undefined,
+  ) {
+    super(deps);
+    this.memory = deps.memory;
+    this.accepts = this.derivationSourceCheck();
+  }
+
+  async admit(statements: readonly MadeUp[]): Promise<void> {
+    for (const statement of statements) this.given.set(statement.id, statement);
+    await this.admitStatements(
+      statements.map(({ id }) => ({ jws: id })),
+      {
+        task: TRIAL_TASK,
+        taskId: TRIAL_TASK,
+        ...(this.purpose === undefined ? {} : { purpose: this.purpose }),
+      },
+    );
+  }
+
+  protected override async readSigned(
+    id: string,
+    ...[, at]: [role: string, at: string]
+  ): Promise<StatementCheck<Claim>> {
+    const payload = this.given.get(id) as Claim;
+    const signer = { kid: "urn:hypothetical:key", role: "issuer", subject: payload.issuer };
+    return {
+      payload,
+      signer: signer as NonNullable<StatementCheck<Claim>["signer"]>,
+      verification: { outcome: "valid", at } as unknown as VerificationResult,
+    };
+  }
+
+  /** The issuers can still publish what the receiver has yet to read about them. */
+  protected override resultMetadata(): ReturnType<typeof admittedResultPolicy> {
+    return { ok: true };
   }
 }
 
@@ -4632,15 +4731,24 @@ export class Admission {
     // "Curability comes first": one needed kind that no statement could cover decides. The
     // operation needs its kinds whether or not they arrived. An agreed disclosure, or a kind
     // already covered by earlier evidence, counts once a statement of it arrives and fails.
-    const hopeless = required.filter((kind) => !this.gate.curable(kind, subject));
-    const failedHopeless = [...this.claimCache.values()].find(
-      ({ claim }) =>
+    const hopeless: string[] = [];
+    for (const kind of required) {
+      // A kind that a statement in this message covers could be covered.
+      if (subject && this.admittedClaims.some((c) => c.claimType === kind && c.subject === subject))
+        continue;
+      if (!(await this.gate.curable(kind, subject, need.purpose))) hopeless.push(kind);
+    }
+    let failedHopeless: Claim | undefined;
+    for (const { claim } of this.claimCache.values())
+      if (
+        !failedHopeless &&
         claim &&
         !freshClaims.has(claim) &&
-        !this.gate.curable(claim.claimType, claim.subject) &&
         (required.includes(claim.claimType) ||
-          (agreementDisclosure(claim.claimType) && this.gate.needs(disclosure, claim.claimType))),
-    )?.claim;
+          (agreementDisclosure(claim.claimType) && this.gate.needs(disclosure, claim.claimType))) &&
+        !(await this.gate.curable(claim.claimType, claim.subject, need.purpose))
+      )
+        failedHopeless = claim;
     if (hopeless.length || failedHopeless) {
       const { missing, blocked } = this.missingClaims(hopeless, task, subject, need);
       const kind = missing[0] ?? failedHopeless?.claimType;
@@ -4676,8 +4784,10 @@ export class Admission {
       const reason = this.deps.memory.refusals[`statement:${r.claim.id ?? digestOf(r.claim)}`];
       let detail =
         reason &&
-        (this.gate.requiredFailure(r.claim, reason, operation) ??
-          (agreed ? this.gate.requiredFailure(r.claim, reason, disclosure) : undefined));
+        ((await this.gate.requiredFailure(r.claim, reason, operation, need.purpose)) ??
+          (agreed
+            ? await this.gate.requiredFailure(r.claim, reason, disclosure, need.purpose)
+            : undefined));
       if (detail) {
         // A failed kind keeps its CORE-IN-20 reason, while the same challenge also
         // names every other uncovered kind rather than concealing omissions.
