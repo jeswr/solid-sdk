@@ -232,7 +232,7 @@ What remains:
 - **One outbound `ask-more` from the accountability check** (`verdict-check`,
   `incident-notice--branch-1--baseline.json`): CORE-OUT-15 allows outbound `ask-more` only
   from the support part, and CORE-OUT-9a calls ask for more for a wait a defect.
-- 40 further `missing-check`, 10 `unexplained-outcome` (interaction refusals with no deciding
+- 39 further `missing-check`, 10 `unexplained-outcome` (interaction refusals with no deciding
   check), 42 `context-reason`, 3 `reason-group` and one decision without checks, as before.
   Three of the `missing-check` findings are the new decision on a statement that a better
   source replaces, which runs the fitness check alone.
@@ -244,10 +244,10 @@ first example of each kind with a zero-based event index.
 ```text
 SHACL: 0 findings
 Model: 121 clauses, 16 decision rules, 98 reason codes
-Traces: 356 files, 8499 gate runs, 8431 gate decisions, 86 files with findings
+Traces: 356 files, 8500 gate runs, 8432 gate decisions, 85 files with findings
   check-order: 130  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
   context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[147] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid
-  missing-check: 45  change-approval--approval-for-another-action--baseline.json[17] receiver-agent outbound-gate mandate, recipient, disclosure, data-terms
+  missing-check: 44  cohort-count--branch-1--baseline.json[941] computer-agent outbound-gate mandate, recipient, limits-approval
   no-checks: 1  mortgage-income-answer--query-about-second-person--baseline.json[8] paywell inbound-gate decision without checks
   no-decision: 46  cohort-count--baseline.json[805] contributor-1-agent inbound-gate 1 pending checks
   outcome-conflict: 14  expenses--baseline.json[32] business-agent inbound-gate admit, rules give ask-more or refuse
