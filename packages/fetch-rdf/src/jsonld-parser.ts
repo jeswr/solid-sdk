@@ -58,6 +58,8 @@ export class MapSafeJsonLdParser extends JsonLdParser {
     return () => {
       Object.assign(this.position, { lastDepth, lastKeys });
       Object.assign(this.state, Object.fromEntries(copies));
+      // Kept by depth, so it would answer for the path that was just left.
+      this.state.unaliasedKeywordCacheStack.splice(0);
     };
   }
 

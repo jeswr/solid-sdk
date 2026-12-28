@@ -230,6 +230,22 @@ describe("JSON-LD map containers keep every entry", () => {
     ],
   ])("reads %s like the expanded document", (_name, body) => expectExpansion(body));
 
+  it("reads the context of an included node after the context of a map entry", async () => {
+    const dataset = await parseRdf(
+      JSON.stringify({
+        "@context": context,
+        id: ROOT,
+        own: { a: { "@context": {}, x: 1 } },
+        "@included": [{ id: "urn:included", x: 2, "@context": { x: "urn:x" } }],
+      }),
+      "application/ld+json",
+    );
+    const included = [...dataset].filter((quad) => quad.subject.value === "urn:included");
+    expect(included.map((quad) => [quad.predicate.value, quad.object.value])).toEqual([
+      ["urn:x", "2"],
+    ]);
+  });
+
   it("reads generated nested documents like their expansion", async () => {
     let seed = 46;
     const pick = (count: number) => {
