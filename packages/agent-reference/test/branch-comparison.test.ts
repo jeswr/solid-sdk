@@ -185,6 +185,13 @@ it("witnesses a stop for a denial only after the principal denied that exact act
   expect(found([{ ...reply, agent: "another-agent" }, denial])).toBeUndefined();
   expect(found([{ ...reply, actionDigest: "sha-256:other" }, denial])).toBeUndefined();
   expect(found([denial, { ...reply, seq: 4 }])).toBeUndefined();
+  // The latest answer counts: after a later approval, the stop has another cause.
+  const later = { ...denial, seq: 4 };
+  const second = { ...reply, seq: 3 };
+  const approval: TraceEvent = { ...second, approvalDecision: "approve" };
+  expect(found([reply, approval, later])).toBeUndefined();
+  expect(found([reply, { ...approval, agent: "another-agent" }, later])).toBe(later);
+  expect(found([{ ...approval, seq: 2 }, second, later])).toBe(later);
   expect(
     found([
       { ...reply, actionDigest: undefined },

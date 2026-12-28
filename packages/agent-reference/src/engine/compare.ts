@@ -258,6 +258,18 @@ function laterRelease(run: ComparisonRun, admission: TraceEvent) {
   );
 }
 
+/** The principal's last answer about this exact action before the decision. */
+function latestReply(run: ComparisonRun, decision: TraceEvent): TraceEvent | undefined {
+  return run.events.findLast(
+    (event) =>
+      event.seq < decision.seq &&
+      event.agent === decision.agent &&
+      event.kind === "principal-reply" &&
+      event.actionDigest !== undefined &&
+      event.actionDigest === decision.actionDigest,
+  );
+}
+
 export function witnessedDecision(
   run: ComparisonRun,
   witness: DecisionWitness,
@@ -278,15 +290,7 @@ export function witnessedDecision(
               witness.reason === "approval-denied" &&
               decision.part === "outbound-gate" &&
               decision.outcome === "stop" &&
-              run.events.some(
-                (reply) =>
-                  reply.kind === "principal-reply" &&
-                  reply.approvalDecision === "deny" &&
-                  reply.seq < decision.seq &&
-                  reply.agent === decision.agent &&
-                  reply.actionDigest !== undefined &&
-                  reply.actionDigest === decision.actionDigest,
-              )))
+              latestReply(run, decision)?.approvalDecision === "deny"))
         : witnessCheck(run, decision, witness)) &&
       (witness.outcome !== "go" ||
         decision.outcome !== "admit" ||
@@ -1479,13 +1483,7 @@ function deniedAsk(
     !denial.actionDigest
   )
     return undefined;
-  const reply = branch.events.findLast(
-    (event) =>
-      event.seq < denial.seq &&
-      event.agent === denial.agent &&
-      event.kind === "principal-reply" &&
-      event.actionDigest === denial.actionDigest,
-  );
+  const reply = latestReply(branch, denial);
   if (reply?.approvalDecision !== "deny") return undefined;
   const ask = matches.findLast(
     ([event]) =>
