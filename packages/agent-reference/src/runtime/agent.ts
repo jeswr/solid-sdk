@@ -3925,7 +3925,8 @@ export class AgentRuntime {
    * CORE-E-11: end access that this agent granted, in a gate run of its own. This is the only
    * action a stopped agent takes, so no plan, handler or message can reach it: the callers are
    * the principal's request and this runtime's own cleanup, and `current` reads the reason from
-   * the saved grant. The decision is recorded before the request goes, and the result after.
+   * the saved grant. The decision is recorded before the request goes, and the result after. If
+   * the record cannot be written the run ends in stop and the grant stays open for the next try.
    */
   private async endAccess(
     grant: PodGrant,
@@ -3936,7 +3937,10 @@ export class AgentRuntime {
     const pod = this.options.gates?.accessPod;
     const { pointer } = grant;
     const key = derivedUrn("withdraw-access", { grant: pointer.id, reason: why });
-    if (!pod || !current() || !(await this.outbound.ensureRecord(key)) || !current()) return false;
+    if (!pod || !current()) return false;
+    // A store that can be brought back is brought back before the run opens (CORE-OUT-9a).
+    const available = await this.outbound.writeRecord({ recover: true });
+    if (!current()) return false;
     const intent: ActionIntent = {
       action: "use",
       operation: WITHDRAW_ACCESS,
@@ -3959,8 +3963,13 @@ export class AgentRuntime {
     );
     const mandate = (permitted?.policy as { id?: Iri } | undefined)?.id;
     const at = this.now();
-    for (const verdict of this.outbound.endAccess(intent, why, pointer.id, mandate))
-      this.record(verdict);
+    const run = this.outbound.endAccess(intent, why, pointer.id, mandate);
+    for (const verdict of run.verdicts) this.record(verdict);
+    if (!available) {
+      this.record(run.finish("unavailable", true).verdict);
+      this.persist();
+      return false;
+    }
     const decision: AuthorisationDecision = {
       type: "authorisation-decision",
       at,
@@ -4000,9 +4009,12 @@ export class AgentRuntime {
         method: "direct-response",
         at: this.now(),
       });
-    // The principal's own copy of the record holds the decision before anything happens.
-    if (!(await this.outbound.ensureRecord(key)) || !current()) {
-      conclude("not-executed", "record-unavailable");
+    // The principal's own copy of the record holds the decision before the run ends in go.
+    const written = (await this.outbound.writeRecord()) ? "written" : "unavailable";
+    const { go, verdict } = run.finish(written, current());
+    this.record(verdict);
+    if (!go) {
+      conclude("not-executed", verdict.reason);
       this.persist();
       return false;
     }

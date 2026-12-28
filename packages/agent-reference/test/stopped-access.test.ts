@@ -5,7 +5,7 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
-import { OutboundGate } from "../src/gates/outbound.js";
+import type { GateContext } from "../src/gates/common.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
@@ -227,44 +227,82 @@ it("ends access the principal asks to end, and nothing the core or a task propos
   expect(gateRunProblems(trace.events)).toEqual([]);
 }, 300_000);
 
-it("leaves a grant that is not its own alone", async () => {
+it("leaves a grant that is not its own alone, and ends its own beside it", async () => {
   await run("balance-read", async (w) => {
     const { grant } = grantOf(w);
     const own = structuredClone(grant.pointer) as unknown as Record<string, unknown>;
     await w.instruct("stop", 1);
     const puts = w.puts();
     w.advance(due);
-    for (const change of [
+    const foreign = [
       { issuer: lender },
       { owner: "https://elsewhere.example/#me" },
       { resource: "https://elsewhere.example/evidence" },
       { id: `${resource}.acl#owner` },
-    ]) {
-      grant.pointer = { ...own, ...change } as unknown as PodGrant["pointer"];
-      await w.sender.dischargeDuties();
-      await w.sender.withdrawAccess(item);
-      expect(w.puts()).toBe(puts);
-    }
-    expect(await w.reads()).toBe(200);
-    expect(w.records().some((r) => r.type === "access-withdrawn")).toBe(false);
+    ].map((change, i) => {
+      const id = `urn:duty:foreign:${i}`;
+      const duty = structuredClone(grantOf(w)) as unknown as Entry & { grant: PodGrant };
+      duty.id = id;
+      duty.grant.pointer = { ...own, ...change } as unknown as PodGrant["pointer"];
+      return [id, duty] as const;
+    });
+    const work = w.state().duties.work as unknown as Record<string, unknown>;
+    const mine = grantOf(w).id;
+    Object.assign(work, Object.fromEntries(foreign));
+    await w.sender.dischargeDuties();
+    await w.sender.withdrawAccess(item);
+    // Only the grant that this agent made has ended.
+    expect(w.puts()).toBe(puts + 1);
+    expect(work[mine]).toMatchObject({ status: "discharged" });
+    for (const [id] of foreign) expect(work[id]).toMatchObject({ status: "pending" });
+    expect(w.records().filter((r) => r.type === "access-withdrawn")).toEqual([
+      expect.objectContaining({ pointer: own.id, reason: "expiry" }),
+    ]);
+    for (const [id] of foreign) delete work[id];
   });
 }, 300_000);
 
-it("waits for the record, and tries again when the pod does not confirm", async () => {
-  await run("balance-read", async (w) => {
+it("stops when the decision cannot be written, and tries again later", async () => {
+  const trace = await run("balance-read", async (w) => {
     await w.instruct("stop", 1);
     const puts = w.puts();
     w.advance(due);
-    const ready = vi.spyOn(OutboundGate.prototype, "ensureRecord").mockResolvedValue(false);
-    try {
+    const deps = Reflect.get(Reflect.get(w.sender, "outbound"), "deps") as {
+      gate: { recordMirror?: NonNullable<GateContext["recordMirror"]> };
+    };
+    const saved = deps.gate.recordMirror;
+    const flush = vi.fn<() => Promise<boolean>>();
+    for (const attempts of [
+      // Unavailable from the start, available before the decision and lost after it, and a store
+      // that rejects the write.
+      [async () => false],
+      [async () => true, async () => false],
+      [
+        async () => true,
+        async () => {
+          throw new Error("The store rejected the write");
+        },
+      ],
+    ]) {
+      flush.mockReset().mockResolvedValue(false);
+      for (const attempt of attempts) flush.mockImplementationOnce(attempt);
+      deps.gate.recordMirror = { flush };
+      const known = w.records().length;
       await w.sender.dischargeDuties();
-      ready.mockResolvedValueOnce(true); // Available before the decision, lost after it.
-      await w.sender.dischargeDuties();
-    } finally {
-      ready.mockRestore();
+      expect(flush).toHaveBeenCalledTimes(attempts.length);
+      expect(w.puts()).toBe(puts);
+      expect(grantOf(w).status).toBe("pending");
+      // A permitted decision and its activity are recorded only when the store seemed available,
+      // and the activity then ends as not carried out.
+      const added = w.records().slice(known);
+      expect(added.some((r) => r.outcome === "permit")).toBe(attempts.length > 1);
+      expect(added.filter((r) => r.type === "outcome")).toMatchObject(
+        attempts.length > 1 ? [{ conclusion: "not-executed", reason: "record-unavailable" }] : [],
+      );
     }
-    expect(w.puts()).toBe(puts);
     expect(await w.reads()).toBe(200);
+    if (saved) deps.gate.recordMirror = saved;
+    else delete deps.gate.recordMirror;
     w.pod.storage.available = false;
     await w.sender.dischargeDuties();
     w.pod.storage.available = true;
@@ -275,6 +313,32 @@ it("waits for the record, and tries again when the pod does not confirm", async 
     await w.sender.dischargeDuties();
     expect(await w.reads()).toBe(403);
   });
+  // Each attempt is one run with one evidence verdict, and only a written decision goes.
+  const events = after(trace.events).filter((e) => e.agent === "sams-agent");
+  const gate = events.filter(
+    (e) => e.part === "outbound-gate" && (e.kind === "check" || e.kind === "decision"),
+  );
+  const runs = [...new Set(gate.map((e) => e.gateRun))].map((run) =>
+    gate.filter((e) => e.gateRun === run),
+  );
+  const ended = runs.filter((run) =>
+    run.some((e) => e.check === "mandate" && e.rule?.id === "CORE-E-11"),
+  );
+  const stop = [
+    ["evidence", "indeterminate", "record-unavailable"],
+    ["decision", "stop", "record-unavailable"],
+  ];
+  const go = [
+    ["evidence", "pass", "evidence-complete"],
+    ["decision", "go", undefined],
+  ];
+  expect(
+    ended.map((run) =>
+      run.slice(-2).map((e) => [e.check ?? e.kind, e.outcome ?? e.verdict, e.reason]),
+    ),
+  ).toEqual([stop, stop, stop, go, go]);
+  for (const run of ended) expect(run.filter((e) => e.check === "evidence")).toHaveLength(1);
+  expect(gateRunProblems(trace.events)).toEqual([]);
 }, 300_000);
 
 it("cleans up a half-made grant while stopped", async () => {

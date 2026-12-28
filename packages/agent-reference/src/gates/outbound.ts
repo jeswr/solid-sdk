@@ -756,6 +756,23 @@ export class OutboundGate {
   }
 
   /** Independent record availability is an evidence precondition, never a core assertion. */
+  /**
+   * One attempt to write the record, with no verdict: a write that fails is an attempt
+   * (CORE-OUT-9a). `recover` first brings back a store that this agent can restart.
+   */
+  async writeRecord({ recover = false } = {}): Promise<boolean> {
+    const mirror = this.deps.gate.recordMirror;
+    if (!mirror) return true;
+    try {
+      if (await mirror.flush()) return true;
+      if (!recover || !mirror.recover) return false;
+      await mirror.recover();
+      return await mirror.flush();
+    } catch {
+      return false;
+    }
+  }
+
   async ensureRecord(
     subject: string,
     { deferWaitDecision = false, retryBeforeDecision = false } = {},
@@ -4973,19 +4990,28 @@ export class OutboundGate {
     this.decide("stop", "The disclosure is stopped before release.", reason);
   }
 
-  /** Evidence, then go, for an effect (no message): the activity is recorded first. */
   /**
    * The gate run for ending access that this agent granted itself (CORE-E-11, CORE-OUT-10). It
    * is the only action a stopped agent may take. The caller has established from its own state
-   * that the grant is this agent's and that one of the three reasons holds, and the record is
-   * available. Nothing here depends on what a peer or the core asked for.
+   * that the grant is this agent's and that one of the three reasons holds. Nothing here depends
+   * on what a peer or the core asked for.
+   *
+   * The run is left open. The caller writes the decision to the record and then calls `finish`,
+   * so that the run ends in go only when that write succeeded, and otherwise in stop
+   * (CORE-OUT-9, CORE-OUT-9a).
    */
   endAccess(
     intent: ActionIntent,
     why: "expiry" | "principal" | "release-failed",
     pointer: Iri,
     mandate?: Iri,
-  ): readonly CheckVerdict[] {
+  ): {
+    readonly verdicts: readonly CheckVerdict[];
+    readonly finish: (
+      record: "written" | "unavailable",
+      unchanged: boolean,
+    ) => { readonly go: boolean; readonly verdict: CheckVerdict };
+  } {
     this.deps.gate.sink?.beginRun?.("outbound-gate");
     this.setAction(intent);
     const subject = actionDigest(intent);
@@ -5038,22 +5064,47 @@ export class OutboundGate {
           : "This action only takes access away.",
         clause("A stopped agent may end access that it granted itself, and do nothing else."),
       );
-      this.verdict(
-        verdicts,
-        subject,
-        "evidence",
-        "pass",
-        "The activity is written to the record before it runs.",
-      );
-      this.decide("go", `The action goes: the agent ends the access rule ${pointer}.`, undefined, {
-        effectRelease: true,
-      });
     } finally {
       this.endingAccess = false;
     }
-    return verdicts;
+    return {
+      verdicts,
+      finish: (record, unchanged) => {
+        const written = record === "written";
+        const reason = !written ? "record-unavailable" : unchanged ? undefined : "evidence-invalid";
+        this.setAction(intent);
+        this.endingAccess = true;
+        try {
+          const last: CheckVerdict[] = [];
+          this.verdict(
+            last,
+            subject,
+            "evidence",
+            !written ? "indeterminate" : unchanged ? "pass" : "fail",
+            !written
+              ? "The decision could not be written to the record."
+              : unchanged
+                ? "The activity is written to the record before it runs."
+                : "The grant changed while the decision was written to the record.",
+            reason ? { reason } : {},
+          );
+          this.decide(
+            reason ? "stop" : "go",
+            reason
+              ? `The access rule ${pointer} stays in place until this can be tried again.`
+              : `The action goes: the agent ends the access rule ${pointer}.`,
+            reason,
+            reason ? undefined : { effectRelease: true },
+          );
+          return { go: !reason, verdict: last[0]! };
+        } finally {
+          this.endingAccess = false;
+        }
+      },
+    };
   }
 
+  /** Evidence, then go, for an effect (no message): the activity is recorded first. */
   sealEffect(intent: ActionIntent, releaseId: string, params: unknown) {
     this.setAction(intent);
     const abortPayment = this.deps.reservePayment?.(intent, releaseId, true);
