@@ -201,6 +201,64 @@ it.each([
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
 
+it.each([
+  ["while the record takes the last write", "not-authorised"],
+  ["before the record is back", "record-unavailable"],
+])(
+  "does not give saved prose again when its approval ends %s (CORE-IN-2a)",
+  async (_, reason) => {
+    const f = await fixture();
+    let armed = false;
+    let writes = 0;
+    f.runtime.close();
+    const runtime = await f.make({
+      gates: {
+        sink: f.trace.sink("receiver"),
+        taskId: task,
+        recordMirror: {
+          flush: async () => {
+            if (!armed) return true;
+            if (reason === "record-unavailable") return false;
+            // The reply has its checks before the last write.
+            if (++writes === 2) f.advance(30);
+            return true;
+          },
+          recover: () => new Promise<void>(() => {}),
+          maxWaitMs: 60_000,
+        },
+      },
+    });
+    const wire = await f.signed(1);
+    const incoming = await runtime.receive(wire);
+    const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+    const issuedAt = f.now();
+    const approval = await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:prose",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: required(held.conversation),
+      actionDigest: required(held.pendingApproval).actionDigest,
+      decision: "approve",
+      issuedAt: issuedAt.toISOString(),
+      validUntil: new Date(issuedAt.getTime() + 30).toISOString(),
+    });
+    expect((await runtime.submitApproval(approval)).outbound).toHaveLength(1);
+    armed = true;
+    const before = f.trace.events().length;
+    refused(await runtime.receive(wire), reason);
+    if (reason === "not-authorised") expect(writes).toBe(2);
+    expect(
+      f.trace
+        .events()
+        .slice(before)
+        .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision"),
+    ).toMatchObject([{ outcome: "stop", reason }]);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  },
+  10_000,
+);
+
 it("records an approval the host refuses without applying it to the action it names", async () => {
   const f = await fixture();
   const incoming = await f.receive();

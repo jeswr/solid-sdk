@@ -27,6 +27,7 @@ import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/comm
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
+import { recordWait } from "../src/trace/types.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
@@ -751,6 +752,36 @@ it("refuses changed statement bytes under the admitted identifier before any rel
     }),
   );
 });
+
+it.each([
+  ["validity", (now: number) => ({ validUntil: new Date(now + 30).toISOString() })],
+  ["age", (now: number) => ({ asOf: new Date(now - 2 * 86_400_000 + 30).toISOString() })],
+] as const)(
+  "ends the wait for the record with the %s of a relayed statement (CORE-OUT-9a)",
+  async (_, fields) => {
+    let available = true;
+    const f = await fixture({
+      gates: () => ({
+        recordMirror: {
+          flush: async () => available,
+          recover: () => new Promise<void>(() => {}),
+          maxWaitMs: 60_000,
+        },
+      }),
+    });
+    const admitted = await f.admit("urn:statement:catalogue", fields(f.now().getTime()));
+    available = false;
+    const from = f.trace.events().length;
+    refused(await f.send(admitted), "record-unavailable", f.runtime);
+    const events = f.trace.events().slice(from);
+    expect(events.filter(recordWait)).toEqual([]);
+    expect(events.filter(({ part }) => part === "outbound-gate").slice(-2)).toMatchObject([
+      { check: "evidence", verdict: "indeterminate", reason: "record-unavailable" },
+      { outcome: "stop", reason: "record-unavailable" },
+    ]);
+  },
+  10_000,
+);
 
 it("refuses a statement superseded by a newer one", async () => {
   const f = await fixture({ precedence: true });

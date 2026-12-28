@@ -734,7 +734,16 @@ const HELD_FOR_PRINCIPAL = {
   reason: "approval-required",
 };
 
+const REPLY_APPROVAL_ENDED =
+  "The approval of this reply has ended, so the reply is not given again.";
+
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
+/** The offer that a `refuse` withdraws, or undefined for any other message (CM-7). */
+function withdrawnOffer(kind: MessageKind, body: unknown): Iri | undefined {
+  const { ref, termsDigest } = body as JsonObject;
+  return kind === "refuse" && termsDigest !== undefined ? String(ref) : undefined;
+}
+
 /** Whether a message may start a conversation the receiver does not have yet. */
 function opensConversation(msg: AnyMessage): boolean {
   return (
@@ -10120,13 +10129,7 @@ export class AgentRuntime {
       const state = this.state.conversations[conversation];
       const conv = state ? this.expireIfIdle(state) : undefined;
       const open = conv?.openProposal;
-      const reason: ReasonCode | undefined = !conv
-        ? "protocol-violation"
-        : isTerminal(conv.phase)
-          ? "conversation-closed"
-          : !open || open.by !== "self" || this.offerLapsed(open.id)
-            ? "protocol-violation"
-            : undefined;
+      const reason = this.withdrawalRefusal(conv);
       if (reason || !conv || !open) {
         this.record({
           type: "plan-message-blocked",
@@ -10161,6 +10164,18 @@ export class AgentRuntime {
         phase: this.state.conversations[conv.id]?.phase,
       });
     });
+  }
+
+  /** Why this agent has no open offer to withdraw here, or undefined if it has one. */
+  private withdrawalRefusal(conv: ConversationState | undefined): ReasonCode | undefined {
+    if (conv && isTerminal(conv.phase)) return "conversation-closed";
+    const open = conv?.openProposal;
+    return open?.by === "self" && !this.offerLapsed(open.id) ? undefined : "protocol-violation";
+  }
+
+  private offerEnds(offer: Iri): string | undefined {
+    const until = (this.getDomain(`_offer:${offer}`) as JsonObject | undefined)?.validUntil;
+    return typeof until === "string" ? until : undefined;
   }
 
   /** Whether an offer's own terms say it can no longer be accepted (CM-2, CM-7). */
@@ -12625,6 +12640,26 @@ export class AgentRuntime {
       : { reason: "not-authorised", detail: `${outcome}: ${reason}`, decided: true };
   }
 
+  /** Which basis of a saved reply has ended: the mandate or the approval it was sent under. */
+  private endedBasis({ mandate, approval }: OutboxEntry) {
+    const at = this.now();
+    if (
+      mandate ? this.isWithdrawn(mandate) || !instantBefore(at, mandate.validUntil) : this.mandate
+    )
+      return {
+        reason: "not-authorised",
+        detail: "The mandate this reply was sent under has ended, so the reply is not given again.",
+        check: "mandate",
+      } as const;
+    if (approval && this.ownerAnswer(approval, at, true)?.decision !== "approve")
+      return {
+        reason: "approval-required",
+        detail: REPLY_APPROVAL_ENDED,
+        check: "limits-approval",
+      } as const;
+    return undefined;
+  }
+
   /**
    * Why a reply must not be given again (CORE-IN-2a), or undefined if it may. The gate has recorded
    * its stop.
@@ -12633,24 +12668,12 @@ export class AgentRuntime {
     entry: OutboxEntry,
     message: AnyMessage,
   ): { reason: string; detail: string } | undefined {
-    const { mandate, approval } = entry;
-    const at = this.now();
-    const ended = "The approval of this reply has ended, so the reply is not given again.";
-    const refuse = (reason: string, detail: string, check?: "mandate" | "limits-approval") => {
-      this.outbound.refuseQueuedRelease(message, { reason, detail, check });
-      return { reason, detail };
-    };
-    if (
-      mandate ? this.isWithdrawn(mandate) || !instantBefore(at, mandate.validUntil) : this.mandate
-    )
-      return refuse(
-        "not-authorised",
-        "The mandate this reply was sent under has ended, so the reply is not given again.",
-        "mandate",
-      );
-    if (approval && this.ownerAnswer(approval, at, true)?.decision !== "approve")
-      return refuse("approval-required", ended, "limits-approval");
-    const refusal = this.dispatchRefusal(entry, message, ended);
+    const ended = this.endedBasis(entry);
+    if (ended) {
+      this.outbound.refuseQueuedRelease(message, ended);
+      return { reason: ended.reason, detail: ended.detail };
+    }
+    const refusal = this.dispatchRefusal(entry, message, REPLY_APPROVAL_ENDED);
     if (!refusal) return undefined;
     const { detail, decided } = refusal;
     const reason = refusal.reason === "condition-failed" ? "not-authorised" : refusal.reason;
@@ -14600,11 +14623,18 @@ export class AgentRuntime {
         // The step and the approval question belong to the first evaluation.
         options = { ...opts, step: false };
         const { again, held } = opts;
+        const conv = this.state.conversations[conversationId];
+        const withdrawal =
+          !again && withdrawnOffer(kind, body)
+            ? this.withdrawalRefusal(conv && this.expireIfIdle(conv))
+            : undefined;
         const refusal = again
           ? this.repeatRefusal(again, this.outboundFromEntry(again).message)
-          : held
-            ? held.refusal()
-            : this.actionRefusal(opts);
+          : withdrawal
+            ? { reason: withdrawal }
+            : held
+              ? held.refusal()
+              : this.actionRefusal(opts);
         if (refusal)
           throw new MessageReleaseError(
             this.result("rejected", { ...refusal, conversation: conversationId, outbound: [] }),
@@ -15541,12 +15571,18 @@ export class AgentRuntime {
         this.result("rejected", { reason: recipientIdentityFailure, outbound: [] }),
       );
     // Brief 26b seam: gate-owned evidence readiness before any conversation transition or outbox release.
-    // A wait for it ends with the message, the mandate and every approval it relies on.
+    // A wait for it ends with the message, the mandate, every approval and relayed statement it
+    // relies on, and the offer that it withdraws.
+    const withdrawn = withdrawnOffer(kind, body);
     const ends = [
       message.expiresAt,
+      ...bindings.flatMap(({ quality }) => this.inbound.statementFitnessEnds(quality)),
+      ...(withdrawn ? [this.offerEnds(withdrawn)] : []),
       this.mandate?.mandate.validUntil,
       ...approvals.map(({ validUntil }) => validUntil),
       ...(opts.held ? [this.state.approvals[actionDigest(opts.held.intent)]?.validUntil] : []),
+      opts.again?.mandate?.validUntil,
+      this.state.approvals[opts.again?.approval ?? ""]?.validUntil,
     ];
     const ensureRecord = () => this.outbound.ensureRecord(message.id, ends);
     if (!(await ensureRecord())) {
@@ -15563,7 +15599,7 @@ export class AgentRuntime {
         this.result("rejected", { reason: "unsupported-configuration", outbound: [] }),
       );
     let announceReference: (() => void) | undefined;
-    const withdrawal = kind === "refuse" && (body as JsonObject).termsDigest !== undefined;
+    const withdrawal = withdrawn !== undefined;
     const relayed = bindings.length > 0;
     // The message ID also compensates any staged offer withdrawal.
     const recordAbort = (reason: string, detail?: string) =>
@@ -15615,6 +15651,13 @@ export class AgentRuntime {
     const lapse = (): Required<ReleaseFailure> | undefined => {
       if (!instantBefore(this.now(), message.expiresAt))
         return { reason: "expired", detail: "The message expired before it could be released." };
+      const ended = opts.again && this.endedBasis(opts.again);
+      if (ended) return { reason: "not-authorised", detail: ended.detail };
+      if (withdrawn && !opts.again && this.offerLapsed(withdrawn))
+        return {
+          reason: "protocol-violation",
+          detail: "The offer ended before its withdrawal could be released.",
+        };
       if (
         opts.held &&
         this.currentOwnerAnswer(opts.held.intent, this.now(), true)?.decision !== "approve"

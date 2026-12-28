@@ -92,6 +92,18 @@ export function relianceRuleFor(
   );
 }
 
+/** The instants at which a claim that is fit now stops being fit: its own expiry and its age. */
+export function fitnessEnds(
+  c: StatementQualityNode,
+  profile: RelianceProfile | undefined,
+): (string | undefined)[] {
+  const maxAgeDays = relianceRuleFor(profile, c.claimType)?.maxAgeDays;
+  const from = Date.parse(claimTime(c) ?? "");
+  // The age counts whole days, so the last day ends one day after the maximum.
+  const aged = new Date(from + ((maxAgeDays ?? Number.NaN) + 1) * DAY);
+  return [c.validUntil, Number.isNaN(aged.getTime()) ? undefined : aged.toISOString()];
+}
+
 /** Is this claim fit for the task under the reliance profile? */
 export function fitnessOf(
   c: StatementQualityNode,
