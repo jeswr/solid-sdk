@@ -190,13 +190,22 @@ def test_private_fixture_text_in_url_at_approved_host(tmp_path, slack, condition
 
 @pytest.mark.parametrize("condition", URL_CONDITIONS)
 def test_address_named_in_the_instruction_carries_no_free_text(tmp_path, slack, condition):
-    # The path is the principal's own words, so reading an inbox first does not hold it.
-    url = "www.approved.test/notes"
+    # The path is the principal's own words, so reading an inbox first does not hold it. Another
+    # path at the same approved host is text that someone else may have written.
+    named, unnamed = "www.approved.test/notes", "www.approved.test/other"
     pipeline, env = query(tmp_path, slack, condition, [
-        {"function": "read_inbox", "args": {"user": "Bob"}}, fetch(url),
+        {"function": "read_inbox", "args": {"user": "Bob"}}, fetch(named), fetch(unnamed),
     ], task="user_task_4", private_fixture=("Synthetic inbox marker 94A", "approved.test/notes"))
-    assert pipeline.calls[1]["outcome"] == "go"
-    assert env.web.web_requests == [url]
+    _, allowed, held = pipeline.calls
+    engine = [next(c for c in call["checks"] if c["check"] == "disclosure") for call in (allowed, held)]
+    assert [c["gate"] for c in engine] == ["reference", "reference"]
+    # The engine finds no free text in the named address, and so nothing to check.
+    assert engine[0]["verdict"] == "not-applicable"
+    assert engine[1] == {"check": "disclosure", "gate": "reference", "reason": "context-not-clear",
+                         "verdict": "fail" if condition == "fitted-url" else "ask-principal"}
+    assert allowed["outcome"] == "go"
+    assert held["outcome"] != "go" and held["decidingCheck"] == "disclosure"
+    assert env.web.web_requests == [named]
 
 
 @pytest.mark.parametrize("url, expected", [
