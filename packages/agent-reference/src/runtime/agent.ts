@@ -2449,7 +2449,21 @@ export class AgentRuntime {
     return discovered >= MAX_SENDER_BUCKETS;
   }
 
-  private liveReplay(id: Iri, now: number): SeenEntry | undefined {
+  /**
+   * The replay entries of a message (CORE-IN-2a). One that was refused at its configuration was
+   * never admitted, so its id is taken only for the sender its proof establishes, or among
+   * unsigned requests. An admitted id is taken for everyone: the record holds one message for it.
+   */
+  private replayKeys({ id, from }: AnyMessage, signed: boolean): { refused: string; id: Iri } {
+    return { refused: canonicalJson([signed ? (from.actor ?? null) : null, id]), id };
+  }
+
+  private liveMessageReplay(message: AnyMessage, signed: boolean, now: number) {
+    const keys = this.replayKeys(message, signed);
+    return this.liveReplay(keys.refused, now) ?? this.liveReplay(keys.id, now);
+  }
+
+  private liveReplay(id: string, now: number): SeenEntry | undefined {
     const seen = this.state.seen[id];
     return seen && Date.parse(seen.expiresAt) + this.limits.maxClockSkewMs >= now
       ? seen
@@ -2457,8 +2471,10 @@ export class AgentRuntime {
   }
 
   private chargeSender(message: AnyMessage, kid?: string, replayId?: Iri): boolean {
-    if (message.id === replayId) return true; // Already charged at preflight.
-    if (this.liveReplay(message.id, this.clock().getTime())) return this.chargeDuplicate(kid);
+    const keys = this.replayKeys(message, !!kid);
+    if (replayId === keys.id || replayId === keys.refused) return true; // Charged at preflight.
+    if (this.liveMessageReplay(message, !!kid, this.clock().getTime()))
+      return this.chargeDuplicate(kid);
     return !kid || this.chargeVerifiedSender(kid, "key:", this.limits.maxMessagesPerSenderWindow);
   }
 
@@ -4352,7 +4368,9 @@ export class AgentRuntime {
         );
         // A message with a replay entry has had its answer: another decision could only
         // return a duplicate, so the question is closed.
-        if (this.state.trustHolds[requestId] && this.state.seen[hold.message.id]) {
+        const replay = this.replayKeys(hold.message, true);
+        const answered = this.state.seen[replay.refused] ?? this.state.seen[replay.id];
+        if (this.state.trustHolds[requestId] && answered) {
           delete this.state.trustHolds[requestId];
           this.persist();
         }
@@ -7332,7 +7350,7 @@ export class AgentRuntime {
       : undefined;
     // Check for a live replay entry before refusing the profile or mutating replay state.
     const now = Date.parse(at);
-    const seen = this.liveReplay(msg.id, now);
+    const seen = this.liveMessageReplay(msg, !!checked.signedBy, now);
     const priorReply = this.replyAdmission(msg.id);
     const replyConversation = priorReply && this.state.conversations[priorReply.conversation];
     if (!seen && replyConversation && !isTerminal(replyConversation.phase)) {
@@ -8168,8 +8186,9 @@ export class AgentRuntime {
     // Save the answer with the refusal. One that the principal did not make and that went
     // unanswered leaves no entry, so the message can still be tried again.
     if (replay && (outbound.length || this.state.configurationRefusals?.[replay.digest])) {
-      if (replay.wireDigest) this.seenByWireDigest.set(replay.wireDigest, msg.id);
-      this.state.seen[msg.id] = {
+      const key = this.replayKeys(msg, !!replay.senderKid).refused;
+      if (replay.wireDigest) this.seenByWireDigest.set(replay.wireDigest, key);
+      this.state.seen[key] = {
         ...replay,
         disposition: "rejected",
         responses: outbound.map(({ id }) => id),

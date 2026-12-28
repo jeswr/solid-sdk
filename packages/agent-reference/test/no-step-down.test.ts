@@ -1345,14 +1345,38 @@ it.each([
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
     // The refusal is this message's answer: it is not decided or answered a second time.
     const again = { disposition: "duplicate", outbound: [{ id: reply.id }] };
+    const inbound = () =>
+      f.trace.events().filter(({ part, agent }) => part === "inbound-gate" && agent === "receiver");
+    const judged = inbound().length;
+    expect(judged).toBeGreaterThan(0);
     expect(await f.send(runtime, weak)).toMatchObject(again);
     runtime.close();
     runtime = await open();
     expect(await f.send(runtime, weak)).toMatchObject(again);
+    expect(inbound()).toHaveLength(judged);
     expect(Object.values(f.store.load().outbox)).toHaveLength(1);
     await expect(
       f.send(runtime, { ...weak, expiresAt: new Date(f.now().getTime() + 60_000).toISOString() }),
     ).resolves.toMatchObject({ disposition: "rejected", reason: "replay-conflict" });
+    // Another sender's message with that id is a first delivery (CORE-IN-2a).
+    const { identity, representationJws } = f.attacker;
+    const other = {
+      ...f.invoke(3),
+      id: weak.id,
+      from: { actor: identity.actor, onBehalfOf: required(identity.party) },
+      evidence: [
+        {
+          role: "representation" as const,
+          format: "jws-compact" as const,
+          value: required(representationJws),
+        },
+      ],
+    };
+    expect(await runtime.receive(await craftSigned(f.attacker, other))).toMatchObject({
+      admitted: true,
+    });
+    // The first sender's retry still gets the answer it had.
+    expect(await f.send(runtime, weak)).toMatchObject(again);
   }
 });
 
