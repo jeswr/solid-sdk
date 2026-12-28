@@ -115,7 +115,8 @@ export async function verifyFederationChain(
       const { value } = statements[i]!;
       const admitted = await admitEntityStatement(value, keys, at);
       if ("refused" in admitted) {
-        const other = belongsToAnother(value, issuer, keys);
+        // With no accepted key of the anchor there is nothing to judge its statement with.
+        const other = !keys.length || belongsToAnother(value, issuer, keys);
         return admitted.refused === "invalid" && !other ? invalid : missing;
       }
       const signer = keys.find(({ kid }) => kid === admitted.kid);

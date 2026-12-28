@@ -514,6 +514,12 @@ describe("a chain that does not verify", () => {
     f.signed[2]!.value = [header, payload, signature!.split("").reverse().join("")].join(".");
     return f;
   };
+  /** No key of the anchor is accepted, so nothing it signed can be judged. */
+  const undecided = async (chain: ReturnType<typeof editableChain>) => {
+    const f = await chain;
+    f.policy.keys = [];
+    return f;
+  };
   const unreadable = async () => {
     const f = await editableChain(() => undefined);
     f.signed[2]!.value = "not a statement";
@@ -542,6 +548,14 @@ describe("a chain that does not verify", () => {
       2,
     ],
     ["that cannot be read", unreadable, true, 2],
+    ["by the anchor that is not signed with its accepted key", () => signed(0, "stranger"), true, 0],
+    ["by an anchor with no accepted key", () => undecided(editableChain(() => undefined)), false, 0],
+    [
+      "by an anchor with no accepted key, signed with another",
+      () => undecided(signed(0, "stranger")),
+      false,
+      0,
+    ],
     [
       "that names a key wrongly",
       () => edited(2, (p) => Object.assign(keyed(p), { kid: "wrong" })),
