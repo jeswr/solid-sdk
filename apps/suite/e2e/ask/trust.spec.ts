@@ -53,7 +53,9 @@ test("a question Ask can't answer goes to Chat only as a draft", async ({ page }
   const question = "How much is the boiler?";
   await ask(page, question);
   await expect(answer(page)).not.toContainText("between 1 and 1.5");
-  await expect(page.getByText("Only your question opens in Chat. You choose whether to send it.")).toBeVisible();
+  await expect(
+    page.getByText("Only your question opens in Chat. You choose whether to send it."),
+  ).toBeVisible();
   const link = page.getByRole("link", { name: "Ask your agent instead" });
   await expect(link).toHaveAttribute("href", `/agent/chat#q=${encodeURIComponent(question)}`);
   await link.click();

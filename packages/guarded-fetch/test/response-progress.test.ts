@@ -11,9 +11,15 @@ const headers = { "content-type": type };
 
 it("shows copied chunks before the response ends, leaving the final bytes intact", async () => {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
-  const body = new ReadableStream<Uint8Array>({ start(c) { controller = c; } });
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
   const seen: string[] = [];
-  const transport = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(body, { headers }));
+  const transport = vi.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(body, { headers }),
+  );
   const result = guardedFetch(url, {
     dnsLookup,
     pinningFetch: transport,
@@ -38,10 +44,13 @@ it("shows copied chunks before the response ends, leaving the final bytes intact
 it("requires the caller to supply its own response observer", async () => {
   const seen = vi.fn();
   const defaults = Object.create({ onResponseChunk: seen });
-  const response = await guardedFetch(url, Object.assign(defaults, {
-    dnsLookup,
-    pinningFetch: async () => new Response("private", { headers }),
-  }));
+  const response = await guardedFetch(
+    url,
+    Object.assign(defaults, {
+      dnsLookup,
+      pinningFetch: async () => new Response("private", { headers }),
+    }),
+  );
   expect(await response.text()).toBe("private");
   expect(seen).not.toHaveBeenCalled();
 });
@@ -52,13 +61,16 @@ it("never reports a redirect, error, disallowed body, or byte past the cap", asy
     new Response("private error", { status: 403, headers }),
     new Response("wrong type"),
     new Response("oversized", { headers: { ...headers, "content-length": "999" } }),
-    new Response(new ReadableStream({
-      start(c) {
-        c.enqueue(bytes("allowed"));
-        c.enqueue(bytes("added beyond limit"));
-        c.close();
-      },
-    }), { headers }),
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(bytes("allowed"));
+          c.enqueue(bytes("added beyond limit"));
+          c.close();
+        },
+      }),
+      { headers },
+    ),
   ];
   const seen = vi.fn();
   const guarded = createGuardedFetch({
@@ -80,17 +92,25 @@ it("cancels the read after a progress refusal or a caller abort", async () => {
     const control = new AbortController();
     const cancel = vi.fn();
     const body = new ReadableStream({
-      start(c) { c.enqueue(bytes("a")); c.enqueue(bytes("b")); },
+      start(c) {
+        c.enqueue(bytes("a"));
+        c.enqueue(bytes("b"));
+      },
       cancel,
     });
     const onResponseChunk = vi.fn(() => {
       if (stop === "throw") throw new Error("stopped");
       control.abort();
     });
-    await expect(guardedFetch(url, {
-      dnsLookup, signal: control.signal, timeoutMs: 2000, onResponseChunk,
-      pinningFetch: async () => new Response(body, { headers }),
-    })).rejects.toThrow(stop === "throw" ? /stopped/ : /abort/i);
+    await expect(
+      guardedFetch(url, {
+        dnsLookup,
+        signal: control.signal,
+        timeoutMs: 2000,
+        onResponseChunk,
+        pinningFetch: async () => new Response(body, { headers }),
+      }),
+    ).rejects.toThrow(stop === "throw" ? /stopped/ : /abort/i);
     expect(onResponseChunk).toHaveBeenCalledOnce();
     expect(cancel).toHaveBeenCalledOnce();
     expect(body.locked).toBe(false);

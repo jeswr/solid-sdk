@@ -1430,7 +1430,8 @@ describe("Proposer conversation input", () => {
     describe("OpenAI Responses events", () => {
       const headers = { "content-type": "Text/Event-Stream; charset=utf-8" };
       const data = (event: unknown) => "data: " + JSON.stringify(event) + "\r\n\r\n";
-      const sse = (body: BodyInit | null) => new Response(body, { headers });
+      const sse = (body: ConstructorParameters<typeof Response>[0]) =>
+        new Response(body, { headers });
       const started = (name: string, id = "r", index = 0) =>
         data({
           type: "response.output_item.added",
@@ -1524,6 +1525,27 @@ describe("Proposer conversation input", () => {
             store: false,
             parallel_tool_calls: false,
           });
+      });
+      it("shows no words of an answer that came whole, and still gives it", async () => {
+        const fake = fakeFetch([
+          Response.json({ status: "completed", output: [answer], usage }),
+          Response.json({ status: "completed", output: [], usage }),
+        ]);
+        const realGuard = guarded.guardedFetch;
+        vi.spyOn(guarded, "guardedFetch").mockImplementation((url, init) =>
+          realGuard(url, {
+            ...init,
+            dnsLookup: async () => [{ address: "1.1.1.1", family: 4 }],
+            pinningFetch: fake.fetch,
+          }),
+        );
+        const s = setup({ fetch: undefined });
+        const onProgress = vi.fn();
+        const result = await s.gateway.proposer.converse?.(input(), { ...context(), onProgress });
+        expect(result?.reply).toBe("Hi there 🌿");
+        expect(onProgress).not.toHaveBeenCalledWith(
+          expect.objectContaining({ text: expect.anything() }),
+        );
       });
       it("does not treat tool arguments or other output as words, and preserves provenance", async () => {
         const s = setup({}, [

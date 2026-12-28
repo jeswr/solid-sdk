@@ -84,12 +84,16 @@ test("nothing is read aloud when every voice would send the words away", async (
   await expect(page.getByRole("button", { name: "Read aloud" })).toHaveCount(0);
 });
 
-test("Another answer never sends files even when the same words are in the box", async ({ page }) => {
+test("Another answer never sends files even when the same words are in the box", async ({
+  page,
+}) => {
   await askInNew(page, "What can you do?");
   const box = page.getByRole("textbox", { name: "Message your agent" });
   await box.fill("Make that answer shorter.");
   await page.getByLabel("Choose pictures or files").setInputFiles({
-    name: "private.txt", mimeType: "text/plain", buffer: Buffer.from("Not part of my question"),
+    name: "private.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Not part of my question"),
   });
   const remove = page.getByRole("button", { name: "Remove private.txt" });
   await expect(remove).toBeVisible();
@@ -100,8 +104,11 @@ test("Another answer never sends files even when the same words are in the box",
   await expect(log).not.toContainText("private.txt");
   await expect(box).toHaveValue("Make that answer shorter.");
   await expect(remove).toBeVisible();
-  expect(await page.evaluate(() => window.__suiteDemoPod?.snapshot().resources
-    .some(([url]) => url.includes("private.txt")))).toBe(false);
+  expect(
+    await page.evaluate(() =>
+      window.__suiteDemoPod?.snapshot().resources.some(([url]) => url.includes("private.txt")),
+    ),
+  ).toBe(false);
 });
 
 test("the newest answer can be asked for again, shorter or in more detail", async ({
