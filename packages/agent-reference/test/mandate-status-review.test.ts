@@ -985,6 +985,16 @@ describe("an approval signed for another agent", () => {
         },
         false,
       ],
+      [
+        // The answer expires while the approval is signed.
+        (f: F, bank: AgentRuntime) => {
+          (bank as unknown as { newId(): string }).newId = () => {
+            f.advance(2 * MINUTE);
+            return "urn:approval:slow";
+          };
+        },
+        false,
+      ],
     ] as const) {
       const f = await statusFixture();
       const bank = await f.make("bank");
@@ -1002,7 +1012,7 @@ describe("an approval signed for another agent", () => {
           configuration: f.configuration,
         },
       };
-      arrange(f);
+      arrange(f, bank);
       expect(typeof (await bank.approveNamedApproval(id)) === "string").toBe(given);
       // A proof already signed is not handed over again after a withdrawal either.
       if (given) {
