@@ -1189,8 +1189,10 @@ export class EngineHost {
           ((ask.kind === "approval" && ask.intent.action === "pay") ||
             (ask.kind === "trust" && ask.intent.party === PROVIDER));
         this.#buying = this.#matchesPurchase(ask) || !!realPurchase;
-        if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny"))
+        if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny")) {
+          await shopper.refuseApproval(jws);
           return rejected("assurance-insufficient");
+        }
         const spendApproval =
           import.meta.env.MODE === "real" &&
           this.testReal &&
@@ -1361,6 +1363,7 @@ export class EngineHost {
         )
       )
         return blocked("invalid-terms");
+      let refusal: string | undefined;
       try {
         const payload = decodeJwt(denialJws);
         if (
@@ -1368,9 +1371,13 @@ export class EngineHost {
           payload.actionDigest !== pending.actionDigest ||
           payload.conversation !== pending.conversation
         )
-          return blocked("approval-mismatch");
+          refusal = "approval-mismatch";
       } catch {
-        return blocked("approval-denied");
+        refusal = "approval-denied";
+      }
+      if (refusal) {
+        await this.#world.shopper.refuseApproval(denialJws);
+        return blocked(refusal);
       }
       const result = await this.#world.shopper.submitApproval(denialJws);
       const denied = this.#recorder
