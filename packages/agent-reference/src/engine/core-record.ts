@@ -20,11 +20,13 @@ export type RecordProblem =
   | "question-missing"
   /** CORE-R-1: an outcome names no question and no refused approval explains it. */
   | "outcome-without-question"
+  /** CORE-R-1: an outcome names no question about its own subject, or one about another. */
+  | "question-elsewhere"
   /** CORE-R-1: questions were recorded and no outcome followed. */
   | "outcome-missing"
-  /** CORE-R-1: an action was held and no request to a person is recorded for it. */
+  /** CORE-R-1: an action was held and no request of its own to a person follows. */
   | "request-missing"
-  /** CORE-R-1: an outcome rests on an approval and no reply is recorded for the action. */
+  /** CORE-R-1: an outcome rests on an approval and no reply follows a request for it. */
   | "reply-missing"
   /** CORE-R-1: an action was released and no entry says it was taken. */
   | "action-missing"
@@ -36,6 +38,8 @@ export type RecordProblem =
   | "configuration-none"
   /** CORE-R-3: the chain, its seals or its head do not verify. */
   | "chain-broken"
+  /** CORE-E-4: an action was taken and no decision in the record allowed it. */
+  | "decision-missing"
   /** CORE-E-4: nothing after the decision records how the action came out. */
   | "result-missing";
 
@@ -49,7 +53,7 @@ export interface RecordFinding {
   readonly detail: string;
 }
 
-/** An agent that took nothing up has an empty record, which tests no clause. */
+/** A clause about something the record has no entry for is `not-exercised`. */
 export type ClauseResult = "holds" | "fails" | "not-exercised";
 
 export interface RecordReport {
@@ -59,45 +63,95 @@ export interface RecordReport {
   readonly clauses: Readonly<Record<RecordClause, ClauseResult>>;
 }
 
-/** The kinds of entry CORE-R-1 requires, and the record types the engine writes for each. */
-const KINDS = {
-  question: ["gate-check"],
-  outcome: ["gate-decision"],
-  request: ["approval-requested"],
-  reply: ["approval"],
-  action: ["message-out", "activity"],
-  result: ["outcome"],
-} as const;
-export type EntryKind = keyof typeof KINDS;
-const kindOf = new Map<string, EntryKind>(
-  Object.entries(KINDS).flatMap(([kind, types]) =>
-    types.map((type) => [type, kind as EntryKind] as const),
-  ),
-);
+/** The kinds of entry CORE-R-1 requires. */
+const ENTRY_KINDS = ["question", "outcome", "request", "reply", "action", "result"] as const;
+export type EntryKind = (typeof ENTRY_KINDS)[number];
+
+interface CoreRecordEntry {
+  readonly position: number;
+  readonly kind: EntryKind;
+  /** The writer's own name for this type of entry. */
+  readonly label: string;
+  /** What other entries name this one by. */
+  readonly id?: string;
+  readonly time?: string;
+  /** The message the entry is about, by identifier and digest. */
+  readonly message?: { readonly id?: string; readonly digest?: string };
+  /** The digest of the action the entry is about. It identifies the action. */
+  readonly action?: string;
+  /** Set when the digest stands in for one the writer did not have. */
+  readonly placeholder?: string;
+  readonly question?: string;
+  /** For a reply, `approve` or `deny`. For an outcome, one that Core names. */
+  readonly result?: string;
+  readonly reason?: string;
+  readonly rule?: string;
+  readonly configuration?: string;
+  /** The entry says that no configuration was in force. */
+  readonly noConfiguration?: boolean;
+  /** The question entries an outcome rests on, or the action entry a result belongs to. */
+  readonly names: readonly string[];
+}
+
+/** The record types the reference engine writes for each kind. */
+const kindOf = new Map<string, EntryKind>([
+  ["gate-check", "question"],
+  ["gate-decision", "outcome"],
+  ["approval-requested", "request"],
+  ["approval", "reply"],
+  ["message-out", "action"],
+  ["activity", "action"],
+  ["outcome", "result"],
+]);
 const PLACEHOLDERS = new Set(["observation", "attempt"]);
 
+function readEntry({ record, seq, at }: LedgerEntry): CoreRecordEntry | undefined {
+  const kind = kindOf.get(record.type);
+  if (!kind) return undefined;
+  const text = (name: string) => {
+    const value = record[name];
+    return typeof value === "string" && value ? value : undefined;
+  };
+  const basis = text("digestBasis");
+  const message =
+    record.type === "message-out"
+      ? { id: text("id"), digest: text("digest") }
+      : { id: text("messageId"), digest: text("messageDigest") };
+  const names = kind === "outcome" && Array.isArray(record.checks) ? record.checks.map(String) : [];
+  const activity = text("activity");
+  return {
+    position: seq,
+    kind,
+    label: record.type,
+    id: kind === "question" ? digestOf(record) : text("id"),
+    time: text("at") ?? text("startedAt") ?? at,
+    ...(message.id || message.digest ? { message } : {}),
+    action: text("actionDigest"),
+    ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
+    question: text("check"),
+    result: text("verdict") ?? text("outcome") ?? text("decision"),
+    reason: text("reason"),
+    rule: text("rule"),
+    configuration: text("configuration"),
+    noConfiguration: record.configuration === CONFIGURATION_NONE_SELECTED,
+    names: kind === "result" && activity ? [activity] : names,
+  };
+}
+
 /**
- * The field names that carry each thing CORE-R-2 lists. The question, its result, the reason
- * and the rule belong to the entries for questions and outcomes. The time, the subject and the
- * configuration are required of every entry CORE-R-1 names.
+ * The question, its result, the reason and the rule belong to the entries for questions and
+ * outcomes. The time, the subject and the configuration are required of every entry.
  */
-function missingFields(entry: LedgerEntry, kind: EntryKind): string[] {
-  const { record } = entry;
-  const has = (...names: string[]) =>
-    names.some((name) => typeof record[name] === "string" && record[name] !== "");
+function missingFields(entry: CoreRecordEntry): string[] {
+  const { kind, message } = entry;
   const missing = [];
-  if (!has("at", "startedAt") && !entry.at) missing.push("time");
-  // An action has no identifier of its own: its digest is one.
-  const named =
-    has("actionDigest") || has("messageDigest") || (record.type === "message-out" && has("digest"));
-  if (!named) missing.push("subject");
-  if (!has("configuration")) missing.push("configuration");
-  if (kind === "question" || kind === "outcome") {
-    if (kind === "question" && !has("check")) missing.push("question");
-    if (!has(kind === "question" ? "verdict" : "outcome")) missing.push("result");
-    if (!has("reason")) missing.push("reason");
-    if (!has("rule")) missing.push("rule");
-  }
+  if (!entry.time) missing.push("time");
+  if (!entry.action && !(message?.id && message.digest)) missing.push("subject");
+  if (!entry.configuration) missing.push("configuration");
+  if (kind === "question" && !entry.question) missing.push("question");
+  if (kind === "question" || kind === "outcome")
+    for (const field of ["result", "reason", "rule"] as const)
+      if (!entry[field]) missing.push(field);
   return missing;
 }
 
@@ -106,17 +160,18 @@ export function verifyCoreRecord(
   head: LedgerHead | undefined,
 ): RecordReport {
   const findings: RecordFinding[] = [];
-  const counts = { question: 0, outcome: 0, request: 0, reply: 0, action: 0, result: 0 };
+  const record = entries.flatMap((entry) => readEntry(entry) ?? []);
+  const of = (kind: EntryKind) => record.filter((entry) => entry.kind === kind);
   const find = (
     clause: RecordClause,
     problem: RecordProblem,
     detail: string,
-    entry?: LedgerEntry,
+    entry?: CoreRecordEntry,
   ) => {
     findings.push({
       clause,
       problem,
-      ...(entry ? { seq: entry.seq, type: entry.record.type } : {}),
+      ...(entry ? { seq: entry.position, type: entry.label } : {}),
       detail,
     });
   };
@@ -124,87 +179,136 @@ export function verifyCoreRecord(
   const chain = verifyLedgerAtHead(entries, head);
   if (!chain.ok) find("CORE-R-3", "chain-broken", chain.problem ?? "the chain does not verify");
 
-  // Question entries not yet named by an outcome, by the digest the outcome names them by.
-  const open = new Map<string, LedgerEntry[]>();
-  const actionsNamed = (type: string, digest: unknown, decision?: string) =>
-    entries.filter(
-      ({ record }) =>
-        record.type === type &&
-        record.actionDigest === digest &&
-        (decision === undefined || record.decision === decision),
-    );
-  const text = (value: unknown) => (typeof value === "string" ? value : "");
-
-  for (const entry of entries) {
-    const { record, seq } = entry;
-    const kind = kindOf.get(record.type);
-    if (!kind) continue;
-    counts[kind]++;
-    const missing = missingFields(entry, kind);
+  for (const entry of record) {
+    const missing = missingFields(entry);
     if (missing.length) find("CORE-R-2", "field-missing", missing.join(", "), entry);
-    if (PLACEHOLDERS.has(text(record.digestBasis)))
-      find("CORE-R-2", "subject-placeholder", text(record.digestBasis), entry);
-    if (record.configuration === CONFIGURATION_NONE_SELECTED)
+    if (entry.placeholder) find("CORE-R-2", "subject-placeholder", entry.placeholder, entry);
+    if (entry.noConfiguration)
       find("CORE-R-2", "configuration-none", "no configuration selected", entry);
-
-    if (kind === "question") {
-      const digest = digestOf(record);
-      open.set(digest, [...(open.get(digest) ?? []), entry]);
-      continue;
-    }
-    if (kind !== "outcome") continue;
-
-    const { actionDigest, messageId, outcome, reason } = record;
-    const subject = text(messageId) || text(actionDigest);
-    const named = Array.isArray(record.checks) ? record.checks.map(String) : [];
-    for (const digest of named) {
-      const waiting = open.get(digest);
-      if (!waiting?.length) find("CORE-R-1", "question-missing", digest, entry);
-      else if (waiting.length === 1) open.delete(digest);
-      else open.set(digest, waiting.slice(1));
-    }
-    const replies = (decision: string) =>
-      actionsNamed("approval", actionDigest, decision).filter((reply) => reply.seq < seq);
-    const refusedByPerson = reason === "approval-denied" && replies("deny").length > 0;
-    if (!named.length && !refusedByPerson)
-      find("CORE-R-1", "outcome-without-question", `${text(outcome)} ${text(reason)}`, entry);
-
-    if (outcome === "ask-principal") {
-      const requests = actionsNamed("approval-requested", actionDigest);
-      if (!requests.some((request) => request.seq > seq))
-        find("CORE-R-1", "request-missing", subject, entry);
-    }
-    if (outcome !== "go") continue;
-    if (reason === "approval-given" && !replies("approve").length)
-      find("CORE-R-1", "reply-missing", subject, entry);
-    if (messageId === undefined) {
-      // An activity entry names no action, so only a later result shows how this came out.
-      if (!entries.some((later) => later.seq > seq && later.record.type === "outcome"))
-        find("CORE-E-4", "result-missing", subject, entry);
-      continue;
-    }
-    const sent = entries.filter(
-      ({ record: out }) => out.type === "message-out" && out.id === messageId,
-    );
-    if (!sent.length) find("CORE-R-1", "action-missing", subject, entry);
-    else if (!sent.some((out) => out.seq > seq))
-      find("CORE-E-4", "result-missing", `${subject}: sent before the decision, no result`, entry);
   }
-  for (const [first] of open.values())
-    if (first)
-      find(
-        "CORE-R-1",
-        "outcome-missing",
-        `${text(first.record.check)} ${text(first.record.verdict)}`,
-        first,
-      );
 
+  /** Entries already matched: one request serves one hold, and one entry shows one action. */
+  const used = new Set<CoreRecordEntry>();
+  const take = (entry: CoreRecordEntry | undefined) => {
+    if (entry) used.add(entry);
+    return entry;
+  };
+  /** Action entries that a decision to go ahead allowed. */
+  const decided = new Set<CoreRecordEntry>();
+  const questions = of("question");
+  /** Requests that follow a hold of their subject. */
+  const asked: CoreRecordEntry[] = [];
+
+  for (const outcome of of("outcome")) {
+    const { position, message, reason, result } = outcome;
+    const subject = message?.id ?? outcome.action ?? "";
+    const isAbout = (question: CoreRecordEntry) =>
+      question.message
+        ? question.message.id === message?.id
+        : question.action !== undefined && question.action === outcome.action;
+
+    const rests: CoreRecordEntry[] = [];
+    for (const name of outcome.names) {
+      const written = questions.filter((q) => q.id === name && q.position < position);
+      const question = take(written.find((q) => !used.has(q)) ?? written[0]);
+      if (question) rests.push(question);
+      else find("CORE-R-1", "question-missing", name, outcome);
+    }
+    // One decision can name a message and rest on questions about the action that message
+    // carries out, or the other way round. It never rests on a second message or action.
+    const all = [outcome, ...rests];
+    const actions = new Set(all.flatMap((entry) => entry.action ?? []));
+    const messages = new Set(all.flatMap((entry) => entry.message?.id ?? []));
+    const [action] = actions;
+    const [carrier] = messages;
+    if (rests.length && (actions.size > 1 || messages.size > 1 || !rests.some(isAbout)))
+      find("CORE-R-1", "question-elsewhere", subject, outcome);
+
+    const same = (entry: CoreRecordEntry) =>
+      entry.action !== undefined
+        ? entry.action === action
+        : carrier !== undefined && entry.message?.id === carrier;
+    // Only an answer to the last request counts: an earlier one answered an earlier hold.
+    const replied = (answer: string) => {
+      const request = asked.findLast((entry) => same(entry) && entry.position < position);
+      return of("reply").some(
+        (reply) =>
+          request !== undefined &&
+          same(reply) &&
+          reply.result === answer &&
+          reply.position > request.position &&
+          reply.position < position,
+      );
+    };
+    const refusedByPerson = reason === "approval-denied" && replied("deny");
+    if (!outcome.names.length && !refusedByPerson)
+      find("CORE-R-1", "outcome-without-question", `${result} ${reason}`, outcome);
+
+    if (result === "ask-principal") {
+      const request = take(
+        of("request").find((r) => !used.has(r) && same(r) && r.position > position),
+      );
+      if (request) asked.push(request);
+      else find("CORE-R-1", "request-missing", subject, outcome);
+    }
+    if (result !== "go") continue;
+    if (
+      [outcome, ...rests].some((entry) => entry.reason === "approval-given") &&
+      !replied("approve")
+    )
+      find("CORE-R-1", "reply-missing", subject, outcome);
+
+    // The entry for an action can come before the decision, as one that the agent intends. It
+    // does not come before the questions. The result always follows the decision.
+    const first = Math.min(position, ...rests.map((question) => question.position));
+    const sent = carrier ? of("action").filter((entry) => entry.message?.id === carrier) : [];
+    for (const entry of sent) decided.add(entry);
+    if (sent.length || message) {
+      if (!sent.length) find("CORE-R-1", "action-missing", subject, outcome);
+      // Sending is over once it is recorded, so an entry after the decision is its result too.
+      else if (!sent.some((entry) => entry.position > position))
+        find("CORE-E-4", "result-missing", "sent before the decision, no result", outcome);
+      continue;
+    }
+    // An action entry that does not say what it is about has a finding of its own. Here it
+    // can still show that one action was taken.
+    const free = of("action").filter((entry) => !used.has(entry) && entry.position > first);
+    const taken = take(free.find(same) ?? free.find((entry) => !entry.action && !entry.message));
+    if (taken) decided.add(taken);
+    if (!taken) find("CORE-R-1", "action-missing", subject, outcome);
+    else if (
+      !of("result").some(
+        (entry) =>
+          entry.position > Math.max(position, taken.position) &&
+          (taken.id ? entry.names.includes(taken.id) : same(entry)),
+      )
+    )
+      find("CORE-E-4", "result-missing", subject, outcome);
+  }
+  for (const entry of questions)
+    if (!used.has(entry))
+      find("CORE-R-1", "outcome-missing", `${entry.question} ${entry.result}`, entry);
+  // An action entry that does not say what it is about cannot be placed.
+  for (const entry of of("action"))
+    if (!decided.has(entry) && (entry.action || entry.message))
+      find("CORE-E-4", "decision-missing", entry.message?.id ?? entry.action ?? "", entry);
+
+  const counts = Object.fromEntries(ENTRY_KINDS.map((kind) => [kind, of(kind).length])) as Record<
+    EntryKind,
+    number
+  >;
+  const exercised: Record<RecordClause, boolean> = {
+    "CORE-R-1": record.length > 0,
+    "CORE-R-2": record.length > 0,
+    "CORE-R-3": entries.length > 0,
+    "CORE-E-4": counts.action > 0 || of("outcome").some((entry) => entry.result === "go"),
+  };
   const clauses = Object.fromEntries(
     RECORD_CLAUSES.map((clause): [RecordClause, ClauseResult] => [
       clause,
       findings.some((finding) => finding.clause === clause)
         ? "fails"
-        : counts.outcome
+        : exercised[clause]
           ? "holds"
           : "not-exercised",
     ]),

@@ -10,9 +10,9 @@ const rule = "urn:example:rule";
 type Fields = Record<string, unknown>;
 const record = (type: string, fields: Fields) => ({ type, ...fields }) as LedgerRecord;
 
+const subject = { actionDigest: "sha-256:a", configuration };
 /** A held message: asked, approved, decided, sent, and its result recorded. */
 function complete(): LedgerRecord[] {
-  const subject = { actionDigest: "sha-256:a", configuration };
   const ask = record("gate-check", {
     ...subject,
     check: "limits-approval",
@@ -42,12 +42,29 @@ function complete(): LedgerRecord[] {
     record("gate-decision", {
       ...subject,
       messageId: "urn:example:m1",
+      messageDigest: "sha-256:d",
       outcome: "go",
       reason: "approval-given",
       rule,
       checks: [digestOf(pass as never)],
     }),
     record("message-out", { id: "urn:example:m1", digest: "sha-256:m", configuration }),
+  ];
+}
+/** One tool action: decided, done, and its result recorded. */
+function tool(digest = "sha-256:t", id = "urn:example:t1"): LedgerRecord[] {
+  const about = { actionDigest: digest, configuration, rule, reason: "within-mandate" };
+  const check = record("gate-check", { ...about, check: "mandate", verdict: "pass" });
+  return [
+    check,
+    record("gate-decision", { ...about, outcome: "go", checks: [digestOf(check as never)] }),
+    record("activity", { id, actionDigest: digest, configuration }),
+    record("outcome", {
+      activity: id,
+      conclusion: "completed",
+      actionDigest: digest,
+      configuration,
+    }),
   ];
 }
 function verify(records: readonly LedgerRecord[]) {
@@ -79,8 +96,50 @@ describe("verifyCoreRecord", () => {
     });
   });
 
-  it("does not say a clause holds when nothing was decided", () => {
-    expect(verify([]).clauses["CORE-R-1"]).toBe("not-exercised");
+  it("says of each clause whether the record tests it", () => {
+    expect(new Set(Object.values(verify([]).clauses))).toEqual(new Set(["not-exercised"]));
+    // Held and refused: a complete record in which no action was taken.
+    const refused = complete()
+      .slice(0, 3)
+      .concat(
+        record("approval", { ...subject, decision: "deny" }),
+        record("gate-decision", {
+          ...subject,
+          outcome: "stop",
+          reason: "approval-denied",
+          rule,
+          checks: [],
+        }),
+      );
+    expect(verify(refused)).toMatchObject({
+      findings: [],
+      clauses: { "CORE-R-1": "holds", "CORE-R-2": "holds", "CORE-E-4": "not-exercised" },
+    });
+  });
+
+  it("accepts a tool action with its own entry and result", () => {
+    expect(verify(tool())).toMatchObject({ findings: [], clauses: { "CORE-E-4": "holds" } });
+  });
+
+  it("follows an approval from the action to the message that carries it", () => {
+    // The engine's decision to send names the message; its questions name the action.
+    const go = { actionDigest: undefined, reason: "evidence-complete" };
+    const about = edit(5, go);
+    const own = record("gate-check", {
+      messageId: "urn:example:m1",
+      messageDigest: "sha-256:d",
+      configuration,
+      check: "evidence",
+      verdict: "pass",
+      reason: "evidence-complete",
+      rule,
+    });
+    const checks = [...((about[5] as Fields).checks as string[]), digestOf(own as never)];
+    const records = [...about.slice(0, 5), own, { ...about[5], checks }, about[6]];
+    expect(verify(records as LedgerRecord[]).findings).toEqual([]);
+    expect(
+      verify(records.filter((r) => r?.type !== "approval") as LedgerRecord[]).findings,
+    ).toEqual([expect.objectContaining({ problem: "reply-missing" })]);
   });
 
   const cases: [string, readonly LedgerRecord[], RecordClause, string][] = [
@@ -112,6 +171,65 @@ describe("verifyCoreRecord", () => {
       edit(1, { digestBasis: "attempt" }),
       "CORE-R-2",
       "subject-placeholder",
+    ],
+    [
+      "an outcome names only a question about another action",
+      [
+        ...tool().slice(0, 1),
+        ...tool()
+          .slice(1)
+          .map((r) => ({ ...r, actionDigest: "sha-256:other" })),
+      ] as LedgerRecord[],
+      "CORE-R-1",
+      "question-elsewhere",
+    ],
+    [
+      "an outcome names questions about two actions",
+      edit(5, { actionDigest: "sha-256:b" }),
+      "CORE-R-1",
+      "question-elsewhere",
+    ],
+    [
+      "a tool action has no entry",
+      tool().filter((r) => r.type !== "activity"),
+      "CORE-R-1",
+      "action-missing",
+    ],
+    [
+      "one tool action has an entry and another has none",
+      [...tool(), ...tool("sha-256:t2", "urn:example:t2").filter((r) => r.type !== "activity")],
+      "CORE-R-1",
+      "action-missing",
+    ],
+    [
+      "a tool action has only the result of another",
+      [...tool("sha-256:t2", "urn:example:t2").filter((r) => r.type !== "outcome"), ...tool()],
+      "CORE-E-4",
+      "result-missing",
+    ],
+    [
+      "two holds share one request",
+      [...complete().slice(0, 2), ...complete()],
+      "CORE-R-1",
+      "request-missing",
+    ],
+    [
+      "the reply is recorded before the hold it answers",
+      [3, 0, 1, 2, 4, 5, 6].map((i) => complete()[i] as LedgerRecord),
+      "CORE-R-1",
+      "reply-missing",
+    ],
+    [
+      "an answer to an earlier request is used for a later hold",
+      [...complete(), ...without("approval")],
+      "CORE-R-1",
+      "reply-missing",
+    ],
+    [
+      "a message is sent and no decision allowed it",
+      complete().slice(6),
+      "CORE-E-4",
+      "decision-missing",
     ],
     [
       "the message is recorded only before its decision",
