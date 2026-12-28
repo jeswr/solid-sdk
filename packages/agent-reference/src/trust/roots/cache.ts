@@ -1,0 +1,139 @@
+// AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
+/**
+ * Answers that may be used again (TA-6 to TA-8). It lives in memory only: no file can fill it. An
+ * entry is found only by everything it was made under, and is judged again on every use.
+ */
+import { digestOf } from "../../core/canonical.js";
+import { instantBefore } from "../../core/schema.js";
+import type { Iri } from "../../core/types.js";
+import type { TrustPolicy } from "../material.js";
+import type { SignedAnswers } from "../signed-answers.js";
+import type { AcceptedRoot } from "./entry.js";
+import type { Found } from "./lookup.js";
+import type { RootQuestion } from "./question.js";
+import type { RootProfile } from "./settings.js";
+
+const sorted = (items: readonly string[]) => [...new Set(items)].sort();
+
+export interface CacheScope {
+  readonly principal: Iri;
+  readonly profile: RootProfile;
+  readonly roots: readonly AcceptedRoot[];
+  readonly policy: TrustPolicy;
+}
+
+/** The names of a question under one scope. Two that match in all three may share an entry. */
+export interface EntryNames {
+  /** The whole binding of TA-6. A changed root, policy or profile gives another name. */
+  readonly entry: string;
+  /** Without whose key it is: every question that the same authority answer decides. */
+  readonly authority: string;
+  /** The key alone, for any purpose. */
+  readonly identity: string;
+}
+export function namesOf(
+  { principal, profile, roots, policy }: CacheScope,
+  { party, identifier, role, kid, purpose, claimTypes, actions }: RootQuestion,
+): EntryNames {
+  const authority = digestOf({
+    principal,
+    profile,
+    roots: digestOf(roots),
+    policy: digestOf(policy),
+    party,
+    purpose,
+    claimTypes: sorted(claimTypes),
+    actions: sorted(actions),
+  });
+  const identity = digestOf({ party, identifier, role, kid });
+  return { entry: digestOf([authority, identity]), authority, identity };
+}
+
+/** `found` holds the route it took and the digest of every reply and document it rests on. */
+interface Entry {
+  readonly names: EntryNames;
+  readonly found: Found;
+  readonly verifiedAt: string;
+  readonly askAgainAt: string;
+  readonly until: string;
+}
+export interface Usable extends Pick<Entry, "found" | "verifiedAt" | "until"> {
+  /** Whether it may be used without asking again. */
+  readonly fresh: boolean;
+}
+/** A lookup under way. What is learned meanwhile can keep its answer out of the cache. */
+export interface Pending {
+  readonly names: EntryNames;
+  stale: boolean;
+}
+
+const later = (at: string, seconds: number) =>
+  new Date(Date.parse(at) + seconds * 1000).toISOString();
+
+export class RootCache {
+  readonly #entries = new Map<string, Entry>();
+  readonly #pending = new Set<Pending>();
+  constructor(private readonly limit = 1024) {}
+
+  get size(): number {
+    return this.#entries.size;
+  }
+
+  get({ entry: name }: EntryNames, at: string, answers: SignedAnswers): Usable | undefined {
+    const entry = this.#entries.get(name);
+    if (!entry) return undefined;
+    // An entry covers all of its claims or none, so losing one ends it.
+    const { backing } = entry.found;
+    const ended = backing.length > 0 && answers.left(backing) !== backing;
+    // A clock that went back gives no more time than was allowed at first.
+    if (ended || !instantBefore(at, entry.until) || instantBefore(at, entry.verifiedAt)) {
+      this.#entries.delete(name);
+      return undefined;
+    }
+    const { found, verifiedAt, until, askAgainAt } = entry;
+    return { found, verifiedAt, until, fresh: instantBefore(at, askAgainAt) };
+  }
+
+  begin(names: EntryNames): Pending {
+    const pending = { names, stale: false };
+    this.#pending.add(pending);
+    return pending;
+  }
+  end(pending: Pending): void {
+    this.#pending.delete(pending);
+  }
+
+  /** Keep what a lookup established. Nothing is kept that expires before it could be used. */
+  put(
+    pending: Pending,
+    found: Found,
+    at: string,
+    { askAgainSeconds, reuseSeconds }: RootProfile,
+  ): void {
+    const { resolution } = found;
+    if (pending.stale || resolution.verdict !== "pass" || !resolution.expires) return;
+    const limit = later(at, reuseSeconds);
+    const until = instantBefore(resolution.expires, limit) ? resolution.expires : limit;
+    const { names } = pending;
+    this.#entries.delete(names.entry);
+    this.#entries.set(names.entry, {
+      names,
+      found,
+      verifiedAt: at,
+      askAgainAt: later(at, askAgainSeconds),
+      until,
+    });
+    // The oldest goes first. Losing an entry costs a lookup and never an answer.
+    if (this.#entries.size > this.limit) {
+      const [oldest] = this.#entries.keys();
+      if (oldest !== undefined) this.#entries.delete(oldest);
+    }
+  }
+
+  /** An authenticated refusal ends every entry that rests on what it refused (TA-7). */
+  forget(part: "authority" | "identity", refused: EntryNames): void {
+    const same = ({ names }: { readonly names: EntryNames }) => names[part] === refused[part];
+    for (const [name, entry] of this.#entries) if (same(entry)) this.#entries.delete(name);
+    for (const pending of this.#pending) if (same(pending)) pending.stale = true;
+  }
+}

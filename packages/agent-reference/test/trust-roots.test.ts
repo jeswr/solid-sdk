@@ -1,0 +1,652 @@
+// AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
+import { describe, expect, it } from "vitest";
+import {
+  APPLY,
+  acceptedRoot,
+  CLAIM,
+  later,
+  PURPOSE,
+  robinRoot,
+  START,
+  TrustWorld,
+  WEB,
+} from "../src/standins/trust-roots-world.js";
+import { signKeyChange, withVerified } from "../src/trust/roots/continuity.js";
+import { loadRoots } from "../src/trust/roots/entry.js";
+import type { RootQuestion, RootResolution } from "../src/trust/roots/question.js";
+import { ROOT_PROFILE, tightened } from "../src/trust/roots/settings.js";
+
+const brief = ({ verdict, reason }: RootResolution) => (reason ? `${verdict} ${reason}` : verdict);
+const says = ({ authority }: RootResolution) => authority.path.map((step) => step.says);
+const once = (world: TrustWorld, question: RootQuestion = world.ask("bank")) =>
+  world.resolver().resolve(question);
+
+describe("a lookup from an accepted root", () => {
+  it("follows the root to the register and takes the party's key from its answer", async () => {
+    const world = await TrustWorld.create();
+    const answer = await once(world);
+    expect(brief(answer)).toBe("pass");
+    expect(answer.authority.path.map(({ at, says }) => [at, says])).toEqual([
+      [WEB.root, "accepted"],
+      [WEB.root, "key"],
+      [WEB.root, "delegates"],
+      [WEB.register, "authorized"],
+    ]);
+    expect(answer.authority.root).toEqual({
+      id: WEB.root,
+      kind: "root-authority",
+      key: world.key("root").kid,
+    });
+    expect(answer.identity?.method).toMatchObject({
+      identifier: WEB.bank,
+      role: "party",
+      kid: world.key("bank").kid,
+      publicJwk: world.key("bank").publicJwk,
+    });
+    // The reply's expiry comes before the root's.
+    expect(answer.expires).toBe(later(START, 86_400));
+    // The party's own address is not asked when the register already named the key.
+    expect(world.web.requests.map(({ at }) => at)).toEqual([
+      "https://national-root.example/",
+      WEB.root,
+      WEB.register,
+    ]);
+  });
+
+  it("takes an agent's key from the agent's own address and does not say whom it acts for", async () => {
+    const world = await TrustWorld.create();
+    const answer = await once(world, world.ask("bankAgent"));
+    expect(brief(answer)).toBe("pass");
+    expect(answer.identity?.method).toMatchObject({ identifier: WEB.bankAgent, role: "actor" });
+    expect(answer.identity?.method).not.toHaveProperty("party");
+  });
+
+  it("accepts a direct party for what the principal accepted and nothing else", async () => {
+    const world = await TrustWorld.create();
+    world.accept(robinRoot());
+    expect(brief(await once(world, world.ask("robin")))).toBe("pass");
+    expect(brief(await once(world, world.ask("robinAgent", { actions: [APPLY] })))).toBe("pass");
+    for (const wider of [
+      { purpose: "urn:purpose:other" },
+      { claimTypes: [CLAIM, "balance"] },
+      { actions: ["urn:operation:pay"] },
+      { claimTypes: [], actions: [] },
+    ])
+      expect(brief(await once(world, world.ask("robin", wider)))).toBe("fail source-unknown");
+    // A direct party vouches for itself only.
+    expect(brief(await once(world))).toBe("fail source-unknown");
+  });
+
+  it("asks the principal only where the domain profile lets them decide", async () => {
+    const world = await TrustWorld.create();
+    world.accept();
+    expect(brief(await once(world))).toBe("fail source-unknown");
+    world.set({ domain: { principalDecides: true } });
+    expect(brief(await once(world))).toBe("ask-principal source-unknown");
+    expect(world.web.requests).toEqual([]);
+  });
+
+  it("ends with the root's own expiry, at that instant", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ expiresAt: later(START, 60) }));
+    const resolver = world.resolver();
+    expect((await resolver.resolve(world.ask("bank"))).expires).toBe(later(START, 60));
+    world.pass(60);
+    expect(brief(await resolver.resolve(world.ask("bank")))).toBe("fail source-unknown");
+  });
+});
+
+describe("the root and the key", () => {
+  it("lets the operator name the root's only key, which narrows and never replaces the address", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ onlyKey: world.key("root").kid }));
+    expect(brief(await once(world))).toBe("pass");
+    world.accept(acceptedRoot({ onlyKey: world.key("other").kid }));
+    expect(brief(await once(world))).toBe("fail evidence-invalid");
+    // The named key alone is not enough: the address must show it too.
+    await world.web.publish(WEB.root, [{ key: world.key("new"), for: "assertionMethod" }]);
+    world.accept(acceptedRoot({ onlyKey: world.key("root").kid }));
+    expect(brief(await once(world))).toBe("fail evidence-invalid");
+  });
+
+  it("does not take a key in another role, of another controller or with another algorithm", async () => {
+    const world = await TrustWorld.create();
+    world.accept(robinRoot());
+    const agent = (kid: string) => once(world, world.ask("robinAgent", { kid }));
+    // The party's key, used by its agent.
+    expect(brief(await agent(world.key("robin").kid))).toBe("fail unknown-key");
+    await world.web.publish(WEB.robinAgent, [
+      { key: world.key("robinAgent"), for: "authentication" },
+      { key: world.key("other"), for: "assertionMethod" },
+    ]);
+    expect(brief(await agent(world.key("other").kid))).toBe("fail sender-key-mismatch");
+    // A party's key cannot be asked for under another identifier.
+    expect(brief(await once(world, world.ask("robin", { identifier: WEB.robinAgent })))).toBe(
+      "fail sender-key-mismatch",
+    );
+    // A document that lists a key whose controller is someone else.
+    const theirs = await TrustWorld.create();
+    await theirs.web.publish(WEB.robinAgent, [{ key: theirs.key("new"), for: "authentication" }]);
+    const document = await theirs.web.begin(WEB.robin).document("https://robin.example/agent");
+    world.web.serve(
+      "https://robin.example/agent",
+      (document?.body ?? "").replace(/controller> <[^>]*>/, `controller> <${WEB.bankAgent}>`),
+    );
+    expect(brief(await agent(world.key("new").kid))).toBe("fail unknown-key");
+  });
+
+  it("refuses P-256 and other algorithms that the profile does not allow", async () => {
+    const world = await TrustWorld.create();
+    world.accept(robinRoot());
+    const { publicKey } = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const { exportJWK, calculateJwkThumbprint } = await import("jose");
+    const publicJwk = await exportJWK(publicKey);
+    const kid = await calculateJwkThumbprint(publicJwk);
+    await world.web.publish(WEB.robin, [
+      { key: world.key("robin"), for: "assertionMethod" },
+      { key: { kid, alg: "ES256", publicJwk } as never, for: "assertionMethod" },
+    ]);
+    expect(brief(await once(world, world.ask("robin")))).toBe("pass");
+    expect(brief(await once(world, world.ask("robin", { kid })))).toBe("fail unknown-key");
+  });
+
+  it("does not read a key that a document places at another address", async () => {
+    const world = await TrustWorld.create();
+    world.accept(robinRoot());
+    const document = await world.web.begin(WEB.robin).document("https://robin.example/");
+    world.web.serve(
+      "https://robin.example/",
+      (document?.body ?? "").replaceAll("https://robin.example/#key-1", "https://10.0.0.1/#key-1"),
+    );
+    world.web.requests.length = 0;
+    expect(brief(await once(world, world.ask("robin")))).toBe("fail evidence-invalid");
+    expect(world.web.requests.map(({ at }) => at)).toEqual(["https://robin.example/"]);
+  });
+
+  it("honours the window that the register states for the key", async () => {
+    const world = await TrustWorld.create();
+    await world.says("register", "bank", { keysUntil: later(START, 120) });
+    const resolver = world.resolver();
+    expect((await resolver.resolve(world.ask("bank"))).expires).toBe(later(START, 120));
+    world.pass(120);
+    expect(brief(await resolver.resolve(world.ask("bank")))).toBe("fail unknown-key");
+  });
+});
+
+describe("what a register can say", () => {
+  it.each([
+    ["no status", "register", "bank", { status: null }, "fail source-not-authoritative"],
+    [
+      "a suspended party",
+      "register",
+      "bank",
+      { status: "suspended" },
+      "fail source-not-authoritative",
+    ],
+    [
+      "a withdrawn party",
+      "register",
+      "bank",
+      { status: "withdrawn" },
+      "fail source-not-authoritative",
+    ],
+    [
+      "a withdrawn delegation",
+      "root",
+      "register",
+      { status: "withdrawn" },
+      "fail status-withdrawn",
+    ],
+    [
+      "a delegation without a status",
+      "root",
+      "register",
+      { status: null },
+      "fail source-not-authoritative",
+    ],
+    [
+      "another kind of claim",
+      "register",
+      "bank",
+      { claimTypes: ["balance"] },
+      "fail source-not-authoritative",
+    ],
+    [
+      "another purpose",
+      "register",
+      "bank",
+      { purposes: ["urn:purpose:other"] },
+      "fail source-not-authoritative",
+    ],
+    [
+      "a policy that leaves the claim out",
+      "root",
+      "register",
+      { restrict: { purposes: [PURPOSE], claimTypes: [] } },
+      "fail source-unknown",
+    ],
+  ] as const)("%s", async (_name, issuer, about, more, expected) => {
+    const world = await TrustWorld.create();
+    await world.says(issuer, about, more);
+    expect(brief(await once(world))).toBe(expected);
+  });
+
+  it("calls an expired answer a failed lookup and a badly signed one invalid evidence", async () => {
+    const world = await TrustWorld.create();
+    await world.says("register", "bank", { signedAt: later(START, -100), expiresAt: START });
+    expect(brief(await once(world))).toBe("indeterminate lookup-failed");
+    await world.says("register", "bank", { by: world.key("other") });
+    expect(brief(await once(world))).toBe("fail evidence-invalid");
+    // Signed by the right key, in someone else's name.
+    await world.says("register", "bank", { issuer: WEB.register });
+    world.web.present(WEB.register, WEB.bank, [
+      ...(await world.web.begin(WEB.sam).replies(WEB.root, WEB.bank)),
+    ]);
+    expect(brief(await once(world))).toBe("fail evidence-invalid");
+  });
+
+  it("lets the last word count, and a withdrawal win between two of one instant", async () => {
+    const world = await TrustWorld.create();
+    const old = world.reply("register", "bank", {
+      status: "withdrawn",
+      signedAt: later(START, -60),
+    });
+    await world.web.reply(WEB.bank, world.reply("register", "bank"), old);
+    expect(brief(await once(world))).toBe("pass");
+    await world.web.reply(
+      WEB.bank,
+      world.reply("register", "bank"),
+      world.reply("register", "bank", { status: "withdrawn" }),
+    );
+    expect(brief(await once(world))).toBe("fail source-not-authoritative");
+  });
+
+  it("does not choose between two answers that contradict each other", async () => {
+    const world = await TrustWorld.create();
+    await world.web.reply(WEB.bank, world.reply("root", "register"), world.reply("root", "body"));
+    expect(brief(await once(world))).toBe("indeterminate indeterminate-policy");
+    // The later of two delegations is the root's present word.
+    await world.says("body", "bank");
+    await world.web.reply(
+      WEB.bank,
+      world.reply("root", "register", { signedAt: later(START, -60) }),
+      world.reply("root", "body"),
+    );
+    expect((await once(world)).authority.path.at(-1)?.at).toBe(WEB.body);
+  });
+});
+
+describe("attacks on the path", () => {
+  it("stops before a fourth reply, and never asks for it", async () => {
+    const world = await TrustWorld.create();
+    await world.says("register", "body");
+    await world.says("body", "bank");
+    expect(brief(await once(world))).toBe("pass");
+    await world.says("body", "fourth");
+    await world.says("fourth", "bank");
+    world.web.requests.length = 0;
+    const answer = await once(world);
+    expect(brief(answer)).toBe("indeterminate lookup-failed");
+    expect(says(answer).at(-1)).toBe("too-many-replies");
+    expect(world.web.requests.map(({ at }) => at)).not.toContain(WEB.fourth);
+  });
+
+  it("refuses a delegation wider than the one above it, even where it covers the question", async () => {
+    const world = await TrustWorld.create();
+    await world.says("body", "bank");
+    await world.says("register", "body", { claimTypes: [CLAIM, "balance"] });
+    const answer = await once(world);
+    expect(brief(answer)).toBe("fail evidence-invalid");
+    expect(says(answer).at(-1)).toBe("wider-than-received");
+    // The root may be accepted for less than it delegates. The principal's scope still holds.
+    await world.says("root", "register", { claimTypes: [CLAIM, "balance"] });
+    expect(brief(await once(world))).toBe("pass");
+    expect(brief(await once(world, world.ask("bank", { claimTypes: ["balance"] })))).toBe(
+      "fail source-unknown",
+    );
+  });
+
+  it("does not go round in a circle or let an issuer answer for itself", async () => {
+    const world = await TrustWorld.create();
+    await world.says("register", "root");
+    expect(brief(await once(world))).toBe("fail evidence-invalid");
+    await world.says("register", "register");
+    expect(brief(await once(world))).toBe("fail evidence-invalid");
+  });
+
+  it("uses no key that came with the question", async () => {
+    const world = await TrustWorld.create();
+    const { kid, publicJwk } = world.key("other");
+    const question = {
+      ...world.ask("bank", { kid }),
+      jwk: publicJwk,
+      jku: "https://attacker.example/keys",
+    };
+    expect(brief(await once(world, question))).toBe("fail unknown-key");
+    expect(world.web.requests.every(({ at }) => !at.includes("attacker"))).toBe(true);
+  });
+
+  it("applies the principal's blocks to the party, the key and every step", async () => {
+    const world = await TrustWorld.create();
+    const { policy } = world.settings;
+    const blockedKey = (name: "root" | "register" | "bank") => ({
+      ...policy,
+      blockedKeys: [{ kid: world.key(name).kid, from: START }],
+    });
+    for (const party of [WEB.bank, WEB.register, WEB.root]) {
+      world.set({ policy: { ...policy, ownList: [{ party, tasks: [], block: true }] } });
+      expect(brief(await once(world))).toBe("fail prohibited");
+    }
+    world.set({ policy: blockedKey("bank") });
+    expect(brief(await once(world))).toBe("fail prohibited");
+    world.set({ policy: blockedKey("root") });
+    expect(brief(await once(world))).toBe("fail prohibited");
+    // Nothing that a blocked key signed is believed.
+    world.set({ policy: blockedKey("register") });
+    expect((await once(world)).verdict).toBe("fail");
+  });
+});
+
+describe("the order of routes (TA-10)", () => {
+  const second = acceptedRoot({
+    root: WEB.body,
+    kind: "register",
+    approval: "urn:approval:sector-body",
+  });
+  it("goes on when the first has no entry, and not when it is down", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot(), second);
+    await world.says("body", "bank");
+    world.web.present(WEB.root, WEB.bank, []);
+    expect((await once(world)).authority.root?.id).toBe(WEB.body);
+    world.web.outage(WEB.root, "down");
+    expect(brief(await once(world))).toBe("indeterminate lookup-failed");
+  });
+  it("lets the weaker route refuse while the stronger one is down", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot(), second);
+    await world.says("body", "bank", { status: "withdrawn" });
+    world.web.outage(WEB.register, "down");
+    expect(brief(await once(world))).toBe("fail source-not-authoritative");
+  });
+  it("does not go past a first route that shows bad evidence", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot(), second);
+    await world.says("body", "bank");
+    await world.says("root", "register", { by: world.key("other") });
+    expect(brief(await once(world))).toBe("fail evidence-invalid");
+  });
+});
+
+describe("using an answer again (TA-6 to TA-8)", () => {
+  const { askAgainSeconds, reuseSeconds } = ROOT_PROFILE;
+  const warm = async () => {
+    const world = await TrustWorld.create();
+    const resolver = world.resolver();
+    const ask = (more?: Partial<RootQuestion>) => resolver.resolve(world.ask("bank", more));
+    expect(brief(await ask())).toBe("pass");
+    world.web.requests.length = 0;
+    return { world, ask, resolver };
+  };
+  const offline = (world: TrustWorld, why: "down" | "limited" = "down") => {
+    for (const host of [WEB.root, WEB.register]) world.web.outage(host, why);
+  };
+
+  it("asks nobody while an entry is fresh, and says so", async () => {
+    const { world, ask } = await warm();
+    world.pass(askAgainSeconds - 1);
+    const again = await ask();
+    expect(brief(again)).toBe("pass");
+    expect(again.reused).toEqual({ verifiedAt: START });
+    expect(again.expires).toBe(later(START, reuseSeconds));
+    expect(world.web.requests).toEqual([]);
+    world.pass(1);
+    expect((await ask()).reused).toBeUndefined();
+    expect(world.web.requests).toHaveLength(3);
+  });
+
+  it.each([
+    { purpose: "urn:purpose:other" },
+    { claimTypes: [CLAIM, "balance"] },
+    { actions: [APPLY] },
+    { role: "issuer" },
+    { askAgain: true },
+  ] as const)("asks again for %j", async (more) => {
+    const { world, ask } = await warm();
+    expect((await ask(more)).reused).toBeUndefined();
+    if (!("purpose" in more || "claimTypes" in more)) expect(world.web.requests).not.toEqual([]);
+  });
+
+  it("asks again when the principal changed a root or a block", async () => {
+    const { world, ask } = await warm();
+    world.accept(acceptedRoot({ approval: "urn:approval:renewed" }));
+    expect((await ask()).reused).toBeUndefined();
+    world.accept();
+    expect(brief(await ask())).toBe("fail source-unknown");
+    world.accept(acceptedRoot());
+    world.set({
+      policy: {
+        ...world.settings.policy,
+        blockedKeys: [{ kid: world.key("bank").kid, from: START }],
+      },
+    });
+    expect(brief(await ask())).toBe("fail prohibited");
+  });
+
+  it("stops in an outage once the entry must be asked about, unless the domain profile allows it", async () => {
+    const { world, ask } = await warm();
+    offline(world);
+    expect(brief(await ask())).toBe("pass");
+    world.pass(askAgainSeconds);
+    expect(brief(await ask())).toBe("indeterminate lookup-failed");
+    world.set({ domain: { reuseInOutage: true } });
+    expect((await ask()).reused).toEqual({ verifiedAt: START, lookup: "down" });
+    // One hour is the end, whatever the profile allows.
+    world.pass(reuseSeconds - askAgainSeconds - 1);
+    expect(brief(await ask())).toBe("pass");
+    world.pass(1);
+    expect(brief(await ask())).toBe("indeterminate lookup-failed");
+  });
+
+  it("has nothing to use when it is cold", async () => {
+    const world = await TrustWorld.create();
+    world.set({ domain: { reuseInOutage: true } });
+    offline(world);
+    const answer = await once(world);
+    expect(brief(answer)).toBe("indeterminate lookup-failed");
+    expect(says(answer)).toEqual(["accepted", "unreachable"]);
+    expect(answer.identity).toBeUndefined();
+  });
+
+  it("keeps using a held key when a limit is reached, so a flood in its name changes nothing", async () => {
+    const { world, ask } = await warm();
+    world.pass(askAgainSeconds);
+    offline(world, "limited");
+    expect((await ask()).reused).toEqual({ verifiedAt: START, lookup: "limited" });
+    // Questions with the party's name and another key do not push the held entry out.
+    for (const name of ["new", "other"] as const) await ask({ kid: world.key(name).kid });
+    await ask({ purpose: "urn:purpose:other" });
+    expect(brief(await ask())).toBe("pass");
+  });
+
+  it("does not use an entry of one route while another route is down", async () => {
+    const { world, ask } = await warm();
+    world.set({ domain: { reuseInOutage: true } });
+    world.pass(askAgainSeconds);
+    world.web.outage(WEB.register, "down");
+    expect(brief(await ask())).toBe("pass");
+  });
+
+  it("remembers a withdrawal in an outage, and after an older answer is shown again", async () => {
+    const { world, ask } = await warm();
+    world.set({ domain: { reuseInOutage: true } });
+    const before = await world.web.begin(WEB.sam).replies(WEB.register, WEB.bank);
+    world.pass(askAgainSeconds);
+    await world.says("register", "bank", { status: "withdrawn" });
+    expect(brief(await ask())).toBe("fail source-not-authoritative");
+    offline(world);
+    expect(brief(await ask())).toBe("indeterminate lookup-failed");
+    for (const host of [WEB.root, WEB.register]) world.web.outage(host, undefined);
+    world.web.present(WEB.register, WEB.bank, before);
+    const replayed = await ask();
+    expect(brief(replayed)).toBe("indeterminate lookup-failed");
+    expect(says(replayed).at(-1)).toBe("superseded");
+  });
+
+  it("ends entries for every purpose when the register drops the key", async () => {
+    const world = await TrustWorld.create();
+    const other = "urn:purpose:other";
+    world.accept(acceptedRoot({ purposes: [PURPOSE, other] }));
+    const purposes = [PURPOSE, other];
+    await world.says("root", "register", { purposes });
+    await world.says("register", "bank", { purposes });
+    const resolver = world.resolver();
+    for (const purpose of purposes)
+      expect(brief(await resolver.resolve(world.ask("bank", { purpose })))).toBe("pass");
+    world.pass(1);
+    await world.says("register", "bank", { purposes, keys: [world.key("new")] });
+    const ask = (purpose: string, askAgain = false) =>
+      resolver.resolve(world.ask("bank", { purpose, askAgain }));
+    expect(brief(await ask(PURPOSE, true))).toBe("fail unknown-key");
+    offline(world);
+    expect(brief(await ask(other))).toBe("indeterminate lookup-failed");
+  });
+
+  it("ends a route when the root names another register", async () => {
+    const { world, ask } = await warm();
+    world.pass(1);
+    await world.says("root", "body");
+    await world.says("body", "bank");
+    // Another question brings the news. The first entry rests on the old delegation.
+    expect(brief(await ask({ actions: [APPLY] }))).toBe("pass");
+    offline(world);
+    expect(brief(await ask())).toBe("indeterminate lookup-failed");
+  });
+
+  it("keeps two principals in one process apart", async () => {
+    const world = await TrustWorld.create();
+    const robins = loadRoots(
+      { version: 1, principal: WEB.robin, roots: [acceptedRoot({ addedBy: WEB.robin })] },
+      WEB.robin,
+    );
+    const [sam, robin] = [world.resolver(), world.resolver(undefined, WEB.robin, robins)];
+    expect(brief(await sam.resolve(world.ask("bank")))).toBe("pass");
+    world.web.requests.length = 0;
+    expect((await robin.resolve(world.ask("bank"))).reused).toBeUndefined();
+    expect(world.web.requests).toHaveLength(3);
+    await expect(world.resolver(undefined, WEB.robin).resolve(world.ask("bank"))).rejects.toThrow(
+      /another principal/,
+    );
+  });
+
+  it("does not keep an answer that was overtaken while its lookup ran", async () => {
+    const world = await TrustWorld.create();
+    const resolver = world.resolver();
+    const first = resolver.resolve(world.ask("bank"));
+    world.accept(acceptedRoot({ approval: "urn:approval:renewed" }));
+    expect(brief(await first)).toBe("indeterminate lookup-failed");
+  });
+
+  it("never lengthens a limit", () => {
+    expect(tightened({ reuseSeconds: 7200, fetches: 3 })).toMatchObject({
+      reuseSeconds: 3600,
+      fetches: 3,
+      replies: 3,
+    });
+    expect(() => tightened({ reuseSeconds: 0 })).toThrow(RangeError);
+  });
+});
+
+describe("a key that changes (TA-18)", () => {
+  const known = async () => {
+    const world = await TrustWorld.create();
+    world.accept(robinRoot());
+    const { verdict, identity } = await once(world, world.ask("robin"));
+    expect(verdict).toBe("pass");
+    if (!identity?.method) throw new Error("expected a key");
+    world.set({ continuity: withVerified([], [identity.method], ROOT_PROFILE, world.at) });
+    world.pass(3600);
+    await world.web.publish(WEB.robin, [{ key: world.key("new"), for: "assertionMethod" }]);
+    const change = {
+      identifier: WEB.robin,
+      role: "party",
+      to: world.key("new").kid,
+      signedAt: world.at,
+    } as const;
+    const ask = (changes: readonly string[] = []) =>
+      once(world, world.ask("robin", { kid: world.key("new").kid, changes }));
+    return { world, ask, change };
+  };
+
+  it("holds a taken-over address for the principal, with both fingerprints and no key", async () => {
+    const { world, ask } = await known();
+    expect(brief(await ask())).toBe("fail source-unknown");
+    world.set({ domain: { principalDecides: true } });
+    const answer = await ask();
+    expect(brief(answer)).toBe("ask-principal source-unknown");
+    expect(answer.change).toEqual({
+      identifier: WEB.robin,
+      role: "party",
+      found: world.key("new").kid,
+      known: [{ kid: world.key("robin").kid, lastVerified: START }],
+    });
+    expect(answer.identity).not.toHaveProperty("method");
+  });
+
+  it("takes a change that the earlier key signed", async () => {
+    const { world, ask, change } = await known();
+    expect(brief(await ask([await signKeyChange(world.key("robin"), change)]))).toBe("pass");
+  });
+
+  it("does not take one that is signed by, about or for anything else", async () => {
+    const { world, ask, change } = await known();
+    const robin = world.key("robin");
+    const bad = [
+      await signKeyChange(world.key("new"), change),
+      await signKeyChange(robin, { ...change, to: world.key("other").kid }),
+      await signKeyChange(robin, { ...change, role: "actor" }),
+      await signKeyChange(robin, { ...change, signedAt: later(world.at, 60) }),
+    ];
+    expect(brief(await ask(bad))).toBe("fail source-unknown");
+    const good = await signKeyChange(robin, change);
+    const { policy } = world.settings;
+    world.set({ policy: { ...policy, blockedKeys: [{ kid: robin.kid, from: START }] } });
+    expect(brief(await ask([good]))).toBe("fail source-unknown");
+  });
+
+  it("takes a register's signed answer as the explanation, and asks about a changed root", async () => {
+    const world = await TrustWorld.create();
+    const { identity, authority } = await once(world);
+    if (!identity?.method || !authority.root?.key) throw new Error("expected keys");
+    const root = { ...world.key("root"), identifier: WEB.root, role: "root" as const };
+    world.set({ continuity: withVerified([], [identity.method, root], ROOT_PROFILE, world.at) });
+    world.pass(1);
+    await world.says("register", "bank", { keys: [world.key("new")] });
+    const question = world.ask("bank", { kid: world.key("new").kid });
+    expect(brief(await once(world, question))).toBe("pass");
+    await world.web.publish(WEB.root, [{ key: world.key("other"), for: "assertionMethod" }]);
+    await world.says("root", "register", { by: world.key("other") });
+    const answer = await once(world, question);
+    expect(brief(answer)).toBe("fail source-unknown");
+    expect(answer.change?.role).toBe("root");
+    // The operator who names the new key has explained it.
+    world.accept(acceptedRoot({ onlyKey: world.key("other").kid }));
+    expect(brief(await once(world, question))).toBe("pass");
+  });
+
+  it("never supplies a key from the record", async () => {
+    const { world } = await known();
+    expect(brief(await once(world, world.ask("robin")))).toBe("fail unknown-key");
+  });
+
+  it("treats a party as new once the record is over", async () => {
+    const { world, ask } = await known();
+    world.pass(ROOT_PROFILE.continuityDays * 86_400);
+    world.accept(robinRoot({ expiresAt: "2030-01-01T00:00:00.000Z" }));
+    expect(brief(await ask())).toBe("pass");
+  });
+});

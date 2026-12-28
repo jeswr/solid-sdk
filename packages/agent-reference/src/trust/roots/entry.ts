@@ -50,7 +50,7 @@ const iri = z.string().max(512).refine(isAuthorityIri, "expected an absolute IRI
 const instant = z.string().max(64).refine(isIsoInstant, "expected an ISO-8601 instant with offset");
 
 /** An HTTPS address in its usual spelling, or a DID. Which of them it can use, the profile says. */
-function isRootIdentifier(value: string): boolean {
+export function isRootIdentifier(value: string): boolean {
   if (value.startsWith("did:")) return true;
   if (!URL.canParse(value)) return false;
   const { protocol, origin } = new URL(value);

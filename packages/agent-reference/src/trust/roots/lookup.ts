@@ -1,0 +1,107 @@
+// AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
+/** One lookup from the accepted roots, without memory: the same inputs give the same answer. */
+import { type Authority, earliest, type LookupContext, resolveAuthority } from "./authority.js";
+import { type Continuity, type FoundKey, unexplainedChange } from "./continuity.js";
+import { type Identity, resolveIdentity } from "./identity.js";
+import type {
+  AuthorityAnswer,
+  IdentityAnswer,
+  Looked,
+  RootQuestion,
+  RootResolution,
+} from "./question.js";
+import type { DomainRules } from "./settings.js";
+
+const authorityAnswer = ({ verdict, reason, path, root }: Authority): AuthorityAnswer => ({
+  verdict,
+  ...(reason && { reason }),
+  path,
+  ...(root && { root }),
+});
+const identityAnswer = ({ verdict, reason, path, method }: Identity): IdentityAnswer => ({
+  verdict,
+  ...(reason && { reason }),
+  path,
+  ...(method && { method }),
+});
+
+/** What a lookup found, before the continuity record has its say. */
+export async function lookUp(question: RootQuestion, context: LookupContext): Promise<Found> {
+  const { at } = context;
+  const authority = await resolveAuthority(question, context);
+  const { news, backing, downRoot } = authority;
+  const found = { news, ...(downRoot && { downRoot }) };
+  if (authority.verdict !== "pass") {
+    const { verdict, reason, notMade } = authority;
+    return {
+      ...found,
+      backing,
+      keys: [],
+      ...(notMade && { notMade }),
+      resolution: {
+        verdict,
+        ...(reason && { reason }),
+        authority: authorityAnswer(authority),
+        checkedAt: at,
+      },
+    };
+  }
+  const identity = await resolveIdentity(question, authority, context);
+  const { verdict, reason, bound, notMade, method } = identity;
+  const expires = earliest(authority.expires, identity.expires);
+  const { rootKey, root } = authority;
+  return {
+    ...found,
+    backing: bound ? [...backing, bound] : backing,
+    ...(notMade && { notMade }),
+    // A register's current signed answer explains the key it lists (TA-18).
+    keys: [
+      ...(rootKey && root
+        ? [
+            {
+              key: { ...rootKey, identifier: root.id, role: "root" as const },
+              explained: authority.entry?.onlyKey !== undefined,
+            },
+          ]
+        : []),
+      ...(method ? [{ key: method, explained: bound !== undefined }] : []),
+    ],
+    resolution: {
+      verdict,
+      ...(reason && { reason }),
+      authority: authorityAnswer(authority),
+      identity: identityAnswer(identity),
+      checkedAt: at,
+      ...(verdict === "pass" && expires ? { expires } : {}),
+    },
+  };
+}
+export interface Found extends Looked {
+  /** The keys whose change the principal may have to hear about. */
+  readonly keys: readonly { readonly key: FoundKey; readonly explained: boolean }[];
+}
+
+/** Apply the continuity record and the domain profile's say on who may decide. */
+export async function judged(
+  { resolution, keys }: Pick<Found, "resolution" | "keys">,
+  question: RootQuestion,
+  record: Continuity,
+  { principalDecides }: DomainRules,
+  context: Pick<LookupContext, "policy" | "profile" | "at">,
+): Promise<RootResolution> {
+  const undecided = principalDecides ? ("ask-principal" as const) : ("fail" as const);
+  if (resolution.verdict !== "pass")
+    return resolution.reason === "source-unknown"
+      ? { ...resolution, verdict: undecided }
+      : resolution;
+  for (const { key, explained } of keys) {
+    const change =
+      !explained && (await unexplainedChange(record, key, question.changes ?? [], context));
+    if (change) {
+      // The key is left out, so nobody can act on it by mistake. `change` names its thumbprint.
+      const { method: _method, ...identity } = resolution.identity as IdentityAnswer;
+      return { ...resolution, verdict: undecided, reason: "source-unknown", identity, change };
+    }
+  }
+  return resolution;
+}
