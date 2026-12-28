@@ -22,7 +22,7 @@
  */
 import { serialize } from "@jeswr/rdf-serialize";
 import type { JWK } from "jose";
-import { scopedUrn } from "./core/canonical.js";
+import { canonicalJson, scopedUrn } from "./core/canonical.js";
 import type { Iri } from "./core/types.js";
 import {
   generateSigningKey,
@@ -41,6 +41,7 @@ import {
 import { rootsFromRdf, rootsGraph } from "./model/store/roots.js";
 import { trustFromRdf, trustTurtleGraph } from "./model/store/trust.js";
 import {
+  Buffer,
   basename,
   chmodSync,
   dirname,
@@ -60,7 +61,7 @@ import {
 import { AWP, PROV, SCHEMA } from "./profile/vocabulary.js";
 import { fsyncDir } from "./store/state.js";
 import { loadRoots, type RootStoreData } from "./trust/roots/entry.js";
-import { readLocalStoreFile, readLocalStoreRdf } from "./wire/store-quads.js";
+import { decodeLocalStoreUtf8, readLocalStoreFile, readLocalStoreRdf } from "./wire/store-quads.js";
 
 export interface IntroductionCard {
   readonly type: "AwpIntroductionCard";
@@ -552,13 +553,16 @@ async function replaceTrustFile(dir: string, destination: string, text: string):
 
 const ROOTS_FILE = "trust-roots.ttl";
 
+const parseRoots = (text: string): RootStoreData =>
+  rootsFromRdf(readLocalStoreRdf(text, "text/turtle"));
+
 /** The trust roots that `principal` accepts, or none when the agent has no such file. */
 export async function readRootsFile(dir: string, principal: Iri): Promise<RootStoreData> {
   const path = join(dir, ROOTS_FILE);
   if (!hasTrustFile(path)) return { version: 1, principal, roots: [] };
   let data: RootStoreData;
   try {
-    data = rootsFromRdf(readLocalStoreRdf(readLocalStoreFile(path, "text/turtle"), "text/turtle"));
+    data = parseRoots(readLocalStoreFile(path, "text/turtle"));
   } catch (cause) {
     throw new Error("trust root file is malformed", { cause });
   }
@@ -567,10 +571,19 @@ export async function readRootsFile(dir: string, principal: Iri): Promise<RootSt
 
 /** Atomically replace the trust roots of an agent. The old trust file is not touched. */
 export async function writeRootsFile(dir: string, data: RootStoreData): Promise<void> {
-  const text = await serialize([...rootsGraph(loadRoots(data, data.principal))], {
+  const roots = loadRoots(data, data.principal);
+  const text = await serialize([...rootsGraph(roots)], {
     format: "text/turtle",
     prefixes: { awp: AWP, schema: SCHEMA },
   });
+  // The reader has limits of its own. Whatever does not pass them must not replace a good file.
+  try {
+    const saved = decodeLocalStoreUtf8(Buffer.from(text, "utf8"));
+    if (canonicalJson(parseRoots(saved)) !== canonicalJson(roots))
+      throw new Error("the text does not give the same roots");
+  } catch (cause) {
+    throw new Error("these trust roots could not be read again, so they are not saved", { cause });
+  }
   await replaceTrustFile(dir, join(dir, ROOTS_FILE), text);
 }
 
