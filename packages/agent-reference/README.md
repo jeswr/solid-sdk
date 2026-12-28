@@ -530,13 +530,47 @@ By default a `FileLedger` keeps a bounded number of segments and prunes by count
 opened with `recordPolicy: { period: "P30D" }` keeps its ledger by the record policy of
 accountability profile `local-ledger` 0.2 (AC-4a) instead, and publishes that policy in its
 signed description. The period is in whole days, at least 30; add `timeForClaims` when the
-domain profile gives one. Nothing is then pruned by count. The host calls
-`recordAgreementEnded` when an agreement ends as its terms state, `holdWitnessReceipt` for
-receipts it wants to keep, and `removeExpiredRecord` to remove the oldest whole segments
-whose entries have all ended their period and are not held. `keptPoint(entries)` returns the
-point the rest verifies from. Entries that recovery takes off the chain are set aside in
+domain profile gives one. Nothing is then pruned by count. The host asks for removal with
+`removeExpiredRecord`, which removes the oldest whole segments whose entries have all ended
+their period and are not held. `keptPoint(entries)` returns the point the rest verifies
+from. Entries that recovery takes off the chain are set aside in
 `<path>.uncommitted-<seq>-<digest>`, which the host owns. The `record-policy` scenario shows
-all of this. An agent opened without the option behaves as before.
+all of this.
+
+Some things keep entries for longer, and the host can end most of them:
+
+- An agreement in effect holds every entry that concerns it. `agreementsHoldingRecord` lists
+  those that hold entries now, and `recordAgreementEnded` records that one ended as its terms
+  state. Some entries name an agreement whose formation the record does not show, such as a
+  payment that gives only the digest of the terms. It is listed with `formed: false`, holds
+  the entries that name it, and is ended by that name.
+- An entry that does not say which conversation it belongs to counts as a further entry of
+  any conversation still open, so it can keep that conversation from being taken as closed.
+  Close conversations that are over.
+- A range filed with a forum is held until the forum's own admitted decision settles the
+  claim. If the filing is `not-executed`, no claim stands behind it and the agent releases the
+  range. An adapter that files with a forum must therefore report `not-executed` only when the
+  forum took no claim, and `completed` or `uncertain` otherwise. A decision with
+  `settled: false` releases nothing. The reference forum decides a case once, so after such a
+  decision the range is held until someone settles the question.
+- `holdWitnessReceipt` keeps a receipt that another party signed. It carries on into the kept
+  point while a remaining range relies on it.
+
+What to know before turning this on:
+
+- It can't be undone. The policy that the record states binds an agent opened later without
+  the option: nothing is pruned by count, and `removeExpiredRecord` works under the stated
+  policy. A version of this package from before the option can't open the ledger, so there is
+  no rollback.
+- Periods are measured on the agent's clock. A clock set forward can remove entries early, so
+  use an authenticated time source. With the clock behind the record, nothing is removed.
+- `verifyLedger` checks the hash chain and nothing else. It does not show that entries were
+  kept for their period: whoever operates the agent can write a kept point of their own over a
+  shorter record. A verifier that relies on the statement in force at the kept point has to
+  check the signature in the kept activation entry (AC-14). Only a receipt that another party
+  signed shows that a removed point was once in the record.
+- Removing entries from a record with a `recordMirror` is refused. The record policy of
+  `pod-mirror` is not implemented.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned

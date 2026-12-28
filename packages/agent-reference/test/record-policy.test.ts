@@ -482,6 +482,21 @@ describe("the period of an entry", () => {
     expect(held("urn:test:another").slice(1, 5)).toEqual(Array(4).fill(undefined));
   });
 
+  it("shows no end for an entry whose conversation has a time that can't be read", () => {
+    const rows: Row[] = [
+      [talk("a"), 1],
+      [closing("a"), 1],
+      [talk("b"), 1],
+    ];
+    const entries = fill(new MemoryLedger(), rows).ledger.entries();
+    const periods = recordPeriods(
+      entries.map((entry, index) => (index === 2 ? { ...entry, at: "not a time" } : entry)),
+      policy,
+    );
+    expect(periods.map(({ ends }) => ends).slice(1, 3)).toEqual([Infinity, Infinity]);
+    expect(endsOn(periods[3])).toBe(31);
+  });
+
   it("finds the conversation of what was sent and received by the message it names", () => {
     const id = "urn:test:message";
     const sent = (name: string) => ({
@@ -525,6 +540,12 @@ describe("the period of an entry", () => {
     // A sender that uses the id again later moves nothing, and an id nobody used names nothing.
     expect(lasts(into, naming.received, [[talk("b", { id }), 50]])).toBe(39);
     expect(lasts([], naming.received, into)).toBe(39);
+    // Once it has, the id names the message it came with last.
+    const later: Row[] = [
+      [talk("b", { id }), 1],
+      [closing("b"), 20],
+    ];
+    expect(lasts([...into, ...later], naming.again, [])).toBe(50);
     for (const record of [naming.checkedIn, naming.refused])
       expect(lasts(into, record, [])).toBe(90);
     expect(
