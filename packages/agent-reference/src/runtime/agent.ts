@@ -11056,13 +11056,6 @@ export class AgentRuntime {
       return reason;
     };
     if (this.stopped) return reject("stopped-by-principal");
-    const unshown = this.statusAnswers?.refusal(digest);
-    if (unshown) {
-      const { reason } = unshown;
-      for (const verdict of this.outbound.rejectEffect(intent, reason, undefined, unshown))
-        this.record(verdict);
-      return reason;
-    }
     if (this.state.organisationApprovals[digest]?.some((a) => a.actionDigest !== digest))
       return reject("approval-mismatch");
 

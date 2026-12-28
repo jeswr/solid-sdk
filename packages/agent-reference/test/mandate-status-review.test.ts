@@ -182,6 +182,9 @@ describe("while the record is written", () => {
     const bank = await f.make("bank", { gates: { recordMirror: record.mirror } });
     await bank.receive(f.first(await f.propose(sam)).wire);
     expect(f.executed).toEqual([]);
+    // The trace says that the status stopped it, not only that something did.
+    const stop = f.trace.events().findLast((e) => e.agent === "bank" && "rule" in e && e.rule);
+    expect(stop).toMatchObject({ verdict: "indeterminate", rule: { id: "AU-7a" } });
   });
 
   it("obeys its own withdrawal, handed over while a message waits for the record", async () => {

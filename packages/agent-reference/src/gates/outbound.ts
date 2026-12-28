@@ -700,7 +700,6 @@ export class OutboundGate {
     intent: ActionIntent,
     reason: string,
     blocked?: Resolution,
-    unshown?: MandateStatusRefusal,
   ): readonly CheckVerdict[] {
     this.setAction(intent);
     const verdicts: CheckVerdict[] = [];
@@ -709,11 +708,10 @@ export class OutboundGate {
       verdicts,
       digestOf(intent),
       approval ? "limits-approval" : "evidence",
-      unshown?.reason === "lookup-failed" ? "indeterminate" : "fail",
-      unshown ? this.unshownText(unshown) : `The effect is stopped before execution: ${reason}.`,
+      "fail",
+      `The effect is stopped before execution: ${reason}.`,
       {
         reason,
-        ...(unshown ? { rule: MANDATE_STATUS_RULE } : {}),
         ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}),
       },
     );
