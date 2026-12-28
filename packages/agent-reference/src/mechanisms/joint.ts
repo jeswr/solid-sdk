@@ -325,13 +325,16 @@ export class JointParty {
         attestations,
         Object.keys(state.attestations),
       );
-    if (checked.ok) return attestations;
+    // The principal can stop the agent while the attestations are checked.
+    const stopped = this.stopped;
+    if (stopped) return stopped;
+    if (checked.ok) return { ok: true as const, attestations };
     this.release(way, {
       evidenceOk: false,
       partyAtFault: checked.partyAtFault,
       record: { reason: "derivation-not-verified", check: checked.detail },
     });
-    return undefined;
+    return { ok: false as const, reason: "derivation-not-verified" };
   }
 
   private release(
@@ -464,8 +467,8 @@ export class JointParty {
       if (!s.opened) throw new Error("joint session was not opened");
       if (s.partials[this.options.party])
         return { ok: true as const, partial: s.partials[this.options.party] as JsonObject };
-      if (!(await this.verifyInputs(s, "joint partial")))
-        return { ok: false as const, reason: "derivation-not-verified" };
+      const inputs = await this.verifyInputs(s, "joint partial");
+      if (!inputs.ok) return inputs;
       const result = await this.options.protocol.receiveAndPartial({
         session: this.options.fixed.session,
         party: this.options.party,
@@ -513,8 +516,9 @@ export class JointParty {
       const s = this.load();
       if (!s.opened) throw new Error("joint session was not opened");
       if (s.outcome) return { ok: false as const, reason: "replay-conflict" };
-      const attestations = await this.verifyInputs(s, "joint outcome");
-      if (!attestations) return { ok: false as const, reason: "derivation-not-verified" };
+      const inputs = await this.verifyInputs(s, "joint outcome");
+      if (!inputs.ok) return inputs;
+      const { attestations } = inputs;
       const contributions = Object.values(s.contributions);
       let outcome: JointOutcome;
       try {

@@ -3135,11 +3135,8 @@ export class AgentRuntime {
     });
     if (!checked.ok) {
       admission.failIntegrity(checked.reason, checked.detail);
-      if (checked.configurationFloorMismatch) {
-        admission.refuse(checked.reason, checked.detail);
-        throw new RejectError(checked.reason, checked.reason);
-      }
-      throw new Error(checked.reason);
+      admission.refuse(checked.reason, checked.detail);
+      throw new RejectError(checked.reason, checked.reason);
     }
     const message = checked.message;
     const now = this.clock().getTime();
@@ -3162,12 +3159,14 @@ export class AgentRuntime {
           at: this.now(),
         });
         this.persist();
-        return this.result("duplicate", {
+        return {
+          disposition: "duplicate",
           messageId: message.id,
           kind: message.kind,
           conversation: message.conversation,
           outbound: [],
-        });
+          decisions: [],
+        };
       }
       const detail = "The protocol message identifier was used for different content.";
       admission.failIntegrity("replay-conflict", detail);
@@ -4731,8 +4730,8 @@ export class AgentRuntime {
     };
     const jws = await signCompact(this.options.sourceKey, TYP.statement, statement);
     // A stop can arrive during the signature, before anything holds the statement.
-    if (this.stopped)
-      throw new RejectError("stopped-by-principal", "The principal stopped the agent.");
+    const stopped = this.derivationStopped(String(statement.subject));
+    if (stopped) throw new RejectError("stopped-by-principal", "The principal stopped the agent.");
     return { statement, jws };
   }
   acceptedJointPolicy(fixed: FixedJointSession) {
@@ -4929,9 +4928,10 @@ export class AgentRuntime {
       },
     };
     if (!this.options.sourceKey) return { ok: false as const, reason: "unknown-key" };
-    if (this.stopped) return { ok: false as const, reason: "stopped-by-principal" };
+    const stopped = () => this.derivationStopped(fixed.question.subject);
+    if (stopped()) return { ok: false as const, reason: "stopped-by-principal" };
     const jws = await signCompact(this.options.sourceKey, TYP.statement, statement);
-    if (this.stopped) return { ok: false as const, reason: "stopped-by-principal" };
+    if (stopped()) return { ok: false as const, reason: "stopped-by-principal" };
     this.record({
       type: "joint-derivation",
       statement: jointLogView(statement, {

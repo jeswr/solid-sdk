@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { digestOf } from "../../src/core/canonical.js";
 import type { AnyMessage } from "../../src/core/types.js";
 import { MessageNode } from "../../src/model/message-nodes.js";
@@ -156,10 +156,13 @@ it.each([
     const verdicts = () =>
       recorder.events().filter(({ kind }) => kind === "check" || kind === "decision");
     const before = verdicts().length;
+    // A decision of another step says nothing about this message.
+    runtime["decisions"].push({ outcome: "permit" } as (typeof runtime)["decisions"][number]);
     expect(await runtime.admitSettlementMessage(sent)).toMatchObject({
       disposition: "duplicate",
       messageId: evaluated.id,
       outbound: [],
+      decisions: [],
     });
     expect(verdicts()).toHaveLength(before);
     const changed = await sign({ ...evaluated, expiresAt: "2026-11-13T09:04:00.000Z" });
@@ -223,6 +226,27 @@ it.each([
     ).toMatchObject({ disposition: "rejected", reason: "unsupported-configuration" });
     await retries(denied, deniedWire);
   } else if (mode === "accepted") {
+    // A lookup without an answer refuses this delivery, and the same one can come again (TA-20).
+    const verify = vi
+      .spyOn(
+        runtime as unknown as { checkInboundIntegrity: () => Promise<unknown> },
+        "checkInboundIntegrity",
+      )
+      .mockResolvedValueOnce({ ok: false, reason: "lookup-failed", detail: "no answer" });
+    const from = recorder.events().length;
+    await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
+      reason: "lookup-failed",
+    });
+    verify.mockRestore();
+    expect(
+      recorder
+        .events()
+        .slice(from)
+        .filter(({ kind }) => kind === "check" || kind === "decision"),
+    ).toMatchObject([
+      { check: "integrity", verdict: "indeterminate", reason: "lookup-failed" },
+      { outcome: "refuse", reason: "lookup-failed" },
+    ]);
     const results = await Promise.allSettled([
       runtime.admitSettlementMessage(wire),
       runtime.admitSettlementMessage(wire),

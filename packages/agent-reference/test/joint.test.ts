@@ -956,18 +956,34 @@ it.each([
     f.runtime as unknown as { record: (row: JsonObject) => unknown },
     "record",
   );
+  // The stop comes after the last check before the signature, and before the signature is ready.
+  const options = f.runtime["options"];
+  const { sourceKey } = options;
+  Object.defineProperty(options, "sourceKey", {
+    get: () => {
+      queueMicrotask(() => {
+        runtime.state.principalControl = { stopped: true, sequence: 1 };
+      });
+      return sourceKey;
+    },
+  });
   const signed =
     made === "joint result"
       ? f.runtime.jointResult(f.fixed.rule, joint)
       : f.runtime.protocolStatement("joint.message", {}, f.fixed.purpose);
-  runtime.state.principalControl = { stopped: true, sequence: 1 };
   if (made === "joint result")
     expect(await signed).toEqual({ ok: false, reason: "stopped-by-principal" });
   else await expect(signed).rejects.toMatchObject({ reason: "stopped-by-principal" });
-  expect(record.mock.calls.map(([{ type }]) => type)).not.toContain("joint-derivation");
+  const rows = record.mock.calls.map(([row]) => row);
+  expect(rows.map(({ type }) => type)).not.toContain("joint-derivation");
+  // The attempt has its stop in the record.
+  expect(
+    rows.filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate"),
+  ).toMatchObject([{ outcome: "stop", reason: "stopped-by-principal" }]);
 });
 
 it.each([
+  "an input attestation does not verify",
   "the protocol fails",
   "the result does not verify",
 ])("ends in a stop when %s after the principal stopped the agent (CORE-OUT-10)", async (when) => {
@@ -988,6 +1004,15 @@ it.each([
   store.save(snapshot);
   const { protocol } = holder.options;
   const finish = protocol.finish.bind(protocol);
+  const attested = when === "an input attestation does not verify";
+  if (attested) {
+    const runtime = holder.options.runtime();
+    holder.options.runtime = () => runtime;
+    vi.spyOn(runtime, "queueInputAttestations").mockImplementation(async () => {
+      f.local.stopped = true;
+      return { ok: false, detail: "Fictional failure" } as never;
+    });
+  }
   const finishing = vi.spyOn(protocol, "finish").mockImplementation(async (input) => {
     f.local.stopped = true;
     if (when === "the protocol fails") throw new Error("Fictional protocol failure");
@@ -998,7 +1023,7 @@ it.each([
     .mockResolvedValue({ ok: false, reason: "proof-invalid" } as never);
   try {
     expect(await holder.finish()).toEqual({ ok: false, reason: "stopped-by-principal" });
-    expect(finishing).toHaveBeenCalledOnce();
+    expect(finishing).toHaveBeenCalledTimes(attested ? 0 : 1);
     expect(f.release).not.toHaveBeenCalledWith(
       expect.objectContaining({ way: "joint outcome" }),
       undefined,
