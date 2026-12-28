@@ -149,7 +149,7 @@ optional read-only X binding are implemented; see their sections below.
 
 | Binding | Ingest | Send | Carriage |
 | --- | --- | --- | --- |
-| `graph-teams` | Per-chat messages and joined-team channel messages, incremental from per-conversation watermarks (one-page first-run baseline) | Existing pinned chats | `teams-card/0.1` |
+| `graph-teams` | Per-chat messages and joined-team channel messages, incremental from per-conversation watermarks (first-run baseline of the newest page) | Existing pinned chats | `teams-card/0.1` |
 | A2A (`./a2a/send`) | None (the daemon's cloud listener receives A2A) | Operator-pinned peer endpoints | `a2a-data-part/1.0` |
 | MCP (`./mcp/send`) | None | One operator-pinned remote tool server per binding | `mcp-tool/2026-07-28` |
 
@@ -412,7 +412,7 @@ poll, but polls are incremental:
   the watermark, whatever the server returns. A watermark never passes the reader's
   `now()`: a row stamped in the future is delivered again on each poll until then.
 - A conversation with no watermark (first run, or evicted, below) is read as one page
-  only: the newest 50 rows are delivered and become the baseline. Older history is not
+  only (in smaller parts if it is too large): the newest 50 rows are delivered and become the baseline. Older history is not
   read, matching the descriptor's `historyWindow: "PT0S"`.
 - A watermark is committed only after the conversation's remaining continuation jobs and
   pending items have drained in a returned cursor, so a crash before the host saves the

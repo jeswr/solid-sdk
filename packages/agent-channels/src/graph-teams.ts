@@ -397,10 +397,9 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
           // A message page too large for the 1 MiB bound is retried with half the rows, then
           // (channels) without reply expansion; a single row still too large is refused as an
           // explicit gap so one conversation can never stall the account.
+          const fullTop = isChat(url.pathname) ? MESSAGE_TOP : CHANNEL_TOP;
+          const top = Number(url.searchParams.get("$top") ?? fullTop);
           const oversize = () => {
-            const top = Number(
-              url.searchParams.get("$top") ?? (isChat(url.pathname) ? MESSAGE_TOP : CHANNEL_TOP),
-            );
             if (top > 1) state.jobs.unshift(withQuery(url, Math.floor(top / 2)));
             else if (url.searchParams.has("$expand")) state.jobs.unshift(withQuery(url, undefined));
             else gap(state, key, mark, url.href);
@@ -473,9 +472,11 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
               pending: rows,
               scan: new Map(state.scan).set(key, progress),
             };
-            // No watermark: a one-page baseline (historyWindow PT0S); its continuation is never
-            // followed, so it is not validated. Caught up: stop.
-            if (page["@odata.nextLink"] !== undefined && floor !== undefined && !caughtUp) {
+            // No watermark: a baseline of one full page (historyWindow PT0S), which takes several
+            // pages when they were made smaller. A continuation that is not followed is not
+            // validated. Caught up: stop.
+            const more = floor === undefined ? progress.pages * top < fullTop : !caughtUp;
+            if (page["@odata.nextLink"] !== undefined && more) {
               const next = nextLink(page["@odata.nextLink"], url);
               if (progress.pages < CONVERSATION_PAGES) read.jobs.unshift(next);
               // Never skip silently: refuse the unread remainder as one bounds-exceeded gap.

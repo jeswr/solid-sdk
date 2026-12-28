@@ -54,7 +54,10 @@ it("retries an over-size message page with half the rows instead of stalling (re
   expect(state(result.next).seen).toEqual({ [chatKey]: at(12) });
 });
 
-it("reads a page again with fewer rows when its rows outgrow the cursor once escaped", async () => {
+it.each([
+  ["a followed conversation", { [chatKey]: at(10) }],
+  ["a new conversation", {}],
+])("reads a page again with fewer rows when its rows outgrow the cursor once escaped: %s", async (_name, seen) => {
   // Quotes double when a row is quoted, and double again inside the cursor.
   const rows = (from: number, count: number) =>
     Array.from({ length: count }, (_, i) =>
@@ -68,7 +71,7 @@ it("reads a page again with fewer rows when its rows outgrow the cursor once esc
   const full = page(rows(0, 40));
   expect(Buffer.byteLength(JSON.stringify(full))).toBeLessThan(1024 * 1024);
   const r = reader([full, page(rows(0, 25), next), page(rows(25, 15))]);
-  const start = watermarked({ jobs: [chatJob()], seen: { [chatKey]: at(10) } });
+  const start = watermarked({ jobs: [chatJob()], seen });
   const items = [];
   let saved = start;
   do {
@@ -84,6 +87,20 @@ it("reads a page again with fewer rows when its rows outgrow the cursor once esc
     "25",
   ]);
   expect(state(saved).seen).toEqual({ [chatKey]: at(59) });
+});
+
+it("reads one full page of a new conversation, however small its pages are", async () => {
+  const next = `${base}${path}?$skiptoken=2&$top=25`;
+  const r = reader([
+    huge(),
+    page([row({ id: "new", lastModifiedDateTime: at(12) })], next),
+    page([row({ id: "older", lastModifiedDateTime: at(11) })], next),
+  ]);
+  const start = watermarked({ jobs: [chatJob()], seen: {} });
+  const result = await r.binding.ingest.list(account, start, bounds);
+  expect(ids(result.items)).toEqual(["new", "older"]);
+  expect(r.requests).toHaveLength(3);
+  expect(state(result.next)).toMatchObject({ jobs: [], seen: { [chatKey]: at(12) }, scan: {} });
 });
 
 it("resumes from a cursor that holds a row its page bounds allowed", async () => {
