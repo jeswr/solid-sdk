@@ -11914,18 +11914,26 @@ export class AgentRuntime {
           });
         else if (open && current && !outcome)
           this.noteTransmission(req, "uncertain", { detail: `late settlement: ${why}` });
-        else
-          this.record({
-            type: "transmission-late-response",
-            attempt: attempt.number,
-            message: req.messageId,
-            binding: req.binding,
-            outcome: outcome?.outcome ?? "unknown",
-            ...(outcome?.outcome === "accepted" ? { providerRef: outcome.providerRef } : {}),
-            at: this.now(),
-          });
+        else this.noteSupersededResponse(req, attempt.number, outcome);
         this.persist();
       }).catch(() => undefined);
+    });
+  }
+
+  /** Keep a provider answer that no longer decides the record. */
+  private noteSupersededResponse(
+    req: TransmitRequest,
+    attempt: number,
+    outcome: ProviderSendResult | undefined,
+  ): void {
+    this.record({
+      type: "transmission-late-response",
+      attempt,
+      message: req.messageId,
+      binding: req.binding,
+      outcome: outcome?.outcome ?? "unknown",
+      ...(outcome?.outcome === "accepted" ? { providerRef: outcome.providerRef } : {}),
+      at: this.now(),
     });
   }
 
@@ -12198,7 +12206,15 @@ export class AgentRuntime {
           detail: "the runtime closed before the outcome was recorded",
         } as TransmitResult;
       let result: TransmitResult;
-      if (failure || !sent) {
+      const rec = this.state.transmissions[req.messageId];
+      if (rec?.status === "sent" && rec.providerRef) {
+        // An overlapping lookup already found the message. No later answer can undo that.
+        this.noteSupersededResponse(req, attempt, sent);
+        result = { status: "sent", providerRef: rec.providerRef, reconciled: true };
+      } else if (rec?.attempts !== attempt && sent?.outcome !== "accepted") {
+        this.noteSupersededResponse(req, attempt, sent);
+        result = { status: "uncertain", detail: "a newer attempt replaced this one" };
+      } else if (failure || !sent) {
         const detail = failure ?? "malformed provider send result";
         this.noteTransmission(req, "uncertain", { detail });
         result = { status: "uncertain", detail };

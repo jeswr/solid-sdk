@@ -784,6 +784,45 @@ describe("phase-3 review — the generic transmission contract", () => {
     expect(g.alice.runtime.transmissions()).toMatchObject([{ status: "sent", attempts: 2 }]);
   });
 
+  it.each([
+    [
+      "is rejected",
+      (d: ReturnType<typeof deferred<unknown>>) =>
+        d.resolve({ outcome: "rejected", detail: "HTTP 400" }),
+      "rejected",
+    ],
+    [
+      "fails",
+      (d: ReturnType<typeof deferred<unknown>>) =>
+        d.resolve(Promise.reject(new Error("socket closed"))),
+      "unknown",
+    ],
+  ])("keeps a message that an overlapping lookup found when the send %s (sst-ans.22)", async (_, settle, outcome) => {
+    const g = await gate();
+    const sending = deferred<void>();
+    const response = deferred<unknown>();
+    const first = g.transmit({
+      send: () => {
+        sending.resolve(undefined);
+        return response.promise;
+      },
+    });
+    await sending.promise;
+    expect(
+      await g.transmit({ lookup: async () => ({ outcome: "found", providerRef: "found-1" }) }),
+    ).toMatchObject({ status: "sent", providerRef: "found-1" });
+    settle(response);
+    expect(await first).toEqual({ status: "sent", providerRef: "found-1", reconciled: true });
+    expect(g.alice.runtime.transmissions()).toMatchObject([
+      { status: "sent", attempts: 1, providerRef: "found-1" },
+    ]);
+    expect(await g.transmit({})).toMatchObject({ status: "duplicate" });
+    expect(g.sends()).toBe(1);
+    expect(g.alice.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "transmission-late-response", attempt: 1, outcome }),
+    );
+  });
+
   it("applies a binding's attempt bound to the dry run (sst-ans.24)", async () => {
     const g = await gate();
     const reject = async () => ({ outcome: "rejected", detail: "HTTP 400" });
