@@ -348,6 +348,7 @@ import {
   actionSubject,
   attemptSubject,
   type GateSubject,
+  type MessageDigestBasis,
   messageSubject,
 } from "../trace/gate-subject.js";
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
@@ -1099,7 +1100,11 @@ export class AgentRuntime {
               : event.actionDigest
                 ? actionSubject(event.actionDigest)
                 : attemptSubject(`evaluate:${event.part}`, event.messageId ?? this.identity.actor));
-          const { configuration: subjectConfiguration, ...subject } = attribution;
+          const { configuration: subjectConfiguration, ...evaluated } = attribution;
+          const checks = recordChecks[event.part] ?? [];
+          const answered =
+            event.kind === "decision" && !checks.length ? this.answerTo(evaluated) : undefined;
+          const subject = answered?.subject ?? evaluated;
           const subjectId = "messageId" in subject ? subject.messageId : subject.actionId;
           // The configuration in force is the receiver's own (PR 885 review H1): the
           // conversation's selection, the gate's configuration, or the one accepted. A
@@ -1117,7 +1122,6 @@ export class AgentRuntime {
               options.accepted.length === 1 ? options.accepted[0] : undefined,
             ].find((id) => id && configurationById(id)?.status === "executable") ??
             CONFIGURATION_NONE_SELECTED;
-          const checks = recordChecks[event.part] ?? [];
           const reason =
             event.reason ??
             (event.kind === "check" && event.check
@@ -1184,19 +1188,17 @@ export class AgentRuntime {
             });
             recordChecks[event.part] = checks;
           } else {
-            // After a no the decision stands alone (CORE-C-7), so it states the question itself.
-            const answered = checks.length
-              ? {}
-              : this.aboutRow(
-                  (row) =>
-                    row.type === "approval" &&
-                    row.actionDigest !== undefined &&
-                    row.actionDigest === event.actionDigest,
-                );
+            const own = checks.filter((check) => check.subjectId === subjectId);
+            const question =
+              own.findLast((check) => check.reason === reason && check.rule === rule) ??
+              own.at(-1) ??
+              checks.at(-1) ??
+              answered;
             const decision = {
               type: "gate-decision",
               ...record,
-              ...(answered.check ? { check: answered.check } : {}),
+              // With no check of its own, as after a no (CORE-C-7), it states the question itself.
+              ...(own.length || !question?.check ? {} : { check: question.check }),
               outcome: event.outcome,
               checks: checks.map((check) => check.digest),
             };
@@ -1204,18 +1206,11 @@ export class AgentRuntime {
               event.outcome === "stop" || event.outcome === "refuse"
                 ? this.recordEnding(decision)
                 : this.record(decision);
-            const own = checks.filter((check) => check.subjectId === subjectId);
-            const question =
-              own.findLast((check) => check.reason === reason && check.rule === rule) ??
-              own.at(-1) ??
-              checks.at(-1);
             this.decided = {
               outcome: event.outcome,
               about: {
                 ...subject,
-                ...(question?.check || answered.check
-                  ? { check: question?.check ?? answered.check }
-                  : {}),
+                ...(question?.check ? { check: question.check } : {}),
                 rule,
                 ...applied,
                 configuration,
@@ -13045,6 +13040,23 @@ export class AgentRuntime {
     ])
       if (typeof row[name] === "string") about[name] = row[name];
     return about;
+  }
+
+  /** The question a person has answered about this action or message, and what was held for it. */
+  private answerTo(decided: { actionDigest?: string; messageDigest?: string }) {
+    const { messageId, messageDigest, digestBasis, check } = this.aboutRow(
+      (row) =>
+        row.type === "approval" &&
+        (decided.actionDigest
+          ? row.actionDigest === decided.actionDigest
+          : !!row.messageDigest && row.messageDigest === decided.messageDigest),
+    ) as Record<string, string | undefined>;
+    return {
+      ...(messageId && messageDigest && digestBasis
+        ? { subject: { messageId, messageDigest, digestBasis: digestBasis as MessageDigestBasis } }
+        : {}),
+      check,
+    };
   }
 
   /** What the answer to the question about this action is about. */

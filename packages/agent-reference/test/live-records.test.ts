@@ -29,6 +29,8 @@ beforeAll(async () => {
     "trip-booking",
     "mortgage-injected-fee",
     "mortgage-out-of-limit",
+    "repair-reply",
+    "credit-file-dispute",
   ]) {
     const { profile, scenario } = loadCase(root, id);
     const paths = await runScenario(profile, scenario, { compare: false, collectRecords: true });
@@ -66,6 +68,25 @@ describe("the records that live runs write", () => {
     ["flat-share/branch-1/blair-agent", ["CORE-R-1 denial-not-followed: refuse source-unknown"]],
   ])("joins each question to a person and its answer to the hold: %s", (key, expected) => {
     expect(lacks(key)).toEqual(expected);
+  });
+
+  it("gives the decision after a no the message that was held, and its question", () => {
+    const key = "repair-reply/answer-declined/receiver-agent";
+    const [held] = rows(key, "approval-requested");
+    const last = rows(key, "gate-decision").at(-1);
+    expect(last).toMatchObject({ outcome: "stop", reason: "approval-denied" });
+    for (const name of ["messageId", "messageDigest", "digestBasis", "check"])
+      expect(last?.[name], name).toBe(held?.[name]);
+    expect(kept.get(key)?.report.clauses["CORE-E-9"]).not.toBe("fails");
+  });
+
+  it("states the question on a decision about a batch whose statements were checked", () => {
+    const batch = [...kept.keys()]
+      .filter((key) => key.startsWith("credit-file-dispute/"))
+      .flatMap((key) => rows(key, "gate-decision"))
+      .filter(({ digestBasis }) => digestBasis === "statement-batch");
+    expect(batch.length).toBeGreaterThan(0);
+    for (const { check } of batch) expect(check).toBeTruthy();
   });
 
   it("asks a person about what is held, by identifier and digest", () => {
