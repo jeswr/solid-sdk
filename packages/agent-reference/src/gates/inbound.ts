@@ -4586,6 +4586,7 @@ export class Admission {
       for (const effect of later) effect();
       Object.assign(this.deps.memory.refusals, deps.memory.refusals);
       this.outcome = "refuse";
+      this.gate.releaseProofRequests(this.claimCache);
       this.refusal = { reason: result.reason, detail: result.detail };
       const { deciderRole: _role, ...refused } = rep;
       return { ...refused, outcome: "not-accepted", reason: result.reason };
@@ -4597,6 +4598,8 @@ export class Admission {
   private endAsking(asked: AskedFor): void {
     this.askedFor = asked;
     this.outcome = asked.outcome;
+    // The message is not admitted, so nothing relied on its proofs and it can come again.
+    this.gate.releaseProofRequests(this.claimCache);
     this.refusal = {
       reason: asked.reason,
       detail: asked.detail,

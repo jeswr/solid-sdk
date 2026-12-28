@@ -17,10 +17,17 @@ import { type GateContext, GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
+import type { OperationHandler } from "../src/runtime/operations.js";
 import { craftSigned, signClaim } from "../src/scenarios/common.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { ToyProofSystem } from "./doubles/proof.js";
-import { controlsFixture, pausePoint, principal } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  pausePoint,
+  principal,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 async function proofFixture() {
   const system = new ToyProofSystem(),
@@ -299,7 +306,8 @@ it("a refused copy of a proof does not reopen the request that another admission
   expect(await f.admit()).toEqual({ admitted: 0, refused: 1 });
   expect(f.memory.facts.size).toBe(1);
 });
-it("a message refused for another statement's terms leaves its proof's nonce for the next message", async () => {
+/** A runtime that asked for a proof, and that proof in a statement, ready to send. */
+async function proofRuntime(over: Partial<OperationHandler> = {}) {
   const f = await proofFixture();
   const c = await controlsFixture();
   const key = await testKey("proof-fixture/holder");
@@ -321,6 +329,7 @@ it("a message refused for another statement's terms leaves its proof's nonce for
     subjects: "any",
   });
   const runtime = await c.make({
+    handlers: [{ ...c.handler, ...over }],
     gates: {
       ...f.gate,
       taskId: undefined,
@@ -378,7 +387,7 @@ it("a message refused for another statement's terms leaves its proof's nonce for
     value: await signClaim(key, f.statement),
   };
   const send = async (i: number, evidence: unknown[]) => {
-    const message = c.message(i);
+    const message = c.message(i, true, over.requiresRepresentation ? "represented" : "public");
     return runtime.receive(
       await craftSigned(c.peer, {
         ...message,
@@ -387,18 +396,46 @@ it("a message refused for another statement's terms leaves its proof's nonce for
       } as never),
     );
   };
-  const refusedMessage = await send(1, [
-    proof,
-    {
-      role: "credential",
-      format: "jws-compact",
-      value: await signClaim(publisherKey, other as never),
-    },
-  ]);
+  const unreadable = {
+    role: "credential",
+    format: "jws-compact",
+    value: await signClaim(publisherKey, other as never),
+  };
+  return { runtime, consumed, proof, unreadable, send };
+}
+it("a message refused for another statement's terms leaves its proof's nonce for the next message", async () => {
+  const { consumed, proof, unreadable, send } = await proofRuntime();
+  const refusedMessage = await send(1, [proof, unreadable]);
   expect(refusedMessage).toMatchObject({ reason: "unsupported-term" });
   expect(consumed()).toBe(false);
   expect((await send(2, [proof])).reason).toBeUndefined();
   expect(consumed()).toBe(true);
+});
+// The checks after the authority check run on a copy before anybody is asked (CORE-C-3a).
+it("a message that needs a stronger approval first leaves its proof's nonce, asked or refused", async () => {
+  const requiredApproval = {
+    level: "urn:level:high",
+    label: "a strong approval",
+    claimType: "approval",
+  };
+  const { runtime, consumed, proof, unreadable, send } = await proofRuntime({
+    requiresRepresentation: true,
+    requiredApproval,
+  });
+  vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValue({
+    type: "representation-assessment",
+    evaluator: principal.actor,
+    actor: sender.actor,
+    party: sender.party,
+    operation: operation.id,
+    at: new Date().toISOString(),
+    outcome: "accepted",
+  });
+  expect(await send(1, [proof, unreadable])).toMatchObject({ reason: "unsupported-term" });
+  expect(consumed()).toBe(false);
+  const asked = await send(2, [proof]);
+  expect(asked.outbound.map(({ message }) => message.kind)).toEqual(["challenge"]);
+  expect(consumed()).toBe(false);
 });
 it("falls back to an explicitly accepted attested holder when proof bindings are insufficient", async () => {
   const f = await proofFixture();
