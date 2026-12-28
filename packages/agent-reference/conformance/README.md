@@ -43,9 +43,9 @@ checks recorded reason codes against the same-named outlines, so most of the tra
 stays off the test's read path. Two kinds of evidence are not gate decisions, so no outline
 holds them, and the test reads the `record` events of the cited traces instead. The result
 of an action (`execution-failed` or `result-uncertain` in CORE-OUT-9) counts only after the
-same agent released that exact action. The refusal to select from a description
-(`unsupported-configuration` in BL-8) counts only after that description was admitted and
-when nothing was sent. An outline holds an event's `contextReason` in place of its `reason`
+same agent released the effect of that exact action. The refusal to select from a description
+(`unsupported-configuration` in BL-8) counts only when it names that description by its
+message, after the description was admitted and when nothing was sent. An outline holds an event's `contextReason` in place of its `reason`
 where the event has one (section 1 of the conformance document), so a settlement code such
 as `amount-differs` appears there as `no-agreement`. The registered codes with no producer
 are listed in the test. Update that list as work adds producers and evidence.

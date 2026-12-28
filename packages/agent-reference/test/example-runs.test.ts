@@ -233,7 +233,11 @@ it("refuses to go on when the strongest shared configuration is not the discover
     part: "record",
     reason: "unsupported-configuration",
   });
-  // The description was admitted, and nothing leaves after the refusal.
+  // The refusal names the admitted description, and nothing leaves after it.
+  const admitted = required(decisions(events, "sams-agent").at(-1));
+  expect(admitted.outcome).toBe("admit");
+  expect(last.messageId).toBeDefined();
+  expect(last.messageId).toBe(admitted.messageId);
   expect(decisions(events, "sams-agent").map(({ outcome }) => outcome)).toEqual(["go", "admit"]);
 });
 

@@ -8434,6 +8434,7 @@ export class AgentRuntime {
         part: "record",
         kind: "record",
         reason: "unsupported-configuration",
+        messageId: msg.id,
         ...this.linkedRecord(selected),
         caption:
           "The strongest configuration both agents accept is not the one used for discovery, so the agent refuses to go on.",
