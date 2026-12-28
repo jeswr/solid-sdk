@@ -18,6 +18,7 @@ import { SPARQ_ZK_QUERY, SparqZkQuery } from "../src/derive/adapters/sparq-zk-qu
 import { SPARQ_ZK_RESULT, SparqZkResult } from "../src/derive/adapters/sparq-zk-result.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import { verifierRegistry } from "../src/derive/verifiers.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import type { Scenario } from "../src/engine/schema.js";
@@ -530,6 +531,61 @@ it.each([
     expect(JSON.stringify(result)).not.toContain("does not say");
     expect(result).toMatchObject(beside ? withAnother : alone);
   }
+});
+
+// Section 5.2 and UC-4b: the coverage rule comes before an item's unreadable terms.
+it.each([
+  ["omits another needed kind", ["assessment", "income"], [], "ask-more", "evidence-missing"],
+  [
+    "has a stale statement of another",
+    ["assessment", "income"],
+    ["stale"],
+    "ask-more",
+    "stale-data",
+  ],
+  [
+    "covers every other needed kind",
+    ["assessment", "income"],
+    ["fit"],
+    "refuse",
+    "unsupported-term",
+  ],
+  ["omits a kind that nobody can supply", ["assessment", "none"], [], "refuse", "evidence-missing"],
+  ["is all that its operation needs", ["assessment"], [], "refuse", "unsupported-term"],
+])("decides a message with unreadable terms on one item: it %s", async (_, kinds, others, outcome, reason) => {
+  const f = await fixture(kinds);
+  Object.assign(f.sources, { income: [ISSUER], none: [] });
+  const constraints = [{ leftOperand: "urn:test:unknown", operator: "eq", rightOperand: 1 }];
+  const terms = {
+    policy: {
+      id: "urn:test:terms",
+      type: "Set",
+      conflict: "prohibit",
+      permissions: [{ ...use, constraints }],
+    },
+  } as unknown as JsonObject;
+  const claims = [
+    { ...f.claim, terms },
+    ...others.map((age) => ({
+      ...f.claim,
+      id: "urn:test:income",
+      claimType: "income",
+      ...(age === "stale" ? { asOf: "2026-01-01T00:00:00.000Z" } : {}),
+    })),
+  ];
+  const result = await messageAdmission(
+    f,
+    await Promise.all(claims.map((claim) => signClaim(f.key, claim))),
+  );
+  expect(result).toMatchObject({ ok: false, reason });
+  expect("askMore" in result).toBe(outcome === "ask-more");
+  expect(f.recorder.events().at(-1)).toMatchObject({ kind: "decision", outcome, reason });
+  // The recorded run keeps to the order of outcomes.
+  const run = f.recorder.events().map((event) => ({ ...event, gateRun: 1 }));
+  expect(gateRunProblems(run).filter((problem) => problem.includes("ends in"))).toEqual([]);
+  // The unreadable item is never admitted, and its own reason stays on record.
+  expect(f.memory.facts.has("urn:test:assessment")).toBe(false);
+  expect(f.memory.refusals["statement:urn:test:assessment"]).toBe("unsupported-term");
 });
 
 // Section 5.2: terms that cannot be read refuse the message, whatever else could be asked for.
@@ -2880,7 +2936,11 @@ it.each([
         source: "urn:test:receiver-agent",
         subject: String(f.claim.subject),
         method: "model-output",
-        statement: { originalDigest: digest },
+        // A reading may name the signed letter, or the content inside it.
+        statement: {
+          originalDigest:
+            part === "letter" && installed ? f.memory.facts.get(letter.id)!.digest! : digest,
+        },
       });
     const intent = {
       action: "use",

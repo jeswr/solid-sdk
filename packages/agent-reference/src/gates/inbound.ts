@@ -4691,6 +4691,9 @@ export class Admission {
           .flatMap((rule) => rule.claims) ?? [],
       ),
     ];
+    const unreadable = new Set<string>();
+    const refusedByTerms = (missing: readonly string[]) =>
+      unreadable.size > 0 && missing.every((kind) => unreadable.has(kind));
     if (claims.length === 0 && required.length === 0) {
       this.gate.verdictEvent(
         "fitness",
@@ -4720,9 +4723,11 @@ export class Admission {
         }
         const c = this.claimCache.get(item.value)?.claim;
         const reason = c && this.deps.memory.refusals[`statement:${c.id ?? digestOf(c)}`];
-        if (termsOk.get(item.value) !== true && reason === "unsupported-term") {
-          this.refuse(reason, "An attached term has no supported rule.");
-          return { ok: false, reason, detail: "An attached term has no supported rule." };
+        // These terms refuse the message, but another needed kind that is not covered is asked
+        // for first (section 5.2, UC-4b).
+        if (c && termsOk.get(item.value) !== true && reason === "unsupported-term") {
+          if (!required.length) return this.refuseUnreadableTerms();
+          unreadable.add(c.claimType);
         }
       }
       const candidates: CorroborationCandidate[] = [];
@@ -4870,9 +4875,10 @@ export class Admission {
         // A failed kind keeps its CORE-IN-20 reason, while the same challenge also
         // names every other uncovered kind rather than concealing omissions.
         const { missing, blocked } = this.missingClaims(required, task, subject, need);
+        if (refusedByTerms(missing)) break;
         const other = missing.filter((kind) => kind !== claimType);
-        if (other.length) {
-          detail += ` ${other.map((kind) => this.coverageRequest(kind, blocked.get(kind))).join(" ")}`;
+        if (other.length || unreadable.size) {
+          for (const kind of other) detail += ` ${this.coverageRequest(kind, blocked.get(kind))}`;
           this.gate.verdictEvent("fitness", "ask-more", detail, {
             reason,
             refs: this.coverageRefs(missing),
@@ -4896,7 +4902,7 @@ export class Admission {
       }
     }
     const conflict = this.gate.resolvePrecedence(need.purpose, task, fresh, at, need.retentionDays);
-    if (conflict) {
+    if (conflict && !unreadable.size) {
       this.outcome = "ask-more";
       this.gate.decisionEvent("ask-more", conflict, "completeness-not-established");
       return { ok: false, reason: "completeness-not-established", detail: conflict, askMore: true };
@@ -4904,6 +4910,7 @@ export class Admission {
     this.restrictCarriedClaims(msg, need, freshClaims);
     if (required.length > 0) {
       const { missing, blocked } = this.missingClaims(required, task, subject, need);
+      if (refusedByTerms(missing)) return this.refuseUnreadableTerms();
       const content = new Map(
         missing.flatMap((kind) => {
           const letter = letterFor(kind);
@@ -5070,6 +5077,14 @@ export class Admission {
         this.deps.gate.tellPrincipal?.(c as unknown as Record<string, unknown>),
       );
     return { ok: true };
+  }
+
+  /** The receiver cannot keep terms that it cannot read (UC-4b). */
+  private refuseUnreadableTerms() {
+    const reason = "unsupported-term";
+    const detail = "An attached term has no supported rule.";
+    this.refuse(reason, detail);
+    return { ok: false as const, reason, detail } as const;
   }
 
   /** Terms at message level: the agreement it comes under, if any. */

@@ -2415,9 +2415,17 @@ export class OutboundGate {
           taskItems.find((i) => i.digest === item.statement?.originalDigest);
         // What links content to a kind is a reading of it as that kind. Content that nobody read
         // is linked only when its source may state exactly one of the kinds this action needs.
-        const linkedFrom = (digest: unknown, source: string | undefined, about?: string) => {
+        // A reading names its original by the signed statement or by the content inside it.
+        const linkedFrom = (
+          original: readonly unknown[],
+          source: string | undefined,
+          about?: string,
+        ) => {
           const readings = taskItems.filter(
-            (i) => i.kind === "reading" && i.statement?.originalDigest === digest,
+            ({ kind, statement }) =>
+              kind === "reading" &&
+              typeof statement?.originalDigest === "string" &&
+              original.includes(statement.originalDigest),
           );
           const kinds = readings.length
             ? readings.map((i) => i.claimType)
@@ -2440,7 +2448,7 @@ export class OutboundGate {
           const fact = this.deps.memory.facts.get(item.id);
           return (
             fact?.digest === item.digest &&
-            linkedFrom(fact?.statement?.contentDigest, item.source, item.subject)
+            linkedFrom([fact.digest, fact.statement?.contentDigest], item.source, item.subject)
           );
         });
         const reading = taskItems.find(
@@ -2453,7 +2461,7 @@ export class OutboundGate {
         );
         // What a part says, and about whom, is not known until it is read.
         const content = taskItems.find(
-          (i) => i.kind === "content" && linkedFrom(i.digest, contentSource(i.source)),
+          (i) => i.kind === "content" && linkedFrom([i.digest], contentSource(i.source)),
         );
         if (!reading && !letter && !content) {
           this.verdict(verdicts, subject, "fitness", "fail", claimRequest(ctx, claimType), {
