@@ -108,6 +108,38 @@ it("does not accept an approval again that the record says was used", async () =
   }
 });
 
+it("cancels once a notification duty of a release that a crash lost", async () => {
+  const f = await controlsFixture();
+  const disk = await powerCut(f.now);
+  const open = () => {
+    const { recordMirror, ...stores } = disk.open();
+    return { ledger: stores.ledger, made: f.make({ ...stores, gates: { recordMirror } }) };
+  };
+  try {
+    const { ledger, made } = open();
+    const crashed = await made;
+    const append = ledger.append.bind(ledger);
+    const notice = { id: "urn:duty:notify", use: "urn:message:lost" };
+    // A standing rule asks for a notice of the release in the same step.
+    ledger.append = (record, at, statement) => {
+      if (record.type === "message-release-intended")
+        append({ ...record, ...notice, type: "duty-created" }, at, statement);
+      return append(record, at, statement);
+    };
+    disk.cutAfterFlushes(2);
+    await f.start(crashed).catch(() => undefined);
+    const runtime = await open().made;
+    await f.start(runtime);
+    const cancelled = disk.rows().filter(({ record }) => record.type === "duty-cancelled");
+    expect(cancelled.map(({ record }) => record)).toMatchObject([
+      { ...notice, reason: "execution-failed" },
+    ]);
+    runtime.close();
+  } finally {
+    disk.remove();
+  }
+});
+
 it("records one receipt sent and one aborted after a crash once the first was mirrored (sst-ans.143)", async () => {
   const f = await controlsFixture();
   const disk = await powerCut(f.now);

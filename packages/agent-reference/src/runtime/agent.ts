@@ -15867,7 +15867,7 @@ export class AgentRuntime {
 
   /**
    * Nothing the interrupted step released was saved for carriage, so say so: give back its
-   * payments and transfers, then abort its messages. Rows already compensated are skipped,
+   * payments, transfers and notification duties, then abort its messages. Rows already compensated are skipped,
    * because a crash here can repeat the settlement.
    */
   private settleInterruptedStep(): void {
@@ -15875,18 +15875,22 @@ export class AgentRuntime {
     if (!step) return;
     const payments = new Map<string, LedgerEntry["record"]>();
     const transfers = new Map<string, LedgerEntry["record"]>();
+    const notices = new Map<string, LedgerEntry["record"]>();
     const messages = new Set<string>();
     for (const { seq, record } of this.interruptedEntries()) {
-      const { type, id, releaseId, period, item, message } = record;
+      const { type, id, releaseId, period, item, message, use } = record;
       const payment = canonicalJson([releaseId, period]);
       const transfer = canonicalJson([message, item]);
       if (type === "payment-reservation-released") payments.delete(payment);
       else if (type === "item-release-aborted") transfers.delete(transfer);
+      else if (type === "duty-cancelled") notices.delete(String(id));
       else if (type === "message-release-aborted") messages.delete(String(id));
       // Later rows belong to steps that were saved whole.
       else if (seq > step.until) continue;
       else if (type === "payment-reserved") payments.set(payment, record);
       else if (type === "item-released") transfers.set(transfer, record);
+      // Only a duty that a release brought with it names its use.
+      else if (type === "duty-created" && use) notices.set(String(id), record);
       else if (type === "message-release-intended") messages.add(String(id));
     }
     const reason = "execution-failed";
@@ -15905,6 +15909,8 @@ export class AgentRuntime {
       });
     for (const { item, message } of transfers.values())
       append({ type: "item-release-aborted", item, message, reason, at });
+    for (const { id, use } of notices.values())
+      append({ type: "duty-cancelled", id, use, reason, at });
     const detail = "The agent stopped before it saved this message, so it was never sent.";
     for (const id of messages) append({ type: "message-release-aborted", id, reason, detail });
     delete this.state.domain[INTERRUPTED_KEY];
