@@ -10,7 +10,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Conformance
 
-Draft 0.5, 13 November 2026, revised 14, 17 and 24 December 2026. The revisions are listed at
+Draft 0.5, 13 November 2026, revised 14, 17, 24 and 28 December 2026. The revisions are listed at
 the end. The draft number is unchanged, as for the other documents revised on those dates.
 
 ## What a claim of conformance means
@@ -600,5 +600,8 @@ recommendations (CORE-C-6, CORE-K-5).
 - Section 1 says which traces are checked, gate run by gate run, against CORE-C-1c,
   CORE-C-1d and CORE-C-3a, and which older recordings are not sound yet. No rule changes,
   and the draft number is unchanged.
-- Proposed: the nine required scenarios are run under the mortgage configurations. BL-1 has the
-  rule for a configuration made from the baseline for one domain.
+
+## Revisions of 28 December 2026
+
+- The nine required scenarios are run under the mortgage configurations. BL-1 has the rule for a
+  configuration made from the baseline for one domain.

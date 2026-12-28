@@ -17,7 +17,7 @@ only unstructured content arrived; UNS-13a says which message a prose answer nam
 draft number is unchanged, as Answerable Core's is: configurations name Answerable Core, of
 which this document is part, by its draft number.
 
-Revised 24 December 2026: UNS-9 says when the message a prose answer replies to counts as clear
+Revised 28 December 2026: UNS-9 says when the message a prose answer replies to counts as clear
 context.
 
 **Question: what does an agent do with words, pictures and judgement that no agreed

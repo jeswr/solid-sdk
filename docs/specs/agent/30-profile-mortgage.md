@@ -15,7 +15,7 @@ new: the default terms (MG-3), the vocabularies a mortgage configuration fixes (
 MG-6) and the required scenarios (MG-7 to MG-10). The draft number is unchanged because
 the published profile versions are pinned to it.
 
-Revised 24 December 2026: the nine required scenarios run under the mortgage configurations, as
+Revised 28 December 2026: the nine required scenarios run under the mortgage configurations, as
 MG-5 and MG-10 said and BL-1 now says too. MG-4 takes version 0.2 of three more profiles, whose
 rules the mortgage flow relies on.
 
@@ -167,7 +167,7 @@ outside them (SM-8, CORE-L-16).
   mortgage purpose, and when any purpose IRI in an exchange is not one a listed version
   gives.
 
-**How this meets the baseline and the conformance document on 24 December 2026.** Not
+**How this meets the baseline and the conformance document on 28 December 2026.** Not
 normative. BL-1 requires the nine mortgage scenarios under the mortgage configurations, which
 are domain configurations in its sense. No claim can name `baseline-mortgage/0.1` until its
 description is published and the nine have traces under it. A trace under it is not evidence

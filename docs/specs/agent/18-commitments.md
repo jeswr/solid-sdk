@@ -20,7 +20,7 @@ version 0.2 of that profile, as its section now says. What `agreement-credential
 fix is described as their next version, not as version 0.1, and the rule that a Sketch
 cannot be selected is a rule about the profile's status.
 
-Revised 24 December 2026: CM-15 and the receipt row of the terms table admit a receipt in two
+Revised 28 December 2026: CM-15 and the receipt row of the terms table admit a receipt in two
 parts where the settlement profile says so. This is the change `x402-onchain` asked for. It
 does not apply to a settlement profile whose text does not name it.
 
@@ -270,8 +270,8 @@ an agreement made by one of the profiles above, and it adds requirements of its 
   system's record does not say what a transfer was for. Until both are held and both agree with
   the order and with each other, the payment is not complete, and the agent MUST NOT treat it
   as complete or order it again (CM-13). It may order it again only when the profile says what
-  evidence shows that the transfer can no longer happen, and the agent holds that evidence. Parts that disagree give `receipt-mismatch`. Both parts are recorded beside
-  the agreement.
+  evidence shows that the transfer can no longer happen, and the agent holds that evidence.
+  Parts that disagree give `receipt-mismatch`. Both parts are recorded beside the agreement.
 
 Refunds, disputes and reversals follow the rules of the payment scheme used. The scheme's
 reference is recorded with the agreement so that the two can be tied together.
@@ -295,7 +295,7 @@ excused: the profile says where that fact comes from instead.
 One further profile is proposed. It uses the receipt in two parts that CM-15 now allows. It is
 not a profile of this layer yet. No configuration may select it until two things exist: its
 description in RDF as a profile of this layer, with a version whose fixed text includes CM-15 as
-revised on 24 December 2026; and a trace that shows it running (CORE-L-5).
+revised on 28 December 2026; and a trace that shows it running (CORE-L-5).
 
 | Proposed profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|

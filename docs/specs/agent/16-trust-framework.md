@@ -12,7 +12,7 @@ cap on delegations at three replies and no longer calls it a parameter. That cha
 version 0.2 of `register-chain`. Version 0.1 is unchanged: it is the text at the revision
 its registry entry pins, and it stays selectable as published (CORE-L-15).
 
-Revised 24 December 2026: TF-5 requires a status in every answer. For `register-chain` that is
+Revised 28 December 2026: TF-5 requires a status in every answer. For `register-chain` that is
 part of version 0.2. For the other profiles it holds from their next version. No published
 version changes.
 

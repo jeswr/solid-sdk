@@ -477,26 +477,26 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   it failed for is one of `source-unknown`, `source-not-authoritative`,
   `method-not-accepted`, `stale-data`, `confidence-too-low`,
   `completeness-not-established`, `superseded-by-better-source`,
-  `representation-out-of-scope` and `missing-context`. A candidate is **replaceable** only when the gate also
-  establishes, from the rules in force for this kind of claim, subject and purpose, that
-  some statement the sender could supply would pass: the rules accept at least one source
-  for the kind, at least one method, and an age, a confidence and a completeness that a
-  statement could have. The gate decides this from its rules and not from the reason code.
-  Where no statement could pass, as when the list of accepted sources for a needed kind
-  is empty, the failure is not replaceable. The outcome for the message is then refuse,
-  with the reason the statement failed for (CORE-E-9), and this takes precedence over the
-  configured cases and over the coverage rule below. Replaceable failures are the cases
-  CORE-IN-20 describes: another statement, from an accepted source, made by an accepted
-  method, fresher, or complete, could cure them. The last one, `missing-context`, is a candidate
-  only where the reliance check gives it, for a statement without a qualifier that its kind
-  needs, such as the period an income covers. The reply to that message asks for a complete
-  statement and says which qualifier is missing. The conditions of use check gives the same
-  code for terms it cannot evaluate, and that is not a candidate. A replaceable failure of a kind the operation needs holds the operation
-  up under CORE-IN-20, and its reason decides the reply, even when another statement of
-  that kind passed or is already held. Conflicting evidence is never resolved silently. The
-  outcome is ask for more. The passing statement stays admitted. Answerable Core allows an
-  agent to go ahead on the passing statement instead (CORE-E-10). This document does not:
-  it takes the stricter of the two courses.
+  `representation-out-of-scope` and `missing-context`. A candidate is **replaceable** only when
+  the gate also establishes, from the rules in force for this kind of claim, subject and
+  purpose, that some statement the sender could supply would pass: the rules accept at least
+  one source for the kind, at least one method, and an age, a confidence and a completeness
+  that a statement could have. The gate decides this from its rules and not from the reason
+  code. Where no statement could pass, as when the list of accepted sources for a needed kind
+  is empty, the failure is not replaceable. The outcome for the message is then refuse, with
+  the reason the statement failed for (CORE-E-9), and this takes precedence over the configured
+  cases and over the coverage rule below. Replaceable failures are the cases CORE-IN-20
+  describes: another statement, from an accepted source, made by an accepted method, fresher,
+  or complete, could cure them. The last one, `missing-context`, is a candidate only where the
+  reliance check gives it, for a statement without a qualifier that its kind needs, such as the
+  period an income covers. The reply to that message asks for a complete statement and says
+  which qualifier is missing. The conditions of use check gives the same code for terms it
+  cannot evaluate, and that is not a candidate. A replaceable failure of a kind the operation
+  needs holds the operation up under CORE-IN-20, and its reason decides the reply, even when
+  another statement of that kind passed or is already held. Conflicting evidence is never
+  resolved silently. The outcome is ask for more. The passing statement stays admitted.
+  Answerable Core allows an agent to go ahead on the passing statement instead (CORE-E-10).
+  This document does not: it takes the stricter of the two courses.
 - **Configured cases.** A gate's configuration can name cases that hold a message up
   before the rule above is applied, and whatever kinds of claim the operation declares.
   The reference engine has three. A statement whose stated confidence is below the floor,
@@ -802,7 +802,8 @@ traces show. They add no requirement that the engine does not meet.
 
 The draft number stays at 0.1, for the reason given under 14 December.
 
-- CORE-C-3a is new. It says what a gate run gives when its verdicts differ. The open question about a table for combining verdicts is closed.
+- CORE-C-3a is new. It says what a gate run gives when its verdicts differ. The open question
+  about a table for combining verdicts is closed.
 - CORE-IN-1 puts the audience before the time window for a public request, as CORE-E-1a
   and CORE-IN-2a have done since 17 December and as the reference engine does.
 - The registry definitions of the verdicts `ask-more` and `ask-principal` now say what the
@@ -813,18 +814,11 @@ The draft number stays at 0.1, for the reason given under 14 December.
 
 ## Revisions of 28 December 2026
 
-The maintainer accepted these changes on 28 December 2026. The draft number stays at 0.1, for
-the reason given under 14 December.
+The draft number stays at 0.1, for the reason given under 14 December.
 
 - CORE-C-3a puts the hold of a message before an ask for more. The text of 24 December had
   them the other way round. The clause now also says which reason holds when several verdicts
   give the outcome, and that a hold under CORE-IN-19 ends the run.
-- CORE-IN-1 gives the order of failure codes that CORE-E-1a and CORE-IN-2a give: the audience
-  before the time window. It gave the reverse, so a public request that was both late and
-  meant for another agent had two right answers. The reference engine already checks the
-  audience first.
-- CORE-C-3 says which outcome holds when the verdicts of one gate run lead to several. That
-  closes the first open question of this document.
 - CORE-OUT-10 lets a stopped agent end access that it gave itself (CORE-E-11).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.

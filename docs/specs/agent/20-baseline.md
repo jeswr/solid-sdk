@@ -15,7 +15,7 @@ unlinkability say that a party is named by a web address and its key by a thumbp
 two known gaps. None of this changes what `baseline/0.1` or `public-read/0.1` selects. The
 draft number is unchanged, as for the other documents revised on those dates.
 
-Revised 24 December 2026: BL-1 says which configuration its scenarios are run under, and what a
+Revised 28 December 2026: BL-1 says which configuration its scenarios are run under, and what a
 configuration made from the baseline for one domain is.
 
 ## Why there is a baseline
