@@ -214,17 +214,18 @@ unfinished result names the same operation (outbound records need a replay key).
 that stops on `Malformed gate decision attempt` has no command: restore the gate directory
 from backup (`awp gate status` reports it as `malformedAttempt` and exits 1). The gate
 summary reads only the signed payload; a summary failure is a recorded `malformed`
-refusal. The daemon rebuilds the exact approval preview from private copies of the
-release and the projected entry with `DaemonOptions.bindings`, refuses any other preview
-(CORE-OUT-7), throws when the entry's proposal differs from the released one in anything
+refusal. The daemon checks private copies of the release and the projected entry with
+`executor.checkEntry`, so a preview, wire, binding or account the executor would not send is
+refused before publication (CORE-OUT-7). Never give the daemon its own bindings, and never store the
+entry in `project`: `enqueue` gets it after publication. The daemon throws when the entry's proposal differs from the released one in anything
 but the preview and terms digest, and refuses a Proposer declaration that a pre-opened
 gate cannot sign. Channel previews start with the destination the wire names
 (`Where it is sent:`); entries queued under an older preview refuse, never send.
 
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80f) -->
 Prose replies and memory writes. `OutboundMapping.reply` is the only way to send free
-text, and it stays off (no composition supplies it) until sst-ans.293 and sst-ans.294
-land. The gate, never the host, builds the content part, digest, deliver body and
+text, and it stays off (no composition supplies it) until sst-ans.293 lands
+and the gate checks a draft against its binding's own limits before it signs. The gate, never the host, builds the content part, digest, deliver body and
 intent, checks the raw text with `assertPreviewableText` and the worst-case preview length before signing, and rechecks
 the peer pin in `verifyOwn`. The executor always requires an owner approval for a
 payload with `authorship` or `content`. Keep the recipient bound to the conversation's pinned peer party and the

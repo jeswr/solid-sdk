@@ -1882,11 +1882,23 @@ export class OutboundGate {
     this.activePaymentDocument = undefined;
     const subject = actionDigest(intent);
     const verdicts: CheckVerdict[] = [];
-    const stopForRequiredApproval = (detail: string): Release => {
-      const reason = "approval-required";
-      this.verdict(verdicts, subject, "limits-approval", "fail", detail, { reason });
+    /**
+     * Stop where the gate would otherwise ask. The record keeps the check that asked and its
+     * reason; the caller still learns that an approval it cannot ask for is what is missing.
+     */
+    const stopForRequiredApproval = (
+      detail: string,
+      fact?: string,
+      reason = "approval-required",
+      check: OutboundCheck = "limits-approval",
+    ): Release => {
+      if (fact) this.verdict(verdicts, subject, check, "fail", `${fact} ${detail}`, { reason });
       this.decide("stop", detail, reason);
-      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: "approval-required" },
+      };
     };
     const ctx = this.deps.gate;
     const at = this.deps.now();
@@ -2034,14 +2046,12 @@ export class OutboundGate {
                 ? "required"
                 : "unneeded",
       });
-      if (!result.ok && result.ask && actionApprovalUnavailable)
-        return stopForRequiredApproval(actionApprovalUnavailable);
       for (const v of result.verdicts)
         this.verdict(
           verdicts,
           subject,
           v.check === "receipt" ? "receipt" : v.check,
-          v.ok ? "pass" : v.ask ? "ask-principal" : "fail",
+          v.ok ? "pass" : v.ask && !actionApprovalUnavailable ? "ask-principal" : "fail",
           (v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact,
           {
             reason: v.reason ?? PASS_CODE[v.check],
@@ -2052,6 +2062,8 @@ export class OutboundGate {
         );
       if (result.ok) {
         this.checkedPayments.set(subject, facts);
+      } else if (result.ask && actionApprovalUnavailable) {
+        return stopForRequiredApproval(actionApprovalUnavailable, undefined, result.reason);
       } else if (result.ask) {
         paymentApprovalReason = result.reason ?? "approval-required";
       } else {
@@ -2461,8 +2473,15 @@ export class OutboundGate {
           verdicts,
           decision: { ...decision, outcome: "deny", reason: "source-not-authoritative" },
         };
+      const unapproved =
+        "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.";
       if (!approved && actionApprovalUnavailable)
-        return stopForRequiredApproval(actionApprovalUnavailable);
+        return stopForRequiredApproval(
+          actionApprovalUnavailable,
+          unapproved,
+          "approval-required",
+          "disclosure",
+        );
       this.verdict(
         verdicts,
         subject,
@@ -2470,7 +2489,7 @@ export class OutboundGate {
         approved ? "pass" : "ask-principal",
         approved
           ? "The principals approved this exact definition of irregular income for this exchange."
-          : "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.",
+          : unapproved,
         { reason: approved ? "minimal-disclosure" : "approval-required" },
       );
       if (!approved) {
@@ -2580,7 +2599,12 @@ export class OutboundGate {
         return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
       }
       if (!approved) {
-        if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+        if (actionApprovalUnavailable)
+          return stopForRequiredApproval(
+            actionApprovalUnavailable,
+            "Only the principal may choose whether to rely on this self-made statement.",
+            "method-not-accepted",
+          );
         this.relianceBinding = { subject, digest: binding };
         const request =
           `Action: ${JSON.stringify(intent)}. Action digest: ${subject}. ` +
@@ -2677,7 +2701,11 @@ export class OutboundGate {
       (person && !approvals && decision.outcome === "approval-required") ||
       (emailDecision && !this.deps.personApproved?.(intent, at));
     if ((approvalState === "missing" && approvals) || principalDecision) {
-      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+      if (actionApprovalUnavailable)
+        return stopForRequiredApproval(
+          actionApprovalUnavailable,
+          "The required people must decide this exact action.",
+        );
       const roles = approvals?.roles ?? [];
       const people = approvals?.people ?? [];
       const approvers = [...roles, ...people];
@@ -2796,8 +2824,15 @@ export class OutboundGate {
       effective.outcome === "approval-required" &&
       (!budgetExceeded || ownerLimitText || demandText)
     ) {
-      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
       const reason = ownerLimitText ? "limit-exceeded" : "approval-required";
+      if (actionApprovalUnavailable)
+        return stopForRequiredApproval(
+          actionApprovalUnavailable,
+          ownerLimitText
+            ? `This is outside ${this.owner}'s limits.`
+            : (demandText ?? `The mandate says to ask ${this.owner} first.`),
+          reason,
+        );
       const request =
         demandText && demanded
           ? this.strongerApprovalRequest(intent, demanded.label)

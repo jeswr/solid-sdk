@@ -1,7 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 // AUTHORED-BY Codex GPT-6.2 Sol (merge with main)
-import { DIRECT, encodeEnvelope, readEnvelope } from "@jeswr/agent-channels";
+import { DIRECT, encodeEnvelope } from "@jeswr/agent-channels";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import * as execution from "@jeswr/agent-executor";
 import { createMemoryStores } from "@jeswr/agent-executor/testing";
@@ -206,41 +206,22 @@ async function fixture({
     gate = await openGate(options);
   }
 
-  // A content-capable stand-in for the direct carriage: the suite message schema (agent-model)
-  // has no content parts yet, so the shipped bindings refuse a prose payload (see the report).
+  // The shipped direct binding, recording what it delivers.
   const sent: string[] = [];
-  function wireOf(compactJws: string): execution.Wire {
-    const bytes = encodeEnvelope(compactJws);
-    return { bytes, digest: digestBytes(bytes), mediaType: "application/ld+json" };
-  }
   const binding: execution.SendBinding = {
     id: "direct",
     carriage: DIRECT,
     send: {
-      preview: (wire) => direct.send.preview(wire),
-      async render(renderable, _carriage, expected) {
-        await gate.verifyOwn(renderable.compactJws, expected);
-        return wireOf(renderable.compactJws);
-      },
+      ...direct.send,
       async validate(wire, { renderable, expected, account: destination }) {
-        try {
-          await gate.verifyOwn(renderable.compactJws, expected);
-        } catch {
-          return { ok: false, reason: "malformed" };
-        }
-        return destination.id === account.id &&
-          wire.bytes === wireOf(renderable.compactJws).bytes &&
-          wire.digest === digestBytes(wire.bytes)
-          ? { ok: true }
+        return destination.id === account.id
+          ? direct.send.validate(wire, renderable, expected)
           : { ok: false, reason: "terms-digest-mismatch" };
       },
       async transmit(wire, io) {
-        const { compactJws } = readEnvelope(wire.bytes);
-        await gate.verifyOwn(compactJws, io.expected);
-        await io.tokens.send(io.account);
-        io.assertAuthority();
-        sent.push(wire.bytes);
-        return { outcome: "accepted", providerRef: `prose:${wire.digest}` };
+        const result = await direct.send.transmit(wire, io);
+        if (result.outcome === "accepted") sent.push(wire.bytes);
+        return result;
       },
     },
   };
@@ -436,14 +417,6 @@ it("signs a free-text reply as one deliver and sends it only after an approval o
     ).toMatchObject({ disposition: "accepted", kind: "deliver" });
     // A retry replays the sealed bytes; it never signs a second reply.
     expect(await f.project()).toEqual(entry);
-    // The shipped direct binding validates with the suite message schema, which has no content
-    // parts, so it refuses a prose payload rather than carrying part of it.
-    await expect(
-      f.direct.send.render(entry.renderable, DIRECT, {
-        proposalId: f.proposal.id,
-        conversation: f.proposal.intent.conversation,
-      }),
-    ).rejects.toThrow();
   } finally {
     await f.close();
   }

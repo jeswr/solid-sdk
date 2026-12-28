@@ -54,6 +54,133 @@ it("retries an over-size message page with half the rows instead of stalling (re
   expect(state(result.next).seen).toEqual({ [chatKey]: at(12) });
 });
 
+it.each([
+  ["a followed conversation", { [chatKey]: at(10) }],
+  ["a new conversation", {}],
+])("reads a page again with fewer rows when its rows outgrow the cursor once escaped: %s", async (_name, seen) => {
+  // Quotes double when a row is quoted, and double again inside the cursor.
+  const rows = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      row({
+        id: `q${from + i}`,
+        lastModifiedDateTime: at(59 - from - i),
+        body: { contentType: "text", content: '"'.repeat(8_000) },
+      }),
+    );
+  const next = `${base}${path}?$skiptoken=2&$top=25`;
+  const full = page(rows(0, 40));
+  expect(Buffer.byteLength(JSON.stringify(full))).toBeLessThan(1024 * 1024);
+  const r = reader([full, page(rows(0, 25), next), page(rows(25, 15))]);
+  const start = watermarked({ jobs: [chatJob()], seen });
+  const items = [];
+  let saved = start;
+  do {
+    const result = await r.binding.ingest.list(account, saved, { ...bounds, maxItems: 7 });
+    expect(result.refusals).toBeUndefined();
+    items.push(...result.items);
+    saved = result.next;
+  } while (state(saved).jobs.length || state(saved).pending.length);
+  expect(ids(items)).toEqual(Array.from({ length: 40 }, (_, i) => `q${i}`));
+  expect(r.requests.map((request) => request.url.searchParams.get("$top"))).toEqual([
+    "50",
+    "25",
+    "25",
+  ]);
+  expect(state(saved).seen).toEqual({ [chatKey]: at(59) });
+});
+
+it.each([
+  ["chat, continuations of the smaller size", path, chatKey, 50, 12, "&$top=12"],
+  ["chat, continuations that name no size", path, chatKey, 50, 12, ""],
+  ["channel, continuations of the smaller size", channelPath, channelKey, 20, 5, "&$top=5"],
+  ["channel, larger continuations", channelPath, channelKey, 20, 9, ""],
+])("reads the rows of one full page of a new conversation when it is made smaller: %s", async (_name, source, key, full, part, size) => {
+  const stamp = (index: number) => new Date(Date.parse(at(59)) - index * 1000).toISOString();
+  const some = (from: number) =>
+    page(
+      Array.from({ length: part }, (_, i) =>
+        row({ id: `r${from + i}`, lastModifiedDateTime: stamp(from + i), replies: [] }),
+      ),
+      `${base}${source}?$skiptoken=${from + part}${size}`,
+    );
+  const parts = Array.from({ length: Math.ceil(full / part) }, (_, i) => some(i * part));
+  const r = reader([huge(), ...parts]);
+  const query = source === path ? "&$orderby=lastModifiedDateTime%20desc" : "&$expand=replies";
+  let saved = watermarked({ jobs: [`${base}${source}?$top=${full}${query}`], seen: {} });
+  const items = [];
+  // A small item bound, so that the count is kept in the saved cursor.
+  do {
+    const result = await r.binding.ingest.list(account, saved, { ...bounds, maxItems: 7 });
+    expect(result.refusals).toBeUndefined();
+    items.push(...result.items);
+    saved = result.next;
+  } while (state(saved).jobs.length || state(saved).pending.length);
+  expect(ids(items)).toEqual(Array.from({ length: full }, (_, i) => `r${i}`));
+  expect(r.requests).toHaveLength(1 + parts.length);
+  expect(state(saved)).toMatchObject({ scan: {}, seen: { [key]: at(59) } });
+});
+
+it.each([
+  ["a followed conversation", { [chatKey]: at(10) }, at(10)],
+  ["a new conversation", {}, "baseline"],
+])("keeps a row that fills the cursor when its continuation does not fit: %s", async (_name, seen, mark) => {
+  const link = (letter: string) => `${base}${path}?$skiptoken=${letter.repeat(7_800)}`;
+  const jobs = [chatJob(2), ...Array.from({ length: 127 }, (_, i) => `${link("j")}${i}`)];
+  const start = watermarked({ jobs, seen });
+  const filled = (size: number) =>
+    row({
+      id: "fits",
+      lastModifiedDateTime: at(12),
+      body: { contentType: "text", content: "x".repeat(size) },
+    });
+  // The cursor that holds the row and nothing about the rest: not even the gap has room.
+  const held = watermarked({
+    jobs: jobs.slice(1),
+    seen,
+    pending: [{ id: `${chatKey}:fits`, raw: JSON.stringify({ path, message: filled(0) }) }],
+    scan: { [chatKey]: { pages: 1, mark: at(12) } },
+  });
+  const room = 1024 * 1024 - Buffer.byteLength(held);
+  const list = async (size: number, maxItems: number) => {
+    const r = reader(Array.from({ length: 2 }, () => page([filled(size)], link("s"))));
+    const result = await r.binding.ingest.list(account, start, { ...bounds, maxItems });
+    expect(r.requests.map((request) => request.url.searchParams.get("$top"))).toEqual(["2", "1"]);
+    expect(result.refusals).toMatchObject([
+      { id: `${chatKey}:gap:${mark}`, reason: "bounds-exceeded" },
+    ]);
+    return result;
+  };
+  const both = await list(room, 2);
+  expect(ids(both.items)).toEqual(["fits"]);
+  expect(state(both.next).jobs).toEqual(jobs.slice(1));
+  // Returned one at a time, the row waits in a cursor of exactly the largest size.
+  const first = await list(room, 1);
+  expect(first.items).toEqual([]);
+  expect(Buffer.byteLength(first.next)).toBe(1024 * 1024);
+  const second = await reader([]).binding.ingest.list(account, first.next, {
+    ...bounds,
+    maxItems: 1,
+  });
+  expect(ids(second.items)).toEqual(["fits"]);
+  // One byte more and the row itself does not fit.
+  expect(state((await list(room + 1, 1)).next).pending).toEqual([]);
+});
+
+it("resumes from a cursor that holds a row its page bounds allowed", async () => {
+  const long = row({
+    id: "long",
+    lastModifiedDateTime: at(12),
+    mentions: Array.from({ length: 600 }, () => 0),
+  });
+  const r = reader([page([row({ id: "first", lastModifiedDateTime: at(13) }), long])]);
+  const start = watermarked({ jobs: [chatJob()], seen: { [chatKey]: at(10) } });
+  const one = { ...bounds, maxItems: 1 };
+  const first = await r.binding.ingest.list(account, start, one);
+  const second = await r.binding.ingest.list(account, first.next, one);
+  expect(ids([...first.items, ...second.items])).toEqual(["first", "long"]);
+  expect(state(second.next)).toMatchObject({ pending: [], jobs: [] });
+});
+
 it("adds a $top to a continuation that carried none, and treats an unparseable page as over-size", async () => {
   const r = reader([
     huge(),

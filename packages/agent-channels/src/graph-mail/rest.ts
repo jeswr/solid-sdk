@@ -105,17 +105,30 @@ export async function responseBody(response: Response): Promise<Record<string, u
     throw new ChannelParseError("invalid Graph JSON response");
   }
 }
-/** Only explicit sync-state expiry permits discarding a saved delta cursor. */
-export async function expiredDeltaState(response: Response): Promise<boolean> {
-  if (response.status === 410) return true;
+/** Whether a client error carries this Graph error code. Never echoes provider bodies. */
+async function hasErrorCode(response: Response, code: string): Promise<boolean> {
   if (response.status < 400 || response.status >= 500) return false;
   try {
     const error = record(record(parseBoundedJson(await response.text())).error);
-    return typeof error.code === "string" && error.code.toLowerCase() === "syncstatenotfound";
+    return typeof error.code === "string" && error.code.toLowerCase() === code;
   } catch {
-    // Malformed or oversized errors are unrelated failures; never echo provider bodies.
+    // Malformed or oversized errors are unrelated failures.
     return false;
   }
+}
+/** Only explicit sync-state expiry permits discarding a saved delta cursor. */
+export async function expiredDeltaState(response: Response): Promise<boolean> {
+  return response.status === 410 || hasErrorCode(response, "syncstatenotfound");
+}
+/**
+ * The listed message no longer exists, as a delta tombstone would say. Graph also answers 404
+ * for a whole mailbox it cannot serve, so a 404 counts only with the item's own error code.
+ */
+export async function deletedMessage(response: Response): Promise<boolean> {
+  return (
+    response.status === 410 ||
+    (response.status === 404 && (await hasErrorCode(response, "erroritemnotfound")))
+  );
 }
 export class GraphMimeSizeRefusedError extends ChannelParseError {
   constructor(readonly digest: string) {
