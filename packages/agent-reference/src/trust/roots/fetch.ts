@@ -7,9 +7,9 @@
  * What the host that is asked learns (TF-9): that a message naming the identifier has arrived. A
  * register learns the party; the host of a WebID learns that its document was read.
  */
-import { z } from "zod";
 import { createDirectHttpGuardedFetch } from "../../bindings/direct-http-guarded-fetch.js";
 import type { Iri } from "../../core/types.js";
+import { readReplies } from "../../wire/trust-replies.js";
 import {
   type Dereference,
   type Dereferencer,
@@ -28,7 +28,6 @@ export interface GuardedDereferenceOptions {
 }
 
 const DOCUMENT_TYPES = "text/turtle, application/ld+json;q=0.9";
-const replySchema = z.strictObject({ replies: z.array(z.string().max(64 * 1024)).max(8) });
 
 /**
  * Where an issuer publishes what it has signed about a party. `register-chain` 0.2 has to settle
@@ -126,12 +125,9 @@ export function guardedDereferencer({
           const response = await load(repliesAddress(issuer, party), "application/json");
           // Only an issuer that says so has nothing. A missing page is a service that is not there.
           if (response.status !== 200) throw new LookupNotMade("down");
-          const body = await text(response);
-          try {
-            return replySchema.parse(JSON.parse(body)).replies;
-          } catch {
-            throw new LookupNotMade("down");
-          }
+          const replies = readReplies(await text(response));
+          if (!replies) throw new LookupNotMade("down");
+          return replies;
         },
       };
     },
