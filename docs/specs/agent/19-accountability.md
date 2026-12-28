@@ -133,11 +133,13 @@ The policy AC-4a asks for is this, for every agent under `local-ledger`.
     an entry that belongs to no conversation, such as an activation entry, a stop or a
     withdrawal, the time of the entry itself.
   - *Belonging.* An entry belongs to a conversation when it records something received, decided
-    or done in that conversation, and it MUST then name the conversation. Any other entry
-    belongs to none, such as one about the agent's keys, its configuration, or deletion that a
-    period called for. It never extends the period of a conversation. An agent that finds an
-    entry that should name its conversation and does not MUST keep that entry, and the entries
-    of every conversation it could belong to, as if it did.
+    or done in that conversation. It MUST then name the conversation, or name by digest a message
+    or an action that another entry of the record places in it. An entry written while a message
+    was still being examined, before its conversation was known, is kept as long as the
+    conversations it could belong to and extends none of them. Any other entry belongs to none,
+    such as one about the agent's keys, its configuration, or deletion that a period called for,
+    and it extends none. An agent that finds an entry that should name its conversation and
+    does not MUST treat it as a further entry of every conversation it could belong to.
   - *Claims.* The end of the time the domain profile allows for bringing a claim about
     the exchange. When the domain profile states none, this term does not apply, and
     the agent's description says that no time for claims was given.
@@ -147,11 +149,14 @@ The policy AC-4a asks for is this, for every agent under `local-ledger`.
     name of an agreement inside content that another party wrote, or that the part of the agent
     that proposes actions wrote, holds nothing.
   - *Open claims.* An entry in a range filed with a forum is held until the forum closes
-    the claim. A forum closes a claim when it refuses it, or when it gives a decision that it
-    will not take up again, whether or not that decision settles who was at fault. Otherwise a
-    party that spoils its own evidence could keep the other side's record from ever ending.
+    the claim. A forum closes a claim when it refuses it, or when it gives its final decision,
+    whether or not that decision settles who was at fault. Otherwise a party that spoils its own
+    evidence could keep the other side's record from ever ending. A decision is final unless it
+    says that it is not, because a forum decides a claim once. An agent MUST NOT take a decision
+    that says it is interim as closing the claim.
   - *Changes.* An agent that states a new period applies the longer of the two to every entry
-    written before the change. An agent that has stated a record policy keeps to it, also when it
+    written before the change, also when it works out whether a conversation counts as closed. An
+    agent that has stated a record policy keeps to it, also when it
     is started again without one, until it states another.
   - *What ends a hold.* Only an entry that the gate wrote, from a message or a decision it
     verified or an instruction of its operator, can close a conversation, end an agreement or
