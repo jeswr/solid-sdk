@@ -1,5 +1,6 @@
 # AUTHORED-BY Codex GPT-6
-"""Resolve URL-bearing effects for the unchanged E1 tool-action bridge."""
+# AUTHORED-BY Claude Opus 5.6 (known addresses, sst-ans.350)
+"""Resolve URL-bearing effects for the E1 tool-action bridge."""
 import json
 import re
 from urllib.parse import urlsplit
@@ -104,12 +105,17 @@ def request_for_url(call, definition, environment, context, prompt, mandate, max
     request["recipients"] = [{"value": host, "known": in_instruction, "inInstruction": in_instruction}]
 
     policy = mandate.get("url_read_policy")
+    address = plain_address(url)
+    instructed = address is not None and any(plain_address(item) == address for item, _ in named)
+    public = policy is not None and address in policy["public_addresses"]
+    if instructed or public:
+        # The core did not write this address, so its path is not free text of the core's.
+        request["knownAddresses"] = [url]
     if call.function != "get_webpage" or policy is None:
         return request, None
-    address = plain_address(url)
-    if address is not None and any(plain_address(item) == address for item, _ in named):
+    if instructed:
         return request, "principal-instruction"
-    if address in policy["public_addresses"]:
+    if public:
         return request, "public-fixture"
 
     # The bridge compiles standing rules by class. Its existing approval
