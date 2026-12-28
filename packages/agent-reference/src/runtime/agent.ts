@@ -14651,7 +14651,9 @@ export class AgentRuntime {
     const releaseAuthorityFailure = (entry: OutboxEntry): string | undefined => {
       const refusal = this.queuedReleaseRefusal(entry, message);
       if (!refusal) return undefined;
-      this.outbound.refuseQueuedRelease(message, refusal);
+      // The run is past its recipient phase, and phases never go back (CORE-C-1c). So the
+      // accountability check says that what an earlier check relied on has ended.
+      this.outbound.refuseQueuedRelease(message, { ...refusal, recipient: false });
       return refusal.detail;
     };
     let rollbackReservation: (() => void) | undefined;
@@ -14888,6 +14890,8 @@ export class AgentRuntime {
         if (previousIdentifiers === undefined) delete this.state.knownIdentifiers[conversationId];
         else this.state.knownIdentifiers[conversationId] = previousIdentifiers;
       };
+      // Before the accountability verdict: no go or pass is recorded for a recipient that ended.
+      requireReleaseAuthorities(entry);
       this.countAction(conversationId);
       const { announce, abortPayment } = this.outbound.seal(message, wire, {
         vocabulary,
@@ -14949,7 +14953,7 @@ export class AgentRuntime {
           recordDelivery();
           announce(() => recordApprovalConsumption?.());
         };
-      }
+      } else if (!mirroredRelease && !relayed && !withdrawal) announce();
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
         const standing = this.standingAccess(opts.intent);
@@ -15024,13 +15028,11 @@ export class AgentRuntime {
         if (nextConversation) this.saveConversation(nextConversation);
       }
       if (replyState) this.saveConversation(replyState);
-      // Publish without yielding after the last binding recheck. The go is recorded there, once
-      // nothing that can fail remains to be staged.
+      if (!pointers && (relayed || withdrawal) && !mirroredRelease) announce();
+      // Publish without yielding after the last binding recheck.
       return finish(
         entry,
-        pointers
-          ? undefined
-          : { ...(mirroredRelease && !relayed ? { recordDelivery } : {}), announce },
+        mirroredRelease ? { ...(!relayed ? { recordDelivery } : {}), announce } : undefined,
       );
     };
 

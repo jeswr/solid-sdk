@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.290)
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -161,8 +162,18 @@ it.each([
   expect(result.outbound).toHaveLength(sent ? 1 : 0);
   if (!sent) expect(result).toMatchObject(unbound);
   const recorded = f.trace.events().slice(events);
-  const decisions = recorded.filter((e) => e.part === "outbound-gate" && e.kind === "decision");
-  expect(decisions.map(({ outcome }) => outcome)).toEqual([sent ? "go" : "stop"]);
+  // One run, whose phases only go forward (CORE-C-1c).
+  const gate = recorded.filter(({ part }) => part === "outbound-gate");
+  expect(gate.filter(({ kind }) => kind === "decision")).toHaveLength(1);
+  const run = gate.filter(({ gateRun }) => gateRun === required(gate.at(-1)).gateRun);
+  expect(run.map((e) => (e.kind === "decision" ? e.outcome : `${e.check} ${e.verdict}`))).toEqual([
+    "mandate pass",
+    "recipient pass",
+    "limits-approval pass",
+    "disclosure not-applicable",
+    ...(sent ? ["evidence pass", "go"] : ["evidence fail", "stop"]),
+  ]);
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
   expect(recorded.filter(({ kind }) => kind === "message-out")).toHaveLength(sent ? 1 : 0);
   const used = Object.keys(f.store.load()?.usedApprovals ?? {});
   expect(used).toHaveLength(approved && sent ? 1 : 0);
