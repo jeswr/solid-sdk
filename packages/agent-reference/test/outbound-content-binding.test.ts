@@ -1202,6 +1202,31 @@ it.each([
   }
 });
 
+// "just before" is a control.
+it.each([
+  ["a statement's source", "just before", 999],
+  ["a statement's source", "when", 1000],
+  ["an input's source", "just before", 999],
+  ["an input's source", "when", 1000],
+])("hands over a waiting message with a relayed part only while the source still counts: %s, %s it loses its authority", async (whose, _, ms) => {
+  const f =
+    whose === "an input's source"
+      ? await derivedFixture()
+      : await fixture({ expiringAuthority: true });
+  const admitted = (
+    "admitted" in f ? f.admitted : await f.admit("urn:statement:catalogue")
+  ) as EvidenceItem;
+  const sent = await f.send(admitted);
+  released(sent, admitted);
+  const { id } = required(sent.outbound[0]);
+  const waits = (agent: AgentRuntime) => agent.undeliveredOutbound().some((out) => out.id === id);
+  expect(waits(f.runtime)).toBe(true);
+  f.advance(ms);
+  expect(waits(f.runtime)).toBe(ms < 1000);
+  // The questions about the source are saved with the message.
+  expect(waits(await f.restart())).toBe(ms < 1000);
+});
+
 it("refuses content whose binding credential leaves the prepared message", async () => {
   const stripping = {
     offer: async (message: MessageNode) => {

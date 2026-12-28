@@ -364,7 +364,7 @@ import {
 } from "../trace/gate-subject.js";
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
-import { assessSourceAuthority } from "../trust/resolver.js";
+import { assessSourceAuthority, type SourceQuery } from "../trust/resolver.js";
 import {
   type AnswerInUse,
   type Cutoff,
@@ -12930,6 +12930,7 @@ export class AgentRuntime {
     );
     const failed = this.relayedPartRefusal(
       message,
+      entry.sources,
       released.ok ? released.purpose : undefined,
       entry.intent?.parameters.retentionDays ??
         (agreement && this.state.agreements[agreement]?.terms.retentionDays),
@@ -12953,6 +12954,7 @@ export class AgentRuntime {
   /** Why a part of a released message may not go to its recipient now (UNS-1, CORE-S-2). */
   private relayedPartRefusal(
     message: AnyMessage,
+    sources: OutboxEntry["sources"],
     purpose: Iri | undefined,
     retentionDays: unknown,
   ): string | undefined {
@@ -12970,6 +12972,20 @@ export class AgentRuntime {
       const quality = StatementQualityNode.from({ ...verified, method });
       const fitness = this.inbound.statementFitness(quality, this.now());
       if (fitness.verdict !== "pass") return fitness.reason ?? "evidence-invalid";
+      const { source, claimType, subject } = fact;
+      // A message saved before the questions were kept is asked about the statement's own source.
+      const asked = sources?.length
+        ? sources
+        : [
+            {
+              evaluator: this.identity.actor,
+              source,
+              claimType,
+              ...(subject ? { subject } : {}),
+              ...(purpose ? { purpose } : {}),
+            },
+          ];
+      if (!this.inbound.sourcesStillAccepted(asked)) return "source-not-authoritative";
       const terms = this.outbound.distributionTerms(fact.terms, {
         target: fact.id,
         ...(purpose ? { purpose } : {}),
@@ -15619,7 +15635,7 @@ export class AgentRuntime {
       digest: string;
       contentDigest: string;
       quality: StatementQualityNode;
-      sourceAccepted: () => boolean;
+      sources: readonly SourceQuery[];
     }[] = [];
     const refuseBinding = (reason: string): never => {
       this.outbound.stopEvidence(message.id, reason);
@@ -15735,7 +15751,7 @@ export class AgentRuntime {
           digest: digestOf(claim),
           contentDigest: String(claim.contentDigest),
           quality,
-          sourceAccepted: () => this.inbound.sourcesStillAccepted(sources),
+          sources,
         });
       }
       if (
@@ -15897,7 +15913,7 @@ export class AgentRuntime {
         const fitness = this.inbound.statementFitness(binding.quality, this.now());
         if (fitness.verdict !== "pass") return fitness.reason ?? "evidence-invalid";
         relayedEnds.add(fitness.until);
-        if (!binding.sourceAccepted()) return "source-not-authoritative";
+        if (!this.inbound.sourcesStillAccepted(binding.sources)) return "source-not-authoritative";
         if (!afterGate) continue;
         // The outbound gate applied the terms; recheck them at the current time after its waits.
         const terms = this.outbound.distributionTerms(
@@ -16536,6 +16552,9 @@ export class AgentRuntime {
         message: copyData(message),
         createdAt: message.createdAt,
         ...(release.authorities ? { authorities: release.authorities } : {}),
+        ...(relayed
+          ? { sources: bindings.flatMap(({ sources }) => sources.map(({ at, ...asked }) => asked)) }
+          : {}),
         ...(opts.intent ? { intent: opts.intent } : {}),
         ...(this.mandate ? { mandate: mandateIdentity(this.mandate) } : {}),
         ...(opts.held ? { approval: actionDigest(opts.held.intent) } : {}),

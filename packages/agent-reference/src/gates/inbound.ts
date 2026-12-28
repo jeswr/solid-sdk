@@ -2556,7 +2556,7 @@ export class InboundGate {
    * local rules only, so a caller can repeat it after every wait. Organisation status needs a
    * lookup, so the full assessment checks that once.
    */
-  sourcesStillAccepted(sources: readonly SourceQuery[]): boolean {
+  sourcesStillAccepted(sources: readonly Omit<SourceQuery, "at">[]): boolean {
     return sources.every((asked) => {
       const query = { ...asked, at: this.deps.now() };
       const { outcome } =

@@ -97,6 +97,11 @@ export interface OutboxEntry {
   /** Parties whose identities or authority this release relied on. */
   readonly authorities?: readonly Iri[];
   /**
+   * What was asked about the sources behind the relayed parts, and answered yes. Each is asked
+   * again before the message leaves (CORE-S-2).
+   */
+  readonly sources?: readonly Omit<import("../trust/resolver.js").SourceQuery, "at">[];
+  /**
    * The action authorised when this message was emitted (propose/accept/invoke/deliver
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
