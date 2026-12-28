@@ -146,12 +146,10 @@ it.each([
   const resolver = new TrustResolver(options);
   const members = [{ party, publicKeys, keyBinding }];
   const session: JsonObject = { ...f.fixed.session, wire: {}, roster: members };
+  const resolveSource = (input: SourceQuery) =>
+    (input.claimType === "joint.keys" ? byPurpose : resolver).resolveSource(input);
   Object.assign(f.gate, {
-    resolver: {
-      __proto__: resolver,
-      resolveSource: (input: SourceQuery) =>
-        (input.claimType === "joint.keys" ? byPurpose : resolver).resolveSource(input),
-    },
+    resolver: Object.assign(Object.create(resolver), { resolveSource }),
     fixedJointSessions: { [String(session.sessionId)]: { ...f.fixed, session } },
     // The holder's own checks of the question pass.
     jointOpeningFailure: () => undefined,
@@ -163,7 +161,12 @@ it.each([
     issuer,
     subject: issuer,
     claimType: "joint.message",
-    value: { sessionId: session.sessionId, session, question: f.fixed.question },
+    value: {
+      sessionId: session.sessionId,
+      session,
+      question: f.fixed.question,
+      ruleDigest: f.fixed.ruleDigest,
+    },
   });
   const cache = new Map();
   const purpose = stated === undefined ? f.fixed.purpose : (stated ?? undefined);
