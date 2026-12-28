@@ -17,8 +17,8 @@
     ['5', 'Requirements'],
   ];
 
-  // Reading order of the leading documents: Core, then its optional engine, then the guide.
-  var LEAD = ['00-overview', '01-core', '06-decision-semantics', '02-reference-architecture'];
+  // Reading order of the leading documents: Core, its optional engine, the guide, the threat model.
+  var LEAD = ['00-overview', '01-core', '06-decision-semantics', '02-reference-architecture', '07-threat-model'];
   function leadRank(id) { var i = LEAD.indexOf(id); return i < 0 ? LEAD.length : i; }
 
   // Clauses that left Answerable Core keep their identifiers. A saved link to one under
