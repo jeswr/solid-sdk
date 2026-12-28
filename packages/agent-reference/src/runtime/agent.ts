@@ -1014,11 +1014,12 @@ export class AgentRuntime {
     // Each used number has at least one sealed entry. The high-water mark survives pruning.
     const firstRun = (head?.seq ?? this.ledger.entries().at(-1)?.seq ?? 0) + 1;
     const gateRuns = {
-      "inbound-gate": { id: firstRun, released: 0, verdicts: [] as GateVerdict[] },
-      "outbound-gate": { id: firstRun, released: 0, verdicts: [] as GateVerdict[] },
+      "inbound-gate": { id: firstRun, released: 0, open: false, verdicts: [] as GateVerdict[] },
+      "outbound-gate": { id: firstRun, released: 0, open: false, verdicts: [] as GateVerdict[] },
     };
     const beginRun = (part: keyof typeof gateRuns) => {
       const run = gateRuns[part];
+      run.open = true;
       if (run.verdicts.length === 0) return;
       run.id++;
       run.verdicts = [];
@@ -1029,6 +1030,7 @@ export class AgentRuntime {
       observePayloads: originalSink?.observePayloads,
       linked: originalSink?.linked,
       beginRun,
+      runOpen: (part: keyof typeof gateRuns) => gateRuns[part].open,
       emit: (
         event: import("../trace/types.js").TraceEventInput,
         observation?: import("../trace/recorder.js").TraceObservation,
@@ -1154,7 +1156,8 @@ export class AgentRuntime {
               check: event.check,
               verdict: event.verdict,
             };
-            this.record(check);
+            if (event.verdict === "fail") this.recordEnding(check);
+            else this.record(check);
             checks.push({
               digest: digestOf(check),
               subjectId,
@@ -1165,12 +1168,16 @@ export class AgentRuntime {
             });
             recordChecks[event.part] = checks;
           } else {
-            entry = this.record({
+            const decision = {
               type: "gate-decision",
               ...record,
               outcome: event.outcome,
               checks: checks.map((check) => check.digest),
-            });
+            };
+            entry =
+              event.outcome === "stop" || event.outcome === "refuse"
+                ? this.recordEnding(decision)
+                : this.record(decision);
             recordChecks[event.part] = [];
           }
           if (
@@ -1182,9 +1189,12 @@ export class AgentRuntime {
           )
             publication.recorded = true;
         }
-        if (run && event.kind === "check")
+        if (run && event.kind === "check") {
+          run.open = true;
           run.verdicts.push({ check: event.check, verdict: event.verdict });
+        }
         if (run && event.kind === "decision") {
+          run.open = false;
           run.released = run.id++;
           run.verdicts = [];
         }
@@ -1272,7 +1282,8 @@ export class AgentRuntime {
     });
     // Snapshots predating this registry still retain verified message IDs and outgoing bytes.
     for (const [id, seen] of Object.entries(this.state.seen))
-      if (seen.conversation) memory.rememberIdentifiers(seen.conversation, [id, seen.conversation]);
+      if (seen.conversation && isIri(id))
+        memory.rememberIdentifiers(seen.conversation, [id, seen.conversation]);
     for (const conv of Object.values(this.state.conversations))
       if (conv.history.length > 0)
         memory.rememberIdentifiers(conv.id, {
@@ -1366,7 +1377,7 @@ export class AgentRuntime {
       listedTool: (kind, tool) => this.#implementation.statement.tools[kind].includes(tool),
       stopped: () => this.stopped,
       recordStopped: (subject, conversation) =>
-        this.record({
+        this.recordEnding({
           type: "action-stopped",
           subject,
           ...(conversation ? { conversation } : {}),
@@ -1601,7 +1612,7 @@ export class AgentRuntime {
           undo,
           release: (reason) => {
             undo();
-            this.record({
+            this.recordEnding({
               type: "payment-reservation-released",
               releaseId,
               period: key,
@@ -2309,13 +2320,13 @@ export class AgentRuntime {
     action: "stop" | "resume",
     sequence: number,
     digest: string,
-    self?: PrincipalInstruction,
+    waiting?: PrincipalInstruction,
   ): boolean {
     const applied = this.state.principalControl?.sequence ?? 0;
     if (action === "stop") return sequence > applied || this.unfinishedStop()?.digest === digest;
     return (
       sequence > applied &&
-      [...this.waitingStops].every((stop) => stop === self || sequence > stop.sequence)
+      [...this.waitingStops].every((stop) => stop === waiting || sequence > stop.sequence)
     );
   }
 
@@ -10001,17 +10012,20 @@ export class AgentRuntime {
       if (capture) capture.paymentRule = release.paymentRule;
       effective = release.decision;
       if (release.outcome === "ask-principal") paymentBudget = release.paymentBudget;
+      this.record({
+        ...effective,
+        originalDigests: this.gateMemory
+          .context(this.options.gates?.taskId ?? intent.conversation)
+          .filter((i) => i.kind === "reading")
+          .map((i) => i.statement?.originalDigest)
+          .filter((d) => typeof d === "string"),
+      });
+    } catch (error) {
+      this.endUnfinishedRun(actionDigest(intent), error);
+      throw error;
     } finally {
       this.reauthorising = false;
     }
-    this.record({
-      ...effective,
-      originalDigests: this.gateMemory
-        .context(this.options.gates?.taskId ?? intent.conversation)
-        .filter((i) => i.kind === "reading")
-        .map((i) => i.statement?.originalDigest)
-        .filter((d) => typeof d === "string"),
-    });
     this.decisions.push(effective);
     return paymentBudget ? { ...effective, paymentBudget } : effective;
   }
@@ -11306,6 +11320,19 @@ export class AgentRuntime {
   private async runEffect(
     ownerId: Iri,
     plan: EffectPlan,
+    ...rest: [basis: Iri, newChallenge?: EmailChallenge, bindingHold?: boolean]
+  ): Promise<OutboundMessage[]> {
+    try {
+      return await this.releaseEffect(ownerId, plan, ...rest);
+    } catch (error) {
+      this.endUnfinishedRun(actionDigest(plan.intent), error);
+      throw error;
+    }
+  }
+
+  private async releaseEffect(
+    ownerId: Iri,
+    plan: EffectPlan,
     basis: Iri,
     newChallenge?: EmailChallenge,
     bindingHold = false,
@@ -11453,7 +11480,7 @@ export class AgentRuntime {
         // Other approval requirements can also hold an autonomous action.
         // Only the bound version can accept an answer.
         const bound = this.bindEffectPlan(plan);
-        if (bound) return this.runEffect(ownerId, bound, basis, newChallenge, true);
+        if (bound) return this.releaseEffect(ownerId, bound, basis, newChallenge, true);
         for (const verdict of this.outbound.rejectEffect(plan.intent, "approval-mismatch"))
           this.record(verdict);
         return this.conclude(
@@ -11596,6 +11623,7 @@ export class AgentRuntime {
     final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
     const at = this.now();
+    if (result.conclusion === "not-executed") this.endUnfinishedRun(effect.key, undefined);
     this.record({
       type: "outcome",
       activity: effect.activity,
@@ -13843,6 +13871,20 @@ export class AgentRuntime {
   private async emit<K extends MessageKind>(
     conversationId: Iri,
     kind: K,
+    body: BodyByKind[K] | Record<string, unknown>,
+    opts: Parameters<AgentRuntime["releaseMessage"]>[3],
+  ): Promise<OutboundMessage> {
+    try {
+      return await this.releaseMessage(conversationId, kind, body, opts);
+    } catch (error) {
+      this.endUnfinishedRun(conversationId, error);
+      throw error;
+    }
+  }
+
+  private async releaseMessage<K extends MessageKind>(
+    conversationId: Iri,
+    kind: K,
     /** Validated against the message schema before signing. */
     body: BodyByKind[K] | Record<string, unknown>,
     opts: {
@@ -14715,54 +14757,23 @@ export class AgentRuntime {
     const relayed = bindings.length > 0;
     // The message ID also compensates any staged offer withdrawal.
     const recordAbort = (reason: string, detail?: string) =>
-      this.record({
+      this.recordEnding({
         type: "message-release-aborted",
         id: message.id,
         reason,
         ...(detail ? { detail } : {}),
       });
-    const recordStagedAbort = async (
-      reason: string,
-      staged = false,
-      detail?: string,
-    ): Promise<void> => {
-      this.outbound.discardPendingRelease(opts.intent);
-      recordAbort(reason, detail);
-      if (reason !== "record-unavailable" && reason !== "stopped-by-principal")
-        this.outbound.stopEvidence(message.id, reason);
-      if (staged) {
-        try {
-          await this.options.gates?.recordMirror?.flush();
-        } catch {
-          // The next successful flush includes the compensating entries.
-        }
-      }
-    };
-    const abortStagedRelease = async (
-      reason: string,
-      staged = false,
-      detail?: string,
-    ): Promise<never> => {
-      await recordStagedAbort(reason, staged, detail);
-      throw new MessageReleaseError(this.result("rejected", { reason, detail, outbound: [] }));
-    };
-    const refuseStagedRelease = async (refusal: {
-      failure: ReleaseFailure;
-      record?: () => void;
-    }): Promise<never> => {
-      const { reason, detail } = refusal.failure;
+    const mirrorAbort = async (): Promise<void> => {
       try {
-        abandonRelease(refusal.failure, { record: refusal.record, aborted: false });
-      } catch (error) {
-        await recordStagedAbort(reason, true, detail);
-        throw error;
+        await this.options.gates?.recordMirror?.flush();
+      } catch {
+        // The next successful flush includes the compensating entries.
       }
-      return abortStagedRelease(reason, true, detail);
     };
     type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
     type ReleaseFailure = { reason: string; detail?: string };
-    /** Why a release fails, and how to record that decision once its changes are undone. */
-    type Refusal = { failure: ReleaseFailure; record: () => void };
+    /** Why a release fails, and how to record that decision, where the gate has not yet. */
+    type Refusal = { failure: ReleaseFailure; record?: () => void };
     // A stop can arrive during any wait, after the gate has passed the message.
     const stopRefusal = (): Refusal | undefined =>
       this.stopped
@@ -14771,6 +14782,13 @@ export class AgentRuntime {
             record: () => this.outbound.stopWaitingRelease(message.id, conv.id),
           }
         : undefined;
+    // A wait that failed has already ended in the decision to wait (CORE-OUT-9a).
+    const bindingRefusal = (ready: boolean): Refusal | undefined => {
+      if (!ready) return { failure: { reason: "record-unavailable" } };
+      const reason = recheckBindings(message);
+      if (!reason) return undefined;
+      return { failure: { reason }, record: () => this.outbound.stopEvidence(message.id, reason) };
+    };
     // So can the end of the mandate, of an approval or of the message's own time.
     const lapse = (): Required<ReleaseFailure> | undefined => {
       if (!instantBefore(this.now(), message.expiresAt))
@@ -14798,7 +14816,10 @@ export class AgentRuntime {
     let abandoned = false;
     let undoReservation: (() => void) | undefined;
     let payment: ReturnType<OutboundGate["seal"]>["payment"];
-    /** The one way back for a release that does not go out: first all state, then the record. */
+    /**
+     * The one way back for a release that does not go out: first all state, then the record, which
+     * then holds one decision for the evaluation.
+     */
     const abandonRelease = (
       { reason, detail }: ReleaseFailure,
       {
@@ -14831,13 +14852,14 @@ export class AgentRuntime {
         ...transfers.map(
           ({ item }) =>
             () =>
-              this.record({ type: "item-release-aborted", item, message: id, reason, at }),
+              this.recordEnding({ type: "item-release-aborted", item, message: id, reason, at }),
         ),
         ...notices.map(
           (notice) => () =>
-            this.record({ type: "duty-cancelled", id: notice.id, use: id, reason, at }),
+            this.recordEnding({ type: "duty-cancelled", id: notice.id, use: id, reason, at }),
         ),
         () => aborted && recordAbort(reason, detail),
+        () => this.outbound.stopUnfinished(message.id, reason),
       ];
       // One row that cannot be written does not keep back the others.
       const failures: unknown[] = [];
@@ -14855,6 +14877,14 @@ export class AgentRuntime {
       throw new MessageReleaseError(
         this.result("rejected", { ...refusal.failure, conversation: conv.id, outbound: [] }),
       );
+    };
+    const refuseStagedRelease = async (refusal: Refusal | undefined): Promise<void> => {
+      try {
+        refuseRelease(refusal);
+      } catch (error) {
+        await mirrorAbort();
+        throw error;
+      }
     };
     // After an approval no message is being received, and the reply names the one it answers.
     const answered = this.current?.id ?? message.inReplyTo;
@@ -15049,18 +15079,13 @@ export class AgentRuntime {
       if (pointers || mirroredRelease)
         this.record({ type: "message-release-intended", ...deliveryRecord });
       if (pointers) {
-        if (!(await this.outbound.ensureRecord(message.id)))
-          throw new Error("The reference delivery record is unavailable");
+        refuseRelease(bindingRefusal(await this.outbound.ensureRecord(message.id)));
       } else if (!mirroredRelease) recordDelivery();
       if (relayed) {
         // Mirror the write-ahead record before committing any release state or ledger entries.
         // Recovery can wait too, so recheck the bindings only once the record is ready.
         const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
-        const failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (failure) {
-          staged = false;
-          return abortStagedRelease(failure);
-        }
+        refuseRelease(bindingRefusal(ready));
       }
       if (pointers || relayed) refuseRelease(stopRefusal());
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
@@ -15086,17 +15111,16 @@ export class AgentRuntime {
         recordWithdrawal();
         // Signatures, reservations, transfers and withdrawals must reach the principal before carriage.
         const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
-        let failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (!failure && mirroredRelease) {
+        let refusal = bindingRefusal(ready);
+        if (!refusal && mirroredRelease) {
           recordDelivery();
           // Require the principal's copy of the delivery row before exposing the packet.
           const delivered = await this.outbound.ensureRecord(message.id, {
             retryBeforeDecision: true,
           });
-          failure = delivered ? recheckBindings(message) : "record-unavailable";
+          refusal = bindingRefusal(delivered);
         }
-        const refusal = failure ? { failure: { reason: failure } } : releaseRefusal(entry);
-        if (refusal) return refuseStagedRelease(refusal);
+        await refuseStagedRelease(refusal ?? releaseRefusal(entry));
         rememberOffer();
       }
       if (pointers) {
@@ -15174,10 +15198,7 @@ export class AgentRuntime {
           }
           throw failure;
         }
-        if (withdrawal) {
-          const refusal = releaseRefusal(entry);
-          if (refusal) return refuseStagedRelease(refusal);
-        }
+        if (withdrawal) await refuseStagedRelease(releaseRefusal(entry));
       }
       if (pointers) refuseRelease(releaseRefusal(entry));
       if (pointers || relayed || withdrawal) {
@@ -15199,14 +15220,15 @@ export class AgentRuntime {
       try {
         return await stageRelease(finish, pointers);
       } catch (error) {
-        // Report the first failure, even if the ledger also refuses the compensating rows.
-        if (staged)
+        // A release by reference is ended below, with its grants.
+        if (staged && !pointers) {
           try {
-            abandonRelease({ reason: "execution-failed" }, { aborted: !relayed });
-            if (relayed) await recordStagedAbort("execution-failed", true);
+            abandonRelease({ reason: "execution-failed" });
           } catch {
-            // The state is already restored. Only a compensating row is missing.
+            // Report the first failure. The state is restored, and only a row is missing.
           }
+          if (relayed) await mirrorAbort();
+        }
         throw error;
       }
     };
@@ -15281,13 +15303,12 @@ export class AgentRuntime {
         throw error;
       }
     } catch (error) {
-      if (
-        error instanceof MessageReleaseError &&
-        ["not-authorised", "stopped-by-principal", "expired"].includes(String(error.result.reason))
-      )
-        throw error;
-      if (!abandoned) abandonRelease({ reason: "execution-failed" });
-      this.outbound.stopAccessRelease();
+      if (abandoned && error instanceof MessageReleaseError) throw error;
+      if (!abandoned)
+        abandonRelease(
+          { reason: "execution-failed" },
+          { record: () => this.outbound.stopAccessRelease() },
+        );
       throw new MessageReleaseError(
         this.result("rejected", {
           reason: "execution-failed",
@@ -15849,6 +15870,31 @@ export class AgentRuntime {
   private record<T extends LedgerRecord>(record: T): LedgerEntry {
     this.ensureRecordWritable();
     return this.appendSealedRecord(jointLogView(record), this.now(), this.#implementation.digest);
+  }
+
+  /**
+   * Record a row that ends or takes back a release. One lost write must not leave the record
+   * without that outcome, so it is tried again.
+   */
+  private recordEnding<T extends LedgerRecord>(record: T): LedgerEntry {
+    try {
+      return this.record(record);
+    } catch {
+      return this.record(record);
+    }
+  }
+
+  /**
+   * CORE-C-1d: every evaluation ends in one decision. This is the one place that ends an outbound
+   * run whose release failed or was given up before the gate decided. A decided run stays as it is.
+   */
+  private endUnfinishedRun(subject: string, cause: unknown): void {
+    const reason = cause instanceof MessageReleaseError ? cause.result.reason : undefined;
+    try {
+      this.outbound.stopUnfinished(subject, reason ?? "execution-failed");
+    } catch {
+      // The record cannot be written at all. Report what failed first.
+    }
   }
 
   private trustedAuditHead(): LedgerHead | undefined {

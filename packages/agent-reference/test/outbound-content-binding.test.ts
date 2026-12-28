@@ -5,8 +5,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
 // AUTHORED-BY Codex GPT-6
+
 import type { OdrlRule } from "@jeswr/solid-odrl";
-import { expect, it, vi } from "vitest";
+import { AsyncResource } from "async_hooks";
+import { describe, expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
@@ -1146,15 +1148,15 @@ const moneySections = [
   "paymentReservations",
 ] as const;
 
-/** Refuse the first ledger row that matches once the payment is reserved. */
-function failRow(f: Controls, matches: (row: JsonObject) => boolean) {
+/** Refuse the first ledger row, or every one, that matches once the payment is reserved. */
+function failRow(f: Controls, matches: (row: JsonObject) => boolean, always = false) {
   const error = new Error("Fictional append failure");
   const append = f.ledger.append.bind(f.ledger);
   let reserved = false;
   let failed = false;
   vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
     const row = record as unknown as JsonObject;
-    if (reserved && !failed && matches(row)) {
+    if (reserved && (always || !failed) && matches(row)) {
       failed = true;
       throw error;
     }
@@ -1237,9 +1239,11 @@ it.each([
 });
 
 it.each([
-  ["relay", true, 4],
-  ["payment", false, 2],
-])("gives the money back when the stop of a %s cannot be recorded (sst-ans.59)", async (_, relayed, flush) => {
+  ["relay", true, 4, "once"],
+  ["relay", true, 4, "always"],
+  ["payment", false, 2, "once"],
+  ["payment", false, 2, "always"],
+])("gives the money back when writing the stop of a %s fails (relayed: %s, flush: %s, %s, sst-ans.59)", async (_, relayed, flush, fails) => {
   const pause = pausePoint();
   let sending = false;
   let flushes = 0;
@@ -1258,11 +1262,28 @@ it.each([
   const before = f.store.load();
   const start = f.ledger.entries().length;
   sending = true;
-  const error = failRow(f, (row) => row.reason === "stopped-by-principal");
+  const traced = f.trace.events().length;
+  const error = failRow(
+    f,
+    (row) =>
+      row.reason === "stopped-by-principal" &&
+      (row.type === "gate-check" || row.type === "gate-decision" || row.type === "action-stopped"),
+    fails === "always",
+  );
   const sent = f.send(evidence, { relayed }).catch((failure: unknown) => failure);
   const stopped = await pause.during(async () => f.runtime.stop(await f.instruction("stop", 1)));
-  expect(await sent).toBe(error);
+  // One lost row is written again. A row that is still missing is reported.
+  if (fails === "always") expect(await sent).toBe(error);
+  else expect(await sent).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
   expect(await stopped()).toMatchObject({ disposition: "local" });
+  const decisions = f.trace
+    .events()
+    .slice(traced)
+    .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision");
+  // A record that never takes the stop holds no decision, and so no go either.
+  expect(decisions.map(({ outcome, reason }) => [outcome, reason])).toEqual(
+    fails === "always" ? [] : [["stop", "stopped-by-principal"]],
+  );
   const after = f.store.load();
   for (const section of moneySections)
     expect.soft(after[section] ?? {}, section).toEqual(before[section] ?? {});
@@ -1275,6 +1296,130 @@ it.each([
   const message = named("item-released")[0]?.message;
   expect(named("item-release-aborted")).toMatchObject([{ message }]);
   expect(named("message-release-aborted")).toMatchObject([{ id: message }]);
+});
+
+describe("ends each release in one decision, whichever write is lost (CORE-C-1d)", () => {
+  type Row = { type: string; verdict?: string; outcome?: string };
+  const kind = ({ type, verdict, outcome }: Row) => [type, verdict, outcome].join(" ");
+  const ends = (row: Row) =>
+    row.verdict === "fail" ||
+    row.outcome === "stop" ||
+    /^(action-stopped|payment-reservation-released|.*-aborted)$/.test(row.type);
+  /** Send once. Lose the ledger write or the mirror write with this number. */
+  async function attempt(
+    { relayed, mirrored, event }: { relayed: boolean; mirrored: boolean; event: string },
+    lost: { row?: number; flush?: number } = {},
+  ) {
+    let sending = false;
+    let stopping: Promise<unknown> | undefined;
+    const written: Row[] = [];
+    let flushes = 0;
+    const last = relayed ? 4 : 2;
+    // The stop comes from outside the step that is waiting.
+    const act = AsyncResource.bind(async () => {
+      if (event === "a stop") {
+        stopping = f.runtime.stop(await f.instruction("stop", 1)).catch(() => undefined);
+        // It is judged on arrival, and recorded after the release.
+        await vi.waitFor(() => expect(f.runtime["stopped"]).toBe(true));
+      } else if (event === "the end of the mandate") {
+        const loaded = required(f.runtime["mandate"]);
+        const mandate = { ...loaded.mandate, validUntil: f.now().toISOString() };
+        f.runtime["mandate"] = { ...loaded, mandate };
+      }
+    });
+    const f = await fixture({
+      payment: true,
+      gates: () =>
+        mirrored
+          ? {
+              recordMirror: {
+                flush: async () => {
+                  if (!sending) return true;
+                  flushes++;
+                  if (flushes === lost.flush) throw new Error("Fictional mirror failure");
+                  if (flushes === last) await act();
+                  return true;
+                },
+              },
+            }
+          : {},
+    });
+    const evidence = await f.admit("urn:statement:catalogue", { subject });
+    const queued = Object.keys(f.runtime["state"].outbox).length;
+    const start = f.ledger.entries().length;
+    const traced = f.trace.events().length;
+    const append = f.ledger.append.bind(f.ledger);
+    let lostRow: Row | undefined;
+    vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+      if (sending) written.push(record as unknown as Row);
+      if (sending && written.length === lost.row) {
+        lostRow = written.at(-1);
+        throw new Error("Fictional append failure");
+      }
+      return append(record, ...rest);
+    });
+    const sign = authenticity.sign;
+    const signing = vi.spyOn(authenticity, "sign").mockImplementation(async (...args) => {
+      if (sending && !mirrored) await act();
+      return sign(...args);
+    });
+    sending = true;
+    try {
+      await f.send(evidence, { relayed }).catch(() => undefined);
+      await stopping;
+    } finally {
+      signing.mockRestore();
+      sending = false;
+    }
+    const events = f.trace.events().slice(traced);
+    const rows = records(f).slice(start);
+    return {
+      name: `${JSON.stringify(lost)} ${JSON.stringify(lostRow ?? {})}`,
+      written,
+      flushes,
+      decisions: events
+        .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision")
+        .map(({ outcome }) => outcome),
+      reason: events.findLast(({ kind }) => kind === "decision")?.reason,
+      recorded: rows
+        .filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate")
+        .map(({ outcome }) => outcome),
+      queued: Object.keys(f.runtime["state"].outbox).length - queued,
+      problems: gateRunProblems(f.trace.events()),
+      stoppedRows: rows.filter(({ type }) => type === "action-stopped").length,
+    };
+  }
+
+  it.each(
+    [true, false].flatMap((mirrored) =>
+      ["nothing", "a stop", "the end of the mandate"].map((event) => ({
+        mirrored,
+        relayed: mirrored,
+        event,
+      })),
+    ),
+  )("relayed: $relayed, mirrored: $mirrored, $event arrives", async (release) => {
+    const whole = await attempt(release);
+    const outcome = release.event === "nothing" ? "go" : "stop";
+    expect(whole).toMatchObject({ decisions: [outcome], recorded: [outcome], problems: [] });
+    if (release.event === "a stop") expect(whole.reason).toBe("stopped-by-principal");
+    const found = [];
+    // One row of each kind. A release that ends early shares its first rows with one that goes.
+    const kinds = whole.written.map(kind);
+    for (const [index, row] of whole.written.entries())
+      if (kinds.indexOf(kind(row)) === index && (outcome === "go" || ends(row)))
+        found.push(await attempt(release, { row: index + 1 }));
+    for (let flush = 1; outcome === "go" && flush <= whole.flushes; flush++)
+      found.push(await attempt(release, { flush }));
+    expect(found.length).toBeGreaterThan(1);
+    for (const { name, decisions, recorded, queued, problems, stoppedRows } of found) {
+      expect.soft(recorded, name).toHaveLength(1);
+      expect.soft(decisions, name).toEqual(recorded);
+      expect.soft(queued, name).toBe(recorded[0] === "go" ? 1 : 0);
+      expect.soft(problems, name).toEqual([]);
+      if (release.event === "a stop") expect.soft(stoppedRows, name).toBeLessThanOrEqual(1);
+    }
+  }, 120_000);
 });
 
 it("owes no notice for a use that a stop held back (sst-ans.59)", async () => {

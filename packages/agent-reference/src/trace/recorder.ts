@@ -62,6 +62,8 @@ export interface TraceSink {
   readonly linked?: boolean;
   /** A gate starts an evaluation: its verdicts belong to a new gate run (CORE-C-1d). */
   beginRun?(gate: "inbound-gate" | "outbound-gate"): void;
+  /** Whether the gate has started an evaluation that still needs its decision. */
+  runOpen?(gate: "inbound-gate" | "outbound-gate"): boolean;
   emit(event: TraceEventInput, observation?: TraceObservation): void;
 }
 
