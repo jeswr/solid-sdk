@@ -83,3 +83,13 @@ it("says that a note about the thing has no price in it", () => {
   const priced = make("note", "Boiler", { text: "The boiler was £1,900 with fitting." });
   expect(answer("How much was the boiler?", [priced]).text).not.toContain(NOTHING);
 });
+
+it.each([
+  ["How much is the rent?", "Rent", "The rent is 950 a month."],
+  ["How much was dinner in Rome?", "Rome", "Dinner in Rome was 84.50 for two."],
+  ["How much is the deposit?", "Deposit", "The deposit is 10% of the price."],
+])("takes an amount without a currency: %s", (question, title, text) => {
+  const reply = answer(question, [make("note", title, { text })]);
+  expect(reply.text).toContain(text.replace(/\.$/u, ""));
+  expect(reply.text).not.toContain(NOTHING);
+});

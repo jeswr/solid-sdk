@@ -100,9 +100,9 @@ export const guide: Answerer = ({ corpus, reading }) => {
 function answersKind(full: string, text: string): boolean {
   // "The needle should be between 1 and 1.5" is not how much the boiler is.
   if (/^(?:and )?how much (?:is|are|was|were)\b/u.test(full)) {
-    const inWords =
-      /\b(?:is|are|was|were|costs?|charges?) (?:\p{L}+ )?(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|nothing)\b/iu;
-    return PRICE.test(text) || inWords.test(text);
+    const said =
+      /\b(?:is|are|was|were|costs?|charges?) (?:\p{L}+ )?(?:\d|half\b|(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|nothing)\b)/iu;
+    return PRICE.test(text) || said.test(text);
   }
   if (/^(?:and )?how (?:many|much|long|often|old)\b/u.test(full))
     return /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|hundred|half|no|none|nobody|once|twice|every|each)\b/iu.test(
