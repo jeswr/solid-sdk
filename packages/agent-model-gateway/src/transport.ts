@@ -115,6 +115,21 @@ const mediaType = (response: Response) =>
 
 export function transport(options: GatewayOptions, config: Configuration) {
   const own = options.fetch;
+  type Init = Parameters<NonNullable<typeof own>>[1];
+  const send = (url: string, init: Init, stream: ResponseStream | undefined) => {
+    if (own) return own(url, init);
+    return guardedFetch(url, {
+      ...init,
+      maxRedirects: 0,
+      timeoutMs: config.timeoutMs,
+      ...(stream && {
+        maxBytes: STREAM_LIMIT,
+        onResponseChunk: (chunk: Uint8Array, contentType: string) => {
+          if (contentType === EVENTS) stream.write(chunk);
+        },
+      }),
+    });
+  };
   const now = options.now ?? Date.now;
   return async (
     body: unknown,
@@ -154,19 +169,7 @@ export function transport(options: GatewayOptions, config: Configuration) {
           signal,
         };
         const stream: ResponseStream | undefined = onProgress && responseStream(onProgress);
-        const response = own
-          ? await own(url, init)
-          : await guardedFetch(url, {
-              ...init,
-              maxRedirects: 0,
-              timeoutMs: config.timeoutMs,
-              ...(stream && {
-                maxBytes: STREAM_LIMIT,
-                onResponseChunk: (chunk: Uint8Array, contentType: string) => {
-                  if (contentType === EVENTS) stream.write(chunk);
-                },
-              }),
-            });
+        const response = await send(url, init, stream);
         if (!response.ok) {
           refused = true;
           const retention =
