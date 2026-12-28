@@ -48,7 +48,6 @@ it("uses only pod-auth client-credentials DPoP fetch for storage and notificatio
     expect(workspace.storage).toBe((await mocks.storage.mock.results.at(-1)?.value)?.storage);
     return {
       accounts: [],
-      bindings: {},
       gate: {
         ...testRecordPort("https://pod.example/agent#me", options.ownerWebId),
         check: vi.fn(),
@@ -69,6 +68,7 @@ it("uses only pod-auth client-credentials DPoP fetch for storage and notificatio
         runOutboxOnce: vi.fn(),
         onApprovalChange: vi.fn(),
         onControlOrMandateChange: vi.fn(),
+        checkEntry: vi.fn(),
         transmit: vi.fn(),
       },
       gateway: { reader: { extract: vi.fn() }, proposer: { propose: vi.fn() } },
@@ -86,6 +86,7 @@ it("uses only pod-auth client-credentials DPoP fetch for storage and notificatio
       },
       isFlagged: async () => false,
       project: vi.fn(),
+      enqueue: vi.fn(),
       audit: { append: vi.fn(), entries: () => [], sync: vi.fn() },
     } satisfies Omit<DaemonOptions, "workspace" | "notifications" | "ownerWebId">;
   };

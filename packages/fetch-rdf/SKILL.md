@@ -206,6 +206,14 @@ A null content type defaults to Turtle. Supported formats are `text/turtle`,
 `application/n-triples`, `application/n-quads`, `application/trig` (n3) and
 `application/ld+json` (jsonld-streaming-parser). No RDF/XML.
 
+JSON-LD map containers (`@index` with or without an index property, `@id`, `@type` and
+`@language`) keep every entry. One combination is refused with an `RdfFetchError`: an array
+of graphs under one key of a `@graph` and `@index` container that has an index property.
+Known differences from JSON-LD 1.1, which the parser does not report: a map container inside
+a `@graph` container puts what its entries say in the default graph; a type-scoped context is
+not carried into the entries of `@index` and `@id` maps; a property-scoped context is not
+applied again where its property nests in itself; and an empty node can be dropped.
+
 ## What this package does NOT do
 
 - **No writes.** The write path is yours: mutate the dataset through `@rdfjs/wrapper` typed

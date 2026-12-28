@@ -5,7 +5,7 @@
  */
 import { createSolidBackend } from '@jeswr/storage-client/solid';
 import { IDBFactory } from 'fake-indexeddb';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dropCopies, replaceCopies } from '../src/cache-coherence.js';
 import { keyRequest } from '../src/cache-policy.js';
 import { handleNotification } from '../src/invalidation.js';
@@ -139,8 +139,9 @@ describe.each(['network-first', undefined] as const)('an update read %s', (strat
     const device = await kept();
     const denied = new Response(slow().response.body, { status });
     void read(reading(device, denied)).catch(() => {});
-    await settle();
-    expect(await device.state()).toEqual({ bytes: [undefined, undefined, undefined], rows: [] });
+    await vi.waitFor(async () =>
+      expect(await device.state()).toEqual({ bytes: [undefined, undefined, undefined], rows: [] }),
+    );
   });
 
   it('drops them when the new one is too large to keep', async () => {
