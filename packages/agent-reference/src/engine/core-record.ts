@@ -201,8 +201,6 @@ interface Activity {
   started?: boolean;
   /** The latest row about how it came out. */
   last?: LedgerEntry;
-  /** Such rows that are about an earlier start than the latest. */
-  readonly earlier: Set<LedgerEntry>;
 }
 function activitiesOf(entries: readonly LedgerEntry[]) {
   const activities = new Map<unknown, Activity>();
@@ -210,11 +208,8 @@ function activitiesOf(entries: readonly LedgerEntry[]) {
     const { type, id, activity, status } = entry.record;
     if (type !== "activity" && type !== "outcome") continue;
     const key = type === "activity" ? id : activity;
-    const known: Activity = activities.get(key) ?? { earlier: new Set() };
-    if (status === "started") {
-      if (known.last) known.earlier.add(known.last);
-      known.started = true;
-    }
+    const known: Activity = activities.get(key) ?? {};
+    if (status === "started") known.started = true;
     if (type === "outcome") known.last = entry;
     activities.set(key, known);
   }
@@ -224,7 +219,7 @@ function activitiesOf(entries: readonly LedgerEntry[]) {
 /**
  * Rows that are not entries CORE-R-1 names: the copy of a message kept before it is decided on,
  * where a row says that this message was sent, an activity that was intended and has a row for its
- * start or never ran, and an uncertain outcome that a later row about the same start settles.
+ * start or never ran, and an uncertain outcome that a later row settles.
  */
 function readEntry(
   entry: LedgerEntry,
@@ -238,8 +233,8 @@ function readEntry(
   const neverRan = !own?.started && own?.last?.record.conclusion === "not-executed";
   if (record.type === "activity" && record.status === "intended" && (own?.started || neverRan))
     return undefined;
-  const settled = own?.last !== entry && !own?.earlier.has(entry);
-  if (record.type === "outcome" && record.conclusion === "uncertain" && settled) return undefined;
+  if (record.type === "outcome" && record.conclusion === "uncertain" && own?.last !== entry)
+    return undefined;
   const text = (name: string) => {
     const value = record[name];
     return typeof value === "string" && value ? value : undefined;

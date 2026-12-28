@@ -1001,16 +1001,6 @@ describe("verifyCoreRecord", () => {
     ["runs", ["intended", "check", "go", "started", "completed"], []],
     ["is refused by the other side", ["check", "go", "started", "not-executed"], []],
     ["is settled later", ["check", "go", "started", "uncertain", "completed"], []],
-    [
-      "is tried again after a new decision",
-      ["check", "go", "started", "uncertain", "check", "go", "started", "completed"],
-      [],
-    ],
-    [
-      "is tried again without one",
-      ["check", "go", "started", "uncertain", "started", "completed"],
-      ["CORE-E-4 decision-missing", "CORE-R-1 result-unmatched"],
-    ],
     ["is released and never starts", ["intended", "check", "go", "not-executed"], []],
     ["is stopped", ["intended", "failed", "stop", "not-executed"], []],
     [

@@ -11732,12 +11732,17 @@ export class AgentRuntime {
 
   /** What the entries of an effect are about, also after a restart: the action decided on. */
   private decidedOn(effect: EffectState): JsonObject {
+    // A later decision about the same action is not the one that began this.
+    if (effect.attempts > 0)
+      return {
+        ...actionSubject(effect.intentDigest),
+        ...this.aboutRow(
+          ({ type, id, status }) =>
+            type === "activity" && id === effect.activity && status === "started",
+        ),
+      };
     const about = this.decided?.about;
-    if (about?.actionDigest === effect.intentDigest) return about;
-    return {
-      ...actionSubject(effect.intentDigest),
-      ...this.aboutRow((row) => row.type === "activity" && row.id === effect.activity),
-    };
+    return about?.actionDigest === effect.intentDigest ? about : actionSubject(effect.intentDigest);
   }
 
   /**

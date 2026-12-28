@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type RecordReport, verifyCoreRecord } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { LedgerEntry } from "../src/store/ledger.js";
+import { required } from "./helpers/runtime-controls.js";
 
 const root = new URL("../", import.meta.url).pathname;
 type Kept = { entries: readonly LedgerEntry[]; report: RecordReport };
@@ -126,4 +128,62 @@ describe("the records that live runs write", () => {
       "outcome not-executed",
     ]);
   });
+
+  // Another try of an effect that is known not to have run stands under the same decision.
+  it.each([
+    "completed",
+    "not-executed",
+  ])("gives a late result the decision that began it: found %s", async (found) => {
+    const { profile, scenario } = loadCase(root, "sell-a-car");
+    scenario.branches = [];
+    scenario.expect = [];
+    const owner = required(scenario.parties.find(({ id }) => id === "owner-agent")).actor;
+    const execute = vi
+      .fn()
+      .mockResolvedValueOnce({ conclusion: "uncertain", reason: "provider timed out" })
+      .mockResolvedValue({ conclusion: "completed", observed: {} });
+    const reconcile = vi.fn().mockResolvedValue({ conclusion: found, observed: {}, reason: "x" });
+    const create = AgentRuntime.create.bind(AgentRuntime);
+    let saved: AgentRuntimeOptions | undefined;
+    const capture = vi.spyOn(AgentRuntime, "create").mockImplementation((options) => {
+      if (options.identity.actor !== owner || !options.gates?.singleUse) return create(options);
+      const effects = options.effects?.map((effect) =>
+        effect.id === "urn:scenario:effect" ? { ...effect, execute, reconcile } : effect,
+      );
+      saved = { ...options, effects };
+      return create(saved);
+    });
+    try {
+      await runScenario(profile, scenario, { compare: false });
+      const options = required(saved);
+      const runtime = await create({
+        ...options,
+        gates: { ...options.gates, singleUse: undefined },
+      });
+      const all = () => options.ledger.entries().map(({ record }) => record);
+      const began = required(all().findLast(({ status }) => status === "started"));
+      // The gate has since decided on the same action under another configuration.
+      Object.assign(runtime, {
+        decided: { outcome: "stop", about: { ...began, configuration: "urn:example:later" } },
+      });
+      await runtime.recover();
+      const own = all().filter(({ id, activity }) => (activity ?? id) === began.id);
+      const later = own.filter(({ type, status }) => type === "outcome" || status === "started");
+      expect(later.map(({ status, conclusion }) => status ?? conclusion)).toEqual([
+        "started",
+        "uncertain",
+        "completed",
+      ]);
+      expect(execute).toHaveBeenCalledTimes(found === "completed" ? 1 : 2);
+      for (const { configuration, actionDigest } of later)
+        expect({ configuration, actionDigest }).toEqual({
+          configuration: began.configuration,
+          actionDigest: began.actionDigest,
+        });
+      const { clauses } = verifyCoreRecord(options.ledger.entries(), options.ledger.head?.());
+      expect(clauses["CORE-E-4"]).toBe("holds");
+    } finally {
+      capture.mockRestore();
+    }
+  }, 60_000);
 });
