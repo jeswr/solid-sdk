@@ -9,7 +9,7 @@
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { AsyncResource } from "async_hooks";
 import { describe, expect, it, vi } from "vitest";
-import { digestContent, digestOf } from "../src/core/canonical.js";
+import { digestBytes, digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
@@ -671,7 +671,25 @@ it("rechecks the inputs of a derived statement at release", async () => {
     },
   });
   f.advance(1000);
-  refused(await f.send(admitted), "source-not-authoritative", f.runtime);
+  // Another message came in before. The check at release is not about that one.
+  const incoming = await f.runtime.receive(await f.signed(1));
+  const before = f.ledger.entries().length;
+  const waiting = f.runtime.undeliveredOutbound();
+  refused(await f.send(admitted), "source-not-authoritative");
+  expect(f.runtime.undeliveredOutbound()).toEqual(waiting);
+  const rows = f.ledger
+    .entries()
+    .slice(before)
+    .map(({ record }) => record);
+  const recheck = rows.filter((row) => row.type === "gate-check" && row.gate === "inbound-gate");
+  const stop = required(rows.find((row) => row.type === "gate-decision"));
+  expect(recheck.length).toBeGreaterThan(0);
+  for (const row of recheck) {
+    expect(row.statementDigest).toBe(digestBytes(admitted.value));
+    expect(row.messageId).not.toBe(required(incoming.messageId));
+    for (const name of ["messageId", "messageDigest", "digestBasis", "configuration"])
+      expect(row[name], name).toBe(stop[name]);
+  }
 });
 
 it("refuses content whose binding credential leaves the prepared message", async () => {

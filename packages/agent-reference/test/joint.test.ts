@@ -34,6 +34,7 @@ import type { HandlerContext } from "../src/runtime/operations.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
+import { messageSubject } from "../src/trace/gate-subject.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { ToyJointProtocol } from "./doubles/joint.js";
 import {
@@ -672,6 +673,7 @@ it.each([
     value: f.outcomeMessage,
   });
   const passed = await f.inbound.claimChecks(
+    messageSubject(digestOf(jws), "message-object"),
     { role: "credential", format: "derivation+jws", value: jws },
     undefined,
     { task: "urn:task", purpose: f.fixed.purpose },

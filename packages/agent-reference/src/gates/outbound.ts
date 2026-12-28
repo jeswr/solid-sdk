@@ -357,11 +357,12 @@ export class OutboundGate {
     message: AnyMessage,
     digest: string = digestOf(message),
     basis: MessageDigestBasis = "message-object",
-  ): void {
+  ): GateSubject {
     this.recordSubject = {
       ...messageSubject(digest, basis, message.id),
       configuration: message.configuration,
     };
+    return this.recordSubject;
   }
 
   /**

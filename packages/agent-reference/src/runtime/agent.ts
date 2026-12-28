@@ -5193,8 +5193,24 @@ export class AgentRuntime {
     item: Iri,
   ) {
     const fail = (reason: string) => {
-      this.inbound.verdictEvent("source", "fail", `Resource read failed: ${reason}.`, { reason });
-      this.inbound.decisionEvent("refuse", "The reference is not admitted.", reason);
+      const recordSubject = messageSubject(
+        digestOf(reference),
+        "access-pointer",
+        isIri(reference.ref) ? reference.ref : undefined,
+      );
+      this.inbound.verdictEvent("source", "fail", `Resource read failed: ${reason}.`, {
+        reason,
+        recordSubject,
+      });
+      this.inbound.emit({
+        part: "inbound-gate",
+        kind: "decision",
+        verdict: "fail",
+        outcome: "refuse",
+        reason,
+        caption: "The reference is not admitted.",
+        recordSubject,
+      });
       this.record({
         type: "resource-read-result",
         ref: reference.ref,
@@ -7351,6 +7367,7 @@ export class AgentRuntime {
     } finally {
       this.gateMemory.receivingReceipt = undefined;
       this.admission = undefined;
+      this.inbound.leave();
     }
   }
 
@@ -14455,7 +14472,7 @@ export class AgentRuntime {
           : {}),
         ...(supplementaryEvidence.length > 0 ? { evidence: copyData(supplementaryEvidence) } : {}),
       } as unknown as AnyMessage);
-    this.outbound.bindMessage(message);
+    const outgoing = this.outbound.bindMessage(message);
     if (opts.authoredText) {
       const part = message.content?.[0];
       // Fresh replies are built from the plan. Restored replies must match the saved intent.
@@ -14638,6 +14655,7 @@ export class AgentRuntime {
           const cache = new Map([[evidence.value, checkedEvidence]]);
           if (
             !(await this.inbound.claimChecks(
+              outgoing,
               evidence,
               scope?.sourceSubject,
               { task: releaseTask, taskId: releaseTask, purpose: purposeOfRelease },
