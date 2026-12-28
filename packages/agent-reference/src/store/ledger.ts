@@ -35,11 +35,13 @@ import {
   existsSync,
   fsyncSync,
   join,
+  lstatSync,
   openSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  truncateSync,
 } from "../platform/index.js";
 import { decodeLocalStoreUtf8, readNQuads, writeNQuads } from "../wire/store-quads.js";
 import { rejectDuplicateJsonMembers } from "../wire/strict-json.js";
@@ -113,6 +115,12 @@ export interface EvidenceLedger {
   readonly reloaded?: boolean;
   /** Bind the supplied implementation statement into the entry seal. */
   append<T extends LedgerRecord>(record: T, at: string, statement?: string): LedgerEntry;
+  /** Append these records in order, or none of them when any cannot be written. */
+  appendAll(
+    records: readonly LedgerRecord[],
+    at: string,
+    statement?: string,
+  ): readonly LedgerEntry[];
   entries(): readonly LedgerEntry[];
 }
 
@@ -254,6 +262,18 @@ export class MemoryLedger implements EvidenceLedger {
     this.list.push(entry);
     this.tip = { seq: entry.seq, hash: entry.hash };
     return entry;
+  }
+
+  appendAll(records: readonly LedgerRecord[], at: string, statement?: string): LedgerEntry[] {
+    const { tip } = this;
+    const length = this.list.length;
+    try {
+      return records.map((record) => this.append(record, at, statement));
+    } catch (error) {
+      this.list.length = length;
+      this.tip = tip;
+      throw error;
+    }
   }
 
   entries(): readonly LedgerEntry[] {
@@ -680,6 +700,26 @@ export class FileLedger implements EvidenceLedger {
     const entry = this.sealNext(snapshot, at, statement);
     this.writeLine(entry);
     return entry;
+  }
+
+  appendAll(records: readonly LedgerRecord[], at: string, statement?: string): LedgerEntry[] {
+    if (this.incompleteTail) throw new Error("Cannot append to an incomplete ledger segment");
+    // Rotate first, so that all of them are in one segment and a failure can take them out again.
+    if (this.currentCount >= this.bounds.segmentMaxEntries) this.rotate(at);
+    const { last, currentCount, currentFormat, statement: sealed } = this;
+    const size = existsSync(this.path) ? lstatSync(this.path).size : 0;
+    try {
+      return records.map((record) => {
+        const entry = this.sealNext(snapshotRecord(record), at, statement ?? this.statement);
+        this.writeLine(entry);
+        return entry;
+      });
+    } catch (error) {
+      if (existsSync(this.path)) truncateSync(this.path, size);
+      forgetDecodedSegment(this.path);
+      Object.assign(this, { last, currentCount, currentFormat, statement: sealed });
+      throw error;
+    }
   }
 
   private rotate(at: string): void {

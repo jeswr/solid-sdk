@@ -36,6 +36,7 @@ export {
   readSync,
   renameSync,
   rmSync,
+  truncateSync,
   unlinkSync,
   writeFileSync,
   writeSync,

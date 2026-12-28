@@ -761,6 +761,11 @@ export class AgentRuntime {
   }> = [];
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
   private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
+  /**
+   * Record what the outbound gate gives here in one write, and show it once that write succeeded.
+   * When it fails, the gate run is as it was before, so that it can still end another way.
+   */
+  private readonly recordTogether: <T>(gives: () => T, written: () => void) => T;
   private readonly newId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
@@ -1001,6 +1006,33 @@ export class AgentRuntime {
       run.verdicts = [];
       recordChecks[part] = [];
     };
+    let together:
+      | {
+          readonly records: { record: LedgerRecord; written: (entry: LedgerEntry) => void }[];
+          readonly shown: (() => void)[];
+        }
+      | undefined;
+    this.recordTogether = (gives, written) => {
+      const run = gateRuns["outbound-gate"];
+      const before = { ...run, verdicts: [...run.verdicts] };
+      const checks = [...(recordChecks["outbound-gate"] ?? [])];
+      const batch: NonNullable<typeof together> = { records: [], shown: [] };
+      together = batch;
+      let result: ReturnType<typeof gives>;
+      try {
+        result = gives();
+        this.recordAll(batch.records);
+      } catch (error) {
+        Object.assign(run, before);
+        recordChecks["outbound-gate"] = checks;
+        throw error;
+      } finally {
+        together = undefined;
+      }
+      written();
+      for (const show of batch.shown) show();
+      return result;
+    };
     const auditSink = {
       agent: originalSink?.agent ?? this.identity.actor,
       observePayloads: originalSink?.observePayloads,
@@ -1129,7 +1161,8 @@ export class AgentRuntime {
               check: event.check,
               verdict: event.verdict,
             };
-            this.record(check);
+            if (together) together.records.push({ record: check, written: () => {} });
+            else this.record(check);
             checks.push({
               digest: digestOf(check),
               subjectId,
@@ -1140,12 +1173,20 @@ export class AgentRuntime {
             });
             recordChecks[event.part] = checks;
           } else {
-            entry = this.record({
+            const decision = {
               type: "gate-decision",
               ...record,
               outcome: event.outcome,
               checks: checks.map((check) => check.digest),
-            });
+            };
+            if (together)
+              together.records.push({
+                record: decision,
+                written: (sealed) => {
+                  entry = sealed;
+                },
+              });
+            else entry = this.record(decision);
             recordChecks[event.part] = [];
           }
           if (
@@ -1180,7 +1221,8 @@ export class AgentRuntime {
             originalSink.observePayloads ? observation : undefined,
           );
         };
-        if (publication) publication.trace.push(present);
+        if (together) together.shown.push(present);
+        else if (publication) publication.trace.push(present);
         else present();
       },
     };
@@ -3985,11 +4027,21 @@ export class AgentRuntime {
       basis: "autonomous",
       reason: why === "expiry" ? "grant-expired" : "within-mandate",
     };
+    // The last verdict and the decision stand or fall together, so that a run whose decision the
+    // ledger refused has given no other last verdict (CORE-OUT-9a).
+    let decided = false;
+    const finish = (...given: Parameters<typeof run.finish>) =>
+      this.recordTogether(
+        () => run.finish(...given),
+        () => {
+          decided = true;
+        },
+      );
     const activity = this.newId();
     try {
       for (const verdict of run.check()) this.record(verdict);
       if (!available) {
-        this.record(run.finish("unavailable", true).verdict);
+        this.record(finish("unavailable", true).verdict);
         this.persist();
         return false;
       }
@@ -4009,7 +4061,7 @@ export class AgentRuntime {
     } catch {
       // The agent's own ledger refused a write, so nothing goes and the grant stays open. The run
       // still ends in its one decision, before anything else is written (CORE-OUT-9a).
-      if (!run.finished()) run.finish("unavailable", true);
+      if (!decided) finish("unavailable", true);
       this.persist();
       return false;
     }
@@ -4027,10 +4079,10 @@ export class AgentRuntime {
     const written = (await this.outbound.writeRecord()) ? "written" : "unavailable";
     let ended: ReturnType<typeof run.finish>;
     try {
-      ended = run.finish(written, !!current());
+      ended = finish(written, !!current());
     } catch (error) {
-      if (run.finished()) throw error;
-      ended = run.finish("unavailable", true);
+      if (decided) throw error;
+      ended = finish("unavailable", true);
     }
     const { go, verdict } = ended;
     this.record(verdict);
@@ -15655,6 +15707,25 @@ export class AgentRuntime {
   private record<T extends LedgerRecord>(record: T): LedgerEntry {
     this.ensureRecordWritable();
     return this.appendSealedRecord(jointLogView(record), this.now(), this.#implementation.digest);
+  }
+
+  /** Record these in one write, or none of them. */
+  private recordAll(
+    rows: readonly { record: LedgerRecord; written: (entry: LedgerEntry) => void }[],
+  ): void {
+    this.ensureRecordWritable();
+    const statement = this.#implementation.digest;
+    const entries = this.ledger.appendAll(
+      rows.map(({ record }) => jointLogView(record)),
+      this.now(),
+      statement,
+    );
+    rows.forEach(({ written }, i) => {
+      const entry = entries[i];
+      if (entry?.sealVersion !== 2 || entry.statement !== statement)
+        throw new Error("The ledger did not seal the implementation statement digest");
+      written(entry);
+    });
   }
 
   private trustedAuditHead(): LedgerHead | undefined {

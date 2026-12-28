@@ -100,6 +100,7 @@ export {
   unavailable as resolve,
   unavailable as rmSync,
   unavailable as spawnSync,
+  unavailable as truncateSync,
   unavailable as unlinkSync,
   unavailable as writeFileSync,
   unavailable as writeSync,

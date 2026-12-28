@@ -349,6 +349,7 @@ it("ends the run in a stop when its own ledger refuses a write, and tries again 
     (r) => r.type === "activity",
     (r) => r.type === "gate-decision" && r.outcome === "go",
   ];
+  let recorded: Entry[] = [];
   const trace = await run("balance-read", async (w) => {
     await w.instruct("stop", 1);
     const puts = w.puts();
@@ -370,6 +371,7 @@ it("ends the run in a stop when its own ledger refuses a write, and tries again 
     }
     await w.sender.dischargeDuties();
     expect(await w.reads()).toBe(403);
+    recorded = [...w.records()];
   });
   // Everything else that the stopped agent tries still stops for that reason.
   const decisions = after(trace.events).filter(
@@ -383,6 +385,22 @@ it("ends the run in a stop when its own ledger refuses a write, and tries again 
     ...refusals.map(() => ["stop", "record-unavailable"]),
     ["go", undefined],
   ]);
+  // CORE-OUT-9a: each run gives one evidence verdict, in the trace and in the ledger.
+  const verdicts = after(trace.events).filter(
+    (e) => e.agent === "sams-agent" && e.part === "outbound-gate" && e.check === "evidence",
+  );
+  for (const { gateRun } of decisions)
+    expect(verdicts.filter((e) => e.gateRun === gateRun)).toHaveLength(1);
+  for (const { gateRun } of decisions)
+    expect(
+      recorded.filter(
+        (r) =>
+          r.type === "gate-check" &&
+          r.gate === "outbound-gate" &&
+          r.gateRun === gateRun &&
+          r.check === "evidence",
+      ),
+    ).toHaveLength(1);
   expect(gateRunProblems(trace.events)).toEqual([]);
 }, 300_000);
 

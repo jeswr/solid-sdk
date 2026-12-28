@@ -306,6 +306,7 @@ it("checkpoints startup and recognises a restored ledger through its structural 
     reloaded: true,
     head: f.ledger.head.bind(f.ledger),
     append: f.ledger.append.bind(f.ledger),
+    appendAll: f.ledger.appendAll.bind(f.ledger),
     entries: f.ledger.entries.bind(f.ledger),
   };
   await expect(

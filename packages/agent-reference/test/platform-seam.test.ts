@@ -145,6 +145,7 @@ it("re-exports the Node objects by identity", async () => {
       "readdirSync",
       "renameSync",
       "rmSync",
+      "truncateSync",
       "unlinkSync",
       "writeFileSync",
       "writeSync",

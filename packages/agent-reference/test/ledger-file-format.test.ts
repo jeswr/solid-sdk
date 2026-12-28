@@ -52,6 +52,34 @@ it("writes N-Quads blocks ending with the entry hash and reopens at the same hea
     expect(verifyLedgerAtHead(reopened.entries(), ledger.head()).ok).toBe(true);
   }));
 
+it("appends several records together or none of them", () =>
+  temp((path) => {
+    const good = { type: "event", value: 1 };
+    const bad = { type: "event", value: Number.NaN };
+    for (const ledger of [
+      new MemoryLedger(),
+      new FileLedger(`${path}.nq`, { segmentMaxEntries: 3 }),
+      new FileLedger(`${path}.jsonl`, { segmentMaxEntries: 3, segmentFormat: "jsonl" }),
+    ]) {
+      expect(() => ledger.appendAll([good, bad], now)).toThrow(TypeError);
+      expect(ledger.entries()).toEqual([]);
+      const first = ledger.append(good, now);
+      // The failure is taken back in the segment that holds an entry, and after a rotation.
+      for (const count of [3, 5]) {
+        const head = ledger.head();
+        expect(() => ledger.appendAll([good, good, bad], now)).toThrow(TypeError);
+        expect(ledger.head()).toEqual(head);
+        expect(ledger.entries().at(-1)?.hash).toBe(head.hash);
+        ledger.appendAll([good, good], now);
+        expect(ledger.entries()).toHaveLength(count);
+        expect(verifyLedgerAtHead(ledger.entries(), ledger.head()).ok).toBe(true);
+      }
+      expect(ledger.entries()[0]).toEqual(first);
+    }
+    for (const name of [`${path}.nq`, `${path}.jsonl`])
+      expect(new FileLedger(name).head().seq).toBe(5);
+  }));
+
 it("reuses only byte-identical prefixes and keeps decoded rows private", () =>
   temp((path) => {
     const ledger = new FileLedger(path);

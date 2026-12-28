@@ -5136,7 +5136,7 @@ export class OutboundGate {
    *
    * The run is left open. The caller writes the decision to the record and then calls `finish`,
    * so that the run ends in go only when that write succeeded, and otherwise in stop
-   * (CORE-OUT-9, CORE-OUT-9a).
+   * (CORE-OUT-9, CORE-OUT-9a). It records what `finish` gives in one write.
    */
   endAccess(
     intent: ActionIntent,
@@ -5146,8 +5146,6 @@ export class OutboundGate {
   ): {
     /** The checks before the record. A ledger that refuses one of them throws. */
     readonly check: () => readonly CheckVerdict[];
-    /** Whether the run has its decision. */
-    readonly finished: () => boolean;
     readonly finish: (
       record: "written" | "unavailable",
       unchanged: boolean,
@@ -5211,10 +5209,8 @@ export class OutboundGate {
       }
       return verdicts;
     };
-    let finished = false;
     return {
       check,
-      finished: () => finished,
       finish: (record, unchanged) => {
         const written = record === "written";
         const reason = !written ? "record-unavailable" : unchanged ? undefined : "evidence-invalid";
@@ -5242,7 +5238,6 @@ export class OutboundGate {
             reason,
             reason ? undefined : { effectRelease: true },
           );
-          finished = true;
           return { go: !reason, verdict: last[0]! };
         } finally {
           this.endingAccess = false;
