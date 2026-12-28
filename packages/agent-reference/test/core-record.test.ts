@@ -15,7 +15,15 @@ const rule = "urn:example:rule";
 type Fields = Record<string, unknown>;
 const record = (type: string, fields: Fields) => ({ type, ...fields }) as LedgerRecord;
 
-const subject = { actionDigest: "sha-256:a", configuration };
+const subject = { actionId: "urn:example:a1", actionDigest: "sha-256:a", configuration };
+const message = { messageId: "urn:example:m1", messageDigest: "sha-256:m" };
+/** What an entry says beside its subject (CORE-R-2). */
+const says = (check: string, reason: string, outcome?: string) => ({
+  check,
+  reason,
+  rule,
+  ...(outcome ? { outcome } : {}),
+});
 /** A held message: asked, approved, decided, sent, and its result recorded. */
 function complete(): LedgerRecord[] {
   const ask = record("gate-check", {
@@ -41,35 +49,49 @@ function complete(): LedgerRecord[] {
       rule,
       checks: [digestOf(ask as never)],
     }),
-    record("approval-requested", subject),
-    record("approval", { ...subject, decision: "approve" }),
+    record("approval-requested", {
+      ...subject,
+      ...says("limits-approval", "approval-required", "asked"),
+    }),
+    reply("approve"),
     pass,
     record("gate-decision", {
       ...subject,
-      messageId: "urn:example:m1",
-      messageDigest: "sha-256:d",
+      ...message,
       outcome: "go",
       reason: "approval-given",
       rule,
       checks: [digestOf(pass as never)],
     }),
-    record("message-out", { id: "urn:example:m1", digest: "sha-256:m", configuration }),
+    record("message-out", {
+      id: message.messageId,
+      digest: message.messageDigest,
+      configuration,
+      ...says("release", "approval-given", "sent"),
+    }),
   ];
 }
+const reply = (decision: "approve" | "deny") =>
+  record("approval", {
+    ...subject,
+    ...says("limits-approval", decision === "approve" ? "approval-given" : "approval-denied"),
+    decision,
+  });
 /** One tool action: decided, done, and its result recorded. */
 function tool(digest = "sha-256:t", id = "urn:example:t1"): LedgerRecord[] {
-  const about = { actionDigest: digest, configuration, rule, reason: "within-mandate" };
+  const about = {
+    actionId: `${id}:action`,
+    actionDigest: digest,
+    configuration,
+    rule,
+    reason: "within-mandate",
+  };
   const check = record("gate-check", { ...about, check: "mandate", verdict: "pass" });
   return [
     check,
     record("gate-decision", { ...about, outcome: "go", checks: [digestOf(check as never)] }),
-    record("activity", { id, actionDigest: digest, configuration }),
-    record("outcome", {
-      activity: id,
-      conclusion: "completed",
-      actionDigest: digest,
-      configuration,
-    }),
+    record("activity", { ...about, id, check: "release", outcome: "started" }),
+    record("outcome", { ...about, activity: id, check: "release", conclusion: "completed" }),
   ];
 }
 function verify(records: readonly LedgerRecord[]) {
@@ -107,10 +129,11 @@ describe("verifyCoreRecord", () => {
     const refused = complete()
       .slice(0, 3)
       .concat(
-        record("approval", { ...subject, decision: "deny" }),
+        reply("deny"),
         record("gate-decision", {
           ...subject,
           outcome: "stop",
+          check: "limits-approval",
           reason: "approval-denied",
           rule,
           checks: [],
@@ -128,11 +151,10 @@ describe("verifyCoreRecord", () => {
 
   it("follows an approval from the action to the message that carries it", () => {
     // The engine's decision to send names the message; its questions name the action.
-    const go = { actionDigest: undefined, reason: "evidence-complete" };
+    const go = { actionId: undefined, actionDigest: undefined, reason: "evidence-complete" };
     const about = edit(5, go);
     const own = record("gate-check", {
-      messageId: "urn:example:m1",
-      messageDigest: "sha-256:d",
+      ...message,
       configuration,
       check: "evidence",
       verdict: "pass",
@@ -170,6 +192,9 @@ describe("verifyCoreRecord", () => {
       "CORE-R-2",
       "field-missing",
     ],
+    ["a request states no question", edit(2, { check: undefined }), "CORE-R-2", "field-missing"],
+    ["a request names no action", edit(2, { actionId: undefined }), "CORE-R-2", "field-missing"],
+    ["a reply states no reason", edit(3, { reason: undefined }), "CORE-R-2", "field-missing"],
     ["an outcome names no rule", edit(5, { rule: undefined }), "CORE-R-2", "field-missing"],
     [
       "a digest is a placeholder",
@@ -183,14 +208,14 @@ describe("verifyCoreRecord", () => {
         ...tool().slice(0, 1),
         ...tool()
           .slice(1)
-          .map((r) => ({ ...r, actionDigest: "sha-256:other" })),
+          .map((r) => ({ ...r, actionId: "urn:example:other", actionDigest: "sha-256:other" })),
       ] as LedgerRecord[],
       "CORE-R-1",
       "question-elsewhere",
     ],
     [
       "an outcome names questions about two actions",
-      edit(5, { actionDigest: "sha-256:b" }),
+      edit(5, { actionId: "urn:example:b1", actionDigest: "sha-256:b" }),
       "CORE-R-1",
       "question-elsewhere",
     ],
@@ -230,6 +255,49 @@ describe("verifyCoreRecord", () => {
       "CORE-R-1",
       "reply-missing",
     ],
+    [
+      "the message sent has another digest than the one decided",
+      edit(6, { digest: "sha-256:changed" }),
+      "CORE-R-1",
+      "digest-differs",
+    ],
+    [
+      "the decision and the send give digests of different things",
+      edit(5, { digestBasis: "document", messageDigest: "sha-256:document" }),
+      "CORE-R-1",
+      "digest-not-comparable",
+    ],
+    [
+      "one approval serves two decisions",
+      [...complete(), ...complete().slice(4)],
+      "CORE-R-1",
+      "reply-missing",
+    ],
+    [
+      "one decision covers two sends",
+      [...complete(), complete()[6] as LedgerRecord],
+      "CORE-E-4",
+      "decision-missing",
+    ],
+    ["a hold gets no answer", complete().slice(0, 3), "CORE-R-1", "hold-open"],
+    ["a hold is answered and never decided", complete().slice(0, 4), "CORE-R-1", "hold-open"],
+    [
+      "a held action goes ahead for another reason, with no answer",
+      edit(5, { reason: "within-mandate" })
+        .map((r, i) => (i === 4 ? { ...r, reason: "within-mandate" } : r))
+        .map((r, i, all) => (i === 5 ? { ...r, checks: [digestOf(all[4] as never)] } : r))
+        .filter((r) => r.type !== "approval"),
+      "CORE-R-1",
+      "reply-missing",
+    ],
+    [
+      "a held action goes ahead over a no",
+      edit(3, { decision: "deny" }),
+      "CORE-R-1",
+      "reply-missing",
+    ],
+    ["a request belongs to no hold", complete().slice(2, 3), "CORE-R-1", "request-unmatched"],
+    ["a reply belongs to no request", complete().slice(3, 4), "CORE-R-1", "reply-unmatched"],
     [
       "a message is sent and no decision allowed it",
       complete().slice(6),
