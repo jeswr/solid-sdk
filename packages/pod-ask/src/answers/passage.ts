@@ -247,9 +247,10 @@ export function wrote(entry: Entry, terms: readonly string[], corpus: Corpus): s
   );
 }
 
-/** What is only offered or guessed is no answer. "You may collect it from 4pm" is a yes. */
+/** What is only offered or guessed is no answer. "You may collect it from 4pm" is a yes, and
+ * "in May" is a month. */
 const GUESS =
-  /\b(?:maybe|perhaps|might|(?<!\b(?:you|we) )may(?! \d)|not sure|no promises|who knows|hopefully|fingers crossed|only heard)\b/iu;
+  /\b(?:maybe|perhaps|might|(?<!\b(?:you|we|in|on|by|of|this|next|early|late|\d{1,2}(?:st|nd|rd|th)?) )may(?= \p{L})|not sure|no promises|who knows|hopefully|fingers crossed|only heard)\b/iu;
 /** The parts of a sentence that tell something: nothing of a question, and no guess. */
 const toldIn = (sentence: string) =>
   /\?["”']?$/u.test(sentence)

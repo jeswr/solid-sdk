@@ -128,7 +128,7 @@ export async function auditReleases(
     }
     if (record.type !== "gate-decision" || record.gate !== "outbound-gate") continue;
     // Only open runs of before: a decision that hides a check of its own run still fails.
-    const own = runChecks(entry.record, checks);
+    const own = runChecks(entry.record, checks, closed);
     const passed =
       verifiesRun(entry.record, checks, closed, pending?.record.decider) &&
       own.every((row) => row.verdict === "pass" || row.verdict === "not-applicable");

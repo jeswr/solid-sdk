@@ -10,7 +10,7 @@ import { MemoryLedger } from "../src/store/ledger.js";
 import { outlineOf, type TraceEvent, type TraceEventInput } from "../src/trace/types.js";
 import { signCompact } from "../src/wire/jws-compact.js";
 import { paymentFixture } from "./helpers/payment.js";
-import { controlsFixture, principal } from "./helpers/runtime-controls.js";
+import { controlsFixture, principal, sender } from "./helpers/runtime-controls.js";
 
 type Part = "inbound-gate" | "outbound-gate";
 const verdict = (
@@ -409,4 +409,42 @@ it.each([
     true,
   );
   expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
+it.each([
+  // CORE-C-3a: a sender that the principal blocked is refused, and never put to a person.
+  [true, "refuse", "not-authorised"],
+  [false, "ask-principal", "approval-required"],
+])("with an objection in the register, a blocked sender is %s: %s", async (blocked, outcome, reason) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    gates: {
+      sink: f.trace.sink("receiver"),
+      federation: {
+        policy: { subject: blocked ? sender.party : "urn:party:other" },
+        resolveBlock: () => ({ question: "Accepted?", answer: "The sender is blocked.", path: [] }),
+      } as never,
+    },
+  });
+  vi.spyOn(runtime["handlers"], "get").mockImplementation(
+    () =>
+      ({
+        ...f.handler,
+        requiresRepresentation: true,
+        description: { ...f.handler.description, access: "authenticated" },
+      }) as never,
+  );
+  vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValue({
+    type: "representation-assessment",
+    outcome: "refused",
+    reason: "approval-required",
+    deciderRole: "urn:role:registrar",
+    party: sender.party,
+    actor: sender.actor,
+  } as never);
+  await runtime.receive(await craftSigned(f.peer, f.message(1, true, "represented") as never));
+  const events = f.trace.events().filter((event) => event.part === "inbound-gate");
+  expect(gateRunProblems(events)).toEqual([]);
+  expect(events.filter((event) => event.kind === "decision")).toMatchObject([{ outcome, reason }]);
+  expect(events.some((event) => event.verdict === "ask-principal")).toBe(!blocked);
 });

@@ -17,6 +17,9 @@ describe("a price or a time in other forms", () => {
     ["When is the school trip?", "The school trip is on 14/01/2027."],
     ["When is the school trip?", "The school trip is on 2027-01-14."],
     ["When is the school trip?", "The school trip is next week."],
+    ["When is the school trip?", "The school trip is in May."],
+    ["When is the school trip?", "The school trip is on 4 May, bring lunch."],
+    ["When is the school trip?", "The school trip is on 4th May at the zoo."],
     ["When does the concert start?", "The concert starts at seven in the hall."],
     ["When is the plumber coming?", "The plumber is coming the day after Boxing Day"],
     ["When is the flight?", "The flight lands 1745 on Christmas Eve"],
@@ -31,7 +34,11 @@ describe("a price or a time in other forms", () => {
     ["How much is the deposit?", "How much is the deposit?"],
     ["When is the school trip?", "The school trip might be in May."],
     ["What is the wifi password?", "Maybe the wifi password is bluefish22"],
+    ["When is the school trip?", "The school trip may move to June."],
     ["How much is the boiler?", "The boiler man comes at 4pm."],
+    ["How much is the boiler?", "The boiler man comes at 4 p.m. today"],
+    ["When is the deposit?", "The deposit is £1200."],
+    ["When is the deposit?", "The deposit is 1250 pounds."],
   ])("still says that nothing answers: %s %s", (question, text) => {
     const reply = answer(question, [chat("Ivy Stone", text)]);
     expect(reply.text).toContain(NOTHING);

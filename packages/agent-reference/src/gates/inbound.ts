@@ -4177,6 +4177,12 @@ export class Admission {
       return rep;
     }
     if (!ok && rep.reason === "approval-required" && rep.deciderRole) {
+      if (this.sourceFailure) {
+        // The whole message fails, not one item of it, so nobody is asked about it (CORE-C-3a).
+        const { reason, detail } = this.sourceFailure;
+        this.refuse(reason, detail);
+        return { ...rep, reason, deciderRole: undefined };
+      }
       // CORE-IN-22: a named role decides, so this is not a failure. A fail beside the hold
       // would mean the run asks a person to approve what it already refuses (CORE-C-3a).
       this.gate.verdictEvent(

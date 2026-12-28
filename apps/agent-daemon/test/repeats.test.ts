@@ -320,7 +320,7 @@ describe("a question answered again at a set time", () => {
     h.converse.mockRejectedValue(new GatewayError([]));
     const watcher = h.watcher();
     const text = (index: number) => h.converse.mock.calls[index]?.[0].turns.at(-1)?.text;
-    for (let window = 0; window < MAX_WINDOWS; window++) {
+    for (let round = 0; round < MAX_WINDOWS; round++) {
       for (let tries = 0; tries < MAX_ATTEMPTS; tries++) await watcher.pass();
       h.clock.now += RECHECK_MS;
     }
@@ -528,7 +528,7 @@ describe("when something goes wrong", () => {
       throw new GatewayError([modelCall]);
     });
     const watcher = h.watcher();
-    for (let window = 0; window < MAX_WINDOWS; window++) {
+    for (let round = 0; round < MAX_WINDOWS; round++) {
       for (let n = 0; n < MAX_ATTEMPTS; n++) await watcher.pass();
       h.clock.now += RECHECK_MS;
     }
@@ -549,9 +549,9 @@ describe("when something goes wrong", () => {
     h.clock.now = at("08:00");
     h.converse.mockRejectedValue(new GatewayError([modelCall]));
     const watcher = h.watcher();
-    for (let window = 0; window < MAX_WINDOWS; window++) {
+    for (let round = 0; round < MAX_WINDOWS; round++) {
       for (let n = 0; n < MAX_ATTEMPTS; n++) await watcher.pass();
-      if (window + 1 < MAX_WINDOWS) expect(await h.texts()).toEqual(before);
+      if (round + 1 < MAX_WINDOWS) expect(await h.texts()).toEqual(before);
       h.clock.now += RECHECK_MS;
     }
     expect(await h.texts()).toEqual([

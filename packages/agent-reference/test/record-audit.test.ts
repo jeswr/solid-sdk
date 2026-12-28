@@ -82,6 +82,14 @@ describe("record audit", () => {
       expect(report.outside).toEqual([]);
       // It may not cite them as its own, or leave out a check of its own run.
       expect((await audit(ledger(...rows, cites(open, again)), evaluate)).outside).toHaveLength(1);
+      // Nor may a failed check pass as an earlier run's after its own have begun.
+      const late = ledger(decision("use"), again, { ...pass, verdict: "fail" }, cites(again));
+      expect((await audit(late, evaluate)).outside).toHaveLength(1);
+      const reopened = ledger(
+        ...[decision("use"), pass, release, decision("use")],
+        ...[{ ...pass, verdict: "fail" }, again, cites(again)],
+      );
+      expect((await audit(reopened, evaluate)).outside).toHaveLength(1);
       const failed = { ...again, verdict: "fail" };
       const hidden = ledger(...rows, failed, cites(again));
       expect((await audit(hidden, evaluate)).outside).toHaveLength(1);

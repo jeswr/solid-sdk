@@ -3,21 +3,23 @@ import { digestOf } from "../core/canonical.js";
 import { rulesOut } from "../gates/ruled-out.js";
 import type { LedgerEntry } from "../store/ledger.js";
 
-/** The checks of a decision's own run. An earlier evaluation can have ended without a decision,
- * such as an aborted release, and its checks are not this decision's. */
+/** The checks of a decision's own run. An evaluation before it can have ended without a decision,
+ * such as an aborted release, and its checks are not this decision's. Only checks that stand
+ * before the run's own are left out, and none of a run that was decided. */
 export function runChecks(
   { gate, gateRun }: LedgerEntry["record"],
   checks: readonly LedgerEntry["record"][],
-): LedgerEntry["record"][] {
-  return checks.filter(
+  closed: ReadonlySet<string>,
+): readonly LedgerEntry["record"][] {
+  if (typeof gateRun !== "number") return checks;
+  const start = checks.findIndex(
     (row) =>
-      !(
-        typeof gateRun === "number" &&
-        typeof row.gateRun === "number" &&
-        row.gate === gate &&
-        row.gateRun < gateRun
-      ),
+      row.gate !== gate ||
+      typeof row.gateRun !== "number" ||
+      row.gateRun >= gateRun ||
+      closed.has(`${gate}|${row.gateRun}`),
   );
+  return start < 0 ? [] : checks.slice(start);
 }
 
 /** Numbered decisions must cite exactly their own checks, in order, from the same actor.
@@ -38,7 +40,7 @@ export function verifiesRun(
     gateRun < 1
   )
     return false;
-  const own = runChecks(decision, checks);
+  const own = runChecks(decision, checks, closed);
   const key = `${gate}|${gateRun}`;
   if (closed.has(key)) return false;
   closed.add(key);
