@@ -4013,7 +4013,7 @@ export class AgentRuntime {
       return false;
     }
     this.persist();
-    const conclude = (conclusion: EffectResult["conclusion"], reason?: string) =>
+    const conclude = (conclusion: "completed" | "not-executed" | "uncertain", reason?: string) =>
       this.record({
         type: "outcome",
         activity,
