@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
     "core": "scripted",
     "statement": "sha-256:927aef97f835048bf6cf38c724a4654f4526bdc6c805695c3b22be2095e46d75"
   },
@@ -258,7 +258,7 @@
       "caption": "The customer's router light statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0119238b28052118f34efa3f3ebc0eb452a7f2d660e5f6ecbc59c5a80fe437c9"
+        "sha-256:53cfaa638225f3900575880987cea3cd269f00cced19c62cc86200a6f397a9fe"
       ]
     },
     {
@@ -554,7 +554,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4ac2bd1f9a6499b0bce585720cdf97383705597bd6d15671d9a58b27c00e35d8"
+        "sha-256:00f1c695dd781a978b1d0f4e312baba4772079d6cbc3c2e9db7f9d791769a8cc"
       ]
     },
     {
@@ -972,7 +972,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9be6166b50d49131b005a74c74675b2b8e27dc88c2988bbcaa67faf77108759d"
+        "sha-256:0c233aa51088b45e34880ff8e5639447932b184753f2a7fcf90b2538bf826725"
       ]
     },
     {
@@ -1181,7 +1181,7 @@
       "caption": "The gate holds the action and asks The customer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f2152b484a6caffc0e8b9371f9055090816c0d91d6412b8c63c34ff6a1578ccd"
+        "sha-256:d1c745829b122698f2ae4a343ca440303d284d7db71c3302d5ec81af68b671ba"
       ]
     },
     {
@@ -1192,7 +1192,7 @@
       "kind": "ask-principal",
       "chat": {
         "who": "agent",
-        "text": "The broadband provider asks me to take the next step in Change broadband account settings with The broadband provider for Telecom fault. May I go ahead?"
+        "text": "The broadband provider asks me to take the next step in Change broadband account settings with The broadband provider for Telecom fault. May I go ahead? Parameters: {\"setting\":\"diagnostic-profile\",\"value\":\"reset\"}"
       },
       "caption": "The customer is asked to approve this exact action; the approval will be bound to its digest."
     }
