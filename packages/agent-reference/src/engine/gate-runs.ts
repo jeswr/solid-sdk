@@ -45,7 +45,11 @@ const DECIDES_ALONE: ReadonlySet<string> = new Set([
 
 interface Run {
   readonly name: string;
-  readonly verdicts: { readonly check: string; readonly verdict: string }[];
+  readonly verdicts: {
+    readonly check: string;
+    readonly verdict: string;
+    readonly reason?: string;
+  }[];
   phase: number;
   limits: boolean;
   refused: boolean;
@@ -83,7 +87,9 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
       run.decided = true;
       const over = new Set(
         run.verdicts
-          .filter(({ check, verdict }) => rulesOut(part, event.outcome, check, verdict))
+          .filter(({ check, verdict, reason }) =>
+            rulesOut(part, event.outcome, check, verdict, reason),
+          )
           .map(({ verdict }) => verdict),
       );
       if (over.size)
@@ -94,7 +100,11 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
     }
     const check = event.check ?? "";
     if (run.refused) problems.push(`${at}: ${name} checks ${check} after integrity failed`);
-    run.verdicts.push({ check, verdict: event.verdict ?? "" });
+    run.verdicts.push({
+      check,
+      verdict: event.verdict ?? "",
+      ...(event.reason && { reason: event.reason }),
+    });
     if (part === "inbound-gate" && check === "integrity" && event.verdict !== "pass")
       run.refused = true;
     let phase = (part === "inbound-gate" ? INBOUND : OUTBOUND)[check];

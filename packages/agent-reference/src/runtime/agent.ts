@@ -675,6 +675,7 @@ type TransmitStep =
 interface GateVerdict {
   readonly check?: string;
   readonly verdict?: string;
+  readonly reason?: string;
 }
 
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
@@ -1018,8 +1019,8 @@ export class AgentRuntime {
           if (!run.verdicts.length && event.outcome !== "stop" && event.outcome !== "refuse")
             throw new Error(`A gate run cannot end in ${event.outcome} without a verdict`);
           if (
-            run.verdicts.some(({ check, verdict }) =>
-              rulesOut(event.part, event.outcome, check, verdict),
+            run.verdicts.some(({ check, verdict, reason }) =>
+              rulesOut(event.part, event.outcome, check, verdict, reason),
             )
           )
             throw new Error(`A gate run cannot end in ${event.outcome} over a blocking verdict`);
@@ -1150,7 +1151,7 @@ export class AgentRuntime {
             publication.recorded = true;
         }
         if (run && event.kind === "check")
-          run.verdicts.push({ check: event.check, verdict: event.verdict });
+          run.verdicts.push({ check: event.check, verdict: event.verdict, reason: event.reason });
         if (run && event.kind === "decision") {
           run.released = run.id++;
           run.verdicts = [];
@@ -8486,7 +8487,7 @@ export class AgentRuntime {
         msg,
         "refuse",
         rep.reason ?? "representation-invalid",
-        "representation not accepted",
+        this.admission?.refusal?.detail ?? "representation not accepted",
       );
     }
     const credentialFailure = await this.inbound.checkAgreementCredential(
@@ -8739,32 +8740,23 @@ export class AgentRuntime {
     let rep: RepresentationAssessment | undefined;
     if (!publicAccess) {
       rep = await this.checkRepresentation(conv, msg, handler);
-      const askMore = this.admission?.askedFor;
-      if (askMore) return this.replyChallenge(conv, msg, askMore);
-      if (rep && rep.outcome !== "accepted") {
-        if (rep.reason === "approval-required" && rep.deciderRole) {
-          const detail = `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${handler.description.id}; message digest ${digestOf(msg)}.`;
-          // The authority check has already recorded the ask (CORE-IN-22).
-          this.inbound.decisionEvent("ask-principal", detail, "approval-required");
-          return {
-            disposition: "pending-approval" as const,
-            outbound: [],
-            reason: "approval-required",
-          };
-        }
-        if (rep.reason === "representation-out-of-scope" && !this.options.gates?.authorityChains) {
-          const detail = `A current mandate credential must cover ${handler.description.id}; accepted roles: ${this.options.gates?.organizations?.policy.requiredRoles[handler.description.id]?.join(", ") ?? "a representative authorized for this operation"}.`;
-          this.inbound.decisionEvent("ask-more", detail, rep.reason);
-          return this.replyClaimChallenge(conv, msg, rep.reason, detail);
-        }
+      const waiting = this.admission?.askedFor;
+      if (waiting?.approval) return this.replyChallenge(conv, msg, waiting.approval);
+      if (waiting?.outcome === "ask-principal")
+        return {
+          disposition: "pending-approval" as const,
+          outbound: [],
+          reason: "approval-required",
+        };
+      if (waiting) return this.replyClaimChallenge(conv, msg, waiting.reason, waiting.detail);
+      if (rep && rep.outcome !== "accepted")
         return this.replyClose(
           conv,
           msg,
           "refuse",
           rep.reason ?? "representation-invalid",
-          "representation not accepted",
+          this.admission?.refusal?.detail ?? "representation not accepted",
         );
-      }
     }
     if (handler.description.id === "urn:op:erasure-request" && !this.erasureAuthorised(msg)) {
       this.inbound.verdictEvent(

@@ -8,12 +8,30 @@
 /** An item can fail these inside a message that is admitted, and is then left out (section 5.2). */
 const ITEM_CHECKS: ReadonlySet<string> = new Set(["source", "terms", "fitness"]);
 
+/**
+ * The candidate reasons of section 5.2. Another statement from the sender may cure such a failure,
+ * and only the gate's own rules say whether one would, so these guards leave it to the gate.
+ */
+export const CANDIDATE_REASONS: ReadonlySet<string> = new Set([
+  "source-unknown",
+  "source-not-authoritative",
+  "method-not-accepted",
+  "stale-data",
+  "confidence-too-low",
+  "completeness-not-established",
+  "superseded-by-better-source",
+  "representation-out-of-scope",
+]);
+
+/**
+ * What comes before each outcome in the order of CORE-C-3a. Inbound: refuse, the hold, ask for
+ * more, admit. Outbound: stop, ask for more, step-up authorization, go.
+ */
 const RULED_OUT: Readonly<Record<string, readonly string[]>> = {
   "outbound-gate ask-principal": ["fail", "ask-more"],
   "outbound-gate ask-more": ["fail"],
-  // An unresolved inbound check requires evidence or a refusal (CORE-C-3). An item's own failure
-  // is left out here as in an admitted message.
-  "inbound-gate ask-principal": ["fail", "ask-more", "indeterminate"],
+  "inbound-gate ask-principal": ["fail", "indeterminate"],
+  "inbound-gate ask-more": ["fail", "indeterminate", "ask-principal"],
 };
 
 /** Whether a gate run that holds this verdict must not end in this outcome. */
@@ -22,16 +40,25 @@ export function rulesOut(
   outcome: string | undefined,
   check: string | undefined,
   verdict: string | undefined,
+  reason?: string,
 ): boolean {
+  const failed = verdict === "fail" || verdict === "indeterminate";
   // A statement can also need more support, such as a second source. One that the operation needs
   // has already ended the run in ask-more.
   const itemLeftOut =
     part === "inbound-gate" &&
     ITEM_CHECKS.has(check ?? "") &&
-    (verdict === "fail" ||
-      verdict === "indeterminate" ||
-      (check === "fitness" && verdict === "ask-more"));
+    (failed || (check === "fitness" && verdict === "ask-more"));
   if (outcome === "go" || outcome === "admit")
     return verdict !== "pass" && verdict !== "not-applicable" && !itemLeftOut;
-  return !itemLeftOut && (RULED_OUT[`${part} ${outcome}`] ?? []).includes(verdict ?? "");
+  // A message that the sender could still cure is an ask for more, not a refusal (CORE-C-3).
+  // Nothing cures a message whose integrity did not pass.
+  const mayBeCured =
+    part === "inbound-gate" &&
+    failed &&
+    check !== "integrity" &&
+    CANDIDATE_REASONS.has(reason ?? "");
+  return (
+    !itemLeftOut && !mayBeCured && (RULED_OUT[`${part} ${outcome}`] ?? []).includes(verdict ?? "")
+  );
 }

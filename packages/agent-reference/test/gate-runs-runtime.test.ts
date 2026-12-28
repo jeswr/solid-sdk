@@ -60,8 +60,10 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["outbound-gate", "ask-principal", "fail"],
     ["outbound-gate", "ask-principal", "ask-more"],
     ["inbound-gate", "ask-principal", "fail"],
-    ["inbound-gate", "ask-principal", "ask-more"],
     ["inbound-gate", "ask-principal", "indeterminate"],
+    ["inbound-gate", "ask-more", "fail"],
+    ["inbound-gate", "ask-more", "indeterminate"],
+    ["inbound-gate", "ask-more", "ask-principal"],
     ["outbound-gate", "ask-more", "fail"],
   ] as const)("the %s cannot record %s over %s", async (part, outcome, blocking) => {
     const { sink, trace, ledger } = await sinkFixture();
@@ -153,6 +155,21 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     const item = verdict("inbound-gate", given, check);
     const hold = verdict("inbound-gate", "ask-principal", "authority");
     for (const event of check === "source" ? [item, hold] : [hold, item]) sink.emit(event);
+    sink.emit(decision("inbound-gate", "ask-principal"));
+    expect(gateRunProblems(trace.events())).toEqual([]);
+  });
+  // CORE-C-3a: the hold comes before an ask for more, and only a refusal comes before the hold.
+  it.each([
+    ["ask-more", "assurance-insufficient"],
+    ["fail", "representation-out-of-scope"],
+    ["indeterminate", "stale-data"],
+  ])("a message can be held when its %s with %s is one the sender could cure", async (given, reason) => {
+    const { sink, trace } = await sinkFixture();
+    sink.emit({
+      ...verdict("inbound-gate", given, "authority"),
+      reason,
+    } as TraceEventInput);
+    sink.emit(verdict("inbound-gate", "ask-principal", "authority"));
     sink.emit(decision("inbound-gate", "ask-principal"));
     expect(gateRunProblems(trace.events())).toEqual([]);
   });

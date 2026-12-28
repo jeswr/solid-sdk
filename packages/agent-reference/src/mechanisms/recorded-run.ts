@@ -58,7 +58,13 @@ export function verifiesRun(
         row.gateRun === gateRun &&
         typeof row.check === "string" &&
         typeof row.verdict === "string" &&
-        !rulesOut(gate, outcome, row.check, row.verdict) &&
+        !rulesOut(
+          gate,
+          outcome,
+          row.check,
+          row.verdict,
+          typeof row.reason === "string" ? row.reason : undefined,
+        ) &&
         digestOf(row) === cited[i],
     )
   );

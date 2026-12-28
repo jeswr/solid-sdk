@@ -487,6 +487,41 @@ export class InboundGate {
       this.recordSubject = { ...this.recordSubject, configuration };
   }
 
+  /**
+   * This gate, evaluating without effect: what it would write to memory, the record and the
+   * trace goes to a copy and to `later`. Runtime callbacks that act on an admission are absent.
+   */
+  lookAhead(later: (() => void)[]): { gate: InboundGate; deps: InboundDeps } {
+    const { sink, tellPrincipal: _tell, ...context } = this.deps.gate;
+    const {
+      record,
+      recordReceipt: _receipt,
+      rememberConfiguration: _configuration,
+      ...rest
+    } = this.deps;
+    const deps: InboundDeps = {
+      ...rest,
+      memory: this.deps.memory.copy(),
+      record: (entry) => later.push(() => record(entry)),
+      gate: {
+        ...context,
+        ...(sink && {
+          sink: {
+            agent: sink.agent,
+            linked: sink.linked,
+            observePayloads: sink.observePayloads,
+            emit: (event, observation) => later.push(() => sink.emit(event, observation)),
+          },
+        }),
+      },
+    };
+    const gate: InboundGate = Object.create(this, {
+      deps: { value: deps },
+      mappingVersions: { value: new Map(this.mappingVersions) },
+    });
+    return { gate, deps };
+  }
+
   /** A wire unit arrived over the carriage. Opens its admission. */
   arrive(
     wire: unknown,
@@ -3618,6 +3653,15 @@ export class InboundGate {
   }
 }
 
+/** What the authority check asks, and of whom: the receiver's own person or the sender. */
+interface AskedFor {
+  readonly outcome: "ask-principal" | "ask-more";
+  readonly reason: ReasonCode;
+  readonly detail: string;
+  /** The stronger approval a challenge names (CORE-IN-8). */
+  readonly approval?: { readonly approval: Iri; readonly label: string };
+}
+
 /** One message's passage through the inbound gate. */
 export class Admission {
   /** The principal approved this message against the verified party's unknown floor. */
@@ -3642,8 +3686,10 @@ export class Admission {
     return !this.unusableEvidence.has(item.value);
   }
 
-  /** Set when the authority check asks the sender for a stronger approval. */
-  askedFor: { approval: Iri; label: string } | undefined;
+  /** Set when the run ended at the authority check in a hold or in an ask for more. */
+  askedFor: AskedFor | undefined;
+  /** Why the message was not admitted, once the run has ended without admitting it. */
+  refusal: { reason: ReasonCode; detail: string; askMore?: boolean } | undefined;
 
   constructor(
     private readonly gate: InboundGate,
@@ -4094,19 +4140,30 @@ export class Admission {
       return rep;
     }
     const ok = rep.outcome === "accepted";
+    // The source check refused the message, so nobody is asked and its reason holds (CORE-C-3a).
+    if (this.sourceFailure && (!ok || handler.requiredApproval))
+      return this.refuseAuthority(rep, this.sourceFailure.reason, this.sourceFailure.detail);
+    const operation = handler.description.id;
     if (
       !ok &&
+      msg.kind === "invoke" &&
       rep.reason === "representation-out-of-scope" &&
-      !this.deps.gate.authorityChains &&
-      !this.deps.gate.agentRegistry
+      !this.deps.gate.authorityChains
     ) {
-      this.gate.verdictEvent(
-        "authority",
-        "ask-more",
-        "A current mandate credential covering this operation and its required role is needed.",
-        { reason: rep.reason },
-      );
-      return rep;
+      if (this.deps.gate.agentRegistry) this.authorityEvent(rep);
+      else
+        this.gate.verdictEvent(
+          "authority",
+          "ask-more",
+          "A current mandate credential covering this operation and its required role is needed.",
+          { reason: rep.reason },
+        );
+      const roles = this.deps.gate.organizations?.policy.requiredRoles[operation]?.join(", ");
+      return this.askUnlessRefused(conv, msg, rep, {
+        outcome: "ask-more",
+        reason: rep.reason,
+        detail: `A current mandate credential must cover ${operation}; accepted roles: ${roles ?? "a representative authorized for this operation"}.`,
+      });
     }
     const need = handler.requiredApproval;
     if (ok && need) {
@@ -4149,21 +4206,29 @@ export class Admission {
         id: need.level,
         text: `${this.name(this.deps.identity.party ?? this.deps.identity.actor)} gives ${this.deps.gate.taskLabel?.(handler.description.id) ?? "this"} only on ${need.label}, attested by an accepted identity provider.`,
       };
+      // Only an invocation can be challenged and sent again (CORE-M-8).
+      if (!shown && msg.kind !== "invoke") {
+        const detail = `This needs ${need.label}, which the message does not show.`;
+        this.gate.verdictEvent("authority", "fail", detail, {
+          reason: "assurance-insufficient",
+          rule,
+          clause: "CORE-IN-8",
+        });
+        return this.refuseAuthority(rep, "assurance-insufficient", detail);
+      }
       if (!shown) {
-        this.askedFor = { approval: need.level, label: need.label };
         this.gate.verdictEvent(
           "authority",
           "ask-more",
           `${this.name(rep.party)}'s mandate is signed with their own key, but this needs ${need.label}.`,
           { reason: "assurance-insufficient", rule, clause: "CORE-IN-8" },
         );
-        this.outcome = "ask-more";
-        this.gate.decisionEvent(
-          "ask-more",
-          `The request is held; the gate answers with a challenge that asks for ${need.label}.`,
-          "assurance-insufficient",
-        );
-        return rep;
+        return this.askUnlessRefused(conv, msg, rep, {
+          outcome: "ask-more",
+          reason: "assurance-insufficient",
+          detail: `The request is held; the gate answers with a challenge that asks for ${need.label}.`,
+          approval: { approval: need.level, label: need.label },
+        });
       }
       this.rememberConfiguration(msg, rep.party);
       if (rep.statement)
@@ -4177,25 +4242,27 @@ export class Admission {
       return rep;
     }
     if (!ok && rep.reason === "approval-required" && rep.deciderRole) {
-      if (this.sourceFailure) {
-        // The whole message fails, not one item of it, so nobody is asked about it (CORE-C-3a).
-        const { reason, detail } = this.sourceFailure;
-        this.refuse(reason, detail);
-        return { ...rep, reason, deciderRole: undefined };
-      }
-      // CORE-IN-22: a named role decides, so this is not a failure. A fail beside the hold
-      // would mean the run asks a person to approve what it already refuses (CORE-C-3a).
-      this.gate.verdictEvent(
-        "authority",
-        "ask-principal",
-        `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${handler.description.id}; message digest ${digestOf(msg)}.`,
-        { reason: rep.reason, clause: "CORE-IN-22" },
-      );
-      return rep;
+      // CORE-IN-22: a named role decides, so this is not a failure.
+      const detail = `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${operation}; message digest ${digestOf(msg)}.`;
+      this.gate.verdictEvent("authority", "ask-principal", detail, {
+        reason: rep.reason,
+        clause: "CORE-IN-22",
+      });
+      return this.askUnlessRefused(conv, msg, rep, {
+        outcome: "ask-principal",
+        reason: rep.reason,
+        detail,
+      });
     }
     if (ok) this.rememberConfiguration(msg, rep.party);
     if (ok && rep.statement)
       this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
+    this.authorityEvent(rep);
+    return rep;
+  }
+
+  private authorityEvent(rep: RepresentationAssessment): void {
+    const ok = rep.outcome === "accepted";
     this.gate.verdictEvent(
       "authority",
       ok ? "pass" : "fail",
@@ -4210,6 +4277,53 @@ export class Admission {
         },
       },
     );
+  }
+
+  private refuseAuthority(
+    { deciderRole: _role, ...rep }: RepresentationAssessment,
+    reason: ReasonCode,
+    detail: string,
+  ): RepresentationAssessment {
+    this.refuse(reason, detail);
+    return { ...rep, outcome: "not-accepted", reason };
+  }
+
+  /**
+   * End the run in what the authority check asked, unless a check after it refuses the message
+   * (CORE-C-3a). Those checks run on a copy: a message that is held or sent back has no effect.
+   */
+  private async askUnlessRefused(
+    conv: ConversationState,
+    msg: AnyMessage,
+    rep: RepresentationAssessment,
+    asked: AskedFor,
+  ): Promise<RepresentationAssessment> {
+    const later: (() => void)[] = [];
+    const { gate, deps } = this.gate.lookAhead(later);
+    const ahead: Admission = Object.create(this, {
+      gate: { value: gate },
+      deps: { value: deps },
+      done: { value: new Set(this.done) },
+      claimCache: { value: new Map(this.claimCache) },
+      unusableEvidence: { value: new Set() },
+    });
+    const result = await ahead.complete(conv, msg);
+    if (!result.ok && !result.askMore) {
+      for (const effect of later) effect();
+      Object.assign(this.deps.memory.refusals, deps.memory.refusals);
+      this.outcome = "refuse";
+      this.refusal = { reason: result.reason, detail: result.detail };
+      const { deciderRole: _role, ...refused } = rep;
+      return { ...refused, outcome: "not-accepted", reason: result.reason };
+    }
+    this.askedFor = asked;
+    this.outcome = asked.outcome;
+    this.refusal = {
+      reason: asked.reason,
+      detail: asked.detail,
+      ...(asked.outcome === "ask-more" && { askMore: true }),
+    };
+    this.gate.decisionEvent(asked.outcome, asked.detail, asked.reason);
     return rep;
   }
 
@@ -4224,7 +4338,14 @@ export class Admission {
     | { ok: true }
     | { ok: false; reason: ReasonCode; detail: string; askMore?: boolean; claim?: string }
   > {
-    if (this.decided) return { ok: true };
+    // A run that has ended is not opened again, and only one that admitted lets the core see it.
+    if (this.decided)
+      return this.admitted
+        ? { ok: true }
+        : {
+            ok: false,
+            ...(this.refusal ?? { reason: "not-authorised", detail: "The message was refused." }),
+          };
     await this.source(msg);
     if (this.sourceFailure) {
       this.refuse(this.sourceFailure.reason, this.sourceFailure.detail);
@@ -4712,6 +4833,7 @@ export class Admission {
   refuse(reason: string, detail?: string): void {
     if (this.decided) return;
     this.outcome = "refuse";
+    this.refusal = { reason: reason as ReasonCode, detail: detail ?? reason };
     this.gate.decisionEvent(
       "refuse",
       `The message is refused (${reason}${detail ? `: ${detail}` : ""}); the core never sees it.`,

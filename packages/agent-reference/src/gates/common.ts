@@ -30,6 +30,7 @@ import type { Namer } from "../trace/packet.js";
 import type { TraceSink } from "../trace/recorder.js";
 import type { Check, TraceEventInput, TraceRef, Verdict } from "../trace/types.js";
 import type { Resolution, TrustResolver } from "../trust/resolver.js";
+import { CANDIDATE_REASONS } from "./ruled-out.js";
 
 /** The record each check returns. No check's verdict can make up for another's. */
 export interface CheckVerdict {
@@ -262,16 +263,7 @@ export function claimRequest(
   return `Required claim: ${label}. Accepted sources: ${(sources ?? []).join(", ") || "a source accepted by the trust profile"}. Accepted methods: ${rule?.methods.join(", ") || "a method accepted by the reliance profile"}.`;
 }
 
-export const CURABLE_CLAIM_FAILURES = new Set([
-  "source-unknown",
-  "source-not-authoritative",
-  "method-not-accepted",
-  "stale-data",
-  "confidence-too-low",
-  "completeness-not-established",
-  "superseded-by-better-source",
-  "representation-out-of-scope",
-]);
+export const CURABLE_CLAIM_FAILURES = CANDIDATE_REASONS;
 
 /** Core context or gate-only precedence history, retained across restarts. */
 export interface ContextItem extends AdmittedFact {
@@ -305,6 +297,22 @@ export class GateMemory {
     readonly precedenceHolds: Record<string, AdmittedFact> = {},
     readonly descriptionAddresses: ReadonlySet<string> = new Set(),
   ) {}
+  /** A copy to evaluate against: what is written to it is never held for the agent. */
+  copy(): GateMemory {
+    const copied = new GateMemory(
+      Object.fromEntries(Object.entries(this.contexts).map(([task, items]) => [task, [...items]])),
+      { ...this.identifiers },
+      { ...this.refusals },
+      { ...this.relianceHolds },
+      { ...this.relianceBindings },
+      { ...this.precedenceHolds },
+      this.descriptionAddresses,
+    );
+    for (const [id, fact] of this.facts) copied.facts.set(id, fact);
+    copied.receivingReceipt = this.receivingReceipt;
+    copied.admissionOrder = this.admissionOrder;
+    return copied;
+  }
   restoreFacts(): void {
     const revisions = new Map<string, ContextItem>();
     for (const item of Object.values(this.contexts).flat()) {

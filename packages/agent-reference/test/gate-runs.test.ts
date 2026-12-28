@@ -84,8 +84,8 @@ const event = (over: Partial<TraceEvent>): Event => ({
 });
 const out = (check: string, verdict = "pass", gateRun = 1) =>
   event({ check, verdict, gateRun } as Partial<TraceEvent>);
-const into = (check: string, verdict = "pass", gateRun = 1) =>
-  event({ part: "inbound-gate", check, verdict, gateRun } as Partial<TraceEvent>);
+const into = (check: string, verdict = "pass", gateRun = 1, reason?: string) =>
+  event({ part: "inbound-gate", check, verdict, gateRun, reason } as Partial<TraceEvent>);
 const decide = (outcome: string, over: Partial<TraceEvent> = {}) =>
   event({ kind: "decision", outcome, ...over } as Partial<TraceEvent>);
 const action = ["mandate", "recipient", "disclosure", "data-terms", "limits-approval"];
@@ -160,6 +160,29 @@ describe("the rules for a gate run", () => {
       gateRunProblems([into("authority", "fail"), into("authority", "ask-principal"), hold]),
     ).toHaveLength(1);
     expect(gateRunProblems([into("source"), into("source", "fail"), admit])).toEqual([]);
+  });
+  it("takes the hold before the ask for more, and a refusal before both (CORE-C-3a)", () => {
+    const ends = (outcome: string, ...checks: Event[]) =>
+      gateRunProblems([...checks, decide(outcome, { part: "inbound-gate" })]);
+    const hold = into("authority", "ask-principal");
+    const askMore = into("authority", "ask-more");
+    expect(ends("ask-principal", askMore, hold)).toEqual([]);
+    expect(ends("ask-principal", hold, into("fitness", "ask-more"))).toEqual([]);
+    expect(ends("ask-more", askMore)).toEqual([]);
+    expect(ends("ask-more", askMore, hold)).toHaveLength(1);
+    expect(ends("refuse", askMore, hold)).toEqual([]);
+    for (const verdict of ["fail", "indeterminate"]) {
+      const curable = into("authority", verdict, 1, "representation-out-of-scope");
+      const refused = into("authority", verdict, 1, "representation-invalid");
+      // A candidate reason says nothing about a message whose integrity did not pass.
+      const integrity = into("integrity", verdict, 1, "stale-data");
+      for (const outcome of ["ask-principal", "ask-more"]) {
+        const asked = outcome === "ask-more" ? askMore : hold;
+        expect(ends(outcome, curable, asked)).toEqual([]);
+        expect(ends(outcome, refused, asked)).toHaveLength(1);
+        expect(ends(outcome, integrity)).toHaveLength(1);
+      }
+    }
   });
   it("finds a run that starts again, goes on after its decision, or never decides", () => {
     expect(gateRunProblems([out("recipient"), out("mandate"), decide("go")])).toEqual([
