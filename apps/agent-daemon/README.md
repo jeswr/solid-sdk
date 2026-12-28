@@ -428,8 +428,8 @@ scope; no acceptance outlives it.
   delivery reuses its saved verdict only while its own basis is still retained in the ledger
   (read again on every reuse) and still holds: nothing in it blocked, and the same pin or the
   same register scope and root keys in effect, and for a register basis the actor still
-  unpinned (an operator pin, under any key, ends register reuse), its answer unexpired, and no
-  later signed answer that ends its key (see "Later answers"), also after a restart. So
+  unpinned (an operator pin, under any key, ends register reuse), its answer unexpired, and its
+  key not ended by later signed answers (see "Later answers"), also after a restart. So
   what a register-only sender told the gate is recalled for as long as the register's answer
   lasts, at most `maxAnswerSeconds`. A verdict without a
   receipt, a missing or pruned basis, or a changed one refuses `unknown-key`; the sender must
@@ -475,14 +475,19 @@ scope; no acceptance outlives it.
   Over budget, nothing is fetched or recorded and the message refuses
   `lookup-failed`; a sender whose current chain is cached goes on to the runtime's
   signature check whatever other traffic claims its identity.
-- **Later answers (TA-7):** a signed answer replaces an earlier one only within its scope: who
-  signed it, about whom and for which purpose. A `suspended` or `withdrawn` status ends every
-  answer signed no later than it. Any other answer ends the keys it no longer lists in answers
-  signed before it. What rested on them ends too: cached chains, saved admissions and reply
-  bindings, whichever key or party was asked about, and also after a restart. The signed time
-  decides, not the order of arrival: when a register sends an answer older than one the gate has,
-  the gate uses the chain it kept, or refuses the older answer as superseded. An answer that only
-  shortens a key's stated window does not shorten earlier uses of that key.
+- **Later answers (TA-7):** a signed answer replaces only its own issuer's earlier ones, about the
+  same subject and purpose, and only for the kinds of claim it covers. Another register's answer
+  about the same party changes nothing. A `suspended` or `withdrawn` status ends every answer
+  signed no later than it. Any other answer ends the keys it does not list, in answers signed no
+  later than it. When one issuer signs
+  several lists at the same second, a key counts only if all of them list it; a withdrawal of the
+  same second wins. A saved admission or reply binding ends once no claim is left behind its key,
+  whichever key or party was asked about, and also after a restart. A new message needs every kind
+  of claim the operator asked of the register, so a cached chain goes with the first claim that
+  ends. The signed time decides, not the order of arrival: when a register sends an answer older
+  than one the gate has, the gate uses the chain it kept, or refuses the older answer as
+  superseded. An answer that only shortens a key's stated window does not shorten earlier uses of
+  that key.
 - **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before
   the gate decision it supports, content-free as described for `awp gate status`. Its path
   has one step for each issuer's verified answer, with the times that issuer signed, and a
@@ -504,8 +509,8 @@ scope; no acceptance outlives it.
 
 A register-only sender's invocation is admitted, and the runtime can answer it: the reply is
 bound to the key the register lookup verified for that sender in that conversation. The
-binding ends when the register's answer or the key expires, when a later signed answer ends the
-key, or when the gate restarts, and it covers no other conversation. A saved
+binding ends when the register's answer or the key expires, when later signed answers end the
+key (see "Later answers"), or when the gate restarts, and it covers no other conversation. A saved
 reply that never left waits until its sender delivers a message in that conversation again. The document path (`resolveDeclared`) reads the kid, sender,
 party and purpose the unverified document declares, so blocks and register lookups apply
 there as they do to compact JWS, before the runtime processes the message. `awp gate status` counts verdicts as the live gate

@@ -23,7 +23,7 @@ import { A2A_BINDING, a2aRequest } from "@jeswr/agent-reference/bindings/a2a";
 import { MessageNode } from "@jeswr/agent-reference/model/message-nodes";
 import { craftSigned, signClaim } from "@jeswr/agent-reference/scenarios/common";
 import { addSourceRule, pinIssuer, saveTrust } from "@jeswr/agent-reference/setup";
-import { endsAnswer, type SignedAnswer } from "@jeswr/agent-reference/trust/signed-answers";
+import { type SignedAnswer, stillBacked } from "@jeswr/agent-reference/trust/signed-answers";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
 import { writeMessagePacket } from "@jeswr/agent-reference/wire/message-packet";
 import { randomUUID } from "crypto";
@@ -141,6 +141,11 @@ beforeEach(async () => {
   peer = fixture.peer;
 });
 
+type Statement = {
+  iat: number;
+  metadata: { answerable: { claim_types: readonly string[]; status?: string } };
+  metadata_policy?: { answerable: { claim_types: { subset_of: readonly string[] } } };
+};
 const jwks = (...xs: SigningKey[]) => ({
   keys: xs.map((k) => ({ ...k.publicJwk, kid: k.kid, alg: k.alg, use: "sig" })),
 });
@@ -1443,6 +1448,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     try {
       await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
       partyKeys = [peer.actorKey, rotated];
+      clock = new Date(START.getTime() + 1000);
       await expectAdmission(
         o,
         async () =>
@@ -2219,6 +2225,118 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
+  // One row for each later answer: who signs it, for which claims, when, and the keys it lists or
+  // `null` for a withdrawal. Body S registered the sender's key K for both claims at minute 10.
+  // `K` and `L` are the sender's keys. Each answer arrives with a message from a third key.
+  const S = { id: SUB_REGISTER, key: () => keys.sub };
+  const T = { id: "https://second-body.example/", key: () => keys.other };
+  type Later = readonly [typeof S, readonly string[], number, readonly ("K" | "L")[] | null];
+  const [A, B] = [CLAIMS[0] as string, "lender.address"];
+  it.each<[string, readonly Later[], keeps: boolean, again: string | undefined]>([
+    ["a list with K", [[S, [A, B], 20, ["K", "L"]]], true, undefined],
+    ["a list without K", [[S, [A, B], 20, ["L"]]], false, "unknown-key"],
+    ["a withdrawal", [[S, [A, B], 20, null]], false, "source-not-authoritative"],
+    // TF-4: K stays for the other claim. A new message needs every claim the operator asks for.
+    ["a list without K for one claim", [[S, [A], 20, ["L"]]], true, "unknown-key"],
+    ["a withdrawal of one claim", [[S, [A], 20, null]], true, "source-not-authoritative"],
+    [
+      "a list without K for one claim, then a withdrawal of the other",
+      [
+        [S, [A], 20, ["L"]],
+        [S, [B], 21, null],
+      ],
+      false,
+      "source-not-authoritative",
+    ],
+    ["another body's list without K", [[T, [A, B], 20, ["L"]]], true, undefined],
+    ["another body's withdrawal", [[T, [A, B], 20, null]], true, undefined],
+    [
+      "two lists of one time, one without K",
+      [
+        [S, [A, B], 20, ["K"]],
+        [S, [A, B], 20, ["L"]],
+      ],
+      false,
+      "unknown-key",
+    ],
+    [
+      "a list with K and a withdrawal of one time",
+      [
+        [S, [A, B], 20, ["K"]],
+        [S, [A, B], 20, null],
+      ],
+      false,
+      "source-not-authoritative",
+    ],
+  ])("TA-7: what is left of a key after %s", async (name, later, keeps, again) => {
+    const cases = [later, [...later].reverse()].flatMap((order) =>
+      [false, true].map((restart) => ({ order, restart })),
+    );
+    for (const [index, { order, restart }] of cases.entries()) {
+      const label = `${name}, order ${order.map(([, , , listed]) => listed).join("; ")}, restart: ${restart}`;
+      const o = { ...options(), directory: join(root, `gate-${index}`) };
+      clock = START;
+      await daemon.initGate(o);
+      await daemon.addTrustRoot({ directory: o.directory, root: rootConfig(), confirm: approve });
+      const register = { ...registerConfig(), claimTypes: [A, B] };
+      await daemon.addTrustRegister({ directory: o.directory, register, confirm: approve });
+      clock = new Date(START.getTime() + 30 * 60_000);
+      const registerFetch = vi.fn<RegisterFetch>(async () => {
+        throw new Error("unreachable fixture register");
+      });
+      const next = async ([body, claims, minute, listed]: Later) => {
+        const party = { K: peer.actorKey, L: keys.root };
+        const given = await answer({
+          sub: { id: body.id, key: body.key() },
+          partyKeys: (listed ?? ["K", "L"]).map((key) => party[key]),
+          iat: signedAtMinute(10),
+          edit: (statements) => {
+            for (const { metadata, metadata_policy } of statements as Statement[]) {
+              metadata.answerable.claim_types = [A, B];
+              if (metadata_policy) metadata_policy.answerable.claim_types.subset_of = [A, B];
+            }
+            const entry = statements[3] as Statement;
+            entry.iat = signedAtMinute(minute);
+            entry.metadata.answerable.claim_types = claims;
+            if (!listed) entry.metadata.answerable.status = "withdrawn";
+          },
+        });
+        registerFetch.mockResolvedValueOnce(given);
+      };
+      const first: Later = [S, [A, B], 10, ["K", "L"]];
+      let gate = await daemon.openGate({ ...o, registerFetch });
+      const reopen = async () => {
+        if (!restart) return;
+        await gate.close();
+        gate = await daemon.openGate({ ...o, registerFetch });
+      };
+      try {
+        await next(first);
+        const { input } = await signedInput(o);
+        await expectAdmission(o, () => gate.check(input));
+        for (const one of order) {
+          await next(one);
+          const stranger = { signer: { ...peer, actorKey: keys.attacker } };
+          expect(await gate.check((await signedInput(o, stranger)).input), label).toMatchObject({
+            outcome: "refused",
+            reason: one[3] ? "unknown-key" : "source-not-authoritative",
+          });
+          await reopen();
+        }
+        expect(await gate.check(input), `saved: ${label}`).toMatchObject({
+          outcome: keeps ? "admitted" : "refused",
+        });
+        // The first answer arrives again, with a new message from K.
+        await next(first);
+        expect(await gate.check((await signedInput(o)).input), `new: ${label}`).toMatchObject(
+          again ? { outcome: "refused", reason: again } : { outcome: "admitted" },
+        );
+      } finally {
+        await gate.close();
+      }
+    }
+  });
+
   it.each([
     "suspended",
     "withdrawn",
@@ -2850,7 +2968,7 @@ describe("the gate's trust resolver", () => {
     expect(await lookups.keySeam.resolve(jws)).toBeUndefined();
   });
 
-  it("tells the engine a key is revoked only on a signed status or a block", async () => {
+  it("tells the engine a key is revoked only on a block, and gives it any signed status", async () => {
     const o = options();
     const seam = async (register: RegisterFetch, shape: Shape = {}) => {
       const lookups = await resolverFixture({ fetch: register });
@@ -2861,7 +2979,6 @@ describe("the gate's trust resolver", () => {
     expect(await seam(() => answer({ status: "suspended" }))).toEqual({
       ok: false,
       reason: "source-not-authoritative",
-      revoked: true,
       answers: expect.any(Array),
     });
     expect(await seam(() => answer(), { actor: blocked })).toEqual({ ...refused, revoked: true });
@@ -2897,13 +3014,13 @@ describe("the gate's trust resolver", () => {
     if (!accepted?.ok) throw new Error("The fixture key was not accepted");
     const other = { signer: { ...peer, actorKey: keys.sub } };
     const ended = (answers: readonly SignedAnswer[] = []) =>
-      answers.some((one) => accepted.backing.some((used) => endsAnswer(one, used)));
+      !stillBacked(accepted.backing, answers);
     expect(ended(accepted.answers)).toBe(false);
     // The party's other key brings the news.
     for (index of [1, 2, 3]) {
       clock = new Date(clock.getTime() + 1000);
       const refused = await seam(other);
-      expect(refused).toMatchObject({ ok: false, revoked: true });
+      expect(refused).toMatchObject({ ok: false });
       expect(ended(refused?.answers)).toBe(true);
     }
     // So does an accepted answer that lists only that key.

@@ -351,7 +351,7 @@ import {
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority } from "../trust/resolver.js";
-import { type AnswerInUse, endsAnswer, type SignedAnswer } from "../trust/signed-answers.js";
+import { type AnswerInUse, type SignedAnswer, stillBacked } from "../trust/signed-answers.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
 import {
   effectAdapterParameters,
@@ -4136,11 +4136,13 @@ export class AgentRuntime {
       : this.discoveredSenders.get(JSON.stringify([conversation, actor]));
   }
 
-  /** Bind no more replies to any key that a newer signed answer withdraws or no longer lists. */
+  /** Bind no more replies to a key once newer signed answers have ended every claim behind it. */
   private forgetEndedSenders(answers: readonly SignedAnswer[]): void {
-    for (const [id, { backing }] of this.discoveredSenders)
-      if (backing?.some((used) => answers.some((answer) => endsAnswer(answer, used))))
-        this.discoveredSenders.delete(id);
+    for (const [id, key] of this.discoveredSenders) {
+      const backing = key.backing && stillBacked(key.backing, answers);
+      if (backing) this.discoveredSenders.set(id, { ...key, backing });
+      else if (key.backing) this.discoveredSenders.delete(id);
+    }
   }
 
   private recordBlockedSender(

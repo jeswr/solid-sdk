@@ -38,6 +38,9 @@ export interface FederationAnswer {
   readonly signedBy: string;
   /** The subject's keys it lists, by thumbprint, that are usable now (ID-4). */
   readonly keys: readonly string[];
+  /** The asked claims and purposes that it covers and every issuer above it allows (TA-3, TF-4). */
+  readonly claims: readonly string[];
+  readonly purposes: readonly string[];
   /** Whether its issuer was authorised to say it: it is about something the policy asks for. */
   readonly inScope: boolean;
 }
@@ -149,6 +152,8 @@ export async function verifyFederationChain(
         ...(status === undefined ? {} : { status }),
         signedBy: admitted.kid,
         keys: admitted.keys.flatMap((key) => (federationKeyCurrent(key, at) ? [key.kid] : [])),
+        claims: answered.claims,
+        purposes: answered.purposes,
         inScope:
           answered.purposes.length > 0 &&
           (answered.claims.length > 0 || policy.claimTypes.length === 0),

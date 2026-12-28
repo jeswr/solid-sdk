@@ -471,6 +471,8 @@ it("TF-5: accepts an explicit authorised status and refuses one it does not know
     status: "authorized",
     signedBy: accepted.answers[2]?.signedBy,
     keys: expect.arrayContaining([accepted.key?.kid]),
+    claims: ["mortgage.product"],
+    purposes: ["urn:purpose:residential"],
     inScope: true,
   });
   expect(await (await state("probably-fine")).check()).toMatchObject({

@@ -274,17 +274,24 @@ it("answers a sender who named no party, unless the party its key is bound to is
 });
 
 it.each([
-  ["withdraws the party", undefined, 1, 0],
-  ["no longer lists the key", ["another-key"], 1, 0],
-  ["withdrew the party before", undefined, -1, 1],
-  ["still lists the key", ["another-key", "the-key"], 1, 1],
-])("judges a bound key by the later answer, whoever's key was asked: one that %s", async (_, keys, later, sent) => {
+  ["withdraws the party", undefined, 1, ["claim-a", "claim-b"], 0],
+  ["no longer lists the key", ["another-key"], 1, ["claim-a", "claim-b"], 0],
+  ["withdrew the party before", undefined, -1, ["claim-a", "claim-b"], 1],
+  ["still lists the key", ["another-key", "the-key"], 1, ["claim-a", "claim-b"], 1],
+  ["withdraws one of its claims", undefined, 1, ["claim-a"], 1],
+  ["no longer lists the key for one of its claims", ["another-key"], 1, ["claim-a"], 1],
+])("judges a bound key by the later answer, whoever's key was asked: one that %s", async (_, keys, later, claims, sent) => {
   const f = await fixture();
   const signed = (ms = 0) => new Date(f.now().getTime() + ms).toISOString();
   const rests = (...names: string[]) => ({
     ok: true,
     key: f.key,
-    backing: names.map((name) => ({ name, issuedAt: signed(), key: "the-key" })),
+    backing: names.map((name) => ({
+      name,
+      claims: ["claim-a", "claim-b"],
+      issuedAt: signed(),
+      key: "the-key",
+    })),
   });
   f.resolve.mockResolvedValue(rests("answer:party", "answer:unit"));
   const first = await f.opened(1);
@@ -293,7 +300,7 @@ it.each([
   f.resolve.mockResolvedValue({
     ok: false,
     reason: "source-not-authoritative",
-    answers: [{ name: "answer:party", issuedAt: signed(later), ...(keys && { keys }) }],
+    answers: [{ name: "answer:party", claims, issuedAt: signed(later), ...(keys && { keys }) }],
   });
   const wire = await f.signed(4);
   const [head, body] = wire.jws.split(".");
