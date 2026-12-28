@@ -40,6 +40,7 @@
 //     unsatisfied conjunct) can rule it out; unavailable evidence cannot grant.
 
 import { safeIri } from "@jeswr/rdf-serialize";
+import { compareInstants } from "./instant.js";
 import type {
   ActiveDuty,
   Decision,
@@ -653,37 +654,12 @@ function compareTyped(
   b: string | number,
   c: OdrlConstraint,
 ): number | undefined {
-  if (isTemporal(c)) {
-    const ta = instantOf(a);
-    const tb = instantOf(b);
-    return ta === undefined || tb === undefined ? undefined : cmp3(ta, tb);
-  }
+  if (isTemporal(c)) return compareInstants(a, b);
   if (isFiniteNumber(a) && isFiniteNumber(b)) return cmp3(Number(a), Number(b));
   if (typeof b === "number" || (c.datatype !== undefined && NUMERIC_DATATYPES.has(c.datatype))) {
     return undefined;
   }
   return cmp3(String(a), String(b));
-}
-
-/** An XSD date or dateTime, with an optional timezone. */
-const XSD_INSTANT =
-  /^(-?\d{4,})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/;
-
-/**
- * The instant an XSD date or dateTime names, or `undefined`. `Date.parse` alone also
- * reads bare numbers and free-form dates, and rolls 30 February into March.
- */
-function instantOf(value: string | number): number | undefined {
-  const match = typeof value === "string" ? XSD_INSTANT.exec(value) : null;
-  if (match === null) return undefined;
-  const [year, month, day] = match.slice(1).map(Number) as [number, number, number];
-  // Day 0 of the next month is the last day of this one. setUTCFullYear, because
-  // Date.UTC reads the years 0-99 as 1900-1999.
-  const monthEnd = new Date(0);
-  monthEnd.setUTCFullYear(year, month, 0);
-  if (day > monthEnd.getUTCDate()) return undefined;
-  const instant = Date.parse(value as string);
-  return Number.isNaN(instant) ? undefined : instant;
 }
 
 /** True if the value is a number, or a non-empty string that parses to a finite number. */

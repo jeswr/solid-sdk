@@ -152,7 +152,6 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   const run = createDaemon({
     gate: { ...testRecordPort(agent, owner), check: vi.fn(), release: vi.fn() },
     workspace,
-    bindings: { direct: binding },
     accounts: [],
     lease: state.lease,
     checkpoints: state.checkpoints,
@@ -172,6 +171,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
       sync: async () => undefined,
     },
     project: vi.fn(),
+    enqueue: vi.fn(),
     gateway: { reader: { extract: vi.fn() }, proposer: { propose: vi.fn() } },
     memory: createTestMemory(),
     proposerContext: {

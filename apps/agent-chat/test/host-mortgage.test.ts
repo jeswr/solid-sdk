@@ -217,6 +217,47 @@ it("refuses an authentic face attestation for another action and keeps the curre
   expect(await approveFaceCheck(host, sign)).toEqual({ status: "approval" });
 }, 120_000);
 
+it("logs a signed answer it refuses, without applying it", async () => {
+  const { host, sign } = await session();
+  expect(await host.tools.applyForDecision(lender)).toEqual({ status: "face-check" });
+  const [ask] = host.pending();
+  if (ask?.kind !== "face-check") throw new Error("Expected a face-check question");
+  const refuse = vi.spyOn(AgentRuntime.prototype, "refuseApproval");
+  const submit = vi.spyOn(AgentRuntime.prototype, "submitApproval");
+  try {
+    const draft = host.approvalDraft(ask, "approve");
+    const other = await sign(
+      { ...draft, actionDigest: `sha-256:${"0".repeat(64)}` },
+      "awp-approval+jws",
+    );
+    expect(await host.admitFaceCheck(other)).toMatchObject({ status: "blocked" });
+    expect(refuse.mock.calls).toEqual([[other]]);
+
+    // Approving the face check needs the simulated attestation, not a plain answer.
+    const plain = await sign(draft, "awp-approval+jws");
+    expect(await host.answer(ask, plain)).toMatchObject({ reason: "assurance-insufficient" });
+    expect(refuse.mock.calls).toEqual([[other], [plain]]);
+    expect(submit).not.toHaveBeenCalled();
+    expect(host.pending()).toMatchObject([{ kind: "face-check" }]);
+    expect(await approveFaceCheck(host, sign)).toEqual({ status: "approval" });
+
+    refuse.mockClear();
+    submit.mockClear();
+    const share = approval(host);
+    const approve = await sign(host.approvalDraft(share, "approve"), "awp-approval+jws");
+    for (const answer of [approve, "not a signed answer"])
+      expect(await host.shareLess(share, answer, ["deposit.balance"])).toMatchObject({
+        status: "blocked",
+      });
+    expect(refuse.mock.calls).toEqual([[approve], ["not a signed answer"]]);
+    expect(submit).not.toHaveBeenCalled();
+    expect(approval(host).actionDigest).toBe(share.actionDigest);
+  } finally {
+    refuse.mockRestore();
+    submit.mockRestore();
+  }
+}, 60_000);
+
 it("records a signed face-check denial without releasing evidence", async () => {
   const { host, sign } = await session();
   expect(await host.tools.applyForDecision(lender)).toEqual({ status: "face-check" });

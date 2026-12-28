@@ -60,9 +60,14 @@ describe("AgentHost prepared cache", () => {
       ...common,
     ]);
     const a = await openAgent(root, "alice", () => new Date(NOW));
-    const h = new AgentHost(a, () => new Date(NOW));
+    expect(new AgentHost(a, () => new Date(NOW)).preparedCacheLimit).toBe(MAX_PREPARED_CACHE);
+    // Every proposal saves the whole growing state, so filling the default bound of 200 took a
+    // sixth of the pilot suite's test time. A small bound evicts more and, below the page size,
+    // also makes one listed page larger than the cache.
+    const limit = 10;
+    const h = new AgentHost(a, () => new Date(NOW), limit);
     hosts.push(h);
-    const total = MAX_PREPARED_CACHE + 20;
+    const total = 30;
     for (let i = 0; i < total; i++)
       await h.call(() =>
         h.runOperation("propose_meeting", {
@@ -71,17 +76,17 @@ describe("AgentHost prepared cache", () => {
           windowEnd: "2026-10-20T17:00:00Z",
         }),
       );
-    expect(h.preparedCacheSize).toBeLessThanOrEqual(MAX_PREPARED_CACHE);
+    expect(h.preparedCacheSize).toBe(limit);
     // Page through everything: evicted entries are re-prepared from the durable outbox.
     const seen = new Set<string>();
     let cursor: string | undefined;
     for (let pages = 0; pages < 20; pages++) {
-      const page = await h.call(() => h.listOutbound({ ...(cursor ? { cursor } : {}), limit: 50 }));
+      const page = await h.call(() => h.listOutbound({ ...(cursor ? { cursor } : {}), limit: 20 }));
       for (const o of page.outbound as { id: string }[]) seen.add(o.id);
-      expect(h.preparedCacheSize).toBeLessThanOrEqual(MAX_PREPARED_CACHE);
+      expect(h.preparedCacheSize).toBeLessThanOrEqual(limit);
       cursor = page.nextCursor as string | undefined;
       if (!cursor) break;
     }
     expect(seen.size).toBe(total);
-  }, 900_000);
+  });
 });
