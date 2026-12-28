@@ -5,6 +5,8 @@
  */
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
 import ts from "typescript";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { fileURLToPath } from "url";
@@ -74,7 +76,7 @@ describe("the kinds of record entry", () => {
   });
 
   it("are the ones in the committed records too", () => {
-    const linked = `${root}traces/linked`;
+    const linked = join(root, "traces", "linked");
     const found = new Set<string>();
     for (const file of readdirSync(linked))
       for (const [, type] of readFileSync(`${linked}/${file}`, "utf8").matchAll(
