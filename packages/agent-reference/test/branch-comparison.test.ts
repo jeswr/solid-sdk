@@ -158,22 +158,42 @@ it("witnesses a decision-only refusal for the exact agent and reason", () => {
   expect(witnessedDecision({ events: [{ ...refuse, outcome: "stop" }] }, witness)).toBeUndefined();
 });
 
-it("witnesses a principal's denial without a deciding check, and no other unexplained stop", () => {
+it("witnesses a stop for a denial only after the principal denied that exact action", () => {
   const witness = { outcome: "stop", reason: "approval-denied" };
+  const actionDigest = "sha-256:denied";
+  const reply: TraceEvent = {
+    seq: 2,
+    step: 1,
+    kind: "principal-reply",
+    agent: "agent",
+    part: "principal",
+    actionDigest,
+    approvalDecision: "deny",
+    caption: "",
+  };
   const denial: TraceEvent = {
-    ...accepted(2, "admit"),
+    ...accepted(3, "admit"),
     part: "outbound-gate",
     outcome: "stop",
     reason: witness.reason,
+    actionDigest,
   };
-  expect(witnessedDecision({ events: [denial] }, witness, "agent")).toBe(denial);
+  const found = (events: TraceEvent[], as = witness) => witnessedDecision({ events }, as, "agent");
+  expect(found([reply, denial])).toBe(denial);
+  expect(found([denial])).toBeUndefined();
+  expect(found([{ ...reply, approvalDecision: "approve" }, denial])).toBeUndefined();
+  expect(found([{ ...reply, agent: "another-agent" }, denial])).toBeUndefined();
+  expect(found([{ ...reply, actionDigest: "sha-256:other" }, denial])).toBeUndefined();
+  expect(found([denial, { ...reply, seq: 4 }])).toBeUndefined();
   expect(
-    witnessedDecision({ events: [{ ...denial, part: "inbound-gate" }] }, witness),
+    found([
+      { ...reply, actionDigest: undefined },
+      { ...denial, actionDigest: undefined },
+    ]),
   ).toBeUndefined();
+  expect(found([reply, { ...denial, part: "inbound-gate" }])).toBeUndefined();
   const other = { ...denial, reason: "limit-exceeded" };
-  expect(
-    witnessedDecision({ events: [other] }, { ...witness, reason: other.reason }),
-  ).toBeUndefined();
+  expect(found([reply, other], { ...witness, reason: other.reason })).toBeUndefined();
 });
 
 const refusedId = "urn:statement:refused";

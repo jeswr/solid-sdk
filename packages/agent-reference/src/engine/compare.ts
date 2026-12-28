@@ -273,11 +273,20 @@ export function witnessedDecision(
           ((witness.outcome === "refuse" &&
             decision.part === "inbound-gate" &&
             decision.outcome === "refuse") ||
-            // The principal's signed denial: no check decides it.
+            // No check decides a denial, so the principal's own answer about this action must show.
             (witness.outcome === "stop" &&
               witness.reason === "approval-denied" &&
               decision.part === "outbound-gate" &&
-              decision.outcome === "stop"))
+              decision.outcome === "stop" &&
+              run.events.some(
+                (reply) =>
+                  reply.kind === "principal-reply" &&
+                  reply.approvalDecision === "deny" &&
+                  reply.seq < decision.seq &&
+                  reply.agent === decision.agent &&
+                  reply.actionDigest !== undefined &&
+                  reply.actionDigest === decision.actionDigest,
+              )))
         : witnessCheck(run, decision, witness)) &&
       (witness.outcome !== "go" ||
         decision.outcome !== "admit" ||
