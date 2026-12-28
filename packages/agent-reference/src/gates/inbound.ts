@@ -332,7 +332,9 @@ const discoveryFailure = (reason: ReasonCode): string =>
       ? "The register asked for the sender's key does not vouch for the sender."
       : reason === "status-withdrawn"
         ? "The delegation behind the sender's key has been withdrawn."
-        : "The resolved identity document does not match the independently signed key commitment.";
+        : reason === "unknown-key"
+          ? "No current entry was found for the sender's key."
+          : "The resolved identity document does not match the independently signed key commitment.";
 
 type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
 

@@ -118,10 +118,11 @@ it("requires explicit registered-role evidence even with a matching own-list ent
   expect(roleOf(lender, "2026-11-20T12:01:00Z")).toBe("not-accepted");
 });
 
-// Only the lookup that failed changed: `unknown-key` was already a fail, and is the control.
+// The verdict changed only for the lookup that failed. `unknown-key` was already a fail, and is a
+// control for that; its explanation is its own (TA-9).
 it.each([
   ["lookup-failed", "indeterminate", /lookup could not be completed/],
-  ["unknown-key", "fail", /does not match/],
+  ["unknown-key", "fail", /No current entry was found/],
   ["source-not-authoritative", "fail", /does not vouch for the sender/],
   ["status-withdrawn", "fail", /delegation .* has been withdrawn/],
 ] as const)("records a sender lookup that ends in %s as %s and refuses the message", async (reason, verdict, detail) => {
