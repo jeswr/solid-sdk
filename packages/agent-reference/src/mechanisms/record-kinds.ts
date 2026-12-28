@@ -10,9 +10,10 @@
  * - `sometimes`: the same kind is written inside and outside a conversation. An agent under a
  *   record policy names the conversation when there is one, so an entry without one belongs to
  *   none. One written before there was a policy is treated as `conversation`.
- * - `arrival`: something from outside caused it, before or without being let into a
- *   conversation. It is kept with every conversation it could belong to and carries none on.
- *   Otherwise a sender that was never admitted could stop anything from being removed.
+ * - `arrival`: something from outside caused it, and its conversation was not known, because it
+ *   was still being examined or was never let in. It is kept with every conversation it could
+ *   belong to and carries none on. Otherwise a sender that was never admitted could stop
+ *   anything from being removed.
  * - `none`: it is about the agent itself, or a service that has no conversations wrote it.
  *
  * `test/record-kinds.test.ts` fails when the code writes a kind that is not listed here.
@@ -112,7 +113,6 @@ const KINDS: Readonly<Record<RecordKind, readonly string[]>> = {
     "joint-message",
     "origin-fetch",
     "original-reference-read",
-    "payment-agreement-proofs-verified",
     "payment-receipt-recorded",
     "pod-store",
     "proof-derivation",
@@ -134,6 +134,7 @@ const KINDS: Readonly<Record<RecordKind, readonly string[]>> = {
     "gate-check",
     "gate-decision",
     "mapping-original",
+    "payment-agreement-proofs-verified",
     "precedence-unresolved",
     "public-access-served",
     "rejection",

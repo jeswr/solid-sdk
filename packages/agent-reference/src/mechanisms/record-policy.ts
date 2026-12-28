@@ -195,6 +195,7 @@ const DIGEST_LINKS = [
   "wireDigest",
   "requestDigest",
   "protectedObject",
+  "originalDigest",
 ];
 const DIGEST = /^sha-256:[0-9a-f]{64}$/;
 
@@ -209,9 +210,12 @@ function conversationOf({ conversation, action }: LedgerEntry["record"]): string
 }
 
 function digestLinks(record: LedgerEntry["record"]): string[] {
-  return DIGEST_LINKS.map((key) => record[key]).filter(
-    (value): value is string => typeof value === "string" && DIGEST.test(value),
-  );
+  const { statement } = record as { statement?: { originalDigest?: unknown } };
+  return [
+    ...DIGEST_LINKS.map((key) => record[key]),
+    // The gate builds the statement of a reading, which names what was read.
+    record.type === "reading" ? statement?.originalDigest : undefined,
+  ].filter((value): value is string => typeof value === "string" && DIGEST.test(value));
 }
 
 /**
@@ -472,7 +476,7 @@ interface Span {
   last: number;
   /** The time of the last entry shown to be in the conversation. */
   lastAt: number;
-  closedAt?: number;
+  closedAt?: number | undefined;
 }
 
 /**
@@ -530,6 +534,15 @@ function placeEntries(
     }
     return [...placed];
   });
+}
+
+/** The conversations each entry is shown to belong to, in the order of the entries. */
+export function entryConversations(
+  entries: readonly LedgerEntry[],
+  checkpoint?: LedgerEntry,
+): (readonly string[])[] {
+  const { named } = statedLengths(entries, undefined, checkpoint);
+  return placeEntries(entries, new RecordedAgreements(entries), named);
 }
 
 /**
@@ -691,6 +704,8 @@ export function recordPeriods(
         if (span) span.lastAt = Math.max(span.lastAt, own);
       } else if (span) {
         span.last = index;
+        // A message let in after the closing opens the conversation again.
+        if (record.type === "message-in") span.closedAt = undefined;
         span.lastAt = Math.max(span.lastAt, own);
       } else spans.set(conversation, { first: index, last: index, lastAt: own });
     }

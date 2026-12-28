@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import {
+  entryConversations,
   openFiledRanges,
   publishedRecordPolicy,
   recordPeriods,
@@ -329,21 +330,31 @@ describe("a claim filed before the agent stated a policy", () => {
     const sam = await filedUnder01();
     const { ledger, advance } = sam;
     expect(recordsOf(ledger.entries(), "record-range-filed")).toEqual([]);
-    await sam.reopen({ recordPolicy });
+    const { forum, request } = required(
+      recordsOf(ledger.entries(), "authorisation-decision").flatMap(({ record }) => {
+        const { recipient, parameters } = record.action as {
+          recipient: string;
+          parameters: { request?: string };
+        };
+        return parameters.request ? [{ forum: recipient, request: parameters.request }] : [];
+      })[0],
+    );
+    const earlierClaims = [{ forum, request }];
+    await expect(sam.reopen({ recordPolicy })).rejects.toThrow("earlierClaims");
+    await sam.reopen({ recordPolicy, earlierClaims });
     const [range, ...others] = openFiledRanges(ledger.entries());
     expect(others).toEqual([]);
-    const activity = required(range).activity;
     const filed = required(recordsOf(ledger.entries(), "record-range-filed")[0]).record;
-    expect(ledger.entries().find(({ record }) => record.id === activity)?.record.type).toBe(
-      "activity",
-    );
+    expect(filed).toMatchObject({ forum, case: decodeCompactPayload(request).id });
+    const entry = required(recordsOf(ledger.entries(), "record-range-filed")[0]);
+    expect(recordEntryFrom(recordEntryDataset(entry), recordGraphIri(entry.hash))).toEqual(entry);
     const segment = ledger
       .entries()
       .filter(({ seq }) => seq > required(range).from && seq <= required(range).through)
       .filter(({ record }) => record.conversation === filed.conversation);
     expect(segment.length).toBeGreaterThan(0);
     advance(400);
-    const later = await sam.reopen({ recordPolicy: { period: "P31D" } });
+    const later = await sam.reopen({ recordPolicy: { period: "P31D" }, earlierClaims });
     await later.removeExpiredRecord();
     expect(recordsOf(ledger.entries(), "record-range-filed")).toHaveLength(1);
     for (const entry of segment) expect(ledger.entries()).toContainEqual(entry);
@@ -355,12 +366,22 @@ describe("a claim filed before the agent stated a policy", () => {
 });
 
 describe("an entry about a conversation", () => {
+  // Some name it by the digest of a message, an action or content that another entry places.
+  const Placed = new Set([
+    "approval",
+    "approval-refused",
+    "duty-created",
+    "item-received",
+    "reading",
+  ]);
   it.each([
     "pay-an-invoice",
     "fee-dispute",
     "erasure-request",
     "mortgage-main",
     "record-policy",
+    "contract-wording",
+    "mortgage-stopped",
   ])("names it, in every record of %s", async (id) => {
     const { runtimes } = await observe(
       (scenario) => {
@@ -378,6 +399,14 @@ describe("an entry about a conversation", () => {
         period.unnamed ? [entries[at]?.record] : [],
       );
       expect(unnamed).toEqual([]);
+      const conversations = entryConversations(entries);
+      const unplaced = entries.flatMap(({ record }, at) =>
+        !conversations[at]?.length &&
+        (Placed.has(record.type) || record.gate === "outbound-gate" || record.outcome === "refuse")
+          ? [record]
+          : [],
+      );
+      expect(unplaced).toEqual([]);
     }
   }, 120_000);
 });

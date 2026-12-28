@@ -8,7 +8,6 @@ import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { factProvenance } from "../src/gates/common.js";
-import { filingsBeforePolicy } from "../src/mechanisms/record-filings.js";
 import { recordPeriods } from "../src/mechanisms/record-policy.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../src/model/store/record.js";
@@ -23,6 +22,7 @@ import {
   keptPoint,
   type LedgerEntry,
   type LedgerHead,
+  type LedgerRecord,
   MemoryLedger,
   verifyLedger,
   verifyLedgerRange,
@@ -799,27 +799,98 @@ describe("a claim's ranges", () => {
     expect(closings().map(({ record }) => record)).toMatchObject([{ decision: own.digest }]);
   });
 
-  it("stop the agent from stating a policy while one made earlier can't be read", async () => {
-    const jws = (claims: object) =>
-      [{ alg: "ES256" }, claims, {}]
-        .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
-        .join(".");
-    const made = (claims: object, sent = true) => {
-      const ledger = new MemoryLedger();
-      const action = { recipient: range.forum, parameters: { request: jws(claims) } };
-      ledger.append({ type: "authorisation-decision", outcome: "permit", action } as never, START);
-      const type = sent ? "activity" : "gate-check";
-      ledger.append({ type, id: range.activity }, START);
-      return ledger;
-    };
-    const claim = { type: "ForumClaim", id: range.case };
-    const { make } = await controlsFixture();
-    await expect(make({ ledger: made(claim), recordPolicy })).rejects.toThrow("can't be read");
-    // Without a policy the record's content is no obstacle, as before.
-    await expect(make({ ledger: made(claim) })).rejects.toThrow("no proof of its principal");
-    // Nothing was filed, or it was no filing.
-    expect(filingsBeforePolicy(made(claim, false).entries())).toEqual([]);
-    expect(filingsBeforePolicy(made({ type: "Other" }).entries())).toEqual([]);
+  const token = (claims: object) =>
+    [{ alg: "ES256" }, claims, {}]
+      .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+      .join(".");
+  const claimOf = (actor: string, through: number) =>
+    token({
+      type: "ForumClaim",
+      id: range.case,
+      actor,
+      party: sender.party,
+      respondent: "urn:party:other",
+      conversation: range.conversation,
+      allegation: "records-differ",
+      at: START,
+      segment: token({
+        type: "RecordSegment",
+        actor,
+        party: sender.party,
+        conversation: range.conversation,
+        terminal: { seq: through, hash: digestOf("x"), receipt: "x" },
+        entries: [],
+        messages: [],
+      }),
+    });
+  // What a handler that copies a peer's input into an action's parameters makes the gate write.
+  const copied = (request: string) => [
+    {
+      type: "authorisation-decision",
+      outcome: "permit",
+      action: { recipient: range.forum, parameters: { request } },
+    } as LedgerRecord,
+    { type: "activity", id: range.activity },
+  ];
+  const forged = [token({ type: "ForumClaim", id: range.case }), claimOf(sender.actor, 1_000_000)];
+
+  it("are never read from a request that a peer had copied into an action", async () => {
+    const open = fileLedger({ segmentMaxEntries: 1 });
+    const f = await kept(open());
+    const ledger = open();
+    const runtime = await f.make({ ledger, recordPolicy });
+    for (const record of forged.flatMap(copied)) ledger.append(record, f.now().toISOString());
+    await f.start(runtime);
+    const count = ledger.entries().length;
+    // Until the statement that first gave the policy is gone, and after it.
+    for (const days of [0, 31, 31]) {
+      f.advance(days * DAY);
+      const last = open();
+      const again = await f.make({ ledger: last, recordPolicy });
+      for (const record of forged.flatMap(copied)) last.append(record, f.now().toISOString());
+      await f.start(again);
+      await again.removeExpiredRecord();
+      expect(last.entries().some(({ record }) => record.type === "record-range-filed")).toBe(false);
+    }
+    expect(required(open().entries()[0]).seq).toBeGreaterThan(count);
+  });
+
+  it("have to be listed by the host when a policy is first stated over a record", async () => {
+    const f = await controlsFixture();
+    const ledger = new MemoryLedger();
+    await f.start(await f.make({ ledger }));
+    await expect(f.make({ ledger, recordPolicy })).rejects.toThrow("earlierClaims");
+    // The list is the host's own, so one that can't be read or is another's is its mistake.
+    for (const request of forged)
+      await expect(
+        f.make({ ledger, recordPolicy, earlierClaims: [{ forum: range.forum, request }] }),
+      ).rejects.toThrow();
+    await f.start(await f.make({ ledger, recordPolicy, earlierClaims: [] }));
+    await f.make({ ledger, recordPolicy });
+  });
+
+  it("are entered once from the host's list, and not again when their range is gone", async () => {
+    const f = await controlsFixture();
+    const ledger = new MemoryLedger({ segmentMaxEntries: 1 });
+    await f.start(await f.make({ ledger }));
+    const earlierClaims = [{ forum: range.forum, request: claimOf("urn:agent:receiver", 3) }];
+    const open = async () => f.make({ ledger, recordPolicy, earlierClaims });
+    const filed = () =>
+      ledger.entries().filter(({ record }) => record.type === "record-range-filed");
+    let runtime = await open();
+    await f.start(runtime);
+    runtime = await open();
+    await f.start(runtime);
+    expect(filed()).toHaveLength(1);
+    f.advance(400 * DAY);
+    expect((await runtime.removeExpiredRecord()).entries).toBe(0);
+    await runtime.recordClaimClosed(range.forum, range.case, "It was settled by letter.");
+    f.advance(31 * DAY);
+    await runtime.removeExpiredRecord();
+    expect(filed()).toEqual([]);
+    runtime = await open();
+    await f.start(runtime);
+    expect(filed()).toEqual([]);
   });
 
   it("can be let go on the operator's word that the claim is closed", async () => {

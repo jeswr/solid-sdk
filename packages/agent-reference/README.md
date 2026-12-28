@@ -546,9 +546,13 @@ Some things keep entries for longer, and the host can end most of them:
   the entries that name it, and is ended by that name.
 - A conversation without a closing entry is taken as closed at its last entry once the period
   has passed. `closeConversation` closes one at once, and its entries' period then runs from
-  there. It takes no further message.
+  there. It takes no further message until the state drops it, as it drops old closed
+  conversations. A message let in under the same name after that opens it again, and its
+  period runs from its last entry.
 - A range filed with a forum is held until the forum's own admitted decision on that claim,
-  whether or not the decision settles who was at fault. If the filing is `not-executed`, no
+  whether or not the decision settles who was at fault. The reference forum decides a case once
+  and its decision statement has no way to say that it is interim, so every decision is final.
+  If the filing is `not-executed`, no
   claim stands behind it and the agent releases the range. An adapter that files with a forum
   must therefore report `not-executed` only when the forum took no claim. After any other
   outcome a claim may exist, so the range stays held. If the forum refused the claim without a
@@ -564,8 +568,12 @@ What to know before turning this on:
 - Don't go back to a version of this package from before the option. That version still opens
   the ledger until it holds an entry or a kept point of a kind the version doesn't know, and
   until then it prunes by count, which deletes entries before their period ends.
-- Claims filed before the option was first used are found in the record and their ranges are
-  held. If such a filing can't be read, the agent doesn't open with the option.
+- The record does not show which claims were filed before the option was first used. So the
+  first time an agent with an existing record is opened with it, the host has to pass
+  `earlierClaims`: the signed claims and answers it filed with a forum that are still open, or
+  an empty list. Without the list the agent doesn't open. The ranges are then held like any
+  other. A claim left out is not held, so check with each forum first. The list can stay in the
+  options, and a claim the record already shows is not entered again.
 - Periods are measured on the agent's clock. A clock set forward can remove entries early, so
   use an authenticated time source. An entry dated after the clock's time, even a single one
   written while the clock was wrong, stops all removal until that date.
@@ -579,7 +587,9 @@ What to know before turning this on:
   `ctx.record` refuses the types that only the gate writes, and it names the conversation it was
   called in. An agreement's name inside a peer's content holds nothing.
 - `src/mechanisms/record-kinds.ts` says for each type of entry whether it belongs to a
-  conversation. An entry that should name its conversation and doesn't, which records written
+  conversation. Some name it by the digest of a message, an action or content that another entry
+  places. One written while a message was still being examined names none, is kept as long as
+  the conversations it could belong to, and extends none. An entry that should name its conversation and doesn't, which records written
   before the option contain, is kept with every conversation it could belong to. A test fails
   for a new type of entry until it is classified there.
 - Removing entries from a record with a `recordMirror` is refused. The record policy of

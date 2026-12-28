@@ -238,7 +238,7 @@ import {
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
 import { auditReleases } from "../mechanisms/record-audit.js";
-import { filedRequest, filingsBeforePolicy } from "../mechanisms/record-filings.js";
+import { type EarlierClaim, earlierRange, filedRequest } from "../mechanisms/record-filings.js";
 import { isGateOwned } from "../mechanisms/record-kinds.js";
 import {
   agreementNamedIn,
@@ -504,6 +504,13 @@ export interface AgentRuntimeOptions {
    * states a policy keeps to it and publishes it again, also when this is left out.
    */
   readonly recordPolicy?: RecordPolicyOptions;
+  /**
+   * The claims and answers this agent filed with a forum before its record stated a policy, and
+   * that are still open. Their ranges are held from the first statement on. It must be given,
+   * if only as an empty list, when a policy is first stated over a record that has entries: only
+   * the host knows what it filed. One the record already shows is not entered again.
+   */
+  readonly earlierClaims?: readonly EarlierClaim[];
   /** Keep the principal's question in the private checkpoint with the held action. */
   readonly retainApprovalPrompts?: boolean;
   /**
@@ -778,7 +785,7 @@ export class AgentRuntime {
   private readonly ledger: EvidenceLedger;
   private readonly recordPolicy: RecordPolicy | undefined;
   /** Claims filed before the policy was stated, whose ranges are still to be recorded. */
-  private earlierFilings: ReturnType<typeof filingsBeforePolicy> = [];
+  private readonly earlierRanges: ReturnType<typeof earlierRange>[] = [];
   private filedRanges?: readonly FiledRange[];
   private readonly clock: () => Date;
   /** The writer may advance the checkpoint only when it opened at the saved head. */
@@ -951,9 +958,19 @@ export class AgentRuntime {
       // A mirrored copy has a period of its own, set by the principal (`pod-mirror` 0.2).
       if (options.gates?.recordMirror)
         throw new Error("A record policy for a mirrored record is not supported");
+      if (
+        !options.earlierClaims &&
+        this.ledger.entries().length > 0 &&
+        !this.ledger.statesRecordPolicy?.()
+      )
+        throw new Error(
+          "List the open claims already filed in earlierClaims, or an empty list, to state a record policy over this record",
+        );
       this.ledger.keepByPolicy(this.recordPolicy);
     } else this.recordPolicy = this.ledger.statedRecordPolicy?.();
-    if (this.recordPolicy) this.earlierFilings = filingsBeforePolicy(this.ledger.entries());
+    if (this.recordPolicy)
+      for (const claim of options.earlierClaims ?? [])
+        this.earlierRanges.push(earlierRange(claim, options.identity.actor));
     this.clock = options.now ?? (() => new Date());
     const idSource = options.newId ?? newUrn;
     this.newId = () => this.registerIdentifier(idSource());
@@ -5671,6 +5688,7 @@ export class AgentRuntime {
   /**
    * Release the ranges of each claim whose forum has decided it, by its own admitted decision.
    * A forum decides a claim once, so that closes it whether or not it settles who was at fault.
+   * The decision statement has no way to say that it is interim, so every one is final.
    */
   private closeFiledClaims(): void {
     if (!this.keepsRecordByPolicy()) return;
@@ -5721,7 +5739,8 @@ export class AgentRuntime {
 
   /**
    * Close a conversation on the operator's instruction. The period of its entries then runs from
-   * here instead of from its last entry, and it takes no further message.
+   * here instead of from its last entry. It takes no further message while the state still holds
+   * it; a message admitted after that opens it again.
    */
   closeConversation(conversation: Iri, reason: string): Promise<void> {
     return this.exclusive(async () => {
@@ -10364,11 +10383,12 @@ export class AgentRuntime {
     this.options.gates?.sink?.emit({ part: "record", kind: "record", reason, caption });
   }
 
-  private dutyExecutor() {
+  /** With a conversation, what the executor records was asked for in it. */
+  private dutyExecutor(conversation?: Iri) {
     return new DutyExecutor(
       this.state.duties,
       () => this.now(),
-      (r) => this.record(r),
+      (r) => this.record({ ...r, ...this.inConversation(conversation) }),
     );
   }
 
@@ -10560,7 +10580,7 @@ export class AgentRuntime {
     const subject = String(message.body.input.subject);
     const items = message.body.input.items as string[];
     const parts: JsonObject[] = items.map((item) => ({ item, outcome: "done" }));
-    parts.push(...this.dutyExecutor().inform(subject, items, message.id));
+    parts.push(...this.dutyExecutor(message.conversation).inform(subject, items, message.id));
     this.erasePayloads(new Set(items), message.conversation);
     this.persist();
     return { subject, parts };
@@ -11714,6 +11734,11 @@ export class AgentRuntime {
       consent: grant.consent,
     });
     this.setDomain(`${key}:${taskId}`, true, taskId);
+  }
+
+  /** The action a refused approval was for, which places the entry in its conversation. */
+  private refusedAction({ actionDigest }: { actionDigest: string }): { actionDigest?: string } {
+    return this.keepsRecordByPolicy() ? { actionDigest } : {};
   }
 
   /**
@@ -13312,7 +13337,13 @@ export class AgentRuntime {
       this.record(verified.verification);
       const reason = verified.ok ? "approval-mismatch" : "approval-denied";
       if (verified.ok)
-        this.record({ type: "approval-refused", reason, id: verified.approval.id, at: this.now() });
+        this.record({
+          type: "approval-refused",
+          reason,
+          id: verified.approval.id,
+          ...this.refusedAction(verified.approval),
+          at: this.now(),
+        });
       this.persist();
       return this.result("rejected", { reason, outbound: [] });
     });
@@ -13550,7 +13581,13 @@ export class AgentRuntime {
           outbound: [],
         });
       }
-      this.record({ type: "approval-refused", reason, id: check.approval.id, at: this.now() });
+      this.record({
+        type: "approval-refused",
+        reason,
+        id: check.approval.id,
+        ...this.refusedAction(check.approval),
+        at: this.now(),
+      });
       this.persist();
       if (reason === "stopped-by-principal")
         this.options.gates?.sink?.emit({
@@ -15865,8 +15902,22 @@ export class AgentRuntime {
       this.appendImplementation(this.#implementation);
       this.#implementationPending = false;
     }
-    for (const filed of this.earlierFilings.splice(0))
-      this.recordFiling({ type: "record-range-filed", ...filed, at: this.now() });
+    if (!this.earlierRanges.length) return;
+    const entries = this.ledger.entries();
+    const shown = new Set(
+      entries.flatMap(({ record }) =>
+        record.type === "record-range-filed" && record.producer !== "core"
+          ? [canonicalJson([record.forum, record.case, record.segment] as Json)]
+          : [],
+      ),
+    );
+    // A range that was removed was let go of first.
+    for (const range of this.earlierRanges.splice(0))
+      if (
+        range.through >= (entries[0]?.seq ?? 0) &&
+        !shown.has(canonicalJson([range.forum, range.case, range.segment]))
+      )
+        this.recordFiling({ type: "record-range-filed", ...range, at: this.now() });
   }
 
   /**

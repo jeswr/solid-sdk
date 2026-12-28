@@ -278,6 +278,7 @@ const formerlyUntypedPayloads = {
     fields: {
       id: iri("recordIdentifier"),
       reason: { ...reason, optional: false },
+      actionDigest: text("actionDigest", true),
       at,
     },
   },
@@ -463,7 +464,8 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
     fields: {
       case: iri(ANS + "forumCase"),
       forum: iri(ANS + "forum"),
-      activity: iri(ANS + "filingActivity"),
+      // Absent for a claim filed before the agent stated a policy.
+      activity: iri(ANS + "filingActivity", true),
       conversation: iri("conversation"),
       from: field("integer", ANS + "rangeFrom"),
       through: field("integer", ANS + "rangeThrough"),
