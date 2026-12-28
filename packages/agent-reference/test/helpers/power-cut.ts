@@ -108,6 +108,8 @@ export async function powerCut(now: () => Date) {
     nextOpen(when: (state: RuntimeState) => boolean) {
       nextCut = when;
     },
+    /** Cut now. */
+    cut,
     isCut: () => dead,
     rows: () => required(ledger).entries(),
     mirrored: () => required(pod).count,

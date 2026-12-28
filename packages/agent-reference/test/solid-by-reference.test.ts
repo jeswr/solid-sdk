@@ -4,6 +4,8 @@
 
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { AclResource } from "@solid/object";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { AsyncResource } from "async_hooks";
 import { readFileSync } from "fs";
 import { DataFactory } from "n3";
 import { beforeAll, expect, it, vi } from "vitest";
@@ -21,6 +23,7 @@ import {
   isAccessPointer,
   signAccessPointer,
 } from "../src/mechanisms/access-pointer.js";
+import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { accessDocument } from "../src/model/solid-storage.js";
 import { testKey } from "../src/reference/keys.js";
 import {
@@ -952,6 +955,108 @@ it.each([
       expect(reopened["state"].pendingPodGrants).toEqual({});
     } finally {
       snapshots.mockRestore();
+    }
+  },
+  300_000,
+);
+
+it.each([
+  ["gives false", "record-unavailable"],
+  ["throws", "record-unavailable"],
+  ["gives false and recovers", undefined],
+  ["waits for a stop", "stopped-by-principal"],
+  ["gives false and recovers after a stop", "stopped-by-principal"],
+] as const)(
+  "ends a delivery in one decision when a mirror write %s (CORE-OUT-9a)",
+  async (how, reason) => {
+    /** Lose the mirror write with this number, and give the number of writes. */
+    const attempt = async (failing: number) => {
+      let fixture: Fixture | undefined;
+      let from = 0;
+      let writes = 0;
+      let stopping: Promise<unknown> | undefined;
+      const path = await run(
+        async (input) => {
+          if (input.step.id !== "consent") return;
+          fixture = input;
+          from = records(input, "sam-agent").length;
+          const sender = input.runtimes.get("sam-agent")!;
+          const at = sender["now"]();
+          const instruction = await signPrincipalInstruction(
+            await testKey("engine/sam-agent/owner"),
+            {
+              type: "PrincipalInstruction",
+              action: "stop",
+              sequence: 1,
+              issuer: sender.identity.party!,
+              actor: sender.identity.actor,
+              issuedAt: at,
+              validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+            },
+          );
+          // The stop comes from outside the step that is waiting.
+          const stop = AsyncResource.bind(async () => {
+            stopping = sender.stop(instruction);
+            await vi.waitFor(() => expect(sender["stopped"]).toBe(true));
+          });
+          Object.assign(sender["outbound"]["deps"].gate, {
+            recordMirror: {
+              flush: async () => {
+                if (++writes !== failing) return true;
+                if (how === "throws") throw new Error("Fictional mirror failure");
+                if (how !== "waits for a stop") return false;
+                await stop();
+                return true;
+              },
+              ...(how.includes("recovers") && {
+                recover: async () => {
+                  if (how.endsWith("stop")) await stop();
+                },
+                maxWaitMs: 60_000,
+              }),
+            },
+          });
+        },
+        { stopAfter: "consent" },
+      );
+      await stopping;
+      const sender = fixture!.runtimes.get("sam-agent")!;
+      const events = path.trace!.events.filter(
+        ({ agent, part }) => agent === "sams-agent" && part === "outbound-gate",
+      );
+      const rows = records(fixture!, "sam-agent");
+      return {
+        writes,
+        problems: gateRunProblems(path.trace!.events),
+        decision: events.findLast(({ kind }) => kind === "decision"),
+        decisions: events.filter(({ kind }) => kind === "decision").length,
+        recorded: rows.filter(
+          ({ type, gate }) => type === "gate-decision" && gate === "outbound-gate",
+        ).length,
+        delivered: rows.slice(from).some((r) => r.type === "message-out" && r.kind === "deliver"),
+        queued: Object.values(sender["state"].outbox).filter(({ message }) =>
+          message?.evidence?.some(isAccessPointer),
+        ).length,
+        grants: Object.keys(sender["state"].pendingPodGrants).length,
+        open: (await acl(fixture!.pod)).includes(lender),
+      };
+    };
+    const whole = await attempt(0);
+    const sent = { queued: 1, delivered: true, open: true };
+    expect(whole).toMatchObject({ ...sent, problems: [], decision: { outcome: "go" } });
+    // The delivery makes the last three writes: one after its checks, two after the access opens.
+    for (let failing = whole.writes - 2; failing <= whole.writes; failing++) {
+      const { decision, ...found } = await attempt(failing);
+      expect.soft(found, `write ${failing}`).toMatchObject({
+        ...(reason ? { queued: 0, delivered: false, open: false } : sent),
+        grants: 0,
+        problems: [],
+        decisions: whole.decisions,
+        recorded: whole.recorded,
+      });
+      expect
+        .soft(decision, `write ${failing}`)
+        .toMatchObject(reason ? { outcome: "stop", reason } : { outcome: "go" });
     }
   },
   300_000,
