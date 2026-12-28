@@ -54,7 +54,7 @@ export interface ProjectedReason {
   /** The outcome the code explains, or `reply` for the code a message sent carries. */
   readonly at: string;
   readonly code: string;
-  /** Codes of the questions this run's checks show as not established for the subject. */
+  /** Codes of the questions the latest checks of the subject show as not established. */
   readonly notEstablished: readonly string[];
 }
 
@@ -73,6 +73,8 @@ export const PROJECTION_GAPS = [
   "unplaced-decision",
   /** A message was received and the trace has no outcome for it. */
   "no-outcome",
+  /** An outcome or a reply that has to explain itself carries no reason code. */
+  "no-reason",
 ] as const;
 export type ProjectionGapKind = (typeof PROJECTION_GAPS)[number];
 
@@ -125,7 +127,7 @@ interface Subject {
   open: boolean;
   approvals: { rule?: string; reply?: "approve" | "deny" }[];
   readonly reasons: Omit<ProjectedReason, "subject">[];
-  readonly notEstablished: Set<string>;
+  notEstablished: Set<string>;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -156,7 +158,8 @@ export function projectCore(
   const sent: { key: SubjectKey; event: TraceEvent }[] = [];
   const received: { subject: Subject; event: TraceEvent }[] = [];
   const actions = new Map<string, Subject[]>();
-  /** Codes not established since the last decision, per agent, gate and run of the gate. */
+  /** Codes not established since the last decision, per agent, gate and run of the gate. A run
+   * whose checks all passed has an empty list. */
   const checks = new Map<string, string[]>();
   /** The last subject held for a person, per agent. */
   const held = new Map<string, Subject>();
@@ -177,7 +180,9 @@ export function projectCore(
   };
   const decide = (subject: Subject, event: TraceEvent) => {
     const run = `${event.agent} ${event.part} ${event.gateRun}`;
-    for (const code of checks.get(run) ?? []) subject.notEstablished.add(code);
+    // A renewed evaluation establishes everything again, so its checks replace earlier ones.
+    const latest = checks.get(run);
+    if (latest) subject.notEstablished = new Set(latest);
     checks.delete(run);
     if (event.outcome === "ask-principal") {
       held.set(event.agent, subject);
@@ -211,10 +216,10 @@ export function projectCore(
 
   for (const event of trace.events) {
     if (event.kind === "check") {
-      if (event.reason && event.verdict !== "pass" && event.verdict !== "not-applicable") {
-        const run = `${event.agent} ${event.part} ${event.gateRun}`;
-        checks.set(run, [...(checks.get(run) ?? []), event.reason]);
-      }
+      const run = `${event.agent} ${event.part} ${event.gateRun}`;
+      const open = event.verdict !== "pass" && event.verdict !== "not-applicable";
+      const codes = checks.get(run) ?? [];
+      checks.set(run, event.reason && open ? [...codes, event.reason] : codes);
     } else if (event.kind === "message-out" && event.packet) {
       const key = position(event.agent, "sent");
       sent.push({ key, event });
@@ -267,7 +272,8 @@ export function projectCore(
         held.get(event.agent);
       const approval = subject?.approvals.at(-1);
       if (approval) approval.reply = event.approvalDecision;
-      // The answer itself is what shows the approval as not given.
+      // The answer decides whether the approval was given.
+      subject?.notEstablished.delete("approval-required");
       if (event.approvalDecision === "deny") subject?.notEstablished.add("approval-denied");
     }
   }
@@ -352,20 +358,26 @@ export function projectCore(
     if (subject.open) gaps.push({ gap: "hold-open", subject: subject.key });
     else if (subject.outcome.length === 0) gaps.push({ gap: "no-outcome", subject: subject.key });
     for (const _ of subject.approvals) gaps.push({ gap: "approval-content", subject: subject.key });
+    const explained = subject.outcome.filter((at) => at !== "admit" && at !== "go").length;
+    if (subject.reasons.length < explained) gaps.push({ gap: "no-reason", subject: subject.key });
     for (const reason of subject.reasons) reasons.push({ subject: subject.key, ...reason });
   }
   for (const { key, event } of sent) {
-    const code = replyReason(event);
-    if (code === undefined) continue;
-    // What the agent had not established for the message it answers, and for anything it then
-    // tried to do about it before it replied.
-    const from =
-      received.findLast(
-        (r) => r.event.packet?.id === answered(event) && r.event.agent === event.agent,
-      )?.subject.first ?? 0;
-    const notEstablished = subjects
-      .filter((s) => s.agent === event.agent && s.first >= from && s.first < event.seq)
-      .flatMap((s) => [...s.notEstablished]);
+    if (!REASONED_REPLIES.has(event.packet?.kind ?? "")) continue;
+    const code = bodyOf(event)?.reason;
+    if (typeof code !== "string") {
+      gaps.push({ gap: "no-reason", subject: key });
+      continue;
+    }
+    // What the agent had not established for the message it answers, and for any action it then
+    // tried before it replied. A reply that answers no message it received has neither.
+    const about = received.findLast(
+      (r) => r.event.packet?.id === answered(event) && r.event.agent === event.agent,
+    )?.subject;
+    const tried = about
+      ? acted.filter((s) => s.agent === event.agent && s.first > about.first && s.first < event.seq)
+      : [];
+    const notEstablished = [about, ...tried].flatMap((s) => [...(s?.notEstablished ?? [])]);
     reasons.push({ subject: key, at: "reply", code, notEstablished: [...new Set(notEstablished)] });
   }
 
@@ -393,12 +405,6 @@ function bodyOf(event: TraceEvent): JsonObject | undefined {
   const raw = event.packet?.layers.content.raw;
   if (!isObject(raw)) return undefined;
   return isObject(raw.body) ? raw.body : raw;
-}
-
-function replyReason(event: TraceEvent): string | undefined {
-  if (!REASONED_REPLIES.has(event.packet?.kind ?? "")) return undefined;
-  const reason = bodyOf(event)?.reason;
-  return typeof reason === "string" ? reason : undefined;
 }
 
 /** `conformance/core-permitted-reasons.json`. */

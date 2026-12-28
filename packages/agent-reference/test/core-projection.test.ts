@@ -119,9 +119,93 @@ describe("projectCore", () => {
         subject: "ada#action-1",
         at: "stop",
         code: "approval-denied",
-        notEstablished: ["approval-required", "approval-denied"],
+        notEstablished: ["approval-denied"],
       },
     ]);
+  });
+
+  it("judges a renewed evaluation by its own checks", () => {
+    const check = { ...ada, kind: "check", verdict: "ask-principal", reason: "approval-required" };
+    const reply = {
+      agent: "ada",
+      part: "principal",
+      kind: "principal-reply",
+      actionDigest: "sha-256:x",
+    };
+    const stop = { ...hold, gateRun: 2, outcome: "stop", reason: "approval-required" };
+    const last = (events: object[]) => project(events).reasons.at(-1)?.notEstablished;
+    const asked = [
+      { ...check, gateRun: 1 },
+      { ...hold, gateRun: 1, reason: "approval-required" },
+    ];
+    // The approval was given, so its absence no longer explains anything.
+    const given = [...asked, { ...reply, approvalDecision: "approve" }];
+    expect(last([...given, stop])).toEqual([]);
+    const passed = { ...ada, kind: "check", gateRun: 2, verdict: "pass", reason: "within-limits" };
+    expect(last([...given, passed, stop])).toEqual([]);
+    // A new check can find it missing again, such as when it has expired.
+    expect(last([...given, { ...check, gateRun: 2 }, stop])).toEqual(["approval-required"]);
+  });
+
+  it("reports a refusal, a stop or a reply that gives no reason", () => {
+    const { gaps } = project([
+      {
+        agent: "shop",
+        part: "transport",
+        kind: "message-in",
+        gateRun: 1,
+        packet: packet("urn:m:1", "propose", {}),
+      },
+      { ...shop, kind: "decision", gateRun: 1, messageId: "urn:m:1", outcome: "refuse" },
+      {
+        agent: "shop",
+        part: "transport",
+        kind: "message-out",
+        packet: packet("urn:m:2", "refuse", {
+          header: { inReplyTo: "urn:m:1" },
+          content: { ref: "urn:m:1" },
+        }),
+      },
+      { ...hold, outcome: "stop" },
+    ]);
+    expect(gaps.filter((g) => g.gap === "no-reason").map((g) => g.subject)).toEqual([
+      "shop#received-1",
+      "ada#action-1",
+      "shop#sent-1",
+    ]);
+  });
+
+  it("takes the reason of a reply only from the message it answers", () => {
+    const received = (id: string, gateRun: number, reason: string) => [
+      {
+        agent: "shop",
+        part: "transport",
+        kind: "message-in",
+        gateRun,
+        packet: packet(id, "propose", {}),
+      },
+      { ...shop, kind: "check", gateRun, messageId: id, verdict: "fail", reason },
+      { ...shop, kind: "decision", gateRun, messageId: id, outcome: "refuse", reason },
+    ];
+    const reply = (inReplyTo?: string) => ({
+      agent: "shop",
+      part: "transport",
+      kind: "message-out",
+      packet: packet("urn:m:9", "refuse", {
+        header: inReplyTo ? { inReplyTo } : {},
+        content: { reason: "stale-data" },
+      }),
+    });
+    const shown = (inReplyTo?: string) =>
+      project([
+        ...received("urn:m:1", 1, "bad-signature"),
+        ...received("urn:m:2", 2, "stale-data"),
+        reply(inReplyTo),
+      ]).reasons.at(-1)?.notEstablished;
+    expect(shown("urn:m:2")).toEqual(["stale-data"]);
+    expect(shown("urn:m:1")).toEqual(["bad-signature"]);
+    expect(shown("urn:m:404")).toEqual([]);
+    expect(shown()).toEqual([]);
   });
 
   it("reads an outbound ask-more as stop, and reports a hold nobody answered", () => {
