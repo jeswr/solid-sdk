@@ -813,6 +813,10 @@ export class AgentRuntime {
   }> = [];
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
   private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
+  /** Trace events of rows that are written together, until the last of them is written. */
+  private writtenTogether?: (() => void)[];
+  /** The error of the last row that could not be written. */
+  private lostWrite?: unknown;
   private readonly newId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
@@ -1084,6 +1088,34 @@ export class AgentRuntime {
             "The action waited until the record could be written. It is now evaluated again from the start.",
         });
       },
+      together: (write: () => void) => {
+        this.writing(() => this.ensureRecordWritable());
+        const head = this.ledger.head?.();
+        const part = "outbound-gate";
+        const run = { ...gateRuns[part], verdicts: [...gateRuns[part].verdicts] };
+        const checks = [...(recordChecks[part] ?? [])];
+        const wait = waited;
+        const trace: (() => void)[] = [];
+        this.writtenTogether = trace;
+        try {
+          write();
+        } catch (error) {
+          gateRuns[part] = run;
+          recordChecks[part] = checks;
+          waited = wait;
+          try {
+            if (head) this.ledger.takeBack?.(head);
+          } catch {
+            // The file cannot be changed now. The ledger takes the rows back before the next one.
+          }
+          throw error;
+        } finally {
+          this.writtenTogether = undefined;
+        }
+        const held = this.releasePublication?.trace;
+        if (held) held.push(...trace);
+        else for (const present of trace) present();
+      },
       emit: (
         event: import("../trace/types.js").TraceEventInput,
         observation?: import("../trace/recorder.js").TraceObservation,
@@ -1209,7 +1241,7 @@ export class AgentRuntime {
               check: event.check,
               verdict: event.verdict,
             };
-            if (event.verdict === "fail") this.recordEnding(check);
+            if (event.verdict !== "pass") this.recordEnding(check);
             else this.record(check);
             checks.push({
               digest: digestOf(check),
@@ -1275,7 +1307,8 @@ export class AgentRuntime {
             originalSink.observePayloads ? observation : undefined,
           );
         };
-        if (publication) publication.trace.push(present);
+        const held = this.writtenTogether ?? publication?.trace;
+        if (held) held.push(present);
         else present();
       },
     };
@@ -15780,7 +15813,7 @@ export class AgentRuntime {
     };
     // After a wait for the record the release starts again, so this attempt has no decision.
     const failureOf = (error: unknown): ReleaseFailure => ({
-      reason: error instanceof RecordRecovered ? "record-unavailable" : "execution-failed",
+      reason: error instanceof RecordRecovered ? "record-unavailable" : this.failureReason(error),
     });
     const prepareRelease: typeof stageRelease = async (finish, pointers) => {
       try {
@@ -16521,8 +16554,27 @@ export class AgentRuntime {
   }
 
   private record<T extends LedgerRecord>(record: T): LedgerEntry {
-    this.ensureRecordWritable();
-    return this.appendSealedRecord(jointLogView(record), this.now(), this.#implementation.digest);
+    return this.writing(() => {
+      this.ensureRecordWritable();
+      return this.appendSealedRecord(jointLogView(record), this.now(), this.#implementation.digest);
+    });
+  }
+
+  private writing<T>(write: () => T): T {
+    try {
+      return write();
+    } catch (error) {
+      this.lostWrite = error;
+      throw error;
+    }
+  }
+
+  /** Why a release that failed ends. A row that cannot be written is no verdict (CORE-OUT-9a). */
+  private failureReason(cause: unknown): string {
+    if (cause instanceof MessageReleaseError && cause.result.reason) return cause.result.reason;
+    return cause !== undefined && cause === this.lostWrite
+      ? "record-unavailable"
+      : "execution-failed";
   }
 
   /**
@@ -16542,9 +16594,8 @@ export class AgentRuntime {
    * run whose release failed or was given up before the gate decided. A decided run stays as it is.
    */
   private endUnfinishedRun(subject: string, cause: unknown): void {
-    const reason = cause instanceof MessageReleaseError ? cause.result.reason : undefined;
     try {
-      this.outbound.stopUnfinished(subject, reason ?? "execution-failed", true);
+      this.outbound.stopUnfinished(subject, this.failureReason(cause), true);
     } catch {
       // The record cannot be written at all. Report what failed first.
     }

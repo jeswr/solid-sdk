@@ -1073,7 +1073,7 @@ it.each([
             ]),
         ...(failing === "message-out" ? [{ type: "item-release-aborted", message: id, item }] : []),
         { type: "message-release-aborted", id },
-      ].map((record) => expect.objectContaining({ ...record, reason: "execution-failed" })),
+      ].map((record) => expect.objectContaining({ ...record, reason: "record-unavailable" })),
     ),
   );
   expect(records(f)).not.toContainEqual(
@@ -1442,9 +1442,17 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
   type Row = { type: string; verdict?: string; outcome?: string };
   const kind = ({ type, verdict, outcome }: Row) => [type, verdict, outcome].join(" ");
   const reasons = {
-    nothing: /^(execution-failed|evidence-invalid)$/,
+    nothing: /^(record-unavailable|evidence-invalid)$/,
     "a stop": /^stopped-by-principal$/,
     "the end of the mandate": /^(mandate-invalid|not-authorised)$/,
+  };
+  /** The most verdicts that one outbound run has from a check. */
+  const mostVerdicts = (written: readonly object[], check: string) => {
+    const runs = new Map<unknown, number>();
+    for (const row of written as readonly Record<string, unknown>[])
+      if ((row.part ?? row.gate) === "outbound-gate" && row.check === check)
+        runs.set(row.gateRun, (runs.get(row.gateRun) ?? 0) + 1);
+    return Math.max(0, ...runs.values());
   };
   let beforeSigning: (() => Promise<void>) | undefined;
   beforeEach(() => {
@@ -1539,6 +1547,9 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
         .map(({ outcome }) => outcome),
       queued: Object.keys(f.runtime["state"].outbox).length - queued,
       problems: gateRunProblems(f.trace.events()),
+      accountability: Math.max(
+        ...[events, rows].map((written) => mostVerdicts(written, "evidence")),
+      ),
       stoppedRows: rows.filter(({ type }) => type === "action-stopped").length,
     };
   }
@@ -1555,6 +1566,7 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
     const whole = await attempt(release);
     const outcome = event === "nothing" ? "go" : "stop";
     expect(whole).toMatchObject({ decisions: [outcome], recorded: [outcome], problems: [] });
+    expect(whole.accountability).toBe(1);
     if (event !== "nothing") expect(whole.reason).toMatch(reasons[event]);
     // Until the event arrives, a release writes the rows of one that nothing disturbs.
     const plain =
@@ -1573,6 +1585,7 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
         expect.soft(reason, name).toMatch(reasons[event]);
       }
       expect.soft(problems, name).toEqual([]);
+      expect.soft(found.accountability, name).toBeLessThan(2);
       expect.soft(stoppedRows, name).toBe(event === "a stop" ? 1 : 0);
     }
   }, 300_000);
@@ -1602,6 +1615,7 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
       expect.soft(decisions, name).toEqual(recorded);
       expect.soft(queued, name).toBe(goes ? 1 : 0);
       expect.soft(problems, name).toEqual([]);
+      expect.soft(found.accountability, name).toBeLessThan(2);
       expect.soft(stoppedRows, name).toBe(arrives && event === "a stop" ? 1 : 0);
       if (goes) continue;
       // Without its record the action cannot go on, whatever else has ended.
@@ -1734,15 +1748,13 @@ it.each([
   const writeAhead = required(
     entries.find(({ record }) => record.type === "message-release-intended" && record.id === id),
   );
-  const signing = required(
-    entries.find(
-      ({ seq, record }) =>
-        seq > writeAhead.seq &&
-        record.type === "gate-check" &&
-        record.gate === "outbound-gate" &&
-        record.check === "evidence" &&
-        record.verdict === "pass",
-    ),
+  const signing = entries.find(
+    ({ seq, record }) =>
+      seq > writeAhead.seq &&
+      record.type === "gate-check" &&
+      record.gate === "outbound-gate" &&
+      record.check === "evidence" &&
+      record.verdict === "pass",
   );
   const reserved = required(
     entries.find(({ record }) => record.type === "payment-reserved" && record.releaseId === id),
@@ -1756,7 +1768,7 @@ it.each([
     to: { actor: sender.actor, party: sender.party },
   });
   const after = f.store.load();
-  const expectedMirrorEntries = [writeAhead, signing, reserved, transfer];
+  const expectedMirrorEntries = [writeAhead, reserved, transfer];
   const delivery = entries.find(({ record }) => record.type === "message-out" && record.id === id);
   if (recovers) {
     released(result, evidence);
@@ -1771,7 +1783,9 @@ it.each([
     expect(delivered.record).toEqual({ ...writeAhead.record, type: "message-out" });
     expect(queuedAtDelivery).toEqual([false]);
     expect(await pod.flush()).toBe(true);
-    expectedMirrorEntries.push(delivered);
+    // The accountability check passes with the decision, after the last write it depends on.
+    expect(required(signing).seq).toBeGreaterThan(delivered.seq);
+    expectedMirrorEntries.push(delivered, required(signing));
     expect(Object.keys(after.paymentReservations)).toEqual([id]);
     expect(after.conversations[releaseConversation]?.phase).toBe("invoked");
     expect(f.runtime.undeliveredOutbound().filter((outbound) => outbound.id === id)).toHaveLength(
@@ -1785,6 +1799,7 @@ it.each([
     });
     expect(carriage).toEqual([]);
     expect(delivery).toBeUndefined();
+    expect(signing).toBeUndefined();
     expect(queuedAtDelivery).toEqual([]);
     expect(f.trace.events()).not.toContainEqual(
       expect.objectContaining({ kind: "decision", outcome: "go", messageId: id }),

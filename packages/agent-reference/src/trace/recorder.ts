@@ -72,6 +72,8 @@ export interface TraceSink {
   runOpen?(gate: "inbound-gate" | "outbound-gate", orSuspended?: boolean): boolean;
   /** An evaluation ends without a decision, because its action waited for the record (CORE-OUT-9a). */
   suspendRun?(gate: "outbound-gate", wait: RecordWait): void;
+  /** Record what `write` emits as one: if a part of it cannot be written, none of it was given. */
+  together?(write: () => void): void;
   emit(event: TraceEventInput, observation?: TraceObservation): void;
 }
 
