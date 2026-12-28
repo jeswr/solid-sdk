@@ -8,7 +8,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { expect, it, vi } from "vitest";
-import { digestOf } from "../src/core/canonical.js";
+import { canonicalJson, digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { GateMemory } from "../src/gates/common.js";
@@ -477,7 +477,8 @@ it("runs the generic outbound checks and preserves the held payment and its exac
     rule: { id: "urn:rule:spend:0" },
     chat: {
       who: "agent",
-      text: "May I pay 600 GBP to Merchant for Test service? Your limit is 500 GBP per payment and 2000 GBP per calendar month.",
+      // The bank adapter gets exactly these parameters, so the question shows them (CORE-OUT-7).
+      text: `May I pay 600 GBP to Merchant for Test service? Your limit is 500 GBP per payment and 2000 GBP per calendar month. Parameters: ${canonicalJson(intent.parameters)}`,
     },
   });
   expect(f.effects()).toBe(1);

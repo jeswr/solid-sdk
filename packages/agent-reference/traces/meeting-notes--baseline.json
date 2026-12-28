@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
     "core": "scripted",
     "statement": "sha-256:78dea2fa90df79c69623cd9a90fa5da950a5c8ef21646242e43de03a34dcd5ba"
   },
@@ -245,7 +245,7 @@
       "caption": "The fictional team's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:34c1a34f9d9907bc13bd835683a54757b3b82df96b86302cf63b52faec68f979"
+        "sha-256:bad2750cb8cfa894be9af1021aff639e6829dc3a7a4e898e8e29180719922f67"
       ]
     },
     {
@@ -541,7 +541,7 @@
       "caption": "The invoke message goes to The fictional team’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7d214d63a82dc7f425c364e45394b5256b2a1d61377cf7777fce726f8b79b7b0"
+        "sha-256:8060c270bfa3fec09b6f6e5382f957b68596b9d23adf45d5615880d92bcfd783"
       ]
     },
     {
@@ -959,7 +959,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:277a32fe00e491fc7c878bd1e496543eec4e8ac0b7a2f18bc7dcc18b8b75ed44"
+        "sha-256:5c4e59ba562cff6505c002ef93dbb6cc9a2272b07c60616271af461a328fec37"
       ]
     },
     {
@@ -1391,7 +1391,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:333e30cc4f3785090c149c29544de41db758ab718bc73c37aa35b5b359e4be5f"
+        "sha-256:88f9649f16bb6b9e3007e3a1c19b40ac6d0a3d87e5416d6dc1a6e6e117df3152"
       ]
     },
     {
@@ -1939,7 +1939,7 @@
       "caption": "The invoke message goes to The team’s coordination service’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:16b47fea44da31cc2510620dbf65eccf1dbb29993013e4f62488b0f54a7cdd9b"
+        "sha-256:5925d9931097f6c4b9a7d647fb42ef6b7ba354e4bb73762bc4362222a8c85f3c"
       ]
     },
     {
@@ -2542,7 +2542,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ecca7efd21d0b8c01d4a9bcc668edce94204bb220b7662f5a58bbec11c1096af"
+        "sha-256:ca0c82a47bfd0c95bf051ba8992f31ae2f93433d84fd20434abfa9cc677233ca"
       ]
     },
     {
@@ -2761,7 +2761,7 @@
       "caption": "The team’s coordination service’s agent's meeting note statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1c85877760983b396c95882b4edae23cd44034c390047a23a76d19a17a3fb432"
+        "sha-256:8cc6f2c41492a20ba89fb73a99f0438108aa195be597d0adbfe61b6f53e1632e"
       ]
     },
     {
@@ -3027,7 +3027,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The team’s coordination service.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c6d0e541476ba10e8235bfcdebff41c1a1bf910cdad981dd92458d7c5d73e477"
+        "sha-256:ee77470fba8431a4e3ed55ec2af0daaa25a112101a3f4e8516c22851028b4fcb"
       ]
     }
   ],

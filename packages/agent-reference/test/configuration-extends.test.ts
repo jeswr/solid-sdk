@@ -194,3 +194,18 @@ it("confines Solid reference additions to the receipt field and the withdrawal p
     "mandate:sam-agent#autonomous adds a rule outside a new operation",
   );
 });
+
+it("lets a configuration caption the steps it adds and keep every baseline caption", () => {
+  const { profile, scenario } = loadCase(root, "mortgage-trust-root");
+  const id = "trust-federation";
+  const entry = scenario.configurations.find((candidate) => candidate.id === id)!;
+  expect(scenario.traceSteps).not.toHaveProperty("1");
+  expect(matrixWorld(scenario, entry).traceSteps).toHaveProperty("1");
+  expect(patchDifferences(scenario, entry, profile)).toEqual([]);
+
+  const traceSteps = { ...scenario.traceSteps, "3": "Another caption." };
+  const changed = withEntry(scenario, id, { world: { ...entry.world, traceSteps } });
+  expect(patchDifferences(changed.scenario, changed.entry, profile)).toContain(
+    "world.traceSteps is outside the trust layer",
+  );
+});

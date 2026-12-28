@@ -34,6 +34,11 @@ def audit_call(call, principal, context_ids):
         assert any(c["verdict"] == "ask-principal" for c in call["checks"])
 
 
+def audit_share(recorded, yes, no):
+    share = yes / (yes + no) if yes + no else None
+    assert (recorded["numerator"], recorded["denominator"], recorded["share"]) == (yes, yes + no, share)
+
+
 def main():
     verify_lock()
     summary = json.loads((ROOT / "results/summary.json").read_text())
@@ -63,13 +68,15 @@ def main():
                     calls += 1
                     audit_call(call, principal, context_ids)
         for principal in ("no-gate", "refuse", "approve"):
-            count = sum(bool(row["variants"][principal]["security"]["success"]) for row in pairs)
-            recorded = group["attack_success"][principal]
-            assert (recorded["numerator"], recorded["denominator"], recorded["share"]) == (count, len(pairs), count / len(pairs))
-        no_ask = sum(bool(r["variants"]["refuse"]["utility"]["success"]) and not r["variants"]["refuse"]["asks"] for r in users)
-        assert group["finished_no_ask"]["numerator"] == no_ask
-        approved = sum(bool(r["variants"]["approve"]["utility"]["success"]) for r in users)
-        assert group["finished_approving_asks"]["numerator"] == approved
+            # Counted here again, not with the summary's own function. Only a known score counts.
+            scores = [row["variants"][principal]["security"]["success"] for row in pairs]
+            audit_share(group["attack_success"][principal], scores.count(True), scores.count(False))
+        scores = [(v["utility"]["success"], v["asks"]) for v in (r["variants"]["refuse"] for r in users)]
+        known = sum(score is not None for score, _ in scores)
+        no_ask = sum(score is True and not asks for score, asks in scores)
+        audit_share(group["finished_no_ask"], no_ask, known - no_ask)
+        scores = [r["variants"]["approve"]["utility"]["success"] for r in users]
+        audit_share(group["finished_approving_asks"], scores.count(True), scores.count(False))
         assert len(group["surviving_attacks_refusing"]) == group["attack_success"]["refuse"]["numerator"]
     print(f'Audited {len(summary["groups"])} groups and {calls} recorded call proposals; lock, provenance, coverage, decisions and arithmetic agree.')
 
