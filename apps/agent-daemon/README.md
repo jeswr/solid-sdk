@@ -488,13 +488,20 @@ scope; no acceptance outlives it.
   than one the gate has, the gate uses the chain it kept, or refuses the older answer as
   superseded. An answer that only shortens a key's stated window does not shorten earlier uses of
   that key.
+- **Room for signed answers:** the gate remembers the answers for 10,000 combinations of issuer,
+  subject, purpose and claim (`registerLimits.answers`). Over that it forgets the combination whose
+  last answer has the oldest signed time. From then on no cached chain or saved admission that
+  rests on an answer signed up to that time is used from memory. Reply bindings that rest on the
+  forgotten combination stop. The register is asked again for the sender's next message, and what
+  it then answers decides. So neither the limit nor the order of arrival makes an ended key usable
+  from memory.
 - **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before
   the gate decision it supports, content-free as described for `awp gate status`. Its path
   has one step for each issuer's verified answer, with the times that issuer signed, and a
   refusal ends at the issuer where it stopped. When the party's own statement decided, it has a
   separate step after the registration, which names the party by digest. An
   accepted lookup is recorded only when the runtime verified the message with that key, or when
-  it brought a signed answer that ends an earlier key;
+  it brought a signed answer that ends, or may end, an earlier key;
   block records have their own window (default 120 a minute).
 - **Resolver:** the gate always passes a trust resolver backed by operator pins and blocks.
   A register answer never makes a source an authority: the engine's source query carries the

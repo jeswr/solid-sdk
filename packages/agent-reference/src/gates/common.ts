@@ -634,7 +634,10 @@ export interface GateContext {
           readonly key: import("../mechanisms/trust.js").PinnedKey;
           /** The signed answers this key rests on. */
           readonly backing?: readonly AnswerInUse[];
-          /** Every signed answer the directory verified for this. It may end earlier keys. */
+          /**
+           * Every signed answer the directory verified for this. It may end earlier keys. An answer
+           * the directory has to forget is among them too, without keys: what rests on it stops.
+           */
           readonly answers?: readonly SignedAnswer[];
         }
       | {

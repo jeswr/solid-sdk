@@ -1252,6 +1252,7 @@ export async function readGateStatus(directory: string): Promise<GateStatus> {
     identity: stored.identity,
     now: () => new Date(),
   });
+  lookups.restore(checkpointed);
   return gateStatus(
     trustedVerdicts(fileVerdicts(stored.dir), { entries: () => checkpointed }, lookups),
     ledger,

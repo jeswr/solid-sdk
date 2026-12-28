@@ -129,17 +129,86 @@ it("ends a claim for the whole chain, whichever link it ends in", () => {
   expect(stillBacked(chain, [without("S", "A"), without("R", "B")])).toBeUndefined();
 });
 
-it("drops the oldest scopes over its limit, except withdrawn ones", () => {
-  const seen = new SignedAnswers(2);
-  for (const row of [
-    ["S", ["A"], "P", 1, null],
-    ["S", ["B"], "P", 1, ["K"]],
-    ["S", ["C"], "P", 1, ["K"]],
-  ] as const)
-    seen.add(signed(row));
-  expect(["A", "B", "C"].map((claim) => !!seen.latest("S for P", claim))).toEqual([
-    true,
-    false,
-    true,
+it("keeps a claim that never needed the link that ended", () => {
+  // S carries only A. R carries A, which also passes through S, and B, which does not.
+  const chain = [
+    { ...inUse, claims: ["A"] },
+    { ...inUse, name: "R for P", key: "S's key" },
+  ];
+  const without = (issuer: string, claim: string) => signed([issuer, [claim], "P", 20, null]);
+  const left = (...answers: SignedAnswer[]) =>
+    stillBacked(chain, answers)?.map(({ name, claims }) => [name, ...claims]);
+  expect(left(without("S", "A"))).toEqual([["R for P", "B"]]);
+  expect(left(without("R", "A"))).toEqual([["R for P", "B"]]);
+  expect(left(without("R", "B"))).toEqual([
+    ["S for P", "A"],
+    ["R for P", "A"],
   ]);
+  expect(left(without("S", "A"), without("R", "B"))).toBeUndefined();
+  // S does not speak for B in this chain.
+  expect(left(without("S", "B"))).toEqual([
+    ["S for P", "A"],
+    ["R for P", "A", "B"],
+  ]);
+});
+
+/** All that a memory of this size can be asked afterwards, for K in answers signed at any time. */
+function verdicts(rows: readonly Row[], limit: number) {
+  const seen = new SignedAnswers(limit);
+  // One link for each claim, as the memory may keep one and forget the other.
+  const uses = [5, 10, 15, 20, 25].flatMap((minute) =>
+    ["S for P", "T for P"].flatMap((name) =>
+      all.map((claim) => ({ name, claims: [claim], issuedAt: at(minute), key: "K" })),
+    ),
+  );
+  const lost = new Set<string>();
+  for (const row of rows)
+    for (const { name, claims } of seen.add(signed(row)))
+      for (const claim of claims) lost.add(`${name}: ${claim}`);
+  return {
+    seen,
+    lost,
+    state: uses.map((used) => ({
+      ...used,
+      ends: seen.ends(used).length > 0,
+      usable: seen.left([used]) !== undefined,
+      latest: seen.latest(used.name, used.claims[0] as string),
+    })),
+  };
+}
+
+it("gives one result at its limit, whatever the order of arrival", () => {
+  // The first list covers A and B. The later one is about B.
+  const rows: Row[] = [
+    ["S", all, "P", 10, ["K"]],
+    ["S", ["B"], "P", 20, ["L"]],
+  ];
+  for (const order of orders(rows)) {
+    const { seen, lost } = verdicts(order, 1);
+    expect(seen.ends(inUse)).toEqual(["B"]);
+    // The answer on A was forgotten, so K is not used for A from memory either.
+    expect(seen.left([inUse])).toBeUndefined();
+    expect([...lost]).toEqual(["S for P: A"]);
+    // With room for both, A stays.
+    expect(verdicts(order, 2).seen.left([inUse])?.[0]?.claims).toEqual(["A"]);
+  }
+});
+
+it("never uses a key from memory after an answer that ended it was forgotten", () => {
+  const rows: Row[] = [
+    ["S", ["A"], "P", 10, ["K"]],
+    ["S", ["A"], "P", 15, ["L"]],
+    ["S", ["A"], "P", 25, ["K", "L"]],
+    ["T", all, "P", 20, ["K"]],
+    ["T", ["A"], "P", 5, null],
+    ["S", ["B"], "P", 20, ["K"]],
+  ];
+  const full = verdicts(rows, 100).state;
+  for (const limit of [1, 2, 3, 4]) {
+    const { state: first } = verdicts(rows, limit);
+    for (const order of orders(rows)) expect(verdicts(order, limit).state).toEqual(first);
+    // Forgetting only takes away: what may be used is also usable with a full memory.
+    for (const [i, { usable }] of first.entries())
+      if (usable) expect(full[i]?.usable, `limit ${limit}, use ${i}`).toBe(true);
+  }
 });

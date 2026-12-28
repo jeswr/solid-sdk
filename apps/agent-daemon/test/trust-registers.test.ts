@@ -2337,6 +2337,118 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
+  // At the limit the gate remembers the root's and the register's own statements and two scopes
+  // about parties. Everything about the first sender is older than what is said about the second,
+  // so it is forgotten, whichever arrives first.
+  it.each([
+    [false],
+    [true],
+  ])("TA-7: looks a sender up again once answers about it are forgotten (restart: %s)", async (restart) => {
+    const second = {
+      signer: { ...peer, actorKey: keys.other },
+      actor: "https://second-lender.example/agent#id",
+    };
+    const stranger = { signer: { ...peer, actorKey: keys.attacker } };
+    const about = (minute: number, partyKeys: SigningKey[], party?: string) =>
+      answer({
+        party,
+        partyKeys,
+        iat: signedAtMinute(minute),
+        edit: ([root, delegation]) => {
+          for (const statement of [root, delegation])
+            (statement as Statement).iat = signedAtMinute(25);
+        },
+      });
+    const listed = () => about(10, [peer.actorKey, keys.sub]);
+    const ended = async (check: (shape: Shape) => Promise<daemon.GateVerdict>, next: Next) => {
+      next(await about(15, [keys.sub]));
+      expect(await check(stranger)).toMatchObject({ outcome: "refused", reason: "unknown-key" });
+    };
+    const crowded = async (check: (shape: Shape) => Promise<daemon.GateVerdict>, next: Next) => {
+      next(await about(20, [keys.other], second.actor));
+      expect(await check(second)).toMatchObject({ outcome: "admitted" });
+    };
+    type Next = (given: readonly string[]) => void;
+    const orders = [[ended, crowded], [crowded, ended], [crowded]];
+    for (const [answers, again] of [
+      [4, ["admitted", "admitted", "admitted"]],
+      // Control: with room for every answer, the later list decides in both orders.
+      [100, ["refused", "refused", "admitted"]],
+    ] as const)
+      for (const [index, steps] of orders.entries()) {
+        const label = `room for ${answers}, order ${index}`;
+        const o = { ...options(), directory: join(root, `gate-${answers}-${index}`) };
+        clock = START;
+        await configure(o);
+        clock = new Date(START.getTime() + 30 * 60_000);
+        const registerFetch = vi.fn<RegisterFetch>(async () => {
+          throw new Error("unreachable fixture register");
+        });
+        const open = () =>
+          daemon.openGate({ ...o, registerFetch, registerLimits: { answers, perParty: 20 } });
+        let gate = await open();
+        const reopen = async () => {
+          if (!restart) return;
+          await gate.close();
+          gate = await open();
+        };
+        const next: Next = (given) => registerFetch.mockResolvedValueOnce(given);
+        const check = async (shape: Shape = {}) => gate.check((await signedInput(o, shape)).input);
+        try {
+          next(await listed());
+          const { input } = await signedInput(o);
+          await expectAdmission(o, () => gate.check(input));
+          for (const one of steps) {
+            await one(check, next);
+            await reopen();
+          }
+          // Neither the saved admission nor the cached chain is used from memory at the limit.
+          const kept = answers === 100 && steps.length === 1;
+          expect(await gate.check(input), `saved: ${label}`).toMatchObject({
+            outcome: kept ? "admitted" : "refused",
+          });
+          const fetches = registerFetch.mock.calls.length;
+          next(await listed());
+          expect(await check(), `new: ${label}`).toMatchObject({ outcome: again[index] });
+          const cached = kept && !restart;
+          expect(registerFetch, label).toHaveBeenCalledTimes(fetches + (cached ? 0 : 1));
+        } finally {
+          await gate.close();
+        }
+      }
+  });
+
+  it("TA-7: records an answer that may end a key the gate has forgotten, also for a forged message", async () => {
+    const o = options();
+    clock = START;
+    await configure(o);
+    clock = new Date(START.getTime() + 30 * 60_000);
+    const registerFetch = vi.fn<RegisterFetch>();
+    const next = async (given: Parameters<typeof answer>[0]) =>
+      registerFetch.mockResolvedValueOnce(await answer(given));
+    let gate = await daemon.openGate({ ...o, registerFetch, registerLimits: { answers: 4 } });
+    try {
+      await next({ iat: signedAtMinute(10), partyKeys: both() });
+      const { input } = await signedInput(o);
+      await expectAdmission(o, () => gate.check(input));
+      const party = "https://second-lender.example/agent#id";
+      await next({ iat: signedAtMinute(20), partyKeys: [keys.other], party });
+      const second = { signer: { ...peer, actorKey: keys.other }, actor: party };
+      await gate.check((await signedInput(o, second)).input);
+      await next({ iat: signedAtMinute(25), partyKeys: [keys.sub] });
+      const forged = { signer: { ...peer, actorKey: keys.sub }, forged: true };
+      expect(await gate.check((await signedInput(o, forged)).input)).toMatchObject({
+        reason: "bad-signature",
+      });
+      // The record alone, read into a memory with room for all of it, ends the saved admission.
+      await gate.close();
+      gate = await daemon.openGate({ ...o, registerFetch });
+      expect(await gate.check(input)).toMatchObject({ outcome: "refused", reason: "unknown-key" });
+    } finally {
+      await gate.close();
+    }
+  });
+
   it.each([
     "suspended",
     "withdrawn",
@@ -2901,7 +3013,9 @@ describe("operator commands for roots, registers and blocks", () => {
 
 describe("the gate's trust resolver", () => {
   const blocked = "https://blocked.example/agent#id";
-  async function resolverFixture(o: { fetch?: RegisterFetch; operations?: string[] } = {}) {
+  async function resolverFixture(
+    o: { fetch?: RegisterFetch; operations?: string[]; limits?: { answers: number } } = {},
+  ) {
     const trust = await TrustStore.load({
       version: 1,
       owner: ownerWebId,
@@ -2919,6 +3033,7 @@ describe("the gate's trust resolver", () => {
       identity: { actor: agentWebId, party: ownerWebId },
       fetch: o.fetch ?? (async () => answer()),
       now,
+      limits: o.limits,
     });
   }
   const at = () => now().toISOString();
@@ -3029,6 +3144,33 @@ describe("the gate's trust resolver", () => {
     const listed = await seam(other);
     expect(listed).toMatchObject({ ok: true });
     expect(ended(listed?.answers)).toBe(true);
+  });
+
+  it("tells the engine which answers it had to forget, so no reply rests on them", async () => {
+    const o = options();
+    const second = "https://second-lender.example/agent#id";
+    for (const [answers, kept] of [
+      [4, false],
+      [100, true],
+    ] as const) {
+      clock = START;
+      const lookups = await resolverFixture({
+        limits: { answers },
+        fetch: async ({ party }) =>
+          answer({ party, partyKeys: [party === second ? keys.other : peer.actorKey] }),
+      });
+      const seam = async (shape: Shape = {}) => {
+        const jws = await signedJws(o, shape);
+        return (await lookups.receive(() => lookups.keySeam.resolve(jws))).result;
+      };
+      const first = await seam();
+      if (!first?.ok) throw new Error("The fixture key was not accepted");
+      expect(stillBacked(first.backing, first.answers)).toBe(first.backing);
+      clock = new Date(clock.getTime() + 1000);
+      const other = await seam({ signer: { ...peer, actorKey: keys.other }, actor: second });
+      expect(other).toMatchObject({ ok: true });
+      expect(!!stillBacked(first.backing, other?.answers ?? []), `room for ${answers}`).toBe(kept);
+    }
   });
 
   it("keeps each receive's acceptance its own while another receive holds one", async () => {

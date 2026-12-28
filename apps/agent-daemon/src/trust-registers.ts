@@ -32,7 +32,6 @@ import {
 } from "@jeswr/agent-reference/trust/resolver";
 import {
   type AnswerInUse,
-  endsAnswer,
   type SignedAnswer,
   SignedAnswers,
   stillBacked,
@@ -68,6 +67,8 @@ export const DEFAULT_LOOKUP_LIMITS = Object.freeze({
   perParty: 6,
   /** Block records per window. */
   records: 120,
+  /** Combinations of issuer, subject, purpose and claim whose signed answers are remembered. */
+  answers: 10_000,
 });
 const KID = /^[A-Za-z0-9_-]{43}$/;
 const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]/u;
@@ -201,6 +202,7 @@ export interface LookupLimits {
   readonly perWindow: number;
   readonly perParty: number;
   readonly records: number;
+  readonly answers: number;
 }
 export type LookupOutcome = "accepted" | "not-accepted" | "blocked" | "no-route" | "unresolved";
 export type LookupReason =
@@ -301,7 +303,7 @@ export interface AdmissionBasis {
 }
 /** What one lookup found out besides its outcome, for the engine. */
 interface LookupNews {
-  /** Every signed answer it verified. */
+  /** Every signed answer it verified, and what the gate had to forget for them. */
   readonly news?: readonly SignedAnswer[];
 }
 type SeamReason = Exclude<LookupReason, "source-unknown">;
@@ -524,7 +526,7 @@ export class RegisterLookups {
   // so nothing here is enumerable (and the resolver back-reference cannot form a cycle).
   readonly #answers = new Map<string, CachedAnswer>();
   /** Every signed answer this gate has verified, by issuer, subject, purpose and claim. */
-  readonly #signed = new SignedAnswers();
+  readonly #signed: SignedAnswers;
   readonly #scope = new AsyncLocalStorage<ReceiveScope>();
   readonly #resolver: TrustResolver;
   readonly #budget: LookupBudget;
@@ -544,6 +546,7 @@ export class RegisterLookups {
   constructor(options: RegisterLookups["options"]) {
     this.#options = options;
     const limits = { ...DEFAULT_LOOKUP_LIMITS, ...options.limits };
+    this.#signed = new SignedAnswers(limits.answers);
     this.#budget = new LookupBudget(limits);
     this.#records = new LookupBudget({
       windowMs: limits.windowMs,
@@ -578,16 +581,17 @@ export class RegisterLookups {
   /**
    * TA-7: a signed answer replaces its issuer's earlier ones for the claims it covers, and what
    * rests on them. A cached chain answers new messages, which need every claim the operator asks
-   * for, so it goes with the first. Returns whether the answer takes back anything given earlier.
+   * for, so it goes with the first. `ending` says whether the answer takes back anything given
+   * earlier, or may do so where an earlier one was forgotten. `forgotten` is what the memory had to
+   * let go: chains that rest on it are looked up again.
    */
-  private learn(answer: SignedAnswer): boolean {
+  private learn(answer: SignedAnswer) {
     const { name, claims, keys } = answer;
     const listed = claims.flatMap((claim) => this.#signed.latest(name, claim)?.keys ?? []);
-    this.#signed.add(answer);
-    this.dropChains(
-      (_, { backing }) => !!backing?.some((used) => endsAnswer(answer, used).length > 0),
-    );
-    return !keys || listed.some((key) => !keys.includes(key));
+    const unsure = claims.some((claim) => this.#signed.mayHaveForgotten(name, claim));
+    const forgotten = this.#signed.add(answer);
+    this.dropChains((_, { backing }) => !!backing && this.#signed.left(backing) !== backing);
+    return { ending: unsure || !keys || listed.some((key) => !keys.includes(key)), forgotten };
   }
 
   /** The scope of the receive in progress, if any. */
@@ -660,7 +664,7 @@ export class RegisterLookups {
    * Whether a saved admission may be reused: its basis must be recorded, none of its identities
    * blocked, and the pin (same thumbprint, same identities) or the register (same IRI, scope and
    * root keys) it rested on must still be in effect. A register's answer must not have expired
-   * (TA-7); `admissionBases` leaves out one that later signed answers ended. Anything else
+   * (TA-7), nor may the signed answers behind it have ended or been forgotten. Anything else
    * needs fresh evidence.
    */
   stillAdmits(basis: AdmissionBasis | undefined): boolean {
@@ -678,6 +682,7 @@ export class RegisterLookups {
     const { expires } = basis;
     if (!basis.backing || !expires || this.options.now().getTime() >= Date.parse(expires))
       return false;
+    if (!this.#signed.left(basis.backing)) return false;
     // A register vouched for an unpinned actor. Once the operator pins it (under any key), a
     // fresh delivery would never be looked up, so the saved one is not reused either.
     const { owner, keys } = this.options.trust.data;
@@ -978,7 +983,7 @@ export class RegisterLookups {
     let cached: boolean | undefined;
     let at = this.options.now().toISOString();
     const path: LookupStep[] = [step(OWN_LIST, "own-list", "no-entry", { checkedAt: at })];
-    // Every signed answer that was verified, and those that a register has only now given.
+    // Every signed answer that was verified or forgotten, and those a register has only now given.
     const news: SignedAnswer[] = [];
     const fetched: SignedAnswer[] = [];
     let ending = false;
@@ -1010,7 +1015,11 @@ export class RegisterLookups {
         checked = await this.check(register, root, party, kid, answered, at);
         news.push(...checked.answers);
         if (!answered.cached) fetched.push(...checked.answers);
-        for (const answer of checked.answers) if (this.learn(answer)) ending = true;
+        for (const answer of checked.answers) {
+          const learned = this.learn(answer);
+          ending ||= learned.ending;
+          news.push(...learned.forgotten);
+        }
         // A cached chain that no longer verifies (expired, or without this key) gets one
         // budgeted refresh before it decides.
         if (!answered.cached || !Array.isArray(answered.answer) || checked.kind === "accepted")
