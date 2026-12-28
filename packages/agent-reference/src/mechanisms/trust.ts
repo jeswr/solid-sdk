@@ -348,6 +348,16 @@ export class TrustStore {
     return this.keysFor(actor, "actor", at).flatMap((k) => k.endpoints ?? []);
   }
 
+  /** Every source that a rule of this store names for a kind of claim. */
+  sourcesNamedFor(claimType: string): Iri[] {
+    const named = this.data.sourceAuthority.filter(({ claimTypes }) =>
+      claimTypes.some((t) =>
+        t.endsWith(".*") ? claimType.startsWith(t.slice(0, -1)) : t === claimType,
+      ),
+    );
+    return [...new Set(named.map(({ source }) => source))];
+  }
+
   /** Assess whether `source` is accepted for `claimType` about `subject` at `at` (A7). */
   assessSource(input: {
     evaluator: Iri;

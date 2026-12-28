@@ -190,6 +190,7 @@ import {
   refsFor,
   resolutionTrace,
 } from "./common.js";
+import { couldPass } from "./curable.js";
 import {
   acceptsOfferedTerms,
   evaluateItemTerms,
@@ -2103,74 +2104,10 @@ export class InboundGate {
     }
   }
 
-  /**
-   * Whether some statement of this kind could pass (Decision Semantics 5.2, "Curability comes
-   * first"). The gate establishes it from its rules and never from the reason code: a reliance
-   * rule covers the kind and accepts a method, and enough sources are accepted now for the
-   * subject. Where nothing could pass, the gate refuses and never asks for more.
-   */
-  curable(claimType: string, subject?: string, seen: readonly string[] = []): boolean {
-    if (seen.includes(claimType)) return false;
-    const { gate } = this.deps;
-    const rule = gate.reliance?.rules.find((r) =>
-      r.claimType.endsWith(".*")
-        ? claimType.startsWith(r.claimType.slice(0, -1))
-        : r.claimType === claimType,
-    );
-    if (!rule?.methods.length) return false;
-    const path = [...seen, claimType];
-    if (rule.completeness && !this.curable(rule.completeness, subject, path)) return false;
-    if (this.enoughSources(claimType, subject, rule.corroboration)) return true;
-    if (!rule.methods.includes("derived")) return false;
-    // A derived answer needs no listed source of its own. Its inputs do, unless a proof, a
-    // deriver or a joint protocol the profile accepts stands behind it.
-    return !!gate.rules?.some(
-      (r) =>
-        r.output === claimType &&
-        (r.inputsFrom.every((input) => this.enoughSources(input, subject)) ||
-          [
-            ...(gate.acceptedProofs ?? []),
-            ...(gate.attestedDerivers ?? []),
-            ...(gate.acceptedJoint ?? []),
-            ...(gate.queryProofPolicies ?? []),
-          ].some((accepted) => accepted.rule === r.id)),
-    );
-  }
-
-  /** Whether as many sources as the rule asks for are accepted now for this kind and subject. */
-  private enoughSources(
-    claimType: string,
-    subject: string | undefined,
-    corroboration?: { readonly sources: number; readonly independent: boolean },
-  ): boolean {
-    const { claimSources, resolver, federation, reputation } = this.deps.gate;
-    const at = this.deps.now();
-    // The sender can bring what makes one of these accept a source: a register answer, a
-    // federation chain or a rating. Only the principal's block is final then.
-    const evidenced = !!(resolver?.readsAnswers || federation || reputation);
-    const listed = claimSources?.[claimType];
-    if (!listed && (evidenced || !resolver)) return true;
-    const accepted = (listed ?? resolver!.sourcesNamedFor(claimType, at)).filter((source) => {
-      const lookup = {
-        evaluator: this.deps.identity.actor,
-        source,
-        claimType,
-        ...(subject ? { subject } : {}),
-        at,
-      };
-      const { outcome } = resolver?.resolveSource(lookup) ?? this.deps.trust.assessSource(lookup);
-      return (
-        outcome === "accepted" ||
-        // A missing route means "cannot establish", not "no": another chain could reach the source.
-        outcome === "no-route" ||
-        (outcome !== "blocked" && evidenced) ||
-        // A rule for named subjects cannot answer until the subject is known.
-        (outcome === "unresolved" && !subject)
-      );
-    });
-    if (!corroboration?.independent) return accepted.length >= (corroboration?.sources ?? 1);
-    const controllers = accepted.flatMap((s) => this.deps.trust.data.controllers?.[s] ?? []);
-    return Math.min(accepted.length, new Set(controllers).size) >= corroboration.sources;
+  /** Whether some new statement of this kind could still pass (Decision Semantics 5.2). */
+  curable(claimType: string, subject?: string): boolean {
+    const { gate, trust, identity, now } = this.deps;
+    return couldPass(gate, trust, identity.actor, now(), claimType, subject);
   }
 
   /** Whether the profile requires this kind for the operation. */

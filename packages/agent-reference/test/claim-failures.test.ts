@@ -628,50 +628,219 @@ it.each([
   expect(f.memory.facts.size).toBe(0);
 });
 
-it.each([
-  { rule: "with inputs from an accepted source", from: "unstructured-content", asks: true },
-  { rule: "with inputs no accepted source states", from: "unsourced-reading", asks: false },
-  { rule: "missing", from: undefined, asks: false },
-])("asks for a derived answer only where one could pass: rule $rule", async ({ from, asks }) => {
+const RECOMPUTED = {
+  id: "urn:test:derivation",
+  template: "sum",
+  output: "assessment",
+  inputsFrom: [ISSUER],
+  assurances: ["recomputed"],
+  params: {
+    input: "unstructured-content",
+    period: { start: "2026-10-01", end: "2026-10-31" },
+    completeness: "unstructured-content.complete",
+  },
+};
+const COMPLETE = {
+  id: "urn:test:complete-fitness",
+  claimType: "unstructured-content.complete",
+  methods: ["recorded-by-authority"],
+  maxAgeDays: 30,
+  text: "The assessor says the month is complete.",
+};
+const STRANGER = "urn:test:stranger";
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+/** The assessment may only be derived, and the assessor states everything the rule reads. */
+function deriveOnly(f: Fixture, rule: object | undefined, sources: string[] = []) {
+  Object.assign(assessmentRule(f), { methods: ["derived"] });
+  (f.gate.reliance!.rules as unknown as object[]).push(COMPLETE);
+  Object.assign(f.sources, {
+    assessment: sources,
+    "unstructured-content": [ISSUER],
+    "unstructured-content.complete": [ISSUER],
+  });
+  trustRules(f)[0]!.claimTypes.push("unstructured-content.complete");
+  if (rule) Object.assign(f.gate, { rules: [ruleSchema.parse(rule)] });
+}
+const trustRules = (f: Fixture) =>
+  f.trust.data.sourceAuthority as unknown as {
+    id: string;
+    version: string;
+    source: string;
+    claimTypes: string[];
+    subjects: "any";
+  }[];
+const assessmentRule = (f: Fixture) =>
+  (f.gate.reliance!.rules as RelianceRule[]).find(({ claimType }) => claimType === "assessment")!;
+const corroborate = (f: Fixture, sources: number, independent = false) =>
+  Object.assign(assessmentRule(f), { corroboration: { sources, independent } });
+
+// Section 5.2, "Curability comes first": could any new statement that the rules permit pass?
+const CURABILITY: [string, boolean, (f: Fixture) => void][] = [
+  ["a source and a method are accepted", true, () => {}],
+  ["the listed issuer is not accepted", false, (f) => (f.sources.assessment = [STRANGER])],
+  [
+    "no reliance rule covers the kind",
+    false,
+    (f) => (f.gate.reliance!.rules as RelianceRule[]).shift(),
+  ],
+  [
+    "nobody can state that it is complete",
+    false,
+    (f) => Object.assign(assessmentRule(f), { completeness: "assessment.completeness" }),
+  ],
+  ["it needs two sources and has one", false, (f) => corroborate(f, 2)],
+  [
+    "it needs two sources and names one issuer twice",
+    false,
+    (f) => {
+      corroborate(f, 2);
+      f.sources.assessment = [ISSUER, ISSUER];
+    },
+  ],
+  [
+    "it needs two sources and only the trust rules name them, one issuer",
+    false,
+    (f) => {
+      corroborate(f, 2);
+      Object.assign(f.gate, { claimSources: undefined, resolver: undefined });
+    },
+  ],
+  [
+    "it needs two sources and the trust rules name two issuers",
+    true,
+    (f) => {
+      corroborate(f, 2);
+      const [rule] = trustRules(f);
+      trustRules(f).push({ ...rule!, id: "urn:test:second", source: STRANGER });
+      Object.assign(f.gate, { claimSources: undefined, resolver: undefined });
+    },
+  ],
+  [
+    "the trust rules alone name no issuer for it",
+    false,
+    (f) => {
+      trustRules(f).length = 0;
+      Object.assign(f.gate, { claimSources: undefined, resolver: undefined });
+    },
+  ],
+  [
+    "the two sources have the same controller",
+    false,
+    (f) => {
+      corroborate(f, 2, true);
+      const [rule] = trustRules(f);
+      trustRules(f).push({ ...rule!, id: "urn:test:second", source: STRANGER });
+      f.sources.assessment = [ISSUER, STRANGER];
+      Object.assign(f.trust.data, { controllers: { [ISSUER]: "urn:c", [STRANGER]: "urn:c" } });
+    },
+  ],
+  [
+    "no register that the root names lists the only issuer, so nothing says no",
+    true,
+    (f) => {
+      f.sources.assessment = [STRANGER];
+      Object.assign(f.gate, { resolver: resolverOf(f, { root: claimRoot }) });
+    },
+  ],
+  [
+    "the principal can add the only issuer to their own list",
+    true,
+    (f) => {
+      f.sources.assessment = [STRANGER];
+      Object.assign(f.gate, { resolver: resolverOf(f, { ownListOnly: true }) });
+    },
+  ],
+  [
+    "the principal blocked the only issuer",
+    false,
+    (f) => {
+      f.sources.assessment = [STRANGER];
+      const ownList = [{ party: STRANGER, tasks: [], block: true as const }];
+      Object.assign(f.gate, { resolver: resolverOf(f, { ownListOnly: true, ownList }) });
+    },
+  ],
+  [
+    "a federation chain can reach the issuer",
+    true,
+    (f) => {
+      f.sources.assessment = [STRANGER];
+      Object.assign(f.gate, { federation: { policy: {}, resolveSource: () => undefined } });
+    },
+  ],
+  ["it is derived, from inputs the rule can read", true, (f) => deriveOnly(f, RECOMPUTED)],
+  ["it is derived and there is no rule", false, (f) => deriveOnly(f, undefined, [ISSUER])],
+  [
+    "it is derived, and the rule reads another issuer",
+    false,
+    (f) => deriveOnly(f, { ...RECOMPUTED, inputsFrom: [STRANGER] }, [ISSUER]),
+  ],
+  [
+    "it is derived, and the rule names its issuer by an alias",
+    true,
+    (f) => {
+      deriveOnly(f, { ...RECOMPUTED, inputsFrom: ["assessor"] });
+      Object.assign(f.gate, { sourceAliases: { assessor: ISSUER } });
+    },
+  ],
+  [
+    "it is derived, and an input has no reliance rule",
+    false,
+    (f) =>
+      deriveOnly(f, { ...RECOMPUTED, params: { ...RECOMPUTED.params, input: "urn:test:none" } }),
+  ],
+  [
+    "it is derived, and only the source's own answer counts",
+    true,
+    (f) => deriveOnly(f, { ...RECOMPUTED, assurances: ["by-source"] }, [ISSUER]),
+  ],
+  [
+    "it is derived, and the source is not accepted for the answer",
+    false,
+    (f) => deriveOnly(f, { ...RECOMPUTED, assurances: ["by-source"] }),
+  ],
+  [
+    "it is derived with a proof that nobody accepts",
+    false,
+    (f) => deriveOnly(f, { ...RECOMPUTED, assurances: ["proved"] }, [ISSUER]),
+  ],
+  [
+    "it is derived with a proof that the profile accepts",
+    true,
+    (f) => {
+      deriveOnly(f, { ...RECOMPUTED, assurances: ["proved"] });
+      Object.assign(f.gate, {
+        acceptedProofs: [{ rule: RECOMPUTED.id, method: "m", assurance: "proved" }],
+      });
+    },
+  ],
+];
+const resolverOf = (f: Fixture, over: Partial<ConstructorParameters<typeof TrustResolver>[0]>) =>
+  new TrustResolver({ principal: "Receiver", name: String, trust: f.trust, ...over });
+
+it.each(
+  CURABILITY,
+)("asks for a missing kind only where one could pass: %s", async (_, asks, change) => {
   const f = await fixture();
-  f.sources.assessment = [];
-  for (const rule of f.gate.reliance?.rules ?? [])
-    if (rule.claimType === "assessment") Object.assign(rule, { methods: ["derived"] });
-  if (from)
-    Object.assign(f.gate, {
-      rules: [{ id: "urn:test:derivation", output: "assessment", inputsFrom: [from] }],
-    });
+  change(f);
+  expect(f.inbound.curable("assessment", "urn:test:subject")).toBe(asks);
   const result = await messageAdmission(f, []);
   expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
   expect("askMore" in result).toBe(asks);
   expect(f.recorder.events().at(-1)?.outcome).toBe(asks ? "ask-more" : "refuse");
 });
 
-it.each([
-  "listed issuer the trust rules do not accept",
-  "no reliance rule",
-  "no completeness source",
-  "too few sources",
-  "register that may still accept the issuer",
-] as const)("decides from its rules whether a missing kind could be supplied: %s", async (variant) => {
-  const f = await fixture();
-  const rules = f.gate.reliance!.rules as RelianceRule[];
-  const rule = rules.find(({ claimType }) => claimType === "assessment")!;
-  if (variant === "listed issuer the trust rules do not accept")
-    f.sources.assessment = ["urn:test:stranger"];
-  if (variant === "no reliance rule") rules.splice(rules.indexOf(rule), 1);
-  if (variant === "no completeness source")
-    Object.assign(rule, { completeness: "assessment.completeness" });
-  if (variant === "too few sources")
-    Object.assign(rule, { corroboration: { sources: 2, independent: false } });
-  const asks = variant === "register that may still accept the issuer";
-  if (asks) {
-    f.sources.assessment = ["urn:test:stranger"];
-    Object.assign(f.gate, { federation: { policy: {}, resolveSource: () => undefined } });
+it("refuses an incomplete statement when its kind needs a second source and has none", async () => {
+  for (const change of [
+    (f: Fixture) => (f.sources.assessment = [ISSUER, ISSUER]),
+    (f: Fixture) => Object.assign(f.gate, { claimSources: undefined, resolver: undefined }),
+  ]) {
+    const f = await fixture();
+    corroborate(f, 2);
+    change(f);
+    const result = await messageAdmission(f, [await signClaim(f.key, undated(f.claim))]);
+    expect(result).toMatchObject({ ok: false, reason: "missing-context" });
+    expect(result).not.toHaveProperty("askMore");
   }
-  const result = await messageAdmission(f, []);
-  expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
-  expect("askMore" in result).toBe(asks);
 });
 
 it("refuses when no method is accepted for a needed kind", async () => {
