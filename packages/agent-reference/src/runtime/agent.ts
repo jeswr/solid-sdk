@@ -4489,6 +4489,14 @@ export class AgentRuntime {
       return false;
     }
     try {
+      // A crash from here on must not take the go out of the record (CORE-OUT-9a).
+      this.persist();
+    } catch {
+      conclude("not-executed", "execution-failed");
+      this.persist();
+      return false;
+    }
+    try {
       await withdraw(pod);
     } catch {
       this.record({

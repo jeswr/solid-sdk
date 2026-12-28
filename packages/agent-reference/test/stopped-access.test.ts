@@ -404,6 +404,49 @@ it("ends the run in a stop when its own ledger refuses a write, and tries again 
   expect(gateRunProblems(trace.events)).toEqual([]);
 }, 300_000);
 
+// CORE-OUT-9a: a crash must not take a go out of the record while its access has already ended.
+it("saves the go before the request goes, and keeps the access when that save fails", async () => {
+  await run("balance-read", async (w) => {
+    await w.instruct("stop", 1);
+    const puts = w.puts();
+    w.advance(due);
+    const store = Reflect.get(w.sender, "store") as { save: (state: RuntimeState) => void };
+    const save = store.save.bind(store);
+    const isGo = (r: Entry) =>
+      r.type === "gate-decision" && r.gate === "outbound-gate" && r.outcome === "go";
+    const known = w.records().filter(isGo).length;
+    let lost = 0;
+    const spy = vi.spyOn(store, "save").mockImplementation((state) => {
+      if (!lost && w.records().filter(isGo).length > known) {
+        lost++;
+        throw new Error("The store refused the snapshot");
+      }
+      save(state);
+    });
+    await w.sender.dischargeDuties();
+    expect(lost).toBe(1);
+    expect(w.puts()).toBe(puts);
+    expect(grantOf(w).status).toBe("pending");
+    expect(w.records().findLast((r) => r.type === "outcome")).toMatchObject({
+      conclusion: "not-executed",
+      reason: "execution-failed",
+    });
+    // The saved head covers the go when the request reaches the pod.
+    let covered: boolean | undefined;
+    spy.mockImplementation((state) => {
+      if (w.puts() === puts)
+        covered =
+          state.ledgerAuditHead?.seq === w.records().length &&
+          w.records().filter(isGo).length === known + 2;
+      save(state);
+    });
+    await w.sender.dischargeDuties();
+    spy.mockRestore();
+    expect(covered).toBe(true);
+    expect(await w.reads()).toBe(403);
+  });
+}, 300_000);
+
 it("cleans up a half-made grant while stopped", async () => {
   const trace = await run("consent", async (w) => {
     const storage = w.pod.storage;
