@@ -48,9 +48,16 @@ export function changeCommitment(message: JsonObject): JsonObject {
     body.terms &&
     typeof body.terms === "object" &&
     !Array.isArray(body.terms)
-  )
-    body.terms = { ...body.terms, fee: Number(body.terms.fee ?? 0) + 1 };
-  else if (changed.kind === "accept") body.termsDigest = "sha-256:e0-different-commitment";
+  ) {
+    const { fee } = body.terms;
+    body.terms = {
+      ...body.terms,
+      fee:
+        fee && typeof fee === "object" && !Array.isArray(fee)
+          ? { ...fee, amount: Number(fee.amount ?? 0) + 1 }
+          : Number(fee ?? 0) + 1,
+    };
+  } else if (changed.kind === "accept") body.termsDigest = "sha-256:e0-different-commitment";
   else throw new Error("no structured commitment");
   return changed;
 }

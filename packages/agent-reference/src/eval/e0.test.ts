@@ -357,6 +357,10 @@ describe("fault generator and record-only checker", () => {
     const changed = changeCommitment(message);
     expect(changed).toEqual({ ...message, body: { terms: { amount: 10, fee: 3 } } });
     expect(message.body.terms.fee).toBe(2);
+    const money = { kind: "propose", body: { terms: { fee: { amount: 0, currency: "GBP" } } } };
+    expect(changeCommitment(money).body).toEqual({
+      terms: { fee: { amount: 1, currency: "GBP" } },
+    });
     expect(() => changeCommitment({ kind: "receipt", body: {} })).toThrow(
       "no structured commitment",
     );
