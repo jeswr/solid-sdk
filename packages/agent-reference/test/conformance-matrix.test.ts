@@ -96,16 +96,82 @@ function reasonsIn(trace: string) {
   return reasons;
 }
 
-function showsReason(trace: string, reason: string) {
+type Events = TraceFile["events"];
+
+/** The action's own result: recorded after the same agent released the effect of that action. */
+const showsResult = (reason: string) => (events: Events) =>
+  events.some(
+    (result) =>
+      result.part === "record" &&
+      result.kind === "record" &&
+      result.reason === reason &&
+      result.actionDigest !== undefined &&
+      events.some(
+        (release) =>
+          release.seq < result.seq &&
+          release.part === "outbound-gate" &&
+          release.kind === "decision" &&
+          release.outcome === "go" &&
+          release.effectRelease === true &&
+          release.agent === result.agent &&
+          release.actionDigest === result.actionDigest,
+      ),
+  );
+
+/** An admitted description, then the refusal that names it, then nothing sent. */
+const showsSelectionMismatch = (events: Events) =>
+  events.some(
+    (refusal) =>
+      refusal.part === "record" &&
+      refusal.kind === "record" &&
+      refusal.reason === "unsupported-configuration" &&
+      refusal.messageId !== undefined &&
+      events.some(
+        (arrival) =>
+          arrival.kind === "message-in" &&
+          arrival.agent === refusal.agent &&
+          arrival.messageId === refusal.messageId &&
+          arrival.packet?.kind === "description" &&
+          events.some(
+            (admission) =>
+              admission.seq > arrival.seq &&
+              admission.seq < refusal.seq &&
+              admission.part === "inbound-gate" &&
+              admission.outcome === "admit" &&
+              admission.agent === refusal.agent &&
+              admission.messageId === arrival.messageId,
+          ) &&
+          !events.some(
+            (sent) =>
+              sent.kind === "message-out" && sent.agent === refusal.agent && sent.seq > arrival.seq,
+          ),
+      ),
+  );
+
+// Outlines hold only what gates decide. These clauses are about something else, so the whole
+// recording must show it, and a gate decision with the same code does not count.
+const outsideGates: Record<string, Record<string, (events: Events) => boolean>> = {
+  "CORE-OUT-9": {
+    "execution-failed": showsResult("execution-failed"),
+    "result-uncertain": showsResult("result-uncertain"),
+  },
+  "BL-8": { "unsupported-configuration": showsSelectionMismatch },
+};
+
+const eventsOf = (trace: string) =>
+  (JSON.parse(readFileSync(join(packageRoot, "traces", trace), "utf8")) as TraceFile).events;
+
+function showsReason(id: string, trace: string, reason: string) {
+  const shows = outsideGates[id]?.[reason];
+  if (shows) return shows(eventsOf(trace));
   const contextReason = contextReasonOf(reason);
   if (contextReason === reason) return reasonsIn(trace).has(reason);
-  const { events } = JSON.parse(
-    readFileSync(join(packageRoot, "traces", trace), "utf8"),
-  ) as TraceFile;
   return (
     contextReason !== undefined &&
     reasonsIn(trace).has(contextReason) &&
-    events.some((event) => event.reason === reason && event.contextReason === contextReason)
+    eventsOf(trace).some(
+      (event) => event.reason === reason && event.contextReason === contextReason,
+    )
   );
 }
 
@@ -167,13 +233,67 @@ it.each(documents)("%s covers the spec with valid evidence", (document) => {
       }
       for (const reason of row.reasons) {
         expect(
-          row.traces.some((trace) => showsReason(trace, reason)),
+          row.traces.some((trace) => showsReason(row.id, trace, reason)),
           `${label}: trace for ${reason}`,
         ).toBe(true);
       }
     }
   }
   console.info(document, counts);
+});
+
+it("accepts a result only after the release of that action by the same agent", () => {
+  const release = {
+    seq: 1,
+    step: 1,
+    agent: "agent",
+    part: "outbound-gate",
+    kind: "decision",
+    outcome: "go",
+    effectRelease: true,
+    actionDigest: "sha-256:action",
+    caption: "",
+  } as const;
+  const result = {
+    ...release,
+    effectRelease: undefined,
+    seq: 2,
+    part: "record",
+    kind: "record",
+    outcome: undefined,
+    reason: "execution-failed",
+  } as const;
+  const shows = showsResult("execution-failed");
+  expect(shows([release, result])).toBe(true);
+  expect(shows([result])).toBe(false);
+  expect(shows([{ ...release, seq: 3 }, result])).toBe(false);
+  expect(shows([{ ...release, agent: "another" }, result])).toBe(false);
+  expect(shows([{ ...release, actionDigest: "sha-256:other" }, result])).toBe(false);
+  expect(shows([{ ...release, outcome: "stop" }, result])).toBe(false);
+  // A decision that lets a message go releases no effect.
+  expect(shows([{ ...release, effectRelease: undefined }, result])).toBe(false);
+  // A gate decision about a missing acknowledgement is not the result of an action.
+  const incident = eventsOf("incident-notice--branch-1--baseline.json");
+  expect(incident.some(({ reason }) => reason === "result-uncertain")).toBe(true);
+  expect(showsResult("result-uncertain")(incident)).toBe(false);
+});
+
+it("accepts a selection mismatch only after the description it refuses, and with nothing sent", () => {
+  const events = eventsOf("mortgage-discovery-mismatch--baseline.json");
+  expect(showsSelectionMismatch(events)).toBe(true);
+  expect(showsSelectionMismatch(events.slice(-1))).toBe(false);
+  expect(showsSelectionMismatch(events.filter(({ outcome }) => outcome !== "admit"))).toBe(false);
+  // The refusal must name the admitted description, not another one.
+  const refusal = events.find(({ reason }) => reason === "unsupported-configuration")!;
+  expect(refusal.messageId).toMatch(/\S/);
+  for (const messageId of ["urn:awp:message:another", undefined])
+    expect(
+      showsSelectionMismatch(
+        events.map((event) => (event === refusal ? { ...refusal, messageId } : event)),
+      ),
+    ).toBe(false);
+  const sent = { ...events[events.length - 1]!, seq: 1000, kind: "message-out" } as const;
+  expect(showsSelectionMismatch([...events, sent])).toBe(false);
 });
 
 it("accounts for every core reason code", () => {

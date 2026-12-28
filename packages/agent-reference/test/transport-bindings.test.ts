@@ -41,6 +41,7 @@ import { ScenarioCarriage } from "../src/engine/carriage.js";
 import { compareBranch } from "../src/engine/compare.js";
 import { loadCase } from "../src/engine/load.js";
 import { type PathResult, runScenario } from "../src/engine/run.js";
+import { signCompact } from "../src/mechanisms/jws.js";
 import { alternativeWireId } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { OutboundMessage } from "../src/runtime/agent.js";
@@ -84,6 +85,29 @@ describe("opaque MIME carriage", () => {
       message: payload,
       readable: result.readable,
     });
+  });
+  it.each([
+    ["76-character lines", 76, "\r\n"],
+    ["short lines with bare line feeds", 20, "\n"],
+    ["lines that split a base64 group, with trailing spaces", 7, " \r\n"],
+  ])("recovers the signed bytes after the channel rewraps them: %s", async (_name, width, end) => {
+    const jws = await signCompact(await testKey("rewrapped-sender"), "awp-message+jws", {
+      text: "Grüße, ".repeat(40),
+    });
+    const signed = { bytes: new TextEncoder().encode(jws), mediaType: "application/jose" };
+    const original = new TextDecoder().decode(writeEmail(signed, "Readable copy").bytes);
+    // The transfer encoding is the only long run of base64 characters in the mail.
+    const rewrapped = original.replace(/[A-Za-z0-9+/=]{100,}/g, (data) =>
+      (data.match(new RegExp(`.{1,${width}}`, "g")) ?? []).join(end),
+    );
+    expect(rewrapped).not.toBe(original);
+    expect(
+      Math.max(...rewrapped.split("\n").map((line) => line.trimEnd().length)),
+    ).toBeLessThanOrEqual(100);
+    const mail = { bytes: new TextEncoder().encode(rewrapped), mediaType: "message/rfc822" };
+    const recovered = readEmail(mail).message;
+    expect(Buffer.from(recovered.bytes).equals(Buffer.from(signed.bytes))).toBe(true);
+    expect(recovered.mediaType).toBe(signed.mediaType);
   });
   it("refuses absent structured content and conflicting structured parts", () => {
     const mail = writeEmail(payload, "Readable copy", "https://fictional.example/description");
@@ -451,6 +475,15 @@ describe("MCP research subset", () => {
         content: [{ type: "text" }],
         structuredContent: { mediaType: payload.mediaType },
       },
+    });
+  });
+  it("recovers the same signed reply from a result the tool marks as an error", () => {
+    const response = mcpResponse(payload, "reply", undefined, true);
+    expect(envelopeJson(response.body)).toMatchObject({ result: { isError: true } });
+    expect(readMcpResult(response)).toEqual({ message: payload, isError: true });
+    expect(readMcpResult(mcpResponse(payload, "reply"))).toEqual({
+      message: payload,
+      isError: false,
     });
   });
   it("refuses conflicting-structured-copies when the serialized result differs", () => {

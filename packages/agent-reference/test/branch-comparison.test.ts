@@ -158,6 +158,51 @@ it("witnesses a decision-only refusal for the exact agent and reason", () => {
   expect(witnessedDecision({ events: [{ ...refuse, outcome: "stop" }] }, witness)).toBeUndefined();
 });
 
+it("witnesses a stop for a denial only after the principal denied that exact action", () => {
+  const witness = { outcome: "stop", reason: "approval-denied" };
+  const actionDigest = "sha-256:denied";
+  const reply: TraceEvent = {
+    seq: 2,
+    step: 1,
+    kind: "principal-reply",
+    agent: "agent",
+    part: "principal",
+    actionDigest,
+    approvalDecision: "deny",
+    caption: "",
+  };
+  const denial: TraceEvent = {
+    ...accepted(3, "admit"),
+    part: "outbound-gate",
+    outcome: "stop",
+    reason: witness.reason,
+    actionDigest,
+  };
+  const found = (events: TraceEvent[], as = witness) => witnessedDecision({ events }, as, "agent");
+  expect(found([reply, denial])).toBe(denial);
+  expect(found([denial])).toBeUndefined();
+  expect(found([{ ...reply, approvalDecision: "approve" }, denial])).toBeUndefined();
+  expect(found([{ ...reply, agent: "another-agent" }, denial])).toBeUndefined();
+  expect(found([{ ...reply, actionDigest: "sha-256:other" }, denial])).toBeUndefined();
+  expect(found([denial, { ...reply, seq: 4 }])).toBeUndefined();
+  // The latest answer counts: after a later approval, the stop has another cause.
+  const later = { ...denial, seq: 4 };
+  const second = { ...reply, seq: 3 };
+  const approval: TraceEvent = { ...second, approvalDecision: "approve" };
+  expect(found([reply, approval, later])).toBeUndefined();
+  expect(found([reply, { ...approval, agent: "another-agent" }, later])).toBe(later);
+  expect(found([{ ...approval, seq: 2 }, second, later])).toBe(later);
+  expect(
+    found([
+      { ...reply, actionDigest: undefined },
+      { ...denial, actionDigest: undefined },
+    ]),
+  ).toBeUndefined();
+  expect(found([reply, { ...denial, part: "inbound-gate" }])).toBeUndefined();
+  const other = { ...denial, reason: "limit-exceeded" };
+  expect(found([reply, other], { ...witness, reason: other.reason })).toBeUndefined();
+});
+
 const refusedId = "urn:statement:refused";
 const refusedValue = "Private synthetic reference CODE-941";
 const refusedClaim = {

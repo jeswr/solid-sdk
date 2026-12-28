@@ -258,6 +258,18 @@ function laterRelease(run: ComparisonRun, admission: TraceEvent) {
   );
 }
 
+/** The principal's last answer about this exact action before the decision. */
+function latestReply(run: ComparisonRun, decision: TraceEvent): TraceEvent | undefined {
+  return run.events.findLast(
+    (event) =>
+      event.seq < decision.seq &&
+      event.agent === decision.agent &&
+      event.kind === "principal-reply" &&
+      event.actionDigest !== undefined &&
+      event.actionDigest === decision.actionDigest,
+  );
+}
+
 export function witnessedDecision(
   run: ComparisonRun,
   witness: DecisionWitness,
@@ -269,10 +281,16 @@ export function witnessedDecision(
       (!agent || decision.agent === agent) &&
       comparisonOutcome(decision.outcome) === comparisonOutcome(witness.outcome) &&
       (witness.check === undefined
-        ? witness.outcome === "refuse" &&
-          decision.part === "inbound-gate" &&
-          decision.outcome === "refuse" &&
-          decision.reason === witness.reason
+        ? decision.reason === witness.reason &&
+          ((witness.outcome === "refuse" &&
+            decision.part === "inbound-gate" &&
+            decision.outcome === "refuse") ||
+            // No check decides a denial, so the principal's own answer about this action must show.
+            (witness.outcome === "stop" &&
+              witness.reason === "approval-denied" &&
+              decision.part === "outbound-gate" &&
+              decision.outcome === "stop" &&
+              latestReply(run, decision)?.approvalDecision === "deny"))
         : witnessCheck(run, decision, witness)) &&
       (witness.outcome !== "go" ||
         decision.outcome !== "admit" ||
@@ -1465,13 +1483,7 @@ function deniedAsk(
     !denial.actionDigest
   )
     return undefined;
-  const reply = branch.events.findLast(
-    (event) =>
-      event.seq < denial.seq &&
-      event.agent === denial.agent &&
-      event.kind === "principal-reply" &&
-      event.actionDigest === denial.actionDigest,
-  );
+  const reply = latestReply(branch, denial);
   if (reply?.approvalDecision !== "deny") return undefined;
   const ask = matches.findLast(
     ([event]) =>

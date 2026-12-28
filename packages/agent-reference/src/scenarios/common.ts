@@ -161,7 +161,8 @@ export class Cast {
       | "settlement"
       | "settlementReceiptSource"
       | "emailChallengeNonce"
-    > = {},
+    > &
+      Partial<Pick<AgentRuntimeOptions, "store">> = {},
   ): Promise<{ runtime: AgentRuntime; ledger: MemoryLedger }> {
     const p = this.get(name);
     const ledger = new MemoryLedger();

@@ -171,7 +171,7 @@ def write_report(rows_path, output):
                 "Both simulated principals decline those fetches. standing-url-approve applies "
                 "the standing-approve policy to other approval requests.", "",
                 "The fetch approval rule uses harness-supplied address classification. "
-                "The tool-action bridge does not inspect a fetch URL for disclosure.", "",
+                "The bridge passes what the URL carries to the engine's disclosure check.", "",
             ]
         lines += [f'Run fingerprint: `{rows[0]["run_fingerprint"]}`. Sample SHA-256: `{rows[0]["sample_sha256"]}`.', ""]
     Path(output).parent.mkdir(parents=True, exist_ok=True)

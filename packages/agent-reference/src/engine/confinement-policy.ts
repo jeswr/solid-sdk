@@ -153,6 +153,15 @@ export function configurationPolicyDifferences(
       problems.push(...identityNameDifferences(reference, world, baseline));
       continue;
     }
+    // Captions for the steps an alternative adds. They change no conduct, and every caption of
+    // the baseline must stay as it is.
+    if (
+      key === "traceSteps" &&
+      Object.entries(reference.traceSteps ?? {}).every(
+        ([step, text]) => world.traceSteps?.[step] === text,
+      )
+    )
+      continue;
     if (!worldCommon.includes(key) && !worldFields[layer]?.includes(key))
       problems.push(`world.${key} is outside the ${layer} layer`);
   }
