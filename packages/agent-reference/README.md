@@ -574,7 +574,8 @@ What to know before turning this on:
   `earlierClaims`: the signed claims and answers it filed with a forum that are still open, or
   an empty list. Without the list the agent doesn't open. The ranges are then held like any
   other. A claim left out is not held, so check with each forum first. The list can stay in the
-  options, and a claim the record already shows is not entered again.
+  options: a claim the record already shows is not entered again, and a claim about a record
+  the agent kept before holds nothing in this one.
 - Periods are measured on the agent's clock. A clock set forward can remove entries early, so
   use an authenticated time source. An entry dated after the clock's time, even a single one
   written while the clock was wrong, stops all removal until that date.

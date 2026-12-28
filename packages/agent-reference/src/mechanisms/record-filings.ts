@@ -40,13 +40,17 @@ export function filedRequest(jws: string): FiledRequest {
   };
 }
 
-/** The range an earlier claim holds. Throws unless it is a range of this agent's own record. */
-export function earlierRange(
-  { forum, request }: EarlierClaim,
-  actor: string,
-): FiledRequest & { readonly forum: string } {
+/** An earlier claim's range, and the hash of its last entry, which shows whose record it is of. */
+export interface EarlierRange {
+  readonly range: FiledRequest & { readonly forum: string };
+  readonly lastHash: string;
+}
+
+/** The range an earlier claim holds. Throws unless this agent filed it about itself. */
+export function earlierRange({ forum, request }: EarlierClaim, actor: string): EarlierRange {
   const { segment } = forumClaimSchema.or(forumAnswerSchema).parse(decodeCompactPayload(request));
-  if (recordSegmentSchema.parse(decodeCompactPayload(segment)).actor !== actor)
+  const filed = recordSegmentSchema.parse(decodeCompactPayload(segment));
+  if (filed.actor !== actor || !filed.terminal)
     throw new Error("An earlier claim must file a range of this agent's own record");
-  return { ...filedRequest(request), forum };
+  return { range: { ...filedRequest(request), forum }, lastHash: filed.terminal.hash };
 }

@@ -238,7 +238,12 @@ import {
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
 import { auditReleases } from "../mechanisms/record-audit.js";
-import { type EarlierClaim, earlierRange, filedRequest } from "../mechanisms/record-filings.js";
+import {
+  type EarlierClaim,
+  type EarlierRange,
+  earlierRange,
+  filedRequest,
+} from "../mechanisms/record-filings.js";
 import { isGateOwned } from "../mechanisms/record-kinds.js";
 import {
   agreementNamedIn,
@@ -509,7 +514,8 @@ export interface AgentRuntimeOptions {
    * The claims and answers this agent filed with a forum before its record stated a policy, and
    * that are still open. Their ranges are held from the first statement on. It must be given,
    * if only as an empty list, when a policy is first stated over a record that has entries: only
-   * the host knows what it filed. One the record already shows is not entered again.
+   * the host knows what it filed. One the record already shows is not entered again, and one
+   * about another record holds nothing.
    */
   readonly earlierClaims?: readonly EarlierClaim[];
   /** Keep the principal's question in the private checkpoint with the held action. */
@@ -786,7 +792,7 @@ export class AgentRuntime {
   private readonly ledger: EvidenceLedger;
   private readonly recordPolicy: RecordPolicy | undefined;
   /** Claims filed before the policy was stated, whose ranges are still to be recorded. */
-  private readonly earlierRanges: ReturnType<typeof earlierRange>[] = [];
+  private readonly earlierRanges: EarlierRange[] = [];
   private filedRanges?: readonly FiledRange[];
   private readonly clock: () => Date;
   /** The writer may advance the checkpoint only when it opened at the saved head. */
@@ -15921,15 +15927,20 @@ export class AgentRuntime {
       ),
     );
     const at = this.now();
-    // The statement in force until this agent's own is written.
-    const statement = entries.at(-1)?.statement ?? this.#implementation.digest;
-    // A range that was removed was let go of first.
-    for (const range of this.earlierRanges)
+    // The statement in force until this agent's own is written, if there is one yet.
+    const statement = entries.at(-1)?.statement;
+    for (const { range, lastHash } of this.earlierRanges) {
+      // A range that is not in this record holds nothing here: it was removed, or the claim is
+      // about a record this agent kept before.
       if (
-        range.through >= (entries[0]?.seq ?? 0) &&
-        !shown.has(canonicalJson([range.forum, range.case, range.segment]))
+        !entries.some(({ seq, hash }) => seq === range.through && hash === lastHash) ||
+        shown.has(canonicalJson([range.forum, range.case, range.segment]))
       )
-        this.appendSealedRecord({ type: "record-range-filed", ...range, at }, at, statement);
+        continue;
+      const record = { type: "record-range-filed", ...range, at };
+      if (statement === undefined) this.ledger.append(record, at);
+      else this.appendSealedRecord(record, at, statement);
+    }
     this.earlierRanges.length = 0;
     this.filedRanges = undefined;
   }

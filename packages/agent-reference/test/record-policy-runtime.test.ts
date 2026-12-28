@@ -886,7 +886,7 @@ describe("a claim's ranges", () => {
     [{ alg: "ES256" }, claims, {}]
       .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
       .join(".");
-  const claimOf = (actor: string, through: number) =>
+  const claimOf = (actor: string, through: number, hash: string = digestOf("x")) =>
     token({
       type: "ForumClaim",
       id: range.case,
@@ -901,11 +901,15 @@ describe("a claim's ranges", () => {
         actor,
         party: sender.party,
         conversation: range.conversation,
-        terminal: { seq: through, hash: digestOf("x"), receipt: "x" },
+        terminal: { seq: through, hash, receipt: "x" },
         entries: [],
         messages: [],
       }),
     });
+  const claimAbout = (ledger: EvidenceLedger, actor: string, through = 3) => {
+    const { hash } = required(ledger.entries().find(({ seq }) => seq === through));
+    return { forum: range.forum, request: claimOf(actor, through, hash) };
+  };
   // What a handler that copies a peer's input into an action's parameters makes the gate write.
   const copied = (request: string) => [
     {
@@ -956,7 +960,7 @@ describe("a claim's ranges", () => {
     const f = await controlsFixture();
     const open = fileLedger();
     await f.start(await f.make({ ledger: open() }));
-    const earlierClaims = [{ forum: range.forum, request: claimOf(principal.actor, 3) }];
+    const earlierClaims = [claimAbout(open(), principal.actor)];
     const filed = () =>
       open()
         .entries()
@@ -992,11 +996,37 @@ describe("a claim's ranges", () => {
     expect(verifyLedger(open().entries()).ok).toBe(true);
   });
 
+  it("hold only in the record they are about, and leave it one that can be opened", async () => {
+    for (const legacy of [false, true]) {
+      const f = await controlsFixture();
+      const early = new MemoryLedger();
+      early.append({ type: "note", text: "from before statements" }, f.now().toISOString());
+      const about = claimAbout(early, principal.actor, 1);
+      const open = legacy ? () => early : fileLedger();
+      if (legacy) {
+        const state = f.store.load();
+        state.domain._principal = { actor: principal.actor, party: principal.party };
+        f.store.save(state);
+      }
+      const earlierClaims = [about, { forum: range.forum, request: claimOf(principal.actor, 3) }];
+      for (let opened = 0; opened < 3; opened++) {
+        await f.start(await f.make({ ledger: open(), recordPolicy, earlierClaims }));
+        expect(verifyLedger(open().entries()).ok).toBe(true);
+      }
+      // The fresh record holds neither claim: both are about another one.
+      expect(
+        open()
+          .entries()
+          .filter(({ record }) => record.type === "record-range-filed"),
+      ).toHaveLength(legacy ? 1 : 0);
+    }
+  });
+
   it("are entered once from the host's list, and not again when their range is gone", async () => {
     const f = await controlsFixture();
     const ledger = new MemoryLedger({ segmentMaxEntries: 1 });
     await f.start(await f.make({ ledger }));
-    const earlierClaims = [{ forum: range.forum, request: claimOf("urn:agent:receiver", 3) }];
+    const earlierClaims = [claimAbout(ledger, "urn:agent:receiver")];
     const open = async () => f.make({ ledger, recordPolicy, earlierClaims });
     const filed = () =>
       ledger.entries().filter(({ record }) => record.type === "record-range-filed");
