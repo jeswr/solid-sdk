@@ -127,7 +127,8 @@ it("expires a previously presented chain before another source or recipient deci
       purpose: input.purpose,
     }).outcome,
   ).toBe("accepted");
-  // The federation answers for one purpose: a use for another, or for none stated, is outside it.
+  // The federation answers for its verified purposes. Evidence for another, or for none stated, is
+  // outside it; so is a message for another, while one that states no purpose can still be sent.
   const relied = (purpose?: string) =>
     resolver.resolveSource({
       evaluator: "urn:sam-agent",
@@ -137,8 +138,10 @@ it("expires a previously presented chain before another source or recipient deci
       purpose,
     }).outcome;
   expect(relied()).toBe("not-accepted");
-  for (const purpose of [undefined, "urn:purpose:marketing"])
-    expect(resolver.resolveRecipient({ ...mortgage, purpose }).outcome).toBe("not-accepted");
+  expect(resolver.resolveRecipient({ ...mortgage, purpose: "urn:purpose:marketing" }).outcome).toBe(
+    "not-accepted",
+  );
+  expect(resolver.resolveRecipient({ ...mortgage, purpose: undefined }).outcome).toBe("accepted");
   expect(relied("urn:purpose:marketing")).toBe("not-accepted");
   expect(
     resolver.resolveSource({

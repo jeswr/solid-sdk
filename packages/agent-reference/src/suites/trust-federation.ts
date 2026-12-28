@@ -235,9 +235,10 @@ export class PresentedFederationResolver extends TrustResolver {
     if (input.party !== this.policy.subject || input.registeredRole)
       return super.resolveRecipient(input);
     const question = "Does the presented lender’s federation policy cover this application?";
+    // Some messages, such as `describe`, state no purpose. One that states another is refused.
+    const covered = input.purpose === undefined || this.covers(input.purpose);
     return (
-      this.blockedBy(input.party, question, input.at) ??
-      this.result(question, input.at, this.covers(input.purpose))
+      this.blockedBy(input.party, question, input.at) ?? this.result(question, input.at, covered)
     );
   }
 }
