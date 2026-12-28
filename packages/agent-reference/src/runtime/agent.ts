@@ -3081,6 +3081,8 @@ export class AgentRuntime {
         if (!pending.namedApproval || actionDigest(pending.intent) !== pending.actionDigest)
           continue;
         await this.refreshApprovalActors(pending.intent);
+        // A stop can arrive during any wait here, and then no request may go out.
+        if (this.stopped) break;
         const at = this.now();
         const rule = this.namedApprovalRule(pending, at);
         if (!rule?.people?.length) continue;
@@ -3147,7 +3149,7 @@ export class AgentRuntime {
         }
       }
       this.persist();
-      return requests;
+      return this.stopped ? [] : requests;
     });
   }
 
@@ -3188,7 +3190,7 @@ export class AgentRuntime {
     } satisfies AnyMessage;
     if (!validateMessage(message).ok) return undefined;
     const jws = await signCompact(key, TYP.message, message);
-    if (Buffer.byteLength(jws) > this.limits.maxEnvelopeBytes) return undefined;
+    if (this.stopped || Buffer.byteLength(jws) > this.limits.maxEnvelopeBytes) return undefined;
     const entry: OutboxEntry = {
       id,
       conversation: message.conversation,
@@ -4417,6 +4419,11 @@ export class AgentRuntime {
     return freshest;
   }
   async signJointInputAttestation(statement: UnsignedJointAttestation) {
+    const refuseStopped = () => {
+      if (this.stopped)
+        throw new RejectError("stopped-by-principal", "The principal stopped the agent.");
+    };
+    refuseStopped();
     const key = this.options.sourceKey;
     if (
       !key ||
@@ -4425,7 +4432,10 @@ export class AgentRuntime {
       statement.claimType !== JOINT_INPUT_ATTESTATION
     )
       throw new Error("unknown-key");
-    return signCompact(key, TYP.statement, { ...statement, id: this.newId() });
+    const signed = await signCompact(key, TYP.statement, { ...statement, id: this.newId() });
+    // A stop can arrive during the signature, before anything holds the attestation.
+    refuseStopped();
+    return signed;
   }
   /**
    * For callers that already have this runtime's turn, such as a message being received. The browser

@@ -30,6 +30,7 @@ import {
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { schedulingMandate } from "../src/mandates.js";
+import * as jws from "../src/mechanisms/jws.js";
 import {
   evaluateIntent,
   loadMandate,
@@ -1219,4 +1220,40 @@ it("runs the published approval and refusal paths", async () => {
       disagrees: false,
     },
   ]);
+});
+
+it.each([
+  "actor resolution",
+  "signing",
+])("queues no approval request when a stop arrives during %s (sst-ans.58)", async (wait) => {
+  const f = await fixture();
+  const stop = () => {
+    (f.runtime as unknown as { state: { principalControl: unknown } }).state.principalControl = {
+      stopped: true,
+      sequence: 1,
+    };
+  };
+  const refresh = f.runtime["refreshApprovalActors"].bind(f.runtime);
+  if (wait === "signing") {
+    const sign = jws.signCompact;
+    vi.spyOn(jws, "signCompact").mockImplementation(async (...args) => {
+      const signed = await sign(...args);
+      stop();
+      return signed;
+    });
+  } else
+    vi.spyOn(
+      f.runtime as unknown as { refreshApprovalActors: typeof refresh },
+      "refreshApprovalActors",
+    ).mockImplementation(async (...args) => {
+      await refresh(...args);
+      stop();
+    });
+  const before = Object.keys(f.store.load().outbox);
+  try {
+    expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(Object.keys(f.store.load().outbox)).toEqual(before);
 });
