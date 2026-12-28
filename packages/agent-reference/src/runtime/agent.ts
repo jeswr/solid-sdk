@@ -8352,6 +8352,19 @@ export class AgentRuntime {
         ? { ...next.state, peerAcknowledgedAgreement: conv.agreement }
         : next.state;
     if (peerNotice) return this.onClosed(nextState, msg, crossing);
+    if (msg.kind === "accept") {
+      // An acceptance forms no agreement before it is admitted, so only its arrival is saved
+      // here. While it is held, and when it is refused, the offer stays as it was (CORE-C-7).
+      const { agreement: _formed, requests: _due, ...arrived } = nextState;
+      const { phase, openProposal, requests } = conv;
+      const received = this.saveConversation({
+        ...arrived,
+        phase,
+        ...(openProposal ? { openProposal } : {}),
+        ...(requests ? { requests } : {}),
+      });
+      return this.onAccept(received, nextState, msg);
+    }
     conv = this.saveConversation(nextState);
     const declaredPurpose =
       msg.kind === "invoke"
@@ -8369,8 +8382,6 @@ export class AgentRuntime {
         return this.onDescription(conv, msg);
       case "propose":
         return this.onPropose(conv, msg);
-      case "accept":
-        return this.onAccept(conv, msg);
       case "invoke":
         return this.onInvoke(conv, msg);
       case "deliver":
@@ -8689,7 +8700,12 @@ export class AgentRuntime {
     return this.applyReply(conv, msg, reply, handler);
   }
 
-  private async onAccept(conv: ConversationState, msg: Message<"accept">) {
+  /** `agreed` is the conversation once this acceptance is admitted, and is not saved before. */
+  private async onAccept(
+    conv: ConversationState,
+    agreed: ConversationState,
+    msg: Message<"accept">,
+  ) {
     const offer = conv.history.find((h) => h.id === msg.body.proposal);
     const offerMsg = offer ? this.state.outbox[offer.id]?.wire : undefined;
     const operation = conv.operation;
@@ -8737,6 +8753,7 @@ export class AgentRuntime {
     }
     const refused = await this.admitToCore(conv, msg);
     if (refused) return refused;
+    this.saveConversation(agreed);
     const agreement: Agreement = {
       type: "agreement",
       id: agreementId,

@@ -352,6 +352,13 @@ it("holds an acceptance over an objection, and records no agreement", async () =
     .events()
     .filter((e) => e.part === "inbound-gate" && e.kind === "decision");
   expect(decisions).toMatchObject([{ outcome: "ask-principal", reason: "approval-required" }]);
+  const saved = runtime.conversation(offer.conversation);
+  expect(saved).toMatchObject({ phase: "negotiating", openProposal: { id: offer.id } });
+  expect(saved?.agreement).toBeUndefined();
+  // Nothing can act under the held acceptance.
+  await expect(
+    runtime.invokeUnderAgreement({ conversation: offer.conversation, operation, input: {} }),
+  ).rejects.toThrow("conversation has no agreement");
   expect(runtime["state"].agreements).toEqual({});
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
