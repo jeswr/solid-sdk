@@ -133,6 +133,7 @@ const KINDS: Readonly<Record<RecordKind, readonly string[]>> = {
     "federation-chain-check",
     "gate-check",
     "gate-decision",
+    "mandate-status-answer",
     "mapping-original",
     "payment-agreement-proofs-verified",
     "precedence-unresolved",
