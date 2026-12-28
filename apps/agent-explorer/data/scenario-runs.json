@@ -19518,19 +19518,19 @@
    },
    "consequences": [
     {
-     "seq": 62,
+     "seq": 89,
      "agent": "receiver-agent",
      "outcome": "go"
     },
     {
-     "seq": 70,
+     "seq": 97,
      "agent": "owner-agent",
      "outcome": "admit"
     }
    ],
    "trace": "repair-reply--baseline.json",
-   "sourceSha256": "1131a872620c4fae0c74b2ef55ad7769c9eeeec60c5b2f93f00236938770fd11",
-   "linkedSha256": "ea5b06b038accdca6d24c9c391a9df500a22299c0f3eedd5830aa556dba7d513"
+   "sourceSha256": "839ab3842beb9c8772791ff8aaa0b10487561f0691c228ec93341a36aa239a62",
+   "linkedSha256": "cf2be8d9e82ee6a1f5f5e56a17be73eec57fb4492c58006ed345f593b41e11e0"
   },
   {
    "scenario": "repair-reply",
@@ -19558,11 +19558,16 @@
      "seq": 20,
      "agent": "owner-agent",
      "outcome": "go"
+    },
+    {
+     "seq": 43,
+     "agent": "owner-agent",
+     "outcome": "go"
     }
    ],
    "trace": "repair-reply--answer-declined--baseline.json",
-   "sourceSha256": "730ca43f5496b29d66697f865c46408127376e278835532dd182ababa149ed23",
-   "linkedSha256": "ea5b06b038accdca6d24c9c391a9df500a22299c0f3eedd5830aa556dba7d513"
+   "sourceSha256": "bfb94bade3105e9003c4844463c1e9b7aef18a8a8876ecb066e86cffa1d9548c",
+   "linkedSha256": "cf2be8d9e82ee6a1f5f5e56a17be73eec57fb4492c58006ed345f593b41e11e0"
   },
   {
    "scenario": "payment-over-task-budget",
