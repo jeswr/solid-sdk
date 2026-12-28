@@ -3210,6 +3210,78 @@ describe("the gate's trust resolver", () => {
     expect(expired).toBe("not-accepted");
   });
 
+  it("does not take an ended source again once the answer that ended it is forgotten", async () => {
+    const second = "https://second-lender.example/agent#id";
+    let status: string | undefined;
+    const lookups = await resolverFixture({
+      // Room for the chain of one party.
+      limits: { answers: 4 },
+      fetch: async ({ party }) =>
+        answer({
+          party,
+          partyKeys: [party === second ? keys.other : peer.actorKey],
+          iat: now().getTime() / 1000 - 60,
+          status: party === second ? undefined : status,
+        }),
+    });
+    const later = async (shape: Shape) => {
+      clock = new Date(clock.getTime() + 1000);
+      const jws = await signedJws(options(), shape);
+      return (await lookups.receive(() => lookups.keySeam.resolve(jws))).result;
+    };
+    const outcomes = await within(lookups, async () => {
+      const before = ask(lookups).outcome;
+      status = "withdrawn";
+      expect(await later({ signer: { ...peer, actorKey: keys.sub } })).toMatchObject({ ok: false });
+      const ended = ask(lookups).outcome;
+      const other = { signer: { ...peer, actorKey: keys.other }, actor: second };
+      expect(await later(other)).toMatchObject({ ok: true });
+      return [before, ended, ask(lookups).outcome];
+    });
+    expect(outcomes).toEqual(["accepted", "not-accepted", "not-accepted"]);
+  });
+
+  it.each([
+    ["no block", undefined, "accepted"],
+    ["the discarded route blocked", OTHER_REGISTER, "accepted"],
+    ["the accepted route blocked", SUB_REGISTER, "blocked"],
+  ])("rests a source only on the chain it accepted, not on an outdated answer: %s", async (_, block, outcome) => {
+    const partyKeys = [peer.actorKey, keys.sub];
+    let fetches = 0;
+    const lookups = await resolverFixture({
+      blocked: block ? [block] : [],
+      fetch: async () => {
+        fetches++;
+        const iat = START.getTime() / 1000 - 60 * fetches;
+        if (fetches === 1)
+          return answer({ sub: { id: SUB_REGISTER, key: keys.other }, partyKeys, iat });
+        // For the party's other key: an older chain, through another register, that ends it.
+        return answer({
+          sub: { id: OTHER_REGISTER, key: keys.attacker },
+          partyKeys,
+          iat,
+          edit: (statements) =>
+            Object.assign(
+              (statements.at(-1) as { metadata: { answerable: object } }).metadata.answerable,
+              { status: "withdrawn" },
+            ),
+        });
+      },
+    });
+    await within(lookups, () => undefined);
+    const jws = await signedJws(options(), { signer: { ...peer, actorKey: keys.sub } });
+    const { result, scope } = await lookups.receive(async () => {
+      expect(await lookups.keySeam.resolve(jws)).toMatchObject({ ok: true });
+      return ask(lookups);
+    });
+    expect(fetches).toBe(2);
+    expect(result.outcome).toBe(outcome);
+    if (outcome === "accepted") expect(result.authorities).toEqual([ROOT, REGISTER, SUB_REGISTER]);
+    // The record keeps every route that was tried.
+    expect(scope.records[0]?.path.map(({ at }) => at)).toContain(OTHER_REGISTER);
+    expect(scope.records[0]).not.toHaveProperty("authorities");
+  });
+
   it("still takes a source from an answer just looked up when its memory is full", async () => {
     const lookups = await resolverFixture({ limits: { answers: 1 } });
     expect(await within(lookups, () => ask(lookups).outcome)).toBe("accepted");

@@ -281,6 +281,8 @@ type Accepted = TrustLookup & {
   readonly scope: TrustRegister;
   /** The signed answers the key rests on. */
   readonly backing: readonly AnswerInUse[];
+  /** Who signed them: the root and the registers of the one chain that was accepted. */
+  readonly authorities: readonly string[];
 };
 /**
  * What an admission rested on, recorded in the gate ledger after the admitting receive and
@@ -312,6 +314,8 @@ type SeamReason = Exclude<LookupReason, "source-unknown">;
 export interface ReceiveScope {
   readonly records: TrustLookup[];
   accepted?: Accepted;
+  /** The kinds of claim of `accepted` that a later signed answer ended while this receive ran. */
+  readonly endedClaims: Set<string>;
   /** The seam's refusal of this receive and the more specific reason the gate decides. */
   refusal?: {
     readonly seam: SeamReason | "not-authorised";
@@ -529,6 +533,8 @@ export class RegisterLookups {
   /** Every signed answer this gate has verified, by issuer, subject, purpose and claim. */
   readonly #signed: SignedAnswers;
   readonly #scope = new AsyncLocalStorage<ReceiveScope>();
+  /** The receives in progress, so that a later answer reaches what they accepted. */
+  readonly #receiving = new Set<ReceiveScope>();
   readonly #resolver: TrustResolver;
   readonly #budget: LookupBudget;
   /** Audit records of refusals that need no fetch (blocks) have their own window. */
@@ -590,13 +596,15 @@ export class RegisterLookups {
     const listed = claims.flatMap((claim) => this.#signed.latest(name, claim)?.keys ?? []);
     const unsure = claims.some((claim) => this.#signed.mayHaveForgotten(name, claim));
     this.#signed.add(answer);
+    // Kept with the receive, so that forgetting this answer later does not undo it there.
+    for (const { accepted, endedClaims } of this.#receiving) {
+      if (!accepted) continue;
+      const left = stillBacked(accepted.backing, [answer]);
+      for (const claim of accepted.scope.claimTypes)
+        if (!left?.some((used) => used.claims.includes(claim))) endedClaims.add(claim);
+    }
     this.dropChains((_, { backing }) => !!backing && this.#signed.left(backing) !== backing);
     return unsure || !keys || listed.some((key) => !keys.includes(key));
-  }
-
-  /** Whether a later signed answer ended this claim in a chain that was just looked up (TA-7). */
-  ended(backing: readonly AnswerInUse[], claim: string): boolean {
-    return backing.some((used) => this.#signed.ends(used).includes(claim));
   }
 
   /** The scope of the receive in progress, if any. */
@@ -609,11 +617,16 @@ export class RegisterLookups {
     const scope: ReceiveScope = {
       records: [],
       ending: new Set(),
+      endedClaims: new Set(),
       envelopes: new Set(),
       fetches: [],
     };
-    const result = await this.#scope.run(scope, work);
-    return { result, scope };
+    this.#receiving.add(scope);
+    try {
+      return { result: await this.#scope.run(scope, work), scope };
+    } finally {
+      this.#receiving.delete(scope);
+    }
   }
 
   /**
@@ -970,6 +983,10 @@ export class RegisterLookups {
     if (looked.outcome !== "accepted" || !("key" in looked))
       return this.refuse(scope, looked.reason ?? "lookup-failed", { news: looked.news });
     scope.accepted = looked;
+    // Another receive may have learned a later answer since this one was checked.
+    scope.endedClaims.clear();
+    for (const claim of looked.backing.flatMap((used) => this.#signed.ends(used)))
+      scope.endedClaims.add(claim);
     // The engine may reply to this key, so it stops with the answer that vouched for it. That
     // expiry is never later than the key's own.
     return {
@@ -1061,6 +1078,7 @@ export class RegisterLookups {
         key: { ...checked.key, role: "actor", subject: party, party },
         scope: register,
         backing: checked.backing,
+        authorities: checked.steps.map((taken) => taken.at),
         ...found(),
       };
     }
@@ -1342,6 +1360,7 @@ function record(lookup: TrustLookup | Accepted): TrustLookup {
     key: _key,
     scope: _scope,
     backing: _backing,
+    authorities: _authorities,
     news: _news,
     ending: _ending,
     ...rest
@@ -1406,26 +1425,22 @@ class RegisterTrustResolver extends TrustResolver {
     // TA-3: the verified answer of this receive makes the party it named a source, only for the
     // purpose and the kinds of claim that the operator asked of the register. The query carries
     // the purpose the engine relies on the claim for; without one, no register covers it.
-    const lookup = this.lookups.current()?.accepted;
-    if (own.outcome !== "not-accepted" || lookup?.party !== input.source) return own;
+    const scope = this.lookups.current();
+    const lookup = scope?.accepted;
+    if (own.outcome !== "not-accepted" || !scope || lookup?.party !== input.source) return own;
     const { id, purpose, claimTypes } = lookup.scope;
-    const authorities = lookup.path.flatMap(({ at, kind, says }) =>
-      (kind === "root" || kind === "register") && (says === "delegates" || says === "accepted")
-        ? [at]
-        : [],
-    );
     const refused = (outcome: "blocked" | "not-accepted", last: PathStep): Resolution => ({
       ...own,
       path: [...own.path, last],
       outcome,
     });
-    const blocked = authorities.find((authority) => this.lookups.blockFor(authority));
+    const blocked = lookup.authorities.find((authority) => this.lookups.blockFor(authority));
     if (blocked) return refused("blocked", ownStep(`The operator blocked ${blocked}.`));
     if (
       purpose !== input.purpose ||
       !claimTypes.includes(input.claimType) ||
       !current(lookup, input.at) ||
-      this.lookups.ended(lookup.backing, input.claimType)
+      scope.endedClaims.has(input.claimType)
     )
       return refused("not-accepted", {
         at: id,
@@ -1439,7 +1454,7 @@ class RegisterTrustResolver extends TrustResolver {
       outcome: "accepted",
       checkedAt: input.at,
       expires: lookup.expires,
-      authorities: [...new Set(authorities)],
+      authorities: lookup.authorities,
       rule: { id },
     };
   }
