@@ -16,8 +16,10 @@ Revised 17 December 2026: the changes of 15 December 2026 to `mandate-signed` an
 the pinned text, is unchanged.
 
 Revised 28 December 2026: under version 0.2 of `mandate-signed`, a mandate can name a status
-key, which signs its status answers so that the principal's own key need not. Version 0.2 had
-not been registered, so its number is unchanged. Version 0.1 is not affected.
+key, which signs its status answers so that the principal's own key need not. It also says how
+a status answer is fetched, how its dates are read against the checker's clock, and which
+mandate a later message in a conversation rests on. Version 0.2 had not been registered, so its
+number is unchanged. Version 0.1 is not affected.
 
 **Question: may this agent do this for this person?**
 
@@ -132,7 +134,7 @@ The receiver checks the identity provider through its trust framework profile, l
 source: is this provider accepted for attesting approvals at this level.
 
 **Status.** A mandate ends at its end date. To end it sooner the principal withdraws it with a
-signed withdrawal, which the agent's own gate obeys at once (CORE-OUT-10) and which is
+signed withdrawal, which the agent's own gate obeys at once and which is
 published where the mandate says status can be checked. The mandate names that place. A status
 answer is a signed statement. It names the mandate by digest, says whether the mandate is
 withdrawn, and states the time it was made and the time it expires. A withdrawal is a status
@@ -141,6 +143,27 @@ principal signs a new one. A receiver checks status before any action with lasti
 effect, and AU-7a says how fresh the answer must be. A mandate that names no place to
 check status cannot be shown to be in force: for an action with lasting effect the check
 gives `indeterminate` (`lookup-failed`).
+
+- *Fetching.* The place comes from a mandate that another party shows, so the checker does not
+  choose the address. It MUST fetch over HTTPS, and only from public addresses, checked after
+  name resolution and after every redirect. A deployment for a closed network MAY list further
+  addresses it allows. The request MUST carry no credentials. The checker MUST bound how long it
+  waits for one answer and how many fetches it makes for one principal and to one host in a
+  stated period. A fetch that one of these rules prevents gives `indeterminate`
+  (`lookup-failed`).
+- *Dates.* An answer whose time of making is later than the checker's clock is not used, because
+  it could have been signed long before the action it is meant to cover. AU-7a allows no
+  difference between clocks, so a signer whose clock is behind gives answers that are not used:
+  the action waits or stops, and never passes. A signer SHOULD state the time to the millisecond.
+- *Withdrawals.* A withdrawal that is verified before it expires counts from that moment and
+  for good, also when it was made before the check began and however it arrived. A receiver MUST
+  accept one that the principal hands to it directly.
+- *Later messages.* A later message in a conversation rests on the mandate accepted earlier in
+  it, unless the message shows another. Another mandate takes its place only when it is from the
+  same principal, for the same agent, and passes the whole mandate check for this message: its
+  operation, and any agreement it is sent under. Otherwise the earlier mandate still decides, so
+  a mandate for something else never stands in for one that was withdrawn. Either way, the
+  mandate MUST name the key that signed the message (AU-3).
 
 **The status key.** AU-7a asks for a new answer for each action with lasting effect, and the
 principal is not always there to sign one. A passkey, for example, signs only when its owner is
