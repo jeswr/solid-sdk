@@ -429,7 +429,9 @@ function refused(reason: string, detail?: string): Extract<Decision, { outcome: 
 
 function savedRefusal(previous: StoredVerdict | undefined) {
   if (previous?.outcome === "checking") return refused("result-uncertain");
-  if (previous?.outcome === "refused") {
+  // TA-20: a lookup that failed at integrity established no sender, so the message was never
+  // received. Sent again, it is a first delivery. Its records stay in the ledger.
+  if (previous?.outcome === "refused" && previous.reason !== "lookup-failed") {
     // Round 6 could save the own-list sentinel as a party name.
     const detail = previous.detail === `${OWN_LIST} is blocked.` ? undefined : previous.detail;
     return refused(previous.reason, detail);
@@ -1377,8 +1379,8 @@ function registerRuntime(
           .map(({ record }) => record);
         return written;
       };
-      // The key seam can only say the key is unknown or the lookup failed; when the runtime
-      // refused for exactly that, the gate decides with the lookup's own reason.
+      // The key seam has no reason for a block or for a party no register lists. When the runtime
+      // refused for the seam's reason, the gate decides with the lookup's own.
       const refusal =
         received.result.disposition === "rejected" && received.result.reason === scope.refusal?.seam
           ? scope.refusal
@@ -1441,8 +1443,9 @@ function registerRuntime(
 /**
  * A saved admission is reused only while the basis recorded for its own admission receipt is
  * still retained in the ledger and still holds: no identity behind it blocked, and the same pin
- * or the same register scope and root keys in effect. A verdict without a receipt, or whose
- * basis is missing or pruned, needs fresh evidence. The retained ledger is read on every reuse,
+ * or the same register scope and root keys in effect, with the register's answer neither expired
+ * nor ended by a later signed status. A verdict without a receipt, or whose basis is missing or
+ * pruned, needs fresh evidence. The retained ledger is read on every reuse,
  * so a basis pruned after an earlier read is never served from memory. Exported for tests.
  */
 export function trustedVerdicts(
@@ -1494,6 +1497,7 @@ async function openRuntime(
     const ledger = await openGateLedger(stored.dir, saved);
     // Verify the same saved prefix that the offline auditor uses before rolling back writes.
     if (savedGateLedger(ledger, saved).hasSuffix && saved) ledger.recoverUncommittedSuffix(saved);
+    lookups.restore(ledger.entries());
     const runtime = await AgentRuntime.create({
       identity: stored.identity,
       actorKeys: [stored.actorKey],

@@ -428,7 +428,10 @@ scope; no acceptance outlives it.
   delivery reuses its saved verdict only while its own basis is still retained in the ledger
   (read again on every reuse) and still holds: nothing in it blocked, and the same pin or the
   same register scope and root keys in effect, and for a register basis the actor still
-  unpinned (an operator pin, under any key, ends register reuse). A verdict without a
+  unpinned (an operator pin, under any key, ends register reuse), its answer unexpired, and no
+  later signed suspension or withdrawal of an answer it rested on, also after a restart. So
+  what a register-only sender told the gate is recalled for as long as the register's answer
+  lasts, at most `maxAnswerSeconds`. A verdict without a
   receipt, a missing or pruned basis, or a changed one refuses `unknown-key`; the sender must
   send fresh evidence. Fact recall (`facts()`) checks the same retained basis on every call.
 - **Register lookups** run only for a compact-JWS message signed by an unpinned key whose
@@ -442,22 +445,27 @@ scope; no acceptance outlives it.
   arrived: every signature from the operator's root key down, expiry, hop order, the
   scoped delegation (the message's purpose and the register's `claimTypes`) and that the
   answer lists the sender's key. An answer may state `nbf` and `exp` on a key; outside that
-  window the key verifies nothing. A route through a register other than the configured one
+  window the key verifies nothing. A verified answer that lists no such key, or none usable
+  now, refuses `unknown-key`. A route through a register other than the configured one
   refuses `lookup-failed` before scope is interpreted.
 - **Order and outcomes (TF-7):** no entry moves to the next register; an unreachable,
   timed-out or unverifiable answer refuses `lookup-failed` and stops, and the engine records
   its integrity check as `indeterminate`; an answer outside the
-  scope refuses `source-not-authoritative`; an answer whose signed
-  `metadata.answerable.status` is `suspended` or `withdrawn` refuses `status-withdrawn`
-  (TF-5; an answer that states no status is read as authorized); no register listing the party refuses
-  `source-unknown`. Each call waits at most 5 s (`registerTimeoutMs`), and one deadline
+  scope refuses `source-not-authoritative`. So does a signed `metadata.answerable.status` of
+  `suspended` or `withdrawn` on the party's registration (TF-5; an answer that states no
+  status is read as authorized); on a delegation it refuses `status-withdrawn`. The integrity
+  check records the same reason. No register listing the party refuses `source-unknown`. A
+  message refused `lookup-failed` was never received, so the same bytes sent again are
+  evaluated again (TA-20). Each call waits at most 5 s (`registerTimeoutMs`), and one deadline
   (8 s, `registerDeadlineMs`) bounds all register calls of a lookup.
-- **Caching and budget:** a chain is kept per register, party, purpose and key, verified
+- **Caching and budget:** an accepted chain is kept per register, party and key, verified
   again for every message, and reused until the earlier of the register's
-  `maxAnswerSeconds` and the chain's signed expiry. A cached chain that no longer verifies
+  `maxAnswerSeconds` and the chain's signed expiry. A refused chain is never kept. A cached chain that no longer verifies
   gets one fresh fetch. A "no entry" answer is kept per party for one minute. It removes
-  every chain cached from that register for the party and purpose, and so does a signed
-  `suspended` or `withdrawn` status, whichever key was asked about; a failed fetch is kept
+  every chain cached from that register for the party. A signed `suspended` or `withdrawn`
+  status removes every chain that rests on the withdrawn answer, whichever key or party was
+  asked about, and an answer its issuer signed no later than that is refused as superseded,
+  also after a restart; a failed fetch is kept
   per party and key, so another key's failed fetch never hides a current chain. Only
   fetches are budgeted, after the cache. Every fetch spends the window's total (default 60
   a minute) and needs room in the party's own count (default 6, `registerLimits`), but the
@@ -468,7 +476,9 @@ scope; no acceptance outlives it.
   `lookup-failed`; a sender whose current chain is cached goes on to the runtime's
   signature check whatever other traffic claims its identity.
 - **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before
-  the gate decision it supports, content-free as described for `awp gate status`. An
+  the gate decision it supports, content-free as described for `awp gate status`. Its path
+  has one step for each issuer's verified answer, with the times that issuer signed, and a
+  refusal ends at the issuer where it stopped. An
   accepted lookup is recorded only when the runtime verified the message with that key;
   block records have their own window (default 120 a minute).
 - **Resolver:** the gate always passes a trust resolver backed by operator pins and blocks.
@@ -484,8 +494,9 @@ scope; no acceptance outlives it.
 
 A register-only sender's invocation is admitted, and the runtime can answer it: the reply is
 bound to the key the register lookup verified for that sender in that conversation. The
-binding ends when the register's answer or the key expires, when that key signs a message the
-lookup then refuses, or when the gate restarts, and it covers no other conversation. The document path (`resolveDeclared`) reads the kid, sender,
+binding ends when the register's answer or the key expires, when a signed status withdraws an
+answer it rests on, or when the gate restarts, and it covers no other conversation. A saved
+reply that never left waits until its sender delivers a message in that conversation again. The document path (`resolveDeclared`) reads the kid, sender,
 party and purpose the unverified document declares, so blocks and register lookups apply
 there as they do to compact JWS, before the runtime processes the message. `awp gate status` counts verdicts as the live gate
 would reuse them under the current configuration.
