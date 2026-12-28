@@ -260,6 +260,53 @@ it.each([
   expect((await runtime.receive(await compact(key, message(10)))).reason).toBe("lookup-failed");
 });
 
+it("evaluates the same delivery again once the lookup of its sender works (TA-20)", async () => {
+  const f = await controlsFixture();
+  const key = await testKey("fictional-discovered-sender");
+  const actor = "https://fictional.example/profile#agent";
+  let found = false;
+  const resolveDeclared = async (configuration: unknown, kid: string | undefined) => {
+    if (configuration !== CONFIG_WEBID || kid !== key.kid) return undefined;
+    if (!found) return { ok: false as const, reason: "lookup-failed" as const };
+    const { alg, publicJwk } = key;
+    return {
+      ok: true as const,
+      key: { kid: key.kid, alg, publicJwk, subject: actor, role: "actor" as const },
+    };
+  };
+  const resolve = (jws: string) =>
+    resolveDeclared(decodeJws(jws).payload?.configuration, peekHeader(jws).kid);
+  const runtime = await f.make({
+    accepted: [CONFIG_ED25519, CONFIG_WEBID],
+    gates: {
+      sink: f.trace.sink("receiver"),
+      webId: { ...compactDirectory(resolve), resolveDeclared },
+    },
+  });
+  const base = f.message(1);
+  const wire = await compact(key, {
+    ...base,
+    kind: "invoke" as const,
+    configuration: CONFIG_WEBID,
+    from: { actor },
+    body: { ...base.body, basis: { kind: "public" as const } },
+  });
+  const integrity = () =>
+    f.trace
+      .events()
+      .filter(({ check }) => check === "integrity")
+      .map(({ verdict, reason }) => [verdict, reason]);
+  expect(await runtime.receive(wire)).toMatchObject({
+    disposition: "rejected",
+    reason: "lookup-failed",
+  });
+  expect(integrity()).toEqual([["indeterminate", "lookup-failed"]]);
+  expect(f.store.load().seen).toEqual({});
+  found = true;
+  expect((await runtime.receive(wire)).disposition).not.toBe("duplicate");
+  expect(integrity().slice(1)).toEqual([["pass", "intact"]]);
+});
+
 it("refuses an exact replay that fails verification after the unattributed window fills", async () => {
   const f = await controlsFixture();
   const limits = { maxMessagesPerSenderWindow: 1 };

@@ -5,6 +5,7 @@
  * outbound-content-binding.test.ts, with its fixture.
  */
 import { expect, it } from "vitest";
+import type { JsonObject } from "../src/core/types.js";
 import { paymentFixture } from "./helpers/payment.js";
 import { powerCut } from "./helpers/power-cut.js";
 import { controlsFixture, owedReceipt, required } from "./helpers/runtime-controls.js";
@@ -119,20 +120,34 @@ it("cancels once a notification duty of a release that a crash lost", async () =
     const { ledger, made } = open();
     const crashed = await made;
     const append = ledger.append.bind(ledger);
-    const notice = { id: "urn:duty:notify", use: "urn:message:lost" };
+    let notice: JsonObject = {};
     // A standing rule asks for a notice of the release in the same step.
     ledger.append = (record, at, statement) => {
-      if (record.type === "message-release-intended")
+      if (record.type === "message-release-intended") {
+        notice = { id: "urn:duty:notify", use: String((record as JsonObject).id) };
         append({ ...record, ...notice, type: "duty-created" }, at, statement);
+      }
       return append(record, at, statement);
     };
     disk.cutAfterFlushes(2);
     await f.start(crashed).catch(() => undefined);
+    const lost = notice;
     const runtime = await open().made;
     await f.start(runtime);
-    const cancelled = disk.rows().filter(({ record }) => record.type === "duty-cancelled");
-    expect(cancelled.map(({ record }) => record)).toMatchObject([
-      { ...notice, reason: "execution-failed" },
+    const rows = disk.rows().map(({ record }) => record as JsonObject);
+    const of = (type: string) => rows.filter((row) => row.type === type);
+    const checked = required(
+      of("gate-check").findLast(({ messageId }) => messageId === lost.use && lost.use),
+    );
+    const { messageDigest, digestBasis, check, rule, configuration } = checked;
+    // CORE-R-2: each outcome says what it is about.
+    const about = { messageDigest, digestBasis, check, rule, configuration };
+    for (const value of [messageDigest, check, rule, configuration])
+      expect(value).toEqual(expect.any(String));
+    const reason = "execution-failed";
+    expect(of("duty-cancelled")).toEqual([expect.objectContaining({ ...lost, ...about, reason })]);
+    expect(of("message-release-aborted")).toEqual([
+      expect.objectContaining({ id: lost.use, ...about, reason }),
     ]);
     runtime.close();
   } finally {

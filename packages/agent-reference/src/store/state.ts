@@ -160,6 +160,12 @@ export interface EffectState {
    */
   readonly receiptDisposition?: "conversation-closed";
   readonly emailChallenge?: EmailChallenge;
+  /** An observed result of the latest attempt, until its row is in the record (CORE-R-1). */
+  readonly unrecorded?: {
+    readonly result: import("../runtime/operations.js").EffectResult;
+    readonly method: "direct-response" | "reconciliation" | "recovery";
+    readonly at: string;
+  };
   readonly startedAt: string;
   readonly endedAt?: string;
 }

@@ -247,7 +247,7 @@ export interface OutboundDeps {
     at: string,
     releaseId?: string,
   ) => number;
-  readonly consumeApproval?: (intent: ActionIntent, effect?: boolean) => void;
+  readonly consumeApproval?: (intent: ActionIntent, always?: boolean) => void;
   readonly reservePayment?: (intent: ActionIntent, releaseId: string) => PaymentHold | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
@@ -5211,6 +5211,8 @@ export class OutboundGate {
       operation?: Iri;
       vocabulary?: ContentVocabulary;
       known?: KnownContent;
+      /** The held message whose approval this release uses. */
+      held?: ActionIntent;
     },
   ) {
     const envelope =
@@ -5258,7 +5260,8 @@ export class OutboundGate {
         },
       );
     };
-    const announce = () => {
+    /** `commit` is the last part of the write: when it fails, no decision was made. */
+    const announce = (commit?: () => void) => {
       this.decideOnRecord(() => {
         giveEvidence();
         this.decide(
@@ -5269,6 +5272,8 @@ export class OutboundGate {
           opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
         );
         if (opts.intent) this.deps.consumeApproval?.(opts.intent);
+        if (opts.held) this.deps.consumeApproval?.(opts.held, true);
+        commit?.();
       });
       this.emit(
         {

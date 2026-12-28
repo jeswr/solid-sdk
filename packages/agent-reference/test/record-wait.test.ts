@@ -129,6 +129,37 @@ it("evaluates an effect again after a wait, and pays once", async () => {
   expect(await pay(true)).toEqual({ ...plain, reserved: 2, released: 1, waits: 1 });
 });
 
+it.each([
+  ["go", (row: JsonObject) => row.type === "gate-decision" && row.outcome === "go"],
+  ["last check", (row: JsonObject) => row.check === "evidence" && row.verdict === "pass"],
+] as const)("gives a payment back when its %s is not written", async (_, lost) => {
+  const f = await paymentFixture("pay", false);
+  const append = f.ledger.append.bind(f.ledger);
+  let armed = false;
+  f.ledger.append = (record, ...rest) => {
+    const row = record as unknown as JsonObject;
+    armed ||= row.type === "payment-reserved";
+    if (armed && lost(row)) throw new Error("Fictional append failure");
+    return append(record, ...rest);
+  };
+  const failed = await f.pay(f.rt, "lost").catch(() => undefined);
+  expect(armed).toBe(true);
+  expect(failed?.effect?.conclusion).not.toBe("completed");
+  expect(f.effects()).toBe(0);
+  const { paymentTotals, paymentReservations, paymentReleases, paymentOrders } = f.rt["state"];
+  expect(Object.values(paymentTotals).reduce((sum, total) => sum + total, 0)).toBe(0);
+  expect([paymentReservations, paymentReleases, paymentOrders]).toEqual([{}, {}, {}]);
+  expect(f.ledger.entries().map(({ record }) => record.type)).toContain(
+    "payment-reservation-released",
+  );
+  expect(
+    f.recorder
+      .events()
+      .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision")
+      .at(-1),
+  ).toMatchObject({ outcome: "stop", reason: "record-unavailable" });
+});
+
 it("reads the outline of a release that waited", async () => {
   const outline = async (failing?: number) => {
     let writes = 0;

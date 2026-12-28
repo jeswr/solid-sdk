@@ -259,6 +259,39 @@ it.each([
   10_000,
 );
 
+it("records an ended approval that the host refuses (CORE-R-1, CORE-R-2)", async () => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  const { actionDigest } = required(held.pendingApproval);
+  const issuedAt = f.now();
+  const approval = await signApproval(f.receiver.ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:prose",
+    issuer: principal.party,
+    actor: principal.actor,
+    conversation: required(held.conversation),
+    actionDigest,
+    decision: "approve",
+    issuedAt: issuedAt.toISOString(),
+    validUntil: new Date(issuedAt.getTime() + 1_000).toISOString(),
+  });
+  f.advance(1_000);
+  refused(await f.runtime.refuseApproval(approval), "approval-denied");
+  expect(
+    f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "approval-refused"),
+  ).toEqual([
+    expect.objectContaining({
+      id: "urn:approval:prose",
+      actionDigest,
+      reason: "approval-denied",
+    }),
+  ]);
+});
+
 it("records an approval the host refuses without applying it to the action it names", async () => {
   const f = await fixture();
   const incoming = await f.receive();

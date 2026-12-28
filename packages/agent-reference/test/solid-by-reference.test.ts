@@ -874,6 +874,7 @@ it.each([
     let fixture: Fixture | undefined;
     let failures = 0;
     let intended: string | undefined;
+    let exposed = false;
     let store: MemoryStateStore | undefined;
     const save = MemoryStateStore.prototype.save;
     const snapshots = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
@@ -897,6 +898,7 @@ it.each([
           ledger.append = (record, ...rest) => {
             const row = record as LostRow & { id?: string };
             if (row.type === "message-release-sealed") intended = row.id;
+            exposed ||= !!intended && !!input.runtimes.get("sam-agent")!["state"].outbox[intended];
             if (intended && lost?.(row)) {
               failures++;
               throw new Error("Fictional append failure");
@@ -906,31 +908,30 @@ it.each([
         },
         { stopAfter: "consent" },
       );
-      const path = lost ? await running : await running.catch(() => undefined);
+      const path = await running;
       expect(failures).toBeGreaterThan(0);
+      expect(exposed).toBe(false);
       const sender = fixture!.runtimes.get("sam-agent")!;
       const ledger = fixture!.ledgers.get("sam-agent")!;
-      if (lost) {
-        expect(sender["state"].outbox).not.toHaveProperty([intended!]);
-        expect(sender["state"].pendingPodGrants).toEqual({});
-        expect(Object.values(sender["state"].duties.work)).toEqual([]);
-        expect(await acl(fixture!.pod)).not.toContain(lender);
-        const events = path!.trace!.events.filter(({ agent }) => agent === "sams-agent");
-        expect(events).not.toContainEqual(
-          expect.objectContaining({
-            kind: "message-out",
-            packet: expect.objectContaining({ kind: "deliver" }),
-          }),
-        );
-        for (const written of [events, records(fixture!, "sam-agent")] as LostRow[][]) {
-          expect(written.findLast(({ outcome }) => outcome)).toMatchObject({ outcome: "stop" });
-          expect(written.findLast(({ check }) => check === "evidence")).toMatchObject({
-            verdict: "indeterminate",
-            reason: "record-unavailable",
-          });
-        }
-        expect(gateRunProblems(path!.trace!.events)).toEqual([]);
+      expect(sender["state"].outbox).not.toHaveProperty([intended!]);
+      expect(sender["state"].pendingPodGrants).toEqual({});
+      expect(Object.values(sender["state"].duties.work)).toEqual([]);
+      expect(await acl(fixture!.pod)).not.toContain(lender);
+      const events = path.trace!.events.filter(({ agent }) => agent === "sams-agent");
+      expect(events).not.toContainEqual(
+        expect.objectContaining({
+          kind: "message-out",
+          packet: expect.objectContaining({ kind: "deliver" }),
+        }),
+      );
+      for (const written of [events, records(fixture!, "sam-agent")] as LostRow[][]) {
+        expect(written.findLast(({ outcome }) => outcome)).toMatchObject({ outcome: "stop" });
+        expect(written.findLast(({ check }) => check === "evidence")).toMatchObject({
+          verdict: "indeterminate",
+          reason: "record-unavailable",
+        });
       }
+      expect(gateRunProblems(path.trace!.events)).toEqual([]);
       // The process ends here, and another opens what was saved.
       snapshots.mockRestore();
       const saved = store!.load();

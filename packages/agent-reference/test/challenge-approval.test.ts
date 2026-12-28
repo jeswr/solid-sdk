@@ -141,6 +141,7 @@ async function challenged(stopBeforeChallenge = false) {
     runtime,
     ledger,
     conversation,
+    actionDigest: pending.actionDigest,
     statement,
     attest,
     approval,
@@ -173,9 +174,16 @@ it.each([
     expect(result).toMatchObject({ disposition: "rejected", reason: "expired", outbound: [] });
     expect(f.runtime.pendingApprovals()).toEqual([]);
     expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ pending: {} }));
-    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
-      expect.objectContaining({ type: "approval-refused", reason: "expired" }),
-    );
+    const refusals = f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "approval-refused");
+    expect(refusals).toEqual([
+      expect.objectContaining({
+        reason: "expired",
+        ...(path === "retry" ? {} : { id: expect.any(String), actionDigest: f.actionDigest }),
+      }),
+    ]);
   } finally {
     save.mockRestore();
   }
@@ -277,6 +285,28 @@ it("refuses a copy of the admitted attestation with another signature (sst-ans.8
     outbound: [],
   });
   expect((await f.runtime.submitApproval(jws, { evidence: [evidence] })).outbound).toHaveLength(1);
+});
+
+it("refuses an attestation whose admitted fact was saved without its proof (CORE-OUT-8)", async () => {
+  const f = await challenged();
+  const evidence = await f.attest();
+  const facts = f.runtime["gateMemory"].facts;
+  const { compactProofDigest, ...older } = required(facts.get(String(f.statement.id)));
+  expect(compactProofDigest).toEqual(expect.any(String));
+  facts.set(older.id, older);
+  const signature = evidence.value.lastIndexOf(".") + 1;
+  const copy = {
+    ...evidence,
+    value: evidence.value.slice(0, signature) + "A".repeat(evidence.value.length - signature),
+  };
+  const jws = await f.approval();
+  for (const given of [copy, evidence])
+    expect(await f.runtime.submitApproval(jws, { evidence: [given] })).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-mismatch",
+      outbound: [],
+    });
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
 });
 
 it("refuses a matching attestation issued by the time of the last stop", async () => {

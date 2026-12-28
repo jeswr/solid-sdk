@@ -156,8 +156,10 @@ it.each([
     const verdicts = () =>
       recorder.events().filter(({ kind }) => kind === "check" || kind === "decision");
     const before = verdicts().length;
-    await expect(runtime.admitSettlementMessage(sent)).rejects.toMatchObject({
-      reason: "replay-conflict",
+    expect(await runtime.admitSettlementMessage(sent)).toMatchObject({
+      disposition: "duplicate",
+      messageId: evaluated.id,
+      outbound: [],
     });
     expect(verdicts()).toHaveLength(before);
     const changed = await sign({ ...evaluated, expiresAt: "2026-11-13T09:04:00.000Z" });
@@ -225,10 +227,10 @@ it.each([
       runtime.admitSettlementMessage(wire),
       runtime.admitSettlementMessage(wire),
     ]);
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    expect(results.filter((r) => r.status === "rejected")[0]).toMatchObject({
-      reason: { reason: "replay-conflict" },
-    });
+    expect(results).toMatchObject([
+      { status: "fulfilled", value: { id: message.id } },
+      { status: "fulfilled", value: { disposition: "duplicate", messageId: message.id } },
+    ]);
     expect(
       new Set(
         recorder

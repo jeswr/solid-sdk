@@ -38,6 +38,7 @@ interface Fault {
     | "throws"
     | "gives false and recovers"
     | "waits for a stop"
+    | "gives false twice, with a stop between"
     | "gives false and recovers after a stop"
     | "gives false and does not recover before a stop";
 }
@@ -86,6 +87,7 @@ async function attempt(kind: Kind, fault?: Fault) {
     if (fault?.at !== at) return false;
     return (
       count[at] === fault.number ||
+      (fault.how.includes("twice") && count[at] === fault.number + 1) ||
       (fault.how === "is lost, and all after it" && count[at] > fault.number)
     );
   };
@@ -111,7 +113,7 @@ async function attempt(kind: Kind, fault?: Fault) {
       return append(record, ...rest);
     };
     const stops = fault?.how.includes("stop");
-    const recovers = fault?.how.includes("recover");
+    const recovers = fault?.how.includes("recover") || fault?.how.includes("twice");
     return f.make({
       ledger,
       store: {
@@ -201,8 +203,18 @@ async function attempt(kind: Kind, fault?: Fault) {
           ? [gateRun, "decision", outcome, reason ?? "evidence-complete"]
           : [gateRun, check, verdict, reason],
       );
-    const suspended = events.find(recordWait)?.gateRun;
+    const waits = events.filter(recordWait);
+    const suspended = waits[0]?.gateRun;
     const judged = (own.trace as Verdict[]).filter(({ gateRun }) => gateRun !== suspended);
+    /** A wait leaves its run with no accountability verdict and no decision. */
+    const unsettled = [own.trace as Verdict[], own.record].flatMap((written) =>
+      written.filter(
+        ({ gateRun, check, outcome }) =>
+          suspended !== undefined &&
+          gateRun === suspended &&
+          (outcome !== undefined || check === "evidence"),
+      ),
+    );
     const found = {
       count: { ...count },
       calls,
@@ -215,6 +227,9 @@ async function attempt(kind: Kind, fault?: Fault) {
         .filter(({ reason }) => reason === "record-unavailable")
         .map(({ rule }) => rule),
       problems: gateRunProblems(events),
+      waits: waits.length,
+      unsettled,
+      first: judged[0]?.check,
       cut: disk.isCut(),
       used: Object.keys(runtime["state"].usedApprovals).length,
       held: Object.keys(runtime["state"].outbox).length - earlier.length,
@@ -271,6 +286,7 @@ const hows = {
     "throws",
     "gives false and recovers",
     "waits for a stop",
+    "gives false twice, with a stop between",
     "gives false and recovers after a stop",
     "gives false and does not recover before a stop",
     "ends the process",
@@ -318,7 +334,10 @@ it.each(table)("keeps the invariant when a $at of a $kind $how (CORE-OUT-9a)", a
       if (undone && reopened.status !== "attempting")
         expect.soft(recovered, name).toMatchObject({ calls: 0, goes: 0 });
     }
-    if (how.endsWith("stop")) expect.soft(reason, name).toBe("stopped-by-principal");
+    expect.soft(found.unsettled, name).toEqual([]);
+    expect.soft(found.waits, name).toBe(how.includes("and recovers") ? 1 : 0);
+    if (how === "gives false and recovers") expect.soft(found.first, name).toBe(whole.first);
+    if (how.includes("stop")) expect.soft(reason, name).toBe("stopped-by-principal");
     else if (how === "gives false and recovers") expect.soft(outcome, name).toBe("go");
     else if (outcome === "stop") {
       expect.soft(reason, name).toBe("record-unavailable");

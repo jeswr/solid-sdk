@@ -36,6 +36,64 @@ async function approveSender(
   return { id, approval, submit: () => runtime.submitTrustDecision(id, approval) };
 }
 
+it.each([
+  ["another conversation", "approval-denied"],
+  ["another message", "approval-denied"],
+  ["no hold", "approval-denied"],
+  ["an approval that has ended", "approval-denied"],
+  ["an approval that was used", "approval-denied"],
+  ["a hold that has ended", "approval-denied"],
+  ["a purpose that is no longer allowed", "purpose-not-permitted"],
+  ["a key that has changed", "unknown-key"],
+])("records the refusal of a signed trust approval for %s (CORE-R-1, CORE-R-2)", async (why, reason) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ gates: { ...trustGate, sink: f.trace.sink("receiver") } });
+  const message = await f.signed(1);
+  await runtime.receive(message);
+  const [id, hold] = required(Object.entries(runtime.pendingTrustRequests())[0]);
+  const issuedAt = f.now();
+  const ended = why === "an approval that has ended";
+  const signed = {
+    type: "OwnerApproval" as const,
+    id: "urn:approval:trust",
+    issuer: principal.party,
+    actor: principal.actor,
+    conversation:
+      why === "another conversation" ? "urn:conversation:other" : hold.message.conversation,
+    actionDigest: why === "another message" ? `sha-256:${"0".repeat(64)}` : hold.digest,
+    decision: "approve" as const,
+    issuedAt: issuedAt.toISOString(),
+    validUntil: new Date(issuedAt.getTime() + (ended ? 1_000 : 30 * 86_400_000)).toISOString(),
+  };
+  const approval = await signApproval(f.receiver.ownerKey, signed);
+  const saved = { ...required(runtime["state"].trustHolds[id]), purpose };
+  runtime["state"].trustHolds[id] = saved;
+  if (ended) f.advance(1_000);
+  if (why === "an approval that was used") runtime["state"].usedApprovals[signed.id] = true;
+  if (why === "a hold that has ended") f.advance(Date.parse(hold.expiresAt) - f.now().getTime());
+  if (why === "a purpose that is no longer allowed")
+    runtime["state"].trustHolds[id] = { ...saved, purpose: "urn:purpose:ended" };
+  if (why === "a key that has changed") {
+    const { kid, alg, publicJwk } = f.peer.actorKey;
+    const verifiedKey = { kid, alg, publicJwk, role: "party" as const, subject: sender.party };
+    runtime["state"].trustHolds[id] = { ...saved, verifiedKey };
+  }
+  const before = f.ledger.entries().length;
+  expect(
+    await runtime.submitTrustDecision(why === "no hold" ? "urn:hold:none" : id, approval),
+  ).toMatchObject({ disposition: "rejected", reason, outbound: [] });
+  const refusals = f.ledger
+    .entries()
+    .slice(before)
+    .filter(({ record }) => record.type === "approval-refused");
+  expect(refusals.map(({ record }) => record)).toEqual([
+    expect.objectContaining({ id: signed.id, actionDigest: signed.actionDigest, reason }),
+  ]);
+  expect(f.store.load().ledgerAuditHead ?? f.ledger.head()).toMatchObject({
+    seq: required(refusals[0]).seq,
+  });
+});
+
 it("keeps an approved held message usable until its conversation exists (sst-ans.179)", async () => {
   const f = await controlsFixture();
   const terms = { purpose };
