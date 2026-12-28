@@ -1,0 +1,319 @@
+// AUTHORED-BY Claude Opus 5.6
+// sst-ans.57 (CORE-E-11, CORE-OUT-10): a stopped agent may still end access that it granted
+// itself, in a gate run of its own, and does nothing else.
+import { beforeAll, expect, it, vi } from "vitest";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
+import { loadCase } from "../src/engine/load.js";
+import { runScenario } from "../src/engine/run.js";
+import { OutboundGate } from "../src/gates/outbound.js";
+import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
+import { testKey } from "../src/reference/keys.js";
+import type { AgentRuntime } from "../src/runtime/agent.js";
+import type { EffectPlan } from "../src/runtime/operations.js";
+import { POD_ACCESS_ADAPTER, type PodGrant, WITHDRAW_ACCESS } from "../src/standins/pod-access.js";
+import type { RuntimeState } from "../src/store/state.js";
+import type { TraceEvent, TraceFile } from "../src/trace/types.js";
+
+const configuration = "data-access-by-reference-solid";
+const root = new URL("..", import.meta.url).pathname;
+const item = "urn:awp:evidence:harbourbank-deposit-2026-10";
+const resource = "https://fictional-evidence-pod.example/sam/evidence/harbourbank-deposit-2026-10";
+const lender = "https://northbank.example/agents/intake#agent";
+const actor = "https://agents.hostco.example/sam#agent";
+const day = 86_400_000;
+const due = 59 * day + 1;
+
+type Hook = NonNullable<NonNullable<Parameters<typeof runScenario>[2]>["beforeSolidStep"]>;
+type Fixture = Parameters<Hook>[0];
+type Entry = Record<string, unknown>;
+
+async function run(step: string, hook: (f: World) => Promise<void> | void): Promise<TraceFile> {
+  const { profile, scenario } = loadCase(root, "mortgage-main");
+  scenario.branches = [];
+  scenario.configurations.find((e) => e.id === configuration)!.world.branches = [];
+  scenario.stopAfter = step;
+  let ran = false;
+  const paths = await runScenario(profile, scenario, {
+    configuration,
+    compare: false,
+    testOnly: true,
+    beforeSolidStep: async (fixture) => {
+      if (fixture.step.id !== step) return;
+      ran = true;
+      await hook(await world(fixture));
+    },
+  });
+  expect(ran).toBe(true);
+  return paths.find((p) => p.path === "main")!.trace!;
+}
+
+interface World extends Fixture {
+  sender: AgentRuntime;
+  state: () => RuntimeState;
+  instruct: (action: "stop" | "resume", sequence: number) => Promise<void>;
+  reads: () => Promise<number>;
+  records: () => Entry[];
+  puts: () => number;
+}
+
+async function world(fixture: Fixture): Promise<World> {
+  const sender = fixture.runtimes.get("sam-agent")!;
+  const read = fixture.pod.storage.client(lender, await testKey("engine/north-agent/actor"));
+  const key = await testKey("engine/sam-agent/owner");
+  return {
+    ...fixture,
+    sender,
+    state: () => Reflect.get(sender, "state") as RuntimeState,
+    instruct: async (action, sequence) => {
+      const at = Reflect.get(sender, "clock") as () => Date;
+      const issuedAt = at.call(sender);
+      const jws = await signPrincipalInstruction(key, {
+        type: "PrincipalInstruction",
+        action,
+        sequence,
+        issuer: "https://sam.example/#me",
+        actor,
+        issuedAt: issuedAt.toISOString(),
+        validUntil: new Date(issuedAt.getTime() + 3_600_000).toISOString(),
+      });
+      expect(await sender[action](jws)).toMatchObject({ disposition: "local" });
+    },
+    reads: async () => (await read(resource)).status,
+    records: () =>
+      fixture.ledgers
+        .get("sam-agent")!
+        .entries()
+        .map((e) => e.record as Entry),
+    puts: () =>
+      fixture.pod.storage.accessLog.filter((e) => e.method === "PUT" && e.url === `${resource}.acl`)
+        .length,
+  };
+}
+
+const after = (events: readonly TraceEvent[]) =>
+  events.slice(events.findLastIndex((e) => e.kind === "principal-instruction"));
+const goes = (events: readonly TraceEvent[]) =>
+  events.filter(
+    (e) =>
+      e.agent === "sams-agent" &&
+      e.part === "outbound-gate" &&
+      e.kind === "decision" &&
+      e.outcome === "go",
+  );
+const grantOf = (w: World) =>
+  Object.values(w.state().duties.work).find((d) => d.kind === "withdraw-access")! as unknown as {
+    id: string;
+    status: string;
+    grant: PodGrant;
+  };
+
+let expiry: { trace: TraceFile; records: Entry[] };
+beforeAll(async () => {
+  let records: Entry[] = [];
+  const trace = await run("balance-read", async (w) => {
+    await w.sender.revokeMandate();
+    await w.instruct("stop", 1);
+    const puts = w.puts();
+    // Not due yet: a stopped agent leaves the access alone.
+    await w.sender.dischargeDuties();
+    await w.sender.recover();
+    expect(w.puts()).toBe(puts);
+    expect(await w.reads()).toBe(200);
+    w.advance(due);
+    await w.sender.dischargeDuties();
+    expect(await w.reads()).toBe(403);
+    expect(grantOf(w).status).toBe("discharged");
+    await w.sender.recover();
+    await w.sender.dischargeDuties();
+    expect(w.puts()).toBe(puts + 1);
+    records = w.records();
+  });
+  expiry = { trace, records };
+}, 300_000);
+
+it("ends due access while stopped, under a mandate that was withdrawn", () => {
+  const { records } = expiry;
+  const decided = records.findIndex(
+    (r) =>
+      r.type === "authorisation-decision" &&
+      (r.policy as Entry).evaluator === "grant-withdrawal" &&
+      r.outcome === "permit",
+  );
+  const intended = records.findIndex(
+    (r) => r.type === "activity" && r.activityType === WITHDRAW_ACCESS,
+  );
+  const ended = records.findIndex((r) => r.type === "access-withdrawn" && r.reason === "expiry");
+  const outcome = records.findIndex(
+    (r) => r.type === "outcome" && r.activity === records[intended]?.id,
+  );
+  expect(decided).toBeGreaterThan(0);
+  expect(intended).toBeGreaterThan(decided);
+  expect(ended).toBeGreaterThan(intended);
+  expect(outcome).toBeGreaterThan(ended);
+  expect(records[outcome]).toMatchObject({ conclusion: "completed" });
+  expect(records.filter((r) => r.type === "access-withdrawn")).toHaveLength(1);
+});
+
+it("shows it as one gate run that cites CORE-E-11, and the only go after the stop", () => {
+  const events = after(expiry.trace.events);
+  const [go, ...others] = goes(events);
+  expect(others).toEqual([]);
+  const checks = events.filter(
+    (e) => e.agent === "sams-agent" && e.kind === "check" && e.gateRun === go?.gateRun,
+  );
+  expect(checks.map(({ check, verdict }) => [check, verdict])).toEqual([
+    ["mandate", "pass"],
+    ["recipient", "pass"],
+    ["disclosure", "pass"],
+    ["data-terms", "not-applicable"],
+    ["limits-approval", "pass"],
+    ["evidence", "pass"],
+  ]);
+  for (const check of ["mandate", "limits-approval"])
+    expect(checks.find((e) => e.check === check)?.rule).toMatchObject({ id: "CORE-E-11" });
+  expect(checks[0]?.caption).toMatch(/expired or been withdrawn/);
+  expect(gateRunProblems(expiry.trace.events)).toEqual([]);
+});
+
+it("ends access the principal asks to end, and nothing the core or a task proposes", async () => {
+  const trace = await run("balance-read", async (w) => {
+    await w.instruct("stop", 1);
+    const puts = w.puts();
+    const { id } = grantOf(w);
+    for (const reason of ["principal", "expiry"]) {
+      const parameters = { duty: id, reason };
+      const key = `urn:task:core:${reason}`;
+      const plan = {
+        adapter: POD_ACCESS_ADAPTER,
+        key,
+        params: parameters,
+        activityType: WITHDRAW_ACCESS,
+        intent: {
+          action: "use",
+          operation: WITHDRAW_ACCESS,
+          target: WITHDRAW_ACCESS,
+          purpose: "urn:purpose:pod-access-withdraw",
+          conversation: key,
+          parameters,
+        },
+      } as EffectPlan;
+      expect(await w.sender.runTask({ taskId: key, kind: "withdraw-access", plan })).toMatchObject({
+        task: { status: "denied" },
+      });
+      const own = Reflect.get(w.sender, "withdrawalPlan").call(
+        w.sender,
+        grantOf(w),
+        reason,
+      ) as EffectPlan;
+      await w.sender.runTask({ taskId: own.key, kind: "withdraw-access", plan: own });
+    }
+    expect(w.puts()).toBe(puts);
+    expect(await w.reads()).toBe(200);
+    // An item that this agent never shared changes nothing.
+    await w.sender.withdrawAccess("urn:awp:evidence:something-else");
+    expect(w.puts()).toBe(puts);
+    await w.sender.withdrawAccess(item);
+    expect(await w.reads()).toBe(403);
+    expect(w.records()).toContainEqual(
+      expect.objectContaining({ type: "access-withdrawn", reason: "principal" }),
+    );
+    // Nothing is left to do, or to do twice, after the principal resumes the agent.
+    await w.instruct("resume", 2);
+    await w.sender.recover();
+    w.advance(due);
+    await w.sender.dischargeDuties();
+    expect(w.puts()).toBe(puts + 1);
+  });
+  expect(gateRunProblems(trace.events)).toEqual([]);
+}, 300_000);
+
+it("leaves a grant that is not its own alone", async () => {
+  await run("balance-read", async (w) => {
+    const { grant } = grantOf(w);
+    const own = structuredClone(grant.pointer) as unknown as Record<string, unknown>;
+    await w.instruct("stop", 1);
+    const puts = w.puts();
+    w.advance(due);
+    for (const change of [
+      { issuer: lender },
+      { owner: "https://elsewhere.example/#me" },
+      { resource: "https://elsewhere.example/evidence" },
+      { id: `${resource}.acl#owner` },
+    ]) {
+      grant.pointer = { ...own, ...change } as unknown as PodGrant["pointer"];
+      await w.sender.dischargeDuties();
+      await w.sender.withdrawAccess(item);
+      expect(w.puts()).toBe(puts);
+    }
+    expect(await w.reads()).toBe(200);
+    expect(w.records().some((r) => r.type === "access-withdrawn")).toBe(false);
+  });
+}, 300_000);
+
+it("waits for the record, and tries again when the pod does not confirm", async () => {
+  await run("balance-read", async (w) => {
+    await w.instruct("stop", 1);
+    const puts = w.puts();
+    w.advance(due);
+    const ready = vi.spyOn(OutboundGate.prototype, "ensureRecord").mockResolvedValue(false);
+    try {
+      await w.sender.dischargeDuties();
+      ready.mockResolvedValueOnce(true); // Available before the decision, lost after it.
+      await w.sender.dischargeDuties();
+    } finally {
+      ready.mockRestore();
+    }
+    expect(w.puts()).toBe(puts);
+    expect(await w.reads()).toBe(200);
+    w.pod.storage.available = false;
+    await w.sender.dischargeDuties();
+    w.pod.storage.available = true;
+    expect(grantOf(w).status).toBe("pending");
+    expect(w.records()).toContainEqual(
+      expect.objectContaining({ type: "access-withdrawal-failed" }),
+    );
+    await w.sender.dischargeDuties();
+    expect(await w.reads()).toBe(403);
+  });
+}, 300_000);
+
+it("cleans up a half-made grant while stopped", async () => {
+  const trace = await run("consent", async (w) => {
+    const storage = w.pod.storage;
+    const client = storage.client.bind(storage);
+    let lost = false;
+    vi.spyOn(storage, "client").mockImplementation((...args) => {
+      const request = client(...args);
+      return async (url, init) => {
+        const response = await request(url, init);
+        if (!lost && String(url) === `${resource}.acl` && init?.method === "PUT" && response.ok) {
+          lost = true;
+          storage.available = false;
+          throw new Error("The pod lost the response after committing the ACL");
+        }
+        return response;
+      };
+    });
+    half = w;
+  });
+  const w = half!;
+  w.pod.storage.available = true;
+  expect(trace.events.length).toBeGreaterThan(0);
+  expect(Object.keys(w.state().pendingPodGrants)).toHaveLength(1);
+  expect(await w.reads()).toBe(200);
+  await w.instruct("stop", 1);
+  await w.sender.recover();
+  expect(await w.reads()).toBe(403);
+  expect(w.state().pendingPodGrants).toEqual({});
+  expect(w.records()).toContainEqual(
+    expect.objectContaining({ type: "access-withdrawn", reason: "release-failed" }),
+  );
+  expect(w.records()).toContainEqual(
+    expect.objectContaining({
+      type: "authorisation-decision",
+      outcome: "permit",
+      policy: expect.objectContaining({ evaluator: "grant-withdrawal" }),
+    }),
+  );
+}, 300_000);
+let half: World | undefined;

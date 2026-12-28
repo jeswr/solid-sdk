@@ -569,8 +569,12 @@ export class OutboundGate {
     return this.name(this.deps.identity.party);
   }
 
+  /** Set only while `endAccess` emits: a stopped agent shows no other decision but its stop. */
+  private endingAccess = false;
+
   private emit(event: TraceEventInput, observation?: TraceObservation): void {
     if (
+      !this.endingAccess &&
       this.deps.stopped?.() &&
       (event.kind === "ask-principal" ||
         (event.part === "outbound-gate" && event.kind === "decision")) &&
@@ -4952,6 +4956,86 @@ export class OutboundGate {
   }
 
   /** Evidence, then go, for an effect (no message): the activity is recorded first. */
+  /**
+   * The gate run for ending access that this agent granted itself (CORE-E-11, CORE-OUT-10). It
+   * is the only action a stopped agent may take. The caller has established from its own state
+   * that the grant is this agent's and that one of the three reasons holds, and the record is
+   * available. Nothing here depends on what a peer or the core asked for.
+   */
+  endAccess(
+    intent: ActionIntent,
+    why: "expiry" | "principal" | "release-failed",
+    pointer: Iri,
+    mandate?: Iri,
+  ): readonly CheckVerdict[] {
+    this.deps.gate.sink?.beginRun?.("outbound-gate");
+    this.setAction(intent);
+    const subject = actionDigest(intent);
+    const verdicts: CheckVerdict[] = [];
+    const clause = (text: string) => ({ rule: { id: "CORE-E-11", text } });
+    const because = {
+      expiry: "The grant has reached its end",
+      principal: "The principal asked for the grant to end",
+      "release-failed": "The action the grant was made for did not complete",
+    }[why];
+    this.endingAccess = true;
+    try {
+      this.verdict(
+        verdicts,
+        subject,
+        "mandate",
+        "pass",
+        `${because}. ${mandate ? `The mandate it was made under (${mandate})` : "The mandate it was made under"} is authority enough to end it, even if that mandate has expired or been withdrawn.`,
+        clause("An agent may end a grant of access that it made itself."),
+      );
+      this.verdict(
+        verdicts,
+        subject,
+        "recipient",
+        "pass",
+        "The request goes only to the place that holds the grant.",
+      );
+      this.verdict(
+        verdicts,
+        subject,
+        "disclosure",
+        "pass",
+        `It names the grant ${pointer} and carries nothing else of the principal's.`,
+      );
+      this.verdict(
+        verdicts,
+        subject,
+        "data-terms",
+        "not-applicable",
+        "No data is used or passed on.",
+        { reason: NOT_APPLICABLE.noPersonalData },
+      );
+      this.verdict(
+        verdicts,
+        subject,
+        "limits-approval",
+        "pass",
+        this.deps.stopped?.()
+          ? "The principal stopped the agent, and this action only takes access away."
+          : "This action only takes access away.",
+        clause("A stopped agent may end access that it granted itself, and do nothing else."),
+      );
+      this.verdict(
+        verdicts,
+        subject,
+        "evidence",
+        "pass",
+        "The activity is written to the record before it runs.",
+      );
+      this.decide("go", `The action goes: the agent ends the access rule ${pointer}.`, undefined, {
+        effectRelease: true,
+      });
+    } finally {
+      this.endingAccess = false;
+    }
+    return verdicts;
+  }
+
   sealEffect(intent: ActionIntent, releaseId: string, params: unknown) {
     this.setAction(intent);
     const abortPayment = this.deps.reservePayment?.(intent, releaseId, true);

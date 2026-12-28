@@ -306,7 +306,12 @@ import { PILOT_PROFILE, PURPOSE } from "../profile/vocabulary.js";
 import { SettlementError } from "../settlement/adapter.js";
 import { readCarried } from "../settlement/carried.js";
 import type { PaymentApprovalBinding, PaymentTaskBudget } from "../settlement/types.js";
-import { POD_ACCESS_ADAPTER, type PodGrant, WITHDRAW_ACCESS } from "../standins/pod-access.js";
+import {
+  type EvidencePod,
+  POD_ACCESS_ADAPTER,
+  type PodGrant,
+  WITHDRAW_ACCESS,
+} from "../standins/pod-access.js";
 import {
   checkpointedImplementation,
   type EvidenceLedger,
@@ -3904,9 +3909,155 @@ export class AgentRuntime {
         duty.kind === "withdraw-access" && duty.status === "pending" && duty.items.includes(item),
     );
     for (const duty of duties) {
+      if (this.stopped) {
+        await this.exclusive(() => this.endGrantedAccess(duty.id, "principal"));
+        continue;
+      }
       const plan = this.withdrawalPlan(duty, "principal");
       await this.runTask({ taskId: plan.key, kind: "withdraw-access", plan });
     }
+  }
+
+  /**
+   * CORE-E-11: end access that this agent granted, in a gate run of its own. This is the only
+   * action a stopped agent takes, so no plan, handler or message can reach it: the callers are
+   * the principal's request and this runtime's own cleanup, and `current` reads the reason from
+   * the saved grant. The decision is recorded before the request goes, and the result after.
+   */
+  private async endAccess(
+    grant: PodGrant,
+    why: "expiry" | "principal" | "release-failed",
+    current: () => boolean,
+    withdraw: (pod: EvidencePod) => Promise<void>,
+  ): Promise<boolean> {
+    const pod = this.options.gates?.accessPod;
+    const { pointer } = grant;
+    const key = derivedUrn("withdraw-access", { grant: pointer.id, reason: why });
+    if (!pod || !current() || !(await this.outbound.ensureRecord(key)) || !current()) return false;
+    const intent: ActionIntent = {
+      action: "use",
+      operation: WITHDRAW_ACCESS,
+      target: WITHDRAW_ACCESS,
+      purpose: "urn:purpose:pod-access-withdraw",
+      conversation: key,
+      parameters: { grant: pointer.id, reason: why },
+    };
+    const records = this.auditEntries()
+      .map(({ record }) => record)
+      .filter((record) => record.producer !== "core");
+    const granted = records.findLast(
+      (record) => record.type === "access-granted" && record.pointer === pointer.id,
+    );
+    const permitted = records.findLast(
+      (record) =>
+        record.type === "authorisation-decision" &&
+        record.outcome === "permit" &&
+        record.actionDigest === granted?.actionDigest,
+    );
+    const mandate = (permitted?.policy as { id?: Iri } | undefined)?.id;
+    const at = this.now();
+    for (const verdict of this.outbound.endAccess(intent, why, pointer.id, mandate))
+      this.record(verdict);
+    const decision: AuthorisationDecision = {
+      type: "authorisation-decision",
+      at,
+      action: intent,
+      actionDigest: actionDigest(intent),
+      decider: this.identity.actor,
+      policy: {
+        id: pointer.id,
+        digest: digestOf(grant),
+        evaluator: "grant-withdrawal",
+      },
+      outcome: "permit",
+      basis: "autonomous",
+      reason: why === "expiry" ? "grant-expired" : "within-mandate",
+    };
+    this.record(decision as unknown as Parameters<typeof this.record>[0]);
+    this.decisions.push(decision);
+    const activity = this.newId();
+    this.record({
+      type: "activity",
+      id: activity,
+      activityType: WITHDRAW_ACCESS,
+      basis: pointer.agreement,
+      effectKey: key,
+      actor: this.identity.actor,
+      ...(this.identity.party ? { onBehalfOf: this.identity.party } : {}),
+      startedAt: at,
+      status: "intended",
+    });
+    this.persist();
+    const conclude = (conclusion: EffectResult["conclusion"], reason?: string) =>
+      this.record({
+        type: "outcome",
+        activity,
+        conclusion,
+        ...(reason ? { reason } : { observed: { grant: pointer.id } }),
+        method: "direct-response",
+        at: this.now(),
+      });
+    // The principal's own copy of the record holds the decision before anything happens.
+    if (!(await this.outbound.ensureRecord(key)) || !current()) {
+      conclude("not-executed", "record-unavailable");
+      this.persist();
+      return false;
+    }
+    try {
+      await withdraw(pod);
+    } catch {
+      this.record({
+        type: "access-withdrawal-failed",
+        pointer: pointer.id,
+        actionDigest: decision.actionDigest,
+      });
+      conclude("uncertain", "execution-failed");
+      this.persist();
+      return false;
+    }
+    conclude("completed");
+    return true;
+  }
+
+  /** End the access of one open withdrawal duty while the agent is stopped. */
+  private async endGrantedAccess(id: string, why: "expiry" | "principal"): Promise<void> {
+    const current = () => {
+      const duty = this.state.duties.work[id];
+      return duty?.kind === "withdraw-access" &&
+        duty.status === "pending" &&
+        duty.grant &&
+        this.ownsPodGrant(duty.grant) &&
+        (why === "principal" || Date.parse(this.now()) >= Date.parse(duty.grant.pointer.validUntil))
+        ? { ...duty, grant: duty.grant }
+        : undefined;
+    };
+    const duty = current();
+    if (!duty) return;
+    const ended = await this.endAccess(
+      duty.grant,
+      why,
+      () => current() !== undefined,
+      (pod) => pod.withdraw(duty.grant, why, (event) => this.record(event)),
+    );
+    if (!ended) return;
+    this.dutyExecutor().withdrawn(id);
+    this.persist();
+    // An attempt left open before the stop has nothing more to do.
+    for (const reason of ["principal", "expiry"] as const) {
+      const effect = this.state.effects[this.withdrawalPlan(duty, reason).key];
+      if (effect && effect.status !== "concluded")
+        await this.conclude(
+          effect,
+          { conclusion: "completed", observed: { duty: id } },
+          "recovery",
+        );
+    }
+  }
+
+  /** What a stopped agent still does with access it gave: end what has reached its end. */
+  private async endDueAccess(): Promise<void> {
+    for (const duty of Object.values(this.state.duties.work))
+      if (duty.kind === "withdraw-access") await this.endGrantedAccess(duty.id, "expiry");
   }
 
   private ownsPodGrant(grant: PodGrant): boolean {
@@ -3945,21 +4096,16 @@ export class AgentRuntime {
   }
 
   private async reconcilePodGrants() {
-    if (this.stopped) return;
-    const pod = this.options.gates?.accessPod;
-    if (!pod) return;
     for (const [id, attempt] of Object.entries(this.state.pendingPodGrants)) {
       if (!this.ownsPodGrant(attempt.grant)) continue;
-      try {
-        await pod.withdraw(attempt.grant, "release-failed", (event) => this.record(event), attempt);
-      } catch {
-        this.record({
-          type: "access-withdrawal-failed",
-          pointer: id,
-          actionDigest: attempt.actionDigest,
-        });
-        continue;
-      }
+      const ended = await this.endAccess(
+        attempt.grant,
+        "release-failed",
+        () => this.state.pendingPodGrants[id] !== undefined,
+        (pod) =>
+          pod.withdraw(attempt.grant, "release-failed", (event) => this.record(event), attempt),
+      );
+      if (!ended) continue;
       delete this.state.pendingPodGrants[id];
       this.persist();
     }
@@ -10307,6 +10453,7 @@ export class AgentRuntime {
   dischargeDuties(): Promise<StepResult> {
     return this.exclusive(async () => {
       await this.reconcilePodGrants();
+      if (this.stopped) await this.endDueAccess();
       this.auditDuties();
       const outbound: OutboundMessage[] = [];
       for (const duty of Object.values(this.state.duties.work)) {
@@ -11568,6 +11715,7 @@ export class AgentRuntime {
   recover(): Promise<StepResult> {
     return this.exclusive(async () => {
       await this.reconcilePodGrants();
+      if (this.stopped) await this.endDueAccess();
       this.notificationDuties();
       const outbound: OutboundMessage[] = [];
       for (const effect of Object.values(this.state.effects)) {
