@@ -86,7 +86,7 @@ export function AppSession({ boundary: Boundary = Fragment, suspense, ...props }
             gate
           )}
           {/* The session's default region: an app that mounts its own Toaster outranks it. */}
-          <Toaster fallback position="bottom-center" />
+          <Toaster fallback />
         </Boundary>
       </PodSessionProvider>
     </AppSessionGuard>

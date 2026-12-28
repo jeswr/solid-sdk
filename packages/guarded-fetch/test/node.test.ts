@@ -27,7 +27,7 @@ import { createServer as createHttpsServer, type Server as HttpsServer } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent as UndiciAgent, fetch as undiciFetch } from "undici";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGuardedFetch, SsrfError } from "../src/index.js";
 import {
   createNodeGuardedFetch,
@@ -500,6 +500,26 @@ describe("createPinningDispatcher — http: refused unless allowLoopback (bare d
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("REACHED-LOOPBACK");
     await dispatcher.close().catch(() => {});
+  });
+
+  it.each([
+    ["printer.local", false],
+    ["printer.local", true],
+    ["localhost", false],
+    ["api.localhost", false],
+  ])("REFUSES https://%s by name (allowLoopback=%s) although DNS answers a public address", async (host, allowLoopback) => {
+    const resolveAll = vi.fn<ResolveAll>(async () => [{ address: "93.184.216.34", family: 4 }]);
+    const dispatcher = createPinningDispatcher({ resolveAll, allowLoopback });
+    const err = await undiciFetch(`https://${host}/x`, {
+      dispatcher: dispatcher as unknown as UndiciAgent,
+      redirect: "manual",
+    }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    await dispatcher.close().catch(() => {});
+    expect(causeChainText(err)).toMatch(/Connection refused — .*(\.local|localhost)/);
+    expect(resolveAll).not.toHaveBeenCalled();
   });
 
   it("https: is unaffected by the http gate (still uses the public-address rule)", async () => {

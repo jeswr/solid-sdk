@@ -26,9 +26,9 @@ describe("notes search ranking", () => {
     const missing = note("missing", { title: "red", updatedAt: 100 });
     const input = Object.freeze([token, prefix, missing, phrase]);
     expect(rankNotes(input, "red fox")).toEqual([
-      { note: phrase, match: "phrase", score: 3 },
-      { note: prefix, match: "prefix", score: 2 },
-      { note: token, match: "token", score: 1 },
+      { note: phrase, match: "phrase", score: 5 },
+      { note: prefix, match: "prefix", score: 4 },
+      { note: token, match: "token", score: 3 },
     ]);
     expect(input).toEqual([token, prefix, missing, phrase]);
     expect(rankNotes(input, "red fox")[0]?.note).toBe(phrase);
@@ -65,17 +65,27 @@ describe("notes search ranking", () => {
       "token",
       "token",
     ]);
-    expect(rankNotes([a, b, c], "red fo")).toEqual([]);
+    expect(rankNotes([a, b, c], "red fo").map((hit) => hit.match)).toEqual([
+      "token",
+      "token",
+      "token",
+    ]);
   });
 
-  it("requires whole words, all query tokens, and only prefixes the final word", () => {
+  it("finds the start of every word in any order, then words inside others", () => {
     const notes = [
       note("suffix", { title: "tired fox" }),
       note("first-prefix", { title: "reddish fox" }),
       note("incomplete", { title: "red" }),
       note("wrong-order-prefix", { title: "foxtrot red" }),
     ];
-    expect(rankNotes(notes, "red fox")).toEqual([]);
+    expect(rankNotes(notes, "red fox").map((hit) => [hit.note.id, hit.match])).toEqual([
+      ["https://example.org/notes/first-prefix", "token"],
+      ["https://example.org/notes/wrong-order-prefix", "token"],
+      ["https://example.org/notes/suffix", "part"],
+    ]);
+    // Two letters inside a word would find nearly everything.
+    expect(rankNotes([note("short", { title: "tired fox" })], "ed fox")).toEqual([]);
     expect(rankNotes([note("later", { title: "unrelated red fox" })], "red fox")[0]?.match).toBe(
       "phrase",
     );
@@ -84,6 +94,16 @@ describe("notes search ranking", () => {
     ).toBe("prefix");
     expect(rankNotes([note("long", { title: "red fox" })], "red fox runs")).toEqual([]);
     expect(rankNotes([note("duplicate", { title: "red" })], "red red")[0]?.match).toBe("token");
+  });
+
+  it("finds words one slip away only when asked, for words long enough to tell", () => {
+    const notes = [note("trip", { title: "Lisbon packing", body: "passport" })];
+    const close = (query: string) => rankNotes(notes, query, true).map((hit) => hit.match);
+    expect(rankNotes(notes, "lisbin")).toEqual([]);
+    for (const query of ["lisbin", "lisbbon", "libson", "lsbon", "lisbon pasport", "packnig"])
+      expect(close(query), query).toEqual(["close"]);
+    for (const query of ["paris", "lisb0m", "lsbn", "lisbon sun", "passportss"])
+      expect(close(query), query).toEqual([]);
   });
 
   it("shares Unicode word segmentation and folding with the suite search index", () => {

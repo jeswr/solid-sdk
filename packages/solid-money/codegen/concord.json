@@ -52,10 +52,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/money",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "sha256": {
-      "ontology.ttl": "3e95cb47328c66ddce405301ea093b4fb82d9285f3a3617b1cb7d91897122a50",
-      "ontology.shacl.ttl": "b86140089ba8c7c162d3610accccb83e7266dd5418c352c7b214067ee779cd94"
+      "ontology.ttl": "5f3e4f8eb719b9ccae6d9a6a90bdce90b495205de0cec351d57ee9bded6e3348",
+      "ontology.shacl.ttl": "21f1996b8bfc015e6383608ee5eb48ff2255d1f2c371943b463c3ba7439dcda3"
     }
   }
 }

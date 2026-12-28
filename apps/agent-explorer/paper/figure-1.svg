@@ -1,57 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 580" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" role="img" aria-labelledby="t">
-<!-- AUTHORED-BY Claude Opus 5.5 -->
-<title id="t">Figure 1: a reference architecture for a neurosymbolic agent. The principal gives tasks; the inbound gate (integrity, trust framework, mandate, conditions of use, reliance) admits, asks for more or refuses; the language model only proposes actions; the outbound gate (mandate, recipient, disclosure, conditions of use, accountability) lets them go, requests step-up authorization or stops them; four stores.</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="5.47in" height="2.5in" viewBox="0 0 394 180" font-family="Inter, 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif" role="img" aria-labelledby="t">
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- 1 unit = 1 pt when printed 5.47 in wide; no type is smaller than 7.2 -->
+<title id="t">Figure 1. A reference architecture for a neurosymbolic personal agent</title>
 <defs>
-<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#a33a32"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2a5a8c"/></marker>
+<marker id="ak" viewBox="0 0 10 10" refX="9.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#333"/></marker>
+<marker id="as" viewBox="0 0 10 10" refX="9.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#805810"/></marker>
 <style>
-.p{fill:#faeded;stroke:#a33a32;stroke-width:2}.g{fill:#eaf0fa;stroke:#2a5a8c;stroke-width:2.5}.c{fill:#3b3b3b;stroke:#222;stroke-width:2}
-.s{fill:#fff;stroke:#9a6d1c;stroke-width:2}.v{fill:#fff;stroke:#2a5a8c;stroke-width:1.5}
-.ht{font-size:18px;font-weight:700}.it{font-size:12px;font-style:italic}.li{font-size:15px;fill:#222}.sm{font-size:13px;fill:#222}
-.gb{fill:#2a5a8c}.gt{fill:#2a5a8c}.st{fill:#9a6d1c}.pt{fill:#a33a32}.n{font-size:11px;font-weight:700;fill:#fff;text-anchor:middle}
-.lr{stroke:#a33a32;stroke-width:2;fill:none}.lb{stroke:#2a5a8c;stroke-width:2;fill:none}.lk{stroke:#444;stroke-width:2;fill:none}.ls{stroke:#9a6d1c;stroke-width:2;fill:none}
+.p{fill:#faeded;stroke:#a33a32;stroke-width:.9}.g{fill:#eaf0fa;stroke:#2a5a8c;stroke-width:1.1}.c{fill:#333;stroke:#222;stroke-width:.9}
+.s{fill:#fff;stroke:#805810;stroke-width:.9}.v{fill:#fff;stroke:#2a5a8c;stroke-width:.7}
+.h{font-size:8.6px;font-weight:700}.k{font-size:8.2px;font-weight:700;fill:#805810}
+.b{font-size:7.4px;fill:#1c1c1c}.i{font-size:7.2px;font-style:italic}.r{font-size:7.2px;font-weight:600;fill:#2a5a8c}
+.n{font-size:7.2px;font-weight:700;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.tr{fill:#a33a32}.tb{fill:#2a5a8c}.w{fill:#fff}
+.lr,.lb,.lk,.ls{fill:none;stroke-width:1}.lr{stroke:#a33a32}.lb{stroke:#2a5a8c}.lk{stroke:#333}.ls{stroke:#805810}.d{stroke-dasharray:1.7 1.3}
 </style>
 </defs>
-<rect width="1000" height="580" fill="#fff"/>
-<rect class="p" x="55" y="15" width="890" height="60" rx="10"/>
-<text x="75" y="42" class="ht" fill="#222">Sam, the principal</text>
-<text x="75" y="63" class="sm" font-size="14">Signs the mandate, gives tasks, answers when the agent asks</text>
-<path class="lr" d="M500 75V116" marker-end="url(#a)"/><text x="508" y="100" class="it pt">tasks</text>
-<path class="lr" d="M887 120V79" marker-end="url(#a)"/><text x="896" y="100" class="it pt">asks</text>
+<rect width="394" height="180" fill="#fff"/>
 
-<rect class="g" x="55" y="120" width="243" height="290" rx="12"/>
-<text x="72" y="152" class="ht gt">Inbound gate</text><text x="72" y="172" class="it gt">deterministic, in order</text>
-<g class="li"><circle class="gb" cx="83" cy="203" r="10"/><text x="83" y="207" class="n">1</text><text x="101" y="208">integrity</text>
-<circle class="gb" cx="83" cy="230" r="10"/><text x="83" y="234" class="n">2</text><text x="101" y="235">trust framework</text>
-<circle class="gb" cx="83" cy="257" r="10"/><text x="83" y="261" class="n">3</text><text x="101" y="262">mandate</text>
-<circle class="gb" cx="83" cy="284" r="10"/><text x="83" y="288" class="n">4</text><text x="101" y="289">conditions of use</text>
-<circle class="gb" cx="83" cy="311" r="10"/><text x="83" y="315" class="n">5</text><text x="101" y="316">reliance</text></g>
-<rect class="v" x="69" y="359" width="215" height="38" rx="7"/><text x="176" y="383" text-anchor="middle" font-size="13.5" font-weight="700" class="gt">admit · ask for more · refuse</text>
+<rect class="p" x="15" y="1" width="364" height="17" rx="4"/>
+<text x="22" y="12.6" class="h" fill="#1c1c1c">Sam, the principal</text>
+<text x="372" y="12.4" class="b" text-anchor="end">signs the mandate, gives tasks, answers when the agent asks</text>
+<path class="lr" d="M50 18V31.4" marker-end="url(#ar)"/><text x="55" y="27" class="i tr">tasks</text>
+<path class="lr" d="M344 32V18.6" marker-end="url(#ar)"/><text x="339" y="27" class="i tr" text-anchor="end">asks</text>
 
-<rect class="c" x="378" y="120" width="244" height="290" rx="10"/>
-<text x="500" y="157" text-anchor="middle" class="ht" fill="#fff">Language model</text>
-<g fill="#fff" font-size="15" text-anchor="middle"><text x="500" y="222">In a sealed sandbox:</text><text x="500" y="243">no network,</text><text x="500" y="264">no credentials</text>
-<text x="500" y="301">Only proposes</text><text x="500" y="322">actions</text></g>
+<path class="lb" d="M112 32V25H136M258 25H282V32" style="stroke-width:.8"/>
+<text x="197" y="27.6" class="i tb m">deterministic reference monitor</text>
 
-<rect class="g" x="702" y="120" width="243" height="290" rx="12"/>
-<text x="719" y="152" class="ht gt">Outbound gate</text><text x="719" y="172" class="it gt">deterministic, in order</text>
-<g class="li"><circle class="gb" cx="730" cy="203" r="10"/><text x="730" y="207" class="n">1</text><text x="748" y="208">mandate</text>
-<circle class="gb" cx="730" cy="230" r="10"/><text x="730" y="234" class="n">2</text><text x="748" y="235">recipient</text>
-<circle class="gb" cx="730" cy="257" r="10"/><text x="730" y="261" class="n">3</text><text x="748" y="262">disclosure</text>
-<circle class="gb" cx="730" cy="284" r="10"/><text x="730" y="288" class="n">4</text><text x="748" y="289">conditions of use</text>
-<circle class="gb" cx="730" cy="311" r="10"/><text x="730" y="315" class="n">5</text><text x="748" y="316">accountability</text></g>
-<rect class="v" x="716" y="359" width="215" height="38" rx="7"/><text x="823" y="383" text-anchor="middle" font-size="13.5" font-weight="700" class="gt">go · step-up · stop</text>
+<rect class="g" x="15" y="32" width="106" height="82" rx="4.5"/>
+<text x="21" y="43" class="h tb">Inbound gate</text>
+<g class="b"><g class="gb" fill="#2a5a8c"><circle cx="26" cy="52.2" r="4.3"/><circle cx="26" cy="61.8" r="4.3"/><circle cx="26" cy="71.4" r="4.3"/><circle cx="26" cy="81" r="4.3"/><circle cx="26" cy="90.6" r="4.3"/></g>
+<text x="26" y="54.8" class="n">1</text><text x="34" y="54.8">integrity</text>
+<text x="26" y="64.4" class="n">2</text><text x="34" y="64.4">trust framework</text>
+<text x="26" y="74" class="n">3</text><text x="34" y="74">mandate</text>
+<text x="26" y="83.6" class="n">4</text><text x="34" y="83.6">conditions of use</text>
+<text x="26" y="93.2" class="n">5</text><text x="34" y="93.2">reliance</text></g>
+<rect class="v" x="17.5" y="98.6" width="101" height="12.4" rx="3"/><text x="68" y="107.4" class="r m">admit · ask for more · refuse</text>
 
-<path class="lk" d="M10 278H51" marker-end="url(#a)"/><text x="12" y="268" class="it">in</text>
-<path class="lb" d="M298 278H374" marker-end="url(#a)"/><text x="336" y="250" text-anchor="middle" class="it gt">admitted,</text><text x="336" y="266" text-anchor="middle" class="it gt">labeled</text>
-<path class="lk" d="M622 278H698" marker-end="url(#a)"/><text x="660" y="250" text-anchor="middle" class="it">proposed</text><text x="660" y="266" text-anchor="middle" class="it">actions</text>
-<path class="lb" d="M945 278H990" marker-end="url(#a)"/><text x="988" y="268" text-anchor="end" class="it">out</text>
+<rect class="c" x="159" y="32" width="76" height="82" rx="4"/>
+<text x="197" y="44" class="h w m">Language model</text>
+<g class="b m" style="fill:#fff"><text class="w" x="197" y="58">sealed sandbox:</text><text class="w" x="197" y="67.2">no network,</text><text class="w" x="197" y="76.4">no credentials</text>
+<text class="w" x="197" y="93">only proposes</text><text class="w" x="197" y="102.2">actions</text></g>
 
-<path class="ls" stroke-dasharray="6 5" d="M160 468V414" marker-end="url(#a)"/>
-<path class="ls" d="M435 468V414" marker-start="url(#a)" marker-end="url(#a)"/>
-<path class="ls" stroke-dasharray="6 5" d="M612 468V440H750V414" marker-end="url(#a)"/>
-<path class="ls" d="M887 410V464" marker-end="url(#a)"/>
-<g><rect class="s" x="55" y="468" width="210" height="80" rx="9"/><text x="70" y="495" class="ht st" font-size="17">Trust anchor store</text><text x="70" y="517" class="sm">trusted parties, trust</text><text x="70" y="535" class="sm">frameworks, registries</text>
-<rect class="s" x="282" y="468" width="210" height="80" rx="9"/><text x="297" y="495" class="ht st" font-size="17">Memory</text><text x="297" y="517" class="sm">facts, each with its</text><text x="297" y="535" class="sm">source and conditions</text>
-<rect class="s" x="508" y="468" width="210" height="80" rx="9"/><text x="523" y="495" class="ht st" font-size="17">Policy store</text><text x="523" y="517" class="sm">Sam's mandate</text><text x="523" y="535" class="sm">and rules</text>
-<rect class="s" x="735" y="468" width="210" height="80" rx="9"/><text x="750" y="495" class="ht st" font-size="17">Tamper-evident log</text><text x="750" y="517" class="sm">every verdict,</text><text x="750" y="535" class="sm">signed and chained</text></g>
+<rect class="g" x="273" y="32" width="106" height="82" rx="4.5"/>
+<text x="279" y="43" class="h tb">Outbound gate</text>
+<g class="b"><g fill="#2a5a8c"><circle cx="284" cy="52.2" r="4.3"/><circle cx="284" cy="61.8" r="4.3"/><circle cx="284" cy="71.4" r="4.3"/><circle cx="284" cy="81" r="4.3"/><circle cx="284" cy="90.6" r="4.3"/></g>
+<text x="284" y="54.8" class="n">1</text><text x="292" y="54.8">mandate</text>
+<text x="284" y="64.4" class="n">2</text><text x="292" y="64.4">recipient</text>
+<text x="284" y="74" class="n">3</text><text x="292" y="74">disclosure</text>
+<text x="284" y="83.6" class="n">4</text><text x="292" y="83.6">conditions of use</text>
+<text x="284" y="93.2" class="n">5</text><text x="292" y="93.2">accountability</text></g>
+<rect class="v" x="275.5" y="98.6" width="101" height="12.4" rx="3"/><text x="326" y="107.4" class="r m">go · step-up · stop</text>
+
+<path class="lk" d="M1 71H14.2" marker-end="url(#ak)"/><text x="7" y="66.5" class="i m">in</text>
+<path class="lb" d="M121 71H158.4" marker-end="url(#ab)"/>
+<text x="140" y="57.6" class="i tb m">admitted,</text><text x="140" y="66" class="i tb m">labeled</text>
+<circle cx="148" cy="71" r="1.6" fill="#2a5a8c"/><path class="lb" d="M148 71V126.4" marker-end="url(#ab)"/>
+<path class="lk" d="M235 71H272.2" marker-end="url(#ak)"/>
+<text x="254" y="57.6" class="i m">proposed</text><text x="254" y="66" class="i m">actions</text>
+<path class="lb" d="M379 71H393" marker-end="url(#ab)"/><text x="387" y="66.5" class="i m">out</text>
+
+<path class="ls d" d="M68 127V114.6" marker-end="url(#as)"/>
+<path class="ls d" d="M197 127V114.6" marker-end="url(#as)"/><text x="202" y="123.4" class="i" fill="#805810">read only</text>
+<path class="ls d" d="M326 127V114.6" marker-end="url(#as)"/>
+<path class="ls" d="M23 114V162.4" marker-end="url(#as)"/>
+<path class="ls" d="M371 114V162.4" marker-end="url(#as)"/>
+
+<rect class="s" x="30" y="127" width="108" height="27" rx="4"/><text x="36" y="138" class="k">Trust anchor store</text><text x="36" y="148.6" class="b">trusted parties, frameworks</text>
+<rect class="s" x="143" y="127" width="108" height="27" rx="4"/><text x="149" y="138" class="k">Memory</text><text x="149" y="148.6" class="b">facts, sources, conditions</text>
+<rect class="s" x="256" y="127" width="108" height="27" rx="4"/><text x="262" y="138" class="k">Policy store</text><text x="262" y="148.6" class="b">Sam’s mandate and rules</text>
+<rect class="s" x="15" y="163" width="364" height="16" rx="4"/><text x="22" y="174" class="k">Tamper-evident log</text><text x="372" y="173.8" class="b" text-anchor="end">what each gate decided and did, signed and chained</text>
 </svg>

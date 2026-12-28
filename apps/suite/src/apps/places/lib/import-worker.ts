@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { IMPORT_LIMITS, type TimelineImport } from "@jeswr/solid-places/timeline";
 
-const ACCEPTED = /\.(?:json|geojson|gpx|kml)$/i;
+const ACCEPTED = /\.(?:json|geojson|gpx|kml|csv)$/i;
 /** A dedicated worker keeps parsing cancellable without freezing the page. */
 export function readTimeline(
   file: File,
@@ -19,7 +19,7 @@ export function readTimeline(
       return;
     }
     if (!ACCEPTED.test(file.name)) {
-      reject(new TypeError("Choose a .json, .geojson, .gpx or .kml file."));
+      reject(new TypeError("Choose a .json, .geojson, .gpx, .kml or .csv file."));
       return;
     }
     if (signal.aborted) {

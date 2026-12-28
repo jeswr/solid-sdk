@@ -21,9 +21,12 @@ export function createAccessRequestSender({
   fetch,
   webId,
   publicFetch,
+  requesterName,
 }: {
   fetch: typeof globalThis.fetch;
   webId: string;
+  /** What the owner reads beside the account that asks. It proves nothing by itself. */
+  requesterName?: string | undefined;
   publicFetch?: typeof globalThis.fetch | undefined;
 }): AccessRequestSender {
   return async (url, { role, message, purpose }) => {
@@ -31,6 +34,7 @@ export function createAccessRequestSender({
     await request(
       {
         requester: webId,
+        ...(requesterName?.trim() ? { requesterName: requesterName.trim() } : {}),
         targets: [url],
         modes: ROLE_MODES[role],
         ...(message ? { message } : {}),

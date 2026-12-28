@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
@@ -33,6 +34,12 @@ const read = (path: string) => readFileSync(join(root, path), "utf8");
 
 it("checks migration and the pre-migration engine-object digests", () => {
   expect(checkMigration()).toBe(164);
+});
+
+it("preserves the ordered reservation fields when validating currency amounts", () => {
+  const trip = loadScenario(join(root, "scenarios/trip-booking.json"));
+  const hold = trip.agreements[0]?.definition.reservations[0];
+  expect(Object.keys(hold ?? {})).toEqual(["id", "provider", "amount", "currency"]);
 });
 
 it("detects reordering steps appended by a keyed branch patch", async () => {

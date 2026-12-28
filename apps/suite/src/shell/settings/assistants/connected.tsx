@@ -18,6 +18,7 @@ import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/types";
 import { useDateFormat } from "@/lib/use-date-format";
 import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
+import { readFailure } from "@/shell/lib/read-failure";
 import { useOnline } from "@/shell/lib/use-online";
 import {
   type AssistantConnection,
@@ -42,7 +43,7 @@ export function ConnectedAssistants({
     session: PodSession;
     attempt: number;
     result?: Result;
-    error?: boolean;
+    error?: ReturnType<typeof readFailure>;
   }>();
   const [selected, setSelected] = useState<{ session: PodSession; row: AssistantConnection }>();
   const [busy, setBusy] = useState(false);
@@ -69,8 +70,8 @@ export function ConnectedAssistants({
           ),
         });
       },
-      () => {
-        if (live) setState({ session, attempt, error: true });
+      (error: unknown) => {
+        if (live) setState({ session, attempt, error: readFailure(error) });
       },
     );
     return () => {
@@ -194,7 +195,7 @@ export function ConnectedAssistants({
         <LoadingSkeleton preset="list" label="Loading connected assistants" />
       ) : current.error ? (
         <ErrorState
-          error="unreachable"
+          error={current.error}
           actions={{ retry: () => setAttempt((value) => value + 1) }}
         />
       ) : (

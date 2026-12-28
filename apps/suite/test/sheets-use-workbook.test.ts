@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -35,6 +36,35 @@ async function setup(online = true) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("workbook editor lifecycle", () => {
+  it("keeps a later edit when an earlier copy finishes", async () => {
+    const { book } = await setup(false);
+    const editor = await mount(h(Editor, { container: book.container }));
+    await act(() => {
+      state.scheduleSave(() => snapshot("First"));
+      state.refuse();
+    });
+    const finish = state.discardAfterCopy();
+    const entry = pendingSaves.get(book.container, WEBID);
+    if (!entry) throw new Error("Missing writer");
+    await act(() => {
+      entry.setReadOnly(false);
+      state.scheduleSave(() => snapshot("Second"));
+    });
+    await act(() => {
+      expect(finish()).toBe(false);
+    });
+    expect(state.isUnsaved()).toBe(true);
+    const again = state.discardAfterCopy();
+    await act(() => {
+      state.scheduleSave(() => snapshot("Third"));
+      expect(again()).toBe(false);
+      expect(state.isUnsaved()).toBe(true);
+      expect(state.discardAfterCopy()()).toBe(true);
+    });
+    expect(state.isUnsaved()).toBe(false);
+    await editor.unmount();
+  });
+
   it("keeps a published restore successful when the follow-up reload fails", async () => {
     const { book, service } = await setup();
     const editor = await mount(h(Editor, { container: book.container }));
@@ -324,6 +354,29 @@ describe("workbook editor lifecycle", () => {
     expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
   });
 
+  it("resumes a paused edit only through the session that obtained the new grant", async () => {
+    const { service, book } = await setup();
+    const first = await mount(h(Editor, { container: book.container }));
+    const old = vi.spyOn(service, "resumeWriting");
+    const pending = snapshot("Kept here");
+    await act(() => {
+      state.scheduleSave(() => pending);
+      state.refuse();
+    });
+    await first.unmount();
+    const resumeWriting = vi.fn();
+    context.service = { ...service, resumeWriting };
+    const next = await mount(h(Editor, { container: book.container }));
+    try {
+      expect(old).not.toHaveBeenCalled();
+      expect(resumeWriting).toHaveBeenCalledWith(book.container);
+      await act(() => state.flush());
+      expect((await service.open(book.container)).snapshot).toEqual(pending);
+    } finally {
+      await next.unmount();
+      pendingSaves.drop(book.container, WEBID);
+    }
+  });
   it("keeps pending edits when loading their version is forbidden", async () => {
     const { book, setHook } = await setup(false);
     const editor = await mount(h(Editor, { container: book.container }));

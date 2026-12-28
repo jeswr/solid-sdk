@@ -104,3 +104,27 @@ it("keeps the account's own client for a resource inside the storage", async () 
   expect(created).toHaveLength(1);
   expect(created[0]?.fetch).toBe(sessionFetch);
 });
+
+it("reads a file with the account in a later page, and that file only, until it is taken back", async () => {
+  vi.stubGlobal("fetch", globalFetch);
+  const url = "https://93.184.216.35/pod/shared/doc.ttl";
+  const key = `suite.agreed-addresses.v1:${JSON.stringify([`${MINE}profile#me`, MINE])}`;
+  localStorage.setItem(key, JSON.stringify([{ url, kind: "file", addresses: [url], agreed: 1 }]));
+  const revoke = vi.fn();
+  const grantResource = vi.fn(async () => ({ revoke }));
+  const solid = { ...session, mode: "solid", publicFetch: vi.fn(), grantResource } as never;
+  const view = await mount(
+    h(DriveProvider, {
+      session: solid,
+      children: h(ForeignPreviewScope, { url, children: h("p") }),
+    }),
+  );
+  const foreign = mocks.created.at(-1)?.fetch as typeof fetch;
+  await foreign(url);
+  await foreign("https://93.184.216.35/pod/shared/other.ttl");
+  expect(grantResource.mock.calls).toEqual([[url, { agreedBefore: true }]]);
+  localStorage.removeItem(key);
+  await foreign(url);
+  expect(revoke).toHaveBeenCalledOnce();
+  await view.unmount();
+});

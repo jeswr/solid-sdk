@@ -2,14 +2,13 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Answerable Decision Semantics
 
-Draft 0.1, 2 December 2026, revised 14 December 2026. Optional. Normative for an
+Draft 0.1, 2 December 2026, revised 14, 17 and 24 December 2026. Optional. Normative for an
 implementation that claims it. The revisions are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
 way: a decision engine with ten checks, a fixed order, a fixed set of verdicts, and rules
-for turning verdicts into outcomes. One combination of verdicts is not yet settled by a
-clause (see the open questions). It stands to Answerable Core as the ODRL Formal
+for turning verdicts into outcomes. It stands to Answerable Core as the ODRL Formal
 Semantics stands to the ODRL Information Model. One says what a policy means. The other
 defines an evaluator.
 
@@ -241,6 +240,16 @@ because the gate records no `decision` and no verdict for it.
   verdict leads to ask for more when the sender could resolve it and to refuse otherwise.
   Outbound, it leads to stop, or to step-up authorization when the mandate allows the
   principal, or a designated approver, to decide such cases.
+- **CORE-C-3a. Mixed verdicts.** Each verdict that counts gives one outcome: the one that
+  the outcome table, CORE-C-2, CORE-C-3 and, inbound, the rules of section 5.2 give for it
+  alone. Where the verdicts of a gate run give different outcomes, the gate MUST take the
+  most restrictive of them, in this order: refuse or stop, then ask for more, then the
+  hold for the principal or step-up authorization, then admit or go. A `fail` that the
+  sender can cure gives ask for more, so it does not outrank a refusal and does outrank a
+  hold. A gate MUST NOT ask a person to approve something that the same run already
+  stops, refuses or sends back. The reason code is that of the verdict that decided. A
+  conformance test asserts, for every gate run, that no verdict of the run gives an
+  outcome more restrictive than the one recorded.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
 - **CORE-C-7. Holds.** A gate MUST hold only in the cases the outcome table names. While a
@@ -288,8 +297,8 @@ rules. Deciding to accept an issuer is validation, not verification.
   itself. A public request has no proof (CORE-M-13). Its integrity check establishes what
   CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when
   all of that holds. Otherwise it gives `fail` with the code CORE-E-1a's order of
-  precedence gives: a reading error first, then `unsigned-not-allowed`, then `expired`,
-  then the audience, then `replay-conflict`. It never gives
+  precedence gives: a reading error first, then `unsigned-not-allowed`, then
+  `wrong-audience`, then `expired`, then `replay-conflict`. It never gives
   `intact`. The rule the verdict cites is the configuration's rule for public requests,
   not its rule for signed messages.
 - **CORE-IN-2.** The receiver MUST refuse a message outside its time window, a message whose
@@ -715,9 +724,6 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
 
 ## Open questions
 
-- A complete table for combining verdicts. CORE-C-2 and CORE-C-3 settle the common cases.
-  What an evaluation gives when one check fails and another asks for more is fixed today by
-  the published outlines, not by a clause.
 - Where the reference engine diverges: a replacement that cannot succeed. CORE-IN-20 and
   CORE-E-9 say the outcome is refuse when nothing the sender could supply would cure a
   failure, and section 5.2 now reads the same way: a listed reason code makes a failure a
@@ -777,3 +783,17 @@ traces show. They add no requirement that the engine does not meet.
   `unsupported-term` (as `no-training-terms--branch-1--baseline.json` shows). UC-4b of the
   usage control layer now defers to section 5.2 for terms on an item.
 - CORE-C-1d says where a run that holds only a decision starts (CORE-C-7).
+
+## Revisions of 24 December 2026
+
+The draft number stays at 0.1, for the reason given under 14 December.
+
+- CORE-C-3a is new. It says what a gate run gives when its verdicts differ: the most
+  restrictive outcome. The open question about a table for combining verdicts is closed.
+- CORE-IN-1 puts the audience before the time window for a public request, as CORE-E-1a
+  and CORE-IN-2a have done since 17 December and as the reference engine does.
+- The registry definitions of the verdicts `ask-more` and `ask-principal` now say what the
+  table in section 5.1 says. The definitions of the outcomes already covered both
+  directions and did not change. Version 0.1 of the list of verdicts is unchanged: it is
+  the text at the revision its entry pins. The new text is version 0.2 of that list, which
+  is described when the configurations are republished.

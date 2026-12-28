@@ -7,7 +7,9 @@ export {
   fileDelimiter,
   type ImportedCell,
   importTitle,
+  numberCells,
   readDelimited,
+  readDelimitedText,
   tableCells,
 } from "./import";
 export { inferColumnTypes } from "./infer";

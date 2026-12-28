@@ -16,7 +16,8 @@
     "lint:iris": "node scripts/lint-iris.mjs",
     "check:insignia": "node scripts/check-insignia.mjs",
     "seed": "pnpm --filter @__CSD_SLUG__/seeds run seed",
-    "e2e": "pnpm --filter @__CSD_SLUG__/e2e run test:e2e"
+    "e2e": "pnpm --filter @__CSD_SLUG__/e2e run test:e2e",
+    "e2e:install": "pnpm --filter @__CSD_SLUG__/e2e exec playwright install chromium"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.4",

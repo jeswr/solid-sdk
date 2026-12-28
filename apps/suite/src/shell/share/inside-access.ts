@@ -1,12 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Items inside a shared folder that have their own access document keep a copy of the folder's
 // rules. Once the folder's access is removed or reduced, those copies are too: this walks the
 // folder and reports what is left.
 import {
   type AgentRef,
   type RemoveCopiedGrantsCursor,
+  type RemoveCopiedGrantsOptions,
   removeCopiedGrants,
 } from "@jeswr/pod-access/roles";
+import { holdsProfile } from "../../apps/home/lib/permissions/profile-place";
 import { wacView } from "../../lib/wac-view";
 
 export type { AgentRef };
@@ -32,6 +35,7 @@ export interface InsideOptions {
   /** Change these items only, opening just the folders on the way to them. */
   places?: readonly string[];
   from?: InsideAccess["next"];
+  checkSaved?: RemoveCopiedGrantsOptions["checkSaved"];
 }
 /** Items looked at before the walk stops and offers to go on (each costs a few requests). */
 export const INSIDE_LIMIT = 400;
@@ -41,7 +45,7 @@ export async function clearInside(
   folders: readonly string[],
   agent: AgentRef,
   session: InsideSession,
-  { signal, limit = INSIDE_LIMIT, places, from }: InsideOptions = {},
+  { signal, limit = INSIDE_LIMIT, places, from, checkSaved }: InsideOptions = {},
 ): Promise<InsideAccess> {
   const changed = new Set<string>();
   const remaining = new Set<string>();
@@ -49,6 +53,11 @@ export async function clearInside(
   // On a pod that uses ACP the walk reads the same view of its rules that the share dialogs change.
   const http = wacView(session.fetch, session.storageUrl);
   const pending = folders.filter((url) => url.endsWith("/"));
+  // The profile's public access can be such a copy, and signing in needs it.
+  if (agent.type === "public" && pending.some((folder) => holdsProfile(folder, session.webId))) {
+    const { keepProfileReadable } = await import("../../apps/home/lib/permissions/public-profile");
+    await keepProfileReadable(session);
+  }
   for (const folder of from ? pending.slice(pending.indexOf(from.folder)) : pending) {
     const result = await removeCopiedGrants(folder, agent, {
       fetch: http,
@@ -57,6 +66,7 @@ export async function clearInside(
       maxResources: limit,
       ...(signal ? { signal } : {}),
       ...(places ? { places } : {}),
+      ...(checkSaved ? { checkSaved } : {}),
       ...(from?.folder === folder ? { resumeFrom: from.cursor } : {}),
     });
     for (const url of result.removed) changed.add(url);

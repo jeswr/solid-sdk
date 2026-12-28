@@ -17,6 +17,8 @@ export class Pod {
   readonly files = new Map<string, { body: string; version: number; etag?: string | null }>();
   readonly requests: RequestRecord[] = [];
   readonly privatePolicies = new Set<string>();
+  /** What a folder's listing says about when each member changed, for servers that say it. */
+  readonly modified = new Map<string, Date>();
   omitPutEtags = false;
   contentEtags = false;
   readonly ensurePrivateIndexAccess = async (url: string, owner: string) => {
@@ -72,6 +74,8 @@ export class Pod {
             !child.slice(url.length).replace(/\/$/, "").includes("/")
           )
             container.iris(`${NS.LDP}contains`).add(child);
+          const modified = this.modified.get(child);
+          if (modified) node(child, dataset).setDate(`${NS.DCT}modified`, modified);
         }
         body = await serialize(dataset);
       }

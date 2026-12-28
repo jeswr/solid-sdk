@@ -99,6 +99,40 @@ it("serializes sign-out with a competing fallback writer", async () => {
 });
 
 describe("sign-out cleanup bound (sst-1wq3)", () => {
+  it("removes this account's interrupted deletion even if clearing alerts fails", async () => {
+    const reminders = await import("../../src/apps/tasks/lib/reminders/fired-store");
+    const { clearTasksCachesFor, closingDeleteKey } = await import(
+      "../../src/apps/tasks/state/offline-cache-key"
+    );
+    const store = localStorage;
+    const mine = closingDeleteKey(alice, "https://pod.test/");
+    const other = closingDeleteKey(bob, "https://pod.test/");
+    store.setItem(mine, "mine");
+    store.setItem(other, "other");
+    vi.stubGlobal("indexedDB", { databases: async () => [] });
+    const unavailable = vi
+      .spyOn(reminders, "clearFiredRemindersFor")
+      .mockRejectedValueOnce(new Error("Blocked"));
+    try {
+      await expect(clearTasksCachesFor(alice)).resolves.toBeUndefined();
+      expect(unavailable).toHaveBeenCalledOnce();
+      expect(store.getItem(mine)).toBeNull();
+      expect(store.getItem(other)).toBe("other");
+      const blocked = vi.spyOn(globalThis, "localStorage", "get").mockImplementation(() => {
+        throw new Error("Storage blocked");
+      });
+      try {
+        await expect(clearTasksCachesFor(alice)).resolves.toBeUndefined();
+        expect(store.getItem(other)).toBe("other");
+      } finally {
+        blocked.mockRestore();
+      }
+    } finally {
+      store.clear();
+      unavailable.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
   it("settles once the IndexedDB claims are cleared", async () => {
     localStorage.clear();
     const { clearTasksCachesFor } = await import("../../src/apps/tasks/state/offline-cache-key");
@@ -109,7 +143,8 @@ describe("sign-out cleanup bound (sst-1wq3)", () => {
         indexedDB: { databases } as unknown as IDBFactory,
       }),
     ).resolves.toBeUndefined();
-    expect(databases).toHaveBeenCalledOnce();
+    // Once for the claims, once for the saved documents.
+    expect(databases).toHaveBeenCalledTimes(2);
   });
   it("never holds sign-out past its bound when IndexedDB does not answer", async () => {
     vi.useFakeTimers();

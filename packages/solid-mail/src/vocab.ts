@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Shared framework-free mail IRIs; original pod-mail author credited below.
 // AUTHORED-BY Claude Opus 4.8
 /**
@@ -21,6 +22,16 @@ export const FOAF = "http://xmlns.com/foaf/0.1/";
 export const SOLID = "http://www.w3.org/ns/solid/terms#";
 export const LDP = "http://www.w3.org/ns/ldp#";
 export const PIM = "http://www.w3.org/ns/pim/space#";
+export const MAIL = "https://jeswr.org/ns/profiles/mail#";
+
+/** Terms introduced by the Mailbox 1.1 profile. */
+export const MailProfile = {
+  MailSettings: `${MAIL}MailSettings`,
+  signature: `${MAIL}signature`,
+  snoozedUntil: `${MAIL}snoozedUntil`,
+  /** Reply addresses. Predicates.replyTo and Predicates.inReplyTo link messages. */
+  replyTo: `${MAIL}replyTo`,
+} as const;
 
 /** RDF classes used by the mail data layer. */
 export const Classes = {

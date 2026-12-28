@@ -1,10 +1,14 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DEFAULT_FORMAT } from "@jeswr/solid-docs/vocab";
 import { z } from "zod";
-import { NoteConflictError, NoteMoveBlockedError } from "../model/errors";
-import { NOTE_REVISION_BYTES, NOTE_REVISION_LIMIT } from "../model/note";
-import type { StoredNote } from "../model/store";
+import { isStrongEtag } from "@/lib/strong-etag";
+import { accessDenied, NO_ACCESS, NoteConflictError, NoteMoveBlockedError } from "../model/errors";
+import { NOTE_REVISION_BYTES, NOTE_REVISION_LIMIT, type Note } from "../model/note";
+import { digest, noteDigest } from "../model/note-digest";
+import type { NoteMoveProgress, StoredNote } from "../model/store";
 import { type NoteAction, type NoteState, reduceNoteState } from "../state";
 import { CHANGE_QUEUE_PREFIX } from "./keys";
 
@@ -94,7 +98,14 @@ const entrySchema = z.object({
    * The first change was sent to the pod on version `etag` and no answer has been recorded yet.
    * `expected` is the note as it reads once that label change is made (`labelFingerprint`).
    */
-  sent: z.object({ etag: z.string(), expected: z.string().optional() }).optional(),
+  sent: z
+    .object({
+      etag: z.string(),
+      expected: z.string().optional(),
+      identity: z.string().optional(),
+      destination: z.object({ url: z.url(), digest: z.string() }).optional(),
+    })
+    .optional(),
   /**
    * The note as the person saw it before a drain made some of these changes (`url`, `etag`): a
    * change made on a card that still shows it joins this entry instead of starting one that
@@ -176,7 +187,8 @@ export function queueNoteChange(
     : coalesceNoteChanges([...(existing?.changes ?? []), ...added]);
   if (changes.length > MAX_QUEUED_CHANGES) throw new TooManyQueuedChangesError();
   if (!changes.length) {
-    if (existing) removeNoteChange(storage, existing);
+    if (existing && !removeNoteChange(storage, existing))
+      throw new Error("Couldn't cancel the earlier change.");
     return undefined;
   }
   const entry: QueuedNoteChange = existing
@@ -215,11 +227,13 @@ export function restoreNoteChange(storage: QueueStorage, entry: QueuedNoteChange
   write(storage, entry);
 }
 
-export function removeNoteChange(storage: QueueStorage, entry: QueuedNoteChange): void {
+export function removeNoteChange(storage: QueueStorage, entry: QueuedNoteChange): boolean {
   try {
     storage.removeItem(keyOf(entry.webId, entry.id));
+    return true;
   } catch {
     /* The version check skips it on the next try. */
+    return false;
   }
 }
 
@@ -277,6 +291,8 @@ function applyChange(note: StoredNote, change: NoteChange): StoredNote {
 }
 
 const utf8 = new TextEncoder();
+const identity = (note: Note) => JSON.stringify([note.instanceId, note.created, note.creator]);
+
 /** What a history entry counts against the revision budget: its title and body, in UTF-8 bytes. */
 const revisionBytes = (item: StoredNote["revisions"][number], note: StoredNote) =>
   utf8.encode(item.body).length + utf8.encode(item.title ?? note.title).length;
@@ -301,13 +317,21 @@ function labelFingerprint(note: StoredNote, saving = false): unknown[] {
     note.previous ?? null,
     note.trashedAt ?? null,
     note.reminder ?? null,
+    // Absent when it doesn't repeat, so changes that waited before reminders repeated still match.
+    ...(note.repeat ? [note.repeat] : []),
     saving && note.reminder !== undefined && note.reminderId === undefined
       ? ANY
       : (note.reminderId ?? null),
     // A snapshot of the current content is what a save may add; any other history change is not.
     note.revisions
       .filter((item) => item.body !== note.body || (item.title ?? note.title) !== note.title)
-      .map((item) => [item.id, item.generatedAt, item.label ?? null, revisionBytes(item, note)]),
+      .map((item) => [
+        item.id,
+        item.generatedAt,
+        item.label ?? null,
+        revisionBytes(item, note),
+        digest(JSON.stringify([item.title, item.body, item.format])),
+      ]),
   ];
 }
 
@@ -320,8 +344,6 @@ function parseFingerprint(text: string): unknown {
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-/** Where the history sits in a fingerprint (its last part). */
-const HISTORY = 9;
 /**
  * The parts a fingerprint stored before format, trash date, reminder id and history were added
  * held (title, body, labels, location, previous place, reminder), by their place now.
@@ -355,8 +377,9 @@ function readsAsSent(expected: string, note: StoredNote): boolean {
     return LEGACY.every((at, index) => same(parts[index], actual[at]));
   if (parts.length !== actual.length) return false;
   return actual.every((part, index) => {
-    if (parts[index] === ANY) return true;
-    if (index !== HISTORY) return same(parts[index], part);
+    // A repeating reminder adds one part before the reminder id and history.
+    if (index === actual.length - 2 && parts[index] === ANY) return true;
+    if (index !== actual.length - 1) return same(parts[index], part);
     const sent = parts[index];
     const kept = part as unknown[][];
     return (
@@ -405,15 +428,18 @@ const FAILED = "This change couldn't be made in your pod.";
  * A change whose answer was lost (the pod made it, then could not be reached) would otherwise
  * look like a change made elsewhere. Each change is marked as sent before it is made. On the
  * next try, a note on another version that reads exactly as the sent label change leaves it
- * (`labelFingerprint`) counts that change as made and goes on with the rest. A sent move moves
- * the note to another address, which this queue cannot find: a note gone after a sent move is
- * reported as "unconfirmed" (the move may have been made), never as moved or deleted elsewhere.
+ * (`labelFingerprint`) counts that change as made and goes on with the rest. A move keeps
+ * the destination it tried. Only an exact copy lets it resume or continue at the new address.
+ * Older entries without that record can only report a missing source as "unconfirmed".
  */
 export async function drainNoteChanges(options: {
   storage: QueueStorage;
   webId: string;
+  /** Whether a note is in the storage being written to. Changes to any other wait untouched. */
+  here: (url: string) => boolean;
   read: (url: string) => Promise<StoredNote | undefined>;
   apply: (note: StoredNote, change: NoteChange) => Promise<StoredNote>;
+  move?: (note: StoredNote, change: NoteAction, progress: NoteMoveProgress) => Promise<StoredNote>;
   unreachable: (error: unknown) => boolean;
   /** Also retry changes that failed before; otherwise they wait for the person to ask. */
   retryFailed?: boolean;
@@ -456,36 +482,57 @@ export async function drainNoteChanges(options: {
     removeNoteChange(storage, current.entry);
     return "applied" as const;
   };
-  /** Make one entry's changes; `current` follows its progress. */
-  const makeChanges = async (current: Progress) => {
-    let note = await options.read(current.entry.url).catch((error: unknown) => {
+  const read = (url: string) =>
+    options.read(url).catch((error: unknown) => {
       if (error instanceof RdfFetchError && (error.status === 404 || error.status === 410))
         return undefined;
       throw error;
     });
+  const readCopy = async (destination: { url: string; digest: string }) => {
+    if (!options.here(destination.url)) throw new Error("The destination is unavailable");
+    const copy = await read(destination.url);
+    if (copy && (!isStrongEtag(copy.etag) || noteDigest(copy) !== destination.digest))
+      throw new Error("The copy changed. Check both notes before continuing.");
+    return copy;
+  };
+  /** Make one entry's changes; `current` follows its progress. */
+  const makeChanges = async (current: Progress) => {
+    let note = await read(current.entry.url);
     const sent = current.entry.sent?.etag === current.entry.etag ? current.entry.sent : undefined;
-    if (!note)
+    let copy = sent?.destination ? await readCopy(sent.destination) : undefined;
+    if (!note && !copy)
       return sent && !("label" in (current.entry.changes[0] as NoteChange))
         ? ("unconfirmed" as const)
         : ("gone" as const);
-    if (note.etag !== current.entry.etag) {
+    if (note?.etag !== current.entry.etag) {
       // An edit saved from this device meanwhile may have moved the entry onto this version.
       const rebased = stored(current.entry.id);
-      if (rebased?.etag === note.etag) current.entry = { ...rebased, error: undefined };
-      else if (
-        sent?.expected !== undefined &&
-        readsAsSent(sent.expected, note) &&
-        note.etag !== null
-      ) {
-        // The sent label change was made; only its answer was lost. A change queued meanwhile
-        // went behind it (a sent change stays first).
+      if (note && rebased?.etag === note.etag) {
+        current.entry = { ...rebased, error: undefined };
+        // A draft saved during read() rebased the queue, but the older
+        // destination still lacks those words. It can't replace this source.
+        if (copy) throw new Error("The source changed after the copy was made.");
+      } else {
+        if (note) {
+          if (
+            sent?.expected === undefined ||
+            (sent.identity !== undefined && sent.identity !== identity(note)) ||
+            !readsAsSent(sent.expected, note) ||
+            note.etag === null
+          )
+            return "changed" as const;
+        } else {
+          // The source disappeared but the recorded copy is intact. The delete landed.
+          note = copy as StoredNote;
+          copy = undefined;
+        }
         const now = latest(current);
         if (!now) return "discarded" as const;
         const rest = now.changes.slice(1);
-        current.entry = { ...onVersion(now, now.url, note.etag), changes: rest };
+        current.entry = { ...onVersion(now, note.url, note.etag as string), changes: rest };
         if (!rest.length) return done(current);
         if (!rewrite(storage, current.entry)) current.made.push(now.changes[0] as NoteChange);
-      } else return "changed" as const;
+      }
     }
     for (;;) {
       // Discarded (here or in another tab) part-way: make no more of its changes.
@@ -500,11 +547,43 @@ export async function drainNoteChanges(options: {
           "label" in change
             ? JSON.stringify(labelFingerprint(applyChange(note, change), true))
             : undefined;
-        current.entry = { ...current.entry, sent: { etag: note.etag, expected } };
+        current.entry = {
+          ...current.entry,
+          sent: {
+            etag: note.etag,
+            expected,
+            identity: expected ? identity(note) : undefined,
+            destination: copy ? sent?.destination : undefined,
+          },
+        };
         // Written on the note's current version, it records any progress made before it too.
         if (rewrite(storage, current.entry)) current.made = [];
       }
-      note = await options.apply(note, change);
+      if (options.move && !("label" in change)) {
+        note = await options.move(note, change, {
+          copy,
+          prepare: (target) => {
+            // Re-read in case a second change was queued while checking access.
+            const waiting = latest(current);
+            if (!waiting) throw new Error("Move discarded");
+            const destination = { url: target.url, digest: noteDigest(target) };
+            current.entry = { ...waiting, sent: { etag: waiting.etag, destination } };
+            write(storage, current.entry);
+            current.made = [];
+          },
+          verify: async () => {
+            const target = current.entry.sent?.destination;
+            const verified = target && (await readCopy(target));
+            if (!verified) throw new Error("Could not confirm the copy");
+            // A second tab can discard or rebase the change during that read.
+            const waiting = readEntry(storage, current.entry);
+            if (waiting?.etag !== current.entry.etag || !same(waiting.sent?.destination, target))
+              throw new Error("The move is no longer waiting on this version.");
+            return verified;
+          },
+        });
+        copy = undefined;
+      } else note = await options.apply(note, change);
       current.made.push(change);
       const after = latest(current);
       if (!after) return "discarded" as const;
@@ -518,6 +597,7 @@ export async function drainNoteChanges(options: {
     return done(current);
   };
   for (const listed of listNoteChanges(storage, options.webId)) {
+    if (!options.here(listed.url)) continue;
     if (listed.error !== undefined && !options.retryFailed) continue;
     const current: Progress = {
       entry: { ...listed, error: undefined } as QueuedNoteChange,
@@ -550,7 +630,14 @@ export async function drainNoteChanges(options: {
         // Changes queued while it failed stay with it; one discarded meanwhile stays discarded.
         const now = latest(current, false);
         if (!now) continue;
-        rewrite(storage, { ...now, error: FAILED });
+        // A move that was undone gave the note a new version, and the entry followed it.
+        const kept = stored(now.id);
+        const followed = kept?.sent?.etag === now.etag ? { etag: kept.etag } : {};
+        rewrite(storage, {
+          ...now,
+          ...followed,
+          error: accessDenied(error) ? NO_ACCESS : FAILED,
+        });
         result.failed++;
       }
     }

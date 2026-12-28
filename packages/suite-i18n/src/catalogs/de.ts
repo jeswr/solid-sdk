@@ -98,7 +98,7 @@ export const de = {
     ends: "Zugriff endet am",
     profile: "Profil wird geladen…",
     selected: "Ausgewählte Personen",
-    added: "{name} hinzugefügt",
+    added: "{name} ausgewählt",
     removed: "{name} entfernt",
     duplicate: "Diese Person wurde bereits hinzugefügt",
     lookup: "Kontakte suchen oder E-Mail-Adresse oder Konto-ID eingeben",
@@ -172,6 +172,7 @@ export const de = {
       "Menüs und App-Namen sind übersetzt. Viele Texte in den Apps sind noch auf Englisch. Datum und Uhrzeit richten sich nach deiner Sprache.",
     partlyTranslated: "teilweise übersetzt",
     automatic: "Browsersprache verwenden",
+    automaticDevice: "Gerätesprache verwenden",
     saved: "Gespeichert",
     visitOnly: "Änderungen werden nur für diesen Besuch gespeichert",
     legacyReview: "Nachlassplan prüfen",
@@ -189,6 +190,8 @@ export const de = {
     followSystem: "Systemeinstellung",
     reduce: "Reduzieren",
     colours: "App-Farben in der Leiste anzeigen",
+    weekStart: "Wochenbeginn",
+    appWeek: "Einstellung der jeweiligen App",
     timeFormat: "Uhrzeitformat",
     timeSystem: "Systemstandard",
     time12: "12 Stunden",
@@ -324,6 +327,36 @@ export const de = {
     retry: "Erneut versuchen",
     close: "Schließen",
   },
+  picker: {
+    title:
+      "{kind, select, pictures {Bilder hinzufügen} picture {Bild hinzufügen} files {Dateien hinzufügen} other {Datei hinzufügen}}",
+    description: "Wähle von diesem Gerät, aus {drive} oder aus {photos}.",
+    device: "Dieses Gerät",
+    search: "In {place} suchen",
+    recent: "Zuletzt geändert",
+    folder: "Alle Dateien",
+    openFolder: "Ordner {name}",
+    more: "Mehr anzeigen",
+    add: "{count, plural, =0 {Hinzufügen} one {# Element hinzufügen} other {# Elemente hinzufügen}}",
+    chosen: "{count, plural, one {# ausgewählt} other {# ausgewählt}}",
+    adding: "{name} wird hinzugefügt…",
+    failed: "{name} konnte nicht hinzugefügt werden. Versuche es noch einmal.",
+    unreadable: "{place} konnte nicht geöffnet werden.",
+    offline: "Du bist offline. Du kannst trotzdem von diesem Gerät auswählen.",
+    tooLarge: "{name} ist zu groß. Erlaubt sind höchstens {size}.",
+    type: "{name} hat einen Dateityp, der hier nicht verwendet werden kann.",
+    hidden:
+      "{count, plural, one {# Datei kann hier nicht verwendet werden.} other {# Dateien können hier nicht verwendet werden.}}",
+    noFiles: "Hier gibt es keine Dateien.",
+    noPhotos: "Hier gibt es keine Fotos.",
+    noMatch: "Nichts gefunden für „{query}“.",
+    documents:
+      "Dokumente, Tabellen und Präsentationen werden als Word-, Excel- und PowerPoint-Dateien hinzugefügt. Die Suche findet sie nach Namen.",
+    incomplete:
+      "{name} wurde ohne einige Bilder oder Zeichnungen hinzugefügt. Öffne die Datei, um zu sehen, was fehlt.",
+    openFirst:
+      "Ein Teil von {name} wird nur berechnet, während die Tabelle geöffnet ist. Öffne sie in Sheets, lade sie dort herunter und füge dann die Datei hinzu.",
+  },
   signin: {
     signingOut: "Abmeldung wird abgeschlossen …",
     storage: {
@@ -336,6 +369,12 @@ export const de = {
       unavailable: "Die Anmeldung ist hier nicht verfügbar. Bitte versuche es erneut.",
       "issuer-not-authorized":
         "Dieses Konto vertraut diesem Anbieter nicht. Versuche es mit deinem eigenen Anbieter oder deiner WebID.",
+      "provider-unconfirmed":
+        "Dieser Anbieter hat nicht bestätigt, dass die Anmeldung von ihm stammt, deshalb haben wir sie abgebrochen. Wähle einen anderen Anbieter oder bitte diesen, seine Software zu aktualisieren.",
+      "provider-mismatch":
+        "Ein anderer Anbieter hat auf diese Anmeldung geantwortet, deshalb haben wir sie abgebrochen. Prüfe die Adresse deines Anbieters und versuche es noch einmal.",
+      "provider-unsupported":
+        "Dieser Anbieter unterstützt die geschützte Anmeldung nicht, die diese App braucht. Wähle einen anderen Anbieter.",
       "ambiguous-issuer":
         "Deine WebID nennt mehrere Anbieter. Gib die Adresse deines Anbieters ein, um fortzufahren.",
       cancelled: "Die Anmeldung wurde abgebrochen.",
@@ -349,6 +388,8 @@ export const de = {
         "Zu viele Entsperrversuche. Entsperre dein Gerät mit seinem Code und versuche es dann erneut.",
       "storage-full":
         "Auf diesem Gerät sind zu viele Anmeldungen gespeichert. Melde dich von diesem Konto ab und dann erneut an.",
+      "profile-closed":
+        "Das Profil dieses Kontos ist nicht öffentlich, deshalb konnten wir dich nicht anmelden. Apps und Server müssen es lesen können. Wer deinen Pod-Dienst betreibt, kann es wieder öffnen.",
       "no-storage":
         "Dieses Konto gibt nicht an, wo sich sein Pod befindet. Bitte deinen Pod-Anbieter, deinen Speicher in dein Profil einzutragen, und versuche es dann erneut.",
       "invalid-identity":

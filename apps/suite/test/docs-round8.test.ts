@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
@@ -6,8 +7,14 @@ import { SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { IndexeddbPersistence } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
-import { currentDraftId, listLocalDrafts } from "../src/apps/docs/editor/drafts";
+import {
+  currentDraftId,
+  draftMirrorName,
+  listLocalDrafts,
+  UnassignedDraftError,
+} from "../src/apps/docs/editor/drafts";
 import { rowExportJson } from "../src/apps/docs/editor/export-document";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument } from "../src/apps/docs/editor/operations";
@@ -102,6 +109,102 @@ async function legacy(runtime: DocumentPersistence, updateLog?: string) {
   return (await runtime.store.read(created.url)) as StoredDocument;
 }
 
+it("keeps a new Drive draft off a second pod of the same WebID, even with its draft URL", async () => {
+  const { session, client } = await fixture();
+  const first = client();
+  await first.open();
+  first.online = false;
+  edit(first, json("Private words for the first pod"));
+  await first.flush();
+  await first.destroy();
+  const other = { ...session, storageUrl: `${DEMO_ROOT}other/`, fetch: vi.fn(session.fetch) };
+  const second = client(first.draftId, other);
+  await second.open();
+  expect(second.body).not.toContain("Private words");
+  expect(await listLocalDrafts(session.webId, other.storageUrl)).toEqual([]);
+  await second.flush();
+  expect(other.fetch).not.toHaveBeenCalled();
+  const reopened = client(first.draftId);
+  await reopened.open();
+  expect(reopened.body).toContain("Private words for the first pod");
+});
+
+it("does not send an older unassigned draft until the person chooses a pod", async () => {
+  const { session, client } = await fixture();
+  const id = "older";
+  const other = { ...session, storageUrl: `${DEMO_ROOT}other/` };
+  const content = json("Legacy private words");
+  const doc = prosemirrorJSONToYDoc(getSchema(baseExtensions(session.fetch)), content);
+  const mirror = new IndexeddbPersistence(
+    `suite.docs.draft:${JSON.stringify([session.webId, id])}`,
+    doc,
+  );
+  await mirror.whenSynced;
+  await mirror.set("pending", 1);
+  await mirror.set("title", "Legacy private words");
+  await mirror.destroy();
+  doc.destroy();
+  expect(await listLocalDrafts(session.webId, other.storageUrl)).toEqual([
+    { id, title: "Draft on this device" },
+  ]);
+  const undecided = client(id, other);
+  await expect(undecided.open()).rejects.toBeInstanceOf(UnassignedDraftError);
+  expect(undecided.local).toBeUndefined();
+  const chosen = client(id);
+  await chosen.open(undefined, true);
+  expect(chosen.body).toContain("Legacy private words");
+  expect(await listLocalDrafts(session.webId, other.storageUrl)).toEqual([]);
+  const elsewhere = client(id, other);
+  await elsewhere.open(undefined, true);
+  expect(elsewhere.body).not.toContain("Legacy private words");
+  await chosen.reconnect();
+  expect(chosen.stored?.url).toBe(`${DEMO_ROOT}docs/legacy-private-words.ttl`);
+  const reopened = client(id);
+  await reopened.open();
+  expect(reopened.stored?.url).toBe(chosen.stored?.url);
+});
+
+it("lets only one of two tabs claim an older draft, even without Web Locks", async () => {
+  const id = "two-claims";
+  const old = `suite.docs.draft:${JSON.stringify([DEMO_WEBID, id])}`;
+  const doc = new Doc();
+  const mirror = new IndexeddbPersistence(old, doc);
+  await mirror.whenSynced;
+  await mirror.set("pending", 1);
+  await mirror.destroy();
+  doc.destroy();
+
+  // Both tabs see the same IndexedDB but have independent in-memory locks.
+  vi.stubGlobal("navigator", {});
+  vi.resetModules();
+  const second = await import("../src/apps/docs/editor/drafts");
+  expect(second.draftMirrorName).not.toBe(draftMirrorName);
+  // In the split read/write implementation, let both read the empty assignment
+  // before either can set it. An atomic claim doesn't expose a separate read.
+  const both = Promise.withResolvers<void>();
+  const get = IndexeddbPersistence.prototype.get;
+  let readings = 0;
+  vi.spyOn(IndexeddbPersistence.prototype, "get").mockImplementation(async function (
+    this: IndexeddbPersistence,
+    key,
+  ) {
+    const value = await get.call(this, key);
+    if (key === "draftStorage" && !value) {
+      if (++readings === 2) both.resolve();
+      await both.promise;
+    }
+    return value;
+  });
+  const other = `${DEMO_ROOT}other/`;
+  const claims = await Promise.all([
+    draftMirrorName(DEMO_WEBID, id, DEMO_ROOT, true),
+    second.draftMirrorName(DEMO_WEBID, id, other, true),
+  ]);
+  expect(claims.filter((name) => name === old)).toHaveLength(1);
+  expect(await draftMirrorName(DEMO_WEBID, id, DEMO_ROOT, false)).toBe(claims[0]);
+  expect(await draftMirrorName(DEMO_WEBID, id, other, false)).toBe(claims[1]);
+});
+
 it("isolates two offline new tabs and resumes each draft without merging their persisted bodies", async () => {
   const { session, client } = await fixture();
   const first = client();
@@ -123,13 +226,13 @@ it("isolates two offline new tabs and resumes each draft without merging their p
   await resumedSecond.open();
   expect(yDocToProsemirrorJSON(resumedFirst.doc)).toEqual(json("First private draft"));
   expect(yDocToProsemirrorJSON(resumedSecond.doc)).toEqual(json("Second private draft"));
-  expect(await listLocalDrafts(session.webId)).toEqual(
+  expect(await listLocalDrafts(session.webId, session.storageUrl)).toEqual(
     expect.arrayContaining([
       { id: first.draftId, title: "First private draft" },
       { id: second.draftId, title: "Second private draft" },
     ]),
   );
-  expect(await listLocalDrafts("https://another.test/#me")).toEqual([]);
+  expect(await listLocalDrafts("https://another.test/#me", session.storageUrl)).toEqual([]);
   // Opening a mirror must hydrate the snapshot too; reconnect has no mounted TipTap editor.
   await resumedFirst.reconnect();
   await resumedSecond.reconnect();
@@ -144,7 +247,7 @@ it("isolates two offline new tabs and resumes each draft without merging their p
   );
   expect(resumedFirst.stored?.data.body).toBe("<p>First private draft</p>");
   expect(resumedSecond.stored?.data.body).toBe("<p>Second private draft</p>");
-  expect(await listLocalDrafts(session.webId)).toEqual([]);
+  expect(await listLocalDrafts(session.webId, session.storageUrl)).toEqual([]);
   const reopened = client(first.draftId);
   await reopened.open();
   expect(reopened.stored?.url).toBe(resumedFirst.stored?.url);
@@ -431,4 +534,110 @@ it.each([
     expect(created.data.instanceId).toBe("draft-allocation");
   } else await expect(creation).rejects.toThrow();
   expect((await http(occupied.url)).ok).toBe(true);
+});
+
+it.each([
+  ["April", "April", "April on the coast", "April"],
+  ["April", "April", "Trip details", "Holiday plan"],
+  ["散歩", "散歩", "春の散歩", "散歩"],
+])("uses one address for the first save of %s after the reply is lost and writing continues (%s to %s)", async (title, first, later, renamed) => {
+  const { pod, session, client } = await fixture();
+  const http = session.fetch;
+  const before = new Set(pod.snapshot().resources.map(([url]) => url));
+  let firstUrl: string | undefined;
+  vi.spyOn(session, "fetch").mockImplementation(async (input, init) => {
+    const result = await http(input, init);
+    if (
+      !firstUrl &&
+      /\/docs\/[^/]+\.ttl$/.test(String(input)) &&
+      init?.method === "PUT" &&
+      result.ok
+    ) {
+      firstUrl = String(input);
+      throw TypeError("Interrupted");
+    }
+    return result;
+  });
+  const original = client("first-address");
+  await original.open();
+  original.title = title;
+  edit(original, json(first));
+  await original.flush();
+  expect(firstUrl).toBeTruthy();
+  expect(original.state).toBe("retrying");
+  original.online = false;
+  if (title !== renamed) original.stageTitle(renamed);
+  edit(original, json(later));
+  await original.destroy();
+  const reopened = client(original.draftId);
+  await reopened.open();
+  await reopened.reconnect();
+  expect(reopened.stored?.url).toBe(firstUrl);
+  expect(reopened.state).toBe("saved");
+  expect(reopened.stored?.data.title).toBe(renamed);
+  expect(await replay(reopened.stored as StoredDocument, session)).toEqual(json(later));
+  const same = pod.snapshot().resources.filter(([url]) => !before.has(url));
+  expect(same.filter(([url]) => /\/docs\/[^/]+\.ttl$/.test(url))).toHaveLength(1);
+});
+
+it("finds the exact reserved address after a lost reply even when an earlier name becomes free", async () => {
+  const { pod, session, client } = await fixture();
+  const folder = `${session.storageUrl}docs/field-notes/`;
+  await session.fetch(folder, { method: "PUT" });
+  const http = session.fetch;
+  const url = `${session.storageUrl}docs/field-notes-2.ttl`;
+  let lost = false;
+  vi.spyOn(session, "fetch").mockImplementation(async (input, init) => {
+    const result = await http(input, init);
+    if (!lost && String(input) === url && init?.method === "PUT" && result.ok) {
+      lost = true;
+      throw TypeError("Interrupted");
+    }
+    return result;
+  });
+  const original = client("reserved-name");
+  await original.open();
+  original.title = "Field notes";
+  edit(original, json("Map of the district"));
+  await original.flush();
+  expect(lost).toBe(true);
+  expect(original.state).toBe("retrying");
+  original.online = false;
+  await original.destroy();
+  expect((await session.fetch(folder, { method: "DELETE" })).ok).toBe(true);
+  const resumed = client("reserved-name");
+  await resumed.open();
+  await resumed.reconnect();
+  expect(resumed.stored?.url).toBe(url);
+  expect(resumed.state).toBe("saved");
+  expect(
+    pod.snapshot().resources.filter(([path]) => /field-notes(?:-\d+)?\.ttl$/.test(path)),
+  ).toHaveLength(1);
+  expect(await replay(resumed.stored as StoredDocument, session)).toEqual(
+    json("Map of the district"),
+  );
+});
+
+it.each([
+  true,
+  false,
+])("closes an opened draft with its first save only while the account is active (%s)", async (active) => {
+  const { pod, session, client } = await fixture();
+  let signedIn = true;
+  const draft = client("closing-page", { ...session, active: () => signedIn });
+  await draft.open();
+  draft.title = "Guidebook";
+  edit(draft, json("At the station"));
+  signedIn = active;
+  const spy = vi.spyOn(draft.store, "create");
+  await draft.destroy();
+  expect(spy).toHaveBeenCalledTimes(active ? 1 : 0);
+  const copies = () =>
+    pod.snapshot().resources.filter(([url]) => /guidebook(?:-\d+)?\.ttl$/.test(url));
+  expect(copies()).toHaveLength(active ? 1 : 0);
+  const later = client("closing-page");
+  await later.open();
+  await later.reconnect();
+  expect(copies()).toHaveLength(1);
+  expect(await replay(later.stored as StoredDocument, session)).toEqual(json("At the station"));
 });

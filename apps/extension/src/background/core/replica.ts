@@ -119,6 +119,10 @@ export interface ReplicaByteCache {
  */
 const IGNORE_VARY: CacheQueryOptions = { ignoreVary: true };
 
+/** When this worker last wrote each resource, counted in writes: a replica lives for one request. */
+const lastWrite = new Map<string, number>();
+let writes = 0;
+
 /** Build the request headers the egress should carry, with the conditional header merged in. */
 function withConditional(
   headers: Record<string, string>,
@@ -202,6 +206,7 @@ export class SharedReplica {
         : null;
     const reqHeaders = withConditional(headers, conditional);
 
+    const before = writes;
     const {
       response,
       nonce: serverNonce,
@@ -229,7 +234,7 @@ export class SharedReplica {
         const finalKey = computeReplicaKey(finalScope, finalUrl, varyKey);
         const finalRequest = replicaKeyRequest(finalScope, finalUrl, varyKey);
         if (finalKey !== null && finalRequest !== null)
-          await this.store(finalScope, finalUrl, varyKey, finalKey, finalRequest, response);
+          await this.store(finalScope, finalUrl, varyKey, finalKey, finalRequest, response, before);
       }
       return live();
     }
@@ -252,7 +257,7 @@ export class SharedReplica {
     // 2xx: replace the shared replica bytes + metadata FROM the pod's response (never-stale).
     // Only a GET has a body to cache; a HEAD never reaches store() (so no body is persisted).
     if (storeGet) {
-      const stored = await this.store(scope, url, varyKey, metaKey, keyReq, response);
+      const stored = await this.store(scope, url, varyKey, metaKey, keyReq, response, before);
       return { response: stored, fromCache: false, nonce: serverNonce };
     }
 
@@ -308,6 +313,7 @@ export class SharedReplica {
       body,
       nonce,
     );
+    lastWrite.set(url, ++writes);
 
     // On a 2xx write, the cached copy is stale. A DELETE drops the entry; a PUT/PATCH/POST
     // re-fetches lazily on the next read (we do not trust the write response body as the new
@@ -337,10 +343,13 @@ export class SharedReplica {
     metaKey: string,
     keyReq: Request,
     response: Response,
+    before: number,
   ): Promise<Response> {
     // Clone BEFORE any await so the caller's live body is preserved even if the persist throws.
     const toStore = response.clone();
     await this.commit(async () => {
+      // A write overtook this read. Its ETag may be out of date, and would refuse the next write.
+      if ((lastWrite.get(url) ?? 0) > before) return;
       try {
         // Store the clone UN-mutated under the key.
         await this.cfg.cache.put(keyReq, toStore);

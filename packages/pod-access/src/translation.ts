@@ -18,6 +18,11 @@ export interface TranslationContext {
   resourceUrl: string;
   targetOwner: string;
   sourceOwner: string;
+  /**
+   * The source owner stops using that WebID, so the target gives it nothing. The target owner has
+   * full access anyway, and access for everyone still includes the old WebID.
+   */
+  dropSourceOwner?: boolean;
   targetImplementation?: "css" | "ess" | "nss";
   groups: ReadonlyMap<string, readonly string[]>;
   sourceRuleTurtle?: string;
@@ -79,6 +84,22 @@ export function translatePolicy(
     (context.targetImplementation === "css" && subject.kind === "vc") ||
     (context.targetImplementation === "ess" &&
       (subject.kind === "client" || subject.kind === "issuer" || subject.kind === "vc"));
+  // What a clause or exclusion says beyond what the target can enforce.
+  const lost = (subject: Subject) =>
+    target === "wac" ? ["client", "issuer", "vc"].includes(subject.kind) : unestablished(subject);
+  // The owner has full access to everything in the target, whatever becomes of their own rules.
+  const forOwner = (clause: Subject[]) =>
+    clause.some(
+      (subject) =>
+        subject.kind === "owner" ||
+        (subject.kind === "agent" &&
+          [context.sourceOwner, context.targetOwner].includes(subject.webId)),
+    );
+  const dropped = (subject: Subject) =>
+    context.dropSourceOwner === true &&
+    context.sourceOwner !== context.targetOwner &&
+    subject.kind === "agent" &&
+    subject.webId === context.sourceOwner;
   let sourceRuleTurtle = context.sourceRuleTurtle;
   const choose = (
     kind: ReportKind,
@@ -99,8 +120,20 @@ export function translatePolicy(
     report.push(item);
     return resolutions?.[item.id] ?? item.recommended;
   };
-  for (const [ruleIndex, original] of source.grants.entries()) {
-    sourceRuleTurtle = context.sourceRules?.get(original.source.url) ?? context.sourceRuleTurtle;
+  for (const [ruleIndex, rule] of source.grants.entries()) {
+    sourceRuleTurtle = context.sourceRules?.get(rule.source.url) ?? context.sourceRuleTurtle;
+    const losesExclusion = rule.except.some(
+      (subject) => target === "wac" || subject.kind === "creator" || lost(subject),
+    );
+    // A condition on the owner's own access is no loss, so it raises no question.
+    const original = {
+      ...rule,
+      who: rule.who.filter(
+        (clause) =>
+          !clause.some(dropped) && !(forOwner(clause) && (losesExclusion || clause.some(lost))),
+      ),
+    };
+    if (rule.who.length && !original.who.length) continue;
     if (target === "acp" && original.except.some(unestablished)) {
       choose(
         "exclusion-unsupported",
@@ -176,11 +209,12 @@ export function translatePolicy(
         clauses = clauses.flatMap((clause) => {
           if (!clause.some((s) => s.kind === "group" && s.group === group)) return [clause];
           if (decision !== "expand" || !members) return [];
-          return members.map((webId) =>
-            clause.map((s) =>
-              s.kind === "group" && s.group === group ? ({ kind: "agent", webId } as Subject) : s,
-            ),
-          );
+          return members
+            .map((webId) => ({ kind: "agent", webId }) as Subject)
+            .filter((member) => !dropped(member))
+            .map((member) =>
+              clause.map((s) => (s.kind === "group" && s.group === group ? member : s)),
+            );
         });
       }
     }
@@ -194,16 +228,14 @@ export function translatePolicy(
         );
         continue;
       }
-      if (clauses.some((c) => c.some((s) => ["client", "issuer", "vc"].includes(s.kind)))) {
+      if (clauses.some((c) => c.some(lost))) {
         choose(
           "condition-unsupported",
           "WAC cannot express client, issuer or credential conditions. The affected clauses are omitted.",
           ["skip", "abort"],
           `${ruleIndex}`,
         );
-        clauses = clauses.filter(
-          (c) => !c.some((s) => ["client", "issuer", "vc"].includes(s.kind)),
-        );
+        clauses = clauses.filter((c) => !c.some(lost));
       }
       // Intersections of distinct WAC principals cannot be represented by unioning them.
       clauses = clauses.flatMap((clause) => {

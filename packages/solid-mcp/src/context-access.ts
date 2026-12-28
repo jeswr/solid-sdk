@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import {
   discoverWacAcl,
   ownerOnlyWacAcl,
@@ -7,11 +8,11 @@ import {
 } from "@jeswr/pkg-memory";
 import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { DataFactory as df, type Store } from "n3";
-import { requirePodScopedUrl } from "./auth.js";
+import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { MAX_CONTENT_BYTES } from "./content.js";
 import { MemoryNode, status } from "./memory-context.js";
-import type { PodPort, PodReadResult } from "./pod-port.js";
+import type { PodHeadResult, PodPort, PodReadResult } from "./pod-port.js";
 
 /** Retain the raw header because the caller's permissions cannot prove public permissions. */
 function publicMutation(header?: string): boolean {
@@ -20,7 +21,7 @@ function publicMutation(header?: string): boolean {
   if (!permissions) throw new Error("acl_unverifiable");
   return permissions.public.some((mode) => ["write", "append", "control"].includes(mode));
 }
-async function aclDataset(pod: PodPort, url: string) {
+async function aclDataset(pod: Pick<PodPort, "read">, url: string) {
   const raw = await pod.read(url, { accept: "text/turtle", redirect: "error" });
   if ((raw.url && raw.url !== url) || raw.isContainer || raw.body.byteLength > MAX_CONTENT_BYTES)
     throw new Error("acl_unverifiable");
@@ -34,8 +35,52 @@ async function aclDataset(pod: PodPort, url: string) {
   };
 }
 
+/**
+ * The same port, with the metadata and ACLs of `url` and its ancestors asked for together, so
+ * that finding the ACL in force takes two round trips instead of two for each level. It decides
+ * nothing: the callers still walk up level by level and judge each answer, or failure, as before.
+ */
+function lookAhead(pod: PodPort, url: string): Pick<PodPort, "head" | "read"> {
+  const { head } = pod;
+  if (!head) return pod;
+  const heads = new Map<string, ReturnType<typeof head>>();
+  const acls = new Map<string, Promise<PodReadResult>>();
+  const early = <T>(promise: Promise<T>) => {
+    // A level that turns out not to matter may fail unheard.
+    promise.catch(() => {});
+    return promise;
+  };
+  for (let target: string | undefined = url; target && heads.size < 32; ) {
+    const asked: string = target;
+    const metadata = early((async () => head.call(pod, asked))());
+    heads.set(asked, metadata);
+    early(
+      (async () => {
+        const answer = await metadata;
+        if (answer.aclError || answer.acr?.length || !answer.acl) return;
+        const acl = await discoverWacAcl({ root: pod.root, head: async () => answer }, asked);
+        if (!acls.has(acl))
+          acls.set(acl, early(pod.read(acl, { accept: "text/turtle", redirect: "error" })));
+      })(),
+    );
+    target =
+      asked === pod.root
+        ? undefined
+        : podScopedUrlOrUndefined(
+            { podRoot: pod.root },
+            new URL(asked.endsWith("/") ? "../" : ".", asked).href,
+          );
+  }
+  return {
+    head: (target) => heads.get(target) ?? head.call(pod, target),
+    read: (target, options) => acls.get(target) ?? pod.read(target, options),
+  };
+}
+
 /** Missing ACL capability is explicitly unknown. Advertised but unprovable ACLs deny.
  * An absent resource ACL inherits the nearest ancestor's default authorizations.
+ * ACP counts only when the port's `audience` proves that nobody but the owner has access: it does
+ * not say what others may do, so readers are refused there too.
  */
 export async function verifyContextAcl(
   pod: PodPort,
@@ -44,19 +89,27 @@ export async function verifyContextAcl(
 ): Promise<boolean> {
   if (publicMutation(raw.wacAllow)) throw new Error("public_write");
   if (!pod.head) return false;
+  const near = lookAhead(pod, url);
   let target = url;
   let advertised = false;
   for (;;) {
     let metadata: Awaited<ReturnType<NonNullable<PodPort["head"]>>>;
     try {
-      metadata = await pod.head(target);
+      metadata = (await near.head?.(target)) as PodHeadResult;
     } catch {
       // Malformed, ambiguous or unsupported access-control links never verify.
       throw new Error("acl_unverifiable");
     }
-    // ACP (or any port-reported link error) cannot prove a WAC owner-only rule set.
-    if (metadata.aclError || metadata.acr?.length) throw new Error("acl_unverifiable");
+    // A missing target would check the audience of a future child, not the bytes just read.
+    if (metadata.aclError || (target === url && metadata.exists === false))
+      throw new Error("acl_unverifiable");
     if (publicMutation(metadata.wacAllow)) throw new Error("public_write");
+    if (advertisesAcp(metadata)) {
+      // An ancestor's ACP rules say nothing about a resource that advertised WAC itself.
+      if (target !== url) throw new Error("acl_unverifiable");
+      await requireAcpPrivate(pod, url, raw.wacAllow, metadata.wacAllow);
+      return true;
+    }
     if (!metadata.acl) {
       if (!advertised) return false;
       throw new Error("acl_unverifiable");
@@ -64,7 +117,7 @@ export async function verifyContextAcl(
     advertised = true;
     const acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);
     try {
-      const { dataset } = await aclDataset(pod, acl);
+      const { dataset } = await aclDataset(near, acl);
       validateOwnerOnlyWacAcl(dataset, target, pod.webId, target !== url);
       return true;
     } catch (error) {
@@ -78,17 +131,83 @@ export async function verifyContextAcl(
 }
 
 // AUTHORED-BY Claude Opus 5.5
-// AUTHORED-BY Claude Opus 5.6 (shared ACL lookup, audience of a new item)
+// AUTHORED-BY Claude Opus 5.6 (shared ACL lookup, audience of a new item, shared context on ACP)
+/**
+ * Servers also advertise ACP rules by the link that WAC uses: Community Solid Server as `.acr`,
+ * Inrupt's as `?ext=acr`. This only picks the check. That one reads the document itself, and
+ * answers for nothing but ACP.
+ */
+function namesAcp(link: string): boolean {
+  const { pathname, searchParams } = new URL(link);
+  return pathname.endsWith(".acr") || searchParams.get("ext") === "acr";
+}
+
+/** Whether a resource says that ACP manages its access, in any of the ways servers do. */
+export function advertisesAcp(metadata: PodHeadResult): boolean {
+  return !!metadata.acr?.length || (!!metadata.acl && namesAcp(metadata.acl));
+}
+
+/**
+ * Refuse unless the port proves from the ACP rules that only the owner can reach `url`, or an item
+ * made there. A `WAC-Allow` that shows the public any access contradicts such a proof.
+ */
+export async function requireAcpPrivate(
+  pod: PodPort,
+  url: string,
+  ...wacAllow: (string | undefined)[]
+): Promise<void> {
+  let proven = false;
+  try {
+    proven =
+      !!pod.webId &&
+      wacAllow.every(
+        (header) => header === undefined || parseWacAllow(header)?.public.length === 0,
+      ) &&
+      (await pod.audience?.(url, pod.webId)) === "private";
+  } catch {
+    // What cannot be checked is not proven.
+  }
+  if (!proven) throw new Error("acl_unverifiable");
+}
+
+/** Recheck an ACP creation without ever provisioning access rules on the new resource. */
+export async function confirmAcpPrivate(
+  pod: PodPort,
+  url: string,
+  wacAllow?: string,
+): Promise<void> {
+  const metadata = await pod.head?.(url);
+  if (!metadata || metadata.aclError || metadata.exists === false || !advertisesAcp(metadata))
+    throw new Error("acl_unverifiable");
+  await requireAcpPrivate(pod, url, wacAllow, metadata.wacAllow);
+}
+
 /** `url`'s own ACL, or the nearest ancestor's it inherits; a word when that cannot be known. */
 async function effectiveAcl(
   pod: PodPort,
   url: string,
-): Promise<{ dataset: Store; target: string } | "public" | "unverifiable"> {
+): Promise<{ dataset: Store; target: string } | "public" | "acp" | "unverifiable"> {
   if (!pod.head) return "unverifiable";
+  const near = lookAhead(pod, url);
   let target = url;
+  const above = () =>
+    requirePodScopedUrl(
+      { podRoot: pod.root },
+      new URL(target.endsWith("/") ? "../" : ".", target).href,
+    );
+  let silent = false;
   for (;;) {
-    const metadata = await pod.head(target);
-    if (metadata.aclError || metadata.acr?.length || !metadata.acl) return "unverifiable";
+    const metadata = (await near.head?.(target)) as PodHeadResult;
+    if (metadata.aclError) return "unverifiable";
+    const acp = advertisesAcp(metadata);
+    if (!acp && !metadata.acl && metadata.exists === false && target !== pod.root) {
+      // Some servers say nothing about access to what isn't there. That may still turn out to be
+      // ACP, which has a check for it; for WAC it stays unknown.
+      silent = true;
+      target = above();
+      continue;
+    }
+    if (!acp && (silent || !metadata.acl)) return "unverifiable";
     // WAC-Allow describes the resource itself. On an ancestor it reports that folder's own
     // access, not what `url` inherits from its default rules, so only `url`'s counts (r4 L7).
     if (target === url && metadata.wacAllow !== undefined) {
@@ -96,6 +215,7 @@ async function effectiveAcl(
       if (!permissions) return "unverifiable";
       if (permissions.public.length) return "public";
     }
+    if (acp) return "acp";
     let acl: string;
     try {
       acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);
@@ -103,13 +223,10 @@ async function effectiveAcl(
       return "unverifiable";
     }
     try {
-      return { dataset: (await aclDataset(pod, acl)).dataset, target };
+      return { dataset: (await aclDataset(near, acl)).dataset, target };
     } catch (error) {
       if (status(error) !== 404 || target === pod.root) return "unverifiable";
-      target = requirePodScopedUrl(
-        { podRoot: pod.root },
-        new URL(target.endsWith("/") ? "../" : ".", target).href,
-      );
+      target = above();
     }
   }
 }
@@ -137,7 +254,8 @@ export async function verifyPrivateAcl(pod: PodPort, url: string, owner: string)
  * alone does not make everything below it shared.
  * - `private`: every rule that applies names the owner alone.
  * - `shared`: a rule that applies names someone else, a group, an origin or the public.
- * - `unverifiable`: ACP, a missing, unreadable or malformed ACL, or no owner or HEAD support.
+ * - `unverifiable`: a missing, unreadable or malformed ACL, or no owner or HEAD support.
+ * ACP is judged by the port's own `audience`, and is `unverifiable` when it has none.
  */
 export async function ownerAudience(
   pod: PodPort,
@@ -147,6 +265,7 @@ export async function ownerAudience(
   if (!owner) return "unverifiable";
   const found = await effectiveAcl(pod, url);
   if (found === "public") return "shared";
+  if (found === "acp") return (await pod.audience?.(url, owner)) ?? "unverifiable";
   if (found === "unverifiable") return found;
   const inherited = found.target !== url;
   const applies = inherited ? ["default", "defaultForNew"] : ["accessTo"];
@@ -162,6 +281,34 @@ export async function ownerAudience(
   } catch {
     return "unverifiable";
   }
+}
+
+/**
+ * True when both items take their access from the same folder's rules, so that whoever can read
+ * one can already read the other. An item with rules of its own is never alike.
+ */
+export async function sameInheritedAccess(pod: PodPort, a: string, b: string): Promise<boolean> {
+  const [first, second] = await Promise.all([effectiveAcl(pod, a), effectiveAcl(pod, b)]);
+  return (
+    typeof first !== "string" &&
+    typeof second !== "string" &&
+    first.target !== a &&
+    second.target !== b &&
+    first.target === second.target
+  );
+}
+
+/**
+ * Whether an item has access rules of its own; undefined when that cannot be known. Under ACP
+ * every item may have some, which is `"acp"`.
+ */
+export async function hasOwnAccess(
+  pod: PodPort,
+  url: string,
+): Promise<boolean | "acp" | undefined> {
+  const found = await effectiveAcl(pod, url);
+  if (found === "acp") return found;
+  return typeof found === "string" ? undefined : found.target === url;
 }
 
 const ACL = "http://www.w3.org/ns/auth/acl#";
@@ -181,13 +328,53 @@ function validatePrivateAcl(dataset: Store, target: string, owner: string, inher
       throw new Error("Shared ACL audience");
 }
 
-/** Same typed owner-only ACL writer as NanopubStore, with conditional replacement only. */
+/** A newly provisioned document needs private reads as well as owner-only writes.
+ * Check the target's actual association and both sources of effective permissions. */
+export async function confirmContextWac(
+  pod: PodPort,
+  target: string,
+  inherit: boolean,
+  expected?: string,
+  saved?: PodReadResult,
+): Promise<void> {
+  const metadata = await pod.head?.(target);
+  if (
+    !metadata ||
+    (saved && metadata.exists === false) ||
+    [metadata.wacAllow, saved?.wacAllow].some(
+      (header) => header !== undefined && parseWacAllow(header)?.public.length !== 0,
+    )
+  )
+    throw new Error("acl_unverifiable");
+  const acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);
+  if (expected && expected !== acl) throw new Error("acl_unverifiable");
+  validatePrivateAcl((await aclDataset(pod, acl)).dataset, target, pod.webId, inherit);
+}
+
+/**
+ * Same typed owner-only ACL writer as NanopubStore, with conditional replacement only.
+ * On ACP nothing is written: rules add up from the folders above, so rules of `target`'s own could
+ * not narrow them. The access there must already be the owner's alone. Returns whether that was the
+ * case, so that the caller can check again once `target` exists.
+ */
 export async function protectContextResource(
   pod: PodPort,
   target: string,
   inherit: boolean,
-): Promise<void> {
-  const acl = await discoverWacAcl(pod, target);
+): Promise<boolean> {
+  const metadata = await pod.head?.(target);
+  if (metadata?.aclError) throw new Error("acl_unverifiable");
+  if (
+    metadata &&
+    (advertisesAcp(metadata) ||
+      // Some servers say nothing about access to what isn't there. `audience` finds the
+      // folder above that does, and answers for ACP alone: WAC without its link stays refused.
+      (metadata.exists === false && !metadata.acl))
+  ) {
+    await requireAcpPrivate(pod, target, metadata.wacAllow);
+    return true;
+  }
+  const acl = await discoverWacAcl({ root: pod.root, head: async () => metadata ?? {} }, target);
   let existing: Awaited<ReturnType<typeof aclDataset>> | undefined;
   try {
     existing = await aclDataset(pod, acl);
@@ -204,8 +391,8 @@ export async function protectContextResource(
       /* A dedicated orphan ACL may be tightened before private content is created. */
     }
     if (alreadyPrivate) {
-      if ((await discoverWacAcl(pod, target)) !== acl) throw new Error("acl_unverifiable");
-      return;
+      await confirmContextWac(pod, target, inherit, acl);
+      return false;
     }
     if (!existing.raw.etag || !/^"[\x21\x23-\x7E\x80-\xFF]*"$/.test(existing.raw.etag))
       throw new Error("Strong ETag required for context ACL");
@@ -218,7 +405,6 @@ export async function protectContextResource(
     existing ? { ifMatch: existing.raw.etag } : { ifNoneMatch: "*" },
   );
   // Confirm the actual association and effective rules, rather than trusting a successful PUT.
-  const confirmed = await discoverWacAcl(pod, target);
-  if (confirmed !== acl) throw new Error("acl_unverifiable");
-  validatePrivateAcl((await aclDataset(pod, acl)).dataset, target, pod.webId, inherit);
+  await confirmContextWac(pod, target, inherit, acl);
+  return false;
 }

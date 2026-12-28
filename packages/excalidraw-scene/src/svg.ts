@@ -2,7 +2,9 @@
 import { elementCentre, isRenderable, sceneBounds } from "./geometry.js";
 import { imageSource, pictureView } from "./images.js";
 import { isColour, validateScene } from "./parse.js";
+import { isClosed } from "./shapes.js";
 import { cornerRadius, curve, hatchPath, outline, roughnessOf, sketchPath } from "./sketch.js";
+import { inkPath, isInk } from "./stroke.js";
 import type { Point, Scene, SceneElement } from "./types.js";
 export function escapeXml(value: string): string {
   return Array.from(value, (c) => {
@@ -50,16 +52,34 @@ function headSvg(style: unknown, tip: Point, from: Point, e: SceneElement, attrs
   const length = Math.max(12, e.strokeWidth * 4);
   const back = (spread: number) =>
     `${tip[0] - length * Math.cos(angle - spread)},${tip[1] - length * Math.sin(angle - spread)}`;
+  const flat = (way: number) =>
+    `${tip[0] - (way * length * Math.sin(angle)) / 2},${tip[1] + (way * length * Math.cos(angle)) / 2}`;
   if (style === "dot" || style === "circle")
     return `<circle cx="${tip[0]}" cy="${tip[1]}" r="${length / 3}" fill="${escapeXml(e.strokeColor)}"/>`;
-  if (style === "triangle")
-    return `<polygon points="${back(0.4)} ${tip.join(",")} ${back(-0.4)}" ${attrs} fill="${escapeXml(e.strokeColor)}"/>`;
+  if (style === "circle_outline")
+    return `<circle cx="${tip[0]}" cy="${tip[1]}" r="${length / 3}" ${attrs} fill="none"/>`;
+  if (style === "bar") return `<polyline points="${flat(1)} ${flat(-1)}" ${attrs} fill="none"/>`;
+  const fill = typeof style === "string" && style.endsWith("_outline") ? "none" : "";
+  const solid = `fill="${fill || escapeXml(e.strokeColor)}"`;
+  if (style === "triangle" || style === "triangle_outline")
+    return `<polygon points="${back(0.4)} ${tip.join(",")} ${back(-0.4)}" ${attrs} ${solid}/>`;
+  if (style === "diamond" || style === "diamond_outline")
+    return `<polygon points="${back(0.4)} ${tip.join(",")} ${back(-0.4)} ${tip[0] - length * 1.8 * Math.cos(angle)},${tip[1] - length * 1.8 * Math.sin(angle)}" ${attrs} ${solid}/>`;
   return `<polyline points="${back(0.45)} ${tip.join(",")} ${back(-0.45)}" ${attrs} fill="none"/>`;
 }
 function pathSvg(e: SceneElement, attrs: string): string {
   const points = e.points as Point[];
+  if (isInk(e)) return `<path d="${inkPath(e)}" fill="${escapeXml(e.strokeColor)}"/>`;
   const curved = e.roundness && e.elbowed !== true && points.length > 2;
   let body: string;
+  const [first, last] = [points[0] as Point, points.at(-1) as Point];
+  const filled = isClosed(e) && e.backgroundColor !== "transparent";
+  const lines = filled && !curved && hatchPath(points, e);
+  const inside = lines
+    ? hatchSvg(e, lines)
+    : filled
+      ? `<${curved ? `path d="${curve(points)}"` : `polygon points="${points.map((p) => p.join(",")).join(" ")}"`} fill="${escapeXml(e.backgroundColor)}"/>`
+      : "";
   if (e.type === "freedraw" || (!curved && !roughnessOf(e)))
     body = `<polyline points="${points.map((p) => p.join(",")).join(" ")}" ${attrs} fill="none"/>`;
   else
@@ -68,23 +88,23 @@ function pathSvg(e: SceneElement, attrs: string): string {
     const solid = attrs.replace(/ stroke-dasharray="[^"]*"/, "");
     body += headSvg(
       e.endArrowhead === undefined ? "arrow" : e.endArrowhead,
-      points.at(-1) as Point,
+      last,
       points.at(-2) as Point,
       e,
       solid,
     );
-    body += headSvg(e.startArrowhead, points[0] as Point, points[1] as Point, e, solid);
+    body += headSvg(e.startArrowhead, first, points[1] as Point, e, solid);
   }
-  return body;
+  return inside + body;
 }
+const hatchSvg = (e: SceneElement, lines: string) =>
+  `<path d="${lines}" stroke="${escapeXml(e.backgroundColor)}" stroke-width="${Math.max(1, e.strokeWidth / 2)}" fill="none"/>`;
 function shapeSvg(e: SceneElement, attrs: string): string {
   const { width: w, height: h } = e;
   const edge = outline(e);
   const lines = hatchPath(edge, e);
   const fill = lines ? "none" : escapeXml(e.backgroundColor);
-  const under = lines
-    ? `<path d="${lines}" stroke="${escapeXml(e.backgroundColor)}" stroke-width="${Math.max(1, e.strokeWidth / 2)}" fill="none"/>`
-    : "";
+  const under = lines ? hatchSvg(e, lines) : "";
   if (roughnessOf(e))
     return `${under}<polygon points="${edge.map((p) => p.join(",")).join(" ")}" fill="${fill}"/><path d="${sketchPath(edge, e, true)}" ${attrs} fill="none"/>`;
   if (e.type === "ellipse")
@@ -106,7 +126,35 @@ function pictureSvg(e: SceneElement, source: string): string {
     : image(e.width, e.height);
   return flip ? `<g transform="${flip}">${body}</g>` : body;
 }
-function elementSvg(e: SceneElement, files: Scene["files"], halo?: string): string {
+/** What a section is called: its own name, or what Excalidraw calls one without. */
+export const frameName = (e: SceneElement): string =>
+  typeof e.name === "string" && e.name.trim() ? e.name : "Section";
+/** The site of a web page held on the board. Nothing is fetched from it. */
+export function embedSite(e: SceneElement): string {
+  try {
+    return new URL(e.link as string).host || "Web page";
+  } catch {
+    return "Web page";
+  }
+}
+function boxSvg(e: SceneElement, named: boolean): string {
+  const box = `<rect width="${e.width}" height="${e.height}" rx="8" stroke="${escapeXml(e.strokeColor)}" stroke-width="${e.strokeWidth}"`;
+  if (e.type === "frame")
+    return `${box} fill="none"/>${named ? `<text x="0" y="-8" font-family="sans-serif" font-size="14" fill="#666">${escapeXml(frameName(e))}</text>` : ""}`;
+  return `${box} fill="#f1f3f5"/><text x="${e.width / 2}" y="${e.height / 2 + 5}" font-family="sans-serif" font-size="16" text-anchor="middle" fill="#202124">${escapeXml(embedSite(e))}</text>`;
+}
+/** One shape as an editor draws it: only `transform` changes when it is moved. */
+export interface ElementParts {
+  transform: string;
+  opacity: number;
+  body: string;
+}
+function partsOf(
+  e: SceneElement,
+  files: Scene["files"],
+  halo: string | undefined,
+  named: boolean,
+): ElementParts {
   const width = e.strokeWidth;
   const dash =
     e.strokeStyle === "dashed"
@@ -120,9 +168,55 @@ function elementSvg(e: SceneElement, files: Scene["files"], halo?: string): stri
   else if (e.type === "image") {
     const source = imageSource(files, e);
     body = source ? pictureSvg(e, source) : missingImage(e);
-  } else body = e.points ? pathSvg(e, attrs) : shapeSvg(e, attrs);
+  } else if (e.type === "frame" || e.type === "embeddable") body = boxSvg(e, named);
+  else body = e.points ? pathSvg(e, attrs) : shapeSvg(e, attrs);
+  return { opacity: e.opacity / 100, transform: elementTransform(e), body };
+}
+/** Where a shape is and how it is turned, as an SVG transform. */
+export function elementTransform(e: SceneElement): string {
   const centre = elementCentre(e);
-  return `<g opacity="${e.opacity / 100}" transform="translate(${e.x} ${e.y}) rotate(${(e.angle * 180) / Math.PI} ${centre[0] - e.x} ${centre[1] - e.y})">${body}</g>`;
+  return `translate(${e.x} ${e.y}) rotate(${(e.angle * 180) / Math.PI} ${centre[0] - e.x} ${centre[1] - e.y})`;
+}
+function elementSvg(e: SceneElement, files: Scene["files"], halo?: string): string {
+  const { opacity, transform, body } = partsOf(e, files, halo, true);
+  return `<g opacity="${opacity}" transform="${transform}">${body}</g>`;
+}
+/** Fields that say where a shape is or what it belongs to, and nothing about how it looks. */
+const PLACE = new Set([
+  "x",
+  "y",
+  "version",
+  "versionNonce",
+  "updated",
+  "index",
+  "groupIds",
+  "frameId",
+  "boundElements",
+  "locked",
+  "link",
+]);
+/** Whether two versions of a shape look the same, wherever they are. */
+export function looksSame(a: SceneElement, b: SceneElement): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => PLACE.has(key) || a[key] === b[key])
+  );
+}
+/**
+ * One shape's markup apart from its place, for an editor that keeps the markup while the shape
+ * moves. A section's name is left out, as an editor writes that at one size at any zoom.
+ */
+export function elementParts(element: SceneElement, halo?: string): ElementParts | null {
+  validateScene({
+    type: "excalidraw",
+    version: 2,
+    elements: [element],
+    appState: {},
+    files: {},
+  });
+  return isRenderable(element) ? partsOf(element, {}, halo, false) : null;
 }
 /** Every shape, with the text on an arrow set off from the line beneath it by `halo`. */
 function elementsSvg(scene: Scene, halo?: string): string {

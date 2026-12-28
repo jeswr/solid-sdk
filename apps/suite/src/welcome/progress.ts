@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { walkthroughSteps } from "./steps";
 
@@ -12,7 +13,7 @@ export interface WalkthroughUi {
   collapsed: boolean;
 }
 export const initialUi: WalkthroughUi = { started: false, dismissed: false, collapsed: false };
-const stepIds = new Set(walkthroughSteps.map((step) => step.id));
+const stepIds: ReadonlySet<string> = new Set(walkthroughSteps.map((step) => step.id));
 
 export function parseProgress(raw: string | null): WalkthroughProgress {
   try {

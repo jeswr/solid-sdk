@@ -62,7 +62,7 @@ test("skipping lands on the start page and onboarding is never shown again", asy
   await expect(diagram).toContainText("Alice Wilder");
   await expect(diagram).toContainText("alice.demo.pod");
   await expect(page.getByText("Your data lives here.")).toBeVisible();
-  await expect(page.getByText("Apps ask you first.")).toBeVisible();
+  await expect(page.getByText("Private until you share it.")).toBeVisible();
   await expect(page.getByText("You stay in charge.")).toBeVisible();
   await capture(page, "onboarding-pod", info.project.name);
   await skip(page).click();
@@ -99,17 +99,16 @@ test("every step keeps Skip, and the theme follows the appearance preference", a
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bring your data");
   await expect(skip(page)).toBeVisible();
   await expect(page.getByRole("button", { name: "Next" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: /^Connect a service/ })).toHaveAttribute(
-    "href",
-    "/connect",
-  );
-  await expect(page.getByRole("link", { name: /^Import files/ })).toHaveAttribute(
+  await expect(
+    page.getByRole("link", { name: /^Bring things from another service/ }),
+  ).toHaveAttribute("href", "/connect");
+  await expect(page.getByRole("link", { name: /^Upload files/ })).toHaveAttribute(
     "href",
     "/drive/my",
   );
   await expect(page.getByRole("link", { name: /^Start fresh/ })).toHaveAttribute("href", "/home");
   await capture(page, "onboarding-data", info.project.name);
-  await page.getByRole("link", { name: /^Import files/ }).click();
+  await page.getByRole("link", { name: /^Upload files/ }).click();
   await expect(page).toHaveURL(/\/drive\/my$/);
   expect(await onboardingState(page)).toBe("complete");
   const theme = await page.evaluate(

@@ -14,11 +14,13 @@ export * from "./core/connections-store.js";
 export * from "./core/errors.js";
 /** File import contract and runner. */
 export * from "./core/file-import.js";
+/** What a file holds, before any of it is added. */
+export * from "./core/file-preview.js";
 export * from "./core/health.js";
 /** API import runner and reports. */
 export * from "./core/import-runner.js";
 /** Opt-in two-way sync contracts, host ports and runner. */
-export type { StoredRecordOptions } from "./core/import-session.js";
+export type { RecordCounts, StoredRecordOptions } from "./core/import-session.js";
 /** Fetch-backed Pod writer factory. */
 export * from "./core/pod-writer.js";
 export {

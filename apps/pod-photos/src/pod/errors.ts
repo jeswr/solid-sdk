@@ -49,7 +49,9 @@ export class OutOfScopeError extends Error {
  */
 export class TypeIndexNotPrivateError extends Error {
   constructor(readonly url: string) {
-    super(`Refusing to register in a type index not shown to be private to its owner: ${url}`);
+    super(
+      `Photos keeps a list of where your photos are in ${url}, and other people may be able to see that file. Make it private to you, then try again.`,
+    );
     this.name = 'TypeIndexNotPrivateError';
   }
 }

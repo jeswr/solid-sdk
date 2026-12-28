@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 // Host patterns ported from PM docs/typed-data-views.md §2.1 and typed-views/sources.ts.
 import {
   classifyIpLiteral,
@@ -9,10 +10,11 @@ import {
   isDeniedHostname,
   normalizeHostForClassification,
 } from "@jeswr/guarded-fetch";
-import { adapterContainerUrl, allCatalogEntries } from "@jeswr/pod-connectors";
+import { adapterContainerUrl } from "@jeswr/pod-connectors/core/import-runner";
 import { DEMO_CONNECTOR, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import { isClientIdDocument, resolveClientName } from "../permissions";
+import { connectorNames } from "@/lib/connector-names";
+import { isClientIdDocument, resolveClientName } from "../permissions/client";
 import { httpUrl, inStorage, subjectOf } from "./rdf";
 
 export interface Provenance {
@@ -63,7 +65,8 @@ export const CONNECTORS: readonly Connector[] = [
 ];
 
 /** Demo markers count under every catalogue adapter's root, not only labelled connectors. */
-export const CATALOGUE_IDS: readonly string[] = allCatalogEntries().map(({ id }) => id);
+export const CATALOGUE_IDS: readonly string[] = connectorNames.map(({ id }) => id);
+const catalogue = connectorNames.map(({ id, name }): Connector => ({ id, label: name, hosts: [] }));
 
 export function connectorForUrl(value: string): Connector | undefined {
   const url = httpUrl(value);
@@ -97,7 +100,7 @@ const RESERVED_PRONOUNS = ["you", "me"];
 const RESERVED_LABELS = [
   DEMO_CONNECTOR.label,
   ...CONNECTORS.map(({ label }) => label),
-  ...allCatalogEntries().map(({ name }) => name),
+  ...connectorNames.map(({ name }) => name),
 ];
 
 /**
@@ -409,9 +412,7 @@ function sourceOf(
       CONNECTORS.find((connector) =>
         inStorage(containerUrl, adapterContainerUrl(storage, connector.id)),
       ) ??
-      allCatalogEntries()
-        .map(({ id, name }): Connector => ({ id, label: name, hosts: [] }))
-        .find((entry) => inStorage(containerUrl, adapterContainerUrl(storage, entry.id)));
+      catalogue.find((entry) => inStorage(containerUrl, adapterContainerUrl(storage, entry.id)));
     if (connector) return providedBy(connector);
   }
   if (attributedToPerson) return { kind: "person", label: "another person" };

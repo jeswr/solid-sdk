@@ -18,6 +18,7 @@ import { Tag } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { labelUnion, labelViewGroups } from "../../lib/views/labels";
+import { failureMessage } from "../../state/offline";
 import { useTasks } from "../../state/tasks-context";
 import { deleteLabel, labelTargets, renameLabel } from "../../state/view-actions";
 import { useSearchedViews } from "../../state/view-search";
@@ -61,7 +62,7 @@ export function LabelView({ label }: { label: string }) {
       setFailures(
         result.failed.map(
           ({ item, error }) =>
-            `${item.project.tracker.title ?? "Project"}: ${error instanceof Error ? error.message : "Couldn't save your changes"}`,
+            `${item.project.tracker.title ?? "Project"}: ${failureMessage(error)}`,
         ),
       );
       if (result.done.length)
@@ -155,13 +156,16 @@ export function LabelView({ label }: { label: string }) {
           </AlertDialogHeader>
           <ul className="tsk-label-projects">
             {targets.map(({ project }) => (
-              <li key={project.url}>{project.tracker.title ?? "Project"}</li>
+              <li dir="auto" key={project.url}>
+                {project.tracker.title ?? "Project"}
+              </li>
             ))}
           </ul>
           {action === "rename" && (
             <label className="tsk-label-name" htmlFor={nameId}>
               Label name
               <Input
+                dir="auto"
                 id={nameId}
                 value={nextName}
                 disabled={busy}

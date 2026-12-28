@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it } from "vitest";
 import { buildDashboard, type DashboardCard } from "../src/apps/health/lib/data/dashboard";
 import type { DiaryEntry } from "../src/apps/health/lib/data/diary";
@@ -291,6 +292,66 @@ describe("goals", () => {
     await expect(goals.save({ steps: 8000.5 }, { create: true })).rejects.toThrow("Invalid goal");
     expect(await goals.read()).toEqual({ steps: 9000 });
   });
+  it("keeps a target weight in kilograms, separate from the steps and sleep minimums", async () => {
+    const { goals, pod } = setup();
+    await goals.save({ steps: 7500, weight: 72.35 }, { create: true });
+    expect(await goals.read()).toEqual({ steps: 7500, weight: 72.35 });
+    const text = await (await pod.fetch(goals.url)).text();
+    expect(text).toContain("29463-7");
+    expect(text).toContain('"kg"');
+    expect(text.match(/minValue/g)).toHaveLength(1);
+    expect(text).toMatch(/[:/]value[>\s]/);
+    const { version } = await goals.load();
+    for (const weight of [0, -52, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(goals.save({ weight }, version)).rejects.toThrow("Invalid goal");
+    }
+    await goals.save({ steps: 7500 }, version);
+    expect(await goals.read()).toEqual({ steps: 7500 });
+    expect(await (await pod.fetch(goals.url)).text()).not.toContain("29463-7");
+  });
+  it("stores weekly exercise in minutes, refuses other units and clears only that target", async () => {
+    const { goals, pod } = setup();
+    await goals.save({ weeklyExercise: 150, steps: 6000 }, { create: true });
+    expect(await goals.read()).toEqual({ weeklyExercise: 150, steps: 6000 });
+    const text = async () => (await pod.fetch(goals.url)).text();
+    expect(await text()).toContain("55411-3");
+    expect(await text()).toContain('"min"');
+    const { version } = await goals.load();
+    for (const weeklyExercise of [0, 1.5, 10081])
+      await expect(goals.save({ weeklyExercise }, version)).rejects.toThrow("Invalid goal");
+    await goals.save({ steps: 6000 }, version);
+    expect(await goals.read()).toEqual({ steps: 6000 });
+    expect(await text()).not.toContain("55411-3");
+    await goals.save({ weeklyExercise: 1 }, (await goals.load()).version);
+    await pod.fetch(goals.url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: (await text()).replace('"min"', '"h"'),
+    });
+    expect(await goals.read()).toEqual({});
+    await goals.save({ sleep: 28800 }, (await goals.load()).version);
+    expect(await text()).toContain('"h"');
+    await expect(goals.save({ weeklyExercise: 180 }, (await goals.load()).version)).rejects.toThrow(
+      "unknown measure or unit",
+    );
+  });
+  it("leaves a weight another app stored in unfamiliar units alone", async () => {
+    const { goals, pod } = setup();
+    await goals.save({ weight: 71 }, { create: true });
+    const read = async () => (await pod.fetch(goals.url)).text();
+    await pod.fetch(goals.url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: (await read()).replace('"kg"', '"lb"'),
+    });
+    expect(await goals.read()).toEqual({});
+    await goals.save({ steps: 8000 }, (await goals.load()).version);
+    expect(await read()).toContain('"lb"');
+    await expect(goals.save({ weight: 71 }, (await goals.load()).version)).rejects.toThrow(
+      "unknown measure or unit",
+    );
+    expect(await read()).toContain('"lb"');
+  });
   it("refuses to replace goals that changed since they were shown", async () => {
     const { goals } = setup();
     const first = await goals.load();
@@ -513,7 +574,7 @@ describe("workout figures", () => {
       "unnamed",
       `<gpx><metadata><name>File</name></metadata><trk>${points}</trk></gpx>`,
     );
-    const names = (await listWorkouts(store, pod.fetch)).map(({ name }) => name?.length);
+    const names = (await listWorkouts(store)).map(({ name }) => name?.length);
     expect(names.sort()).toEqual([200, undefined]);
   });
   it("works out pace only from a real distance and time", () => {
@@ -543,6 +604,25 @@ describe("workout figures", () => {
     ).toBeNull();
     expect(splits(track(point(50, "08:12:00") + point(50.02, "08:00:00")).segments)).toBeNull();
     expect(splits(track(point(50, "08:00:00")).segments)).toBeNull();
+  });
+  it("doesn't award exercise minutes for future or unfinished imports", () => {
+    const run = (start: string, end: string) =>
+      workout({
+        iri: `${ROOT}w/${start}`,
+        start: new Date(start),
+        end: new Date(end),
+        distance: 5000,
+      });
+    const entries = [
+      run("2026-11-10T11:30:00Z", "2026-11-10T12:00:00Z"),
+      run("2026-11-10T11:55:00Z", "2026-11-10T12:25:00Z"),
+      run("2026-11-11T09:30:00Z", "2026-11-11T10:00:00Z"),
+    ];
+    expect(texts([], {}, entries)).toContain("1 workout in the last 7 days");
+    expect(weeklyTotals(entries, NOW, 1)).toEqual([
+      { week: "2026-11-09", metres: 5000, seconds: 1800, count: 1 },
+    ]);
+    expect(weeklyTotals(entries, new Date("2026-11-11T10:00:00Z"), 1)[0]?.seconds).toBe(5400);
   });
   it("adds up whole weeks from Monday, this week last", () => {
     const run = (day: string, minutes: number, distance: number | undefined) =>

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Codex GPT-6
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { PrivateDestinationError } from "../errors.js";
@@ -1003,19 +1004,30 @@ describe("private-destination refusals during a failing run", () => {
     expect((failure as PrivateDestinationError).phase).toBe("after-write");
     expect(f.pod.name(ITEM)).toBeUndefined();
   });
-  it("surfaces a host's own after-write refusal even when the run was cancelled meanwhile", async () => {
+  it.each([
+    ["item", ITEM],
+    ["run provenance", "_provenance.ttl"],
+  ])("surfaces a host's after-write refusal for the %s even when the run was cancelled meanwhile", async (_name, slug) => {
     const f = fixture();
     f.platform.set("initial");
     const controller = new AbortController();
+    const onState = vi.fn();
+    const url = f.url(slug);
+    const refusal = new PrivateDestinationError("fake-platform", { url, removed: false });
     const write = f.pod.writer.write;
     f.pod.writer.write = async (doc, ...rest) => {
       const written = await write(doc, ...rest);
-      if (!written.url.includes("/items/")) return written;
+      if (written.url !== url) return written;
       controller.abort(new Error("cancelled"));
-      throw new PrivateDestinationError("fake-platform", { url: written.url, removed: false });
+      throw refusal;
     };
-    const failure = await f.run({ signal: controller.signal }).catch((error: unknown) => error);
+    const failure = await f
+      .run({ signal: controller.signal, onState })
+      .catch((error: unknown) => error);
+    expect(failure).toBe(refusal);
     expect(failure).toBeInstanceOf(PrivateDestinationError);
     expect((failure as PrivateDestinationError).phase).toBe("after-write");
+    expect(f.pod.documents.has(url)).toBe(true);
+    expect(onState).not.toHaveBeenCalled();
   });
 });

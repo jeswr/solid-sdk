@@ -207,6 +207,21 @@ describe("bringing a deleted transaction back", () => {
     expect(lines(await text())).toEqual(lines(before));
   });
 
+  it("gives a place that another payment shares back as a copy, with nothing lost", async () => {
+    const { client, value, row, store, url, inject } = await setup();
+    const other = await addTransaction(client, "other", { ...value, description: "Other" });
+    await inject(
+      `<${row.id}> <${SCHEMA}location> _:place . <${other.id}> <${SCHEMA}location> _:place .
+       _:place <${SCHEMA}name> "Green Lane" .`,
+    );
+    await restoreTransaction(client, must(await deleteTransaction(client, row)));
+    const { dataset } = (await store.read(url)).document;
+    const places = [...dataset].filter((quad) => isPlace(quad.predicate));
+    expect(places.map((quad) => quad.subject.value).sort()).toEqual([other.id, row.id].sort());
+    for (const { object } of places)
+      expect([...dataset.match(object)].map((quad) => quad.object.value)).toEqual(["Green Lane"]);
+  });
+
   it("keeps a blank amount another record shares, and still restores its own", async () => {
     const { client, value, row, store, url, current } = await setup();
     const other = await addTransaction(client, "other", { ...value, description: "Other" });
@@ -223,18 +238,23 @@ describe("bringing a deleted transaction back", () => {
 
 it("spots a statement row again after a note was added to it, or it already had two lines", async () => {
   const { client, row } = await setup();
-  const text = `Date,Description,Amount\n${DAY},Market,-10\n${DAY},"Market\nTwo lemons",-10\n${DAY},Market hall,-10`;
-  const preview = await previewImport(
-    client,
-    row.account,
-    "GBP",
-    text,
-    "csv",
-    suggestMapping(text).options,
-  );
-  expect(preview.map((item) => [item.duplicate, item.include])).toEqual([
-    [true, false],
+  const preview = async (...lines: string[]) => {
+    const text = ["Date,Description,Amount", ...lines].join("\n");
+    const { options } = suggestMapping(text);
+    const found = await previewImport(client, row.account, "GBP", text, "csv", options);
+    return found.map((item) => [item.duplicate, item.include]);
+  };
+  const [short, long, other] = [
+    `${DAY},Market,-10`,
+    `${DAY},"Market\nTwo lemons",-10`,
+    `${DAY},Market hall,-10`,
+  ] as const;
+  const [known, fresh] = [
     [true, false],
     [false, true],
-  ]);
+  ];
+  expect(await preview(short, other)).toEqual([known, fresh]);
+  expect(await preview(long, other)).toEqual([known, fresh]);
+  // There is one of them, so the second is a payment of its own.
+  expect(await preview(short, long)).toEqual([fresh, known]);
 });

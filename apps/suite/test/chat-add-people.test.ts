@@ -146,11 +146,9 @@ it("lets only the creator add people, and never to a direct message or a v1 room
   ).rejects.toThrow();
   await expect(addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, ["not a url"])).rejects.toThrow();
   // A container with no advertised ACL fails closed before the room is changed.
-  // The same fault stops the recheck, so the outcome is reported as unconfirmed.
   pod.fail((_url, method) => (method === "HEAD" ? new Response(null, { status: 200 }) : undefined));
   await expect(addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({
-    code: "access-unverified",
-    cause: { code: "invalid-input" },
+    code: "invalid-input",
   });
   pod.fail(undefined);
   const index = await loadChat(pod.as(ALICE), ROOT, roomIndex(ROOM));
@@ -427,22 +425,45 @@ it("reconciles again when another add lands during the rollback", async () => {
   expect(granted(pod, [...containers, carol], CAROL)).toEqual([]);
 });
 
-const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
+/** Somebody the owner gave the room by other means. */
+const ZED = "https://zed.example/#me";
 const turtle = { "content-type": "text/turtle" };
 
 /** Add a rule of the owner's own to an ACL, the way Drive sharing would. */
-async function addOwnerRule(pod: ReturnType<typeof wacPod>, container: string) {
+async function addOwnerRule(
+  pod: ReturnType<typeof wacPod>,
+  container: string,
+  who = `<http://www.w3.org/ns/auth/acl#agent> <${ZED}>`,
+) {
   const acl = `${container}.acl`;
   const current = await (await pod.as(ALICE)(acl)).text();
   const response = await pod.as(ALICE)(acl, {
     method: "PUT",
     headers: turtle,
-    body: `${current}\n<#shared> a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#agentClass> <${PUBLIC}>; <http://www.w3.org/ns/auth/acl#accessTo> <${container}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.`,
+    body: `${current}\n<#shared> a <http://www.w3.org/ns/auth/acl#Authorization>; ${who}; <http://www.w3.org/ns/auth/acl#accessTo> <${container}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.`,
   });
   expect(response.ok).toBe(true);
 }
 const shared = (pod: ReturnType<typeof wacPod>, container: string) =>
-  rules(pod, container).filter((rule) => rule.agentClass.has(PUBLIC) && rule.canRead).length;
+  rules(pod, container).filter((rule) => rule.agent.has(ZED) && rule.canRead).length;
+
+it("adds nobody to a room that anyone can read, and says which folders are open", async () => {
+  const pod = wacPod();
+  await createRoom(pod.as(ALICE), ROOT, "team", input);
+  const bob = await memberContainer(ROOM, BOB);
+  for (const container of [ROOM, bob])
+    await addOwnerRule(
+      pod,
+      container,
+      `<http://www.w3.org/ns/auth/acl#agentClass> <http://xmlns.com/foaf/0.1/Agent>`,
+    );
+  pod.calls.length = 0;
+  await expect(addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({
+    code: "folder-shared",
+    openings: [ROOM, bob].map((folder) => ({ folder, to: "anyone" })),
+  });
+  expect(pod.calls.filter(({ method }) => method !== "GET" && method !== "HEAD")).toEqual([]);
+});
 
 it("changes only the rules Chat owns, keeping rules the owner added to an ACL", async () => {
   const pod = wacPod();
@@ -679,7 +700,6 @@ it("writes rules only to an ACL inside the room or member folder it governs", as
   const pod = wacPod();
   await createRoom(pod.as(ALICE), ROOT, "team", input);
   const bob = await memberContainer(ROOM, BOB);
-  const carol = await memberContainer(ROOM, CAROL);
   const elsewhere = `${ROOT}chat/rooms/other/.acl`;
   const advertise = (container: string, acl: string) =>
     pod.fail((url, method) =>
@@ -701,16 +721,16 @@ it("writes rules only to an ACL inside the room or member folder it governs", as
   advertise(bob, `${ROOM}.acl`);
   const before = await (await pod.as(ALICE)(`${ROOM}.acl`)).text();
   pod.calls.length = 0;
-  await expect(addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({
-    code: "access-unverified",
-  });
-  expect(writes().filter((url) => url === `${ROOM}.acl`)).toEqual([]);
+  await expect(addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, [CAROL])).rejects.toThrow(
+    "escapes pod path",
+  );
+  expect(writes()).toEqual([]);
   expect(await (await pod.as(ALICE)(`${ROOM}.acl`)).text()).toBe(before);
   expect(granted(pod, [ROOM, bob], CAROL)).toEqual([]);
   // With the addresses as the server gives them, the recheck confirms and Carol is not listed.
   pod.fail(undefined);
   await repairRoomAccess(pod.as(ALICE), ROOT, ROOM, ALICE);
-  expect(granted(pod, [ROOM, bob, carol], CAROL)).toEqual([]);
+  expect(granted(pod, [ROOM, bob], CAROL)).toEqual([]);
 });
 
 it("does not confirm access while the member list keeps changing", async () => {

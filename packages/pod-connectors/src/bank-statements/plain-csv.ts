@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * A bank CSV whose layout is not one of the known ones, for a host that shows a person what it
  * read before it saves anything (Connect adds these to Money).
@@ -22,7 +23,11 @@ export interface PlainCsvAnswers {
   readonly decimal?: DecimalMark | undefined;
   /** Money in and out are the other way round in this file. */
   readonly flip?: boolean | undefined;
+  /** Go by the signs, or by the words beside them, where earlier files of the bank settled it. */
+  readonly by?: "signs" | "words" | undefined;
 }
+/** The sign of an amount, and which way the word beside it says that the money went. */
+export type PlainCsvPair = `${"+" | "-"}${"" | "in" | "out"}`;
 
 export interface PlainCsvRow {
   /** The bank's own calendar day, YYYY-MM-DD. */
@@ -52,6 +57,16 @@ export interface PlainCsv {
   readonly skipped: number;
   /** What the file cannot settle itself, answered or not. */
   readonly questions: PlainCsvQuestions;
+  /** The name of a column that may say which way money went, where the file leaves that open. */
+  readonly doubt?: string;
+  /** Only the signs of the amounts say which way money went. A card can have them the other way. */
+  readonly bySign: boolean;
+  /** The pairs of signs and words in the file, for a host that remembers a bank's earlier ones. */
+  readonly pairs: readonly PlainCsvPair[];
+  /** The name of the column those words are in. */
+  readonly words?: string;
+  /** Every row says that it is a payment to the account, as when a card is paid off. */
+  readonly paid: boolean;
 }
 export type PlainCsvProblem = "no-columns" | "mixed-dates" | "mixed-amounts";
 export class PlainCsvError extends Error {
@@ -131,6 +146,9 @@ interface Layout {
   readonly columns: Partial<Record<Column, number>>;
   readonly descriptions: readonly number[];
   readonly currency?: string;
+  readonly headers: readonly string[];
+  /** The column of debits and credits is called so, and not only "Type". */
+  readonly certain: boolean;
 }
 
 /** The columns a header row names, or undefined when it is not one for transactions. */
@@ -170,6 +188,8 @@ function layoutOf(cells: readonly string[]): Layout | undefined {
       .flatMap((pattern) => headers.map(({ full }, at) => (pattern.test(full) ? at : -1)))
       .filter((at) => at >= 0),
     ...(currency && { currency }),
+    headers: cells.map((cell) => oneLine(cell).slice(0, MAX_LABEL_CHARS)),
+    certain: (NAMES.indicator[0] as RegExp).test(headers[columns.indicator ?? -1]?.full ?? ""),
   };
 }
 
@@ -329,6 +349,110 @@ const INDICATORS: Readonly<Record<string, "out" | "in">> = {
   ...{ dr: "out", d: "out", debit: "out", dbit: "out", out: "out", af: "out", s: "out" },
   ...{ cr: "in", c: "in", credit: "in", crdt: "in", in: "in", bij: "in", h: "in" },
 };
+type Way = "out" | "in";
+/** What an amount says itself. Nothing went anywhere with `"none"`, or it can't be read. */
+type Written = Way | "none" | undefined;
+function codeOf(value: string): Way | undefined {
+  if (value.length > MAX_LABEL_CHARS) return undefined;
+  const code = plain(value).replace(".", "");
+  return Object.hasOwn(INDICATORS, code) ? INDICATORS[code] : undefined;
+}
+const OUT_WORDS =
+  /\b(?:debit(?:s|ed)?|withdraw(?:als?|n)|dr|(?:paid|money) out|purchases?|sale)\b/i;
+const IN_WORDS =
+  /\b(?:credit(?:s|ed)?|deposit(?:s|ed)?|cr|(?:paid|money) in|payments? received|refund(?:s|ed)?)\b/i;
+/** Which way the words in a cell say that money went, as in "Direct Debit". */
+function wordOf(value: string): Way | undefined {
+  if (value.length > MAX_LABEL_CHARS) return undefined;
+  const out = OUT_WORDS.test(value);
+  return out === IN_WORDS.test(value) ? undefined : out ? "out" : "in";
+}
+const PAID = new RegExp(
+  [
+    // "PAYMENT RECEIVED - THANK YOU", "Zahlung erhalten", "Paiement reçu merci"
+    String.raw`\b(?:payments?|zahlung|paiement|pago|pagamento|betaling)\b.*\b(?:received|thanks?|erhalten|dank|recu|merci|recibido|gracias|ricevuto|grazie|ontvangen)\b`,
+    String.raw`\bthanks?\b.*\bpayment\b`,
+    String.raw`\brefund(?:ed)?\b`,
+    String.raw`^ach deposit\b`,
+    "^thank you$",
+    String.raw`^(?:(?:online|mobile|internet|automatic|auto|electronic|direct debit|ach|e)[ -]?)*payments?(?: [\d/.*#-]+)*$`,
+    String.raw`^auto ?pay\b`,
+    "^(?:zahlung|paiement|pago|pagamento|betaling)$",
+  ].join("|"),
+);
+/**
+ * Whether a cell reads like money that came to the account: what a card calls paying it off, or a
+ * refund. An ordinary account's "Card payment" or "Bill payment" doesn't.
+ */
+export const readsAsPaid = (cell: string): boolean =>
+  cell.length <= MAX_LABEL_CHARS && PAID.test(plain(cell));
+/** Names of columns whose letters are directions. Many banks leave the name out. */
+const DIRECTION_NAME = /^$|dir|type|sign|indic|d ?\/ ?c|c ?\/ ?d|s ?\/ ?h|cr|dr|richting|bij/i;
+/** Without a sign an amount counts as money in. */
+const goesAgainst = (way: Way | undefined, written: Written) =>
+  way !== undefined && written !== "none" && way !== (written ?? "in");
+interface Directions {
+  readonly column: number;
+  readonly ways: readonly (Way | undefined)[];
+  /** The words can also mean something else, such as the kind of a card. */
+  readonly doubtful: boolean;
+}
+/**
+ * A column without a name that says so can still tell debits from credits. `written` is what the
+ * amounts say themselves. Where they say nothing, a column with a direction on every row is used.
+ */
+function directionsOf(
+  headers: readonly string[],
+  rows: readonly (readonly string[])[],
+  others: readonly number[],
+  written: readonly Written[],
+  /** One called "Type", where a letter is enough. */
+  typed: number | undefined,
+): {
+  readonly use?: Directions;
+  readonly doubt?: number;
+  /** The column that is most likely to tell, used or not. */
+  readonly told?: Directions;
+} {
+  const signed = written.includes("out") || written.includes("in");
+  const found = others.map((column) => {
+    const cells = rows.map((row) => row[column]?.trim() ?? "");
+    const codes = cells.map(codeOf);
+    // Letters among other texts are directions where both are there, or the name says so.
+    const some = new Set(codes.filter(Boolean)).size;
+    const named = DIRECTION_NAME.test(headers[column] as string);
+    const allCodes = codes.every(Boolean);
+    const ways = allCodes
+      ? codes
+      : cells.map((cell, row) => (some > 1 || named ? codes[row] : undefined) ?? wordOf(cell));
+    // One word on every row can be a card's kind, and letters anything, as in "Class".
+    const letters = cells.some((cell) => cell.length < 2);
+    const doubtful = !allCodes || some < 2 || (letters && !named);
+    return { column, ways, doubtful, letters };
+  });
+  const whole = found.filter(({ ways }) => ways.length > 0 && ways.every(Boolean));
+  const best =
+    whole.find(({ doubtful }) => !doubtful) ??
+    whole.find(({ ways }) => new Set(ways).size > 1) ??
+    whole.find(({ column, letters }) => column === typed || !letters);
+  if (!signed && best) return { use: best, told: best };
+  // One word beside signs is the kind of the card, unless it is one that no card is called.
+  const against = found.find(
+    ({ column, ways }) =>
+      (!signed ||
+        new Set(ways.filter(Boolean)).size > 1 ||
+        rows.some((row) => /^(?:purchase|sale)$/i.test(row[column]?.trim() ?? ""))) &&
+      ways.some((way, row) => goesAgainst(way, written[row])),
+  );
+  if (against) return { doubt: against.column, told: against };
+  const told = best ?? whole[0];
+  // A payment to a card that counts spending as positive looks like this, and so does the kind of
+  // a card on which there was only spending.
+  const odd = told?.ways.every(
+    (way, row) => written[row] === "none" || goesAgainst(way, written[row]),
+  );
+  return told ? { told, ...(signed && odd && { doubt: told.column }) } : {};
+}
 const MAX_SAMPLES = 3;
 
 /** What a whole column proves. Undefined when it fits both readings, or there is nothing to tell. */
@@ -352,8 +476,13 @@ export function readPlainCsv(text: string, answers: PlainCsvAnswers = {}): Plain
   const values = (column: Column) => rows.map((cells) => at(cells, column)).filter(Boolean);
 
   // "Type" is often a kind of payment, and "Valuta" a date or a currency: the values decide.
-  const directions = values("indicator").map((value) => INDICATORS[plain(value).replace(".", "")]);
-  const indicated = directions.length > 0 && directions.every(Boolean);
+  const directions = values("indicator").map(codeOf);
+  // One word on every row can be the kind of the card, which its amounts' signs go before.
+  const oneWord = !layout.certain && new Set(directions).size === 1;
+  const indicated =
+    directions.length > 0 &&
+    directions.every(Boolean) &&
+    !(oneWord && directions.length === rows.length);
   const codes = values("currency").map((value) => currencyCode(value.toUpperCase()));
   const coded = codes.some(Boolean);
 
@@ -405,20 +534,64 @@ export function readPlainCsv(text: string, answers: PlainCsvAnswers = {}): Plain
   // Without a question every reading gives the same rows.
   const order = dateProof ?? answers.dateOrder ?? (questions.dateOrder ? undefined : "day-first");
   const mark = markProof ?? answers.decimal ?? (questions.decimal ? undefined : ".");
-  if (!order || !mark) return { rows: undefined, skipped: 0, questions };
+  if (!order || !mark)
+    return { rows: undefined, skipped: 0, questions, bySign: false, pairs: [], paid: false };
 
   // A card statement marks only what was paid back ("100.00 CR"); the rest is spending.
   const onlyCredits =
     amountSigns.has("CR") && !amountSigns.has("DR") && !amountSigns.has("-") && !indicated;
+  const written = money.map(({ amount }): Written => {
+    if (!amount || isZero(amount.digits)) return "none";
+    if (amount.sign === "-" || amount.sign === "DR") return "out";
+    if (onlyCredits && !amount.sign) return "out";
+    return amount.sign && "in";
+  });
+  const taken = new Set([
+    ...[columns.date, columns.amount, columns.debit, columns.credit, columns.currency],
+    ...layout.descriptions,
+  ]);
+  const directed = (column: number): ReturnType<typeof directionsOf> => {
+    const ways = rows.map((cells) => codeOf(cells[column]?.trim() ?? ""));
+    const use = { column, ways, doubtful: false };
+    const doubt = oneWord || mixedUp(ways, written) ? column : undefined;
+    return { use, told: use, ...(doubt !== undefined && { doubt }) };
+  };
+  const {
+    use: usual,
+    doubt,
+    told,
+  } = columns.amount === undefined
+    ? {}
+    : indicated
+      ? directed(columns.indicator as number)
+      : directionsOf(
+          layout.headers,
+          rows,
+          layout.headers.map((_, column) => column).filter((column) => !taken.has(column)),
+          written,
+          columns.indicator,
+        );
+  const use = answers.by === "signs" ? undefined : answers.by === "words" ? told : usual;
+  const pairs = new Set(
+    written.flatMap((way, row): PlainCsvPair[] =>
+      way === "none" ? [] : [`${way === "out" ? "-" : "+"}${told?.ways[row] ?? ""}`],
+    ),
+  );
+  // A minus among debits that have none can take one of them back, and one on a credit is as odd.
+  const minuses = (column: "debit" | "credit") =>
+    money.flatMap(({ [column]: cell }) =>
+      cell && !isZero(cell.digits) ? [cell.sign === "-"] : [],
+    );
+  const odd = new Set(minuses("debit")).size > 1 ? columns.debit : undefined;
+  const oddCredit = minuses("credit").includes(true) ? columns.credit : undefined;
+  const doubtful = doubt ?? (use?.doubtful ? use.column : undefined) ?? odd ?? oddCredit;
   const amountOf = (index: number, cells: readonly string[]): string | undefined => {
     const { amount, debit, credit } = money[index] as (typeof money)[number];
     if (at(cells, "amount")) {
       const value = amount && decimalText(amount.digits, mark);
       if (value === undefined || !amount) return undefined;
-      const direction = indicated
-        ? INDICATORS[plain(at(cells, "indicator")).replace(".", "")]
-        : undefined;
-      if (indicated && !direction) return undefined;
+      const direction = use?.ways[index];
+      if (indicated && use && !direction) return undefined;
       if (direction) return signed(value, direction === "out");
       return signed(
         value,
@@ -459,5 +632,19 @@ export function readPlainCsv(text: string, answers: PlainCsvAnswers = {}): Plain
       ...(accounts.size > 1 && at(cells, "account") && { account: at(cells, "account") }),
     });
   }
-  return { rows: read, skipped: rows.length - read.length, questions };
+  return {
+    rows: read,
+    skipped: rows.length - read.length,
+    questions,
+    ...(doubtful !== undefined && { doubt: layout.headers[doubtful] as string }),
+    bySign: columns.amount !== undefined && !use,
+    pairs: columns.amount === undefined ? [] : [...pairs],
+    ...(told && { words: layout.headers[told.column] as string }),
+    paid: rows.length > 0 && rows.every((cells) => cells.some(readsAsPaid)),
+  };
+}
+/** Whether amounts that have signs go against the column of directions. */
+function mixedUp(ways: readonly (Way | undefined)[], written: readonly Written[]): boolean {
+  // Without any minus, a plus or nothing says no more than the words do.
+  return written.includes("out") && ways.some((way, row) => goesAgainst(way, written[row]));
 }

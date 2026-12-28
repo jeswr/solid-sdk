@@ -140,6 +140,23 @@ describe("shared workbook credential boundary", () => {
     expect(grantResource).not.toHaveBeenCalled();
   });
 
+  it("keeps the current permission when an earlier one is released", async () => {
+    const { options, pod, book } = await setup();
+    const reader = createWorkbookService({
+      ...options,
+      podRoot: RECIPIENT,
+      fetch: pod.fetch,
+      publicFetch: async () => new Response(null, { status: 401 }),
+      grantResource: async () => ({ revoke: vi.fn() }),
+    });
+    const previous = await reader.grantShared?.(book.container);
+    const current = await reader.grantShared?.(book.container);
+    await previous?.revoke();
+    expect((await reader.openShared(book.container)).account).toBe(true);
+    await current?.revoke();
+    await expect(reader.openShared(book.container)).rejects.toMatchObject({ reason: "private" });
+  });
+
   it("forgets a permission that was refused", async () => {
     const { options, pod } = await harness();
     const fetch = vi.fn<typeof globalThis.fetch>(pod.fetch);

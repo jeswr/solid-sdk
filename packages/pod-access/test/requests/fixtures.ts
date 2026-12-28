@@ -7,10 +7,12 @@
 // subtree, a directly-shared document (bob + public), a type-indexed contacts
 // class, and an ODRL-shaped pending access request in the inbox.
 
-import { Parser, Store } from "n3";
+import type { Term } from "@rdfjs/types";
+import { DataFactory, Parser, Store } from "n3";
 import { deriveGrantId } from "../../src/requests-solid/approval.js";
 import { set, turtle } from "../../src/requests-solid/rdf.js";
-import { ACCM } from "../../src/requests-solid/vocab.js";
+import { ACCM, ODRL, RDF } from "../../src/requests-solid/vocab.js";
+import { properties } from "../../src/roles/rdf.js";
 import { createPodStub, type PodStub } from "./pod-stub.js";
 
 export const POD = "https://pod.example/";
@@ -206,5 +208,29 @@ export async function recordTurtle(
       `${ACCM.ns}snapshot`,
       typeof snapshot === "string" ? snapshot : JSON.stringify(snapshot),
     );
+  return turtle(dataset);
+}
+
+/** A request with one rule per target and mode; `classes` are the kinds of data it declares. */
+export async function offer(
+  rules: [string, string[]][],
+  { classes = [], id = REQUEST, agent = REQUESTER } = {} as {
+    classes?: string[];
+    id?: string;
+    agent?: string;
+  },
+) {
+  const dataset = new Store();
+  const root = properties(DataFactory.namedNode(id), dataset);
+  root.add(RDF.type, ODRL.Offer);
+  for (const type of classes) root.add(ACCM.dataClass, type);
+  for (const [target, modes] of rules)
+    for (const mode of modes) {
+      const permission = properties(DataFactory.blankNode(), dataset);
+      permission.add(`${ODRL.ns}assignee`, agent);
+      permission.add(`${ODRL.ns}target`, target);
+      permission.add(`${ODRL.ns}action`, ODRL.ns + mode);
+      root.terms(`${ODRL.ns}permission`).add(permission as Term);
+    }
   return turtle(dataset);
 }

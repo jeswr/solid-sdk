@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { useEffect, useState } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
@@ -8,8 +9,8 @@ import type { RecentActivity } from "./recent";
 const SETTLE = 250;
 
 /**
- * Recent mail and chat with one person, or undefined until something was found. It is read after
- * the card has shown, and never reports a failure: the card is complete without it.
+ * Read after the card has shown. Neither an earlier account nor a previous contact's late
+ * answer can supply the new card.
  */
 export function useRecentActivity(
   emails: readonly string[],
@@ -18,29 +19,33 @@ export function useRecentActivity(
   const state = usePodSessionState();
   const session = state.status === "ready" ? state.session : undefined;
   const key = JSON.stringify([emails, webId]);
-  const [found, setFound] = useState<{ key: string; activity: RecentActivity }>();
+  const [found, setFound] = useState<{
+    key: string;
+    session: typeof session;
+    activity: RecentActivity;
+  }>();
   useEffect(() => {
     const [addresses, account] = JSON.parse(key) as [string[], string | null];
     if (!session || (!addresses.length && !account)) return;
     let live = true;
+    const show = (activity: RecentActivity) => {
+      if (live && session.active?.() !== false) setFound({ key, session, activity });
+    };
     const timer = setTimeout(() => {
       void import("./recent")
-        .then(({ recentActivity }) =>
-          recentActivity(session, { emails: addresses, webId: account ?? undefined }),
-        )
-        .then(
-          (activity) => {
-            if (live) setFound({ key, activity });
-          },
-          () => {},
-        );
+        .then(async ({ recentActivity }) => {
+          if (!live) return;
+          const person = { emails: addresses, webId: account ?? undefined };
+          show(await recentActivity(session, person, show));
+        })
+        .catch(() => {});
     }, SETTLE);
     return () => {
       live = false;
       clearTimeout(timer);
     };
   }, [session, key]);
-  return found?.key === key ? found.activity : undefined;
+  return found?.key === key && found.session === session ? found.activity : undefined;
 }
 /** Call when an email or message is started, so it shows on the card afterwards. */
 export function useForgetRecent(): () => void {

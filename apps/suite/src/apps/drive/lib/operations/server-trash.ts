@@ -91,8 +91,8 @@ export function batchTrashClient(trash: TrashClient): TrashClient {
 /**
  * Move items to the server's trash, one request each, under Drive's reservations for those
  * URLs so an in-flight move, upload or save on the same item blocks it (review dec16 L1).
- * The TrashService move takes no `If-Match`, so each item's ETag is checked first under the
- * reservation: an item changed since it was listed is a conflict, not trashed.
+ * The TrashService move takes no `If-Match`, so each file's ETag is checked first under the
+ * reservation: a file changed since it was listed is a conflict, not trashed.
  */
 export function trashOnServer(
   client: DriveClient,
@@ -116,7 +116,12 @@ async function trashOnServerUnlocked(
   const result: BatchResult<TrashEntry> = { done: [], failed: [] };
   for (const item of items) {
     try {
-      if (item.etag !== undefined && (await client.stat(item.url)).etag !== item.etag)
+      // A folder's version also changes with what is put in it, which its listed row can't know.
+      if (
+        item.kind === "file" &&
+        item.etag !== undefined &&
+        (await client.stat(item.url)).etag !== item.etag
+      )
         throw new DriveError("conflict", 412, item.url);
       const moved = await trash.trash(item.url);
       result.done.push(

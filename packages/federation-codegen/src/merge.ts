@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -54,6 +55,7 @@ export function mergeNodeShapes(shapes: NodeShapeModel[]): NodeShapeModel[] {
         }
         const fail = (reason: string): never =>
           conflict(owner, shape.iri, `${c.pathIri}: ${reason}`);
+        if (prior.either || c.either) fail("a link-or-text property has one property shape");
         // A missing parameter is unconstrained; two different explicit parameters
         // cannot silently select the first source's kind, class, or child shape.
         for (const key of [
@@ -108,6 +110,7 @@ export function mergeNodeShapes(shapes: NodeShapeModel[]): NodeShapeModel[] {
           ["minLength", Math.max],
           ["maxCount", Math.min],
           ["maxInclusive", Math.min],
+          ["maxLength", Math.min],
         ] as const) {
           const a = prior[key],
             b = c[key];
@@ -151,8 +154,10 @@ export function mergeNodeShapes(shapes: NodeShapeModel[]): NodeShapeModel[] {
         ]);
       }
     }
+    const fieldRules = group.flatMap((s) => s.fieldRules ?? []).sort(compareStrings);
     return {
       ...first,
+      ...(fieldRules.length ? { fieldRules } : {}),
       shapeIris: group.map((s) => s.iri),
       properties: [...properties.values()].sort((a, b) => compareStrings(a.pathIri, b.pathIri)),
     };

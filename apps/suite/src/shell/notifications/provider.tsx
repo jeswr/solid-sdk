@@ -1,5 +1,7 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { type Capabilities, useCapabilities } from "@jeswr/suite-ui/sync";
 import {
@@ -13,13 +15,17 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { revalidated } from "@/lib/session/revalidate";
 import { onBlockedListChange } from "../../lib/chat-blocked";
+import { liveUpdatesAllowed } from "../../lib/live-watch";
+import { shellPodFetch } from "../../lib/session/use-shell-pod-cache";
 import type { AccessDecider, NotificationSource } from "../lib/notifications-model";
 import { startNotificationUpdates } from "../lib/notifications-scheduler";
 import type { Preferences } from "../lib/settings-preferences";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useOptionalPreferences } from "../settings/preferences";
+import { accessRequestsOn, REQUEST_NOTIFICATIONS } from "../share/requests-on";
 import { useOptionalUndo } from "../undo/provider";
 import { createBlockedSenders } from "./blocked-senders";
 import { createNotificationsController, type NotificationsController } from "./controller";
@@ -29,6 +35,7 @@ import { storyNotifications } from "./demo-story";
 import { accountPreferences, showDesktopNotification } from "./desktop";
 import { immediateDesktopNotification, notifyImmediately } from "./digest";
 import type { StoredDigest } from "./digest-store";
+import { createFormNotificationSource } from "./form-source";
 import { localNotificationSource } from "./local-store";
 import { createPodNotificationSource } from "./pod-source";
 import {
@@ -36,7 +43,6 @@ import {
   createNotificationDismissals,
   createNotificationReadState,
 } from "./read-state";
-import { createAccessRequestSource } from "./request-source";
 import { useDigest } from "./use-digest";
 
 const NotificationsContext = createContext<NotificationsController | null>(null);
@@ -48,17 +54,37 @@ type AccountPodSource = {
   source: NotificationSource | null;
   agent?: NotificationSource | undefined;
   requests?: NotificationSource | undefined;
+  forms?: NotificationSource | undefined;
 };
+
+/** Reading requests takes much of what answering them does, so it loads with the first listing. */
+function accessRequestSource(
+  options: Parameters<typeof import("./request-source").createAccessRequestSource>[0],
+): NotificationSource {
+  let source: NotificationSource | undefined;
+  return {
+    ...REQUEST_NOTIFICATIONS,
+    older: () => source?.older?.(),
+    showOlder: () => source?.showOlder?.(),
+    async list(signal) {
+      const { createAccessRequestSource } = await import("./request-source");
+      signal.throwIfAborted();
+      source ??= createAccessRequestSource(options);
+      return source.list(signal);
+    },
+  };
+}
 
 /** AUTHORED-BY Claude Opus 5.5: never sends the session's cookies or credentials. */
 const credentialFreeFetch: typeof globalThis.fetch = (input, init) =>
-  globalThis.fetch(input, { ...init, credentials: "omit" });
+  globalThis.fetch(input, { ...revalidated(input, init), credentials: "omit" });
 
 /** Only this producer remounts on session changes; editors below the provider keep their state. */
 function PodNotificationSource({
   account,
   ready,
   accessRequests,
+  live,
   sessionKey,
   latest,
   onSource,
@@ -67,6 +93,8 @@ function PodNotificationSource({
   ready: boolean;
   /** Read real pending access requests for the owner (capability `accessRequests`). */
   accessRequests: boolean;
+  /** Use the storage's live updates, if it offers them. */
+  live: boolean;
   sessionKey: string;
   latest: RefObject<AccountsContextValue>;
   onSource: (source: AccountPodSource) => void;
@@ -81,7 +109,8 @@ function PodNotificationSource({
         latest.current.status === "ready" &&
         latest.current.isActiveAccount(account.id);
       if (!usable()) throw new Error("Sign in to read notifications");
-      const response = await latest.current.fetch(input, init);
+      const send = (account && shellPodFetch(account)) || latest.current.fetch;
+      const response = await send(input, init);
       if (!usable()) throw new Error("Sign in to read notifications");
       return response;
     };
@@ -96,11 +125,22 @@ function PodNotificationSource({
             storageUrl: account.storageUrl,
             fetch,
             blocked,
+            requestsElsewhere: accessRequests,
+            ...(live ? {} : { live }),
           })
         : undefined;
     onSource({
       key: sessionKey,
       source: pod ?? null,
+      forms:
+        ready && account?.webId && account.storageUrl
+          ? createFormNotificationSource({
+              fetch,
+              webId: account.webId,
+              storageUrl: account.storageUrl,
+              mode: account.kind,
+            })
+          : undefined,
       agent:
         pod && account
           ? {
@@ -115,7 +155,7 @@ function PodNotificationSource({
           : undefined,
       requests:
         pod && account && accessRequests
-          ? createAccessRequestSource({
+          ? accessRequestSource({
               webId: account.webId,
               storageUrl: account.storageUrl,
               fetch,
@@ -129,7 +169,7 @@ function PodNotificationSource({
       disposed = true;
       pod?.dispose();
     };
-  }, [account, ready, accessRequests, sessionKey, latest, onSource]);
+  }, [account, ready, accessRequests, live, sessionKey, latest, onSource]);
   return null;
 }
 
@@ -228,6 +268,7 @@ function AccountNotifications({
   // Hide the retired source synchronously, before the new producer's effect runs.
   const agentSource = pod?.key === sessionKey ? pod.agent : undefined;
   const podSource = pod?.key === sessionKey ? pod.source : null;
+  const formsSource = pod?.key === sessionKey ? pod.forms : undefined;
   const requestSource = pod?.key === sessionKey ? pod.requests : undefined;
   const [synthetic] = useState(() =>
     demo
@@ -242,18 +283,20 @@ function AccountNotifications({
         ...(synthetic ? [synthetic] : []),
         ...(podSource ? [podSource] : []),
         ...(agentSource ? [agentSource] : []),
+        ...(formsSource ? [formsSource] : []),
         ...(requestSource ? [requestSource] : []),
       ],
       decider: decider ?? synthetic,
     };
-  }, [sources, decider, synthetic, accountId, podSource, agentSource, requestSource]);
+  }, [sources, decider, synthetic, accountId, podSource, agentSource, formsSource, requestSource]);
   return (
     <>
       <PodNotificationSource
         key={sessionKey}
         account={accounts.active}
         ready={accounts.status === "ready"}
-        accessRequests={capabilities.accessRequests === true}
+        accessRequests={accessRequestsOn(capabilities)}
+        live={liveUpdatesAllowed(capabilities)}
         sessionKey={sessionKey}
         latest={latest}
         onSource={setPod}
@@ -320,6 +363,9 @@ export function useNotifications() {
       if (entry) undo?.pushShell(entry);
     },
     decide: controller.decide,
+    showOlder: controller.showOlder,
+    findOld: controller.findOld,
+    clearOld: controller.clearOld,
   };
 }
 

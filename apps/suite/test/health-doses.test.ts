@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseSchedules } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Parser, Store, Writer } from "n3";
@@ -19,6 +20,8 @@ import {
   medicationOf,
   removeDose,
   scheduledDoses,
+  stopDay,
+  summaryDoses,
 } from "../src/apps/health/lib/data/doses";
 import { exportHealth, exportRange, toFhirRecords } from "../src/apps/health/lib/data/export";
 import {
@@ -264,6 +267,14 @@ describe("doses another app repeated or wrote loosely", () => {
 });
 
 describe("logging doses in the pod", () => {
+  it("never undoes another device's changed answer to a dose", async () => {
+    const { store } = setup();
+    await logDoses(store, OWNER, [input()]);
+    const [seen] = await loadDoses(store, doseRange(NOW));
+    await logDoses(store, OWNER, [input({ outcome: "skipped" })]);
+    await expect(removeDose(store, seen as DoseRecord)).rejects.toMatchObject({ status: 412 });
+    expect(await loadDoses(store, doseRange(NOW))).toMatchObject([{ outcome: "skipped" }]);
+  });
   it("keeps one owner-only document a month and one outcome for each due dose", async () => {
     const { pod, store } = setup();
     await logDoses(store, OWNER, [
@@ -344,6 +355,70 @@ describe("logging doses in the pod", () => {
 });
 
 describe("what became of each dose", () => {
+  const pacific = record({
+    date: "2026-01-01",
+    times: ["08:00", "20:00"],
+    timeZone: "America/Los_Angeles",
+  });
+  it("keeps an unanswered Los Angeles evening visible after the morning leaves the summary", () => {
+    const now = new Date("2026-01-03T02:00Z");
+    const logged = [dose("2026-01-01", "taken", "16:00")];
+    expect(summaryDoses([pacific], logged, now)[0]).toMatchObject({
+      scheduledAt: new Date("2026-01-02T04:00Z"),
+      state: "missed",
+      dose: null,
+    });
+    const evening = dose("2026-01-02", "skipped", "04:00");
+    expect(
+      summaryDoses([pacific], [...logged, evening], now, {
+        statement: pacific.iri,
+        time: evening.at.getTime(),
+      })[0],
+    ).toMatchObject({ state: "skipped", dose: evening });
+  });
+  it.each([
+    "16:00",
+    "16:30",
+  ])("matches a log at %s UTC just once across adjacent windows, even after a time change", (time) => {
+    const logged = [dose("2026-01-01", "taken", time), dose("2026-01-03", "skipped", "04:15")];
+    const midnight = new Date("2026-01-02T00:00Z");
+    const start = shift(midnight, -1);
+    const end = shift(midnight, 2);
+    const part = (a: Date, b: Date) => scheduledDoses(pacific, logged, a, b, end);
+    const whole = part(start, end);
+    expect(whole.map((item) => item.state)).toEqual([
+      "taken",
+      "missed",
+      "missed",
+      "skipped",
+      "missed",
+    ]);
+    expect([
+      ...part(start, midnight),
+      ...part(midnight, shift(midnight, 1)),
+      ...part(shift(midnight, 1), end),
+    ]).toEqual(whole);
+  });
+  it("carries unanswered doses across midnight for less than 24 hours, across months", () => {
+    const now = new Date("2026-11-01T00:10Z");
+    const iron = record({ times: ["00:10", "00:11", "19:00"] });
+    const due = summaryDoses([iron], [dose("2026-10-31", "skipped", "00:11")], now);
+    expect(
+      due.map(({ scheduledAt, state }) => [scheduledAt.toISOString().slice(5, 16), state]),
+    ).toEqual([
+      ["10-31T19:00", "missed"],
+      ["11-01T00:10", "due"],
+      ["11-01T00:11", "later"],
+      ["11-01T19:00", "later"],
+    ]);
+    const answered = dose("2026-10-31", "taken", "19:00");
+    expect(summaryDoses([iron], [answered], now)[0]?.scheduledAt.toISOString()).toBe(
+      "2026-10-31T00:11:00.000Z",
+    );
+    expect(summaryDoses([iron], [], new Date("2026-11-01T19:00Z"))).toEqual(
+      dosesToday([iron], [], new Date("2026-11-01T19:00Z")),
+    );
+  });
   it("tells apart taken, skipped, missed, due and later doses", () => {
     const logged = [dose("2026-11-07"), dose("2026-11-08", "skipped")];
     const states = (now: Date) =>
@@ -448,6 +523,73 @@ describe("records that end or are deleted", () => {
     const [current] = (await loadRecords(store, "medications")) as [ClinicalRecord];
     expect(current.endDate).toBe("");
     expect(isCurrent(current, NOW)).toBe(true);
+  });
+  // The reader's own day used to be stored, which dropped today's dose or left tomorrow's.
+  it.each([
+    // Due at 18:00 in London, when it is already the 11th in Auckland.
+    ["Pacific/Auckland", "07:00", "2026-11-11"],
+    // Due at 07:00 in London, when it is still the 9th in Honolulu.
+    ["Pacific/Honolulu", "21:00", "2026-11-09"],
+    ["Europe/London", "08:00", "2026-11-10"],
+  ])("stops a medicine kept in %s after today's dose", async (timeZone, time, expected) => {
+    const { store } = setup();
+    const daily = { ...draft, frequency: "daily" as const, times: [time], timeZone };
+    await saveRecord(store, OWNER, "medications", "pill", daily, { create: true }, NOW);
+    const [record] = (await loadRecords(store, "medications")) as [ClinicalRecord];
+    const day = (ago: number, ending: ClinicalRecord) =>
+      scheduledDoses(ending, [], shift(NOW, -ago), shift(NOW, 1 - ago), NOW).length;
+    expect(stopDay(record, NOW)).toBe(expected);
+    const ended = { ...record, endDate: expected };
+    expect([day(0, ended), day(-1, ended)]).toEqual([1, 0]);
+    // It is over once its own last day is, wherever the reader is.
+    expect(isCurrent(ended, shift(NOW, 0))).toBe(true);
+    expect(isCurrent(ended, shift(NOW, 2))).toBe(false);
+  });
+  it("stops one with nothing due today, or no times Health knows, today", () => {
+    const record = (partial: Partial<ClinicalRecord>) =>
+      ({
+        ...draft,
+        id: "x",
+        iri: "https://x.test/#it",
+        etag: null,
+        kind: "medications",
+        reminders: [],
+        ...partial,
+      }) as ClinicalRecord;
+    const weekly = { frequency: "weekly" as const, date: "2026-11-08" };
+    expect(stopDay(record(weekly), NOW)).toBe("2026-11-10");
+    // Next due on the 11th in London, which is the 10th in Honolulu.
+    expect(
+      stopDay(
+        record({
+          frequency: "weekly",
+          date: "2026-11-03",
+          times: ["21:00"],
+          timeZone: "Pacific/Honolulu",
+        }),
+        NOW,
+      ),
+    ).toBe("2026-11-09");
+    expect(stopDay(record({ frequency: "none", timeZone: "Pacific/Auckland" }), NOW)).toBe(
+      "2026-11-10",
+    );
+  });
+  it("doesn't offer to stop what couldn't be saved with an end date", () => {
+    const record = (partial: Partial<ClinicalRecord>) =>
+      ({
+        ...draft,
+        id: "x",
+        iri: "https://x.test/#it",
+        etag: null,
+        kind: "medications",
+        reminders: [],
+        ...partial,
+      }) as ClinicalRecord;
+    expect(stopDay(record({ date: "" }), NOW)).toBeNull();
+    expect(stopDay(record({ date: "2026-11-12" }), NOW)).toBeNull();
+    const lost = record({ timeZone: "Mars/Olympus", endDate: "2026-11-10" });
+    expect(stopDay(lost, NOW)).toBeNull();
+    expect(isCurrent(lost, NOW)).toBe(true);
   });
   it("deletes a record Health wrote unless it changed since it was opened", async () => {
     const { store } = setup();

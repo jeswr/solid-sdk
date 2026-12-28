@@ -1727,6 +1727,135 @@ it("uses only octet-stream, preserving exact TriG bytes after a 415 rejection", 
 });
 
 it.each([
+  "access changed",
+  "discovery failed",
+  "ACL rewritten",
+  "ACL unreadable",
+  "wrong type",
+] as const)("rechecks the resource ACL after provisioning before sending any personal data when %s", async (fault) => {
+  const { pod, store, memory, write } = setup();
+  const value = await build();
+  const url = store.url(value.nanopubs[0]!.id);
+  expect(store.ownerWebId).toBe(identity.webId);
+  let provisioned = false;
+  pod.head = async (target) => {
+    if (target === url && provisioned) {
+      if (fault === "access changed") return { acl: `${target}.acr` };
+      if (fault === "discovery failed") throw statusError(503);
+    }
+    return { acl: `${target}.acl` };
+  };
+  write.mockImplementation(async (target, body, type, cond) => {
+    if (target === `${url}.acl`) {
+      provisioned = true;
+      if (fault === "ACL rewritten") body = await publicAcl(url);
+      if (fault === "wrong type") type = "text/plain";
+    }
+    return memory.write(target, body, type, cond);
+  });
+  pod.read = async (target) => {
+    if (provisioned && target === `${url}.acl` && fault === "ACL unreadable")
+      throw statusError(403);
+    return memory.read(target);
+  };
+  await expect(store.put(value)).rejects.toThrow("Memory protection unavailable");
+  expect(write.mock.calls.some(([target]) => target === url)).toBe(false);
+  await expect(memory.read(`${store.container}.write-lock`)).rejects.toMatchObject({ status: 404 });
+});
+
+it("stops before provisioning a mutex when a container switches to ACP", async () => {
+  const { pod, store, write } = setup();
+  pod.head = async (target) => ({
+    acl: write.mock.calls.length ? `${target}.acr` : `${target}.acl`,
+  });
+  await expect(store.put(await build())).rejects.toThrow("Memory protection unavailable");
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it.each(["rejected", "converted"])("rechecks access before the %s TriG fallback", async (kind) => {
+  const { pod, store, write, memory } = setup();
+  const value = await build();
+  const url = store.url(value.nanopubs[0]!.id);
+  let changed = false;
+  pod.head = async (target) => ({
+    acl: target === url && changed ? `${target}.acr` : `${target}.acl`,
+  });
+  write.mockImplementation(async (target, body, type, cond) => {
+    if (type === "application/trig") {
+      if (kind === "rejected") {
+        changed = true;
+        throw statusError(415);
+      }
+      body = encode("converted");
+    }
+    return memory.write(target, body, type, cond);
+  });
+  pod.read = async (target) => {
+    const data = await memory.read(target);
+    if (target === url) changed = true;
+    return data;
+  };
+  await expect(store.put(value)).rejects.toThrow(/protection unavailable|others may have read/i);
+  expect(write.mock.calls.filter(([target]) => target === url)).toHaveLength(1);
+});
+
+it.each([
+  "removed",
+  "queued",
+  "cannot check",
+  "failed",
+  "conflict",
+  "no receipt",
+  "weak",
+  "lock failure",
+] as const)("warns about a switch to ACP during a memory write, cleanup %s", async (kind) => {
+  const { pod, store, write, memory } = setup();
+  const value = await build();
+  const url = store.url(value.nanopubs[0]!.id);
+  let sent = false;
+  let original: string | undefined;
+  pod.head = async (target) => ({
+    acl: target === url && sent ? `${target}.acr` : `${target}.acl`,
+  });
+  write.mockImplementation(async (target, body, type, cond) => {
+    const receipt = await memory.write(target, body, type, cond);
+    if (target === url) {
+      sent = true;
+      original = receipt.etag;
+      if (kind === "no receipt") return {};
+      if (kind === "weak") return { etag: 'W/"abc"' };
+    }
+    return receipt;
+  });
+  const remove = vi.spyOn(pod, "delete").mockImplementation(async (target, cond) => {
+    if (target === url) {
+      if (kind === "queued") return;
+      if (kind === "cannot check") {
+        const read = pod.read.bind(pod);
+        pod.read = async (resource) => {
+          if (resource === url) throw statusError(403);
+          return read(resource);
+        };
+      }
+      if (kind === "failed") throw statusError(403);
+      if (kind === "conflict") await memory.write(url, encode("concurrent"), "text/plain", {});
+    } else if (kind === "lock failure") throw statusError(403);
+    return memory.delete(target, cond);
+  });
+  const removed = kind === "removed" || kind === "lock failure";
+  await expect(store.put(value)).rejects.toThrow(
+    removed ? /others may have read.*removed/i : /others may have read.*check/i,
+  );
+  const calls = remove.mock.calls.filter(([target]) => target === url);
+  expect(calls).toEqual(
+    ["no receipt", "weak"].includes(kind) ? [] : [[url, { ifMatch: original }]],
+  );
+  if (removed) await expect(memory.read(url)).rejects.toMatchObject({ status: 404 });
+  if (kind === "queued") await expect(memory.read(url)).resolves.toMatchObject({ etag: original });
+  if (kind === "conflict") expect(decode((await memory.read(url)).body)).toBe("concurrent");
+});
+
+it.each([
   "bytes",
   "type",
 ])("falls back with the read-back ETag when the server rewrites %s", async (mode) => {
@@ -1745,6 +1874,27 @@ it.each([
   expect(calls[1]![3].ifMatch).toBeDefined();
   expect(calls[1]![1]).toEqual(calls[0]![1]);
   expect((await store.get(value.nanopubs[0]!.id)).nanopubs).toEqual(value.nanopubs);
+});
+
+it.each([
+  "changed",
+  "missing",
+  "weak",
+] as const)("never replaces another writer's bytes on a %s TriG creation receipt", async (kind) => {
+  const { store, memory, write } = setup();
+  const value = await build();
+  const resource = store.url(value.nanopubs[0]!.id);
+  const other = encode("Another edit");
+  write.mockImplementation(async (url, body, type, cond) => {
+    const result = await memory.write(url, body, type, cond);
+    if (url !== resource || type !== "application/trig") return result;
+    await memory.write(url, other, type, { ifMatch: result.etag });
+    return kind === "changed" ? result : { etag: kind === "missing" ? undefined : 'W/"1"' };
+  });
+  await expect(store.put(value)).rejects.toThrow(/changed|strong ETag/);
+  expect((await memory.read(resource)).body).toEqual(other);
+  expect(write.mock.calls.filter(([url]) => url === resource)).toHaveLength(1);
+  await expect(memory.read(`${store.container}.write-lock`)).rejects.toMatchObject({ status: 404 });
 });
 
 it.each([401, 403, 412, 500])("does not treat HTTP %i as TriG rejection", async (status) => {

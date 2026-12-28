@@ -1,9 +1,12 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seriousViolations } from "./axe-results";
+import { historySettled } from "./history";
 import buttonStyleSnapshot from "./snapshots/ds-09-consent-button-styles.json" with {
   type: "json",
 };
@@ -159,6 +162,21 @@ test("consent: identical computed button weight and size", async ({ page }, info
   });
 });
 
+test("Enter picks the one visible contact by name, without an extra arrow key", async ({
+  page,
+}) => {
+  await page.goto("/dev/components/people-picker");
+  const fixture = page.locator('[data-fixture="Contacts and raw entry"]');
+  const input = fixture.getByRole("combobox");
+  await input.fill("bram");
+  await expect(fixture.getByRole("option")).toHaveCount(1);
+  await input.press("Enter");
+  await expect(fixture.getByRole("list", { name: "Selected people" })).toContainText("Bram Kerst");
+  await expect(fixture.getByRole("alert")).toHaveCount(0);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+});
+
 test("people: keyboard selection, raw entry, email validation and removal", async ({
   page,
 }, info) => {
@@ -217,6 +235,7 @@ test("roles and durations: keyboard changes and disabled reasons", async ({ page
   );
   await accessible(page);
   await page.keyboard.press("Escape");
+  await historySettled(page);
   await page.goto("/dev/components/duration-chips");
   const durations = page.locator('[data-fixture="until-revoked"]');
   await tabTo(page, durations.getByRole("radio", { name: "Until revoked" }));

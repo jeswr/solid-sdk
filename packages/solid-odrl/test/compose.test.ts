@@ -99,9 +99,18 @@ describe("requestContextFromA2AIntent", () => {
     expect(evaluate(policy, ctx).decision).toBe("permit");
   });
 
-  it("falls back to the use umbrella for an unknown verb", () => {
-    const ctx = requestContextFromA2AIntent({ action: "frobnicate", target: RES, agent: BOB });
-    expect(ctx.action).toBe("use");
+  it.each([
+    "frobnicate",
+    "share",
+    "revoke",
+    "authorize",
+    "Grant",
+    "constructor",
+    "__proto__",
+    "",
+  ])("gives no request to evaluate for the unknown verb %j", (action) => {
+    // An unknown verb used to be evaluated as `use`, which a broad policy permits.
+    expect(requestContextFromA2AIntent({ action, target: "https://x/r" })).toBeUndefined();
   });
 
   it("an ODRL policy gates an A2A read intent end-to-end", () => {

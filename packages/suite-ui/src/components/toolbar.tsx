@@ -1,9 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 import { ChevronDown } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useBackLayerRoot } from "../lib/back-layer.js";
+import { useDirection } from "./direction.js";
 import { MenuContent } from "./menu.js";
 
 export interface ToolbarAction {
@@ -21,6 +24,7 @@ export interface ToolbarProps {
 }
 
 export function Toolbar({ label, actions }: ToolbarProps) {
+  const forward = useDirection() === "rtl" ? "ArrowLeft" : "ArrowRight";
   const root = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -32,6 +36,7 @@ export function Toolbar({ label, actions }: ToolbarProps) {
   const [visible, setVisible] = useState(actions.length);
   const [tabStop, setTabStop] = useState<string | undefined>(undefined);
   const [open, setOpen] = useState(false);
+  const layer = useBackLayerRoot({ open, onOpenChange: setOpen });
 
   useLayoutEffect(() => {
     const container = root.current;
@@ -160,8 +165,7 @@ export function Toolbar({ label, actions }: ToolbarProps) {
                 ? 0
                 : event.key === "End"
                   ? buttons.length - 1
-                  : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) %
-                    buttons.length;
+                  : (index + (event.key === forward ? 1 : -1) + buttons.length) % buttons.length;
             event.preventDefault();
             buttons[next]?.focus();
           }
@@ -187,7 +191,7 @@ export function Toolbar({ label, actions }: ToolbarProps) {
           </button>
         ))}
         {hidden.length > 0 && (
-          <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
+          <DropdownMenu.Root modal={false} {...layer}>
             <DropdownMenu.Trigger
               ref={more}
               className="suite-button"

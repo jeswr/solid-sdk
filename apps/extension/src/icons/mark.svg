@@ -1,0 +1,10 @@
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- The mark in the popup's header (popup.html). The PNGs are drawn from it by
+     e2e/tests/screenshots.spec.ts. The key is Lucide's "key-round", ISC licence. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <polygon points="20,4 34,12 34,28 20,36 6,28 6,12" fill="#00666e" stroke="#00666e" stroke-width="5" stroke-linejoin="round"/>
+  <g transform="translate(8.6 8.6) scale(.95)" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/>
+    <circle cx="16.5" cy="7.5" r="1" fill="#fff" stroke="none"/>
+  </g>
+</svg>

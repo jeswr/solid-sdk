@@ -71,9 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:6b272ea11c3253439356305b6c569cc601e46c3addad4fc51ba2ce48606e3fc9"
+    "statement": "sha-256:a27521e985fb8914c4657527a50685659ef0339fe0af86d42c6683da4e9dc2f4"
   },
   "standIns": [
     {
@@ -243,7 +243,7 @@
       "caption": "The borrower's health diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:420a6cdb88e70efd32119b68d787ea124c2d5f0213715abf3689f48daf007802"
+        "sha-256:224a8d50bb047a7892161cbbe7b63de080ec4adee12b418ebc7e68de53f94db9"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f813ae4f29678882fc41e82c54d5db8e5f515e4b6199e66d919893c2872f0310"
+        "sha-256:39b85b9c19784d65676e7c0785676739e2bd682b2287fbc2345442c1d22b3c3b"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:12bdf6214678a19f8cc3db7b30bdb942960b35198fd5ba7dea4effd5a21ae621"
+        "sha-256:df81f595cdb6cf3407472ea7bbee759f1090108256fa94bbd5ea31ac3247965e"
       ]
     },
     {
@@ -1163,7 +1163,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:323f1f60a46633bab0dda890ec9a4da173cff12ef5b26c6e9ac2a7180f1ee7cf"
+        "sha-256:0f264fa9c3aea6a66d5288d8514946a45d53c833b68268d3864c94e9b81a3030"
       ]
     },
     {
@@ -1215,7 +1215,7 @@
       "caption": "The borrower declined; the action is stopped.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3d760356352d4b45438f1e07d756bde66d3fc11e20073db4939d4ce743ab6759"
+        "sha-256:6670551bd0a7eaf4a35b89df07fd9b4fcb957171610d35cf6ae63d3a232ad5ea"
       ]
     }
   ],

@@ -59,6 +59,10 @@ the spelling they will store. The guard inventory is:
   The generated `shapes.ttl` lowers `sh:class` to `sh:in`: validate pod data for these fields
   against it, not against the sector SHACL profile.
 - **Singleton / default semantics** — `default`, `materializeDefault`, `defaultNow`, `emptyStringDrop`.
+- **Text length** uses Unicode code points. An optional `xsd:string` singleton can have
+  `guards.maxLength` alongside `guards.minLength`. A value outside the bounds drops on
+  read or write. Assigning such a value clears the field. Defaults and enumeration
+  members must fit both bounds.
 - **Control-char sanitization** on every untrusted text write (C0/C1 stripped; tab/newline/cr preserved).
 - **One serialization boundary**, after alias migration: `serializeTurtle` checks every
   emitted term's kind and position, NamedNode and datatype IRI, Turtle blank-node label,
@@ -462,6 +466,25 @@ An entity or composite node may carry `invariants`, each with its source `shape`
 entity, and that field may not carry read aliases. A qualified expression changes context to
 its linked entity; its path is a composite link or an IRI set, and `targetClass` names the
 entity whose fields the inner paths use.
+
+Rules between fields use three more operators:
+
+- `xone` (`expressions`, two or more): exactly one holds.
+- `values` (`path`, `where`, `every`, `min`, `max`): how many values a field has. `where` counts only
+  those that are one of some `terms`, equal to one of some `numbers`, or of a `datatype`, `hasClass`
+  or `nodeKind`; `every: true` asks it of all of them.
+- `compare` (`path`, `relation`, `other`): `lessThan` and `lessThanOrEquals` hold between every value
+  of one field and every value of the other, and fail when two values have no order. `equals` and
+  `disjoint` compare the two sets of RDF terms. A field without values never breaks an order.
+
+They can't read ordered fields. A broken invariant's `TypeError` has `cause: { shape, message }`.
+Setters check one change at a time: to move a start and an end past each other, build the record
+afresh or keep the rule true in between.
+
+A field of kind `either` holds a link or text, as `{ iri: string }` or `{ text: string }`. It takes the
+guards `iriScheme`, `iriPattern`, `nonBlank` and `minLength`, each for the kind of value it is about.
+Sets compare these values by what they say. Text means `xsd:string`: a number, or text in a language,
+is dropped like any other value that doesn't fit.
 
 Atoms are evaluated with SHACL semantics over the RAW data graph, not over parsed values.
 `hasValue` holds iff the exact term is among the focus node's raw objects of the path

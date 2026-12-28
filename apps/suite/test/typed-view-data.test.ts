@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+import { buildObservation, HealthObservation, UNITS } from "@jeswr/solid-health";
 import { TypedView } from "@jeswr/suite-ui";
+import { DataFactory, Store } from "n3";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
@@ -11,6 +13,38 @@ import { typedFixtureData } from "../src/components/typed-view-fixtures";
 function visibleText(markup: string) {
   return markup.replace(/<[^>]*>/g, "");
 }
+test("each health card uses its own measurement and unit from a monthly document", async () => {
+  const dataset = new Store();
+  const readings = [
+    ["averageHR", 67, "/min", "67 bpm"],
+    ["respiratory", 15, "/min", "15 per minute"],
+    ["temperature", 35.7, "Cel", "35.7 °C"],
+    ["oxygen", 98, "%", "98%"],
+    ["hrv", 48, "ms", "48 ms"],
+    ["light", 355, "s", "355 s"],
+  ] as const;
+  const id = (key: string) => `https://pod.example/month.ttl#day/metric/${key}`;
+  for (const [key, measuredValue, unitCode] of readings) {
+    const data = buildObservation(id(key), {
+      codeValue: key,
+      measuredValue,
+      unitCode,
+      ...(key === "averageHR" ? { unit: UNITS.pulse } : {}),
+      dateTime: "2026-06-07T22:00:00Z",
+      source: "WHOOP",
+    });
+    for (const quad of data) dataset.add(quad);
+  }
+  for (const [key, , , text] of readings) {
+    const data = await typedViewData(dataset, id(key), { includeRawData: false });
+    expect(data.properties[0]).toEqual({ key: "reading", label: "Reading", values: [text] });
+    expect(data.properties.map(({ label }) => label)).toEqual(["Reading", "Measured", "Source"]);
+  }
+  new HealthObservation(id("oxygen"), dataset, DataFactory).time = id("missing");
+  const incomplete = await typedViewData(dataset, id("oxygen"));
+  expect(incomplete.properties.some(({ key }) => key === "reading")).toBe(false);
+});
+
 test("all nine fixture datasets render as content without identifier text", async () => {
   const fixtures = await typedFixtureData();
   expect(fixtures).toHaveLength(9);

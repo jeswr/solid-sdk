@@ -6,9 +6,11 @@
 import { Button, IconButton, Skeleton } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { bulkFailureMessage, bulkNeedsConnection } from "../lib/bulk";
 import { hasNoteReminder, selectNotes } from "../lib/model/query";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
+import { isQueuedNote } from "../lib/offline/capture-queue";
 import {
   matchesNoteSearch,
   type NoteSearchFilters,
@@ -28,6 +30,10 @@ import { NotesShortcuts } from "./notes-shortcuts";
 import { NotesAvailability, NotesEmptyState, NotesLoadError, type NotesView } from "./notes-states";
 import { SearchFilters } from "./search-filters";
 import { NotesSelectionToolbar } from "./selection-toolbar";
+
+/** About two screens of cards on a large window. */
+const FIRST_CARDS = 60;
+const MORE_CARDS = 60;
 
 export function NotesGrid({
   view = "active",
@@ -54,12 +60,19 @@ export function NotesGrid({
     sharedNotes = {},
     collaborators = {},
     sharingPending = false,
+    wantAllSharing,
   } = useNotesContext();
   const search = filters ?? { q: query };
   const searchContext = { prefs, podRoot: session.storageUrl, sharedNotes, collaborators };
   const browsing = view === "search" && !serializeNoteSearch(search);
   // A sharing filter cannot report "none" until discovery has looked at every note.
   const checkingShares = view === "search" && !!search.shared && sharingPending;
+  const [choosing, setChoosing] = useState(false);
+  const wantsShares = view === "search" && (!!search.shared || choosing);
+  useEffect(() => {
+    wantAllSharing?.(wantsShares);
+    return () => wantAllSharing?.(false);
+  }, [wantAllSharing, wantsShares]);
   const workspace = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(Date.now);
   const hasReminders = notes.some((note) => note.location !== "trashed" && hasNoteReminder(note));
@@ -84,35 +97,60 @@ export function NotesGrid({
     ? (active.loading && !active.data) || (archived.loading && !archived.data)
     : resource.loading && !resource.data;
   const error = combined ? active.error || archived.error : resource.error;
+  // A first offline visit has no saved list. A failed read must not hide a note just
+  // captured here, or expose older cards from a list the pod no longer lets us read.
+  const available = loading || error ? notes.filter(isQueuedNote) : notes;
   const candidates = searching
-    ? notes.filter((note) => matchesNoteSearch(note, { ...search, q: "" }, searchContext))
-    : notes;
-  const selected = selectNotes(candidates, prefs, {
-    location: view === "reminders" ? "reminders" : location,
-    ...(label === undefined ? {} : { labels: [label] }),
-    query: searching ? search.q : "",
-    now,
-  });
-  if (searching) {
-    const archive = selectNotes(candidates, prefs, { location: "archived", query: search.q });
-    selected.others.push(...archive.others);
-  }
+    ? available.filter((note) => matchesNoteSearch(note, { ...search, q: "" }, searchContext))
+    : available;
+  const select = (close: boolean) => {
+    const result = selectNotes(candidates, prefs, {
+      location: view === "reminders" ? "reminders" : location,
+      ...(label === undefined ? {} : { labels: [label] }),
+      query: searching ? search.q : "",
+      podRoot: searchContext.podRoot,
+      close,
+      now,
+    });
+    if (searching)
+      result.others.push(
+        ...selectNotes(candidates, prefs, {
+          location: "archived",
+          query: search.q,
+          podRoot: searchContext.podRoot,
+          close,
+        }).others,
+      );
+    return result;
+  };
+  const exact = select(false);
+  // A half-remembered word is often one slip away from the right one.
+  const similar =
+    searching && !!search.q && !loading && !exact.pinned.length && !exact.others.length;
+  const selected = similar ? select(true) : exact;
+  const wanted = searching ? search.q : "";
+  const sought = useMemo(
+    () => (wanted ? { query: wanted, close: similar } : undefined),
+    [wanted, similar],
+  );
   const sections = selected.sections ?? [
     { title: "Pinned", notes: selected.pinned },
     { title: selected.pinned.length ? "Others" : "Notes", notes: selected.others },
   ];
   // Nothing is shown on the empty search landing, so nothing there may be acted on.
-  const visible = loading || error || browsing ? [] : sections.flatMap((section) => section.notes);
+  const visible = browsing ? [] : sections.flatMap((section) => section.notes);
   const nowDate = useMemo(() => new Date(now), [now]);
   /** Showing the ticks before anything is ticked, for people who can't press and hold. */
   const [selecting, setSelecting] = useState(false);
   // Only the main list has an order of its own: labels follow it, other views sort by date.
-  const canReorder = view === "active";
+  const canReorder = view === "active" && !loading && !error;
   const arrange = (urls: readonly string[]) =>
     updatePrefs((value) => ({
       ...value,
       order: keepOrder(urls, value.order, new Set(notes.map((note) => note.url))),
     }));
+  /** What the last move did, for screen readers. */
+  const [placed, setPlaced] = useState("");
   /** Swap a card with its neighbour in the same section, keeping focus on it. */
   const moveBy = (url: string, step: 1 | -1, focus = true) => {
     if (!canReorder) return;
@@ -122,6 +160,9 @@ export function NotesGrid({
     const from = urls?.indexOf(url) ?? -1;
     if (!urls || from + step < 0 || from + step >= urls.length) return;
     arrange(moveCard(urls, from, from + step));
+    const said = `Moved to ${from + step + 1} of ${urls.length}`;
+    // The same words twice are only heard twice when they differ.
+    setPlaced((last) => (last === said ? `${said}\u00a0` : said));
     // From the toolbar, focus stays on the button for the next step; the card is only shown.
     requestAnimationFrame(() => {
       if (focus) focusCard(url);
@@ -155,8 +196,33 @@ export function NotesGrid({
   // biome-ignore lint/correctness/useExhaustiveDependencies: another view starts without ticks
   useEffect(() => setSelecting(false), [view, label]);
   const [focused, setFocused] = useState<string>();
+  // Cards are drawn as far as the person has read, so a long list opens as fast as a short one.
+  const place = JSON.stringify([view, label, serializeNoteSearch(search)]);
+  const [reach, setReach] = useState({ place, cards: FIRST_CARDS });
+  const drawn =
+    typeof IntersectionObserver === "undefined"
+      ? Number.POSITIVE_INFINITY
+      : reach.place === place
+        ? reach.cards
+        : FIRST_CARDS;
+  const more = useRef<HTMLDivElement>(null);
+  const unread = visible.length > drawn;
+  useEffect(() => {
+    const element = more.current;
+    if (!unread || !element) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setReach({ place, cards: drawn + MORE_CARDS });
+      },
+      { rootMargin: "1200px 0px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [unread, place, drawn]);
   const focusCard = (url: string) => {
     setFocused(url);
+    const index = visible.findIndex((note) => note.url === url);
+    if (index >= drawn) flushSync(() => setReach({ place, cards: index + MORE_CARDS }));
     const card = [...document.querySelectorAll<HTMLElement>(".notes-card")].find(
       (element) => element.dataset.noteUrl === url,
     );
@@ -211,6 +277,9 @@ export function NotesGrid({
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {bulk.selected.length} selected
       </p>
+      <p className="sr-only" role="status">
+        {placed}
+      </p>
       {bulk.selected.length ? (
         <NotesSelectionToolbar
           state={bulk}
@@ -227,9 +296,14 @@ export function NotesGrid({
           {searching && search.q && <p>Results for “{search.q}”</p>}
           <div className="notes-page-actions">
             {selecting ? (
-              <Button variant="outline" onClick={() => setSelecting(false)}>
-                Cancel
-              </Button>
+              <>
+                <Button variant="outline" onClick={bulk.selectAll}>
+                  Select all
+                </Button>
+                <Button variant="outline" onClick={() => setSelecting(false)}>
+                  Cancel
+                </Button>
+              </>
             ) : (
               <NotesListMenu
                 {...(visible.length ? { onSelect: () => setSelecting(true) } : {})}
@@ -269,13 +343,16 @@ export function NotesGrid({
           labels={labels}
           context={searchContext}
           sharingPending={sharingPending}
+          onShow={setChoosing}
         />
       )}
       {searching && !browsing && !loading && !error && (
         <p role="status" aria-live="polite" aria-atomic="true" className="notes-search-count">
           {checkingShares
             ? "Checking which notes are shared…"
-            : `${count} ${count === 1 ? "note" : "notes"} found`}
+            : similar && count > 0
+              ? `No note has “${search.q}”. ${count === 1 ? "1 note has" : `${count} notes have`} a similar word.`
+              : `${count} ${count === 1 ? "note" : "notes"} found`}
         </p>
       )}
       {(view === "active" || view === "label") && (
@@ -284,9 +361,11 @@ export function NotesGrid({
       {view === "trashed" && (
         <div className="notes-trash-banner">
           <p>Notes in Trash are deleted after 30 days.</p>
+          {count > 0 && !bulk.online && <p role="status">Reconnect to delete notes forever.</p>}
           {count > 0 && (
             <Button
               variant="outline"
+              disabled={!bulk.online}
               onClick={() => setEmptying(notes.filter((note) => note.location === "trashed"))}
             >
               Empty trash
@@ -295,7 +374,21 @@ export function NotesGrid({
         </div>
       )}
       <NoteFailures failures={failures} />
-      {loading ? (
+      {visible.length > 0 && (loading || !!error) && (
+        <div className="notes-availability" role="status">
+          {loading ? (
+            "Loading your other notes…"
+          ) : (
+            <>
+              Your other notes couldn't be loaded.
+              <Button variant="outline" size="sm" onClick={() => void refresh()}>
+                Retry
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {loading && !visible.length ? (
         <div className="notes-grid" role="status" aria-label="Loading notes" aria-busy="true">
           {[0, 1, 2, 3, 4, 5].map((index) => (
             <div key={index} className="notes-skeleton">
@@ -304,8 +397,8 @@ export function NotesGrid({
             </div>
           ))}
         </div>
-      ) : error ? (
-        <NotesLoadError retry={() => void refresh()} />
+      ) : error && !visible.length ? (
+        <NotesLoadError error={error} retry={() => void refresh()} />
       ) : browsing ? null : count === 0 ? (
         checkingShares ? null : (
           <NotesEmptyState view={view} onCreate={focusCapture} />
@@ -313,6 +406,15 @@ export function NotesGrid({
       ) : (
         sections
           .filter((section) => section.notes.length > 0)
+          .map((section, order, shown) => ({
+            ...section,
+            // How many of this section's cards are drawn, after those of the sections above.
+            cards: Math.max(
+              0,
+              drawn - shown.slice(0, order).reduce((sum, { notes }) => sum + notes.length, 0),
+            ),
+          }))
+          .filter((section) => section.cards > 0)
           .map((section) => (
             <section key={section.title} aria-label={section.title}>
               <h2 className={section.title === "Notes" ? "sr-only" : "notes-section-heading"}>
@@ -320,14 +422,21 @@ export function NotesGrid({
               </h2>
               <NotesBoard
                 urls={section.notes.map((note) => note.url)}
+                drawn={section.cards}
                 list={prefs.view === "list"}
                 onReorder={canReorder ? arrange : undefined}
+                // Holding the card toggled it; moving it puts the selection back.
+                onLift={(url) => {
+                  if (!bulk.busy)
+                    bulk.selection.select(url, [url], { toggle: true, additive: true });
+                }}
               >
-                {section.notes.map((note, index) => (
+                {section.notes.slice(0, section.cards).map((note, index) => (
                   <NoteCard
                     key={note.url}
                     note={note}
                     now={nowDate}
+                    sought={sought}
                     reorder={
                       canReorder
                         ? {
@@ -358,6 +467,7 @@ export function NotesGrid({
             </section>
           ))
       )}
+      {unread && <div ref={more} className="notes-more" aria-hidden="true" />}
       {(view === "active" || view === "label") && (
         <IconButton className="notes-fab" label="New note" onClick={focusCapture}>
           <Plus size={24} aria-hidden="true" />
@@ -365,6 +475,7 @@ export function NotesGrid({
       )}
       {emptying && (
         <ConfirmDialog
+          permanent
           title="Empty trash"
           description="Permanently delete all notes in Trash? This cannot be undone."
           close={() => setEmptying(undefined)}

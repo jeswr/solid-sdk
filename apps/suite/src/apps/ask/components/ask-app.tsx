@@ -29,7 +29,7 @@ import { subscribeDateLocale } from "@/lib/dates";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { fillDemoHealth } from "../lib/demo-health";
+import { fillDemoSamples } from "../lib/demo-samples";
 import { AskContext, useAsk } from "../state/ask-context";
 import { AskController } from "../state/controller";
 import { AskAnswer } from "./ask-answer";
@@ -374,7 +374,7 @@ function Connected({ session }: { session: PodSession }) {
     const abort = new AbortController();
     setFailed(false);
     // The readers of every app's data are a large chunk that the question box does not need.
-    void Promise.all([import("../lib/pod-items"), fillDemoHealth(session)])
+    void Promise.all([import("../lib/pod-items"), fillDemoSamples(session)])
       .then(([{ readPodItems }]) =>
         readPodItems(session, {
           signal: abort.signal,

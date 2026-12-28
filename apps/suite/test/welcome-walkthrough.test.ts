@@ -9,7 +9,7 @@ import {
   WALKTHROUGH_UI_KEY,
   writeWalkthrough,
 } from "../src/welcome/progress";
-import { walkthroughSteps } from "../src/welcome/steps";
+import { stepsFor, walkthroughSteps } from "../src/welcome/steps";
 
 describe("walkthrough steps", () => {
   it("covers the requested areas in order with two or three tasks and real routes", () => {
@@ -38,6 +38,27 @@ describe("walkthrough steps", () => {
       const first = step.destinations[0];
       if (step.destinations.length === 1 && first?.app) expect(step.id).toBe(first.app);
     }
+  });
+});
+
+describe("the step the guide shows", () => {
+  const titles = (pathname: string, done: string[]) => {
+    const { current, next } = stepsFor(pathname, done);
+    return [current?.id, next?.id];
+  };
+  it("is the one whose page is open, or else the first untried one", () => {
+    expect(titles("/drive/my", [])).toEqual(["drive", "docs"]);
+    expect(titles("/music", [])).toEqual(["photos-music-money", "permissions"]);
+    expect(titles("/drive/my", ["home", "drive"])).toEqual(["docs", "tasks"]);
+    expect(titles("/docsearch", [])).toEqual(["home", "drive"]);
+    // On the last page, what is left comes next.
+    expect(titles("/feedback", [])).toEqual(["feedback", "permissions"]);
+    expect(
+      titles(
+        "/home",
+        walkthroughSteps.map((step) => step.id),
+      ),
+    ).toEqual([undefined, undefined]);
   });
 });
 

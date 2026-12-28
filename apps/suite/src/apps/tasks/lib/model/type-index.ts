@@ -88,9 +88,11 @@ export class TypeIndex {
       (preferences && node(this.webId, preferences.dataset).iri(`${NS.SOLID}privateTypeIndex`)) ??
       legacy;
     if (existing) {
+      const checking = this.ensurePrivateAccess(existing, this.webId);
+      // A document that cannot be read is reported first.
+      checking.catch(() => {});
       const resource = await this.io.read(existing);
-      if ((await this.ensurePrivateAccess(resource.url, this.webId)) !== true)
-        throw new ModelError(403, resource.url);
+      if ((await checking) !== true) throw new ModelError(403, resource.url);
       if (!preferencesLink && preferences) {
         if ((await this.ensurePrivateAccess(preferences.url, this.webId)) !== true)
           throw new ModelError(403, preferences.url);
@@ -100,7 +102,7 @@ export class TypeIndex {
       return this.io.read(resource.url);
     }
     const url = new URL("privateTypeIndex.ttl", settings).href;
-    await this.io.container(settings);
+    await this.io.folder(settings);
     const dataset = new Store();
     const value = node(url, dataset);
     value.types.add(`${NS.SOLID}TypeIndex`);

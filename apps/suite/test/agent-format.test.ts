@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
@@ -62,6 +63,34 @@ it("writes dates one way, in the reader's time zone, with the year only when it 
   ] as const)
     expect(format("bad date")).toBe(unknown);
 });
+it("uses one set of date and clock formatters across the history, until the locale changes", () => {
+  const original = Intl.DateTimeFormat;
+  let created = 0;
+  Intl.DateTimeFormat = new Proxy(original, {
+    construct(target, args) {
+      created++;
+      return Reflect.construct(target, args);
+    },
+  });
+  const start = Date.parse("2026-11-03T09:05:00Z");
+  const now = start + 14 * 86400000;
+  try {
+    setDateLocale("en-GB-u-hc-h23");
+    for (let i = 0; i < 100; i++) {
+      const at = start + i * 60_000;
+      expect(formatDay(at, now)).toBe("Tue 3 Nov");
+      expect(formatTime(at)).toMatch(/^\d\d:\d\d$/);
+    }
+    expect(created).toBeLessThanOrEqual(3);
+    setDateLocale("en-US");
+    expect(formatDay(start, now)).toBe("Tue Nov 3");
+    expect(formatTime(start).replace(/\s/gu, " ")).toBe("9:05 AM");
+  } finally {
+    setDateLocale(undefined);
+    Intl.DateTimeFormat = original;
+  }
+});
+
 it("follows the language and clock chosen in Settings", () => {
   const now = Date.parse("2027-01-08T12:00:00Z");
   setDateLocale("en-US");

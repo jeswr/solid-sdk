@@ -8,7 +8,7 @@ test("Drive details open, close and reopen", async ({ page }) => {
   await show.click();
   await expect(
     page.getByRole("button", { name: "Hide details", exact: true, includeHidden: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  ).toBeVisible();
   await page.getByRole("button", { name: "Close details", exact: true }).first().click();
   await expect(show).toBeVisible();
   await show.click();

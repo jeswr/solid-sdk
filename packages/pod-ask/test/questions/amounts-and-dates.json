@@ -1,0 +1,223 @@
+{
+  "x-authored-by": "GPT-6.3-Astra (OpenAI Codex)",
+  "items": [
+    {
+      "url": "https://alice.example/ledger",
+      "kind": "sheet",
+      "app": "sheets",
+      "title": "Invoices",
+      "text": "EW-17, Norris Hall, Boiler service, £182.50, 2026-12-15, Yes\nEW-18, Neil West, Shower valve, £91.00, 2026-12-23, No\nEW-19, East Mill, Window repair, £730.25, 2027-01-15, No",
+      "tables": [
+        {
+          "columns": ["Invoice", "Customer", "Job", "Amount", "Due", "Paid"],
+          "rows": [
+            ["EW-17", "Norris Hall", "Boiler service", "£182.50", "2026-12-15", "Yes"],
+            ["EW-18", "Neil West", "Shower valve", "£91.00", "2026-12-23", "No"],
+            ["EW-19", "East Mill", "Window repair", "£730.25", "2027-01-15", "No"]
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://alice.example/manual",
+      "kind": "document",
+      "app": "drive",
+      "title": "Boiler",
+      "text": "Boiler\nPress reset for 3 seconds.\nThe pressure should be at 1.2 bar."
+    },
+    {
+      "url": "https://alice.example/checkup",
+      "kind": "event",
+      "app": "calendar",
+      "title": "Dentist check-up",
+      "start": "2027-01-13T12:00:00Z",
+      "end": "2027-01-13T12:30:00Z"
+    },
+    {
+      "url": "https://alice.example/move",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Your check-up",
+      "from": "Firbank Dental",
+      "date": "2026-12-22T13:00:00Z",
+      "text": "Your check-up has been moved to Monday 18 January at 3pm.\nBest wishes,\nRose, Reception"
+    },
+    {
+      "url": "https://alice.example/shift",
+      "kind": "event",
+      "app": "calendar",
+      "title": "Pilates lesson",
+      "start": "2026-12-26T12:30:00Z",
+      "end": "2026-12-26T13:30:00Z"
+    },
+    {
+      "url": "https://alice.example/proposal",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Dan Newton",
+      "from": "Dan Newton",
+      "date": "2026-12-22T14:10:00Z",
+      "text": "Your Pilates lesson is cancelled if it snows."
+    },
+    {
+      "url": "https://alice.example/store",
+      "kind": "transaction",
+      "app": "money",
+      "title": "Pet supplies",
+      "date": "2026-12-20",
+      "amount": {
+        "value": -42,
+        "currency": "GBP"
+      },
+      "group": "Shopping",
+      "part": {
+        "payment": "urn:payment:5"
+      }
+    },
+    {
+      "url": "https://alice.example/discount",
+      "kind": "transaction",
+      "app": "money",
+      "title": "Pet supplies",
+      "date": "2026-12-20",
+      "amount": {
+        "value": 8,
+        "currency": "GBP"
+      },
+      "group": "Savings",
+      "part": {
+        "payment": "urn:payment:5"
+      }
+    },
+    {
+      "url": "https://alice.example/wages",
+      "kind": "transaction",
+      "app": "money",
+      "title": "Canopy",
+      "date": "2026-12-01",
+      "amount": {
+        "value": 2010,
+        "currency": "GBP"
+      }
+    },
+    {
+      "url": "https://alice.example/counter",
+      "kind": "health",
+      "app": "health",
+      "title": "Steps",
+      "facts": [
+        {
+          "label": "type",
+          "value": "reading"
+        }
+      ],
+      "readings": {
+        "unit": "steps",
+        "daily": true,
+        "values": [
+          {
+            "at": "2026-12-22",
+            "value": 6620
+          },
+          {
+            "at": "2026-12-23",
+            "value": 1450
+          }
+        ]
+      }
+    },
+    {
+      "url": "https://alice.example/oxygen",
+      "kind": "health",
+      "app": "health",
+      "title": "Blood oxygen",
+      "facts": [
+        {
+          "label": "type",
+          "value": "reading"
+        }
+      ],
+      "readings": {
+        "unit": "%",
+        "values": [
+          {
+            "at": "2026-12-23T09:40:00Z",
+            "value": 94
+          }
+        ]
+      }
+    }
+  ],
+  "questions": [
+    {
+      "q": "How much is the boiler?",
+      "kind": "direct",
+      "expect": ["£182.50", "Boiler service"],
+      "not": ["Shower", "£91", "£730", "bar"],
+      "source": "https://alice.example/ledger"
+    },
+    {
+      "q": "How much was the shower valve?",
+      "kind": "direct",
+      "expect": ["£91.00"],
+      "not": ["Boiler", "£182", "£730"],
+      "source": "https://alice.example/ledger"
+    },
+    {
+      "q": "How much is the window repair?",
+      "kind": "direct",
+      "expect": ["£730.25"],
+      "not": ["Shower", "£91", "£182"],
+      "source": "https://alice.example/ledger"
+    },
+    {
+      "q": "How much am I still owed?",
+      "kind": "direct",
+      "expect": ["£821.25"],
+      "not": ["£182"],
+      "source": "https://alice.example/ledger"
+    },
+    {
+      "q": "How much is the boiler replacement?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["£182.50", "£91.00", "£730.25"],
+      "source": "https://alice.example/ledger"
+    },
+    {
+      "q": "When is my dentist check-up?",
+      "kind": "direct",
+      "expect": ["18 January", "3pm"],
+      "not": ["Rose, Reception", "Best wishes"],
+      "source": "https://alice.example/checkup"
+    },
+    {
+      "q": "When is the Pilates lesson?",
+      "kind": "direct",
+      "expect": ["26 December"],
+      "not": ["cancelled", "snows"],
+      "source": "https://alice.example/shift"
+    },
+    {
+      "q": "When was I last paid?",
+      "kind": "direct",
+      "expect": ["Canopy", "£2,010.00"],
+      "not": ["Pet supplies", "£8.00"],
+      "source": "https://alice.example/wages"
+    },
+    {
+      "q": "How many steps did I take last night?",
+      "kind": "direct",
+      "expect": ["6,620", "only by the day"],
+      "not": ["1,450"],
+      "source": "https://alice.example/counter"
+    },
+    {
+      "q": "Is my oxygen okay?",
+      "kind": "direct",
+      "expect": ["couldn't take", "okay"],
+      "not": ["Yes.", "No."],
+      "source": "https://alice.example/oxygen"
+    }
+  ]
+}

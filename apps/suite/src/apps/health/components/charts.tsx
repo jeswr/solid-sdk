@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
@@ -28,7 +29,7 @@ export interface ChartSeries {
 }
 const plain = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
 const dayText = (key: string) => shortDay(new Date(`${key}T12:00:00`), new Date());
-type Format = (value: number) => string;
+type Format<T = string> = (value: number) => T;
 function bucketText(
   series: ChartSeries,
   bucket: AggregatedBucket,
@@ -64,14 +65,23 @@ export function TrendChart({
   unit,
   label,
   format = (value) => `${plain(value)} ${unit}`,
+  scale: inUnit = (value) => value,
   weekly = false,
+  bounds,
+  goal,
 }: {
   series: ChartSeries[];
+  /** What the axis counts in. */
   unit: string;
+  /** A bucket's value in that unit, when it is kept in another. */
+  scale?: Format<number>;
   label: string;
   /** A value with its unit, for the readout. */
   format?: Format;
   weekly?: boolean;
+  /** First and last calendar day shown, including any days with no readings. */
+  bounds?: readonly [string, string];
+  goal?: { value: number; label: string } | undefined;
 }) {
   const id = useId();
   const { ref, width } = useSvgWidth();
@@ -95,34 +105,40 @@ export function TrendChart({
   const keys = [
     ...new Set(series.flatMap((item) => item.buckets.map((bucket) => bucket.key))),
   ].sort();
-  const values = series.flatMap((item) => item.buckets.map((bucket) => bucket.value));
+  const values = series.flatMap((item) => item.buckets.map((bucket) => inUnit(bucket.value)));
+  if (goal) values.push(inUnit(goal.value));
   // Totals are bars, which only compare honestly from zero.
   const bars = series.every((item) => item.aggregation === "sum");
   const lowest = Math.min(...values);
   const highest = Math.max(...values);
-  const pad = Math.max((highest - lowest) * 0.15, 1);
+  const pad = Math.max((highest - lowest) * 0.15, unit === "st" || unit === "ft" ? 0.25 : 1);
   const {
     bottom,
     top,
     ticks: scale,
   } = axis(bars ? 0 : Math.max(0, lowest - pad), bars ? highest : highest + pad);
-  const barWidth = Math.max(3, Math.min(28, ((width - 110) / Math.max(1, slots(keys))) * 0.7));
+  const first = Date.parse(bounds?.[0] ?? keys[0] ?? "2000-01-01");
+  const last = Date.parse(bounds?.[1] ?? keys.at(-1) ?? "2000-01-01");
+  const span = last - first;
+  const count = bounds ? 1 + span / (86_400_000 * (weekly ? 7 : 1)) : slots(keys);
+  const barWidth = Math.max(2, Math.min(28, ((width - 110) / Math.max(1, count)) * 0.7));
   // Half a bar at each end, so the first one stays clear of the axis numbers.
   const inset = bars ? barWidth / 2 + 4 : 0;
   const x = (key: string) =>
     70 +
     inset +
-    ((Date.parse(key) - Date.parse(keys[0] ?? "2000-01-01")) /
-      (Date.parse(keys.at(-1) ?? "2000-01-01") - Date.parse(keys[0] ?? "2000-01-01") || 1)) *
-      (width - 110 - inset * 2);
+    // A partial first week can start before the first day of the selected period.
+    (Math.max(0, Date.parse(key) - first) / (span || 1)) * (width - 110 - inset * 2);
   const y = (value: number) => 218 - ((value - bottom) / (top - bottom || 1)) * 180;
-  const ticks = [
-    ...new Set(
-      [keys[0], keys[Math.floor(keys.length / 2)], keys.at(-1)].filter(
-        (key): key is string => !!key,
-      ),
-    ),
-  ];
+  const ticks = bounds
+    ? [bounds[0], new Date(first + span / 2).toISOString().slice(0, 10), bounds[1]]
+    : [
+        ...new Set(
+          [keys[0], keys[Math.floor(keys.length / 2)], keys.at(-1)].filter(
+            (key): key is string => !!key,
+          ),
+        ),
+      ];
   return (
     <div className="hlt-chart-wrap">
       {/* biome-ignore lint/a11y/useSemanticElements: SVG group exposes keyboard points; a fieldset cannot replace this SVG. */}
@@ -130,7 +146,7 @@ export function TrendChart({
         ref={ref}
         viewBox={`0 0 ${width} 268`}
         role="group"
-        aria-label={`${label} ${latest}`}
+        aria-label={`${label} ${latest}${goal ? ` Dashed line. ${goal.label}.` : ""}`}
         className="hlt-chart"
         aria-describedby={id}
       >
@@ -172,9 +188,9 @@ export function TrendChart({
                   key={bucket.key}
                   className="hlt-chart-bar"
                   x={x(bucket.key) - barWidth / 2}
-                  y={y(bucket.value)}
+                  y={y(inUnit(bucket.value))}
                   width={barWidth}
-                  height={218 - y(bucket.value)}
+                  height={218 - y(inUnit(bucket.value))}
                   rx="2"
                   data-active={tooltipPoint === `${seriesIndex}:${bucket.key}` || undefined}
                   onMouseEnter={() => setTooltip(`${seriesIndex}:${bucket.key}`)}
@@ -189,7 +205,7 @@ export function TrendChart({
                 strokeWidth="2"
                 strokeLinejoin="round"
                 points={item.buckets
-                  .map((bucket) => `${x(bucket.key)},${y(bucket.value)}`)
+                  .map((bucket) => `${x(bucket.key)},${y(inUnit(bucket.value))}`)
                   .join(" ")}
               />
             )}
@@ -201,7 +217,7 @@ export function TrendChart({
                 <circle
                   key={bucket.key}
                   cx={x(bucket.key)}
-                  cy={y(bucket.value)}
+                  cy={y(inUnit(bucket.value))}
                   r={bars || keys.length > 40 ? 3 : 4}
                   fill={bars ? "transparent" : seriesIndex ? "var(--info)" : "var(--app-health)"}
                   tabIndex={selected === pointId ? 0 : -1}
@@ -247,10 +263,23 @@ export function TrendChart({
             })}
           </g>
         ))}
+        {goal && (
+          <line
+            className="hlt-chart-goal"
+            x1="70"
+            x2={width - 40}
+            y1={y(inUnit(goal.value))}
+            y2={y(inUnit(goal.value))}
+            stroke="var(--foreground)"
+            strokeWidth="2"
+            strokeDasharray="6 4"
+            pointerEvents="none"
+          />
+        )}
       </svg>
       <p id={id} className="hlt-chart-tooltip" role="status">
         {tooltip ||
-          `Point at a ${bars ? "bar" : "point"}, or use the arrow keys, to see its value.`}
+          `Tap or point at a ${bars ? "bar" : "point"}, or use the arrow keys, to see its value.`}
       </p>
       {series.length > 1 && (
         <div className="hlt-legend">

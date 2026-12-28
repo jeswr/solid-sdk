@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
@@ -8,6 +10,7 @@ import type { Message, Room } from "../lib/client";
 import { threadMessages } from "../lib/timeline";
 import { type Outgoing, useChat } from "../state/chat-context";
 import { Composer } from "./composer";
+import type { MessageActions } from "./message";
 import { Timeline } from "./timeline";
 
 /**
@@ -19,6 +22,7 @@ import { Timeline } from "./timeline";
 export function ThreadPane({
   url,
   root,
+  messageId,
   messages,
   outgoing,
   state,
@@ -37,18 +41,21 @@ export function ThreadPane({
   discard,
   onClose,
   room,
+  seen,
 }: {
   url: string;
   root: string;
+  /** A reply a link names: it is brought into view and marked. */
+  messageId?: string | undefined;
   messages: Message[];
   outgoing: Outgoing[];
   /** "loading" while the room's history is searched for the thread's first message. */
-  state: "loading" | "ready" | "missing" | "invalid";
+  state: "loading" | "ready" | "missing" | "invalid" | "restricted";
   /** Replies between the thread's first weeks and the loaded history may not be shown. */
   partial?: boolean | undefined;
   /** Loads another page of the room's history (shown with `partial`). */
   loadOlder?: (() => void) | undefined;
-  /** Reads the thread's own history again (shown when it could not be found). */
+  /** Reads the thread's own history again after a poll change or an explicit retry. */
   reload?: (() => void) | undefined;
   canRewrite: boolean;
   canModerate: boolean;
@@ -62,6 +69,7 @@ export function ThreadPane({
   discard: (id: string) => void;
   onClose: () => void;
   room?: Room | undefined;
+  seen?: MessageActions["seen"];
 }) {
   const { session } = useChat();
   const [editing, setEditing] = useState<Message>();
@@ -106,7 +114,7 @@ export function ThreadPane({
       </header>
       {state === "loading" ? (
         <LoadingSkeleton preset="list" label="Loading thread" />
-      ) : !ready ? (
+      ) : !ready && state !== "restricted" ? (
         <div className="chat-state">
           <p role="status">
             {state === "invalid"
@@ -121,7 +129,7 @@ export function ThreadPane({
         </div>
       ) : (
         <>
-          {partial && (
+          {ready && partial && (
             <div className="chat-thread-partial">
               <p className="chat-hint" role="note">
                 Some replies between the start of this thread and recent messages may be missing.
@@ -133,26 +141,33 @@ export function ThreadPane({
               )}
             </div>
           )}
-          <Timeline
-            url={url}
-            thread={root}
-            messages={messages}
-            outgoing={outgoing}
-            loading={false}
-            hasOlder={false}
-            loadOlder={() => {}}
-            canRewrite={canRewrite}
-            canModerate={canModerate}
-            onEdit={setEditing}
-            onDelete={onDelete}
-            onTask={onTask}
-            retry={retry}
-            discard={discard}
-            room={room}
-          />
+          {ready && (
+            <Timeline
+              url={url}
+              thread={root}
+              messageId={messageId === root ? undefined : messageId}
+              messages={messages}
+              outgoing={outgoing}
+              loading={false}
+              hasOlder={false}
+              loadOlder={() => {}}
+              canRewrite={canRewrite}
+              canModerate={canModerate}
+              onEdit={setEditing}
+              onDelete={onDelete}
+              onTask={onTask}
+              refreshThread={reload}
+              retry={retry}
+              discard={discard}
+              room={room}
+              direct={room?.isDirect}
+              seen={seen}
+            />
+          )}
           {!replies.length && <p className="chat-hint chat-thread-empty">No replies yet.</p>}
           <Composer
             url={url}
+            room={room}
             draftKey={root}
             label="Reply"
             send={(text) => send(text, root)}

@@ -467,7 +467,8 @@ describe("useOutbox (SDK-APP-08, review L5)", () => {
     ]);
     const before = fake.requests.length;
     await act(async () => fake.setOnline(true));
-    await settle(10);
+    // The three go one after another, which a busy machine doesn't do in a set number of turns.
+    for (let i = 0; i < 100 && outbox.pending.length; i++) await settle(1);
     expect(outbox.pending).toEqual([]);
     const puts = fake.requests.slice(before).filter((request) => request.method === "PUT");
     expect(puts.map((request) => request.url)).toEqual([

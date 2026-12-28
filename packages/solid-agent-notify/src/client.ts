@@ -12,9 +12,15 @@ export {
 } from "./client-discovery.js";
 
 export type { InboxNotification } from "./inbox.js";
-export { isDirectChild as isInboxChild, isReadMarker, READ_SUFFIX } from "./inbox.js";
+export {
+  inboxNotificationDate,
+  isDirectChild as isInboxChild,
+  isReadMarker,
+  parseInboxNotification,
+  READ_SUFFIX,
+} from "./inbox.js";
 export type { InboxPage, InboxReader, InboxReaderOptions } from "./inbox-client.js";
-export { createInboxReader, MAX_INBOX_ITEMS } from "./inbox-client.js";
+export { createInboxReader, MAX_CHILD_FAILURES, MAX_INBOX_ITEMS } from "./inbox-client.js";
 export type { ClientTransportOptions } from "./security/clientFetch.js";
 export { clientFetch as createNotifyFetch, isLoopbackHostname } from "./security/clientFetch.js";
 

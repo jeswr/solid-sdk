@@ -61,7 +61,7 @@ describe('savableAddress', () => {
   });
 
   it('says why in words, without repeating the address', () => {
-    expect(refusalMessage(undefined)).toContain('Chrome keeps this page private');
+    expect(refusalMessage(undefined)).toContain('Your browser keeps this page private');
     expect(refusalMessage('https://user:hunter2@a.example/')).toContain('password');
     expect(refusalMessage('https://user:hunter2@a.example/')).not.toContain('hunter2');
     expect(refusalMessage('file:///home/me/x.html')).toContain('file on your computer');

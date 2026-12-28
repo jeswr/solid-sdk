@@ -397,7 +397,7 @@ describe("opening reads", () => {
   it("lists sites and pages without a HEAD first, and creates the source folder only when absent", async () => {
     const empty = await podFixture();
     const first = publishRepository(empty.storage, empty.fetch, owner);
-    expect(await first.listSites()).toEqual({ items: [], invalid: [] });
+    expect(await first.listSites()).toEqual({ items: [], trash: [], invalid: [] });
     expect((await empty.storage.head(`${root}publish/`)).kind).toBe("container");
     expect(await (await empty.storage.read(`${root}publish/.acl`)).text()).not.toContain("Agent>");
     const pod = await prepared();

@@ -58,6 +58,14 @@ struct SecureStoreInstallation: SecureStoreInstallChecking {
         try pending.setResourceValues(values)
         try fm.moveItem(at: pending, to: marker)
     }
+
+    // AUTHORED-BY Claude Opus 5.6: the person asked to start over (StartFailureController).
+    /// Wipes every saved sign-in. The marker goes first, so an interrupted wipe is run again
+    /// before the store is next read.
+    func reset() throws {
+        if FileManager.default.fileExists(atPath: marker.path) { try FileManager.default.removeItem(at: marker) }
+        try prepare()
+    }
 }
 
 struct SecureStoreKeychainWiper: SecureStoreKeyWiping {

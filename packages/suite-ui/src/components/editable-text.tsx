@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -52,6 +53,7 @@ export function EditableText({
         <>
           <input
             ref={input}
+            dir="auto"
             id={id}
             className="suite-input"
             value={draft}
@@ -94,6 +96,7 @@ export function EditableText({
       ) : (
         <button
           ref={button}
+          dir="auto"
           type="button"
           className="suite-editable"
           disabled={disabled}

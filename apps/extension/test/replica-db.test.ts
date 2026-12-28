@@ -85,3 +85,23 @@ describe.each(adapters)('$name IndexedDB adapter', ({ open }) => {
     expect(f.closed()).toBe(1);
   });
 });
+
+it('keeps existing stores and their contents when an older database is upgraded', async () => {
+  const fixture = fixtureIdb();
+  // The fixture's first open runs onupgradeneeded; these stores are already there.
+  const nonces = new Map<IDBValidKey, unknown>([[origin, 'kept']]);
+  const metadata = new Map<IDBValidKey, unknown>([['a', row('a', `${origin}/alice#me`)]]);
+  fixture.stores.set('replica-metadata', metadata);
+  fixture.stores.set('dpop-nonces', nonces);
+  const db = await ReplicaDb.open(fixture.factory);
+  expect(await db.getNonce(origin)).toBe('kept');
+  expect(await db.getMetadata('a')).toEqual(row('a', `${origin}/alice#me`));
+});
+
+it('keeps an existing DPoP key store when an older database is upgraded', async () => {
+  const fixture = fixtureIdb();
+  const keys = new Map<IDBValidKey, unknown>();
+  fixture.stores.set('dpop-keypair', keys);
+  await DpopKeyDb.open(fixture.factory);
+  expect(fixture.stores.get('dpop-keypair')).toBe(keys);
+});

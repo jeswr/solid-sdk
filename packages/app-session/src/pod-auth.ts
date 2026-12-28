@@ -40,6 +40,12 @@ export interface AppPodAuthOptions {
   chooseIssuer?: PodAuthOptions["ui"]["chooseIssuer"];
   boundary?: PodAuthOptions["boundary"];
   storage?: PodAuthOptions["storage"];
+  /**
+   * Send the account's sign-in on the first request to its own storage, instead of waiting to be
+   * asked for it. For servers that answer a request without credentials with a challenge the
+   * browser cannot use, such as Inrupt PodSpaces.
+   */
+  preemptive?: PodAuthOptions["preemptive"];
   maxReplayBodyBytes?: number;
 }
 

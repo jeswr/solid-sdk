@@ -46,6 +46,14 @@ those decisions in apps. The default worker delivery remains SWR for compatibili
 Create/start only after commit. `usable()` must include the live account and session
 version, not just rendered state. Check around every await and never fallback from
 session errors, aborts, HTTP failures or explicit freshness to cached success.
+The one exception is `savedOnly()`, for a session opened without a network: reads are answered
+from the device (HEADs and `no-store` reads included) and every change is refused unsent. It
+ends for good when the network is first seen. Before the first write after that, the access
+documents that were answered from the device are asked for again: apps remember access checks, and
+an outdated one must not let a write through. If one changed, `onOutdated` fires and the cache
+refuses writes: replace the session and its `fetch`. Call `start()` when `savedOnly()` ends.
+A cache that replaces another within one session takes it as `after`. `retire()` when the app
+closes: requests still finish, and later ones still work.
 `start()` owns root and bounded hot-resource subscriptions; invoke again on reconnect
 if setup failed. `notify(frame)`/`resync()` also accept externally owned notifications.
 Relay `updated` events to session subscribers. `close()` fences permanently and retains
@@ -75,7 +83,7 @@ stores too; never serve their abandoned bytes. The new namespace starts empty.
 - Never cache auth, token, OIDC, notification-subscription, WebSocket-upgrade, opaque, `private`, or `no-store` responses.
 - Cache response bytes only for GET. Treat HEAD as a network passthrough that may confirm existing
   metadata freshness when its ETag matches; never pass a HEAD request to `Cache.put()` and never let
-  it replace or evict a cached GET body. Keep the bounded negative-cache behavior for 403/404 GETs.
+  it replace a cached GET body, or evict one unless the server answered it with 403, 404 or 410. Keep the bounded negative-cache behavior for 403/404 GETs.
 - Respect `Vary`; normalize supported RDF reads to the canonical accept value without collapsing genuinely different variants.
 - On an online hit, serve immediately and conditionally revalidate. A `304` refreshes metadata; a changed `200` replaces bytes and broadcasts an update.
 - Tag readable in-scope pod GET responses with `X-Solid-Offline-Cache`, exported as

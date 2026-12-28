@@ -1,23 +1,23 @@
 // AUTHORED-BY Codex GPT-6
 import { screen } from "@testing-library/react";
-import { redirect } from "next/navigation";
 import { afterEach, expect, it, vi } from "vitest";
-import Home from "@/app/page";
 import { suiteDiaryUrl } from "@/lib/suite-url";
 import { renderWithSession } from "../../test/session-harness";
 import { AppChrome } from "./app-chrome";
 
-vi.mock("next/navigation", () => ({ redirect: vi.fn(), usePathname: () => "/log" }));
+const route = vi.hoisted(() => ({ pathname: "/log" }));
+vi.mock("next/navigation", () => ({ usePathname: () => route.pathname }));
 vi.mock("@jeswr/app-shell", () => ({
   AccountMenu: () => null,
   FeedbackButton: () => null,
   ThemeToggle: () => null,
 }));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  route.pathname = "/log";
+  vi.unstubAllEnvs();
+});
 
-it("uses the shared Health diary URL for the home redirect and both navigation links", () => {
-  Home();
-  expect(redirect).toHaveBeenCalledWith(suiteDiaryUrl());
+it("uses the shared Health diary URL for both navigation links", () => {
   renderWithSession(
     <AppChrome>
       <p>Log a meal</p>
@@ -35,4 +35,15 @@ it("honours a configured suite URL with or without a trailing slash", () => {
     vi.stubEnv("NEXT_PUBLIC_SUITE_URL", base);
     expect(suiteDiaryUrl()).toBe("https://suite.example/health/diary?mode=coeliac");
   }
+});
+
+it("shows no navigation on the root page, which only goes on to the suite", () => {
+  route.pathname = "/";
+  renderWithSession(
+    <AppChrome>
+      <p>Opening</p>
+    </AppChrome>,
+  );
+  expect(screen.getByRole("main")).toHaveTextContent("Opening");
+  expect(screen.queryByRole("navigation")).toBeNull();
 });

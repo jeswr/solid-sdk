@@ -2,7 +2,12 @@
 import { unzipSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
-import { createTakeoutJob, exportFilename, exportFolders } from "../src/shell/settings/export-job";
+import {
+  createTakeoutJob,
+  exportFilename,
+  exportFolders,
+  skippedSummary,
+} from "../src/shell/settings/export-job";
 
 const root = "https://demo.example/alice/";
 function setup() {
@@ -170,5 +175,47 @@ describe("Settings Takeout", () => {
       { url: `${root}caf%C3%A9/`, label: "café/" },
       { url: `${root}%ZZ/`, label: "%ZZ/" },
     ]);
+  });
+  it("never calls an export ready when the top folder can't be read", async () => {
+    const { pod, urls } = setup();
+    for (const fetch of [
+      async () => new Response(null, { status: 401 }),
+      async () => {
+        throw new TypeError("offline");
+      },
+    ]) {
+      const job = createTakeoutJob(fetch, root, urls);
+      await job.plan();
+      expect(job.snapshot()).toMatchObject({ phase: "error" });
+      expect(job.snapshot().error).toContain("nothing was exported");
+      expect(job.snapshot().plan).toBeUndefined();
+      await job.start();
+    }
+    // The connection goes after the estimate: still no empty ZIP.
+    let online = true;
+    const job = createTakeoutJob(
+      async (input, init) => {
+        if (!online) throw new TypeError("offline");
+        return pod.fetch(input, init);
+      },
+      root,
+      urls,
+    );
+    await job.plan();
+    expect(job.snapshot().phase).toBe("ready");
+    online = false;
+    await job.start();
+    expect(job.snapshot().phase).toBe("error");
+    expect(job.snapshot().error).toContain("nothing was exported");
+    expect(urls.create).not.toHaveBeenCalled();
+  });
+  it("says that an unreadable folder hides everything in it", () => {
+    const folder = { kind: "container", error: {} };
+    const file = { kind: "binary", error: {} };
+    expect(skippedSummary([{ kind: "binary" }])).toBe("");
+    expect(skippedSummary([folder, file])).toBe("1 folder and everything in it and 1 file");
+    expect(skippedSummary([folder, folder, file, file])).toBe(
+      "2 folders and everything in them and 2 files",
+    );
   });
 });

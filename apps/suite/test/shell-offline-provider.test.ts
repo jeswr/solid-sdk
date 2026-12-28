@@ -1,5 +1,9 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import { act as reactAct } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -15,6 +19,7 @@ const fixture = vi.hoisted(() => ({
   account: {
     active: { id: "one", kind: "demo", storageUrl: "https://example.org/" },
     status: "ready",
+    unverified: false,
     isActiveAccount: (id: string): boolean => fixture.account.active.id === id,
   },
   settings: { preferences: { offline: true, offlineHintSeen: true }, ready: true, update: vi.fn() },
@@ -53,15 +58,17 @@ vi.mock("../src/shell/lib/connectivity", async (original) => ({
   },
 }));
 
+import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import { createLocalOutbox, type Outbox } from "../src/shell/lib/outbox";
+import { clearRecentItems } from "../src/shell/lib/recent-items-storage";
 import {
   localOutboxFactory,
-  OFFLINE_HINT,
   OfflineProvider,
   OutboxFactoryContext,
   useOutbox,
   useRecentTitle,
 } from "../src/shell/sync/offline-provider";
+import { offlineHint } from "../src/shell/sync/offline-words";
 import { useSyncSnapshot } from "../src/shell/sync/online";
 import { useNeedsConnection } from "../src/shell/sync/requires-online";
 
@@ -80,6 +87,7 @@ beforeEach(() => {
   sessionStorage.clear();
   fixture.state = "online";
   fixture.account.active.id = "one";
+  fixture.account.unverified = false;
   fixture.settings.preferences.offline = true;
   fixture.settings.ready = true;
   fixture.pathname = "/drive/my";
@@ -108,6 +116,44 @@ const connection = async (state: typeof fixture.state) => {
   });
 };
 
+it("a late title cannot refill the recent list after clearing saved copies", async () => {
+  const view = render(h(OfflineProvider, { children: h(Snapshot) }));
+  clearRecentItems(localStorage);
+  document.title = "Late title · Drive · Solid Suite";
+  await tick();
+  expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
+  fixture.pathname = "/docs";
+  view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  expect(localStorage.getItem("suite.recent.v1.one")).toContain("/docs");
+});
+
+it.each([
+  "suite.recent.v1.one",
+  null,
+])("a tab with an open page respects a clear of %s in another tab", async (cleared) => {
+  const view = render(h(OfflineProvider, { children: h(Snapshot) }));
+  const key = "suite.recent.v1.one";
+  window.dispatchEvent(new window.StorageEvent("storage", { key: "suite.recent.v1.two" }));
+  window.dispatchEvent(new window.StorageEvent("storage", { key, newValue: "[]" }));
+  await tick();
+  const oldValue = localStorage.getItem(key);
+  expect(oldValue).toContain("/drive/my");
+  localStorage.removeItem(key);
+  await reactAct(async () => {
+    window.dispatchEvent(
+      new window.StorageEvent("storage", { key: cleared, oldValue, newValue: null }),
+    );
+  });
+  document.title = "Late title · Drive · Solid Suite";
+  await tick();
+  expect(localStorage.getItem(key)).toBeNull();
+  fixture.pathname = "/docs";
+  view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  expect(localStorage.getItem(key)).toContain("/docs");
+});
+
 it("honours opt-out before recording, clears history when disabled and leaves other accounts", async () => {
   localStorage.setItem("suite.recent.v1.two", "[]");
   fixture.settings.ready = false;
@@ -118,7 +164,7 @@ it("honours opt-out before recording, clears history when disabled and leaves ot
   view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
   await tick();
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-    { href: "/drive/my", title: document.title },
+    { href: "/drive/my", title: "Drive" },
   ]);
   fixture.remember.mockClear();
   fixture.settings.preferences.offline = false;
@@ -133,6 +179,50 @@ it("honours opt-out before recording, clears history when disabled and leaves ot
   expect(fixture.remember).not.toHaveBeenCalled();
 });
 
+// Only an open Wallet used to notice, so its cards stayed on the device until it was next opened.
+it("removes the apps' saved copies when Offline is turned off, wherever the person is", async () => {
+  const webId = "https://example.org/#me";
+  const wallet = walletCacheKey(webId, "https://example.org/");
+  const other = walletCacheKey(webId, "https://second.example/");
+  Object.assign(fixture.account.active, { webId });
+  fixture.pathname = "/settings/offline";
+  for (const key of [wallet, other]) localStorage.setItem(key, "{}");
+  const view = render(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  expect(localStorage.getItem(wallet)).toBe("{}");
+  fixture.settings.preferences.offline = false;
+  view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  expect(localStorage.getItem(wallet)).toBeNull();
+  expect(localStorage.getItem(other)).toBe("{}");
+  Reflect.deleteProperty(fixture.account.active, "webId");
+});
+
+// Slides, Forms and others show every item on one path, so history opened the list instead.
+it("keeps what names the item in the address, one entry for each item", async () => {
+  fixture.pathname = "/slides";
+  window.history.replaceState(null, "", "/slides?deck=one&panel=notes");
+  document.title = "Launch · Slides · Solid Suite";
+  render(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  // Another deck, on the same path.
+  window.history.replaceState(null, "", "/slides?deck=two");
+  await reactAct(async () => {
+    document.title = "Review · Slides · Solid Suite";
+  });
+  await tick();
+  // A new name for it is not another entry.
+  await reactAct(async () => {
+    document.title = "Yearly review · Slides · Solid Suite";
+  });
+  await tick();
+  window.history.replaceState(null, "", "/drive/my");
+  expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
+    { href: "/slides?deck=two", title: "Yearly review" },
+    { href: "/slides?deck=one", title: "Launch" },
+  ]);
+});
+
 it("records a route's title after navigation and disconnects the previous title observer", async () => {
   const view = render(h(OfflineProvider, { children: h(Snapshot) }));
   await tick();
@@ -144,8 +234,8 @@ it("records a route's title after navigation and disconnects the previous title 
   await tick();
   const recent = JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]");
   expect(recent).toMatchObject([
-    { href: "/docs", title: "Documents · Solid Suite" },
-    { href: "/drive/my", title: "Drive · Solid Suite" },
+    { href: "/docs", title: "Documents" },
+    { href: "/drive/my", title: "Drive" },
   ]);
 });
 
@@ -174,7 +264,7 @@ it("never copies the open page into the next account's history after a switch or
   });
   await tick();
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.two") ?? "[]")).toMatchObject([
-    { href: "/drive/my", title: "Drive · Solid Suite" },
+    { href: "/drive/my", title: "Drive" },
   ]);
   expect(fixture.remember).toHaveBeenCalledWith("/drive/my");
 });
@@ -224,15 +314,14 @@ it("records the title a shell page names over a document title Next resets", asy
   const view = render(tree("Notifications · Home · Solid Suite"));
   await tick();
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-    { href: "/notifications", title: "Notifications · Home · Solid Suite" },
+    { href: "/notifications", title: "Notifications" },
   ]);
-  // A name given for one path never labels the next: it falls back to the document title.
+  // A name given for one path never labels the next, and the suite's own name labels nothing.
   fixture.pathname = "/search";
   view.rerender(h(OfflineProvider, { children: null }));
   await tick();
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-    { href: "/search", title: "Solid Suite" },
-    { href: "/notifications", title: "Notifications · Home · Solid Suite" },
+    { href: "/notifications", title: "Notifications" },
   ]);
 });
 
@@ -437,13 +526,28 @@ it("uses the signed-in session's outbox and flushes it only once its storage is 
   expect(binding?.enqueue({ label: "Note", where: "/" })).toBeNull();
 });
 
+it.each(["events", "recipes"])("keeps the offline hint away from %s form actions", async (app) => {
+  fixture.pathname = `/${app}`;
+  fixture.settings.preferences.offlineHintSeen = false;
+  render(h(OfflineProvider, { children: h(Snapshot) }));
+  await connection("offline");
+  expect(fixture.toast).toHaveBeenCalledWith(expect.stringContaining("Reconnect to save"), {
+    duration: 8000,
+    position: "top-center",
+  });
+});
+
 it("explains offline use once per account, the first time it goes offline", async () => {
   fixture.settings.preferences.offlineHintSeen = false;
   fixture.toast.mockReturnValueOnce("hint");
   const view = render(h(OfflineProvider, { children: h(Snapshot) }));
   expect(fixture.toast).not.toHaveBeenCalled();
   await connection("offline");
-  expect(fixture.toast).toHaveBeenCalledWith(OFFLINE_HINT, { duration: 8000 });
+  expect(fixture.toast).toHaveBeenCalledWith(
+    // Drive doesn't keep changes made without a connection.
+    "You're offline. Some changes can't be saved until you're back.",
+    { duration: 8000 },
+  );
   expect(fixture.settings.update).toHaveBeenCalledWith("offlineHintSeen", true);
   expect(fixture.toast.dismiss).not.toHaveBeenCalled();
   // The preference write may lag: this tab never repeats the hint for the same account.
@@ -456,6 +560,24 @@ it("explains offline use once per account, the first time it goes offline", asyn
   fixture.account.active.id = "two";
   view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
   expect(fixture.toast).toHaveBeenCalledOnce();
+});
+
+it("promises to keep changes only in an app that does", () => {
+  expect(offlineHint({ slug: "notes", name: "Notes" })).toBe(
+    "You're offline. Changes in Notes are saved on this device and sync when you reconnect.",
+  );
+  const plain = "You're offline. Some changes can't be saved until you're back.";
+  expect(offlineHint({ slug: "mail", name: "Mail" })).toBe(plain);
+  expect(offlineHint()).toBe(plain);
+});
+
+it("says which changes need a connection in Events and Recipes", () => {
+  expect(offlineHint({ slug: "events", name: "Events" })).toBe(
+    "You're offline. Reconnect to save events or send replies.",
+  );
+  expect(offlineHint({ slug: "recipes", name: "Recipes" })).toBe(
+    "You're offline. You can use your shopping list. Reconnect to save recipes.",
+  );
 });
 
 it("keeps a later page name when an earlier one unmounts, and absorbs a failed flush", async () => {
@@ -485,4 +607,34 @@ it("keeps a later page name when an earlier one unmounts, and absorbs a failed f
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
     { href: "/notifications", title: "Second name" },
   ]);
+});
+
+it("keeps changes waiting and refuses online-only actions while sign-in is unchecked", async () => {
+  const adapter = localOutboxFactory("unchecked");
+  const reconnect = vi.spyOn(adapter, "reconnected");
+  fixture.account.active.kind = "solid";
+  fixture.account.unverified = true;
+  fixture.session = { storage: {}, adapter };
+  const tree = () => h(OfflineProvider, { children: h(Snapshot) });
+  const view = render(tree());
+  expect(screen.getByTestId("snapshot").textContent).toBe('{"online":false,"disabled":true}');
+  await connection("offline");
+  await tick(510);
+  expect(screen.getByRole("status").textContent).toBe("You're offline");
+  await connection("online");
+  await tick(510);
+  expect(screen.getByRole("status").textContent).toBe("Reconnecting…");
+  expect(reconnect).not.toHaveBeenCalled();
+  fixture.account.unverified = false;
+  view.rerender(tree());
+  expect(reconnect).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("snapshot").textContent).toBe('{"online":true,"disabled":false}');
+});
+
+it("drops a scheduled history write if the account changes before React can clean it up", async () => {
+  render(h(OfflineProvider, { children: h(Snapshot) }));
+  fixture.account.active.id = "two";
+  await tick();
+  expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
+  expect(localStorage.getItem("suite.recent.v1.two")).toBeNull();
 });

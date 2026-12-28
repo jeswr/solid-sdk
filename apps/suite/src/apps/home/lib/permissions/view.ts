@@ -1,12 +1,19 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 import { dateLocale } from "@/lib/dates";
 import { cleanName } from "../../../../lib/profile/display-name";
 import { decodeRef, encodeRef } from "../../../../lib/refs";
+import { roleLabel } from "./aggregate";
 import type { HomeCaps } from "./caps";
+import { DEMO_APP_ROOT } from "./demo-app";
 import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
 import { type LeftOverResult, leftOverPlaces } from "./left-over";
+import { PROFILE_PUBLIC } from "./profile-place";
+import { PROFILE_STAYS_PUBLIC } from "./public-profile";
+import { removalKey } from "./revoke";
+import { showsProfile } from "./set-up";
 import type { AgentRow, PermissionLine } from "./types";
 
 export type PermissionsView = "overview" | "advanced";
@@ -50,8 +57,10 @@ export interface AccessLeft {
   everyone: readonly string[];
   /** Parts of the pod weren't checked. */
   incomplete: boolean;
+  /** Chat rooms that still list this person as a member, by name. */
+  rooms?: readonly string[];
 }
-type Place = PermissionLine["resources"][number];
+type Place = Pick<PermissionLine["resources"][number], "url" | "scope">;
 /**
  * Whether a grant on one of these places reaches the other. A grant on a folder's own resource
  * reaches its listing only, and one on its members leaves the listing out.
@@ -94,12 +103,43 @@ export function accessLeft(
     ? []
     : state.rows.filter((other) => pseudo(other.kind) && reaches(other, line ? [line] : row.lines));
   const names = (rows: AgentRow[]) => [...new Set(rows.map(agentName))];
+  const rooms = (line ? [] : row.lines).flatMap(({ key, item }) =>
+    item?.inChat && !state.removed[key] ? [item.name ?? folderName(item.url)] : [],
+  );
   return {
     groups: names(groups.filter((group) => group.members?.includes(row.id))),
     unread: names(groups.filter((group) => !group.members)),
     everyone: names(everyone),
     incomplete: state.truncated || state.failures.length > 0,
+    ...(rooms.length ? { rooms } : {}),
   };
+}
+/** Where a line reaches, with the document or room its places belong to. */
+const reach = ({ item, resources }: PermissionLine) => [
+  ...(item ? [{ url: item.url }] : []),
+  ...resources,
+];
+/**
+ * The row's other access to what this line covers, which stays when only the line is removed. One
+ * folder rule shows as several lines when the folder holds different kinds of data, and removing
+ * any of them removes that rule, so what a line has through it isn't kept.
+ */
+export function keptLines(
+  row: AgentRow,
+  line: PermissionLine,
+  removed: Readonly<Record<string, unknown>>,
+): PermissionLine[] {
+  const taken = new Set(line.resources.map((r) => removalKey(r)));
+  return row.lines.flatMap((other) => {
+    if (other.key === line.key || removed[other.key]) return [];
+    const resources = other.resources.filter((r) => !taken.has(removalKey(r)));
+    if (!resources.length) return [];
+    const { item: _, ...part } = other;
+    const kept = resources.length === other.resources.length ? other : { ...part, resources };
+    return reach(kept).some((held) => reach(line).some((place) => overlaps(held, place)))
+      ? [kept]
+      : [];
+  });
 }
 const listed = (names: readonly string[]) => new Intl.ListFormat("en").format(names);
 /** What a removal doesn't cover, in plain words; "" when it covers everything found. */
@@ -114,6 +154,9 @@ export function leftText(name: string, left: AccessLeft | undefined): string {
       : "",
     left.unread.length
       ? `${name} may also be in ${listed(left.unread)}: the members couldn't be read.`
+      : "",
+    left.rooms?.length
+      ? `${name} stays on the member list of ${listed(left.rooms)}, so a later change to its members can give this access back. To stop that, remove them from it in Chat.`
       : "",
     left.incomplete
       ? "Some of your pod couldn't be checked, so there may be access this doesn't remove."
@@ -137,14 +180,29 @@ const APP_FOLDERS: Readonly<Record<string, string>> = {
   chat: "Chat",
   contacts: "Contacts",
   docs: "Docs",
+  events: "Events",
+  forms: "Forms",
   mail: "Mail",
   notes: "Notes",
+  photos: "Photos",
+  publish: "Publish",
   sheets: "Sheets",
   slides: "Slides",
+  wallet: "Wallet",
   whiteboards: "Whiteboard",
 };
 
+/** The top folder is no kind of data, whatever happens to be in it. */
+function topFolder({ folderScope, resources }: PermissionLine, storage: string) {
+  if (!resources.length || resources.some(({ url }) => url !== storage)) return undefined;
+  return folderScope === "resource" || resources.every(({ scope }) => scope === "resource")
+    ? "Top folder"
+    : "Whole pod";
+}
+
 export function dataTypeLabel(line: PermissionLine, storage: string): string {
+  const top = topFolder(line, storage);
+  if (top) return top;
   if (line.dataType) return line.dataType.label;
   // Binary files and app folders can have no primary subject to classify. The folder says which
   // app they belong to, relative to the pod root wherever the pod is mounted.
@@ -174,6 +232,7 @@ function placeName(url: string, storage: string, title?: string): string | undef
   const own = cleanName(title ?? "");
   if (own) return own;
   const file = folderName(url);
+  if (/^dm-[0-9a-f]{16}$/.test(file)) return "Direct messages";
   if (ID.test(file.replace(/\.[a-z0-9]{1,6}$/i, ""))) return undefined;
   // Records are named "<title>-<random>.ttl"; the title is the part to show.
   return cleanName(file.replace(/\.(?:ttl|jsonld)$/i, "").replace(/-[0-9a-f]{12}$/i, ""));
@@ -184,11 +243,24 @@ function placeName(url: string, storage: string, title?: string): string | undef
  * would be lost. Items known only by an ID are counted, and one name in two folders says which.
  */
 export function placesText(lines: readonly PermissionLine[], storage: string): string {
-  const places = new Map(lines.flatMap((line) => line.resources.map((r) => [r.url, r.name])));
+  const places = new Map(
+    lines.flatMap((line): [string, string | undefined][] =>
+      line.item ? [[line.item.url, line.item.name]] : line.resources.map((r) => [r.url, r.name]),
+    ),
+  );
+  // A document's folder can be shared without the document itself: say so.
+  const partly = new Set(lines.flatMap(({ item }) => (item?.kind === "parts" ? [item.url] : [])));
+  for (const { item, resources } of lines)
+    if (item?.kind !== "parts") for (const { url } of resources) partly.delete(url);
   const urls = [...places.keys()];
+  const roots = lines.flatMap(({ resources }) => resources.filter(({ url }) => url === storage));
+  const listing = roots.length > 0 && roots.every(({ scope }) => scope === "resource");
   const found = urls.flatMap((url) => {
-    const name = placeName(url, storage, places.get(url));
-    return name ? [{ url, name }] : [];
+    const name =
+      url === storage && listing ? "your top folder" : placeName(url, storage, places.get(url));
+    return name
+      ? [{ url, name: partly.has(url) ? `the edits, pictures and comments of ${name}` : name }]
+      : [];
   });
   const shown = found
     .map(({ url, name }) =>
@@ -213,7 +285,12 @@ export function leftOverText(lines: readonly PermissionLine[]): string {
 /** The lines cut down to the left-over access in them. */
 export function leftOverLines(lines: readonly PermissionLine[]): PermissionLine[] {
   return lines
-    .map((line) => ({ ...line, resources: line.resources.filter((r) => r.leftOver) }))
+    .map(({ item, ...line }) => {
+      const resources = line.resources.filter((r) => r.leftOver);
+      // Named as a whole only when all of it is left over.
+      const whole = item && resources.length === line.resources.length;
+      return { ...line, resources, ...(whole ? { item } : {}) };
+    })
     .filter((line) => line.resources.length);
 }
 
@@ -246,11 +323,13 @@ const nameIn = (row: AgentRow, url: string) =>
 function dataText(lines: readonly PermissionLine[], storage: string): string {
   const types = new Map<string, PermissionLine[]>();
   for (const line of lines) {
-    const label = dataTypeLabel(line, storage);
+    // "Whole pod" says all there is to say.
+    const label = topFolder(line, storage)?.toLowerCase() ?? dataTypeLabel(line, storage);
     types.set(label, [...(types.get(label) ?? []), line]);
   }
   return [...types]
     .map(([label, held]) => {
+      if (held.every((line) => topFolder(line, storage))) return label;
       // One half of a folder's access: the rest of it stays, so say which half.
       const [only] = held;
       const scope = held.length === 1 && only ? folderScopeLabel(only, storage) : undefined;
@@ -317,15 +396,46 @@ export function consequenceText(
   name: string,
   storage: string,
   caps?: LabelCaps,
+  /** Other access to the same things (`keptLines`), which this leaves in place. */
+  kept: readonly PermissionLine[] = [],
 ): string {
   const purpose = purposeText(line, caps);
+  const data = dataText([line], storage);
+  const photos = sharesPhotos(line)
+    ? ". Photos in this album that you also shared on their own are included"
+    : "";
+  if (kept.length) {
+    const ends = purpose
+      ? `${purpose} will stop working in ${name}`
+      : `This ends one way ${name} can open your ${data}`;
+    return `${ends}${photos}. ${name} still has access to your ${dataText(kept, storage)}`;
+  }
   return purpose
-    ? `${purpose} will stop working in ${name}`
-    : `${name} will lose access to your ${dataText([line], storage)}`;
+    ? `${purpose} will stop working in ${name}${photos}`
+    : `${name} will lose access to your ${data}${photos}`;
+}
+
+/** An album's line has its photos too. A photo shared on its own has the same rule, so it goes too. */
+export const sharesPhotos = ({ item, resources }: PermissionLine): boolean =>
+  item?.kind === "album" && resources.some(({ url }) => url !== item.url);
+
+/** What the access lets someone do, as the line says it. */
+export function lineRole(line: PermissionLine): string {
+  if (line.item?.kind === "form" && line.role === "commenter") return "Can answer";
+  if (line.item?.unsure) return "Can read, and may be able to send messages";
+  return line.item?.kind === "room" && line.role !== "viewer" && line.role !== "manager"
+    ? "Can read and send messages"
+    : roleLabel(line.role);
 }
 
 export function dataTypeLabels(row: AgentRow, storage: string): string[] {
   return [...new Set(row.lines.map((line) => dataTypeLabel(line, storage)))];
+}
+
+/** Said where the only public access is what the account came with (`isSetUpOnly`). */
+export function setUpText(row: AgentRow, webId: string): string {
+  const setUp = "This is how your account was set up.";
+  return showsProfile(row, webId) ? `${setUp} ${PROFILE_PUBLIC}` : setUp;
 }
 
 /** Said wherever public access to the groups folder is left in place. */
@@ -344,6 +454,8 @@ export function revokeCopy(
   row: AgentRow,
   storage: string,
   left?: AccessLeft,
+  /** Everyone can read the account's profile, and still can afterwards. */
+  keepsProfile = false,
 ): { title: string; description: string } {
   const name = agentName(row);
   const rest = leftText(name, left);
@@ -352,7 +464,8 @@ export function revokeCopy(
     return {
       title: "Make private?",
       description: [
-        `Remove ${left?.incomplete ? "the public and signed-in access found so far" : groups.length ? "all other public and signed-in access" : "all public and signed-in access"}. People, groups and apps you've shared with will keep their access. You can share again later.`,
+        `Remove ${left?.incomplete ? "the public and signed-in access found so far" : groups.length || keepsProfile ? "all other public and signed-in access" : "all public and signed-in access"}. People, groups and apps you've shared with will keep their access. You can share again later.`,
+        keepsProfile ? PROFILE_STAYS_PUBLIC : "",
         groups.length ? GROUPS_STAY_PUBLIC : "",
         endsGroupSharing(row, storage) ? GROUPS_STOP : "",
         rest,
@@ -421,6 +534,7 @@ export function relativePath(url: string, storage: string): string {
 
 /** A folder's own name: its last path segment, or "your pod" for the storage root. */
 function folderName(value: string): string {
+  if (value === DEMO_APP_ROOT) return "NoteNest";
   const part = new URL(value).pathname.split("/").filter(Boolean).at(-1);
   if (!part) return "your pod";
   try {
@@ -519,12 +633,4 @@ export function uncheckedNotice(unchecked: readonly string[] | undefined, storag
     ...new Set((unchecked ?? []).map((url) => relativePath(url, storage).split("/")[0] as string)),
   ];
   return `${folders.length ? `Not everything in ${shortList(folders)} was checked` : "Your pod is large, so not everything in it was checked"}. More people or apps may have access there.`;
-}
-
-export function accessRequestsEnabled(json?: string): boolean {
-  try {
-    return JSON.parse(json || "{}").accessRequests === true;
-  } catch {
-    return false;
-  }
 }

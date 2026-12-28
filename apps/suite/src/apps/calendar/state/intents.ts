@@ -14,6 +14,7 @@ import { buildEvent, CalendarHttpError } from "../lib/model";
 import type { SeriesMode, SeriesReplacement } from "./editing";
 import { reviveEventWrite } from "./outbox";
 import type { EventWrite } from "./repository";
+import { isRefusal } from "./write-status";
 
 type Create = Extract<EventWrite, { kind: "create" }>;
 type Change = Exclude<EventWrite, { kind: "create" }>;
@@ -427,6 +428,24 @@ export function createSeriesIntents(
         ) {
           stop(intent, true);
           throw error;
+        }
+        if (original.kind === "delete" && intent.attemptingOriginal) {
+          // Only this journal knows that the copy was confirmed before we tried to remove
+          // the source. Finish any pending recovery under its lock before reusing that copy.
+          const etag = intent.replacementEtag as string;
+          replacement.trackMove?.(() =>
+            journal.lock(async () => {
+              const pending = journal.list().find(({ id }) => id === intent.id);
+              if (pending) await replay(pending);
+              return (await read(original.url)) ? undefined : etag;
+            }),
+          );
+          // During a move the original may still disappear after a timeout. Keep the
+          // verified copy and the checkpoint. Replay can finish the conditional DELETE.
+          if (operation.mode === "all" && !isRefusal(error)) {
+            recovery.warn(pendingWarning);
+            throw error;
+          }
         }
         try {
           // A lost original response must be reconciled before removing its replacement.

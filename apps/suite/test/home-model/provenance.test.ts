@@ -18,8 +18,7 @@ import {
   provenanceOf,
   publicAgentUrl,
 } from "../../src/apps/home/lib/model/provenance";
-import * as permissions from "../../src/apps/home/lib/permissions";
-import { CLIENT_RETRY_MS } from "../../src/apps/home/lib/permissions/client";
+import * as permissions from "../../src/apps/home/lib/permissions/client";
 import { rdf, STORAGE, WEB_ID } from "./fixtures";
 
 const SOFTWARE = "http://www.w3.org/ns/prov#SoftwareAgent";
@@ -318,7 +317,7 @@ describe("Home Client ID Document attribution", () => {
       expect((await resolve(dataset, clientSubject))?.get(iri)?.label).toBe("retry-name.example");
       expect((await resolve(dataset, clientSubject))?.get(iri)?.label).toBe("retry-name.example");
       expect(publicFetch).toHaveBeenCalledTimes(1);
-      time.mockReturnValue(now + CLIENT_RETRY_MS + 1);
+      time.mockReturnValue(now + permissions.CLIENT_RETRY_MS + 1);
       expect((await resolve(dataset, clientSubject))?.get(iri)?.label).toBe("Recovered app");
       expect(publicFetch).toHaveBeenCalledTimes(2);
     } finally {

@@ -354,3 +354,33 @@ it('keeps HTTP policy associated with the correct concurrent read', async () => 
   expect(await a.text()).toBe('first');
   expect(await b.text()).toBe('second');
 });
+
+describe('createPolicyStorage evidence', () => {
+  it('attaches only the response of the requested URL, not of side requests', async () => {
+    const transport = vi.fn(async (input: RequestInfo | URL) => {
+      const { url } = new Request(input);
+      return new Response(url, { headers: { 'x-from': url } });
+    });
+    const storage = await createPolicyStorage(
+      (fetch) => {
+        const client = createMemoryStorage({ root: ROOT });
+        const result = { url: DOC, status: 200 } as Awaited<ReturnType<StorageClient['read']>>;
+        client.read = async (url) => {
+          await fetch(url);
+          await fetch(`${ROOT}discovery`);
+          return result;
+        };
+        return client;
+      },
+      transport as typeof fetch,
+    );
+    const result = await storage.read(DOC);
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(policyResponse(result)?.headers.get('x-from')).toBe(DOC);
+  });
+
+  it('has no evidence for a client that made no HTTP request', async () => {
+    const storage = await createPolicyStorage(() => createMemoryStorage({ root: ROOT }), fetch);
+    expect(policyResponse(await storage.read(ROOT))).toBeUndefined();
+  });
+});

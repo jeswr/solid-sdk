@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { DataFactory, Parser, Store } from "n3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildEvent } from "../src/apps/calendar/lib/model";
@@ -13,6 +14,7 @@ import {
   stillOn,
   weekEvents,
 } from "../src/apps/home/state/today";
+import { createTask } from "../src/apps/tasks/lib/model/task";
 import { encodeRef } from "../src/lib/refs";
 
 const pod = "https://pod.example/alice/";
@@ -112,6 +114,42 @@ describe("Home's today", () => {
     expect(tasks.map(({ title, overdue }) => [title, overdue])).toEqual([
       ["late", true],
       ["tonight", false],
+    ]);
+  });
+
+  it("marks timed tasks late on the day they fall due and keeps all-day tasks current", () => {
+    const domain = DOMAINS.find(({ id }) => id === "calendar");
+    const dataType = domain?.dataTypes.find(({ id }) => id === "tasks");
+    if (!domain || !dataType) throw new Error("Missing tasks");
+    const dueTimes = [
+      ["Call", 18],
+      ["Collect", 19],
+      ["Buy", 0],
+    ] as const;
+    const tasks = dueTimes.map(([title, hour]): DomainItem => {
+      const url = `${pod}tasks/${title}.ttl`;
+      const dueDate = new Date(2026, 11, 23, hour);
+      return {
+        title,
+        url,
+        domain,
+        dataType,
+        etag: null,
+        containerUrl: pod,
+        subject: DataFactory.namedNode(`${url}#it`),
+        dataset: createTask(url, {
+          title,
+          state: "open",
+          dueDate,
+          ...(title === "Buy" ? { allDay: "2026-12-23" } : {}),
+        }),
+      };
+    });
+    const evening = new Date(2026, 11, 23, 19);
+    expect(dueTasks(tasks, evening).map(({ title, overdue }) => [title, overdue])).toEqual([
+      ["Buy", false],
+      ["Call", true],
+      ["Collect", false],
     ]);
   });
 

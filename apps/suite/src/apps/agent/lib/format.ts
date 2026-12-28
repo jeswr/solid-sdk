@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { dateLocale } from "../../../lib/dates";
@@ -29,20 +30,31 @@ export function formatRelativeTime(at: number | string, now = Date.now(), expiry
 
 const year = (date: Date, now: number) =>
   date.getFullYear() === new Date(now).getFullYear() ? "" : ` ${date.getFullYear()}`;
-/** In the language and clock chosen in Settings. */
-const part = (date: Date, options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat(dateLocale() ?? "en-GB", options).format(date);
+/** A history can have thousands of rows. Keep just one formatter per part, for the
+ * current language and clock, instead of allocating three for each row. */
+function part(options: Intl.DateTimeFormatOptions) {
+  let current: { locale: string; formatter: Intl.DateTimeFormat } | undefined;
+  return (date: Date) => {
+    const locale = dateLocale() ?? "en-GB";
+    if (current?.locale !== locale)
+      current = { locale, formatter: new Intl.DateTimeFormat(locale, options) };
+    return current.formatter.format(date);
+  };
+}
+const weekday = part({ weekday: "short" });
+const monthDay = part({ day: "numeric", month: "short" });
+const clock = part({ timeStyle: "short" });
 
 /** "Fri 8 Jan" in the reader's time zone; the year appears only when it isn't this one. */
 export function formatDate(at: number | string, now = Date.now()): string {
   const date = new Date(at);
   if (!Number.isFinite(date.getTime())) return "an unknown date";
-  return `${part(date, { weekday: "short" })} ${part(date, { day: "numeric", month: "short" })}${year(date, now)}`;
+  return `${weekday(date)} ${monthDay(date)}${year(date, now)}`;
 }
 /** "09:40" in the reader's time zone. */
 export function formatTime(at: number | string): string {
   const date = new Date(at);
-  return Number.isFinite(date.getTime()) ? part(date, { timeStyle: "short" }) : "an unknown time";
+  return Number.isFinite(date.getTime()) ? clock(date) : "an unknown time";
 }
 /** "Fri 8 Jan, 09:40": the one date style used across the app. */
 export function formatWhen(at: number | string, now = Date.now()): string {

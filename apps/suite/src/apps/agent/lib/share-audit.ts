@@ -53,6 +53,7 @@ export function auditShareTargets(
 export const auditShareCapabilities: ShareCapabilities = {
   ...wacShareCapabilities,
   publicLinks: false,
+  notifyAgents: false,
 };
 /** The only role the dialog offers. */
 export const AUDIT_SHARE_ROLES: readonly ShareRole[] = ["viewer"];

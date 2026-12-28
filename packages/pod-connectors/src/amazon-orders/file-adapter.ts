@@ -59,6 +59,7 @@ function pick(row: Record<string, string>, names: readonly string[]): string | u
 export const amazonOrdersFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
+  paged: true,
   accept: ".csv,text/csv",
   fileHint:
     "Amazon → Account → Request your data → Your Orders. From the export, select the order-history CSV (e.g. Retail.OrderHistory.1.csv).",

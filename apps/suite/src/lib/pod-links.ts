@@ -33,6 +33,12 @@ export function suitePageFor(ref: ChipRef, storageUrl: string): string | undefin
     return isDemoAddress(ref.iri) && ref.label
       ? `/contacts?${new URLSearchParams({ q: ref.label })}`
       : undefined;
+  // Kinds that several apps keep: the address says which one this is from.
+  const record = ref.kind === "file" && /\.ttl(?:#|$)/u.test(ref.iri);
+  if (record || ["presentation", "form", "email", "event"].includes(ref.kind)) {
+    const page = isOwnPodIri(ref.iri, storageUrl) && appItemPage(ref.iri, storageUrl);
+    return page && page.href !== `/${page.app}` ? page.href : undefined;
+  }
   if ((ref.kind !== "place" && ref.kind !== "link") || !isOwnPodIri(ref.iri, storageUrl))
     return undefined;
   const target = new URL(ref.iri);

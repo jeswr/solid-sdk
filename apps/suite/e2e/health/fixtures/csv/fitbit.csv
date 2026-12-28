@@ -1,0 +1,19 @@
+Body
+Date,Weight,BMI,Fat
+"2026-10-29","140.13","20.68","0"
+"2026-10-30","140.15","20.69","0"
+
+Foods
+Date,Calories In
+"2026-10-29","0"
+"2026-10-30","0"
+
+Activities
+Date,Calories Burned,Steps,Distance,Floors,Minutes Sedentary,Minutes Lightly Active,Minutes Fairly Active,Minutes Very Active,Activity Calories
+"2026-10-29","2,948","13,845","7.92","61","616","246","28","57","1,619"
+"2026-10-30","3,132","15,389","8.51","70","678","289","35","53","1,820"
+
+Sleep
+Start Time,End Time,Minutes Asleep,Minutes Awake,Number of Awakenings,Time in Bed,Minutes REM Sleep,Minutes Light Sleep,Minutes Deep Sleep
+"2026-10-30 3:11AM","2026-10-30 9:55AM","350","54","27","404","107","175","68"
+"2026-10-29 5:08AM","2026-10-29 11:33AM","332","53","20","385","44","250","38"

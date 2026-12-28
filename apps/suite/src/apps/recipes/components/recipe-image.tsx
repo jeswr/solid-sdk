@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDevice } from "../state/device";
-import { useRecipes } from "../state/recipes-context";
+import { useRecipeReader } from "../state/recipes-context";
 
 const LOOKS: readonly (readonly [RegExp, LucideIcon, number])[] = [
   [/breakfast|brunch|egg/i, EggFried, 3],
@@ -35,8 +35,8 @@ const toneOf = (text: string) =>
 const readChoice = (stored: unknown) => stored === true;
 /** Whether pictures on other websites load by themselves: this account's choice on this device. */
 export function useWebPictures() {
-  const { session } = useRecipes();
-  return useDevice(session.webId, "web-pictures", readChoice);
+  const { webId } = useRecipeReader();
+  return useDevice(webId, "web-pictures", readChoice);
 }
 
 /**
@@ -51,8 +51,9 @@ export function RecipeImage({
   recipe: Pick<RecipeData, "image" | "category" | "cuisine">;
   className?: string;
 }) {
-  const { pictures } = useRecipes();
-  const [web] = useWebPictures();
+  const { pictures, web: asked } = useRecipeReader();
+  const [chosen] = useWebPictures();
+  const web = asked ?? chosen;
   const { image } = recipe;
   const wanted = image !== undefined && (web || pictures.owned(image)) ? image : undefined;
   const [shown, setShown] = useState<{ url: string; src: string }>();

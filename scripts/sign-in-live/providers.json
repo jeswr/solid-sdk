@@ -14,6 +14,41 @@
       "url": "https://solid-suite.vercel.app/",
       "clientId": "https://solid-suite.vercel.app/.well-known/solid-client-id.jsonld",
       "redirectUri": "https://solid-suite.vercel.app/auth/callback.html"
+    },
+    {
+      "id": "move-from",
+      "name": "Pod Migrator, old pod (GitHub Pages)",
+      "url": "https://jeswr.github.io/solid-sdk/pod-migrator/",
+      "clientId": "https://jeswr.github.io/solid-sdk/pod-migrator/clientid.jsonld",
+      "redirectUri": "https://jeswr.github.io/solid-sdk/pod-migrator/callback/source/"
+    },
+    {
+      "id": "move-to",
+      "name": "Pod Migrator, new pod (GitHub Pages)",
+      "url": "https://jeswr.github.io/solid-sdk/pod-migrator/",
+      "clientId": "https://jeswr.github.io/solid-sdk/pod-migrator/clientid.jsonld",
+      "redirectUri": "https://jeswr.github.io/solid-sdk/pod-migrator/callback/target/"
+    }
+  ],
+  "storages": [
+    {
+      "id": "podspaces",
+      "url": "https://storage.inrupt.com/",
+      "needs": "read",
+      "$comment": "Where every PodSpaces pod is. Its top address is nobody's pod, so a refusal is a good answer."
+    },
+    {
+      "id": "community",
+      "url": "https://solidcommunity.net/",
+      "needs": "write",
+      "$comment": "The service's own address. Pods are on hostnames below it."
+    },
+    {
+      "id": "community-pod",
+      "url": "https://solidos.solidcommunity.net/profile/card",
+      "needs": "write",
+      "public": true,
+      "$comment": "The SolidOS project's public profile. Only its headers are read."
     }
   ],
   "providers": [

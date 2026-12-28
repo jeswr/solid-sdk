@@ -3,6 +3,7 @@
 import { applyResolvedTheme, readStoredTheme, resolveTheme } from '@jeswr/solid-elements';
 import { mountSignInForm } from '../popup/sign-in-form';
 import { mountSaveForm, readState } from './save-form';
+import { mountWaitingList } from './waiting-list';
 
 applyResolvedTheme(resolveTheme(readStoredTheme() ?? 'system'));
 const root = document.getElementById('save')!;
@@ -16,3 +17,4 @@ const form = mountSaveForm(root, {
   },
 });
 void load();
+mountWaitingList(document.getElementById('waiting')!);

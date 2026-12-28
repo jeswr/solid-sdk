@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { removePrivateCopy, writeWithWac } from "@jeswr/pkg-memory";
 import { createPodClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,6 +12,7 @@ import { RdfLimitError } from "../src/bounded-rdf.js";
 import { MAX_CONTENT_BYTES } from "../src/content.js";
 import { fetchDocument } from "../src/fetch.js";
 import { listContainer, readRdf, search, writeResource } from "../src/pod.js";
+import { withPodReadLimits } from "../src/pod-operation.js";
 import { createSolidMcpServer } from "../src/server.js";
 import { createStoragePodPort } from "../src/storage-pod-port.js";
 
@@ -34,6 +36,113 @@ function fixture(protocol: "solid" | "lws" = "solid", readOnly = false) {
 }
 
 describe("storage-client PodPort", () => {
+  it.each([
+    "read",
+    "cleanup",
+    "create",
+    "redirected",
+  ])("withholds another resource's response during %s", async (kind) => {
+    const { createSolidBackend } = await import("@jeswr/storage-client/solid");
+    vi.mocked(createPodClient).mockImplementationOnce(
+      async (options) =>
+        ({
+          storage: createSolidBackend({ root: ROOT, fetch: options.fetch }),
+        }) as Awaited<ReturnType<typeof createPodClient>>,
+    );
+    const cancel = vi.fn(async () => {
+      throw new Error("release failed");
+    });
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (request.method === "DELETE") return new Response(null, { status: 204 });
+      const status = kind === "cleanup" ? 404 : kind === "create" ? 201 : 200;
+      return Object.defineProperties(
+        new Response(kind === "create" ? new ReadableStream({ cancel }) : null, {
+          status,
+          headers: { etag: '"unrelated"' },
+        }),
+        {
+          url: { value: kind === "redirected" ? request.url : `${ROOT}other` },
+          redirected: { value: kind === "redirected" },
+        },
+      );
+    };
+    const pod = createStoragePodPort({ fetch, podRoot: ROOT, readOnly: false });
+    if (kind === "cleanup")
+      await expect(removePrivateCopy(pod, FILE, '"written"')).rejects.toThrow(
+        "could not be confirmed",
+      );
+    else if (kind === "create") {
+      await expect(
+        pod.write(FILE, new Uint8Array(), "text/plain", { ifNoneMatch: "*" }),
+      ).rejects.toThrow();
+      expect(cancel).toHaveBeenCalledOnce();
+    } else
+      await expect(
+        withPodReadLimits(() => pod.read(FILE, { redirect: "error" })),
+      ).rejects.toThrow();
+  });
+
+  it("never deletes a concurrent version reported by a follow-up HEAD after a private PUT", async () => {
+    const { pod, storage } = fixture();
+    const create = storage.create.bind(storage);
+    vi.spyOn(storage, "create").mockImplementationOnce(async (...args) => {
+      const first = await create(...args);
+      if (!first.etag) throw new Error("Missing fixture ETag");
+      // PUT omitted the ETag. Someone else edited the file before the client's HEAD.
+      const next = await storage.write(FILE, "New work", {
+        contentType: "text/plain",
+        ifMatch: first.etag,
+      });
+      return { ...first, etag: next.etag, etagSource: "follow-up" };
+    });
+    const remove = vi.spyOn(storage, "delete");
+    await expect(
+      writeWithWac(
+        () => pod.write(FILE, new Uint8Array([1]), "text/plain", { ifNoneMatch: "*" }),
+        async () => {
+          throw new Error("Privacy changed");
+        },
+        (etag) => removePrivateCopy(pod, FILE, etag),
+      ),
+    ).rejects.toMatchObject({ removed: false });
+    expect(remove).not.toHaveBeenCalled();
+    expect(await (await storage.read(FILE)).text()).toBe("New work");
+  });
+
+  it("withholds a version of unknown origin from conditional cleanup", async () => {
+    const { pod, storage } = fixture();
+    vi.spyOn(storage, "write").mockResolvedValueOnce({
+      url: FILE,
+      etag: '"later"',
+      created: false,
+    });
+    expect(
+      await pod.write(FILE, new Uint8Array(), "text/plain", { ifMatch: '"original"' }),
+    ).toEqual({ etag: undefined });
+  });
+
+  it("retains contradictory WAC-Allow from GET only on the read that saw it", async () => {
+    const { createSolidBackend } = await import("@jeswr/storage-client/solid");
+    vi.mocked(createPodClient).mockImplementationOnce(
+      async (options) =>
+        ({
+          storage: createSolidBackend({ root: ROOT, fetch: options.fetch }),
+        }) as Awaited<ReturnType<typeof createPodClient>>,
+    );
+    const wacAllow = 'user="read write",public="read"';
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const headers = new Headers({ "content-type": "text/plain" });
+      if (request.url === FILE) headers.set("wac-allow", wacAllow);
+      return new Response("Text", { headers });
+    };
+    const pod = createStoragePodPort({ fetch, podRoot: ROOT });
+    const [shared, other] = await Promise.all([pod.read(FILE), pod.read(`${ROOT}other`)]);
+    expect(shared.wacAllow).toBe(wacAllow);
+    expect(other.wacAllow).toBeUndefined();
+  });
+
   it("refuses advertised access-control writes through the complete storage output path", async () => {
     const { pod, storage, fetch } = fixture();
     // An empty owner profile (no Type Index) lets context discovery use its fixed path.

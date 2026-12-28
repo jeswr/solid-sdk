@@ -48,7 +48,7 @@ export function SurfaceFeedback({
             actions={onAction ? { retry: onAction, signIn: onAction } : undefined}
             loadingPreset="detail"
           >
-            {onAction && !["reauth", "offline", "unreachable"].includes(state.error) && (
+            {onAction && !["reauth", "offline", "unreachable", "quota"].includes(state.error) && (
               <button type="button" className="suite-async-action" onClick={onAction}>
                 Retry
               </button>

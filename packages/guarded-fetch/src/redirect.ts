@@ -56,6 +56,14 @@ export function isRedirect(status: number): boolean {
   return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
+/**
+ * Whether `res` is how a browser shows a manual redirect: `opaqueredirect`, status 0, no headers.
+ * Its target cannot be read, so it can be returned or refused but never followed.
+ */
+export function isOpaqueRedirect(res: Response): boolean {
+  return res.type === "opaqueredirect";
+}
+
 /** Whether two URLs share the same WHATWG origin (scheme + host + port). */
 export function sameOrigin(a: string, b: string): boolean {
   try {

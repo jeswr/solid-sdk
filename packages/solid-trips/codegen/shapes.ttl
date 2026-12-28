@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/trips 0.1.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/trips 2.0.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -24,10 +24,20 @@
   sh:path schema:dateModified;
   sh:datatype xsd:dateTime
 ], [
+  sh:name "notes";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
   sh:name "title";
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:name
+], [
+  sh:name "currency";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:priceCurrency
 ], [
   sh:name "provider";
   sh:maxCount 1;
@@ -48,6 +58,15 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "price";
+  sh:maxCount 1;
+  sh:path schema:totalPrice;
+  sh:datatype xsd:decimal
 ], [
   sh:name "underName";
   sh:maxCount 1;
@@ -127,10 +146,20 @@
   sh:path schema:dateModified;
   sh:datatype xsd:dateTime
 ], [
+  sh:name "notes";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
   sh:name "title";
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:name
+], [
+  sh:name "currency";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:priceCurrency
 ], [
   sh:name "provider";
   sh:maxCount 1;
@@ -151,6 +180,15 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "price";
+  sh:maxCount 1;
+  sh:path schema:totalPrice;
+  sh:datatype xsd:decimal
 ], [
   sh:name "underName";
   sh:maxCount 1;
@@ -204,10 +242,20 @@
   sh:path schema:dateModified;
   sh:datatype xsd:dateTime
 ], [
+  sh:name "notes";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
   sh:name "title";
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:name
+], [
+  sh:name "currency";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:priceCurrency
 ], [
   sh:name "provider";
   sh:maxCount 1;
@@ -228,6 +276,15 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "price";
+  sh:maxCount 1;
+  sh:path schema:totalPrice;
+  sh:datatype xsd:decimal
 ], [
   sh:name "underName";
   sh:maxCount 1;
@@ -266,6 +323,11 @@
   sh:path schema:dateModified;
   sh:datatype xsd:dateTime
 ], [
+  sh:name "notes";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
   sh:name "end";
   sh:datatype xsd:string;
   sh:maxCount 1;
@@ -275,6 +337,11 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:name
+], [
+  sh:name "currency";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:priceCurrency
 ], [
   sh:name "provider";
   sh:maxCount 1;
@@ -296,10 +363,19 @@
   sh:maxCount 1;
   sh:path schema:reservationStatus
 ], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
   sh:name "start";
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:startTime
+], [
+  sh:name "price";
+  sh:maxCount 1;
+  sh:path schema:totalPrice;
+  sh:datatype xsd:decimal
 ], [
   sh:name "underName";
   sh:maxCount 1;
@@ -348,10 +424,20 @@
   sh:path schema:dateModified;
   sh:datatype xsd:dateTime
 ], [
+  sh:name "notes";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
   sh:name "title";
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:name
+], [
+  sh:name "currency";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:priceCurrency
 ], [
   sh:name "provider";
   sh:maxCount 1;
@@ -372,6 +458,15 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "price";
+  sh:maxCount 1;
+  sh:path schema:totalPrice;
+  sh:datatype xsd:decimal
 ], [
   sh:name "underName";
   sh:maxCount 1;
@@ -426,6 +521,11 @@
   sh:path schema:dateModified;
   sh:datatype xsd:dateTime
 ], [
+  sh:name "notes";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
   sh:name "to";
   sh:maxCount 1;
   sh:path schema:dropoffLocation;
@@ -451,6 +551,11 @@
   sh:maxCount 1;
   sh:path schema:pickupTime
 ], [
+  sh:name "currency";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:priceCurrency
+], [
   sh:name "provider";
   sh:maxCount 1;
   sh:path schema:provider;
@@ -470,6 +575,15 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "price";
+  sh:maxCount 1;
+  sh:path schema:totalPrice;
+  sh:datatype xsd:decimal
 ], [
   sh:name "underName";
   sh:maxCount 1;
@@ -487,6 +601,19 @@
   sh:path <https://jeswr.org/fedcon#emailMarkupTrust>;
   sh:in ("verified" "unverified")
 ].
+<https://jeswr.org/ns/trips/shapes#TicketShape> a sh:NodeShape;
+    sh:targetClass schema:Ticket;
+    sh:property [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "file";
+  sh:maxCount 1;
+  sh:path schema:ticketToken;
+  sh:nodeKind sh:IRI
+].
 <https://jeswr.org/ns/trips/shapes#TrainReservationShape> a sh:NodeShape;
     sh:targetClass schema:TrainReservation;
     sh:property [
@@ -495,10 +622,20 @@
   sh:path schema:dateModified;
   sh:datatype xsd:dateTime
 ], [
+  sh:name "notes";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
   sh:name "title";
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:name
+], [
+  sh:name "currency";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:priceCurrency
 ], [
   sh:name "provider";
   sh:maxCount 1;
@@ -519,6 +656,15 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "price";
+  sh:maxCount 1;
+  sh:path schema:totalPrice;
+  sh:datatype xsd:decimal
 ], [
   sh:name "underName";
   sh:maxCount 1;
@@ -619,4 +765,9 @@
   sh:datatype xsd:boolean;
   sh:maxCount 1;
   sh:path <https://jeswr.org/ns/trips#archived>
+], [
+  sh:name "checklist";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/trips#checklist>
 ].

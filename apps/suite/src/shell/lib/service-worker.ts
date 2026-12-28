@@ -1,4 +1,7 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * The suite's offline service worker (02-suite-shell §10), served from `/service-worker`.
  *
@@ -8,12 +11,15 @@
  *
  * SECURITY: it never caches storage. It handles same-origin GETs only, never a request that
  * carries `Authorization` or `DPoP`, never a cross-origin or opaque response, and nothing but
- * the suite's own HTML pages and `/_next/static/` assets. Caching signed-in storage reads
- * needs the solid-offline per-account design and is out of scope here.
+ * the suite's own HTML pages and `/_next/static/` assets. The one POST it answers is a link from a
+ * phone's share sheet, which it hands to Bookmarks without the network (see `shared`). A part of a
+ * video or a recording is asked of the page that plays it, which reads it as the person (see
+ * `mediaPart`): the worker is told neither its address nor any credentials, and keeps nothing.
+ * Caching signed-in storage reads needs the solid-offline per-account design and is out of scope here.
  *
  * `installServiceWorker` is serialised with `Function.prototype.toString`, so it must stay
- * self-contained: it may use only its parameters and worker globals (`URL`, `Response`,
- * `Request`, `Promise`, `Set`), never module-level values.
+ * self-contained: it may use only its parameters and worker globals (`URL`, `URLSearchParams`,
+ * `Response`, `Request`, `Promise`, `Set`, `MessageChannel`, `setTimeout`), never module-level values.
  */
 
 /**
@@ -41,6 +47,8 @@ export const SHELL_ROUTES = [
   "/calendar/day",
   "/calendar/agenda",
   "/tasks/inbox",
+  // Cards are shown where there is no signal.
+  "/wallet",
   "/search",
   "/notifications",
   "/settings/account",
@@ -53,17 +61,22 @@ export const PAGES_LIMIT = 30;
 export const REMEMBER_PAGE = "remember-page";
 /** Sign-out or account change: the worker discards remembered pages and in-flight writes. */
 export const FORGET_PAGES = "forget-pages";
+/** A player asks this address, with an id only its own page knows, for a part of what it plays. */
+export const MEDIA_PART_PATH = "/media-part/";
+export const MEDIA_PART = "media-part";
 
 interface ExtendableEventLike {
   waitUntil(promise: Promise<unknown>): void;
 }
 interface FetchEventLike extends ExtendableEventLike {
   request: Request;
+  clientId?: string;
   preloadResponse?: Promise<Response | undefined>;
   respondWith(response: Promise<Response>): void;
 }
 interface MessageEventLike extends ExtendableEventLike {
   data: unknown;
+  ports?: readonly MessagePort[];
 }
 interface CacheLike {
   match(request: Request | string): Promise<Response | undefined>;
@@ -76,10 +89,16 @@ export interface WorkerScope {
   navigator: { onLine: boolean };
   caches: {
     open(name: string): Promise<CacheLike>;
+    match(request: string, options: { cacheName: string }): Promise<Response | undefined>;
     keys(): Promise<string[]>;
     delete(name: string): Promise<boolean>;
   };
-  clients: { claim(): Promise<void> };
+  clients: {
+    claim(): Promise<void>;
+    get(
+      id: string,
+    ): Promise<{ postMessage(message: unknown, ports: MessagePort[]): void } | undefined>;
+  };
   registration?: { navigationPreload?: { enable(): Promise<void> } };
   skipWaiting(): Promise<void>;
   fetch(request: Request | string): Promise<Response>;
@@ -100,6 +119,8 @@ export function installServiceWorker(
   const pagesName = `suite-pages-${version}`;
   const ownCaches = ["app-shell-", "suite-pages-"];
   const pagesLimit = 30;
+  /** Old builds' leftovers end here, and what is missed is fetched again on its next use. */
+  const carriedLimit = 120;
   const origin = sw.location.origin;
   const absolute = (path: string) => `${origin}${path}`;
   const isPage = (response: Response) =>
@@ -125,8 +146,17 @@ export function installServiceWorker(
 
   /** Bumped by "forget-pages"; a write that began under an older value is discarded. */
   let generation = 0;
+  const pendingMedia = new Set<() => void>();
   const pageNames = async () =>
     (await sw.caches.keys()).filter((name) => name.startsWith("suite-pages-"));
+  // Even open() creates a cache. Order opens and deletion, never waiting on a network
+  // request. A failed operation must not prevent the next clear.
+  let pageWork: Promise<unknown> = Promise.resolve();
+  function ordered<T>(work: () => Promise<T>): Promise<T> {
+    const result = pageWork.then(work, work);
+    pageWork = result;
+    return result;
+  }
 
   /**
    * Fetch pages, store them, then fetch each distinct asset they load once. Resolves to one
@@ -144,9 +174,13 @@ export function installServiceWorker(
           const response = await sw.fetch(absolute(path));
           if (!isPage(response)) return false;
           const html = await response.clone().text();
-          const cache = await sw.caches.open(cacheName);
-          if (gen !== undefined && gen !== generation) return false;
-          await cache.put(absolute(path), response);
+          const save = async () => {
+            if (gen !== undefined && gen !== generation) return false;
+            const cache = await sw.caches.open(cacheName);
+            await cache.put(absolute(path), response);
+            return true;
+          };
+          if (!(await (gen === undefined ? save() : ordered(save)))) return false;
           for (const found of assetsIn(html)) wanted.add(found);
           return true;
         } catch {
@@ -195,7 +229,7 @@ export function installServiceWorker(
       return await sw.fetch(event.request);
     } catch {
       for (const name of [pagesName, shellName]) {
-        const hit = await (await sw.caches.open(name)).match(absolute(path));
+        const hit = await sw.caches.match(absolute(path), { cacheName: name });
         if (hit) return hit;
       }
       const fallback = await (await sw.caches.open(shellName)).match(absolute("/offline"));
@@ -208,15 +242,146 @@ export function installServiceWorker(
       );
     }
   }
+  /**
+   * What a phone's share sheet sends (the manifest's `share_target`), moved after the `#` of the
+   * Bookmarks page. It never reaches a server, and nothing is kept until the person presses Save.
+   */
+  async function shared(request: Request): Promise<Response> {
+    const given = new URLSearchParams();
+    try {
+      const form = await request.formData();
+      const text = (name: string) => String(form.get(name) ?? "").trim();
+      const link = text("url") || text("text");
+      if (link) given.set("add", link);
+      if (link && text("title")) given.set("title", text("title"));
+      // Words shared beside a link are kept as its note.
+      if (text("url") && text("text") && text("text") !== text("url"))
+        given.set("note", text("text"));
+    } catch {
+      /* Bookmarks still opens, with nothing filled in. */
+    }
+    const hash = given.toString();
+    return Response.redirect(absolute(`/bookmarks${hash ? `#${hash}` : ""}`), 303);
+  }
+  // A page can disappear or seek repeatedly before answering. Bound the ports
+  // kept open for it, allowing a video and a recording to seek independently.
+  const mediaRequests = new Map<string, Set<() => void>>();
+  /**
+   * A part of a video or a recording, from the page that plays it and from no other. Only ever one
+   * of these, so that nothing from a pod can be opened as a page of the suite.
+   */
+  async function mediaPart(event: FetchEventLike, id: string): Promise<Response> {
+    const none = (status: number) =>
+      new Response(null, { status, headers: { "cache-control": "no-store" } });
+    const gen = generation;
+    const { clientId } = event;
+    const { headers, signal, destination } = event.request;
+    const asked = /^bytes=(\d{1,16})-(\d{1,16})?$/i.exec(headers.get("range") ?? "");
+    const start = Number(asked?.[1]);
+    const end = asked?.[2] === undefined ? undefined : Number(asked[2]);
+    if (
+      !Number.isSafeInteger(start) ||
+      (end !== undefined && (!Number.isSafeInteger(end) || end < start)) ||
+      !clientId ||
+      signal.aborted
+    )
+      return none(404);
+    // A suspended page can stall the lookup itself. Sign-out, cancellation
+    // and the same 30 second deadline cover both lookup and playback.
+    let askedPage = false;
+    const given = await new Promise<unknown>((resolve) => {
+      let reply: MessagePort | undefined;
+      let pending = new Set<() => void>();
+      // Tell the page too, so that it stops reading a part nobody is waiting for.
+      const stop = () => {
+        reply?.postMessage(null);
+        finish(null);
+      };
+      const late = setTimeout(stop, 30_000);
+      const finish = (data: unknown) => {
+        clearTimeout(late);
+        signal.removeEventListener("abort", stop);
+        pendingMedia.delete(stop);
+        pending.delete(stop);
+        if (!pending.size && mediaRequests.get(clientId) === pending)
+          mediaRequests.delete(clientId);
+        reply?.close();
+        resolve(data);
+      };
+      pendingMedia.add(stop);
+      signal.addEventListener("abort", stop, { once: true });
+      void sw.clients.get(clientId).then((page) => {
+        if (!pendingMedia.has(stop)) return;
+        if (!page) return stop();
+        const { port1, port2 } = new MessageChannel();
+        reply = port1;
+        port1.onmessage = ({ data }) => finish(data);
+        port1.onmessageerror = stop;
+        pending = mediaRequests.get(clientId) ?? pending;
+        pending.add(stop);
+        mediaRequests.set(clientId, pending);
+        if (pending.size > 8) {
+          const [oldest] = pending;
+          (oldest as () => void)();
+        }
+        askedPage = true;
+        try {
+          page.postMessage(
+            { type: "media-part", id, start, ...(end === undefined ? {} : { end }) },
+            [port2],
+          );
+        } catch {
+          port2.close();
+          stop();
+        }
+      }, stop);
+    });
+    if (!askedPage) return none(404);
+    const { body: part, size, type, start: offset } = (given ?? {}) as Record<string, unknown>;
+    if (
+      signal.aborted ||
+      gen !== generation ||
+      !(part instanceof ArrayBuffer) ||
+      !part.byteLength ||
+      part.byteLength > 2 ** 20 ||
+      (offset !== undefined && offset !== start) ||
+      typeof size !== "number" ||
+      !Number.isSafeInteger(size) ||
+      size - start < part.byteLength ||
+      typeof type !== "string" ||
+      !type.startsWith(`${destination}/`) ||
+      !/^(?:audio|video)\/[\w.+-]+$/.test(type)
+    )
+      return none(504);
+    // Safari checks just two bytes. A page opened before this worker was
+    // installed can still send the entire cached part without an offset.
+    const body =
+      end !== undefined && end - start < part.byteLength - 1
+        ? part.slice(0, end - start + 1)
+        : part;
+    return new Response(body, {
+      status: 206,
+      headers: {
+        "accept-ranges": "bytes",
+        "cache-control": "no-store",
+        "content-length": String(body.byteLength),
+        "content-range": `bytes ${start}-${start + body.byteLength - 1}/${size}`,
+        "content-type": type,
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
   async function remember(path: string): Promise<void> {
     const gen = generation;
     if (!(await storePages(pagesName, [path], gen))[0]) return;
-    if (gen !== generation) return;
-    const pages = await sw.caches.open(pagesName);
-    const keys = await pages.keys();
-    await Promise.all(
-      keys.slice(0, Math.max(0, keys.length - pagesLimit)).map((key) => pages.delete(key)),
-    );
+    await ordered(async () => {
+      if (gen !== generation) return;
+      const pages = await sw.caches.open(pagesName);
+      const keys = await pages.keys();
+      await Promise.all(
+        keys.slice(0, Math.max(0, keys.length - pagesLimit)).map((key) => pages.delete(key)),
+      );
+    });
   }
   /** Paths remembered by earlier builds, oldest first, validated and de-duplicated. */
   async function rememberedPaths(): Promise<string[]> {
@@ -235,6 +400,32 @@ export function installServiceWorker(
     return [...new Set(found)].slice(-pagesLimit);
   }
 
+  /**
+   * Keep the assets the previous worker fetched when they were first needed. A page of this build
+   * may have loaded some of them (a module that opens a card offline, say) while that worker was
+   * still in charge, and nothing would fetch them again before the connection goes. Their names
+   * change with their content, so an old one is never wrong.
+   */
+  async function carryAssets(): Promise<void> {
+    const shell = await sw.caches.open(shellName);
+    const found: { from: CacheLike; key: Request }[] = [];
+    for (const name of await sw.caches.keys()) {
+      if (!name.startsWith("app-shell-") || name === shellName) continue;
+      const from = await sw.caches.open(name);
+      for (const key of await from.keys()) {
+        if (!new URL(key.url).pathname.startsWith("/_next/static/")) continue;
+        const own = await shell.match(key);
+        if (!own) found.push({ from, key });
+      }
+    }
+    // The last ones fetched, which a cache lists last.
+    await Promise.allSettled(
+      found
+        .slice(-carriedLimit)
+        .map(async ({ from, key }) => shell.put(key, (await from.match(key)) as Response)),
+    );
+  }
+
   sw.addEventListener("install", (event) => {
     event.waitUntil(
       (async () => {
@@ -246,7 +437,7 @@ export function installServiceWorker(
         // Warm remembered pages while the previous worker still serves; activate never waits on
         // the network, and the old caches stay until these exist.
         try {
-          await storePages(pagesName, await rememberedPaths(), gen);
+          await storePages(pagesName, await ordered(rememberedPaths), gen);
         } catch {
           /* Best effort: those pages are visited again. */
         }
@@ -257,6 +448,11 @@ export function installServiceWorker(
   sw.addEventListener("activate", (event) => {
     event.waitUntil(
       (async () => {
+        try {
+          await carryAssets();
+        } catch {
+          /* A full or unreadable cache: they are fetched again on their next use. */
+        }
         const names = await sw.caches.keys();
         await Promise.all(
           names
@@ -275,11 +471,21 @@ export function installServiceWorker(
   });
   sw.addEventListener("fetch", (event) => {
     const request = event.request;
+    if (request.method === "POST" && request.mode === "navigate") {
+      const { origin: from, pathname } = new URL(request.url);
+      if (from === origin && pathname === "/bookmarks") event.respondWith(shared(request));
+      return;
+    }
     if (request.method !== "GET") return;
     if (request.headers.has("authorization") || request.headers.has("dpop")) return;
     const url = new URL(request.url);
     if (url.origin !== origin) return;
     if (url.pathname.startsWith("/_next/static/")) return event.respondWith(asset(event));
+    if (
+      url.pathname.startsWith("/media-part/") &&
+      (request.destination === "video" || request.destination === "audio")
+    )
+      return event.respondWith(mediaPart(event, url.pathname.slice("/media-part/".length)));
     // Network-first even when the browser has not detected a lost connection.
     if (request.mode === "navigate") event.respondWith(navigate(event, url.pathname));
   });
@@ -287,10 +493,13 @@ export function installServiceWorker(
     const data = event.data as { type?: unknown; path?: unknown } | null;
     if (data?.type === "forget-pages") {
       generation += 1;
+      for (const stop of pendingMedia) stop();
       event.waitUntil(
-        pageNames()
-          .then((names) => Promise.all(names.map((name) => sw.caches.delete(name))))
-          .then(() => {}),
+        ordered(async () => {
+          const names = await pageNames();
+          await Promise.all(names.map((name) => sw.caches.delete(name)));
+          event.ports?.[0]?.postMessage("forgotten");
+        }),
       );
       return;
     }

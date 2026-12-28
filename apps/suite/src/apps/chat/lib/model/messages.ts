@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // Reuses pod-chat's AS2/wf:Task model through solid-chat-interop.
 import {
   as2ToCanonical,
@@ -13,6 +14,7 @@ import {
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { messageResource, messageSubject, roomIndex } from "./paths";
+import { addPoll, type Poll, type PollInput, readPoll, removePoll } from "./poll";
 import { ChatNode, NS, RDF_TYPE, readDate, readRefs } from "./rdf";
 import { ChatModelError, httpIri, isoDate, text } from "./validation";
 
@@ -20,13 +22,26 @@ export interface ChatMessage extends CanonicalMessage {
   id: string;
   updated: string | undefined;
   tombstone: boolean;
+  /** Its sender passed it on from another conversation; never which. */
+  forwarded?: true;
+  /** It asks a question to vote on; its `content` says the same in words. */
+  poll?: Poll;
 }
+/**
+ * Marks a message its sender passed on: ActivityStreams' word for sharing something again. The
+ * activity's object, where it came from, is left out on purpose, because the address of a private
+ * conversation says who has it and what it is called.
+ */
+const FORWARDED = `${NS.AS}Announce`;
 export interface SendInput {
   id: string;
   author: string;
   content: string;
   at: Date;
   inReplyTo?: string;
+  forwarded?: boolean | undefined;
+  /** Makes it a poll, whose `pollText` belongs in `content`. */
+  poll?: PollInput | undefined;
 }
 
 const NOTE_TYPES = [`${NS.AS}Note`, `${NS.SIOC}Note`, `${NS.AS}Tombstone`];
@@ -150,6 +165,9 @@ export function readMessages(
       const published =
         readDate(graph, id, `${NS.AS}published`) ?? readDate(graph, id, `${NS.DCT}created`);
       const deletedAt = readDate(graph, id, `${NS.AS}deleted`);
+      // A deleted reply keeps its place in its thread.
+      const inReplyTo = readRefs(graph, id, `${NS.AS}inReplyTo`)[0];
+      if (inReplyTo !== undefined) message.inReplyTo = inReplyTo;
       if (author !== undefined) message.author = author;
       if (published !== undefined) message.published = published;
       if (deletedAt !== undefined) message.deletedAt = deletedAt;
@@ -173,7 +191,19 @@ export function readMessages(
       newest === undefined
         ? readDate(graph, id, `${NS.AS}updated`)
         : readDate(graph, newest, `${NS.DCT}created`);
-    result.push({ ...message, id, tombstone, updated });
+    const forwarded = types.includes(FORWARDED) && !tombstone && message.deletedAt === undefined;
+    const poll =
+      tombstone || message.deletedAt !== undefined
+        ? undefined
+        : readPoll(graph, id, message.content);
+    result.push({
+      ...message,
+      id,
+      tombstone,
+      updated,
+      ...(forwarded ? { forwarded: true as const } : {}),
+      ...(poll ? { poll } : {}),
+    });
   }
   return result.sort(
     (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
@@ -201,9 +231,12 @@ export function appendMessage(
     mediaType: "text/plain",
     ...(input.inReplyTo !== undefined ? { inReplyTo: input.inReplyTo } : {}),
   });
-  return new Store([...dataset, ...message]);
+  if (input.forwarded) new ChatNode(id, message, DataFactory).types.add(FORWARDED);
+  const result = new Store([...dataset, ...message]);
+  if (input.poll) addPoll(result, id, input.poll);
+  return result;
 }
-function ownMessage(dataset: DatasetCore, subject: string, actor: string, at: Date): Store {
+export function ownMessage(dataset: DatasetCore, subject: string, actor: string, at: Date): Store {
   httpIri(subject);
   httpIri(actor);
   isoDate(at);
@@ -223,6 +256,8 @@ export function editMessage(
   const clean = sanitizeText(content);
   text(clean);
   const result = ownMessage(dataset, subject, actor, at);
+  // People have voted on what it says.
+  if (readPoll(result, subject)) throw new ChatModelError("invalid-input");
   // Updating both aliases prevents a LongChat reader showing a stale body.
   new LongChatMessageDoc(subject, result, DataFactory).content = clean;
   new ChatNode(subject, result, DataFactory).setDate(`${NS.AS}updated`, at);
@@ -241,11 +276,13 @@ export function tombstoneMessage(
     `${NS.SIOC}Note`,
     `${NS.SCHEMA}Message`,
     "http://schema.org/Message",
+    FORWARDED,
     `${NS.WF}Task`,
     `${NS.WF}Open`,
     `${NS.WF}Closed`,
   ])
     doc.types.delete(type);
+  removePoll(result, subject);
   doc.types.add(`${NS.AS}Tombstone`);
   for (const predicate of [
     `${NS.AS}content`,

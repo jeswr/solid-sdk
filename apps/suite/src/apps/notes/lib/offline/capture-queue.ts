@@ -1,7 +1,11 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { z } from "zod";
+import { accessDenied, NO_ACCESS } from "../model/errors";
 import { NoteColour } from "../model/prefs";
 import type { StoredNote } from "../model/store";
+import { escapeHtml } from "../ui/capture";
 import { CAPTURE_QUEUE_PREFIX } from "./keys";
 import { noteDraftSchema } from "./stored-note";
 
@@ -16,14 +20,36 @@ const entrySchema = z.object({
   version: z.literal(1),
   id: z.string().regex(/^[A-Za-z0-9-]{8,64}$/),
   webId: z.string(),
+  /**
+   * The storage the note was written for: it is never sent to another one. Absent from notes that
+   * wait since before Notes kept it, which are sent nowhere until the person says so.
+   */
+  podRoot: z.string().optional(),
   input: noteDraftSchema.pick({ title: true, body: true, labels: true }),
   pinned: z.boolean(),
   colour: NoteColour,
   queuedAt: z.string(),
   error: z.string().optional(),
+  /**
+   * Pictures and recordings (`voice`) this device keeps for the note (`pictures.ts`); `src` once
+   * the pod has one.
+   */
+  pictures: z
+    .array(
+      z.object({
+        id: z.string(),
+        alt: z.string(),
+        src: z.string().optional(),
+        voice: z.literal(true).optional(),
+      }),
+    )
+    .optional(),
+  /** How often its pictures got no answer although the pod gave one to something else. */
+  tries: z.number().optional(),
 });
 export type QueuedCapture = z.infer<typeof entrySchema>;
 export type CaptureInput = QueuedCapture["input"];
+export type QueuedPicture = NonNullable<QueuedCapture["pictures"]>[number];
 
 /** One key per capture, so tabs adding captures at once never overwrite each other. */
 const entryKey = (webId: string, id: string) => `${CAPTURE_QUEUE_PREFIX}${webId}\u0000${id}`;
@@ -77,38 +103,61 @@ export function listQueuedCaptures(storage: QueueStorage, webId: string): Queued
   return entries.sort((a, b) => a.queuedAt.localeCompare(b.queuedAt) || a.id.localeCompare(b.id));
 }
 
-export function removeQueuedCapture(storage: QueueStorage, entry: QueuedCapture): void {
+export function removeQueuedCapture(storage: QueueStorage, entry: QueuedCapture): boolean {
   try {
-    storage.removeItem(entryKey(entry.webId, entry.id));
+    if (!stillQueued(storage, entry)) return false;
+    const key = entryKey(entry.webId, entry.id);
+    storage.removeItem(key);
+    return storage.getItem(key) === null;
   } catch {
-    /* The idempotent create adopts it on the next drain. */
+    // After a successful send, the idempotent create adopts it on the next drain.
+    return false;
   }
 }
 
-/** Rewrite an entry that is still queued; one discarded meanwhile stays discarded. */
-function update(storage: QueueStorage, entry: QueuedCapture): void {
+/** A later choice of storage or a discard in another tab wins over stale progress. */
+export function updateQueuedCapture(
+  storage: QueueStorage,
+  entry: QueuedCapture,
+  changes: Partial<Pick<QueuedCapture, "pictures" | "tries" | "error" | "podRoot">>,
+): boolean {
   try {
-    if (stillQueued(storage, entry))
-      storage.setItem(entryKey(entry.webId, entry.id), JSON.stringify(entry));
-  } catch {
-    /* The entry is retried unmarked. */
-  }
-}
-
-function stillQueued(storage: QueueStorage, entry: QueuedCapture): boolean {
-  try {
-    return storage.getItem(entryKey(entry.webId, entry.id)) !== null;
+    if (!stillQueued(storage, entry)) return false;
+    const key = entryKey(entry.webId, entry.id);
+    const text = JSON.stringify({ ...entry, ...changes });
+    storage.setItem(key, text);
+    return storage.getItem(key) === text;
   } catch {
     return false;
   }
 }
 
+export function restoreQueuedCapture(storage: QueueStorage, entry: QueuedCapture): void {
+  if (storage.getItem(entryKey(entry.webId, entry.id)) !== null)
+    throw new Error("A capture is already waiting here");
+  const { version: _version, error: _error, ...rest } = entry;
+  enqueueCapture(storage, rest);
+}
+
+function stillQueued(storage: QueueStorage, entry: QueuedCapture): boolean {
+  try {
+    const text = storage.getItem(entryKey(entry.webId, entry.id));
+    return (
+      text !== null && JSON.stringify(entrySchema.parse(JSON.parse(text))) === JSON.stringify(entry)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** After this many, a note whose pictures get no answer waits for the person. */
+export const PICTURE_TRIES = 5;
 const FAILED = "This note couldn't be added to your pod.";
 
 export interface DrainResult {
   created: number;
   failed: number;
-  /** True when the pod could not be reached; the remaining captures wait for the next try. */
+  /** True when something got no answer; what still waits is sent at the next try. */
   stopped: boolean;
 }
 
@@ -117,17 +166,26 @@ export interface DrainResult {
  * pod stops the drain and leaves every capture waiting, however long the outage lasts: it is not
  * the capture's fault, and `unreachable` must match only the fetch's own rejection, so one capture
  * cannot hold the others back. Any other failure marks that capture and continues with the next.
+ *
+ * A server that cuts off a picture it finds too large gives no answer either. When that happens to
+ * a capture with pictures to send and the pod does answer (`answers`), the next captures are sent
+ * all the same, and the capture is marked after {@link PICTURE_TRIES} such tries.
  */
 export async function drainCaptureQueue(options: {
   storage: QueueStorage;
   webId: string;
+  /** The storage `create` writes to. Only notes written for it are sent. */
+  podRoot: string;
   create: (entry: QueuedCapture) => Promise<unknown>;
   unreachable: (error: unknown) => boolean;
+  /** Asks the pod for something small. */
+  answers?: () => Promise<boolean>;
   /** Also retry captures that failed before; otherwise they wait for the person to ask. */
   retryFailed?: boolean;
 }): Promise<DrainResult> {
   const result: DrainResult = { created: 0, failed: 0, stopped: false };
   for (const entry of listQueuedCaptures(options.storage, options.webId)) {
+    if (entry.podRoot !== options.podRoot) continue;
     if (entry.error !== undefined && !options.retryFailed) continue;
     // Discarded (here or in another tab) after the list was read: never create it.
     if (!stillQueued(options.storage, entry)) continue;
@@ -136,13 +194,25 @@ export async function drainCaptureQueue(options: {
       removeQueuedCapture(options.storage, entry);
       result.created++;
     } catch (error) {
+      let attempts = entry.tries;
       if (options.unreachable(error)) {
-        // A retry the person asked for goes back to waiting.
-        if (entry.error !== undefined) update(options.storage, { ...entry, error: undefined });
-        result.stopped = true;
-        break;
+        const picture = entry.pictures?.some(({ src }) => src === undefined);
+        const blamed = !!picture && !!(await options.answers?.());
+        const tries = (entry.tries ?? 0) + (blamed ? 1 : 0);
+        if (!blamed || tries < PICTURE_TRIES) {
+          // A retry the person asked for goes back to waiting.
+          if (blamed || entry.error !== undefined)
+            updateQueuedCapture(options.storage, entry, { tries, error: undefined });
+          result.stopped = true;
+          if (blamed) continue;
+          break;
+        }
+        attempts = tries;
       }
-      update(options.storage, { ...entry, error: FAILED });
+      updateQueuedCapture(options.storage, entry, {
+        tries: attempts,
+        error: accessDenied(error) ? NO_ACCESS : FAILED,
+      });
       result.failed++;
     }
   }
@@ -151,10 +221,15 @@ export async function drainCaptureQueue(options: {
 
 /** A disabled card for the grid while the capture waits on this device. */
 export function queuedCaptureNote(entry: QueuedCapture, activeContainer: string): StoredNote {
+  const files = entry.pictures ?? [];
+  const pictures = files.filter(({ voice }) => !voice).length;
   return {
     url: `${activeContainer}${QUEUED_NOTE_PREFIX}${entry.id}.ttl`,
     title: entry.input.title,
-    body: entry.input.body,
+    body:
+      entry.input.body +
+      (pictures ? `<p>${pictures === 1 ? "1 picture" : `${pictures} pictures`}</p>` : "") +
+      files.map(({ voice, alt }) => (voice ? `<p>${escapeHtml(alt)}</p>` : "")).join(""),
     labels: [...entry.input.labels],
     created: entry.queuedAt,
     modified: entry.queuedAt,

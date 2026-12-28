@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* DS-08: the same 4px spacing, control density and tonal surfaces as the reference mockups. */
 .suite-date-stack {
@@ -238,7 +239,8 @@ fieldset:disabled .suite-date-control {
   white-space: nowrap;
   border: 0;
 }
-@media (pointer: coarse) {
+/* A phone or tablet can have a mouse as its primary pointer. */
+@media (pointer: coarse), (any-pointer: coarse), (max-width: 375px) {
   .suite-date-control,
   .suite-date-button,
   .suite-date-check,
@@ -257,7 +259,7 @@ fieldset:disabled .suite-date-control {
   }
 }
 
-@media (pointer: coarse) and (max-width: 375px) {
+@media (max-width: 375px) {
   .suite-date-popover {
     width: calc(100vw - 8px);
     padding: var(--space-0\.5);

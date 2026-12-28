@@ -1,10 +1,14 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { countQueuedContactChanges } from "@/apps/contacts/state/offline-cache";
 import { countQueuedNotesFor } from "@/apps/notes/lib/offline/keys";
 import { KEPT_DATABASES, settleCopies, type UnsavedCopies } from "@/lib/session/device-databases";
 import { clearCopiedKeys, countUnsavedKeys } from "@/lib/session/device-storage";
-import { clearRecentItems } from "./recent-items";
+import { forgetPendingPages } from "../sync/service-worker";
+import { clearRecentItems } from "./recent-items-storage";
 
 export interface KeptChanges {
   /** Notes made offline. */
@@ -23,6 +27,14 @@ export interface KeptChanges {
   pages?: number;
   /** Forms with answers written here and not sent. */
   formAnswers?: number;
+  /** Changes to the Recipes shopping list not sent. */
+  shopping?: number;
+  /** Health readings and doses the person chose to keep until reconnected. */
+  health?: number;
+  /** Changes to trips not sent. */
+  trips?: number;
+  /** New places still to be sent to their owner's pod. */
+  places?: number;
   /** Calendar changes not sent. */
   calendar?: number;
   /** Deletions confirmed in Home and not carried out. */
@@ -31,6 +43,8 @@ export interface KeptChanges {
   documents?: number;
   /** The same for Sheets workbooks. */
   spreadsheets?: number;
+  /** Photos and videos chosen for upload that are not in the pod. */
+  photos?: number;
   /** Other changes in the offline queue. */
   queued?: number;
 }
@@ -55,10 +69,11 @@ export function countKeptChanges(
   return { ...kept, ...more, contacts: kept.contacts + contacts };
 }
 /** The databases' part of what is kept; kinds with none are left out. */
-export const keptCopies = ({ documents, spreadsheets, queued }: UnsavedCopies) => ({
+export const keptCopies = ({ documents, spreadsheets, queued, photos }: UnsavedCopies) => ({
   ...(documents ? { documents } : {}),
   ...(spreadsheets ? { spreadsheets } : {}),
   ...(queued ? { queued } : {}),
+  ...(photos ? { photos } : {}),
 });
 
 /** "a", "a and b", "a, b and c". */
@@ -87,6 +102,10 @@ export function keptChangesPhrase(kept: KeptChanges) {
       "Publish pages with unsaved changes",
     ),
     ...counted(kept.formAnswers, "form with unsent answers", "forms with unsent answers"),
+    ...counted(kept.shopping, "change to your shopping list", "changes to your shopping list"),
+    ...counted(kept.health, "unsent Health entry", "unsent Health entries"),
+    ...counted(kept.places, "place to add", "places to add"),
+    ...counted(kept.trips, "change to your trips", "changes to your trips"),
     ...counted(kept.contacts, "change to your contacts", "changes to your contacts"),
     ...counted(kept.calendar, "change to your calendar", "changes to your calendar"),
     ...counted(
@@ -99,6 +118,7 @@ export function keptChangesPhrase(kept: KeptChanges) {
       "spreadsheet with edits that may not be saved",
       "spreadsheets with edits that may not be saved",
     ),
+    ...counted(kept.photos, "photo not uploaded yet", "photos not uploaded yet"),
     ...counted(kept.deletions, "deletion", "deletions"),
     ...counted(kept.queued, "other change", "other changes"),
     ...counted(kept.chat, "unsent Chat message", "unsent Chat messages"),
@@ -117,7 +137,7 @@ export function keptChangesMessage(kept: KeptChanges) {
 
 /**
  * Delete only disposable suite copies. Account sessions, the demo's original data, unsent changes
- * (the outbox, notes made offline, documents whose edits may not be saved) and Tasks' record of reminders already shown stay intact.
+ * (the outbox, notes made offline, photos still to upload, documents whose edits may not be saved) and Tasks' record of reminders already shown stay intact.
  */
 export async function clearSavedCopies({
   cacheStorage,
@@ -130,7 +150,7 @@ export async function clearSavedCopies({
   databaseFactory?: Pick<IDBFactory, "databases" | "deleteDatabase"> &
     Partial<Pick<IDBFactory, "open">>;
   storage?: Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
-  /** Signed-in accounts whose Tasks, Contacts, Notes and Calendar copies are removed. */
+  /** Signed-in accounts whose Tasks, Contacts, Notes, Calendar and Wallet copies are removed. */
   webIds?: readonly string[];
   /** "blocked" only means another connection must close first; give it this long. */
   blockedTimeoutMs?: number;
@@ -141,6 +161,7 @@ export async function clearSavedCopies({
     clearCopiedKeys(webIds, storage);
   }
   if (cacheStorage) {
+    await forgetPendingPages();
     const names = await cacheStorage.keys();
     await Promise.all(
       names.filter((name) => name.startsWith("suite-")).map((name) => cacheStorage.delete(name)),

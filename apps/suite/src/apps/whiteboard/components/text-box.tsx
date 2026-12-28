@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { elementCentre, labelBox, type SceneElement } from "@jeswr/excalidraw-scene";
+import { labelBox, type SceneElement } from "@jeswr/excalidraw-scene";
 import { useLayoutEffect, useRef } from "react";
 import { fontFamily } from "../lib/text-metrics";
 import type { Viewport } from "../lib/viewport";
@@ -15,6 +15,7 @@ export function TextBox({
   view,
   onChange,
   onDone,
+  onNext,
 }: {
   entry: TextEntry;
   /** The text as the board has it so far, or undefined while there is none. */
@@ -23,6 +24,8 @@ export function TextBox({
   view: Viewport;
   onChange: (value: string, caret: number) => void;
   onDone: () => void;
+  /** Finishes a sticky note and starts the next one. Absent for anything else. */
+  onNext?: (() => void) | undefined;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const opened = useRef(entry);
@@ -51,9 +54,8 @@ export function TextBox({
     area.style.width = "0";
     area.style.width = `${area.scrollWidth + size}px`;
   }, [entry.value, size, room?.width, view.zoom, lineHeight]);
-  const centre = container && room && elementCentre(container);
   const [x, y] = room
-    ? [room.x + room.width / 2, container?.type === "arrow" ? room.y : (centre?.[1] ?? room.y)]
+    ? [room.x + room.width / 2, room.y + room.height / 2]
     : [element?.x ?? entry.point[0], element?.y ?? entry.point[1]];
   const angle = container ? (container.type === "arrow" ? 0 : container.angle) : element?.angle;
   const half = [(element?.width ?? 0) / 2, (element?.height ?? 0) / 2] as const;
@@ -62,7 +64,7 @@ export function TextBox({
       ref={box}
       className="wb-text-box"
       aria-label={container ? "Label" : "Text"}
-      aria-describedby="wb-text-help"
+      aria-describedby={onNext ? "wb-note-help" : "wb-text-help"}
       value={entry.value}
       spellCheck
       rows={1}
@@ -74,8 +76,19 @@ export function TextBox({
           onChange(value, selectionStart);
       }}
       onBlur={onDone}
+      // The browser's own menu, for spelling and pasting.
+      onContextMenu={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+          return event.stopPropagation();
         if (event.nativeEvent.isComposing) return;
+        // An empty note lets Tab leave, so nobody is kept here.
+        if (event.key === "Tab" && !event.shiftKey && onNext && entry.value.trim()) {
+          event.preventDefault();
+          event.stopPropagation();
+          onNext();
+          return;
+        }
         if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) {
           event.preventDefault();
           event.stopPropagation();
