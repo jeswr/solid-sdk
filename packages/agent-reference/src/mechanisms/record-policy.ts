@@ -266,20 +266,24 @@ class RecordedAgreements {
   constructor(entries: readonly LedgerEntry[], checkpoint: LedgerEntry | undefined) {
     for (const [name, start] of keptAgreementEnds(checkpoint))
       this.#referred.set(name, { keep: { start, held: false }, seq: 0 });
-    const agreements = new Map<string, FormedAgreement>();
+    // An agreement's id comes from its offer, so an offeror can form two with one id. Each is
+    // told apart by its conversation, and an end counts for the one it names.
+    const agreements = new Map<string, Map<string | undefined, FormedAgreement>>();
     for (const { at, seq, record } of entries) {
       const { agreement: name, conversation: value } = record;
       const conversation = typeof value === "string" ? value : undefined;
       if (record.type === "agreement" && typeof record.id === "string") {
         const { id, termsDigest: terms } = record;
         const termsDigest = typeof terms === "string" ? terms : undefined;
-        agreements.set(id, { conversation, termsDigest, seq, keep: IN_EFFECT });
+        const same = agreements.get(id) ?? new Map<string | undefined, FormedAgreement>();
+        same.set(conversation, { conversation, termsDigest, seq, keep: IN_EFFECT });
+        agreements.set(id, same);
         continue;
       }
       if (typeof name !== "string") continue;
       const ended = { start: time(Date.parse(at)), held: false };
       if (record.type === "agreement-voided" || record.type === "agreement-ended") {
-        const formed = agreements.get(name);
+        const formed = agreements.get(name)?.get(conversation);
         if (formed) formed.keep = formed.keep.held ? ended : later(formed.keep, ended);
         else {
           this.#referred.set(name, { keep: ended, seq });
@@ -293,12 +297,13 @@ class RecordedAgreements {
         this.#referred.set(name, { keep: over ? ended : IN_EFFECT, seq });
       }
     }
-    for (const [id, formed] of agreements) {
-      this.#add(id, formed);
-      if (formed.termsDigest !== undefined) this.#add(formed.termsDigest, formed);
-      if (formed.conversation !== undefined)
-        this.#extendConversation(formed.conversation, formed.keep);
-    }
+    for (const [id, same] of agreements)
+      for (const formed of same.values()) {
+        this.#add(id, formed);
+        if (formed.termsDigest !== undefined) this.#add(formed.termsDigest, formed);
+        if (formed.conversation !== undefined)
+          this.#extendConversation(formed.conversation, formed.keep);
+      }
   }
 
   #add(name: string, { keep, seq, conversation }: FormedAgreement): void {

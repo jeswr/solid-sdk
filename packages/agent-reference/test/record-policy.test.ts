@@ -425,6 +425,26 @@ describe("the period of an entry", () => {
     expect(endsOn(periodsOf([...both, ended("b", 20)])[2])).toBe(50);
   });
 
+  it("does not let the end of an agreement end another that a peer gave the same id", () => {
+    const agreement = "urn:test:agreement";
+    const formed = (name: string): Row => [
+      { type: "agreement", id: agreement, conversation: conversation(name) },
+      1,
+    ];
+    const voided = (name: string): Row => [
+      { type: "agreement-voided", agreement, conversation: conversation(name) },
+      2,
+    ];
+    const held = (rows: Row[]) => periodsOf(rows).map(({ heldBy }) => heldBy);
+    const yes = "agreement";
+    // The offeror chose the proposal's id and its terms, and the agreement's id comes from those.
+    expect(held([formed("a"), formed("b"), voided("b")])).toEqual([yes, yes, undefined, yes]);
+    expect(held([formed("b"), formed("a"), voided("b")])).toEqual([yes, undefined, yes, yes]);
+    expect(held([formed("a"), voided("b")])[1]).toBe(yes);
+    const both = [formed("a"), formed("b"), voided("b"), voided("a")];
+    expect(held(both).some(Boolean)).toBe(false);
+  });
+
   it("holds an agreement it can't resolve until its end is recorded under that name", () => {
     const agreement = digestOf("terms agreed elsewhere");
     const paid: Row = [{ type: "payment-receipt-recorded", agreement }, 3];
@@ -625,7 +645,11 @@ describe("the period of an entry", () => {
       case: `urn:test:case:${i}`,
       forum: "urn:test:forum",
     }));
-    each((i) => ({ type: "agreement-ended", agreement: `urn:test:agreement:${i}` }));
+    each((i) => ({
+      type: "agreement-ended",
+      agreement: `urn:test:agreement:${i}`,
+      conversation: conversation(`${i}`),
+    }));
     const entries = rows.map((record, index): LedgerEntry => {
       const seq = index + 1;
       return { seq, at: day(1), prev: "", hash: "", record: record as LedgerRecord };

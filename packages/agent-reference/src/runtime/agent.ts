@@ -5690,10 +5690,13 @@ export class AgentRuntime {
       this.ensureRecordWritable();
       if (!condition.trim()) throw new Error("Expected the condition that ended the agreement");
       const entries = this.auditEntries();
-      const formed = entries.find(
-        ({ record }) => record.type === "agreement" && record.id === agreement,
+      // Two offers with one id and the same terms form agreements with one id.
+      const formed = new Set(
+        entries.flatMap(({ record }) =>
+          record.type === "agreement" && record.id === agreement ? [record.conversation] : [],
+        ),
       );
-      if (!formed) {
+      if (!formed.size) {
         const same = entries.flatMap(({ record }) =>
           record.type === "agreement" && record.termsDigest === agreement ? [record.id] : [],
         );
@@ -5703,21 +5706,23 @@ export class AgentRuntime {
           throw new Error("No such agreement in this agent's record");
       }
       const at = this.now();
-      const entry = this.record({
-        type: "agreement-ended",
-        agreement,
-        ...(formed ? { conversation: formed.record.conversation } : {}),
-        condition,
-        // The period never starts before the entry that shows the end.
-        endedAt: at,
-        at,
-      });
-      this.options.gates?.sink?.emit({
-        part: "record",
-        kind: "record",
-        ...this.linkedRecord(entry),
-        caption: "The end of the agreement is recorded; the period of its entries starts now.",
-      });
+      for (const conversation of formed.size ? formed : [undefined]) {
+        const entry = this.record({
+          type: "agreement-ended",
+          agreement,
+          ...(conversation === undefined ? {} : { conversation }),
+          condition,
+          // The period never starts before the entry that shows the end.
+          endedAt: at,
+          at,
+        });
+        this.options.gates?.sink?.emit({
+          part: "record",
+          kind: "record",
+          ...this.linkedRecord(entry),
+          caption: "The end of the agreement is recorded; the period of its entries starts now.",
+        });
+      }
       this.persist();
     });
   }

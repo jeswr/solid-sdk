@@ -356,6 +356,19 @@ describe("the end of an agreement", () => {
     expect(runtime.agreementsHoldingRecord()).toEqual([]);
   });
 
+  it("is recorded in every conversation that formed one with the same id", async () => {
+    const { runtime, ledger } = await kept();
+    const agreement = "urn:agreement:one";
+    const conversations = ["urn:conversation:one", "urn:conversation:two"];
+    for (const conversation of [...conversations, "urn:conversation:one"])
+      ledger.append({ type: "agreement", id: agreement, conversation }, START);
+    await runtime.recordAgreementEnded(agreement, "expiry");
+    expect(ledger.entries().slice(-2)).toMatchObject(
+      conversations.map((conversation) => ({ record: { agreement, conversation } })),
+    );
+    expect(runtime.agreementsHoldingRecord()).toEqual([]);
+  });
+
   it("can be recorded for one the record only refers to", async () => {
     const f = await kept(fileLedger()());
     const agreement = digestOf("terms agreed elsewhere");
