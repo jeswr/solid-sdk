@@ -8,6 +8,23 @@
 /** An item can fail these inside a message that is admitted, and is then left out (section 5.2). */
 const ITEM_CHECKS: ReadonlySet<string> = new Set(["source", "terms", "fitness"]);
 
+/**
+ * The check a verdict counts as here. Only an item's failure can be left out of a message, so a
+ * verdict on the message as a whole counts as a check of its own. Such a verdict is the one on the
+ * message's terms, which names no terms rule (an item's always does), and the one on what the
+ * operation needs, which names CORE-IN-20 or CORE-IN-21.
+ */
+export function guardedCheck(
+  part: string,
+  check: string | undefined,
+  rule: string | undefined,
+): string | undefined {
+  const onMessage =
+    part === "inbound-gate" &&
+    ((check === "terms" && !rule) || rule === "CORE-IN-20" || rule === "CORE-IN-21");
+  return onMessage ? `message ${check}` : check;
+}
+
 const RULED_OUT: Readonly<Record<string, readonly string[]>> = {
   "outbound-gate ask-principal": ["fail", "ask-more"],
   "outbound-gate ask-more": ["fail"],

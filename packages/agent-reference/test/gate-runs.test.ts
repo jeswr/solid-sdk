@@ -161,6 +161,24 @@ describe("the rules for a gate run", () => {
     ).toHaveLength(1);
     expect(gateRunProblems([into("source"), into("source", "fail"), admit])).toEqual([]);
   });
+  it("finds a message admitted or held over a failure of its own terms or needed evidence", () => {
+    const text = "A rule.";
+    const verdict = (check: string, verdict: string, rule?: string) => ({
+      ...into(check, verdict),
+      ...(rule ? { rule: { id: rule, text } } : {}),
+    });
+    for (const outcome of ["admit", "ask-principal"]) {
+      const end = decide(outcome, { part: "inbound-gate" });
+      const run = (event: Event) => gateRunProblems([into("source"), event, end]);
+      for (const failed of ["fail", "indeterminate"]) {
+        expect(run(verdict("terms", failed))).toHaveLength(1);
+        expect(run(verdict("terms", failed, "default-terms"))).toEqual([]);
+      }
+      expect(run(verdict("fitness", "ask-more", "CORE-IN-21"))).toHaveLength(1);
+      expect(run(verdict("fitness", "fail", "CORE-IN-20"))).toHaveLength(1);
+      expect(run(verdict("fitness", "fail", "urn:rule:fitness"))).toEqual([]);
+    }
+  });
   it("finds a run that starts again, goes on after its decision, or never decides", () => {
     expect(gateRunProblems([out("recipient"), out("mandate"), decide("go")])).toEqual([
       "event 1: a outbound-gate run 1 goes back to mandate",

@@ -184,7 +184,7 @@ import {
 } from "../gates/outbound.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
-import { rulesOut } from "../gates/ruled-out.js";
+import { guardedCheck, rulesOut } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
   DATASET_QUERY_OPERATION,
@@ -1153,7 +1153,10 @@ export class AgentRuntime {
             publication.recorded = true;
         }
         if (run && event.kind === "check")
-          run.verdicts.push({ check: event.check, verdict: event.verdict });
+          run.verdicts.push({
+            check: guardedCheck(event.part, event.check, event.rule?.id),
+            verdict: event.verdict,
+          });
         if (run && event.kind === "decision") {
           run.released = run.id++;
           run.verdicts = [];

@@ -1,6 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { digestOf } from "../core/canonical.js";
-import { rulesOut } from "../gates/ruled-out.js";
+import { guardedCheck, rulesOut } from "../gates/ruled-out.js";
 import type { LedgerEntry } from "../store/ledger.js";
 
 /** The checks of a decision's own run. An evaluation before it can have ended without a decision,
@@ -20,6 +20,12 @@ export function runChecks(
       closed.has(`${gate}|${row.gateRun}`),
   );
   return start < 0 ? [] : checks.slice(start);
+}
+
+/** The rule a recorded check names: a terms rule stands beside the clause, a clause alone. */
+function namedRule(row: LedgerEntry["record"]): string | undefined {
+  const rule = row.check === "terms" ? (row.appliedRule ?? row.appliedRuleId) : row.rule;
+  return typeof rule === "string" ? rule : undefined;
 }
 
 /** Numbered decisions must cite exactly their own checks, in order, from the same actor.
@@ -58,7 +64,7 @@ export function verifiesRun(
         row.gateRun === gateRun &&
         typeof row.check === "string" &&
         typeof row.verdict === "string" &&
-        !rulesOut(gate, outcome, row.check, row.verdict) &&
+        !rulesOut(gate, outcome, guardedCheck(gate, row.check, namedRule(row)), row.verdict) &&
         digestOf(row) === cited[i],
     )
   );
