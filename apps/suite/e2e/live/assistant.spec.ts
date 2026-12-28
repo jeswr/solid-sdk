@@ -123,9 +123,19 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
   });
   if (!(await list.isVisible()))
     await page.getByRole("link", { name: "All conversations", exact: true }).click();
+  // Its folder goes last. Loading the page again before that would stop the deletion halfway.
+  const slug = new URL(conversation).pathname.split("/").at(-1);
+  const deleted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "DELETE" &&
+      response.url().endsWith(`/${slug}/`) &&
+      response.ok(),
+    { timeout: 60_000 },
+  );
   await list.getByRole("button", { name: "Options for Spring planting" }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
   await expect(page).toHaveURL(/\/agent\/chat$/);
+  await deleted;
   // Sending from the other tab doesn't bring it back, and the words are not lost.
   const nothing = other.getByRole("heading", { name: "There is nothing here" });
   if (!(await nothing.isVisible())) await sendMessage(other, otherBox).catch(() => undefined);

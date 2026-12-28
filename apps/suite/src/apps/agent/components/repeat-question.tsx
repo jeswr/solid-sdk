@@ -62,7 +62,13 @@ export function RepeatQuestion({
       >
         <CalendarClock size={14} aria-hidden="true" />
       </IconButton>
-      {open && <RepeatDialog question={turn} known={known} close={() => setOpen(false)} />}
+      {open && (
+        <RepeatDialog
+          question={turn}
+          current={repeats.find(({ conversation }) => conversation === turn.conversation)}
+          close={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }
@@ -124,7 +130,7 @@ export function RepeatStrip({
         Stop repeating
       </Button>
       {open && question && (
-        <RepeatDialog question={question} known={known} close={() => setOpen(false)} />
+        <RepeatDialog question={question} current={known} close={() => setOpen(false)} />
       )}
     </section>
   );
@@ -132,20 +138,21 @@ export function RepeatStrip({
 
 function RepeatDialog({
   question,
-  known,
+  current,
   close,
 }: {
   question: ConversationTurn;
-  known: Repeat | undefined;
+  /** What repeats in this conversation, as it is on the screen already. */
+  current: Repeat | undefined;
   close(): void;
 }) {
   const { client, session } = useAgentWorkspace();
   const invalidate = useAgentInvalidate();
   const { conversation } = question;
-  const current = useRepeats().find((repeat) => repeat.conversation === conversation);
   // What the owner saw when this opened. Anything newer isn't replaced without their knowing.
   const [choice] = useState({ shown: question, previous: current });
-  const other = choice.previous !== undefined && choice.previous.question !== question.id;
+  const known = choice.previous?.question === question.id ? choice.previous : undefined;
+  const other = choice.previous !== undefined && !known;
   const [days, setDays] = useState<readonly string[]>(known?.days ?? WORKDAYS);
   const [time, setTime] = useState(known?.time ?? "08:00");
   const [state, setState] = useState<"" | "saving" | "failed" | "full" | "changed">("");

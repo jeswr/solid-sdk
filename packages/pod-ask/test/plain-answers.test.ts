@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What a message says plainly is an answer, however it writes a price or a time. */
 import { describe, expect, it } from "vitest";
+import { make } from "./pod.js";
 import { answer, from } from "./rows.js";
 
 const chat = (who: string, text: string) => from("chat", who, who, "2026-12-22T10:00:00Z", text);
@@ -74,4 +75,11 @@ it("keeps a name that the message leads to, and drops one that signs it", () => 
   expect(
     answer("Who won the raffle?", [mail("The raffle was won by the Khans.\nMrs Patel")]).text,
   ).not.toContain("Mrs Patel");
+});
+
+it("says that a note about the thing has no price in it", () => {
+  const note = make("note", "Boiler", { text: "The needle should be between 1 and 1.5." });
+  expect(answer("How much is the boiler?", [note]).text).toMatch(/^Nothing in your pod says so/u);
+  const priced = make("note", "Boiler", { text: "The boiler was £1,900 with fitting." });
+  expect(answer("How much was the boiler?", [priced]).text).not.toContain(NOTHING);
 });

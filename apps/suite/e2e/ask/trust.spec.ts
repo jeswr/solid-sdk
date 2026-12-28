@@ -4,7 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 
 // Questions that Ask used to answer as if it had understood all of them.
-test.use({ storageState: { cookies: [], origins: [] } });
+test.use({ storageState: { cookies: [], origins: [] }, locale: "en-GB" });
 test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
 
 const answer = (page: Page) => page.getByRole("region", { name: "Answer", exact: true });
@@ -52,7 +52,7 @@ test("a question Ask can't answer goes to Chat only as a draft", async ({ page }
   await page.goto("/ask");
   const question = "How much is the boiler?";
   await ask(page, question);
-  await expect(answer(page)).not.toContainText("between 1 and 1.5");
+  await expect(answer(page)).toContainText("Nothing in your pod says so directly.");
   await expect(
     page.getByText("Only your question opens in Chat. You choose whether to send it."),
   ).toBeVisible();

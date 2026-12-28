@@ -4,7 +4,7 @@ import { seedDemoSession } from "../demo-session";
 import { agentScreenshot } from "./helpers";
 
 // The demo's own agent answers here. The other agent specs play the agent themselves.
-test.use({ storageState: { cookies: [], origins: [] } });
+test.use({ storageState: { cookies: [], origins: [] }, locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
   await seedDemoSession(page, { story: true });
 });

@@ -64,7 +64,11 @@ test("a deleted conversation comes back whole with Undo", async ({ page }) => {
   await expect.poll(() => inPod(page, `/conversations/${slug}/`)).toEqual([]);
 
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  // It was open, so it opens again, with what was being written.
+  // It was open, so it opens again, with what was being written. A phone shows the list or the
+  // conversation, so there it had been left before it was deleted.
+  if ((page.viewportSize()?.width ?? 0) < 768) {
+    await row(page, "Plan the garden").getByRole("link").click();
+  }
   await expect(page).toHaveURL(new RegExp(`/agent/chat/c/${slug}$`));
   await expect(log(page).getByRole("button", { name: "Save beds.txt" })).toBeVisible();
   await expect(box(page)).toHaveValue("Half a thou");
@@ -91,9 +95,8 @@ test("a failed deletion immediately brings back unsent words, once even after Un
   }, slug);
   await deleteRow(page, "Plan the garden");
   await expect(page.getByText(/wasn't deleted completely/)).toBeVisible();
-  if (!(await box(page).isVisible())) {
-    await row(page, "Plan the garden").getByRole("link").click();
-  }
+  // Nobody is taken away from the screen they are on: the words wait in the conversation.
+  await row(page, "Plan the garden").getByRole("link").click();
   await expect(box(page)).toHaveValue("Keep these words");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(box(page)).toHaveValue("Keep these words");
@@ -106,14 +109,16 @@ test("Delete waits for a message on its way and Undo keeps that message", async 
     const pod = window.__suiteDemoPod as unknown as { fetch: typeof fetch };
     const real = pod.fetch;
     pod.fetch = async (input, init) => {
-      if (init?.method === "PUT" && String(input).endsWith(`/${slug}/2.ttl`)) {
+      // Only the first time: Undo writes it again.
+      const held = document.body.dataset.savingMessage !== undefined;
+      if (init?.method === "PUT" && String(input).endsWith(`/${slug}/2.ttl`) && !held) {
         document.body.dataset.savingMessage = "yes";
         await new Promise<void>((resolve) =>
           window.addEventListener("save-message", () => resolve(), { once: true }),
         );
-        delete document.body.dataset.savingMessage;
+        document.body.dataset.savingMessage = "no";
       }
-      if (init?.method === "DELETE" && document.body.dataset.savingMessage)
+      if (init?.method === "DELETE" && document.body.dataset.savingMessage === "yes")
         document.body.dataset.deletedTooSoon = "yes";
       return real(input, init);
     };

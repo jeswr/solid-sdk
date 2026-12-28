@@ -7,6 +7,7 @@ import { quote, result, titleOf } from "../phrases.js";
 import type { Reading } from "../reading.js";
 import { isStop, stem, stemmed, stems } from "../words.js";
 import { type Answerer, during, inPeriod, nameWords, typed } from "./common.js";
+import { PRICE } from "./moments.js";
 import { ended, excerptOf, isNearMiss, LIMIT, linesOf, nearestOf, prose } from "./passage.js";
 
 /** Below this share of the question's words, weighed by how rare they are, nothing is shown. */
@@ -97,6 +98,12 @@ export const guide: Answerer = ({ corpus, reading }) => {
 };
 /** Whether a text has the sort of thing that is asked for: a number for "how many", a time for "when". */
 function answersKind(full: string, text: string): boolean {
+  // "The needle should be between 1 and 1.5" is not how much the boiler is.
+  if (/^(?:and )?how much (?:is|are|was|were)\b/u.test(full)) {
+    const inWords =
+      /\b(?:is|are|was|were|costs?|charges?) (?:\p{L}+ )?(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|nothing)\b/iu;
+    return PRICE.test(text) || inWords.test(text);
+  }
   if (/^(?:and )?how (?:many|much|long|often|old)\b/u.test(full))
     return /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|hundred|half|no|none|nobody|once|twice|every|each)\b/iu.test(
       text,
