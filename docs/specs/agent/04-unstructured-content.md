@@ -18,7 +18,8 @@ draft number is unchanged, as Answerable Core's is: configurations name Answerab
 which this document is part, by its draft number.
 
 Revised 28 December 2026: UNS-9 says when the message a prose answer replies to counts as clear
-context. UNS-14 says that the action decides whether a person is asked.
+context. UNS-14 says that the action decides whether a person is asked. UNS-1 no longer
+takes a purpose that a peer stated as the scope for passing a statement on.
 
 **Question: what does an agent do with words, pictures and judgement that no agreed
 vocabulary can carry?**
@@ -70,9 +71,11 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   an authoritative source, and has terms that allow distribution to the actual recipient for
   the release purpose. The release purpose is the one purpose the message is signed under: a
   message whose action and body name different purposes MUST be refused. The release MUST
-  fall within a purpose and task recorded at a real admission of that statement. An admission
-  without a task records no scope, and a later admission adds its own scope without widening
-  an earlier one. The sender MUST recheck reliance and conditions of use for the statement after every wait,
+  fall within a task recorded at a real admission of that statement. Where the purpose recorded
+  with that admission came from the principal or the mandate, the release MUST fall within that
+  purpose too. Where a peer delivered the statement, the purpose that the peer stated gives no
+  permission, and the terms on the statement decide (UC-8, UC-10). An admission without a task
+  records no scope, and a later admission adds its own scope without widening an earlier one. The sender MUST recheck reliance and conditions of use for the statement after every wait,
   and no release decision, approval use or carriage of the message may happen before the last
   recheck passes. A part the sender presents as its own MUST NOT have the same digest as
   a whole content part the agent holds. This catches an exact copy; it does not detect an
