@@ -362,6 +362,8 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       ]),
       limitations: list("recordLimitations"),
       at,
+      // Written only under a record policy, for one a handler asked for (AC-4a).
+      conversation: iri("conversation", true),
     },
   },
   "representation-assessment": {
@@ -451,6 +453,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       implementation: open("checkpointImplementation", true),
       // Written only when entries are removed under a record policy (AC-4a).
       statement: text(ANS + "keptStatement", true),
+      recordPolicy: open(ANS + "keptRecordPolicy", true),
       witnessReceipts: list(ANS + "keptWitnessReceipts", true),
       endedAgreements: open(ANS + "keptAgreementEnds", true),
     },
@@ -473,7 +476,9 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
     fields: {
       case: iri(ANS + "forumCase"),
       forum: iri(ANS + "forum"),
-      decision: text(ANS + "forumDecisionDigest"),
+      // The forum's admitted decision, or why the operator had the claim closed without one.
+      decision: text(ANS + "forumDecisionDigest", true),
+      closedBecause: text(ANS + "claimCloseReason", true),
       at,
     },
   },

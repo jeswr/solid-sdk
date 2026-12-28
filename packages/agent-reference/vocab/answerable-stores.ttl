@@ -1393,6 +1393,12 @@ ans:keptStatement a rdf:Property;
     rdfs:domain awp:RecordCheckpoint;
     rdfs:range xsd:string.
 
+ans:keptRecordPolicy a rdf:Property;
+    rdfs:label "Kept record policy";
+    rdfs:comment "The record policy in force at the last entry removed, as the agent published it. It stays in force until the agent states another.";
+    rdfs:domain awp:RecordCheckpoint;
+    rdfs:range awp:NamedValueCollection.
+
 ans:keptWitnessReceipts a rdf:Property;
     rdfs:label "Kept witness receipts";
     rdfs:comment "An ordered list of the signed witness receipts that name a removed point and that a remaining range relies on.";
@@ -1401,7 +1407,7 @@ ans:keptWitnessReceipts a rdf:Property;
 
 ans:keptAgreementEnds a rdf:Property;
     rdfs:label "Kept agreement ends";
-    rdfs:comment "The end of each agreement that a remaining entry names and whose formation or end was among the entries removed, by the name the entry uses.";
+    rdfs:comment "The recorded end of each agreement that a remaining entry names and whose formation or end was among the entries removed, by the name the entry uses. Only the last checkpoint of a removal carries it.";
     rdfs:domain awp:RecordCheckpoint;
     rdfs:range awp:NamedValueCollection.
 
@@ -1411,11 +1417,11 @@ ans:RecordRangeReleased a owl:Class;
 
 ans:RecordRangeFiled a owl:Class;
     rdfs:label "Record range filed";
-    rdfs:comment "A range of the agent's own record that it filed with a forum. The entries in it are held until the forum closes the claim.".
+    rdfs:comment "A range of the agent's own record that it files with a forum, recorded before the forum is asked. The entries in it are held until the claim is closed, or until an entry says that no claim was filed.".
 
 ans:ForumClaimClosed a owl:Class;
     rdfs:label "Forum claim closed";
-    rdfs:comment "The forum's admitted decision that settles a claim the agent filed a range for.".
+    rdfs:comment "A claim the agent filed a range for is closed: by the forum's admitted decision, whether or not it settles who was at fault, or on the instruction of the agent's operator.".
 
 ans:AgreementEnded a owl:Class;
     rdfs:label "Agreement ended";
@@ -1427,7 +1433,7 @@ ans:WitnessReceiptHeld a owl:Class;
 
 ans:forumCase a rdf:Property;
     rdfs:label "Forum case";
-    rdfs:comment "The identifier of the case the forum opened for a claim.";
+    rdfs:comment "The identifier the claimant gave its claim. The forum uses it for the case.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
 
@@ -1467,6 +1473,12 @@ ans:forumDecisionDigest a rdf:Property;
     rdfs:domain ans:ForumClaimClosed;
     rdfs:range xsd:string.
 
+ans:claimCloseReason a rdf:Property;
+    rdfs:label "Claim close reason";
+    rdfs:comment "Why the operator had the claim recorded as closed without an admitted decision.";
+    rdfs:domain ans:ForumClaimClosed;
+    rdfs:range xsd:string.
+
 ans:agreementEndCondition a rdf:Property;
     rdfs:label "Agreement end condition";
     rdfs:comment "The time or condition in the agreement's own terms that ended it.";
@@ -1475,7 +1487,7 @@ ans:agreementEndCondition a rdf:Property;
 
 ans:agreementEndedAt a rdf:Property;
     rdfs:label "Agreement ended at";
-    rdfs:comment "The time the agreement ended.";
+    rdfs:comment "The time the end of the agreement was recorded, from which the period of its entries runs. The agreement can have ended earlier.";
     rdfs:domain ans:AgreementEnded;
     rdfs:range xsd:dateTime.
 
