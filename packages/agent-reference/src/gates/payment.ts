@@ -134,6 +134,9 @@ export interface PaymentResult {
   ask?: boolean;
   digest?: string;
 }
+/** A USDC invoice spells one cent with six decimals, "0.010000". Only zeros that say nothing go. */
+const withoutSpareZeros = (amount: string | undefined) =>
+  amount && /\.\d+$/.test(amount) ? amount.replace(/\.?0+$/, "") : amount;
 export function sameAmount(left: string | undefined, right: string | undefined): boolean {
   if (!left || !right) return false;
   try {
@@ -326,7 +329,7 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
         !!facts.account &&
         !!facts.invoice &&
         facts.payer === record.payer &&
-        (minorUnits(facts.amount, facts.currency) ?? 0) > 0 &&
+        (minorUnits(withoutSpareZeros(facts.amount), facts.currency) ?? 0) > 0 &&
         instantBefore(record.now, facts.validUntil) &&
         instantAtOrBefore(facts.validUntil, a?.validUntil),
       "Only this payee, account, amount and currency may be paid, before the stated expiry.",
