@@ -737,7 +737,6 @@ export interface RecordAuditResult {
 
 /** CORE-K-4: the saved-state entry naming the principal the state was written for. */
 const PRINCIPAL_KEY = "_principal";
-/** State kept for signed mandate status: the mandate a peer showed, and those withdrawn. */
 
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
