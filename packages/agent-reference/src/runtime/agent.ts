@@ -2068,7 +2068,7 @@ export class AgentRuntime {
   }
 
   private savedVersionFailure({ mandate, digest }: LoadedMandate): string | undefined {
-    const current = currentSavedMandate(this.state, () => this.ledger.entries());
+    const current = currentSavedMandate(this.state, () => this.auditEntries());
     return savedVersionFailure(this.state.mandateVersions, mandate, digest, current);
   }
 

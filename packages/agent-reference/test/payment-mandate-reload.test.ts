@@ -7,7 +7,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
@@ -25,7 +28,7 @@ import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { testKey } from "../src/reference/keys.js";
-import { MemoryLedger } from "../src/store/ledger.js";
+import { FileLedger, LEDGER_GENESIS, MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { descriptionUrl, op, paymentFixture, purpose, task } from "./helpers/payment.js";
 import {
@@ -1509,12 +1512,46 @@ describe("a state saved when each mandate id had its own floor (sst-ans.80)", ()
   });
 
   it("refuses an unknown mandate at the saved version, at startup as in a reload", async () => {
-    const { mandate, start } = await legacy();
+    const { f, mandate, start } = await legacy();
     const [a3, c3, c4] = [await mandate("a", 3), await mandate("c", 3), await mandate("c", 4)];
     expect(await start(a3)).toBe(digestOf(a3.document));
-    expect(await start(c3)).toBeUndefined();
+    expect((await f.make({ mandateJws: c3.jws })).mandateStatus()).toMatchObject({
+      loaded: false,
+      failure: "different mandate at saved version 3; use the saved mandate or a higher version",
+    });
     expect(await start(a3)).toBe(digestOf(a3.document));
     expect(await start(c4)).toBe(digestOf(c4.document));
     expect(await start(a3)).toBeUndefined();
+  });
+
+  it("does not take a mandate from rows after the saved ledger head", async () => {
+    const { f, mandate, save, start } = await legacy();
+    const directory = mkdtempSync(join(tmpdir(), "mandate-head-"));
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    const open = () => new FileLedger(join(directory, "ledger"));
+    const [a1, b2] = [await mandate("a", 1), await mandate("b", 2)];
+    save();
+    f.store.save({ ...f.store.load(), ledgerAuditHead: LEDGER_GENESIS });
+    f.replaceLedger(open());
+    for (const next of [a1, b2]) {
+      const runtime = await f.make({ mandateJws: next.jws });
+      expect(runtime.activeMandateDigest()).toBe(digestOf(next.document));
+      // A file ledger takes the startup rows with the first write.
+      runtime["ensureRecordWritable"]();
+      await runtime.checkpoint();
+      f.replaceLedger(open());
+    }
+    save(a1, b2);
+    // A crash left this row behind the saved state, and recovery will drop it.
+    const { record, statement } = required(
+      f.ledger
+        .entries()
+        .find(({ record }) => record.type === "grant" && record.digest === digestOf(a1.document)),
+    );
+    f.ledger.append(record, a1.document.validFrom, statement);
+    f.replaceLedger(open());
+    expect(await start(a1)).toBeUndefined();
+    f.replaceLedger(open());
+    expect(await start(b2)).toBe(digestOf(b2.document));
   });
 });

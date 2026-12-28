@@ -434,7 +434,7 @@ export function savedVersionFailure(
   if (exact && current === mandate.id) return;
   if (mandate.version < floor) return "mandate version is below the saved version";
   if (saved && mandate.version === floor && (!exact || current !== undefined))
-    return "mandate version differs from the saved mandate";
+    return `different mandate at saved version ${floor}; use the saved mandate or a higher version`;
 }
 
 export type MatchedMandatePermission = { rule: MandateRule; withApproval: boolean };
