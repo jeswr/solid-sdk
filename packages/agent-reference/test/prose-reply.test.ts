@@ -371,9 +371,8 @@ async function controllersFixture() {
   const until = "2026-11-14T00:00:00Z";
   const runtime = await f.make({
     trust: await TrustStore.load(f.cast.trust.get(principal.name)),
-    mandateJws: await signMandate(
-      f.receiver.ownerKey,
-      mandateOf(
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...mandateOf(
         "two-controllers",
         [permit("use", operation.id, [purpose], [sender.party])],
         [
@@ -389,7 +388,8 @@ async function controllersFixture() {
         validFrom: f.now().toISOString(),
         validUntil: until,
       }),
-    ),
+      version: 2,
+    }),
     gates: {
       sink: f.trace.sink("receiver"),
       taskId: task,
@@ -902,15 +902,15 @@ it("refuses invocation content whose attached statement is not the admitted bind
   });
   const distribute = permit("distribute", operation.id, [purpose], [sender.party]);
   const runtime = await f.make({
-    mandateJws: await signMandate(
-      f.receiver.ownerKey,
-      mandateOf("publish-content", [distribute])({
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...mandateOf("publish-content", [distribute])({
         owner: principal.party,
         actor: principal.actor,
         validFrom: f.now().toISOString(),
         validUntil: "2026-12-01T00:00:00Z",
       }),
-    ),
+      version: 2,
+    }),
     handlers: [
       {
         ...f.handler,
