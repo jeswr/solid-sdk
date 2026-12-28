@@ -482,9 +482,11 @@ A claim says which level it is at.
 | 2. Independent | Two implementations by different teams, sharing no code, produce conforming traces against each other. |
 | 3. Deployed | In use between organizations, with real registers and real principals. |
 
-Everything in this family is at level 0 or 1 today. The explorer says so on every page.
-Level 1 shows what the design does. It does not show that independent implementations
-interoperate, and nothing here should be read as claiming that.
+Every claim in this family is at level 0 today. The reference implementation has published
+traces, with outline equality as partial engine evidence, and the opening section says why
+they do not yet support a claim at level 1. Level 1 would show what the design does. It would
+not show that independent implementations interoperate, and nothing here should be read as
+claiming that.
 
 ## 4. Making a claim
 
@@ -591,6 +593,8 @@ recommendations (CORE-C-6, CORE-K-5).
 
 ## Revisions of 24 December 2026
 
+- Section 3 said that everything in the family is at level 0 or 1. It now says level 0, as
+  the opening section does. No requirement changed.
 - Section 1 says which traces are checked, gate run by gate run, against CORE-C-1c,
   CORE-C-1d and CORE-C-3a, and which older recordings are not sound yet. No rule changes,
   and the draft number is unchanged.
