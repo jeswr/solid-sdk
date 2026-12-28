@@ -91,7 +91,9 @@
           "at": "reply",
           "what": "Declining the offer",
           "permitted": ["purpose-not-permitted", "not-authorised"],
-          "notShown": "The engine stopped the sharing for this reason and then declined. Nothing in the trace links the refusal to the action that was stopped.",
+          "notShown": {
+            "not-authorised": "The engine stopped the sharing for this reason and then declined. Nothing in the trace links the refusal to the action that was stopped."
+          },
           "why": "The same questions. The lender needs to know no more than that the purpose is not one the agent may share for, and neither code says what the mandate does allow."
         }
       ]
@@ -121,7 +123,9 @@
           "at": "reply",
           "what": "Declining the offer",
           "permitted": ["approval-denied", "limit-exceeded"],
-          "notShown": "The person said no to the sharing, and the agent then declined. Nothing in the trace links the refusal to the action that was stopped.",
+          "notShown": {
+            "approval-denied": "The person said no to the sharing, and the agent then declined. Nothing in the trace links the refusal to the action that was stopped."
+          },
           "why": "The same two questions. Neither code gives the limit itself."
         }
       ]

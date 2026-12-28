@@ -44,7 +44,7 @@ const HELD = {
   q1: question("q1", { result: "not established", reason: "approval-required" }),
   hold: decided("ask-principal", ["q1"], { reason: "approval-required" }),
   request: entry("request"),
-  reply: entry("reply"),
+  reply: entry("reply", { id: "approval-1" }),
   q2: question("q2", { reason: "approval-given" }),
   go: decided("go", ["q2"], { reason: "approval-given" }),
   action: entry("action", { id: "act-1" }),
@@ -56,6 +56,9 @@ const held = (change: Partial<Record<Step, Partial<CoreRecordEntry> | null>> = {
   (Object.keys(HELD) as Step[]).flatMap((step) =>
     change[step] === null ? [] : [{ ...HELD[step], ...change[step] }],
   );
+/** The same run a second time, with an approval of its own. */
+const again = (change: Parameters<typeof held>[0] = {}) =>
+  held({ ...change, reply: { id: "approval-2", ...change.reply } });
 /** The held run in another order. */
 const inOrder = (...steps: Step[]) => steps.map((step) => HELD[step]);
 /** One action that needs no approval. */
@@ -67,6 +70,17 @@ const plain = (n: string, more: Partial<CoreRecordEntry> = {}, activity = `act-$
 ];
 const denial = (more: Partial<CoreRecordEntry> = {}) =>
   decided("stop", [], { question: "May it go ahead?", reason: "approval-denied", ...more });
+/** A question and an outcome that state the same question and name nothing. */
+const direct = (n = "", more: Partial<CoreRecordEntry> = {}): Draft[] => [
+  entry("question", { question: `Is it current${n}?`, ...more }),
+  entry("outcome", { question: `Is it current${n}?`, result: "admit", ...more }),
+];
+/** Two releases and two actions of one subject, then results that name what is given. */
+const twoTaken = (...results: string[][]): Draft[] => [
+  ...plain("1").slice(0, 3),
+  ...plain("2").slice(0, 3),
+  ...results.map((names) => entry("result", { names })),
+];
 const refused = { q2: null, action: null, result: null } as const;
 
 const check = (drafts: readonly Draft[], ok = true) =>
@@ -80,7 +94,7 @@ const problems = (drafts: readonly Draft[]) => [
 ];
 
 describe("checkCoreRecord", () => {
-  it.each<[string, readonly Draft[]]>([
+  const complete: [string, readonly Draft[]][] = [
     ["held, approved, released, taken", held()],
     ["two actions of their own", [...plain("1"), ...plain("2", B)]],
     ["the same action twice, each with its own entries", [...plain("1"), ...plain("2")]],
@@ -94,13 +108,36 @@ describe("checkCoreRecord", () => {
         ...inOrder("q1", "hold", "request", "reply", "q2", "go", "action", "result").map((e) => ({
           ...e,
           ...B,
+          ...(e.kind === "reply" ? { id: "approval-2" } : {}),
         })),
         ...inOrder("reply", "q2", "go", "action", "result"),
       ],
     ],
     [
       "held twice, each with its own answer",
-      [...inOrder("q1", "hold", "request", "reply"), ...held()],
+      [...inOrder("q1", "hold", "request", "reply"), ...again()],
+    ],
+    ["two approved runs of one action, each with its own approval", [...held(), ...again()]],
+    ["a question and an outcome that state it directly", direct()],
+    ["two such pairs in turn", [...direct(), ...direct()]],
+    [
+      "two such pairs that ask different things",
+      ((a, b) => [a[0], b[0], b[1], a[1]] as Draft[])(direct(), direct(" enough")),
+    ],
+    [
+      "a held run whose outcomes state their questions directly",
+      held({
+        hold: { names: [], question: "May it go ahead?" },
+        go: { names: [], question: "May it go ahead?" },
+      }),
+    ],
+    ["an unnamed result before one that names the first action", twoTaken([], ["act-1"])],
+    ["an unnamed result before one that names the second action", twoTaken([], ["act-2"])],
+    ["two unnamed results", twoTaken([], [])],
+    ["two named results in the other order", twoTaken(["act-2"], ["act-1"])],
+    [
+      "two questions about two subjects under one name",
+      [question("q"), question("q", B), decided("admit", ["q"]), decided("admit", ["q"], B)],
     ],
     [
       "denied, with the one decision that a denial needs",
@@ -119,7 +156,8 @@ describe("checkCoreRecord", () => {
       held({ go: { result: "stop", reason: "expired" }, action: null, result: null }),
     ],
     ["a message admitted, with nothing done", [question("q"), decided("admit", ["q"])]],
-  ])("finds nothing wrong: %s", (_, drafts) => {
+  ];
+  it.each(complete)("finds nothing wrong: %s", (_, drafts) => {
     const { findings, clauses } = check(drafts);
     expect(findings).toEqual([]);
     expect(clauses).toMatchObject({ "CORE-R-1": "holds", "CORE-R-2": "holds" });
@@ -236,12 +274,59 @@ describe("checkCoreRecord", () => {
       inOrder("q1", "hold", "reply", "request", "q2", "go", "action", "result"),
       R1("hold-open", "reply-unmatched", "reply-missing"),
     ],
-    ["an action goes ahead over a no", held({ reply: { result: "deny" } }), R1("reply-missing")],
     [
-      "an action goes ahead after a timeout",
-      held({ reply: { result: "timeout" } }),
-      R1("reply-missing"),
+      "two runs of one action share one approval",
+      [...held(), ...again({ reply: { id: "approval-1" } })],
+      R1("approval-used"),
     ],
+    [
+      "runs of two actions share one approval",
+      [...held(), ...held().map((e) => ({ ...e, ...B }))],
+      R1("approval-used"),
+    ],
+    [
+      "an approval is used again after a denial with its identifier",
+      [...held({ ...refused, reply: { result: "deny" }, go: denial() }), ...held()],
+      R1("approval-used"),
+    ],
+    // After a no or a timeout, one decision alone.
+    ...(["deny", "timeout"] as const).flatMap((result): [string, readonly Draft[], string[]][] => {
+      const then = (go: Partial<CoreRecordEntry>, q2: Partial<CoreRecordEntry> | null = null) =>
+        held({ ...refused, reply: { result }, q2, go });
+      const broken = R1("denial-not-followed");
+      return [
+        [`an action goes ahead after ${result}`, held({ reply: { result } }), broken],
+        [
+          `a new check stops it after ${result}`,
+          then({ result: "stop", reason: "expired" }, { reason: "expired" }),
+          broken,
+        ],
+        [
+          `a new check gives approval-denied after ${result}`,
+          then({ result: "stop", reason: "approval-denied" }, { reason: "approval-denied" }),
+          broken,
+        ],
+        [
+          `a check is made beside the decision after ${result}`,
+          then(denial(), {}),
+          R1("outcome-missing"),
+        ],
+        [
+          `the stop after ${result} has another reason`,
+          then(denial({ reason: "expired" })),
+          broken,
+        ],
+        ...["go", "admit", "ask-more", "indeterminate"].map(
+          (outcome): [string, readonly Draft[], string[]] => [
+            `${outcome} stands alone after ${result}`,
+            then(denial({ result: outcome })),
+            outcome === "go"
+              ? [...broken, ...R1("action-missing"), ...E4("result-missing")]
+              : broken,
+          ],
+        ),
+      ];
+    }),
     [
       "a no is followed by another hold",
       [
@@ -249,7 +334,7 @@ describe("checkCoreRecord", () => {
         decided("ask-principal", ["q2"]),
         HELD.request,
       ],
-      R1("reply-missing", "hold-open"),
+      R1("denial-not-followed", "hold-open"),
     ],
     [
       "one answer serves two decisions",
@@ -311,6 +396,54 @@ describe("checkCoreRecord", () => {
       R1("outcome-without-question"),
     ],
     ["a question has no outcome", [question("q")], R1("outcome-missing")],
+    // An outcome that names no question states the one it rests on.
+    ...(
+      [
+        ["about another subject", B],
+        ["with another digest", { subject: { id: "A", digest: "sha-256:b" } }],
+        ["that asks something else", { question: "Is it large?" }],
+      ] as const
+    ).map(([what, more]): [string, readonly Draft[], string[]] => [
+      `an outcome states a question and the record has one ${what}`,
+      [{ ...direct()[0], ...more } as Draft, ...direct().slice(1)],
+      R1("outcome-without-question", "outcome-missing"),
+    ]),
+    [
+      "an outcome states a question that comes later",
+      direct().reverse(),
+      R1("outcome-without-question", "outcome-missing"),
+    ],
+    [
+      "an outcome states a question that was asked twice",
+      [...direct().slice(0, 1), ...direct()],
+      R1("outcome-without-question", "outcome-missing"),
+    ],
+    [
+      "two outcomes state one question",
+      [...direct(), ...direct().slice(1)],
+      R1("outcome-without-question"),
+    ],
+    [
+      "neither the question nor the outcome says what is asked",
+      direct("", { question: undefined }),
+      [...missing, ...R1("outcome-without-question", "outcome-missing")],
+    ],
+    // Named results come first, and the name of an action is not the name of a question.
+    [
+      "two results name one of two actions",
+      twoTaken(["act-1"], ["act-1"]),
+      [...R1("result-unmatched"), ...E4("result-missing")],
+    ],
+    [
+      "a result names an action that has the name of a question and states no question",
+      [
+        question("x"),
+        decided("go", ["x"]),
+        entry("action", { id: "x" }),
+        entry("result", { names: ["x"], question: undefined }),
+      ],
+      missing,
+    ],
     // CORE-R-2: one whole subject, and a question.
     [
       "an entry has the identifier of one thing and no digest",
@@ -375,6 +508,78 @@ describe("checkCoreRecord", () => {
     ],
   ])("finds when %s", (_, drafts, expected) => {
     expect(problems(drafts).sort()).toEqual([...new Set(expected)].sort());
+  });
+
+  const clausesOf = (drafts: readonly Draft[]) => [
+    ...new Set(check(drafts).findings.map(({ clause }) => clause)),
+  ];
+  /** The clauses broken by one change to one entry of a complete record. An entry that is cut off
+   * from the others breaks CORE-R-1. The entries of a release also break CORE-E-4. Where an outcome
+   * states its question only by naming the entry, cutting that link takes the question with it,
+   * unless an earlier question has the same name. */
+  function broken(drafts: readonly Draft[], index: number): [string, Draft[], string[]][] {
+    const own = drafts[index] as Draft;
+    const { kind, subject, names = [], result, reason } = own;
+    const named = kind === "outcome" && names.length > 0;
+    const isNamed =
+      kind === "question" &&
+      !drafts.slice(0, index).some((e) => e.id === own.id && e.subject?.id === subject?.id) &&
+      drafts.some((e) => e.kind === "outcome" && e.names?.includes(own.id ?? ""));
+    const release = kind === "action" || result === "go" || kind === "result";
+    const R = ["CORE-R-1"];
+    const E = release ? ["CORE-E-4"] : [];
+    const cut = [...R, ...E, ...(named || isNamed ? ["CORE-R-2"] : [])];
+    const change = (what: string, more: Partial<CoreRecordEntry>, clauses: string[]) =>
+      [what, [{ ...own, ...more }], clauses] as [string, Draft[], string[]];
+    return [
+      ...(["time", "rule", "configuration"] as const).map((field) =>
+        change(`without its ${field}`, { [field]: undefined }, ["CORE-R-2"]),
+      ),
+      change("with another identifier", { subject: { ...subject, id: "Z" } }, cut),
+      change("with another digest", { subject: { ...subject, digest: "sha-256:z" } }, cut),
+      ...(names.length
+        ? [
+            change(
+              "with names that are nowhere",
+              { names: ["nowhere"] },
+              named ? [...R, "CORE-R-2"] : [...R, ...E],
+            ),
+          ]
+        : []),
+      ...(kind === "reply"
+        ? [change("turned round", { result: result === "approve" ? "deny" : "approve" }, R)]
+        : []),
+      ...(reason === "approval-denied"
+        ? [change("for another reason", { reason: "expired" }, R)]
+        : []),
+      ["left out", [], kind === "result" ? E : cut.filter((c) => !named || c !== "CORE-R-2")],
+      ["written twice", [own, own], kind === "action" ? E : kind === "result" ? R : [...R, ...E]],
+    ];
+  }
+  it.each(complete)("finds each single change to a complete record: %s", (_, drafts) => {
+    drafts.forEach((own, index) => {
+      for (const [what, by, clauses] of broken(drafts, index))
+        expect(
+          clausesOf(drafts.toSpliced(index, 1, ...by)).sort(),
+          `${index + 1} ${own.kind} ${what}`,
+        ).toEqual([...clauses].sort());
+    });
+  });
+  it.each(complete)("finds when two linked entries change places: %s", (_, drafts) => {
+    // Neighbours are independent when they are about two subjects, are of one kind, or are the end
+    // of one action and the first question of the next.
+    const ended = (kind: EntryKind) => kind === "action" || kind === "result";
+    for (let i = 1; i < drafts.length; i++) {
+      const [a, b] = [drafts[i - 1], drafts[i]] as [Draft, Draft];
+      // A result that names no action may belong to an earlier one, so its place says nothing.
+      if (b.kind === "result" && !b.names?.length) continue;
+      const linked =
+        a.subject?.id === b.subject?.id &&
+        a.kind !== b.kind &&
+        !(b.kind === "question" && ended(a.kind));
+      const found = clausesOf(drafts.toSpliced(i - 1, 2, b, a));
+      expect(found.length > 0, `${i} ${a.kind}, ${b.kind}: ${found}`).toBe(linked);
+    }
   });
 
   it("accepts a question that an entry gives by naming its own earlier one", () => {
