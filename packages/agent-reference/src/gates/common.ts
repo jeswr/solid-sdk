@@ -176,6 +176,28 @@ export function addContentScope(
 }
 
 /**
+ * Scopes saved before each one said who added it. The one for the admitting delivery's task was
+ * that peer's: its purpose stays a limit, and the item's own terms decide (UNS-1).
+ */
+function withDeliveryOrigin({
+  admittingDelivery,
+  admittedPurpose,
+  contentAdmission,
+}: AdmittedFact): readonly ContentAdmissionScope[] {
+  const scopes = contentAdmission?.scopes ?? [];
+  if (contentAdmission?.origins || !admittingDelivery) return scopes;
+  const ofTask = scopes.filter(({ task }) => task === admittingDelivery.task);
+  if (ofTask.some(({ origin }) => origin)) return scopes;
+  const delivered =
+    ofTask.length === 1 ? ofTask[0] : ofTask.find(({ purpose }) => purpose === admittedPurpose);
+  return scopes.map((scope) => {
+    if (scope !== delivered) return scope;
+    const { purpose, ...rest } = scope;
+    return { ...rest, origin: "peer", ...(purpose ? { requestPurpose: purpose } : {}) };
+  });
+}
+
+/**
  * Every admission scope recorded for a content statement. The earlier single-scope shape
  * reads as one scope with the fact's admitted purpose; facts saved before content admission
  * was recorded fall back to the delivery that admitted them. A recorded `*` task is never a
@@ -183,7 +205,7 @@ export function addContentScope(
  */
 export function contentScopesOf(fact: AdmittedFact): readonly ContentAdmissionScope[] {
   const admission = fact.contentAdmission;
-  if (admission?.scopes) return admission.scopes.reduce(addContentScope, []);
+  if (admission?.scopes) return withDeliveryOrigin(fact).reduce(addContentScope, []);
   const { admittedPurpose, admittingDelivery } = fact;
   const purpose = {
     ...(admittingDelivery ? { origin: "peer" as const } : {}),
@@ -259,6 +281,8 @@ export interface AdmittedFact {
    */
   readonly contentAdmission?: {
     readonly scopes?: readonly ContentAdmissionScope[];
+    /** Each scope a peer's delivery added says so. Absent in state saved before that was kept. */
+    readonly origins?: true;
     readonly task?: Iri;
     readonly sourceSubject?: Iri;
   };

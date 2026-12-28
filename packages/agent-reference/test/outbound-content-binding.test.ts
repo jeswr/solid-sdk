@@ -13,6 +13,7 @@ import { ruleSchema } from "../src/derive/rules.js";
 import {
   type AdmittedFact,
   addContentScope,
+  type ContentAdmissionScope,
   contentScopesOf,
   MAX_PEER_CONTENT_SCOPES,
 } from "../src/gates/common.js";
@@ -688,6 +689,31 @@ describe.each([
     expect(result.outbound.map(({ message }) => message.content)).toEqual([[part]]);
   });
 
+  // UC-8 and UC-10 ask for a permission that names `share`. One that limits neither recipient nor
+  // purpose permits it for every recipient and purpose, so it covers this release.
+  it("is passed on when the issuer permits sharing without naming a recipient or purpose", async () => {
+    const f = await deliveredOnly(declared, (id) => ({
+      policy: {
+        id: `${id}#terms`,
+        permissions: [
+          permit("use", id, [purpose, otherPurpose]),
+          { action: "distribute", target: id },
+        ],
+      } as unknown as JsonObject,
+    }));
+    const held = await f.send(f.evidence);
+    expect(held).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const result = await f.runtime.submitApproval(
+      await f.cast.approval(
+        principal.name,
+        required(held.pendingApproval).actionDigest,
+        required(held.conversation),
+        "approve",
+      ),
+    );
+    expect(result.outbound.map(({ message }) => message.content)).toEqual([[part]]);
+  });
+
   it.each([
     ["the issuer permits only use", (id: string) => deliveredTerms(id, false), "not-authorised"],
     ["the item has no terms", () => undefined, "purpose-not-permitted"],
@@ -833,6 +859,7 @@ it("records a peer's delivery without the purpose the peer stated", async () => 
   expect(f.scopes()).toEqual([own, delivery]);
 });
 
+// Controls: a refused message never added a scope.
 it.each([
   "refuse",
   "indeterminate",
@@ -842,6 +869,7 @@ it.each([
   expect(f.scopes()).toEqual([own]);
 });
 
+// "deny" is a control: the principal's own scope was kept there before too.
 it.each([
   "approve",
   "deny",
@@ -879,6 +907,7 @@ it.each([
   expect(f.scopes()).toEqual(decision === "approve" ? [own, delivery] : [own]);
 });
 
+// The first limit is a control: only the last one, on a request's purpose, was not kept.
 it("bounds the deliveries kept for one statement and keeps the principal's own scopes", () => {
   let scopes = addContentScope([], own);
   for (let i = 0; i < MAX_PEER_CONTENT_SCOPES + 2; i++)
@@ -922,6 +951,43 @@ it("reads the purpose of a delivery saved in the earlier shapes only as a limit"
       contentAdmission: { task: sharedTaskId, sourceSubject: sender.party },
     }),
   ).toEqual([{ ...delivery, ...limit }]);
+});
+
+it("reads the untagged scopes saved with a delivery as that peer's delivery", () => {
+  const { origin: _origin, ...saved } = { ...delivery, purpose: otherPurpose };
+  const read = (scopes: ContentAdmissionScope[], admission: object = {}, task = sharedTaskId) =>
+    contentScopesOf({
+      admittingDelivery: { receipt: "urn:receipt:catalogue", task },
+      admittedPurpose: otherPurpose,
+      contentAdmission: { scopes, ...admission },
+    } as unknown as AdmittedFact);
+  const peers = { ...delivery, requestPurpose: otherPurpose };
+  expect(read([saved])).toEqual([peers]);
+  // Of several for the task, the delivery is the one with its purpose. The others stay.
+  expect(read([{ ...saved, purpose }, saved])).toEqual([{ ...saved, purpose }, peers]);
+  expect(read([saved], {}, "urn:task:other")).toEqual([saved]);
+  // State that says who added each scope is read as it is.
+  expect(read([saved, delivery])).toEqual([saved, delivery]);
+  expect(read([saved], { origins: true })).toEqual([saved]);
+});
+
+it("lets the item's own terms decide about a delivery saved without its origin", async () => {
+  for (const [terms, reason] of [
+    [() => undefined, "purpose-not-permitted"],
+    [(id: string) => deliveredTerms(id, false), "not-authorised"],
+  ] as const) {
+    const f = await deliveredOnly(purpose, terms);
+    f.runtime.close();
+    const { origin: _origin, ...saved } = { ...delivery, purpose };
+    saveLegacyAdmission(
+      f,
+      "urn:statement:catalogue",
+      { scopes: [saved] },
+      { receipt: "urn:receipt:catalogue", task: sharedTaskId },
+    );
+    const runtime = await f.make();
+    refused(await f.send(f.evidence, { agent: runtime }), reason, runtime);
+  }
 });
 
 it("refuses a statement that expires while the record mirror flushes the staged release", async () => {
@@ -1065,6 +1131,7 @@ it("rechecks the inputs of a derived statement at release", async () => {
   refused(await f.send(f.admitted), "source-not-authoritative", f.runtime);
 });
 
+// "just before" is a control.
 it.each([
   ["just before", 999],
   ["when", 1000],

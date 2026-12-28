@@ -3245,6 +3245,7 @@ export class InboundGate {
           scopes: need.deferContentScope
             ? this.priorContentScopes(c)
             : this.contentScopes(c, subject, need),
+          origins: true,
         },
       }),
       statement: c as JsonObject,
@@ -3332,7 +3333,8 @@ export class InboundGate {
     const { memory } = this.deps;
     const fact = memory.facts.get(id);
     if (fact?.digest !== digest) return;
-    const contentAdmission = { scopes: addContentScope(contentScopesOf(fact), scope) };
+    const scopes = addContentScope(contentScopesOf(fact), scope);
+    const contentAdmission = { scopes, origins: true as const };
     const admitted = { ...fact, contentAdmission };
     const certified = this.certifiedAt.get(fact);
     if (certified) this.certifiedAt.set(admitted, certified);
