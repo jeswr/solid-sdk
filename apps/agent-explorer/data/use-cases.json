@@ -5808,7 +5808,7 @@
     },
     {
      "path": "approval-for-another-action",
-     "label": "The agent presents the approved change with another command",
+     "label": "The operations team's signed answer about one change arrives while another change waits",
      "status": "runs",
      "configuration": "baseline",
      "scenario": "change-approval--approval-for-another-action",
