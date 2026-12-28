@@ -548,8 +548,18 @@ describe("a chain that does not verify", () => {
       2,
     ],
     ["that cannot be read", unreadable, true, 2],
-    ["by the anchor that is not signed with its accepted key", () => signed(0, "stranger"), true, 0],
-    ["by an anchor with no accepted key", () => undecided(editableChain(() => undefined)), false, 0],
+    [
+      "by the anchor that is not signed with its accepted key",
+      () => signed(0, "stranger"),
+      true,
+      0,
+    ],
+    [
+      "by an anchor with no accepted key",
+      () => undecided(editableChain(() => undefined)),
+      false,
+      0,
+    ],
     [
       "by an anchor with no accepted key, signed with another",
       () => undecided(signed(0, "stranger")),
