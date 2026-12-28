@@ -10564,13 +10564,15 @@
         "1": "The tenant’s agent checks the tenant’s own report.",
         "2": "The tenant’s agent sends the signed report.",
         "3": "The landlord’s agent admits the report.",
-        "4": "The landlord’s agent writes an answer in plain words. It has read the tenant’s text, so the gate holds the answer.",
-        "5": "The landlord reads the exact answer and decides.",
-        "6": "The tenant’s agent receives the answer as text, not as fact."
+        "4": "The tenant’s agent sends the report again as a reminder.",
+        "5": "The landlord’s agent admits the reminder.",
+        "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
+        "7": "The landlord reads the exact answer and decides.",
+        "8": "The tenant’s agent receives the answer as text, not as fact."
       }
     },
     "configuration": "repair-reply-local",
-    "events": 71
+    "events": 98
   },
   {
     "file": "repair-reply--answer-declined--baseline.json",
@@ -10581,13 +10583,15 @@
         "1": "The tenant’s agent checks the tenant’s own report.",
         "2": "The tenant’s agent sends the signed report.",
         "3": "The landlord’s agent admits the report.",
-        "4": "The landlord’s agent writes an answer in plain words. It has read the tenant’s text, so the gate holds the answer.",
-        "5": "The landlord reads the exact answer and decides.",
-        "6": "The tenant’s agent receives the answer as text, not as fact."
+        "4": "The tenant’s agent sends the report again as a reminder.",
+        "5": "The landlord’s agent admits the reminder.",
+        "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
+        "7": "The landlord reads the exact answer and decides.",
+        "8": "The tenant’s agent receives the answer as text, not as fact."
       }
     },
     "configuration": "repair-reply-local",
-    "events": 47
+    "events": 72
   },
   {
     "file": "payment-over-task-budget--baseline.json",

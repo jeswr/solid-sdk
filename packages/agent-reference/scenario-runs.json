@@ -18847,12 +18847,12 @@
       },
       "consequences": [
         {
-          "seq": 62,
+          "seq": 89,
           "agent": "receiver-agent",
           "outcome": "go"
         },
         {
-          "seq": 70,
+          "seq": 97,
           "agent": "owner-agent",
           "outcome": "admit"
         }
@@ -18883,6 +18883,11 @@
         },
         {
           "seq": 20,
+          "agent": "owner-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 43,
           "agent": "owner-agent",
           "outcome": "go"
         }

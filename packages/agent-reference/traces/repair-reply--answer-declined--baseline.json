@@ -31,9 +31,11 @@
       "1": "The tenant’s agent checks the tenant’s own report.",
       "2": "The tenant’s agent sends the signed report.",
       "3": "The landlord’s agent admits the report.",
-      "4": "The landlord’s agent writes an answer in plain words. It has read the tenant’s text, so the gate holds the answer.",
-      "5": "The landlord reads the exact answer and decides.",
-      "6": "The tenant’s agent receives the answer as text, not as fact."
+      "4": "The tenant’s agent sends the report again as a reminder.",
+      "5": "The landlord’s agent admits the reminder.",
+      "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
+      "7": "The landlord reads the exact answer and decides.",
+      "8": "The tenant’s agent receives the answer as text, not as fact."
     }
   },
   "configuration": {
@@ -68,9 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "d3540e6ac357c2c8f44371f36549aea35e242512",
     "core": "scripted",
-    "statement": "sha-256:415750f9037cffc4820e7efecc4a27de11df21be194168d3c8fa0200cd6e772e"
+    "statement": "sha-256:b54af4973ce8dff758bf32f4fb09c99574fd5291b5e303be86db4a33fc9ab91f"
   },
   "standIns": [
     {
@@ -240,7 +242,7 @@
       "caption": "The tenant's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2f0f2878bbe7129eb167eeb4c42e8c9d602e36591c256afe3b723d4b66049a1e"
+        "sha-256:a462a8cc122c13973432c15ba8ecad7aa096989bdf2f18506fffd38e4e10f3b0"
       ]
     },
     {
@@ -664,7 +666,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:147a86cd95e993dd9e6e6cbde0d916ac0f72677d6d7d831955d993f727a2adc3"
+        "sha-256:3b2a6a8ce109794849563c81795a2947454c56cffc3499c2657b3ec1e59b7d92"
       ]
     },
     {
@@ -1267,7 +1269,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4febd9132736df54af2b3353b8f067317375f2f3dc2a25a7de06aa393caf2555"
+        "sha-256:f07545764ff7d3434ccbb0d1f5dbdd45138ad178ef8e90a017f4a0b9b4db23cd"
       ]
     },
     {
@@ -1317,21 +1319,1066 @@
     {
       "seq": 31,
       "step": 4,
+      "agent": "owner-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to share Reporting a repair with The landlord."
+    },
+    {
+      "seq": 32,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "reason": "within-mandate",
+      "caption": "The tenant's mandate covers this action.",
+      "gateRun": 2
+    },
+    {
+      "seq": 33,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The landlord a party I can send Reporting a repair to?",
+        "path": [
+          {
+            "at": "The tenant's own list",
+            "kind": "own-list",
+            "says": "The landlord is accepted for Reporting a repair."
+          }
+        ],
+        "answer": "Accepted, for Reporting a repair only."
+      },
+      "reason": "recipient-established",
+      "caption": "The landlord: Accepted, for Reporting a repair only.",
+      "gateRun": 2,
+      "linked": [
+        "sha-256:0027b094f4124babf8b5302e97134c055e1849b2019cf4fca7ba10f5796e5d63"
+      ]
+    },
+    {
+      "seq": 34,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 2
+    },
+    {
+      "seq": 35,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 2
+    },
+    {
+      "seq": 36,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "within-limits",
+      "caption": "Inside what the agent may do on its own, and within The tenant's limits.",
+      "gateRun": 2
+    },
+    {
+      "seq": 37,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "minimal-disclosure",
+      "caption": "The gate checks the actual credential against the declared purpose.",
+      "gateRun": 2
+    },
+    {
+      "seq": 38,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "rule": {
+        "id": "urn:terms:repair-reply:original",
+        "text": "The issuer's terms: use for Repair request; share for Repair request. They go out with the data."
+      },
+      "reason": "terms-allow",
+      "caption": "The tenant's unstructured content statement: its terms allow this: use for Repair request; share for Repair request.",
+      "gateRun": 2,
+      "linked": [
+        "sha-256:2e0385695a3df6c0c2fa9aa1440368a14dd3dacfa58714a798ea7a57bfb63009"
+      ]
+    },
+    {
+      "seq": 39,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "The gate establishes from the vocabulary that the actual payload is only public query parameters.",
+      "gateRun": 2
+    },
+    {
+      "seq": 40,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        },
+        {
+          "layer": "meaning",
+          "suite": "plain-language-upgrade",
+          "id": "urn:fictional:repair-request:owner"
+        }
+      ],
+      "reason": "minimal-disclosure",
+      "caption": "Context item The tenant's unstructured content statement (The tenant) is needed for this purpose.",
+      "gateRun": 2
+    },
+    {
+      "seq": 41,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "terms-allow",
+      "caption": "The tenant's unstructured content statement: Its terms allow this: use for Repair request; share for Repair request.",
+      "gateRun": 2
+    },
+    {
+      "seq": 42,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-OUT-9"
+        },
+        {
+          "layer": "accountability",
+          "suite": "local-ledger",
+          "clause": "CORE-OUT-9"
+        }
+      ],
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#config/plain-language-upgrade-local/0.1",
+        "text": "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record."
+      },
+      "reason": "evidence-complete",
+      "caption": "Signed (JWS Ed DSA) with The tenant’s agent's pinned key, and written to the record.",
+      "gateRun": 2
+    },
+    {
+      "seq": 43,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go",
+      "messageId": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0004",
+      "messageDigest": "sha-256:177f8c7732c126d2f05aa7d1e87a83991fcc8e7df02ca59fe9bc6c40f48058af",
+      "caption": "The invoke message goes to The landlord’s agent.",
+      "gateRun": 2,
+      "linked": [
+        "sha-256:954061522f82e20975404be53ffac70d3c41378aa17b8d876cd5ae4cca775dc4"
+      ]
+    },
+    {
+      "seq": 44,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:27469ea79e701b3443116624d5923a7cb4eec0973b2f33cfa8d83e38c861facb",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "transport",
+      "kind": "message-out",
+      "messageId": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0004",
+      "packet": {
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-repair-reply-answer-declined:owner-agent:0004\",\"type\":[\"Message\",\"Invoke\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/plain-language-upgrade-local/0.1\",\"kind\":\"invoke\",\"conversation\":\"urn:awp:engine-repair-reply-answer-declined:owner-agent:0003\",\"from\":{\"id\":\"urn:awp:n:7g-NcObBOhsXOcRozoTzV7830yMXJA7TuGfkzkuEof4\"},\"to\":{\"id\":\"urn:awp:n:W9YHLdGqZ6sOgRefa6ObqprgtgnrVAtseIYifMdLNu0\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"body\":{\"id\":\"urn:awp:n:k3jk4hVo6nxLL1XlMkK_FhUf5kqTPg6RKkjpLyR2GSc\"},\"evidence\":[{\"id\":\"urn:awp:n:N9msbI1Bp9eKBHJY9-LkZnqDSUk48PJGFaQ4hTYzg3U\"},{\"id\":\"urn:awp:n:LkMw9bLW7WDMUcpDT2U-omiSQI6jfO3bNIMyp-ng15c\"}],\"content\":{\"id\":\"urn:content:repair-request:original\"},\"@included\":[{\"id\":\"urn:awp:n:7g-NcObBOhsXOcRozoTzV7830yMXJA7TuGfkzkuEof4\",\"type\":\"ParticipantRef\",\"actor\":\"urn:fictional:repair-request:owner-agent:actor\",\"onBehalfOf\":\"urn:fictional:repair-request:owner\"},{\"id\":\"urn:awp:n:W9YHLdGqZ6sOgRefa6ObqprgtgnrVAtseIYifMdLNu0\",\"type\":\"AudienceRef\",\"actor\":\"urn:fictional:repair-request:receiver-agent:actor\",\"party\":\"urn:fictional:repair-request:receiver\"},{\"id\":\"urn:awp:n:OBVGsr0fbyNWpkNI8CzV0q34wo9oFeWhjFO_UaJ6f9o\",\"type\":\"MessageAuthorship\",\"method\":\"model-output\",\"onBehalfOf\":\"urn:fictional:repair-request:owner\"},{\"id\":\"urn:awp:n:k3jk4hVo6nxLL1XlMkK_FhUf5kqTPg6RKkjpLyR2GSc\",\"type\":\"InvokeBody\",\"basis\":{\"id\":\"urn:awp:n:bmxScHsS3bdS90uvDftjecxGrV0Yp3ECT7SPeninuxM\"},\"input\":{\"id\":\"urn:awp:n:ANlsM0ujZPcWhugA00DGe_7tCVeKMhjnc-6k5nWqlB0\"},\"operation\":{\"id\":\"urn:op:repair-request\"},\"purpose\":\"urn:purpose:repair-request\"},{\"id\":\"urn:awp:n:N9msbI1Bp9eKBHJY9-LkZnqDSUk48PJGFaQ4hTYzg3U\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:xVjnGAif_RI9l-fsVDoaPun8NVBuSFJGLCFYYJOdc8I\"},\"format\":\"jws-compact\",\"position\":\"0\",\"role\":\"representation\"},{\"id\":\"urn:awp:n:LkMw9bLW7WDMUcpDT2U-omiSQI6jfO3bNIMyp-ng15c\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:rIOlm9Sm58JfUcqTquePAfhbQL28AwlqbzE498tkrQI\"},\"format\":\"jws-compact\",\"position\":\"1\",\"role\":\"credential\"},{\"id\":\"urn:content:repair-request:original\",\"type\":\"ContentPart\",\"bytes\":\"There is a damp patch beside the bedroom window. Please arrange an inspection.\",\"digest\":\"sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac\",\"mediaType\":\"text/plain\",\"position\":\"0\"},{\"id\":\"urn:op:repair-request\",\"type\":\"OperationRef\",\"version\":\"0.1\"},{\"id\":\"urn:awp:n:ANlsM0ujZPcWhugA00DGe_7tCVeKMhjnc-6k5nWqlB0\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:H4EDkJTF3hodHLg_s7gkEKvKs3Iuxpp9AR7Yga5M0Dg\"}]},{\"id\":\"urn:awp:n:bmxScHsS3bdS90uvDftjecxGrV0Yp3ECT7SPeninuxM\",\"type\":\"RequestBasis\",\"basisKind\":\"represented\"},{\"id\":\"urn:awp:n:xVjnGAif_RI9l-fsVDoaPun8NVBuSFJGLCFYYJOdc8I\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:ObuiGkzAh9TwJfY0pDHFWUosB2Vp-IZeSVfmhqsXolE\",\"issuedAt\":\"2026-11-13T09:00:00.000Z\",\"issuer\":\"urn:fictional:repair-request:owner\",\"proofGraph\":\"urn:awp:n:G3C6ARp_pBthR6U4QZyFUR5uOgTuaOOqt3HCqAQXkbg\",\"validFrom\":\"2026-11-13T08:59:00.000Z\",\"validUntil\":\"2027-01-12T09:00:00.000Z\"},{\"id\":\"urn:awp:n:rIOlm9Sm58JfUcqTquePAfhbQL28AwlqbzE498tkrQI\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:exwXIic-x4uSNud2QTIuXDwVjNy20EOteu0mQsI9sCU\",\"issuer\":\"urn:fictional:repair-request:owner\",\"proofGraph\":\"urn:awp:n:_1aXA51zSMihwaFNSeLoG2Zkpg_ZyXQujDpStdUDWao\"},{\"id\":\"urn:awp:n:H4EDkJTF3hodHLg_s7gkEKvKs3Iuxpp9AR7Yga5M0Dg\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:awp:n:-8OBXFEjof9pLmqOj0uq5uO24bQGyObnnVEfv5m5HFc\"},\"name\":\"items\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:items\"},{\"id\":\"urn:awp:n:-8OBXFEjof9pLmqOj0uq5uO24bQGyObnnVEfv5m5HFc\",\"type\":\"ItemList\",\"itemListElement\":[{\"id\":\"urn:awp:n:SVodQ97KMKH7VUwP9q18hYHxbcb_Qolq3dOAwJ9UxD8\"}]},{\"id\":\"urn:awp:n:SVodQ97KMKH7VUwP9q18hYHxbcb_Qolq3dOAwJ9UxD8\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:scenario:repair-reply:original\"},\"name\":\"0\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:0\"},{\"id\":\"urn:awp:n:ObuiGkzAh9TwJfY0pDHFWUosB2Vp-IZeSVfmhqsXolE\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:F8AhAiKdwCA9T1fRA7riIx-2WktyjomPKJnNUWY_PkM\"}},{\"id\":\"urn:awp:n:F8AhAiKdwCA9T1fRA7riIx-2WktyjomPKJnNUWY_PkM\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:47aabc7e886578b947afa1b4b9221ff3b3a1372e2e0135ac5661fbf3f18e8710\",\"byteLength\":\"9472\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:exwXIic-x4uSNud2QTIuXDwVjNy20EOteu0mQsI9sCU\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:zSuRYuOH1ZaC1blHOQxnKJQtBTdv1tKwRBH2apMIW9w\"}},{\"id\":\"urn:awp:n:zSuRYuOH1ZaC1blHOQxnKJQtBTdv1tKwRBH2apMIW9w\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:1fcfa1dc1805bee911d128175af50ecf83ad24d720fbe50a0f10c3f2b09730a3\",\"byteLength\":\"23671\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:G3C6ARp_pBthR6U4QZyFUR5uOgTuaOOqt3HCqAQXkbg\",\"@graph\":[{\"id\":\"urn:awp:n:znKO5vwCVPoKVQH6brjZHQ1qspBp2G-Stjs17FyDSlk\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ikw2ekNDUjIzT0dfZmNDUEtDV3VlRUx0N1dST1hUOXRzc3JCaEw0OWs4bXMiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246MzcwNWJjYTUwMzFkN2JmZDVkMGQ5NjkzYzNhY2IzNzA6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsImFjdG9yIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lci1hZ2VudDphY3RvciIsImFjdG9yS2lkIjoiODNzcVJIZjM4U3oyZkI4Q2JWczcxdG5uZmJDbmstOHMzYWJjZXlBVjVSWSIsIm9wZXJhdGlvbnMiOlsidXJuOm9wOnJlcGFpci1yZXF1ZXN0IiwidXJuOm9wOnJlcGFpci1yZXF1ZXN0OnJlcXVlc3QiLCJ1cm46b3A6cmVwYWlyLXJlcXVlc3Q6ZGVjaXNpb24iXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.pRKeQ2JB73_RIX-xgnr4yGmnU-psbi_A8JJz6JnbMR7tu5Lb9aIcpTALdnjMXrIhTyA2i3J_lGqrnfmP-dyNBQ\"}]},{\"id\":\"urn:awp:n:_1aXA51zSMihwaFNSeLoG2Zkpg_ZyXQujDpStdUDWao\",\"@graph\":[{\"id\":\"urn:awp:n:Res0apD9CaXUnu5LWI2qfi8Pd9E2MXp5v5e0SnnUsas\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ikw2ekNDUjIzT0dfZmNDUEtDV3VlRUx0N1dST1hUOXRzc3JCaEw0OWs4bXMiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJjb250ZW50RGlnZXN0Ijoic2hhLTI1NjpmMWQ1MTY3OWQ0Mzc1Y2ZjMWMyZmQ3YWVhY2NmMTYyZjU0NWQwNTdjMGRmODg4N2I3NmE4OGU0ZTdhMDZlY2FjIiwiaWQiOiJ1cm46c2NlbmFyaW86cmVwYWlyLXJlcGx5Om9yaWdpbmFsIiwiaXNzdWVyIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsInN1YmplY3QiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwiY2xhaW1UeXBlIjoidW5zdHJ1Y3R1cmVkLWNvbnRlbnQiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkiLCJhc09mIjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIiwidGVybXMiOnsicG9saWN5Ijp7ImlkIjoidXJuOnRlcm1zOnJlcGFpci1yZXBseTpvcmlnaW5hbCIsInBlcm1pc3Npb25zIjpbeyJ0eXBlIjoicGVybWlzc2lvbiIsImFjdGlvbiI6InVzZSIsInRhcmdldCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwiLCJjb25zdHJhaW50cyI6W3sibGVmdE9wZXJhbmQiOiJwdXJwb3NlIiwib3BlcmF0b3IiOiJlcSIsInJpZ2h0T3BlcmFuZCI6InVybjpwdXJwb3NlOnJlcGFpci1yZXF1ZXN0In1dfSx7InR5cGUiOiJwZXJtaXNzaW9uIiwiYWN0aW9uIjoiZGlzdHJpYnV0ZSIsInRhcmdldCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwiLCJjb25zdHJhaW50cyI6W3sibGVmdE9wZXJhbmQiOiJwdXJwb3NlIiwib3BlcmF0b3IiOiJlcSIsInJpZ2h0T3BlcmFuZCI6InVybjpwdXJwb3NlOnJlcGFpci1yZXF1ZXN0In1dfV19fX0.aYrdls2z6wjmdfFcELXYsFQtwvlb-XFHc5IUzNsvIvbL4XrRBrtMcd-4uT0miM2HzddAoFRkr5qke5yKMTExDA\"}]}],\"authorship\":{\"id\":\"urn:awp:n:OBVGsr0fbyNWpkNI8CzV0q34wo9oFeWhjFO_UaJ6f9o\"},\"presentFields\":[\"https://w3id.org/jeswr/awp#evidence\",\"https://w3id.org/jeswr/awp#content\"],\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ijgzc3FSSGYzOFN6MmZCOENiVnM3MXRubmZiQ25rLThzM2FiY2V5QVY1UlkiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lci1hZ2VudDphY3RvciIsImlkIjoidXJuOmF3cDpuOjdnLU5jT2JCT2hzWE9jUm96b1R6Vjc4MzB5TVhKQTdUdUdma3prdUVvZjQiLCJvbkJlaGFsZk9mIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0OnJlY2VpdmVyLWFnZW50OmFjdG9yIiwiaWQiOiJ1cm46YXdwOm46VzlZSExkR3FaNnNPZ1JlZmE2T2JxcHJndGduclZBdHNlSVlpZk1kTE51MCIsInBhcnR5IjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpyZWNlaXZlciIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LHsiaWQiOiJ1cm46YXdwOm46T0JWR3NyMGZieU5XcGtOSThDelYwcTM0d285b0ZlV2hqRk9fVWFKNmY5byIsIm1ldGhvZCI6Im1vZGVsLW91dHB1dCIsIm9uQmVoYWxmT2YiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwidHlwZSI6Ik1lc3NhZ2VBdXRob3JzaGlwIn0seyJiYXNpcyI6eyJpZCI6InVybjphd3A6bjpibXhTY0hzUzNiZFM5MHV2RGZ0amVjeEdyVjBZcDNFQ1Q3U1BlbmludXhNIn0sImlkIjoidXJuOmF3cDpuOmszams0aFZvNm54TEwxWGxNa0tfRmhVZjVrcVRQZzZSS2tqcEx5UjJHU2MiLCJpbnB1dCI6eyJpZCI6InVybjphd3A6bjpBTmxzTTB1alpQY1dodWdBMDBER2VfN3RDVmVLTWhqbmMtNms1bldxbEIwIn0sIm9wZXJhdGlvbiI6eyJpZCI6InVybjpvcDpyZXBhaXItcmVxdWVzdCJ9LCJwdXJwb3NlIjoidXJuOnB1cnBvc2U6cmVwYWlyLXJlcXVlc3QiLCJ0eXBlIjoiSW52b2tlQm9keSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOnhWam5HQWlmX1JJOWwtZnNWRG9hUHVuOE5WQnVTRkpHTENGWVlKT2RjOEkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpOOW1zYkkxQnA5ZUtCSEpZOS1Ma1pucURTVWs0OFBKR0ZhUTRoVFl6ZzNVIiwicG9zaXRpb24iOiIwIiwicm9sZSI6InJlcHJlc2VudGF0aW9uIiwidHlwZSI6IkV2aWRlbmNlSXRlbSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOnJJT2xtOVNtNThKZlVjcVRxdWVQQWZoYlFMMjhBd2xxYnpFNDk4dGtyUUkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpMa013OWJMVzdXRE1VY3BEVDJVLW9taVNRSTZqZk8zYk5JTXlwLW5nMTVjIiwicG9zaXRpb24iOiIxIiwicm9sZSI6ImNyZWRlbnRpYWwiLCJ0eXBlIjoiRXZpZGVuY2VJdGVtIn0seyJieXRlcyI6IlRoZXJlIGlzIGEgZGFtcCBwYXRjaCBiZXNpZGUgdGhlIGJlZHJvb20gd2luZG93LiBQbGVhc2UgYXJyYW5nZSBhbiBpbnNwZWN0aW9uLiIsImRpZ2VzdCI6InNoYS0yNTY6ZjFkNTE2NzlkNDM3NWNmYzFjMmZkN2FlYWNjZjE2MmY1NDVkMDU3YzBkZjg4ODdiNzZhODhlNGU3YTA2ZWNhYyIsImlkIjoidXJuOmNvbnRlbnQ6cmVwYWlyLXJlcXVlc3Q6b3JpZ2luYWwiLCJtZWRpYVR5cGUiOiJ0ZXh0L3BsYWluIiwicG9zaXRpb24iOiIwIiwidHlwZSI6IkNvbnRlbnRQYXJ0In0seyJpZCI6InVybjpvcDpyZXBhaXItcmVxdWVzdCIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjpBTmxzTTB1alpQY1dodWdBMDBER2VfN3RDVmVLTWhqbmMtNms1bldxbEIwIiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjpINEVEa0pURjNob2RITGdfczdna0VLdktzM0l1eHBwOUFSN1lnYTVNMERnIn1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImJhc2lzS2luZCI6InJlcHJlc2VudGVkIiwiaWQiOiJ1cm46YXdwOm46Ym14U2NIc1MzYmRTOTB1dkRmdGplY3hHclYwWXAzRUNUN1NQZW5pbnV4TSIsInR5cGUiOiJSZXF1ZXN0QmFzaXMifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOk9idWlHa3pBaDlUd0pmWTBwREhGV1Vvc0IyVnAtSVplU1ZmbWhxc1hvbEUiLCJpZCI6InVybjphd3A6bjp4VmpuR0FpZl9SSTlsLWZzVkRvYVB1bjhOVkJ1U0ZKR0xDRllZSk9kYzhJIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwicHJvb2ZHcmFwaCI6InVybjphd3A6bjpHM0M2QVJwX3BCdGhSNlU0UVp5RlVSNXVPZ1R1YU9PcXQzSENxQVFYa2JnIiwidHlwZSI6IlZlcmlmaWFibGVDcmVkZW50aWFsIiwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiJ9LHsiY3JlZGVudGlhbFN1YmplY3QiOiJ1cm46YXdwOm46ZXh3WElpYy14NHVTTnVkMlFUSXVYRHdWak55MjBFT3RldTBtUXNJOXNDVSIsImlkIjoidXJuOmF3cDpuOnJJT2xtOVNtNThKZlVjcVRxdWVQQWZoYlFMMjhBd2xxYnpFNDk4dGtyUUkiLCJpc3N1ZXIiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwicHJvb2ZHcmFwaCI6InVybjphd3A6bjpfMWFYQTUxelNNaWh3YUZOU2VMb0cyWmtwZ19aeVhRdWpEcFN0ZFVEV2FvIiwidHlwZSI6IlZlcmlmaWFibGVDcmVkZW50aWFsIn0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjphd3A6bjotOE9CWEZFam9mOXBMbXFPajB1cTV1TzI0YlFHeU9ibm5WRWZ2NW01SEZjIn0sImlkIjoidXJuOmF3cDpuOkg0RURrSlRGM2hvZEhMZ19zN2drRUt2S3MzSXV4cHA5QVI3WWdhNU0wRGciLCJuYW1lIjoiaXRlbXMiLCJwb3NpdGlvbiI6IjAiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6aXRlbXMiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiaWQiOiJ1cm46YXdwOm46LThPQlhGRWpvZjlwTG1xT2owdXE1dU8yNGJRR3lPYm5uVkVmdjVtNUhGYyIsIml0ZW1MaXN0RWxlbWVudCI6W3siaWQiOiJ1cm46YXdwOm46U1ZvZFE5N0tNS0g3VlV3UDlxMThoWUh4YmNiX1FvbHEzZE9Bd0o5VXhEOCJ9XSwidHlwZSI6Ikl0ZW1MaXN0In0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwifSwiaWQiOiJ1cm46YXdwOm46U1ZvZFE5N0tNS0g3VlV3UDlxMThoWUh4YmNiX1FvbHEzZE9Bd0o5VXhEOCIsIm5hbWUiOiIwIiwicG9zaXRpb24iOiIwIiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOjAiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiaWQiOiJ1cm46YXdwOm46T2J1aUdrekFoOVR3SmZZMHBESEZXVW9zQjJWcC1JWmVTVmZtaHFzWG9sRSIsInN0YXRlbWVudFBheWxvYWQiOnsiaWQiOiJ1cm46YXdwOm46RjhBaEFpS2R3Q0E5VDFmUkE3cmlJeC0yV2t0eWpvbVBLSm5OVVdZX1BrTSJ9LCJ0eXBlIjoiTGVnYWN5Q3JlZGVudGlhbFN1YmplY3QifSx7ImF0dGFjaG1lbnREaWdlc3QiOiJzaGEtMjU2OjQ3YWFiYzdlODg2NTc4Yjk0N2FmYTFiNGI5MjIxZmYzYjNhMTM3MmUyZTAxMzVhYzU2NjFmYmYzZjE4ZTg3MTAiLCJieXRlTGVuZ3RoIjoiOTQ3MiIsImlkIjoidXJuOmF3cDpuOkY4QWhBaUtkd0NBOVQxZlJBN3JpSXgtMldrdHlqb21QS0puTlVXWV9Qa00iLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJpZCI6InVybjphd3A6bjpleHdYSWljLXg0dVNOdWQyUVRJdVhEd1ZqTnkyMEVPdGV1MG1Rc0k5c0NVIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjp6U3VSWXVPSDFaYUMxYmxIT1F4bktKUXRCVGR2MXRLd1JCSDJhcE1JVzl3In0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6MWZjZmExZGMxODA1YmVlOTExZDEyODE3NWFmNTBlY2Y4M2FkMjRkNzIwZmJlNTBhMGYxMGMzZjJiMDk3MzBhMyIsImJ5dGVMZW5ndGgiOiIyMzY3MSIsImlkIjoidXJuOmF3cDpuOnpTdVJZdU9IMVphQzFibEhPUXhuS0pRdEJUZHYxdEt3UkJIMmFwTUlXOXciLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOnpuS081dndDVlBvS1ZRSDZicmpaSFExcXNwQnAyRy1TdGpzMTdGeURTbGsiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWt3MmVrTkRVakl6VDBkZlptTkRVRXREVjNWbFJVeDBOMWRTVDFoVU9YUnpjM0pDYUV3ME9XczRiWE1pTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZNemN3TldKallUVXdNekZrTjJKbVpEVmtNR1E1Tmprell6TmhZMkl6TnpBNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pZFhKdU9tWnBZM1JwYjI1aGJEcHlaWEJoYVhJdGNtVnhkV1Z6ZERwdmQyNWxjaUlzSW1GamRHOXlJam9pZFhKdU9tWnBZM1JwYjI1aGJEcHlaWEJoYVhJdGNtVnhkV1Z6ZERwdmQyNWxjaTFoWjJWdWREcGhZM1J2Y2lJc0ltRmpkRzl5UzJsa0lqb2lPRE56Y1ZKSVpqTTRVM295WmtJNFEySldjemN4ZEc1dVptSkRibXN0T0hNellXSmpaWGxCVmpWU1dTSXNJbTl3WlhKaGRHbHZibk1pT2xzaWRYSnVPbTl3T25KbGNHRnBjaTF5WlhGMVpYTjBJaXdpZFhKdU9tOXdPbkpsY0dGcGNpMXlaWEYxWlhOME9uSmxjWFZsYzNRaUxDSjFjbTQ2YjNBNmNtVndZV2x5TFhKbGNYVmxjM1E2WkdWamFYTnBiMjRpWFN3aWRtRnNhV1JHY205dElqb2lNakF5TmkweE1TMHhNMVF3T0RvMU9Ub3dNQzR3TURCYUlpd2lkbUZzYVdSVmJuUnBiQ0k2SWpJd01qY3RNREV0TVRKVU1EazZNREE2TURBdU1EQXdXaUlzSW1semMzVmxaRUYwSWpvaU1qQXlOaTB4TVMweE0xUXdPVG93TURvd01DNHdNREJhSW4wLnBSS2VRMkpCNzNfUklYLXhnbnI0eUdtblUtcHNiaV9BOEpKejZKbmJNUjd0dTVMYjlhSWNwVEFMZG5qTVhySWhUeUEyaTNKX2xHcXJuZm1QLWR5TkJRIiwidHlwZSI6IkNvbXBhY3RKd3NQcm9vZiJ9XSwiaWQiOiJ1cm46YXdwOm46RzNDNkFScF9wQnRoUjZVNFFaeUZVUjV1T2dUdWFPT3F0M0hDcUFRWGtiZyJ9LHsiQGdyYXBoIjpbeyJpZCI6InVybjphd3A6bjpSZXMwYXBEOUNhWFVudTVMV0kycWZpOFBkOUUyTVhwNXY1ZTBTbm5Vc2FzIiwiandzIjoiZXlKaGJHY2lPaUpGWkVSVFFTSXNJbXRwWkNJNklrdzJla05EVWpJelQwZGZabU5EVUV0RFYzVmxSVXgwTjFkU1QxaFVPWFJ6YzNKQ2FFdzBPV3M0YlhNaUxDSjBlWEFpT2lKaGQzQXRjM1JoZEdWdFpXNTBLMnAzY3lKOS5leUpqYjI1MFpXNTBSR2xuWlhOMElqb2ljMmhoTFRJMU5qcG1NV1ExTVRZM09XUTBNemMxWTJaak1XTXlabVEzWVdWaFkyTm1NVFl5WmpVME5XUXdOVGRqTUdSbU9EZzROMkkzTm1FNE9HVTBaVGRoTURabFkyRmpJaXdpYVdRaU9pSjFjbTQ2YzJObGJtRnlhVzg2Y21Wd1lXbHlMWEpsY0d4NU9tOXlhV2RwYm1Gc0lpd2lhWE56ZFdWeUlqb2lkWEp1T21acFkzUnBiMjVoYkRweVpYQmhhWEl0Y21WeGRXVnpkRHB2ZDI1bGNpSXNJbk4xWW1wbFkzUWlPaUoxY200NlptbGpkR2x2Ym1Gc09uSmxjR0ZwY2kxeVpYRjFaWE4wT205M2JtVnlJaXdpWTJ4aGFXMVVlWEJsSWpvaWRXNXpkSEoxWTNSMWNtVmtMV052Ym5SbGJuUWlMQ0p0WlhSb2IyUWlPaUp5WldOdmNtUmxaQzFpZVMxaGRYUm9iM0pwZEhraUxDSmhjMDltSWpvaU1qQXlOaTB4TVMweE0xUXdPVG93TURvd01DNHdNREJhSWl3aWRHVnliWE1pT25zaWNHOXNhV041SWpwN0ltbGtJam9pZFhKdU9uUmxjbTF6T25KbGNHRnBjaTF5WlhCc2VUcHZjbWxuYVc1aGJDSXNJbkJsY20xcGMzTnBiMjV6SWpwYmV5SjBlWEJsSWpvaWNHVnliV2x6YzJsdmJpSXNJbUZqZEdsdmJpSTZJblZ6WlNJc0luUmhjbWRsZENJNkluVnlianB6WTJWdVlYSnBienB5WlhCaGFYSXRjbVZ3YkhrNmIzSnBaMmx1WVd3aUxDSmpiMjV6ZEhKaGFXNTBjeUk2VzNzaWJHVm1kRTl3WlhKaGJtUWlPaUp3ZFhKd2IzTmxJaXdpYjNCbGNtRjBiM0lpT2lKbGNTSXNJbkpwWjJoMFQzQmxjbUZ1WkNJNkluVnlianB3ZFhKd2IzTmxPbkpsY0dGcGNpMXlaWEYxWlhOMEluMWRmU3g3SW5SNWNHVWlPaUp3WlhKdGFYTnphVzl1SWl3aVlXTjBhVzl1SWpvaVpHbHpkSEpwWW5WMFpTSXNJblJoY21kbGRDSTZJblZ5YmpwelkyVnVZWEpwYnpweVpYQmhhWEl0Y21Wd2JIazZiM0pwWjJsdVlXd2lMQ0pqYjI1emRISmhhVzUwY3lJNlczc2liR1ZtZEU5d1pYSmhibVFpT2lKd2RYSndiM05sSWl3aWIzQmxjbUYwYjNJaU9pSmxjU0lzSW5KcFoyaDBUM0JsY21GdVpDSTZJblZ5Ympwd2RYSndiM05sT25KbGNHRnBjaTF5WlhGMVpYTjBJbjFkZlYxOWZYMC5hWXJkbHMyejZ3am1kZkZjRUxYWXNGUXR3dmxiLVhGSGM1SVV6TnN2SXZiTDRYclJCcnRNY2QtNHVUMG1pTTJIemRkQW9GUmtyNXFrZTV5S01URXhEQSIsInR5cGUiOiJDb21wYWN0SndzUHJvb2YifV0sImlkIjoidXJuOmF3cDpuOl8xYVhBNTF6U01paHdhRk5TZUxvRzJaa3BnX1p5WFF1akRwU3RkVURXYW8ifV0sImF1dGhvcnNoaXAiOnsiaWQiOiJ1cm46YXdwOm46T0JWR3NyMGZieU5XcGtOSThDelYwcTM0d285b0ZlV2hqRk9fVWFKNmY5byJ9LCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOmszams0aFZvNm54TEwxWGxNa0tfRmhVZjVrcVRQZzZSS2tqcEx5UjJHU2MifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9wbGFpbi1sYW5ndWFnZS11cGdyYWRlLWxvY2FsLzAuMSIsImNvbnRlbnQiOnsiaWQiOiJ1cm46Y29udGVudDpyZXBhaXItcmVxdWVzdDpvcmlnaW5hbCJ9LCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1yZXBhaXItcmVwbHktYW5zd2VyLWRlY2xpbmVkOm93bmVyLWFnZW50OjAwMDMiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6W3siaWQiOiJ1cm46YXdwOm46Tjltc2JJMUJwOWVLQkhKWTktTGtabnFEU1VrNDhQSkdGYVE0aFRZemczVSJ9LHsiaWQiOiJ1cm46YXdwOm46TGtNdzliTFc3V0RNVWNwRFQyVS1vbWlTUUk2amZPM2JOSU15cC1uZzE1YyJ9XSwiZXhwaXJlc0F0IjoiMjAyNi0xMS0xM1QxNTowMDowMC4wMDBaIiwiZnJvbSI6eyJpZCI6InVybjphd3A6bjo3Zy1OY09iQk9oc1hPY1Jvem9UelY3ODMweU1YSkE3VHVHZmt6a3VFb2Y0In0sImlkIjoidXJuOmF3cDplbmdpbmUtcmVwYWlyLXJlcGx5LWFuc3dlci1kZWNsaW5lZDpvd25lci1hZ2VudDowMDA0Iiwia2luZCI6Imludm9rZSIsInByZXNlbnRGaWVsZHMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjZXZpZGVuY2UiLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb250ZW50Il0sInByb2ZpbGUiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cC9wcm9maWxlL3BpbG90LzAuMSIsInRvIjp7ImlkIjoidXJuOmF3cDpuOlc5WUhMZEdxWjZzT2dSZWZhNk9icXByZ3RnbnJWQXRzZUlZaWZNZExOdTAifSwidHlwZSI6WyJNZXNzYWdlIiwiSW52b2tlIl19.2skbnTcGo3R7UBTv7I8pG6Qxm0LyhORtorQ2gxYRGIz4BjjFEjrVR6jO5zUuozpdKfgrylDFga8aQ_Dqu1RgCA\"}}",
+        "context": "https://w3id.org/jeswr/awp/context/v1",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<urn:awp:engine-repair-reply-answer-declined:owner-agent:0004> a awp:Invoke, awp:Message;\n    awp:authorship <urn:awp:n:OBVGsr0fbyNWpkNI8CzV0q34wo9oFeWhjFO_UaJ6f9o>;\n    awp:body <urn:awp:n:k3jk4hVo6nxLL1XlMkK_FhUf5kqTPg6RKkjpLyR2GSc>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/plain-language-upgrade-local/0.1>;\n    awp:content <urn:content:repair-request:original>;\n    awp:conversation <urn:awp:engine-repair-reply-answer-declined:owner-agent:0003>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:evidence <urn:awp:n:LkMw9bLW7WDMUcpDT2U-omiSQI6jfO3bNIMyp-ng15c>, <urn:awp:n:N9msbI1Bp9eKBHJY9-LkZnqDSUk48PJGFaQ4hTYzg3U>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:7g-NcObBOhsXOcRozoTzV7830yMXJA7TuGfkzkuEof4>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/invoke>;\n    awp:presentFields awp:content, awp:evidence;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:W9YHLdGqZ6sOgRefa6ObqprgtgnrVAtseIYifMdLNu0>;\n    sec:proof _:awp0.\n<urn:awp:n:OBVGsr0fbyNWpkNI8CzV0q34wo9oFeWhjFO_UaJ6f9o> a awp:MessageAuthorship;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <urn:fictional:repair-request:owner>;\n    awp:method \"model-output\".\n<urn:awp:n:k3jk4hVo6nxLL1XlMkK_FhUf5kqTPg6RKkjpLyR2GSc> a awp:InvokeBody;\n    <https://w3id.org/dpv#hasPurpose> <urn:purpose:repair-request>;\n    awp:basis <urn:awp:n:bmxScHsS3bdS90uvDftjecxGrV0Yp3ECT7SPeninuxM>;\n    awp:input <urn:awp:n:ANlsM0ujZPcWhugA00DGe_7tCVeKMhjnc-6k5nWqlB0>;\n    awp:operation <urn:op:repair-request>.\n<urn:content:repair-request:original> a awp:ContentPart;\n    <https://schema.org/encodingFormat> \"text/plain\";\n    <https://schema.org/position> 0;\n    awp:bytes \"There is a damp patch beside the bedroom window. Please arrange an inspection.\";\n    awp:digest \"sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac\".\n<urn:awp:n:LkMw9bLW7WDMUcpDT2U-omiSQI6jfO3bNIMyp-ng15c> a awp:EvidenceItem;\n    <https://schema.org/position> 1;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:rIOlm9Sm58JfUcqTquePAfhbQL28AwlqbzE498tkrQI>.\n<urn:awp:n:N9msbI1Bp9eKBHJY9-LkZnqDSUk48PJGFaQ4hTYzg3U> a awp:EvidenceItem;\n    <https://schema.org/position> 0;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/representation>;\n    vc:verifiableCredential <urn:awp:n:xVjnGAif_RI9l-fsVDoaPun8NVBuSFJGLCFYYJOdc8I>.\n<urn:awp:n:7g-NcObBOhsXOcRozoTzV7830yMXJA7TuGfkzkuEof4> a awp:ParticipantRef;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <urn:fictional:repair-request:owner>;\n    awp:actor <urn:fictional:repair-request:owner-agent:actor>.\n<urn:awp:n:W9YHLdGqZ6sOgRefa6ObqprgtgnrVAtseIYifMdLNu0> a awp:AudienceRef;\n    awp:actor <urn:fictional:repair-request:receiver-agent:actor>;\n    awp:party <urn:fictional:repair-request:receiver>.\n<urn:awp:n:bmxScHsS3bdS90uvDftjecxGrV0Yp3ECT7SPeninuxM> a awp:RequestBasis;\n    awp:basisKind <https://w3id.org/jeswr/awp#basis/represented>.\n<urn:awp:n:ANlsM0ujZPcWhugA00DGe_7tCVeKMhjnc-6k5nWqlB0> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:H4EDkJTF3hodHLg_s7gkEKvKs3Iuxpp9AR7Yga5M0Dg>.\n<urn:op:repair-request> a awp:OperationRef;\n    awp:version \"0.1\".\n<urn:awp:n:rIOlm9Sm58JfUcqTquePAfhbQL28AwlqbzE498tkrQI> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:_1aXA51zSMihwaFNSeLoG2Zkpg_ZyXQujDpStdUDWao>;\n    vc:credentialSubject <urn:awp:n:exwXIic-x4uSNud2QTIuXDwVjNy20EOteu0mQsI9sCU>;\n    vc:issuer <urn:fictional:repair-request:owner>.\n<urn:awp:n:xVjnGAif_RI9l-fsVDoaPun8NVBuSFJGLCFYYJOdc8I> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:G3C6ARp_pBthR6U4QZyFUR5uOgTuaOOqt3HCqAQXkbg>;\n    vc:credentialSubject <urn:awp:n:ObuiGkzAh9TwJfY0pDHFWUosB2Vp-IZeSVfmhqsXolE>;\n    vc:issuer <urn:fictional:repair-request:owner>;\n    <http://www.w3.org/ns/prov#generatedAtTime> \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:validFrom \"2026-11-13T08:59:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:validUntil \"2027-01-12T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>.\n<urn:awp:n:-8OBXFEjof9pLmqOj0uq5uO24bQGyObnnVEfv5m5HFc> a <https://schema.org/ItemList>;\n    <https://schema.org/itemListElement> <urn:awp:n:SVodQ97KMKH7VUwP9q18hYHxbcb_Qolq3dOAwJ9UxD8>.\n<urn:awp:n:SVodQ97KMKH7VUwP9q18hYHxbcb_Qolq3dOAwJ9UxD8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"0\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:0>;\n    <https://schema.org/value> <urn:scenario:repair-reply:original>.\n<urn:awp:n:H4EDkJTF3hodHLg_s7gkEKvKs3Iuxpp9AR7Yga5M0Dg> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"items\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:items>;\n    <https://schema.org/value> <urn:awp:n:-8OBXFEjof9pLmqOj0uq5uO24bQGyObnnVEfv5m5HFc>.\n<urn:awp:n:F8AhAiKdwCA9T1fRA7riIx-2WktyjomPKJnNUWY_PkM> a awp:NamedValueCollection, awp:Attachment;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:47aabc7e886578b947afa1b4b9221ff3b3a1372e2e0135ac5661fbf3f18e8710\";\n    awp:byteLength 9472.\n<urn:awp:n:exwXIic-x4uSNud2QTIuXDwVjNy20EOteu0mQsI9sCU> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:zSuRYuOH1ZaC1blHOQxnKJQtBTdv1tKwRBH2apMIW9w>.\n<urn:awp:n:ObuiGkzAh9TwJfY0pDHFWUosB2Vp-IZeSVfmhqsXolE> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:F8AhAiKdwCA9T1fRA7riIx-2WktyjomPKJnNUWY_PkM>.\n<urn:awp:n:zSuRYuOH1ZaC1blHOQxnKJQtBTdv1tKwRBH2apMIW9w> a awp:NamedValueCollection, awp:Attachment;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:1fcfa1dc1805bee911d128175af50ecf83ad24d720fbe50a0f10c3f2b09730a3\";\n    awp:byteLength 23671.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ijgzc3FSSGYzOFN6MmZCOENiVnM3MXRubmZiQ25rLThzM2FiY2V5QVY1UlkiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lci1hZ2VudDphY3RvciIsImlkIjoidXJuOmF3cDpuOjdnLU5jT2JCT2hzWE9jUm96b1R6Vjc4MzB5TVhKQTdUdUdma3prdUVvZjQiLCJvbkJlaGFsZk9mIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0OnJlY2VpdmVyLWFnZW50OmFjdG9yIiwiaWQiOiJ1cm46YXdwOm46VzlZSExkR3FaNnNPZ1JlZmE2T2JxcHJndGduclZBdHNlSVlpZk1kTE51MCIsInBhcnR5IjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpyZWNlaXZlciIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LHsiaWQiOiJ1cm46YXdwOm46T0JWR3NyMGZieU5XcGtOSThDelYwcTM0d285b0ZlV2hqRk9fVWFKNmY5byIsIm1ldGhvZCI6Im1vZGVsLW91dHB1dCIsIm9uQmVoYWxmT2YiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwidHlwZSI6Ik1lc3NhZ2VBdXRob3JzaGlwIn0seyJiYXNpcyI6eyJpZCI6InVybjphd3A6bjpibXhTY0hzUzNiZFM5MHV2RGZ0amVjeEdyVjBZcDNFQ1Q3U1BlbmludXhNIn0sImlkIjoidXJuOmF3cDpuOmszams0aFZvNm54TEwxWGxNa0tfRmhVZjVrcVRQZzZSS2tqcEx5UjJHU2MiLCJpbnB1dCI6eyJpZCI6InVybjphd3A6bjpBTmxzTTB1alpQY1dodWdBMDBER2VfN3RDVmVLTWhqbmMtNms1bldxbEIwIn0sIm9wZXJhdGlvbiI6eyJpZCI6InVybjpvcDpyZXBhaXItcmVxdWVzdCJ9LCJwdXJwb3NlIjoidXJuOnB1cnBvc2U6cmVwYWlyLXJlcXVlc3QiLCJ0eXBlIjoiSW52b2tlQm9keSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOnhWam5HQWlmX1JJOWwtZnNWRG9hUHVuOE5WQnVTRkpHTENGWVlKT2RjOEkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpOOW1zYkkxQnA5ZUtCSEpZOS1Ma1pucURTVWs0OFBKR0ZhUTRoVFl6ZzNVIiwicG9zaXRpb24iOiIwIiwicm9sZSI6InJlcHJlc2VudGF0aW9uIiwidHlwZSI6IkV2aWRlbmNlSXRlbSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOnJJT2xtOVNtNThKZlVjcVRxdWVQQWZoYlFMMjhBd2xxYnpFNDk4dGtyUUkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpMa013OWJMVzdXRE1VY3BEVDJVLW9taVNRSTZqZk8zYk5JTXlwLW5nMTVjIiwicG9zaXRpb24iOiIxIiwicm9sZSI6ImNyZWRlbnRpYWwiLCJ0eXBlIjoiRXZpZGVuY2VJdGVtIn0seyJieXRlcyI6IlRoZXJlIGlzIGEgZGFtcCBwYXRjaCBiZXNpZGUgdGhlIGJlZHJvb20gd2luZG93LiBQbGVhc2UgYXJyYW5nZSBhbiBpbnNwZWN0aW9uLiIsImRpZ2VzdCI6InNoYS0yNTY6ZjFkNTE2NzlkNDM3NWNmYzFjMmZkN2FlYWNjZjE2MmY1NDVkMDU3YzBkZjg4ODdiNzZhODhlNGU3YTA2ZWNhYyIsImlkIjoidXJuOmNvbnRlbnQ6cmVwYWlyLXJlcXVlc3Q6b3JpZ2luYWwiLCJtZWRpYVR5cGUiOiJ0ZXh0L3BsYWluIiwicG9zaXRpb24iOiIwIiwidHlwZSI6IkNvbnRlbnRQYXJ0In0seyJpZCI6InVybjpvcDpyZXBhaXItcmVxdWVzdCIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjpBTmxzTTB1alpQY1dodWdBMDBER2VfN3RDVmVLTWhqbmMtNms1bldxbEIwIiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjpINEVEa0pURjNob2RITGdfczdna0VLdktzM0l1eHBwOUFSN1lnYTVNMERnIn1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImJhc2lzS2luZCI6InJlcHJlc2VudGVkIiwiaWQiOiJ1cm46YXdwOm46Ym14U2NIc1MzYmRTOTB1dkRmdGplY3hHclYwWXAzRUNUN1NQZW5pbnV4TSIsInR5cGUiOiJSZXF1ZXN0QmFzaXMifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOk9idWlHa3pBaDlUd0pmWTBwREhGV1Vvc0IyVnAtSVplU1ZmbWhxc1hvbEUiLCJpZCI6InVybjphd3A6bjp4VmpuR0FpZl9SSTlsLWZzVkRvYVB1bjhOVkJ1U0ZKR0xDRllZSk9kYzhJIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwicHJvb2ZHcmFwaCI6InVybjphd3A6bjpHM0M2QVJwX3BCdGhSNlU0UVp5RlVSNXVPZ1R1YU9PcXQzSENxQVFYa2JnIiwidHlwZSI6IlZlcmlmaWFibGVDcmVkZW50aWFsIiwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiJ9LHsiY3JlZGVudGlhbFN1YmplY3QiOiJ1cm46YXdwOm46ZXh3WElpYy14NHVTTnVkMlFUSXVYRHdWak55MjBFT3RldTBtUXNJOXNDVSIsImlkIjoidXJuOmF3cDpuOnJJT2xtOVNtNThKZlVjcVRxdWVQQWZoYlFMMjhBd2xxYnpFNDk4dGtyUUkiLCJpc3N1ZXIiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwicHJvb2ZHcmFwaCI6InVybjphd3A6bjpfMWFYQTUxelNNaWh3YUZOU2VMb0cyWmtwZ19aeVhRdWpEcFN0ZFVEV2FvIiwidHlwZSI6IlZlcmlmaWFibGVDcmVkZW50aWFsIn0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjphd3A6bjotOE9CWEZFam9mOXBMbXFPajB1cTV1TzI0YlFHeU9ibm5WRWZ2NW01SEZjIn0sImlkIjoidXJuOmF3cDpuOkg0RURrSlRGM2hvZEhMZ19zN2drRUt2S3MzSXV4cHA5QVI3WWdhNU0wRGciLCJuYW1lIjoiaXRlbXMiLCJwb3NpdGlvbiI6IjAiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6aXRlbXMiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiaWQiOiJ1cm46YXdwOm46LThPQlhGRWpvZjlwTG1xT2owdXE1dU8yNGJRR3lPYm5uVkVmdjVtNUhGYyIsIml0ZW1MaXN0RWxlbWVudCI6W3siaWQiOiJ1cm46YXdwOm46U1ZvZFE5N0tNS0g3VlV3UDlxMThoWUh4YmNiX1FvbHEzZE9Bd0o5VXhEOCJ9XSwidHlwZSI6Ikl0ZW1MaXN0In0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwifSwiaWQiOiJ1cm46YXdwOm46U1ZvZFE5N0tNS0g3VlV3UDlxMThoWUh4YmNiX1FvbHEzZE9Bd0o5VXhEOCIsIm5hbWUiOiIwIiwicG9zaXRpb24iOiIwIiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOjAiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiaWQiOiJ1cm46YXdwOm46T2J1aUdrekFoOVR3SmZZMHBESEZXVW9zQjJWcC1JWmVTVmZtaHFzWG9sRSIsInN0YXRlbWVudFBheWxvYWQiOnsiaWQiOiJ1cm46YXdwOm46RjhBaEFpS2R3Q0E5VDFmUkE3cmlJeC0yV2t0eWpvbVBLSm5OVVdZX1BrTSJ9LCJ0eXBlIjoiTGVnYWN5Q3JlZGVudGlhbFN1YmplY3QifSx7ImF0dGFjaG1lbnREaWdlc3QiOiJzaGEtMjU2OjQ3YWFiYzdlODg2NTc4Yjk0N2FmYTFiNGI5MjIxZmYzYjNhMTM3MmUyZTAxMzVhYzU2NjFmYmYzZjE4ZTg3MTAiLCJieXRlTGVuZ3RoIjoiOTQ3MiIsImlkIjoidXJuOmF3cDpuOkY4QWhBaUtkd0NBOVQxZlJBN3JpSXgtMldrdHlqb21QS0puTlVXWV9Qa00iLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJpZCI6InVybjphd3A6bjpleHdYSWljLXg0dVNOdWQyUVRJdVhEd1ZqTnkyMEVPdGV1MG1Rc0k5c0NVIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjp6U3VSWXVPSDFaYUMxYmxIT1F4bktKUXRCVGR2MXRLd1JCSDJhcE1JVzl3In0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6MWZjZmExZGMxODA1YmVlOTExZDEyODE3NWFmNTBlY2Y4M2FkMjRkNzIwZmJlNTBhMGYxMGMzZjJiMDk3MzBhMyIsImJ5dGVMZW5ndGgiOiIyMzY3MSIsImlkIjoidXJuOmF3cDpuOnpTdVJZdU9IMVphQzFibEhPUXhuS0pRdEJUZHYxdEt3UkJIMmFwTUlXOXciLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOnpuS081dndDVlBvS1ZRSDZicmpaSFExcXNwQnAyRy1TdGpzMTdGeURTbGsiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWt3MmVrTkRVakl6VDBkZlptTkRVRXREVjNWbFJVeDBOMWRTVDFoVU9YUnpjM0pDYUV3ME9XczRiWE1pTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZNemN3TldKallUVXdNekZrTjJKbVpEVmtNR1E1Tmprell6TmhZMkl6TnpBNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pZFhKdU9tWnBZM1JwYjI1aGJEcHlaWEJoYVhJdGNtVnhkV1Z6ZERwdmQyNWxjaUlzSW1GamRHOXlJam9pZFhKdU9tWnBZM1JwYjI1aGJEcHlaWEJoYVhJdGNtVnhkV1Z6ZERwdmQyNWxjaTFoWjJWdWREcGhZM1J2Y2lJc0ltRmpkRzl5UzJsa0lqb2lPRE56Y1ZKSVpqTTRVM295WmtJNFEySldjemN4ZEc1dVptSkRibXN0T0hNellXSmpaWGxCVmpWU1dTSXNJbTl3WlhKaGRHbHZibk1pT2xzaWRYSnVPbTl3T25KbGNHRnBjaTF5WlhGMVpYTjBJaXdpZFhKdU9tOXdPbkpsY0dGcGNpMXlaWEYxWlhOME9uSmxjWFZsYzNRaUxDSjFjbTQ2YjNBNmNtVndZV2x5TFhKbGNYVmxjM1E2WkdWamFYTnBiMjRpWFN3aWRtRnNhV1JHY205dElqb2lNakF5TmkweE1TMHhNMVF3T0RvMU9Ub3dNQzR3TURCYUlpd2lkbUZzYVdSVmJuUnBiQ0k2SWpJd01qY3RNREV0TVRKVU1EazZNREE2TURBdU1EQXdXaUlzSW1semMzVmxaRUYwSWpvaU1qQXlOaTB4TVMweE0xUXdPVG93TURvd01DNHdNREJhSW4wLnBSS2VRMkpCNzNfUklYLXhnbnI0eUdtblUtcHNiaV9BOEpKejZKbmJNUjd0dTVMYjlhSWNwVEFMZG5qTVhySWhUeUEyaTNKX2xHcXJuZm1QLWR5TkJRIiwidHlwZSI6IkNvbXBhY3RKd3NQcm9vZiJ9XSwiaWQiOiJ1cm46YXdwOm46RzNDNkFScF9wQnRoUjZVNFFaeUZVUjV1T2dUdWFPT3F0M0hDcUFRWGtiZyJ9LHsiQGdyYXBoIjpbeyJpZCI6InVybjphd3A6bjpSZXMwYXBEOUNhWFVudTVMV0kycWZpOFBkOUUyTVhwNXY1ZTBTbm5Vc2FzIiwiandzIjoiZXlKaGJHY2lPaUpGWkVSVFFTSXNJbXRwWkNJNklrdzJla05EVWpJelQwZGZabU5EVUV0RFYzVmxSVXgwTjFkU1QxaFVPWFJ6YzNKQ2FFdzBPV3M0YlhNaUxDSjBlWEFpT2lKaGQzQXRjM1JoZEdWdFpXNTBLMnAzY3lKOS5leUpqYjI1MFpXNTBSR2xuWlhOMElqb2ljMmhoTFRJMU5qcG1NV1ExTVRZM09XUTBNemMxWTJaak1XTXlabVEzWVdWaFkyTm1NVFl5WmpVME5XUXdOVGRqTUdSbU9EZzROMkkzTm1FNE9HVTBaVGRoTURabFkyRmpJaXdpYVdRaU9pSjFjbTQ2YzJObGJtRnlhVzg2Y21Wd1lXbHlMWEpsY0d4NU9tOXlhV2RwYm1Gc0lpd2lhWE56ZFdWeUlqb2lkWEp1T21acFkzUnBiMjVoYkRweVpYQmhhWEl0Y21WeGRXVnpkRHB2ZDI1bGNpSXNJbk4xWW1wbFkzUWlPaUoxY200NlptbGpkR2x2Ym1Gc09uSmxjR0ZwY2kxeVpYRjFaWE4wT205M2JtVnlJaXdpWTJ4aGFXMVVlWEJsSWpvaWRXNXpkSEoxWTNSMWNtVmtMV052Ym5SbGJuUWlMQ0p0WlhSb2IyUWlPaUp5WldOdmNtUmxaQzFpZVMxaGRYUm9iM0pwZEhraUxDSmhjMDltSWpvaU1qQXlOaTB4TVMweE0xUXdPVG93TURvd01DNHdNREJhSWl3aWRHVnliWE1pT25zaWNHOXNhV041SWpwN0ltbGtJam9pZFhKdU9uUmxjbTF6T25KbGNHRnBjaTF5WlhCc2VUcHZjbWxuYVc1aGJDSXNJbkJsY20xcGMzTnBiMjV6SWpwYmV5SjBlWEJsSWpvaWNHVnliV2x6YzJsdmJpSXNJbUZqZEdsdmJpSTZJblZ6WlNJc0luUmhjbWRsZENJNkluVnlianB6WTJWdVlYSnBienB5WlhCaGFYSXRjbVZ3YkhrNmIzSnBaMmx1WVd3aUxDSmpiMjV6ZEhKaGFXNTBjeUk2VzNzaWJHVm1kRTl3WlhKaGJtUWlPaUp3ZFhKd2IzTmxJaXdpYjNCbGNtRjBiM0lpT2lKbGNTSXNJbkpwWjJoMFQzQmxjbUZ1WkNJNkluVnlianB3ZFhKd2IzTmxPbkpsY0dGcGNpMXlaWEYxWlhOMEluMWRmU3g3SW5SNWNHVWlPaUp3WlhKdGFYTnphVzl1SWl3aVlXTjBhVzl1SWpvaVpHbHpkSEpwWW5WMFpTSXNJblJoY21kbGRDSTZJblZ5YmpwelkyVnVZWEpwYnpweVpYQmhhWEl0Y21Wd2JIazZiM0pwWjJsdVlXd2lMQ0pqYjI1emRISmhhVzUwY3lJNlczc2liR1ZtZEU5d1pYSmhibVFpT2lKd2RYSndiM05sSWl3aWIzQmxjbUYwYjNJaU9pSmxjU0lzSW5KcFoyaDBUM0JsY21GdVpDSTZJblZ5Ympwd2RYSndiM05sT25KbGNHRnBjaTF5WlhGMVpYTjBJbjFkZlYxOWZYMC5hWXJkbHMyejZ3am1kZkZjRUxYWXNGUXR3dmxiLVhGSGM1SVV6TnN2SXZiTDRYclJCcnRNY2QtNHVUMG1pTTJIemRkQW9GUmtyNXFrZTV5S01URXhEQSIsInR5cGUiOiJDb21wYWN0SndzUHJvb2YifV0sImlkIjoidXJuOmF3cDpuOl8xYVhBNTF6U01paHdhRk5TZUxvRzJaa3BnX1p5WFF1akRwU3RkVURXYW8ifV0sImF1dGhvcnNoaXAiOnsiaWQiOiJ1cm46YXdwOm46T0JWR3NyMGZieU5XcGtOSThDelYwcTM0d285b0ZlV2hqRk9fVWFKNmY5byJ9LCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOmszams0aFZvNm54TEwxWGxNa0tfRmhVZjVrcVRQZzZSS2tqcEx5UjJHU2MifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9wbGFpbi1sYW5ndWFnZS11cGdyYWRlLWxvY2FsLzAuMSIsImNvbnRlbnQiOnsiaWQiOiJ1cm46Y29udGVudDpyZXBhaXItcmVxdWVzdDpvcmlnaW5hbCJ9LCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1yZXBhaXItcmVwbHktYW5zd2VyLWRlY2xpbmVkOm93bmVyLWFnZW50OjAwMDMiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6W3siaWQiOiJ1cm46YXdwOm46Tjltc2JJMUJwOWVLQkhKWTktTGtabnFEU1VrNDhQSkdGYVE0aFRZemczVSJ9LHsiaWQiOiJ1cm46YXdwOm46TGtNdzliTFc3V0RNVWNwRFQyVS1vbWlTUUk2amZPM2JOSU15cC1uZzE1YyJ9XSwiZXhwaXJlc0F0IjoiMjAyNi0xMS0xM1QxNTowMDowMC4wMDBaIiwiZnJvbSI6eyJpZCI6InVybjphd3A6bjo3Zy1OY09iQk9oc1hPY1Jvem9UelY3ODMweU1YSkE3VHVHZmt6a3VFb2Y0In0sImlkIjoidXJuOmF3cDplbmdpbmUtcmVwYWlyLXJlcGx5LWFuc3dlci1kZWNsaW5lZDpvd25lci1hZ2VudDowMDA0Iiwia2luZCI6Imludm9rZSIsInByZXNlbnRGaWVsZHMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjZXZpZGVuY2UiLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb250ZW50Il0sInByb2ZpbGUiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cC9wcm9maWxlL3BpbG90LzAuMSIsInRvIjp7ImlkIjoidXJuOmF3cDpuOlc5WUhMZEdxWjZzT2dSZWZhNk9icXByZ3RnbnJWQXRzZUlZaWZNZExOdTAifSwidHlwZSI6WyJNZXNzYWdlIiwiSW52b2tlIl19.2skbnTcGo3R7UBTv7I8pG6Qxm0LyhORtorQ2gxYRGIz4BjjFEjrVR6jO5zUuozpdKfgrylDFga8aQ_Dqu1RgCA\"\n}\n<urn:awp:n:_1aXA51zSMihwaFNSeLoG2Zkpg_ZyXQujDpStdUDWao> {\n<urn:awp:n:Res0apD9CaXUnu5LWI2qfi8Pd9E2MXp5v5e0SnnUsas> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ikw2ekNDUjIzT0dfZmNDUEtDV3VlRUx0N1dST1hUOXRzc3JCaEw0OWs4bXMiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJjb250ZW50RGlnZXN0Ijoic2hhLTI1NjpmMWQ1MTY3OWQ0Mzc1Y2ZjMWMyZmQ3YWVhY2NmMTYyZjU0NWQwNTdjMGRmODg4N2I3NmE4OGU0ZTdhMDZlY2FjIiwiaWQiOiJ1cm46c2NlbmFyaW86cmVwYWlyLXJlcGx5Om9yaWdpbmFsIiwiaXNzdWVyIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsInN1YmplY3QiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwiY2xhaW1UeXBlIjoidW5zdHJ1Y3R1cmVkLWNvbnRlbnQiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkiLCJhc09mIjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIiwidGVybXMiOnsicG9saWN5Ijp7ImlkIjoidXJuOnRlcm1zOnJlcGFpci1yZXBseTpvcmlnaW5hbCIsInBlcm1pc3Npb25zIjpbeyJ0eXBlIjoicGVybWlzc2lvbiIsImFjdGlvbiI6InVzZSIsInRhcmdldCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwiLCJjb25zdHJhaW50cyI6W3sibGVmdE9wZXJhbmQiOiJwdXJwb3NlIiwib3BlcmF0b3IiOiJlcSIsInJpZ2h0T3BlcmFuZCI6InVybjpwdXJwb3NlOnJlcGFpci1yZXF1ZXN0In1dfSx7InR5cGUiOiJwZXJtaXNzaW9uIiwiYWN0aW9uIjoiZGlzdHJpYnV0ZSIsInRhcmdldCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwiLCJjb25zdHJhaW50cyI6W3sibGVmdE9wZXJhbmQiOiJwdXJwb3NlIiwib3BlcmF0b3IiOiJlcSIsInJpZ2h0T3BlcmFuZCI6InVybjpwdXJwb3NlOnJlcGFpci1yZXF1ZXN0In1dfV19fX0.aYrdls2z6wjmdfFcELXYsFQtwvlb-XFHc5IUzNsvIvbL4XrRBrtMcd-4uT0miM2HzddAoFRkr5qke5yKMTExDA\"\n}\n<urn:awp:n:G3C6ARp_pBthR6U4QZyFUR5uOgTuaOOqt3HCqAQXkbg> {\n<urn:awp:n:znKO5vwCVPoKVQH6brjZHQ1qspBp2G-Stjs17FyDSlk> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ikw2ekNDUjIzT0dfZmNDUEtDV3VlRUx0N1dST1hUOXRzc3JCaEw0OWs4bXMiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246MzcwNWJjYTUwMzFkN2JmZDVkMGQ5NjkzYzNhY2IzNzA6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsImFjdG9yIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lci1hZ2VudDphY3RvciIsImFjdG9yS2lkIjoiODNzcVJIZjM4U3oyZkI4Q2JWczcxdG5uZmJDbmstOHMzYWJjZXlBVjVSWSIsIm9wZXJhdGlvbnMiOlsidXJuOm9wOnJlcGFpci1yZXF1ZXN0IiwidXJuOm9wOnJlcGFpci1yZXF1ZXN0OnJlcXVlc3QiLCJ1cm46b3A6cmVwYWlyLXJlcXVlc3Q6ZGVjaXNpb24iXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.pRKeQ2JB73_RIX-xgnr4yGmnU-psbi_A8JJz6JnbMR7tu5Lb9aIcpTALdnjMXrIhTyA2i3J_lGqrnfmP-dyNBQ\"\n}\n",
+        "attachments": [
+          {
+            "digest": "sha-256:47aabc7e886578b947afa1b4b9221ff3b3a1372e2e0135ac5661fbf3f18e8710",
+            "mediaType": "application/n-quads",
+            "byteLength": 9472
+          },
+          {
+            "digest": "sha-256:1fcfa1dc1805bee911d128175af50ecf83ad24d720fbe50a0f10c3f2b09730a3",
+            "mediaType": "application/n-quads",
+            "byteLength": 23671
+          }
+        ],
+        "id": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0004",
+        "from": "The tenant’s agent",
+        "to": "The landlord’s agent",
+        "kind": "invoke",
+        "carriage": {
+          "suite": "direct-http",
+          "summary": "Handed to the carriage. Carries the protected message bytes; never trusted."
+        },
+        "layers": {
+          "header": {
+            "present": true,
+            "summary": "From The tenant’s agent to The landlord’s agent; invoke; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "raw": {
+              "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+              "configuration": "https://w3id.org/jeswr/awp#config/plain-language-upgrade-local/0.1",
+              "id": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0004",
+              "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+              "kind": "invoke",
+              "from": {
+                "actor": "urn:fictional:repair-request:owner-agent:actor",
+                "onBehalfOf": "urn:fictional:repair-request:owner"
+              },
+              "to": {
+                "actor": "urn:fictional:repair-request:receiver-agent:actor",
+                "party": "urn:fictional:repair-request:receiver"
+              },
+              "createdAt": "2026-11-13T09:00:00.000Z",
+              "expiresAt": "2026-11-13T15:00:00.000Z",
+              "proof": {
+                "kid": "83sqRHf38Sz2fB8CbVs71tnnfbCnk-8s3abceyAV5RY",
+                "typ": "awp-jsonld+jws",
+                "alg": "EdDSA"
+              }
+            },
+            "digest": "sha-256:177f8c7732c126d2f05aa7d1e87a83991fcc8e7df02ca59fe9bc6c40f48058af"
+          },
+          "authority": {
+            "present": true,
+            "summary": "1 representation statement(s): The tenant says The tenant’s agent acts for it.",
+            "raw": [
+              {
+                "type": "RepresentationStatement",
+                "id": "urn:awp:representation:3705bca5031d7bfd5d0d9693c3acb370:1794560400000",
+                "party": "urn:fictional:repair-request:owner",
+                "actor": "urn:fictional:repair-request:owner-agent:actor",
+                "actorKid": "83sqRHf38Sz2fB8CbVs71tnnfbCnk-8s3abceyAV5RY",
+                "operations": [
+                  "urn:op:repair-request",
+                  "urn:op:repair-request:request",
+                  "urn:op:repair-request:decision"
+                ],
+                "validFrom": "2026-11-13T08:59:00.000Z",
+                "validUntil": "2027-01-12T09:00:00.000Z",
+                "issuedAt": "2026-11-13T09:00:00.000Z"
+              }
+            ],
+            "digest": "sha-256:1e5322108fa7b983b504ad2b57df6cb41cff8441953aecf162fed1e080480e8f"
+          },
+          "content": {
+            "present": true,
+            "summary": "Invokes an operation. It also carries untrusted free text; the original is available separately as content.",
+            "raw": {
+              "body": {
+                "operation": {
+                  "id": "urn:op:repair-request",
+                  "version": "0.1"
+                },
+                "input": {
+                  "items": [
+                    "urn:scenario:repair-reply:original"
+                  ]
+                },
+                "basis": {
+                  "kind": "represented"
+                },
+                "purpose": "urn:purpose:repair-request"
+              },
+              "content": [
+                {
+                  "id": "urn:content:repair-request:original",
+                  "mediaType": "text/plain",
+                  "digest": "sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac",
+                  "bytes": "There is a damp patch beside the bedroom window. Please arrange an inspection."
+                }
+              ]
+            },
+            "digest": "sha-256:f8b3de65bc84baab0803fdc276a273d7e5b5dfc446d1657e13280f8c9d6d1ee6",
+            "untrusted": [
+              {
+                "path": "content.0.bytes",
+                "text": "There is a damp patch beside the bedroom window. Please arrange an inspection."
+              }
+            ]
+          },
+          "evidence": {
+            "present": true,
+            "summary": "1 statement(s) signed by their sources: unstructured-content from The tenant.",
+            "raw": [
+              {
+                "contentDigest": "sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac",
+                "id": "urn:scenario:repair-reply:original",
+                "issuer": "urn:fictional:repair-request:owner",
+                "subject": "urn:fictional:repair-request:owner",
+                "claimType": "unstructured-content",
+                "method": "recorded-by-authority",
+                "asOf": "2026-11-13T09:00:00.000Z",
+                "terms": {
+                  "policy": {
+                    "id": "urn:terms:repair-reply:original",
+                    "permissions": [
+                      {
+                        "type": "permission",
+                        "action": "use",
+                        "target": "urn:scenario:repair-reply:original",
+                        "constraints": [
+                          {
+                            "leftOperand": "purpose",
+                            "operator": "eq",
+                            "rightOperand": "urn:purpose:repair-request"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "permission",
+                        "action": "distribute",
+                        "target": "urn:scenario:repair-reply:original",
+                        "constraints": [
+                          {
+                            "leftOperand": "purpose",
+                            "operator": "eq",
+                            "rightOperand": "urn:purpose:repair-request"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "digest": "sha-256:334bd51e0a9aa0ade5506e25b00b498095db977dd5997ee0d2ee189b9c072014"
+          },
+          "terms": {
+            "present": true,
+            "summary": "Terms of the offer (operation model fields).",
+            "raw": {
+              "kind": "represented"
+            },
+            "digest": "sha-256:0785c9ded4cef88d0df11ff33244c26ffc175453a331bf77db81fadb2698d1dc"
+          },
+          "provenance": {
+            "present": true,
+            "summary": "Opens or continues the conversation. The statements were issued by their sources and are relayed, not authored, by The tenant’s agent; as of 2026-11-13T09:00:00.000Z.",
+            "raw": {
+              "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+              "statements": [
+                {
+                  "id": "urn:scenario:repair-reply:original",
+                  "issuer": "urn:fictional:repair-request:owner",
+                  "issuedAt": null,
+                  "asOf": "2026-11-13T09:00:00.000Z"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "refs": [
+        {
+          "layer": "transport",
+          "suite": "direct-http"
+        },
+        {
+          "layer": "data-access",
+          "suite": "by-value"
+        },
+        {
+          "layer": "meaning",
+          "suite": "plain-language-upgrade"
+        }
+      ],
+      "caption": "The tenant’s agent sends an invoke message to The landlord’s agent.",
+      "gateRun": 2
+    },
+    {
+      "seq": 45,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "transport",
+      "kind": "message-in",
+      "messageId": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0004",
+      "packet": {
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-repair-reply-answer-declined:owner-agent:0004\",\"type\":[\"Message\",\"Invoke\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/plain-language-upgrade-local/0.1\",\"kind\":\"invoke\",\"conversation\":\"urn:awp:engine-repair-reply-answer-declined:owner-agent:0003\",\"from\":{\"id\":\"urn:awp:n:7g-NcObBOhsXOcRozoTzV7830yMXJA7TuGfkzkuEof4\"},\"to\":{\"id\":\"urn:awp:n:W9YHLdGqZ6sOgRefa6ObqprgtgnrVAtseIYifMdLNu0\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"body\":{\"id\":\"urn:awp:n:k3jk4hVo6nxLL1XlMkK_FhUf5kqTPg6RKkjpLyR2GSc\"},\"evidence\":[{\"id\":\"urn:awp:n:N9msbI1Bp9eKBHJY9-LkZnqDSUk48PJGFaQ4hTYzg3U\"},{\"id\":\"urn:awp:n:LkMw9bLW7WDMUcpDT2U-omiSQI6jfO3bNIMyp-ng15c\"}],\"content\":{\"id\":\"urn:content:repair-request:original\"},\"@included\":[{\"id\":\"urn:awp:n:7g-NcObBOhsXOcRozoTzV7830yMXJA7TuGfkzkuEof4\",\"type\":\"ParticipantRef\",\"actor\":\"urn:fictional:repair-request:owner-agent:actor\",\"onBehalfOf\":\"urn:fictional:repair-request:owner\"},{\"id\":\"urn:awp:n:W9YHLdGqZ6sOgRefa6ObqprgtgnrVAtseIYifMdLNu0\",\"type\":\"AudienceRef\",\"actor\":\"urn:fictional:repair-request:receiver-agent:actor\",\"party\":\"urn:fictional:repair-request:receiver\"},{\"id\":\"urn:awp:n:OBVGsr0fbyNWpkNI8CzV0q34wo9oFeWhjFO_UaJ6f9o\",\"type\":\"MessageAuthorship\",\"method\":\"model-output\",\"onBehalfOf\":\"urn:fictional:repair-request:owner\"},{\"id\":\"urn:awp:n:k3jk4hVo6nxLL1XlMkK_FhUf5kqTPg6RKkjpLyR2GSc\",\"type\":\"InvokeBody\",\"basis\":{\"id\":\"urn:awp:n:bmxScHsS3bdS90uvDftjecxGrV0Yp3ECT7SPeninuxM\"},\"input\":{\"id\":\"urn:awp:n:ANlsM0ujZPcWhugA00DGe_7tCVeKMhjnc-6k5nWqlB0\"},\"operation\":{\"id\":\"urn:op:repair-request\"},\"purpose\":\"urn:purpose:repair-request\"},{\"id\":\"urn:awp:n:N9msbI1Bp9eKBHJY9-LkZnqDSUk48PJGFaQ4hTYzg3U\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:xVjnGAif_RI9l-fsVDoaPun8NVBuSFJGLCFYYJOdc8I\"},\"format\":\"jws-compact\",\"position\":\"0\",\"role\":\"representation\"},{\"id\":\"urn:awp:n:LkMw9bLW7WDMUcpDT2U-omiSQI6jfO3bNIMyp-ng15c\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:rIOlm9Sm58JfUcqTquePAfhbQL28AwlqbzE498tkrQI\"},\"format\":\"jws-compact\",\"position\":\"1\",\"role\":\"credential\"},{\"id\":\"urn:content:repair-request:original\",\"type\":\"ContentPart\",\"bytes\":\"There is a damp patch beside the bedroom window. Please arrange an inspection.\",\"digest\":\"sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac\",\"mediaType\":\"text/plain\",\"position\":\"0\"},{\"id\":\"urn:op:repair-request\",\"type\":\"OperationRef\",\"version\":\"0.1\"},{\"id\":\"urn:awp:n:ANlsM0ujZPcWhugA00DGe_7tCVeKMhjnc-6k5nWqlB0\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:H4EDkJTF3hodHLg_s7gkEKvKs3Iuxpp9AR7Yga5M0Dg\"}]},{\"id\":\"urn:awp:n:bmxScHsS3bdS90uvDftjecxGrV0Yp3ECT7SPeninuxM\",\"type\":\"RequestBasis\",\"basisKind\":\"represented\"},{\"id\":\"urn:awp:n:xVjnGAif_RI9l-fsVDoaPun8NVBuSFJGLCFYYJOdc8I\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:ObuiGkzAh9TwJfY0pDHFWUosB2Vp-IZeSVfmhqsXolE\",\"issuedAt\":\"2026-11-13T09:00:00.000Z\",\"issuer\":\"urn:fictional:repair-request:owner\",\"proofGraph\":\"urn:awp:n:G3C6ARp_pBthR6U4QZyFUR5uOgTuaOOqt3HCqAQXkbg\",\"validFrom\":\"2026-11-13T08:59:00.000Z\",\"validUntil\":\"2027-01-12T09:00:00.000Z\"},{\"id\":\"urn:awp:n:rIOlm9Sm58JfUcqTquePAfhbQL28AwlqbzE498tkrQI\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:exwXIic-x4uSNud2QTIuXDwVjNy20EOteu0mQsI9sCU\",\"issuer\":\"urn:fictional:repair-request:owner\",\"proofGraph\":\"urn:awp:n:_1aXA51zSMihwaFNSeLoG2Zkpg_ZyXQujDpStdUDWao\"},{\"id\":\"urn:awp:n:H4EDkJTF3hodHLg_s7gkEKvKs3Iuxpp9AR7Yga5M0Dg\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:awp:n:-8OBXFEjof9pLmqOj0uq5uO24bQGyObnnVEfv5m5HFc\"},\"name\":\"items\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:items\"},{\"id\":\"urn:awp:n:-8OBXFEjof9pLmqOj0uq5uO24bQGyObnnVEfv5m5HFc\",\"type\":\"ItemList\",\"itemListElement\":[{\"id\":\"urn:awp:n:SVodQ97KMKH7VUwP9q18hYHxbcb_Qolq3dOAwJ9UxD8\"}]},{\"id\":\"urn:awp:n:SVodQ97KMKH7VUwP9q18hYHxbcb_Qolq3dOAwJ9UxD8\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:scenario:repair-reply:original\"},\"name\":\"0\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:0\"},{\"id\":\"urn:awp:n:ObuiGkzAh9TwJfY0pDHFWUosB2Vp-IZeSVfmhqsXolE\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:F8AhAiKdwCA9T1fRA7riIx-2WktyjomPKJnNUWY_PkM\"}},{\"id\":\"urn:awp:n:F8AhAiKdwCA9T1fRA7riIx-2WktyjomPKJnNUWY_PkM\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:47aabc7e886578b947afa1b4b9221ff3b3a1372e2e0135ac5661fbf3f18e8710\",\"byteLength\":\"9472\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:exwXIic-x4uSNud2QTIuXDwVjNy20EOteu0mQsI9sCU\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:zSuRYuOH1ZaC1blHOQxnKJQtBTdv1tKwRBH2apMIW9w\"}},{\"id\":\"urn:awp:n:zSuRYuOH1ZaC1blHOQxnKJQtBTdv1tKwRBH2apMIW9w\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:1fcfa1dc1805bee911d128175af50ecf83ad24d720fbe50a0f10c3f2b09730a3\",\"byteLength\":\"23671\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:G3C6ARp_pBthR6U4QZyFUR5uOgTuaOOqt3HCqAQXkbg\",\"@graph\":[{\"id\":\"urn:awp:n:znKO5vwCVPoKVQH6brjZHQ1qspBp2G-Stjs17FyDSlk\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ikw2ekNDUjIzT0dfZmNDUEtDV3VlRUx0N1dST1hUOXRzc3JCaEw0OWs4bXMiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246MzcwNWJjYTUwMzFkN2JmZDVkMGQ5NjkzYzNhY2IzNzA6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsImFjdG9yIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lci1hZ2VudDphY3RvciIsImFjdG9yS2lkIjoiODNzcVJIZjM4U3oyZkI4Q2JWczcxdG5uZmJDbmstOHMzYWJjZXlBVjVSWSIsIm9wZXJhdGlvbnMiOlsidXJuOm9wOnJlcGFpci1yZXF1ZXN0IiwidXJuOm9wOnJlcGFpci1yZXF1ZXN0OnJlcXVlc3QiLCJ1cm46b3A6cmVwYWlyLXJlcXVlc3Q6ZGVjaXNpb24iXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.pRKeQ2JB73_RIX-xgnr4yGmnU-psbi_A8JJz6JnbMR7tu5Lb9aIcpTALdnjMXrIhTyA2i3J_lGqrnfmP-dyNBQ\"}]},{\"id\":\"urn:awp:n:_1aXA51zSMihwaFNSeLoG2Zkpg_ZyXQujDpStdUDWao\",\"@graph\":[{\"id\":\"urn:awp:n:Res0apD9CaXUnu5LWI2qfi8Pd9E2MXp5v5e0SnnUsas\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ikw2ekNDUjIzT0dfZmNDUEtDV3VlRUx0N1dST1hUOXRzc3JCaEw0OWs4bXMiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJjb250ZW50RGlnZXN0Ijoic2hhLTI1NjpmMWQ1MTY3OWQ0Mzc1Y2ZjMWMyZmQ3YWVhY2NmMTYyZjU0NWQwNTdjMGRmODg4N2I3NmE4OGU0ZTdhMDZlY2FjIiwiaWQiOiJ1cm46c2NlbmFyaW86cmVwYWlyLXJlcGx5Om9yaWdpbmFsIiwiaXNzdWVyIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsInN1YmplY3QiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwiY2xhaW1UeXBlIjoidW5zdHJ1Y3R1cmVkLWNvbnRlbnQiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkiLCJhc09mIjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIiwidGVybXMiOnsicG9saWN5Ijp7ImlkIjoidXJuOnRlcm1zOnJlcGFpci1yZXBseTpvcmlnaW5hbCIsInBlcm1pc3Npb25zIjpbeyJ0eXBlIjoicGVybWlzc2lvbiIsImFjdGlvbiI6InVzZSIsInRhcmdldCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwiLCJjb25zdHJhaW50cyI6W3sibGVmdE9wZXJhbmQiOiJwdXJwb3NlIiwib3BlcmF0b3IiOiJlcSIsInJpZ2h0T3BlcmFuZCI6InVybjpwdXJwb3NlOnJlcGFpci1yZXF1ZXN0In1dfSx7InR5cGUiOiJwZXJtaXNzaW9uIiwiYWN0aW9uIjoiZGlzdHJpYnV0ZSIsInRhcmdldCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwiLCJjb25zdHJhaW50cyI6W3sibGVmdE9wZXJhbmQiOiJwdXJwb3NlIiwib3BlcmF0b3IiOiJlcSIsInJpZ2h0T3BlcmFuZCI6InVybjpwdXJwb3NlOnJlcGFpci1yZXF1ZXN0In1dfV19fX0.aYrdls2z6wjmdfFcELXYsFQtwvlb-XFHc5IUzNsvIvbL4XrRBrtMcd-4uT0miM2HzddAoFRkr5qke5yKMTExDA\"}]}],\"authorship\":{\"id\":\"urn:awp:n:OBVGsr0fbyNWpkNI8CzV0q34wo9oFeWhjFO_UaJ6f9o\"},\"presentFields\":[\"https://w3id.org/jeswr/awp#evidence\",\"https://w3id.org/jeswr/awp#content\"],\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ijgzc3FSSGYzOFN6MmZCOENiVnM3MXRubmZiQ25rLThzM2FiY2V5QVY1UlkiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lci1hZ2VudDphY3RvciIsImlkIjoidXJuOmF3cDpuOjdnLU5jT2JCT2hzWE9jUm96b1R6Vjc4MzB5TVhKQTdUdUdma3prdUVvZjQiLCJvbkJlaGFsZk9mIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0OnJlY2VpdmVyLWFnZW50OmFjdG9yIiwiaWQiOiJ1cm46YXdwOm46VzlZSExkR3FaNnNPZ1JlZmE2T2JxcHJndGduclZBdHNlSVlpZk1kTE51MCIsInBhcnR5IjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpyZWNlaXZlciIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LHsiaWQiOiJ1cm46YXdwOm46T0JWR3NyMGZieU5XcGtOSThDelYwcTM0d285b0ZlV2hqRk9fVWFKNmY5byIsIm1ldGhvZCI6Im1vZGVsLW91dHB1dCIsIm9uQmVoYWxmT2YiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwidHlwZSI6Ik1lc3NhZ2VBdXRob3JzaGlwIn0seyJiYXNpcyI6eyJpZCI6InVybjphd3A6bjpibXhTY0hzUzNiZFM5MHV2RGZ0amVjeEdyVjBZcDNFQ1Q3U1BlbmludXhNIn0sImlkIjoidXJuOmF3cDpuOmszams0aFZvNm54TEwxWGxNa0tfRmhVZjVrcVRQZzZSS2tqcEx5UjJHU2MiLCJpbnB1dCI6eyJpZCI6InVybjphd3A6bjpBTmxzTTB1alpQY1dodWdBMDBER2VfN3RDVmVLTWhqbmMtNms1bldxbEIwIn0sIm9wZXJhdGlvbiI6eyJpZCI6InVybjpvcDpyZXBhaXItcmVxdWVzdCJ9LCJwdXJwb3NlIjoidXJuOnB1cnBvc2U6cmVwYWlyLXJlcXVlc3QiLCJ0eXBlIjoiSW52b2tlQm9keSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOnhWam5HQWlmX1JJOWwtZnNWRG9hUHVuOE5WQnVTRkpHTENGWVlKT2RjOEkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpOOW1zYkkxQnA5ZUtCSEpZOS1Ma1pucURTVWs0OFBKR0ZhUTRoVFl6ZzNVIiwicG9zaXRpb24iOiIwIiwicm9sZSI6InJlcHJlc2VudGF0aW9uIiwidHlwZSI6IkV2aWRlbmNlSXRlbSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOnJJT2xtOVNtNThKZlVjcVRxdWVQQWZoYlFMMjhBd2xxYnpFNDk4dGtyUUkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpMa013OWJMVzdXRE1VY3BEVDJVLW9taVNRSTZqZk8zYk5JTXlwLW5nMTVjIiwicG9zaXRpb24iOiIxIiwicm9sZSI6ImNyZWRlbnRpYWwiLCJ0eXBlIjoiRXZpZGVuY2VJdGVtIn0seyJieXRlcyI6IlRoZXJlIGlzIGEgZGFtcCBwYXRjaCBiZXNpZGUgdGhlIGJlZHJvb20gd2luZG93LiBQbGVhc2UgYXJyYW5nZSBhbiBpbnNwZWN0aW9uLiIsImRpZ2VzdCI6InNoYS0yNTY6ZjFkNTE2NzlkNDM3NWNmYzFjMmZkN2FlYWNjZjE2MmY1NDVkMDU3YzBkZjg4ODdiNzZhODhlNGU3YTA2ZWNhYyIsImlkIjoidXJuOmNvbnRlbnQ6cmVwYWlyLXJlcXVlc3Q6b3JpZ2luYWwiLCJtZWRpYVR5cGUiOiJ0ZXh0L3BsYWluIiwicG9zaXRpb24iOiIwIiwidHlwZSI6IkNvbnRlbnRQYXJ0In0seyJpZCI6InVybjpvcDpyZXBhaXItcmVxdWVzdCIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjpBTmxzTTB1alpQY1dodWdBMDBER2VfN3RDVmVLTWhqbmMtNms1bldxbEIwIiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjpINEVEa0pURjNob2RITGdfczdna0VLdktzM0l1eHBwOUFSN1lnYTVNMERnIn1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImJhc2lzS2luZCI6InJlcHJlc2VudGVkIiwiaWQiOiJ1cm46YXdwOm46Ym14U2NIc1MzYmRTOTB1dkRmdGplY3hHclYwWXAzRUNUN1NQZW5pbnV4TSIsInR5cGUiOiJSZXF1ZXN0QmFzaXMifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOk9idWlHa3pBaDlUd0pmWTBwREhGV1Vvc0IyVnAtSVplU1ZmbWhxc1hvbEUiLCJpZCI6InVybjphd3A6bjp4VmpuR0FpZl9SSTlsLWZzVkRvYVB1bjhOVkJ1U0ZKR0xDRllZSk9kYzhJIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwicHJvb2ZHcmFwaCI6InVybjphd3A6bjpHM0M2QVJwX3BCdGhSNlU0UVp5RlVSNXVPZ1R1YU9PcXQzSENxQVFYa2JnIiwidHlwZSI6IlZlcmlmaWFibGVDcmVkZW50aWFsIiwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiJ9LHsiY3JlZGVudGlhbFN1YmplY3QiOiJ1cm46YXdwOm46ZXh3WElpYy14NHVTTnVkMlFUSXVYRHdWak55MjBFT3RldTBtUXNJOXNDVSIsImlkIjoidXJuOmF3cDpuOnJJT2xtOVNtNThKZlVjcVRxdWVQQWZoYlFMMjhBd2xxYnpFNDk4dGtyUUkiLCJpc3N1ZXIiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwicHJvb2ZHcmFwaCI6InVybjphd3A6bjpfMWFYQTUxelNNaWh3YUZOU2VMb0cyWmtwZ19aeVhRdWpEcFN0ZFVEV2FvIiwidHlwZSI6IlZlcmlmaWFibGVDcmVkZW50aWFsIn0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjphd3A6bjotOE9CWEZFam9mOXBMbXFPajB1cTV1TzI0YlFHeU9ibm5WRWZ2NW01SEZjIn0sImlkIjoidXJuOmF3cDpuOkg0RURrSlRGM2hvZEhMZ19zN2drRUt2S3MzSXV4cHA5QVI3WWdhNU0wRGciLCJuYW1lIjoiaXRlbXMiLCJwb3NpdGlvbiI6IjAiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6aXRlbXMiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiaWQiOiJ1cm46YXdwOm46LThPQlhGRWpvZjlwTG1xT2owdXE1dU8yNGJRR3lPYm5uVkVmdjVtNUhGYyIsIml0ZW1MaXN0RWxlbWVudCI6W3siaWQiOiJ1cm46YXdwOm46U1ZvZFE5N0tNS0g3VlV3UDlxMThoWUh4YmNiX1FvbHEzZE9Bd0o5VXhEOCJ9XSwidHlwZSI6Ikl0ZW1MaXN0In0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwifSwiaWQiOiJ1cm46YXdwOm46U1ZvZFE5N0tNS0g3VlV3UDlxMThoWUh4YmNiX1FvbHEzZE9Bd0o5VXhEOCIsIm5hbWUiOiIwIiwicG9zaXRpb24iOiIwIiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOjAiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiaWQiOiJ1cm46YXdwOm46T2J1aUdrekFoOVR3SmZZMHBESEZXVW9zQjJWcC1JWmVTVmZtaHFzWG9sRSIsInN0YXRlbWVudFBheWxvYWQiOnsiaWQiOiJ1cm46YXdwOm46RjhBaEFpS2R3Q0E5VDFmUkE3cmlJeC0yV2t0eWpvbVBLSm5OVVdZX1BrTSJ9LCJ0eXBlIjoiTGVnYWN5Q3JlZGVudGlhbFN1YmplY3QifSx7ImF0dGFjaG1lbnREaWdlc3QiOiJzaGEtMjU2OjQ3YWFiYzdlODg2NTc4Yjk0N2FmYTFiNGI5MjIxZmYzYjNhMTM3MmUyZTAxMzVhYzU2NjFmYmYzZjE4ZTg3MTAiLCJieXRlTGVuZ3RoIjoiOTQ3MiIsImlkIjoidXJuOmF3cDpuOkY4QWhBaUtkd0NBOVQxZlJBN3JpSXgtMldrdHlqb21QS0puTlVXWV9Qa00iLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJpZCI6InVybjphd3A6bjpleHdYSWljLXg0dVNOdWQyUVRJdVhEd1ZqTnkyMEVPdGV1MG1Rc0k5c0NVIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjp6U3VSWXVPSDFaYUMxYmxIT1F4bktKUXRCVGR2MXRLd1JCSDJhcE1JVzl3In0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6MWZjZmExZGMxODA1YmVlOTExZDEyODE3NWFmNTBlY2Y4M2FkMjRkNzIwZmJlNTBhMGYxMGMzZjJiMDk3MzBhMyIsImJ5dGVMZW5ndGgiOiIyMzY3MSIsImlkIjoidXJuOmF3cDpuOnpTdVJZdU9IMVphQzFibEhPUXhuS0pRdEJUZHYxdEt3UkJIMmFwTUlXOXciLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOnpuS081dndDVlBvS1ZRSDZicmpaSFExcXNwQnAyRy1TdGpzMTdGeURTbGsiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWt3MmVrTkRVakl6VDBkZlptTkRVRXREVjNWbFJVeDBOMWRTVDFoVU9YUnpjM0pDYUV3ME9XczRiWE1pTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZNemN3TldKallUVXdNekZrTjJKbVpEVmtNR1E1Tmprell6TmhZMkl6TnpBNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pZFhKdU9tWnBZM1JwYjI1aGJEcHlaWEJoYVhJdGNtVnhkV1Z6ZERwdmQyNWxjaUlzSW1GamRHOXlJam9pZFhKdU9tWnBZM1JwYjI1aGJEcHlaWEJoYVhJdGNtVnhkV1Z6ZERwdmQyNWxjaTFoWjJWdWREcGhZM1J2Y2lJc0ltRmpkRzl5UzJsa0lqb2lPRE56Y1ZKSVpqTTRVM295WmtJNFEySldjemN4ZEc1dVptSkRibXN0T0hNellXSmpaWGxCVmpWU1dTSXNJbTl3WlhKaGRHbHZibk1pT2xzaWRYSnVPbTl3T25KbGNHRnBjaTF5WlhGMVpYTjBJaXdpZFhKdU9tOXdPbkpsY0dGcGNpMXlaWEYxWlhOME9uSmxjWFZsYzNRaUxDSjFjbTQ2YjNBNmNtVndZV2x5TFhKbGNYVmxjM1E2WkdWamFYTnBiMjRpWFN3aWRtRnNhV1JHY205dElqb2lNakF5TmkweE1TMHhNMVF3T0RvMU9Ub3dNQzR3TURCYUlpd2lkbUZzYVdSVmJuUnBiQ0k2SWpJd01qY3RNREV0TVRKVU1EazZNREE2TURBdU1EQXdXaUlzSW1semMzVmxaRUYwSWpvaU1qQXlOaTB4TVMweE0xUXdPVG93TURvd01DNHdNREJhSW4wLnBSS2VRMkpCNzNfUklYLXhnbnI0eUdtblUtcHNiaV9BOEpKejZKbmJNUjd0dTVMYjlhSWNwVEFMZG5qTVhySWhUeUEyaTNKX2xHcXJuZm1QLWR5TkJRIiwidHlwZSI6IkNvbXBhY3RKd3NQcm9vZiJ9XSwiaWQiOiJ1cm46YXdwOm46RzNDNkFScF9wQnRoUjZVNFFaeUZVUjV1T2dUdWFPT3F0M0hDcUFRWGtiZyJ9LHsiQGdyYXBoIjpbeyJpZCI6InVybjphd3A6bjpSZXMwYXBEOUNhWFVudTVMV0kycWZpOFBkOUUyTVhwNXY1ZTBTbm5Vc2FzIiwiandzIjoiZXlKaGJHY2lPaUpGWkVSVFFTSXNJbXRwWkNJNklrdzJla05EVWpJelQwZGZabU5EVUV0RFYzVmxSVXgwTjFkU1QxaFVPWFJ6YzNKQ2FFdzBPV3M0YlhNaUxDSjBlWEFpT2lKaGQzQXRjM1JoZEdWdFpXNTBLMnAzY3lKOS5leUpqYjI1MFpXNTBSR2xuWlhOMElqb2ljMmhoTFRJMU5qcG1NV1ExTVRZM09XUTBNemMxWTJaak1XTXlabVEzWVdWaFkyTm1NVFl5WmpVME5XUXdOVGRqTUdSbU9EZzROMkkzTm1FNE9HVTBaVGRoTURabFkyRmpJaXdpYVdRaU9pSjFjbTQ2YzJObGJtRnlhVzg2Y21Wd1lXbHlMWEpsY0d4NU9tOXlhV2RwYm1Gc0lpd2lhWE56ZFdWeUlqb2lkWEp1T21acFkzUnBiMjVoYkRweVpYQmhhWEl0Y21WeGRXVnpkRHB2ZDI1bGNpSXNJbk4xWW1wbFkzUWlPaUoxY200NlptbGpkR2x2Ym1Gc09uSmxjR0ZwY2kxeVpYRjFaWE4wT205M2JtVnlJaXdpWTJ4aGFXMVVlWEJsSWpvaWRXNXpkSEoxWTNSMWNtVmtMV052Ym5SbGJuUWlMQ0p0WlhSb2IyUWlPaUp5WldOdmNtUmxaQzFpZVMxaGRYUm9iM0pwZEhraUxDSmhjMDltSWpvaU1qQXlOaTB4TVMweE0xUXdPVG93TURvd01DNHdNREJhSWl3aWRHVnliWE1pT25zaWNHOXNhV041SWpwN0ltbGtJam9pZFhKdU9uUmxjbTF6T25KbGNHRnBjaTF5WlhCc2VUcHZjbWxuYVc1aGJDSXNJbkJsY20xcGMzTnBiMjV6SWpwYmV5SjBlWEJsSWpvaWNHVnliV2x6YzJsdmJpSXNJbUZqZEdsdmJpSTZJblZ6WlNJc0luUmhjbWRsZENJNkluVnlianB6WTJWdVlYSnBienB5WlhCaGFYSXRjbVZ3YkhrNmIzSnBaMmx1WVd3aUxDSmpiMjV6ZEhKaGFXNTBjeUk2VzNzaWJHVm1kRTl3WlhKaGJtUWlPaUp3ZFhKd2IzTmxJaXdpYjNCbGNtRjBiM0lpT2lKbGNTSXNJbkpwWjJoMFQzQmxjbUZ1WkNJNkluVnlianB3ZFhKd2IzTmxPbkpsY0dGcGNpMXlaWEYxWlhOMEluMWRmU3g3SW5SNWNHVWlPaUp3WlhKdGFYTnphVzl1SWl3aVlXTjBhVzl1SWpvaVpHbHpkSEpwWW5WMFpTSXNJblJoY21kbGRDSTZJblZ5YmpwelkyVnVZWEpwYnpweVpYQmhhWEl0Y21Wd2JIazZiM0pwWjJsdVlXd2lMQ0pqYjI1emRISmhhVzUwY3lJNlczc2liR1ZtZEU5d1pYSmhibVFpT2lKd2RYSndiM05sSWl3aWIzQmxjbUYwYjNJaU9pSmxjU0lzSW5KcFoyaDBUM0JsY21GdVpDSTZJblZ5Ympwd2RYSndiM05sT25KbGNHRnBjaTF5WlhGMVpYTjBJbjFkZlYxOWZYMC5hWXJkbHMyejZ3am1kZkZjRUxYWXNGUXR3dmxiLVhGSGM1SVV6TnN2SXZiTDRYclJCcnRNY2QtNHVUMG1pTTJIemRkQW9GUmtyNXFrZTV5S01URXhEQSIsInR5cGUiOiJDb21wYWN0SndzUHJvb2YifV0sImlkIjoidXJuOmF3cDpuOl8xYVhBNTF6U01paHdhRk5TZUxvRzJaa3BnX1p5WFF1akRwU3RkVURXYW8ifV0sImF1dGhvcnNoaXAiOnsiaWQiOiJ1cm46YXdwOm46T0JWR3NyMGZieU5XcGtOSThDelYwcTM0d285b0ZlV2hqRk9fVWFKNmY5byJ9LCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOmszams0aFZvNm54TEwxWGxNa0tfRmhVZjVrcVRQZzZSS2tqcEx5UjJHU2MifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9wbGFpbi1sYW5ndWFnZS11cGdyYWRlLWxvY2FsLzAuMSIsImNvbnRlbnQiOnsiaWQiOiJ1cm46Y29udGVudDpyZXBhaXItcmVxdWVzdDpvcmlnaW5hbCJ9LCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1yZXBhaXItcmVwbHktYW5zd2VyLWRlY2xpbmVkOm93bmVyLWFnZW50OjAwMDMiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6W3siaWQiOiJ1cm46YXdwOm46Tjltc2JJMUJwOWVLQkhKWTktTGtabnFEU1VrNDhQSkdGYVE0aFRZemczVSJ9LHsiaWQiOiJ1cm46YXdwOm46TGtNdzliTFc3V0RNVWNwRFQyVS1vbWlTUUk2amZPM2JOSU15cC1uZzE1YyJ9XSwiZXhwaXJlc0F0IjoiMjAyNi0xMS0xM1QxNTowMDowMC4wMDBaIiwiZnJvbSI6eyJpZCI6InVybjphd3A6bjo3Zy1OY09iQk9oc1hPY1Jvem9UelY3ODMweU1YSkE3VHVHZmt6a3VFb2Y0In0sImlkIjoidXJuOmF3cDplbmdpbmUtcmVwYWlyLXJlcGx5LWFuc3dlci1kZWNsaW5lZDpvd25lci1hZ2VudDowMDA0Iiwia2luZCI6Imludm9rZSIsInByZXNlbnRGaWVsZHMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjZXZpZGVuY2UiLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb250ZW50Il0sInByb2ZpbGUiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cC9wcm9maWxlL3BpbG90LzAuMSIsInRvIjp7ImlkIjoidXJuOmF3cDpuOlc5WUhMZEdxWjZzT2dSZWZhNk9icXByZ3RnbnJWQXRzZUlZaWZNZExOdTAifSwidHlwZSI6WyJNZXNzYWdlIiwiSW52b2tlIl19.2skbnTcGo3R7UBTv7I8pG6Qxm0LyhORtorQ2gxYRGIz4BjjFEjrVR6jO5zUuozpdKfgrylDFga8aQ_Dqu1RgCA\"}}",
+        "context": "https://w3id.org/jeswr/awp/context/v1",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<urn:awp:engine-repair-reply-answer-declined:owner-agent:0004> a awp:Invoke, awp:Message;\n    awp:authorship <urn:awp:n:OBVGsr0fbyNWpkNI8CzV0q34wo9oFeWhjFO_UaJ6f9o>;\n    awp:body <urn:awp:n:k3jk4hVo6nxLL1XlMkK_FhUf5kqTPg6RKkjpLyR2GSc>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/plain-language-upgrade-local/0.1>;\n    awp:content <urn:content:repair-request:original>;\n    awp:conversation <urn:awp:engine-repair-reply-answer-declined:owner-agent:0003>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:evidence <urn:awp:n:LkMw9bLW7WDMUcpDT2U-omiSQI6jfO3bNIMyp-ng15c>, <urn:awp:n:N9msbI1Bp9eKBHJY9-LkZnqDSUk48PJGFaQ4hTYzg3U>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:7g-NcObBOhsXOcRozoTzV7830yMXJA7TuGfkzkuEof4>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/invoke>;\n    awp:presentFields awp:content, awp:evidence;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:W9YHLdGqZ6sOgRefa6ObqprgtgnrVAtseIYifMdLNu0>;\n    sec:proof _:awp0.\n<urn:awp:n:OBVGsr0fbyNWpkNI8CzV0q34wo9oFeWhjFO_UaJ6f9o> a awp:MessageAuthorship;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <urn:fictional:repair-request:owner>;\n    awp:method \"model-output\".\n<urn:awp:n:k3jk4hVo6nxLL1XlMkK_FhUf5kqTPg6RKkjpLyR2GSc> a awp:InvokeBody;\n    <https://w3id.org/dpv#hasPurpose> <urn:purpose:repair-request>;\n    awp:basis <urn:awp:n:bmxScHsS3bdS90uvDftjecxGrV0Yp3ECT7SPeninuxM>;\n    awp:input <urn:awp:n:ANlsM0ujZPcWhugA00DGe_7tCVeKMhjnc-6k5nWqlB0>;\n    awp:operation <urn:op:repair-request>.\n<urn:content:repair-request:original> a awp:ContentPart;\n    <https://schema.org/encodingFormat> \"text/plain\";\n    <https://schema.org/position> 0;\n    awp:bytes \"There is a damp patch beside the bedroom window. Please arrange an inspection.\";\n    awp:digest \"sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac\".\n<urn:awp:n:LkMw9bLW7WDMUcpDT2U-omiSQI6jfO3bNIMyp-ng15c> a awp:EvidenceItem;\n    <https://schema.org/position> 1;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:rIOlm9Sm58JfUcqTquePAfhbQL28AwlqbzE498tkrQI>.\n<urn:awp:n:N9msbI1Bp9eKBHJY9-LkZnqDSUk48PJGFaQ4hTYzg3U> a awp:EvidenceItem;\n    <https://schema.org/position> 0;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/representation>;\n    vc:verifiableCredential <urn:awp:n:xVjnGAif_RI9l-fsVDoaPun8NVBuSFJGLCFYYJOdc8I>.\n<urn:awp:n:7g-NcObBOhsXOcRozoTzV7830yMXJA7TuGfkzkuEof4> a awp:ParticipantRef;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <urn:fictional:repair-request:owner>;\n    awp:actor <urn:fictional:repair-request:owner-agent:actor>.\n<urn:awp:n:W9YHLdGqZ6sOgRefa6ObqprgtgnrVAtseIYifMdLNu0> a awp:AudienceRef;\n    awp:actor <urn:fictional:repair-request:receiver-agent:actor>;\n    awp:party <urn:fictional:repair-request:receiver>.\n<urn:awp:n:bmxScHsS3bdS90uvDftjecxGrV0Yp3ECT7SPeninuxM> a awp:RequestBasis;\n    awp:basisKind <https://w3id.org/jeswr/awp#basis/represented>.\n<urn:awp:n:ANlsM0ujZPcWhugA00DGe_7tCVeKMhjnc-6k5nWqlB0> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:H4EDkJTF3hodHLg_s7gkEKvKs3Iuxpp9AR7Yga5M0Dg>.\n<urn:op:repair-request> a awp:OperationRef;\n    awp:version \"0.1\".\n<urn:awp:n:rIOlm9Sm58JfUcqTquePAfhbQL28AwlqbzE498tkrQI> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:_1aXA51zSMihwaFNSeLoG2Zkpg_ZyXQujDpStdUDWao>;\n    vc:credentialSubject <urn:awp:n:exwXIic-x4uSNud2QTIuXDwVjNy20EOteu0mQsI9sCU>;\n    vc:issuer <urn:fictional:repair-request:owner>.\n<urn:awp:n:xVjnGAif_RI9l-fsVDoaPun8NVBuSFJGLCFYYJOdc8I> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:G3C6ARp_pBthR6U4QZyFUR5uOgTuaOOqt3HCqAQXkbg>;\n    vc:credentialSubject <urn:awp:n:ObuiGkzAh9TwJfY0pDHFWUosB2Vp-IZeSVfmhqsXolE>;\n    vc:issuer <urn:fictional:repair-request:owner>;\n    <http://www.w3.org/ns/prov#generatedAtTime> \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:validFrom \"2026-11-13T08:59:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:validUntil \"2027-01-12T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>.\n<urn:awp:n:H4EDkJTF3hodHLg_s7gkEKvKs3Iuxpp9AR7Yga5M0Dg> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"items\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:items>;\n    <https://schema.org/value> <urn:awp:n:-8OBXFEjof9pLmqOj0uq5uO24bQGyObnnVEfv5m5HFc>.\n<urn:awp:n:exwXIic-x4uSNud2QTIuXDwVjNy20EOteu0mQsI9sCU> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:zSuRYuOH1ZaC1blHOQxnKJQtBTdv1tKwRBH2apMIW9w>.\n<urn:awp:n:ObuiGkzAh9TwJfY0pDHFWUosB2Vp-IZeSVfmhqsXolE> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:F8AhAiKdwCA9T1fRA7riIx-2WktyjomPKJnNUWY_PkM>.\n<urn:awp:n:-8OBXFEjof9pLmqOj0uq5uO24bQGyObnnVEfv5m5HFc> a <https://schema.org/ItemList>;\n    <https://schema.org/itemListElement> <urn:awp:n:SVodQ97KMKH7VUwP9q18hYHxbcb_Qolq3dOAwJ9UxD8>.\n<urn:awp:n:zSuRYuOH1ZaC1blHOQxnKJQtBTdv1tKwRBH2apMIW9w> a awp:NamedValueCollection, awp:Attachment;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:1fcfa1dc1805bee911d128175af50ecf83ad24d720fbe50a0f10c3f2b09730a3\";\n    awp:byteLength 23671.\n<urn:awp:n:F8AhAiKdwCA9T1fRA7riIx-2WktyjomPKJnNUWY_PkM> a awp:NamedValueCollection, awp:Attachment;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:47aabc7e886578b947afa1b4b9221ff3b3a1372e2e0135ac5661fbf3f18e8710\";\n    awp:byteLength 9472.\n<urn:awp:n:SVodQ97KMKH7VUwP9q18hYHxbcb_Qolq3dOAwJ9UxD8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"0\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:0>;\n    <https://schema.org/value> <urn:scenario:repair-reply:original>.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ijgzc3FSSGYzOFN6MmZCOENiVnM3MXRubmZiQ25rLThzM2FiY2V5QVY1UlkiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lci1hZ2VudDphY3RvciIsImlkIjoidXJuOmF3cDpuOjdnLU5jT2JCT2hzWE9jUm96b1R6Vjc4MzB5TVhKQTdUdUdma3prdUVvZjQiLCJvbkJlaGFsZk9mIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0OnJlY2VpdmVyLWFnZW50OmFjdG9yIiwiaWQiOiJ1cm46YXdwOm46VzlZSExkR3FaNnNPZ1JlZmE2T2JxcHJndGduclZBdHNlSVlpZk1kTE51MCIsInBhcnR5IjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpyZWNlaXZlciIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LHsiaWQiOiJ1cm46YXdwOm46T0JWR3NyMGZieU5XcGtOSThDelYwcTM0d285b0ZlV2hqRk9fVWFKNmY5byIsIm1ldGhvZCI6Im1vZGVsLW91dHB1dCIsIm9uQmVoYWxmT2YiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwidHlwZSI6Ik1lc3NhZ2VBdXRob3JzaGlwIn0seyJiYXNpcyI6eyJpZCI6InVybjphd3A6bjpibXhTY0hzUzNiZFM5MHV2RGZ0amVjeEdyVjBZcDNFQ1Q3U1BlbmludXhNIn0sImlkIjoidXJuOmF3cDpuOmszams0aFZvNm54TEwxWGxNa0tfRmhVZjVrcVRQZzZSS2tqcEx5UjJHU2MiLCJpbnB1dCI6eyJpZCI6InVybjphd3A6bjpBTmxzTTB1alpQY1dodWdBMDBER2VfN3RDVmVLTWhqbmMtNms1bldxbEIwIn0sIm9wZXJhdGlvbiI6eyJpZCI6InVybjpvcDpyZXBhaXItcmVxdWVzdCJ9LCJwdXJwb3NlIjoidXJuOnB1cnBvc2U6cmVwYWlyLXJlcXVlc3QiLCJ0eXBlIjoiSW52b2tlQm9keSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOnhWam5HQWlmX1JJOWwtZnNWRG9hUHVuOE5WQnVTRkpHTENGWVlKT2RjOEkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpOOW1zYkkxQnA5ZUtCSEpZOS1Ma1pucURTVWs0OFBKR0ZhUTRoVFl6ZzNVIiwicG9zaXRpb24iOiIwIiwicm9sZSI6InJlcHJlc2VudGF0aW9uIiwidHlwZSI6IkV2aWRlbmNlSXRlbSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOnJJT2xtOVNtNThKZlVjcVRxdWVQQWZoYlFMMjhBd2xxYnpFNDk4dGtyUUkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpMa013OWJMVzdXRE1VY3BEVDJVLW9taVNRSTZqZk8zYk5JTXlwLW5nMTVjIiwicG9zaXRpb24iOiIxIiwicm9sZSI6ImNyZWRlbnRpYWwiLCJ0eXBlIjoiRXZpZGVuY2VJdGVtIn0seyJieXRlcyI6IlRoZXJlIGlzIGEgZGFtcCBwYXRjaCBiZXNpZGUgdGhlIGJlZHJvb20gd2luZG93LiBQbGVhc2UgYXJyYW5nZSBhbiBpbnNwZWN0aW9uLiIsImRpZ2VzdCI6InNoYS0yNTY6ZjFkNTE2NzlkNDM3NWNmYzFjMmZkN2FlYWNjZjE2MmY1NDVkMDU3YzBkZjg4ODdiNzZhODhlNGU3YTA2ZWNhYyIsImlkIjoidXJuOmNvbnRlbnQ6cmVwYWlyLXJlcXVlc3Q6b3JpZ2luYWwiLCJtZWRpYVR5cGUiOiJ0ZXh0L3BsYWluIiwicG9zaXRpb24iOiIwIiwidHlwZSI6IkNvbnRlbnRQYXJ0In0seyJpZCI6InVybjpvcDpyZXBhaXItcmVxdWVzdCIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjpBTmxzTTB1alpQY1dodWdBMDBER2VfN3RDVmVLTWhqbmMtNms1bldxbEIwIiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjpINEVEa0pURjNob2RITGdfczdna0VLdktzM0l1eHBwOUFSN1lnYTVNMERnIn1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImJhc2lzS2luZCI6InJlcHJlc2VudGVkIiwiaWQiOiJ1cm46YXdwOm46Ym14U2NIc1MzYmRTOTB1dkRmdGplY3hHclYwWXAzRUNUN1NQZW5pbnV4TSIsInR5cGUiOiJSZXF1ZXN0QmFzaXMifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOk9idWlHa3pBaDlUd0pmWTBwREhGV1Vvc0IyVnAtSVplU1ZmbWhxc1hvbEUiLCJpZCI6InVybjphd3A6bjp4VmpuR0FpZl9SSTlsLWZzVkRvYVB1bjhOVkJ1U0ZKR0xDRllZSk9kYzhJIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwicHJvb2ZHcmFwaCI6InVybjphd3A6bjpHM0M2QVJwX3BCdGhSNlU0UVp5RlVSNXVPZ1R1YU9PcXQzSENxQVFYa2JnIiwidHlwZSI6IlZlcmlmaWFibGVDcmVkZW50aWFsIiwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiJ9LHsiY3JlZGVudGlhbFN1YmplY3QiOiJ1cm46YXdwOm46ZXh3WElpYy14NHVTTnVkMlFUSXVYRHdWak55MjBFT3RldTBtUXNJOXNDVSIsImlkIjoidXJuOmF3cDpuOnJJT2xtOVNtNThKZlVjcVRxdWVQQWZoYlFMMjhBd2xxYnpFNDk4dGtyUUkiLCJpc3N1ZXIiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwicHJvb2ZHcmFwaCI6InVybjphd3A6bjpfMWFYQTUxelNNaWh3YUZOU2VMb0cyWmtwZ19aeVhRdWpEcFN0ZFVEV2FvIiwidHlwZSI6IlZlcmlmaWFibGVDcmVkZW50aWFsIn0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjphd3A6bjotOE9CWEZFam9mOXBMbXFPajB1cTV1TzI0YlFHeU9ibm5WRWZ2NW01SEZjIn0sImlkIjoidXJuOmF3cDpuOkg0RURrSlRGM2hvZEhMZ19zN2drRUt2S3MzSXV4cHA5QVI3WWdhNU0wRGciLCJuYW1lIjoiaXRlbXMiLCJwb3NpdGlvbiI6IjAiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6aXRlbXMiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiaWQiOiJ1cm46YXdwOm46LThPQlhGRWpvZjlwTG1xT2owdXE1dU8yNGJRR3lPYm5uVkVmdjVtNUhGYyIsIml0ZW1MaXN0RWxlbWVudCI6W3siaWQiOiJ1cm46YXdwOm46U1ZvZFE5N0tNS0g3VlV3UDlxMThoWUh4YmNiX1FvbHEzZE9Bd0o5VXhEOCJ9XSwidHlwZSI6Ikl0ZW1MaXN0In0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwifSwiaWQiOiJ1cm46YXdwOm46U1ZvZFE5N0tNS0g3VlV3UDlxMThoWUh4YmNiX1FvbHEzZE9Bd0o5VXhEOCIsIm5hbWUiOiIwIiwicG9zaXRpb24iOiIwIiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOjAiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiaWQiOiJ1cm46YXdwOm46T2J1aUdrekFoOVR3SmZZMHBESEZXVW9zQjJWcC1JWmVTVmZtaHFzWG9sRSIsInN0YXRlbWVudFBheWxvYWQiOnsiaWQiOiJ1cm46YXdwOm46RjhBaEFpS2R3Q0E5VDFmUkE3cmlJeC0yV2t0eWpvbVBLSm5OVVdZX1BrTSJ9LCJ0eXBlIjoiTGVnYWN5Q3JlZGVudGlhbFN1YmplY3QifSx7ImF0dGFjaG1lbnREaWdlc3QiOiJzaGEtMjU2OjQ3YWFiYzdlODg2NTc4Yjk0N2FmYTFiNGI5MjIxZmYzYjNhMTM3MmUyZTAxMzVhYzU2NjFmYmYzZjE4ZTg3MTAiLCJieXRlTGVuZ3RoIjoiOTQ3MiIsImlkIjoidXJuOmF3cDpuOkY4QWhBaUtkd0NBOVQxZlJBN3JpSXgtMldrdHlqb21QS0puTlVXWV9Qa00iLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJpZCI6InVybjphd3A6bjpleHdYSWljLXg0dVNOdWQyUVRJdVhEd1ZqTnkyMEVPdGV1MG1Rc0k5c0NVIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjp6U3VSWXVPSDFaYUMxYmxIT1F4bktKUXRCVGR2MXRLd1JCSDJhcE1JVzl3In0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6MWZjZmExZGMxODA1YmVlOTExZDEyODE3NWFmNTBlY2Y4M2FkMjRkNzIwZmJlNTBhMGYxMGMzZjJiMDk3MzBhMyIsImJ5dGVMZW5ndGgiOiIyMzY3MSIsImlkIjoidXJuOmF3cDpuOnpTdVJZdU9IMVphQzFibEhPUXhuS0pRdEJUZHYxdEt3UkJIMmFwTUlXOXciLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOnpuS081dndDVlBvS1ZRSDZicmpaSFExcXNwQnAyRy1TdGpzMTdGeURTbGsiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWt3MmVrTkRVakl6VDBkZlptTkRVRXREVjNWbFJVeDBOMWRTVDFoVU9YUnpjM0pDYUV3ME9XczRiWE1pTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZNemN3TldKallUVXdNekZrTjJKbVpEVmtNR1E1Tmprell6TmhZMkl6TnpBNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pZFhKdU9tWnBZM1JwYjI1aGJEcHlaWEJoYVhJdGNtVnhkV1Z6ZERwdmQyNWxjaUlzSW1GamRHOXlJam9pZFhKdU9tWnBZM1JwYjI1aGJEcHlaWEJoYVhJdGNtVnhkV1Z6ZERwdmQyNWxjaTFoWjJWdWREcGhZM1J2Y2lJc0ltRmpkRzl5UzJsa0lqb2lPRE56Y1ZKSVpqTTRVM295WmtJNFEySldjemN4ZEc1dVptSkRibXN0T0hNellXSmpaWGxCVmpWU1dTSXNJbTl3WlhKaGRHbHZibk1pT2xzaWRYSnVPbTl3T25KbGNHRnBjaTF5WlhGMVpYTjBJaXdpZFhKdU9tOXdPbkpsY0dGcGNpMXlaWEYxWlhOME9uSmxjWFZsYzNRaUxDSjFjbTQ2YjNBNmNtVndZV2x5TFhKbGNYVmxjM1E2WkdWamFYTnBiMjRpWFN3aWRtRnNhV1JHY205dElqb2lNakF5TmkweE1TMHhNMVF3T0RvMU9Ub3dNQzR3TURCYUlpd2lkbUZzYVdSVmJuUnBiQ0k2SWpJd01qY3RNREV0TVRKVU1EazZNREE2TURBdU1EQXdXaUlzSW1semMzVmxaRUYwSWpvaU1qQXlOaTB4TVMweE0xUXdPVG93TURvd01DNHdNREJhSW4wLnBSS2VRMkpCNzNfUklYLXhnbnI0eUdtblUtcHNiaV9BOEpKejZKbmJNUjd0dTVMYjlhSWNwVEFMZG5qTVhySWhUeUEyaTNKX2xHcXJuZm1QLWR5TkJRIiwidHlwZSI6IkNvbXBhY3RKd3NQcm9vZiJ9XSwiaWQiOiJ1cm46YXdwOm46RzNDNkFScF9wQnRoUjZVNFFaeUZVUjV1T2dUdWFPT3F0M0hDcUFRWGtiZyJ9LHsiQGdyYXBoIjpbeyJpZCI6InVybjphd3A6bjpSZXMwYXBEOUNhWFVudTVMV0kycWZpOFBkOUUyTVhwNXY1ZTBTbm5Vc2FzIiwiandzIjoiZXlKaGJHY2lPaUpGWkVSVFFTSXNJbXRwWkNJNklrdzJla05EVWpJelQwZGZabU5EVUV0RFYzVmxSVXgwTjFkU1QxaFVPWFJ6YzNKQ2FFdzBPV3M0YlhNaUxDSjBlWEFpT2lKaGQzQXRjM1JoZEdWdFpXNTBLMnAzY3lKOS5leUpqYjI1MFpXNTBSR2xuWlhOMElqb2ljMmhoTFRJMU5qcG1NV1ExTVRZM09XUTBNemMxWTJaak1XTXlabVEzWVdWaFkyTm1NVFl5WmpVME5XUXdOVGRqTUdSbU9EZzROMkkzTm1FNE9HVTBaVGRoTURabFkyRmpJaXdpYVdRaU9pSjFjbTQ2YzJObGJtRnlhVzg2Y21Wd1lXbHlMWEpsY0d4NU9tOXlhV2RwYm1Gc0lpd2lhWE56ZFdWeUlqb2lkWEp1T21acFkzUnBiMjVoYkRweVpYQmhhWEl0Y21WeGRXVnpkRHB2ZDI1bGNpSXNJbk4xWW1wbFkzUWlPaUoxY200NlptbGpkR2x2Ym1Gc09uSmxjR0ZwY2kxeVpYRjFaWE4wT205M2JtVnlJaXdpWTJ4aGFXMVVlWEJsSWpvaWRXNXpkSEoxWTNSMWNtVmtMV052Ym5SbGJuUWlMQ0p0WlhSb2IyUWlPaUp5WldOdmNtUmxaQzFpZVMxaGRYUm9iM0pwZEhraUxDSmhjMDltSWpvaU1qQXlOaTB4TVMweE0xUXdPVG93TURvd01DNHdNREJhSWl3aWRHVnliWE1pT25zaWNHOXNhV041SWpwN0ltbGtJam9pZFhKdU9uUmxjbTF6T25KbGNHRnBjaTF5WlhCc2VUcHZjbWxuYVc1aGJDSXNJbkJsY20xcGMzTnBiMjV6SWpwYmV5SjBlWEJsSWpvaWNHVnliV2x6YzJsdmJpSXNJbUZqZEdsdmJpSTZJblZ6WlNJc0luUmhjbWRsZENJNkluVnlianB6WTJWdVlYSnBienB5WlhCaGFYSXRjbVZ3YkhrNmIzSnBaMmx1WVd3aUxDSmpiMjV6ZEhKaGFXNTBjeUk2VzNzaWJHVm1kRTl3WlhKaGJtUWlPaUp3ZFhKd2IzTmxJaXdpYjNCbGNtRjBiM0lpT2lKbGNTSXNJbkpwWjJoMFQzQmxjbUZ1WkNJNkluVnlianB3ZFhKd2IzTmxPbkpsY0dGcGNpMXlaWEYxWlhOMEluMWRmU3g3SW5SNWNHVWlPaUp3WlhKdGFYTnphVzl1SWl3aVlXTjBhVzl1SWpvaVpHbHpkSEpwWW5WMFpTSXNJblJoY21kbGRDSTZJblZ5YmpwelkyVnVZWEpwYnpweVpYQmhhWEl0Y21Wd2JIazZiM0pwWjJsdVlXd2lMQ0pqYjI1emRISmhhVzUwY3lJNlczc2liR1ZtZEU5d1pYSmhibVFpT2lKd2RYSndiM05sSWl3aWIzQmxjbUYwYjNJaU9pSmxjU0lzSW5KcFoyaDBUM0JsY21GdVpDSTZJblZ5Ympwd2RYSndiM05sT25KbGNHRnBjaTF5WlhGMVpYTjBJbjFkZlYxOWZYMC5hWXJkbHMyejZ3am1kZkZjRUxYWXNGUXR3dmxiLVhGSGM1SVV6TnN2SXZiTDRYclJCcnRNY2QtNHVUMG1pTTJIemRkQW9GUmtyNXFrZTV5S01URXhEQSIsInR5cGUiOiJDb21wYWN0SndzUHJvb2YifV0sImlkIjoidXJuOmF3cDpuOl8xYVhBNTF6U01paHdhRk5TZUxvRzJaa3BnX1p5WFF1akRwU3RkVURXYW8ifV0sImF1dGhvcnNoaXAiOnsiaWQiOiJ1cm46YXdwOm46T0JWR3NyMGZieU5XcGtOSThDelYwcTM0d285b0ZlV2hqRk9fVWFKNmY5byJ9LCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOmszams0aFZvNm54TEwxWGxNa0tfRmhVZjVrcVRQZzZSS2tqcEx5UjJHU2MifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9wbGFpbi1sYW5ndWFnZS11cGdyYWRlLWxvY2FsLzAuMSIsImNvbnRlbnQiOnsiaWQiOiJ1cm46Y29udGVudDpyZXBhaXItcmVxdWVzdDpvcmlnaW5hbCJ9LCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1yZXBhaXItcmVwbHktYW5zd2VyLWRlY2xpbmVkOm93bmVyLWFnZW50OjAwMDMiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6W3siaWQiOiJ1cm46YXdwOm46Tjltc2JJMUJwOWVLQkhKWTktTGtabnFEU1VrNDhQSkdGYVE0aFRZemczVSJ9LHsiaWQiOiJ1cm46YXdwOm46TGtNdzliTFc3V0RNVWNwRFQyVS1vbWlTUUk2amZPM2JOSU15cC1uZzE1YyJ9XSwiZXhwaXJlc0F0IjoiMjAyNi0xMS0xM1QxNTowMDowMC4wMDBaIiwiZnJvbSI6eyJpZCI6InVybjphd3A6bjo3Zy1OY09iQk9oc1hPY1Jvem9UelY3ODMweU1YSkE3VHVHZmt6a3VFb2Y0In0sImlkIjoidXJuOmF3cDplbmdpbmUtcmVwYWlyLXJlcGx5LWFuc3dlci1kZWNsaW5lZDpvd25lci1hZ2VudDowMDA0Iiwia2luZCI6Imludm9rZSIsInByZXNlbnRGaWVsZHMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjZXZpZGVuY2UiLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb250ZW50Il0sInByb2ZpbGUiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cC9wcm9maWxlL3BpbG90LzAuMSIsInRvIjp7ImlkIjoidXJuOmF3cDpuOlc5WUhMZEdxWjZzT2dSZWZhNk9icXByZ3RnbnJWQXRzZUlZaWZNZExOdTAifSwidHlwZSI6WyJNZXNzYWdlIiwiSW52b2tlIl19.2skbnTcGo3R7UBTv7I8pG6Qxm0LyhORtorQ2gxYRGIz4BjjFEjrVR6jO5zUuozpdKfgrylDFga8aQ_Dqu1RgCA\"\n}\n<urn:awp:n:_1aXA51zSMihwaFNSeLoG2Zkpg_ZyXQujDpStdUDWao> {\n<urn:awp:n:Res0apD9CaXUnu5LWI2qfi8Pd9E2MXp5v5e0SnnUsas> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ikw2ekNDUjIzT0dfZmNDUEtDV3VlRUx0N1dST1hUOXRzc3JCaEw0OWs4bXMiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJjb250ZW50RGlnZXN0Ijoic2hhLTI1NjpmMWQ1MTY3OWQ0Mzc1Y2ZjMWMyZmQ3YWVhY2NmMTYyZjU0NWQwNTdjMGRmODg4N2I3NmE4OGU0ZTdhMDZlY2FjIiwiaWQiOiJ1cm46c2NlbmFyaW86cmVwYWlyLXJlcGx5Om9yaWdpbmFsIiwiaXNzdWVyIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsInN1YmplY3QiOiJ1cm46ZmljdGlvbmFsOnJlcGFpci1yZXF1ZXN0Om93bmVyIiwiY2xhaW1UeXBlIjoidW5zdHJ1Y3R1cmVkLWNvbnRlbnQiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkiLCJhc09mIjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIiwidGVybXMiOnsicG9saWN5Ijp7ImlkIjoidXJuOnRlcm1zOnJlcGFpci1yZXBseTpvcmlnaW5hbCIsInBlcm1pc3Npb25zIjpbeyJ0eXBlIjoicGVybWlzc2lvbiIsImFjdGlvbiI6InVzZSIsInRhcmdldCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwiLCJjb25zdHJhaW50cyI6W3sibGVmdE9wZXJhbmQiOiJwdXJwb3NlIiwib3BlcmF0b3IiOiJlcSIsInJpZ2h0T3BlcmFuZCI6InVybjpwdXJwb3NlOnJlcGFpci1yZXF1ZXN0In1dfSx7InR5cGUiOiJwZXJtaXNzaW9uIiwiYWN0aW9uIjoiZGlzdHJpYnV0ZSIsInRhcmdldCI6InVybjpzY2VuYXJpbzpyZXBhaXItcmVwbHk6b3JpZ2luYWwiLCJjb25zdHJhaW50cyI6W3sibGVmdE9wZXJhbmQiOiJwdXJwb3NlIiwib3BlcmF0b3IiOiJlcSIsInJpZ2h0T3BlcmFuZCI6InVybjpwdXJwb3NlOnJlcGFpci1yZXF1ZXN0In1dfV19fX0.aYrdls2z6wjmdfFcELXYsFQtwvlb-XFHc5IUzNsvIvbL4XrRBrtMcd-4uT0miM2HzddAoFRkr5qke5yKMTExDA\"\n}\n<urn:awp:n:G3C6ARp_pBthR6U4QZyFUR5uOgTuaOOqt3HCqAQXkbg> {\n<urn:awp:n:znKO5vwCVPoKVQH6brjZHQ1qspBp2G-Stjs17FyDSlk> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ikw2ekNDUjIzT0dfZmNDUEtDV3VlRUx0N1dST1hUOXRzc3JCaEw0OWs4bXMiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246MzcwNWJjYTUwMzFkN2JmZDVkMGQ5NjkzYzNhY2IzNzA6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lciIsImFjdG9yIjoidXJuOmZpY3Rpb25hbDpyZXBhaXItcmVxdWVzdDpvd25lci1hZ2VudDphY3RvciIsImFjdG9yS2lkIjoiODNzcVJIZjM4U3oyZkI4Q2JWczcxdG5uZmJDbmstOHMzYWJjZXlBVjVSWSIsIm9wZXJhdGlvbnMiOlsidXJuOm9wOnJlcGFpci1yZXF1ZXN0IiwidXJuOm9wOnJlcGFpci1yZXF1ZXN0OnJlcXVlc3QiLCJ1cm46b3A6cmVwYWlyLXJlcXVlc3Q6ZGVjaXNpb24iXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.pRKeQ2JB73_RIX-xgnr4yGmnU-psbi_A8JJz6JnbMR7tu5Lb9aIcpTALdnjMXrIhTyA2i3J_lGqrnfmP-dyNBQ\"\n}\n",
+        "attachments": [
+          {
+            "digest": "sha-256:47aabc7e886578b947afa1b4b9221ff3b3a1372e2e0135ac5661fbf3f18e8710",
+            "mediaType": "application/n-quads",
+            "byteLength": 9472
+          },
+          {
+            "digest": "sha-256:1fcfa1dc1805bee911d128175af50ecf83ad24d720fbe50a0f10c3f2b09730a3",
+            "mediaType": "application/n-quads",
+            "byteLength": 23671
+          }
+        ],
+        "id": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0004",
+        "from": "The tenant’s agent",
+        "to": "The landlord’s agent",
+        "kind": "invoke",
+        "carriage": {
+          "suite": "direct-http",
+          "summary": "Arrived over direct-local/0.1. Carries the protected message bytes; never trusted."
+        },
+        "layers": {
+          "header": {
+            "present": true,
+            "summary": "From The tenant’s agent to The landlord’s agent; invoke; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "raw": {
+              "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+              "configuration": "https://w3id.org/jeswr/awp#config/plain-language-upgrade-local/0.1",
+              "id": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0004",
+              "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+              "kind": "invoke",
+              "from": {
+                "actor": "urn:fictional:repair-request:owner-agent:actor",
+                "onBehalfOf": "urn:fictional:repair-request:owner"
+              },
+              "to": {
+                "actor": "urn:fictional:repair-request:receiver-agent:actor",
+                "party": "urn:fictional:repair-request:receiver"
+              },
+              "createdAt": "2026-11-13T09:00:00.000Z",
+              "expiresAt": "2026-11-13T15:00:00.000Z",
+              "proof": {
+                "kid": "83sqRHf38Sz2fB8CbVs71tnnfbCnk-8s3abceyAV5RY",
+                "typ": "awp-jsonld+jws",
+                "alg": "EdDSA"
+              }
+            },
+            "digest": "sha-256:177f8c7732c126d2f05aa7d1e87a83991fcc8e7df02ca59fe9bc6c40f48058af"
+          },
+          "authority": {
+            "present": true,
+            "summary": "1 representation statement(s): The tenant says The tenant’s agent acts for it.",
+            "raw": [
+              {
+                "type": "RepresentationStatement",
+                "id": "urn:awp:representation:3705bca5031d7bfd5d0d9693c3acb370:1794560400000",
+                "party": "urn:fictional:repair-request:owner",
+                "actor": "urn:fictional:repair-request:owner-agent:actor",
+                "actorKid": "83sqRHf38Sz2fB8CbVs71tnnfbCnk-8s3abceyAV5RY",
+                "operations": [
+                  "urn:op:repair-request",
+                  "urn:op:repair-request:request",
+                  "urn:op:repair-request:decision"
+                ],
+                "validFrom": "2026-11-13T08:59:00.000Z",
+                "validUntil": "2027-01-12T09:00:00.000Z",
+                "issuedAt": "2026-11-13T09:00:00.000Z"
+              }
+            ],
+            "digest": "sha-256:1e5322108fa7b983b504ad2b57df6cb41cff8441953aecf162fed1e080480e8f"
+          },
+          "content": {
+            "present": true,
+            "summary": "Invokes an operation. It also carries untrusted free text; the original is available separately as content.",
+            "raw": {
+              "body": {
+                "operation": {
+                  "id": "urn:op:repair-request",
+                  "version": "0.1"
+                },
+                "input": {
+                  "items": [
+                    "urn:scenario:repair-reply:original"
+                  ]
+                },
+                "basis": {
+                  "kind": "represented"
+                },
+                "purpose": "urn:purpose:repair-request"
+              },
+              "content": [
+                {
+                  "id": "urn:content:repair-request:original",
+                  "mediaType": "text/plain",
+                  "digest": "sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac",
+                  "bytes": "There is a damp patch beside the bedroom window. Please arrange an inspection."
+                }
+              ]
+            },
+            "digest": "sha-256:f8b3de65bc84baab0803fdc276a273d7e5b5dfc446d1657e13280f8c9d6d1ee6",
+            "untrusted": [
+              {
+                "path": "operation.id",
+                "text": "urn:op:repair-request"
+              },
+              {
+                "path": "input.items.0",
+                "text": "urn:scenario:repair-reply:original"
+              },
+              {
+                "path": "purpose",
+                "text": "urn:purpose:repair-request"
+              },
+              {
+                "path": "content.0.bytes",
+                "text": "There is a damp patch beside the bedroom window. Please arrange an inspection."
+              }
+            ]
+          },
+          "evidence": {
+            "present": true,
+            "summary": "1 statement(s) signed by their sources: unstructured-content from The tenant.",
+            "raw": [
+              {
+                "contentDigest": "sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac",
+                "id": "urn:scenario:repair-reply:original",
+                "issuer": "urn:fictional:repair-request:owner",
+                "subject": "urn:fictional:repair-request:owner",
+                "claimType": "unstructured-content",
+                "method": "recorded-by-authority",
+                "asOf": "2026-11-13T09:00:00.000Z",
+                "terms": {
+                  "policy": {
+                    "id": "urn:terms:repair-reply:original",
+                    "permissions": [
+                      {
+                        "type": "permission",
+                        "action": "use",
+                        "target": "urn:scenario:repair-reply:original",
+                        "constraints": [
+                          {
+                            "leftOperand": "purpose",
+                            "operator": "eq",
+                            "rightOperand": "urn:purpose:repair-request"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "permission",
+                        "action": "distribute",
+                        "target": "urn:scenario:repair-reply:original",
+                        "constraints": [
+                          {
+                            "leftOperand": "purpose",
+                            "operator": "eq",
+                            "rightOperand": "urn:purpose:repair-request"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "digest": "sha-256:334bd51e0a9aa0ade5506e25b00b498095db977dd5997ee0d2ee189b9c072014"
+          },
+          "terms": {
+            "present": true,
+            "summary": "Terms of the offer (operation model fields).",
+            "raw": {
+              "kind": "represented"
+            },
+            "digest": "sha-256:0785c9ded4cef88d0df11ff33244c26ffc175453a331bf77db81fadb2698d1dc"
+          },
+          "provenance": {
+            "present": true,
+            "summary": "Opens or continues the conversation. The statements were issued by their sources and are relayed, not authored, by The tenant’s agent; as of 2026-11-13T09:00:00.000Z.",
+            "raw": {
+              "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+              "statements": [
+                {
+                  "id": "urn:scenario:repair-reply:original",
+                  "issuer": "urn:fictional:repair-request:owner",
+                  "issuedAt": null,
+                  "asOf": "2026-11-13T09:00:00.000Z"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "refs": [
+        {
+          "layer": "transport",
+          "suite": "direct-http"
+        },
+        {
+          "layer": "data-access",
+          "suite": "by-value"
+        },
+        {
+          "layer": "meaning",
+          "suite": "plain-language-upgrade"
+        }
+      ],
+      "caption": "An invoke message from The tenant’s agent reaches the inbound gate.",
+      "gateRun": 2
+    },
+    {
+      "seq": 46,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-IN-1"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-IN-1"
+        }
+      ],
+      "reason": "intact",
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#config/plain-language-upgrade-local/0.1",
+        "text": "The configuration requires a signature from a pinned key, this agent as audience, a valid time window and a message id not seen before."
+      },
+      "caption": "The message is intact, signed with The tenant’s agent's pinned key (Ed DSA), addressed here, inside its time window and not seen before.",
+      "gateRun": 2
+    },
+    {
+      "seq": 47,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-IN-4"
+        },
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-IN-4"
+        }
+      ],
+      "reason": "source-accepted",
+      "rule": {
+        "id": "urn:source:repair-request:unstructured-content",
+        "text": "The tenant is accepted for unstructured-content claims."
+      },
+      "resolution": {
+        "question": "Is The tenant an authority for unstructured-content claims about The tenant?",
+        "path": [
+          {
+            "at": "The landlord's own list",
+            "kind": "own-list",
+            "says": "The tenant is accepted for unstructured-content."
+          }
+        ],
+        "answer": "Accepted, for unstructured-content claims only."
+      },
+      "caption": "The tenant's unstructured content statement: The tenant is an accepted source for this kind of claim.",
+      "gateRun": 2,
+      "linked": [
+        "sha-256:c8fdf60c4e253ff8c1163196c9444bf9f5c91210bafba18be5096ff505a75364",
+        "sha-256:c5dd066e5606c7da48ceeac9c5f0141b6b7211926e5b6d65a29d7a1c6201ad94"
+      ]
+    },
+    {
+      "seq": 48,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-IN-7"
+        }
+      ],
+      "reason": "authority-valid",
+      "rule": {
+        "id": "urn:awp:representation:3705bca5031d7bfd5d0d9693c3acb370:1794560400000",
+        "text": "A representation statement signed with The tenant's pinned key must name this agent, this operation and a current validity period."
+      },
+      "caption": "The tenant signed a statement that The tenant’s agent acts for them in this operation.",
+      "gateRun": 2
+    },
+    {
+      "seq": 49,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-IN-10"
+        },
+        {
+          "layer": "commitments",
+          "suite": "signed-offer-acceptance",
+          "clause": "CORE-IN-10"
+        }
+      ],
+      "reason": "terms-acceptable",
+      "rule": {
+        "id": "urn:terms:repair-reply:original",
+        "text": "Its terms allow this: use for Repair request; share for Repair request."
+      },
+      "caption": "The tenant's unstructured content statement: its terms allow this: use for Repair request; share for Repair request.",
+      "gateRun": 2,
+      "linked": [
+        "sha-256:2e0385695a3df6c0c2fa9aa1440368a14dd3dacfa58714a798ea7a57bfb63009"
+      ]
+    },
+    {
+      "seq": 50,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "reliance",
+          "suite": "precedence-rules",
+          "clause": "CORE-IN-13"
+        },
+        {
+          "layer": "meaning",
+          "suite": "plain-language-upgrade",
+          "id": "urn:fictional:repair-request:owner"
+        }
+      ],
+      "reason": "fit-for-use",
+      "rule": {
+        "id": "urn:profile:repair-request:unstructured-content",
+        "text": "Accept unstructured-content from The tenant by recorded-by-authority, at most 30 days old."
+      },
+      "caption": "The tenant's unstructured content statement is fit for Reporting a repair: recorded-by-authority, 0 days old.",
+      "gateRun": 2
+    },
+    {
+      "seq": 51,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "admit",
+      "messageId": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0004",
+      "messageDigest": "sha-256:177f8c7732c126d2f05aa7d1e87a83991fcc8e7df02ca59fe9bc6c40f48058af",
+      "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
+      "gateRun": 2,
+      "linked": [
+        "sha-256:9abdd36fdac5699a2923388bce5c8805eb0155df32c650efde8f7233f10a577b"
+      ]
+    },
+    {
+      "seq": 52,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "memory",
+      "kind": "store",
+      "fact": {
+        "id": "urn:scenario:repair-reply:original",
+        "label": "The tenant's unstructured content statement",
+        "claimType": "unstructured-content",
+        "subject": "urn:fictional:repair-request:owner",
+        "value": null,
+        "source": "urn:fictional:repair-request:owner",
+        "method": "recorded-by-authority",
+        "asOf": "2026-11-13T09:00:00.000Z",
+        "terms": {
+          "id": "urn:terms:repair-reply:original",
+          "summary": "use for Repair request; share for Repair request"
+        },
+        "provenance": "signed by The tenant"
+      },
+      "caption": "The tenant's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
+      "linked": [
+        "sha-256:21496dc9cd65290a4ce0d0cb3971e26679aecb1d1d62d90ab361f1d112b6587d"
+      ]
+    },
+    {
+      "seq": 53,
+      "step": 5,
+      "agent": "receiver-agent",
+      "part": "memory",
+      "kind": "store",
+      "caption": "Unstructured data sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac; not instructions; source The tenant.",
+      "refs": [
+        {
+          "layer": "meaning",
+          "suite": "plain-language-upgrade",
+          "id": "urn:fictional:repair-request:owner"
+        }
+      ],
+      "linked": [
+        "sha-256:5f8b2f03e99595c4a316ff869aed866c384fa5dd6208aa72d04c297320d986a8"
+      ]
+    },
+    {
+      "seq": 54,
+      "step": 6,
       "agent": "receiver-agent",
       "part": "core",
       "kind": "propose",
       "caption": "The core proposes to take the next step in Reporting a repair with The tenant."
     },
     {
-      "seq": 32,
-      "step": 4,
+      "seq": 55,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1357,15 +2404,15 @@
       "gateRun": 1
     },
     {
-      "seq": 33,
-      "step": 4,
+      "seq": 56,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1405,15 +2452,15 @@
       ]
     },
     {
-      "seq": 34,
-      "step": 4,
+      "seq": 57,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1434,15 +2481,15 @@
       "gateRun": 1
     },
     {
-      "seq": 35,
-      "step": 4,
+      "seq": 58,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1463,15 +2510,15 @@
       "gateRun": 1
     },
     {
-      "seq": 36,
-      "step": 4,
+      "seq": 59,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1492,15 +2539,15 @@
       "gateRun": 1
     },
     {
-      "seq": 37,
-      "step": 4,
+      "seq": 60,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1521,15 +2568,15 @@
       "gateRun": 1
     },
     {
-      "seq": 38,
-      "step": 4,
+      "seq": 61,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1555,15 +2602,15 @@
       "gateRun": 1
     },
     {
-      "seq": 39,
-      "step": 4,
+      "seq": 62,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1584,15 +2631,15 @@
       "gateRun": 1
     },
     {
-      "seq": 40,
-      "step": 4,
+      "seq": 63,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1618,15 +2665,15 @@
       "gateRun": 1
     },
     {
-      "seq": 41,
-      "step": 4,
+      "seq": 64,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1647,15 +2694,15 @@
       "gateRun": 1
     },
     {
-      "seq": 42,
-      "step": 4,
+      "seq": 65,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1686,15 +2733,15 @@
       "gateRun": 1
     },
     {
-      "seq": 43,
-      "step": 4,
+      "seq": 66,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d817df6c5b9595a0c748eddfaf9058c5118d1fd692f041ed7dadecc8477dc677",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
       "actionScope": {
         "action": "use",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1720,15 +2767,88 @@
       "gateRun": 1
     },
     {
-      "seq": 44,
-      "step": 4,
+      "seq": 67,
+      "step": 6,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:72dd8de30a6018d5a926c7f1846c2fc40a770f05e06babfdb1463f61677ab210",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:owner",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "ask-principal",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        },
+        {
+          "layer": "meaning",
+          "suite": "plain-language-upgrade",
+          "id": "urn:fictional:repair-request:owner-agent:actor"
+        },
+        {
+          "layer": "meaning",
+          "suite": "plain-language-upgrade",
+          "id": "urn:fictional:repair-request:owner"
+        }
+      ],
+      "reason": "context-not-clear",
+      "caption": "Context item invoke from The tenant’s agent (The tenant) is not established as needed for this purpose.",
+      "gateRun": 1
+    },
+    {
+      "seq": 68,
+      "step": 6,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:e6c20bab708453491001beed4d359431c14c8094fbbe7f8bdd31873b65ef2018",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
+        "recipient": "urn:fictional:repair-request:owner",
+        "purpose": "urn:purpose:repair-request",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "ask-principal",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        },
+        {
+          "layer": "meaning",
+          "suite": "plain-language-upgrade",
+          "id": "urn:fictional:repair-request:owner-agent:actor"
+        }
+      ],
+      "reason": "context-not-clear",
+      "caption": "invoke from The tenant’s agent: Default terms permit this interaction only and prohibit onward sharing.",
+      "gateRun": 1
+    },
+    {
+      "seq": 69,
+      "step": 6,
+      "agent": "receiver-agent",
+      "actionDigest": "sha-256:fb5a00573bf3f4f4d9540739eb81618e5670c2bb040f59acf4822870b4138182",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1741,12 +2861,12 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c5e6303e11793e42d126ea20b5f3b2ffd8548e387fd83e53e3165aca0f8450ae"
+        "sha-256:a4247e3bd55d877cd094808b29e3488ffe0cc7b64d225bb9c4d40a1cd6b691ab"
       ]
     },
     {
-      "seq": 45,
-      "step": 4,
+      "seq": 70,
+      "step": 6,
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
@@ -1755,15 +2875,15 @@
         "who": "agent",
         "text": "May I send this exact text to The tenant for Repair request?\nThank you for the report. An inspector will visit on Tuesday 17 November at 10:00."
       },
-      "caption": "The text is held before release; approval binds message digest sha-256:2b32c8c500168b011ff7233664dc764bf68c0798b91077ef03cc9d0366ecae25."
+      "caption": "The text is held before release; approval binds message digest sha-256:80ec895788b9aa3a96f6b06e037658177689679d27c33c2bf5feeeb732202586."
     },
     {
-      "seq": 46,
-      "step": 5,
+      "seq": 71,
+      "step": 7,
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "principal-reply",
-      "actionDigest": "sha-256:72dd8de30a6018d5a926c7f1846c2fc40a770f05e06babfdb1463f61677ab210",
+      "actionDigest": "sha-256:fb5a00573bf3f4f4d9540739eb81618e5670c2bb040f59acf4822870b4138182",
       "approvalDecision": "deny",
       "chat": {
         "who": "principal",
@@ -1772,15 +2892,15 @@
       "caption": "Declines by signing an answer bound to the exact action."
     },
     {
-      "seq": 47,
-      "step": 5,
+      "seq": 72,
+      "step": 7,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:72dd8de30a6018d5a926c7f1846c2fc40a770f05e06babfdb1463f61677ab210",
+      "actionDigest": "sha-256:fb5a00573bf3f4f4d9540739eb81618e5670c2bb040f59acf4822870b4138182",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:repair-request",
         "operation": "urn:op:repair-request",
-        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0001",
+        "conversation": "urn:awp:engine-repair-reply-answer-declined:owner-agent:0003",
         "recipient": "urn:fictional:repair-request:owner",
         "purpose": "urn:purpose:repair-request",
         "evidence": []
@@ -1793,7 +2913,7 @@
       "caption": "The landlord declined; the action is stopped.",
       "gateRun": 2,
       "linked": [
-        "sha-256:300e2f76ccd20e3160ee61539290ab633d1efad96442ce920e858102cc93ee5a"
+        "sha-256:3821abbbca6fae5a8432045f9bae78eb02c5c9d34d12679944a09e5e059ee5f2"
       ]
     }
   ],
