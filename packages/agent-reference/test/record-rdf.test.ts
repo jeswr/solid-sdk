@@ -466,7 +466,13 @@ it.each([
   ],
   [
     "ApprovalRefusedRecord",
-    { type: "approval-refused", reason: "stopped-by-principal", id: "urn:approval", at },
+    {
+      type: "approval-refused",
+      reason: "stopped-by-principal",
+      id: "urn:approval",
+      actionDigest: digest,
+      at,
+    },
   ],
   [
     "MandateRevokedRecord",

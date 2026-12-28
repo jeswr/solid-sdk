@@ -262,3 +262,64 @@ it.each([
   expect(decisions.map(({ outcome }) => outcome)).not.toContain("ask-more");
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
+
+it.each([
+  ["for an action that is not waiting", { actionDigest: `sha-256:${"0".repeat(64)}` }, 0, [1]],
+  ["that names another conversation", { conversation: "urn:conversation:other" }, 0, []],
+  ["that has ended", {}, 60_000, []],
+  ["that was used already", undefined, 0, []],
+])("records the refusal of a signed approval %s, saves it and then shows it (CORE-R-1, CORE-R-2)", async (_, change, wait, events) => {
+  const f = await controlsFixture(true, false);
+  const execute = async (): Promise<EffectResult> => ({ conclusion: "completed", observed: {} });
+  const refusals = () =>
+    f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "approval-refused");
+  const shown: number[] = [];
+  let saved = 0;
+  const save = f.store.save.bind(f.store);
+  f.store.save = (state) => {
+    save(state);
+    saved = refusals().length;
+  };
+  const runtime = await f.make({
+    gates: {
+      sink: {
+        agent: "receiver",
+        emit: (event) => {
+          if (event.part === "principal" && event.outcome === "refuse") shown.push(saved);
+        },
+      },
+    },
+    effects: [{ id: "urn:adapter:deploy", execute, reconcile: execute }],
+  });
+  await runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") });
+  const [pending] = runtime.pendingApprovals();
+  const issuedAt = f.now();
+  const signed = {
+    type: "OwnerApproval" as const,
+    id: "urn:approval:effect",
+    issuer: principal.party,
+    actor: principal.actor,
+    conversation: task,
+    actionDigest: required(pending).actionDigest,
+    decision: "approve" as const,
+    issuedAt: issuedAt.toISOString(),
+    validUntil: new Date(issuedAt.getTime() + 30_000).toISOString(),
+    ...change,
+  };
+  const approval = await signApproval(f.cast.get(principal.name).ownerKey, signed);
+  if (!change) await runtime.submitApproval(approval);
+  f.advance(wait);
+  expect(await runtime.submitApproval(approval)).toMatchObject({ reason: "approval-denied" });
+  expect(saved).toBe(1);
+  expect(refusals()).toEqual([
+    expect.objectContaining({
+      id: signed.id,
+      actionDigest: signed.actionDigest,
+      reason: "approval-denied",
+    }),
+  ]);
+  expect(shown).toEqual(events);
+});

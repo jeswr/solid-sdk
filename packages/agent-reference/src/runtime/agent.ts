@@ -618,7 +618,6 @@ type ApprovalCheck =
       ok: false;
       reason: "approval-denied";
       detail?: string;
-      persistVerification?: true;
       otherAction?: string;
     };
 
@@ -4558,12 +4557,7 @@ export class AgentRuntime {
       });
       if (approval.ok && this.approvalBeforeStop(approval.approval.issuedAt)) {
         const reason: ReasonCode = "stopped-by-principal";
-        this.record({
-          type: "approval-refused",
-          reason,
-          id: approval.approval.id,
-          at: this.now(),
-        });
+        this.recordRefusedApproval(approval.approval, reason);
         this.persist();
         // Same principal-facing event as the action-approval path (sst-ans.112).
         this.options.gates?.sink?.emit({
@@ -13712,10 +13706,20 @@ export class AgentRuntime {
       const verified = await this.verifyOwnerApproval(jws);
       this.record(verified.verification);
       const reason = verified.ok ? "approval-mismatch" : "approval-denied";
-      if (verified.ok)
-        this.record({ type: "approval-refused", reason, id: verified.approval.id, at: this.now() });
+      if (verified.ok) this.recordRefusedApproval(verified.approval, reason);
       this.persist();
       return this.result("rejected", { reason, outbound: [] });
+    });
+  }
+
+  /** The answer of a person who signed it, when we do not act on it (CORE-R-1, CORE-R-2). */
+  private recordRefusedApproval(approval: OwnerApproval, reason: string) {
+    this.record({
+      type: "approval-refused",
+      reason,
+      id: approval.id,
+      actionDigest: approval.actionDigest,
+      at: this.now(),
     });
   }
 
@@ -13911,7 +13915,6 @@ export class AgentRuntime {
           ok: false,
           reason: "approval-denied",
           detail: "Payment approval must cover the agreed terms and exact order.",
-          persistVerification: true,
         };
       if (
         a.decision === "approve" &&
@@ -13921,7 +13924,6 @@ export class AgentRuntime {
           ok: false,
           reason: "approval-denied",
           detail: "Payment approval must match the task budget scope shown in the request.",
-          persistVerification: true,
         };
     }
     return { ok: true, approval: a, conv };
@@ -13938,7 +13940,9 @@ export class AgentRuntime {
       const { reason } = check;
       if (reason === "expired") return this.expireChallenge(check.conv, check.approval.id);
       if (reason === "approval-denied") {
-        if (!verified.ok || check.persistVerification) this.persist();
+        const signed = verified.ok ? verified.approval : verified.expiredApproval;
+        if (signed) this.recordRefusedApproval(signed, reason);
+        this.persist();
         if (check.otherAction)
           this.options.gates?.sink?.emit({
             part: "principal",
@@ -13954,7 +13958,7 @@ export class AgentRuntime {
           outbound: [],
         });
       }
-      this.record({ type: "approval-refused", reason, id: check.approval.id, at: this.now() });
+      this.recordRefusedApproval(check.approval, reason);
       this.persist();
       if (reason === "stopped-by-principal")
         this.options.gates?.sink?.emit({
