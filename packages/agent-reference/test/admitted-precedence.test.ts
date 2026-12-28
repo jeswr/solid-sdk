@@ -249,20 +249,18 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
         expect.objectContaining({ type: "items-deleted", items: [id] }),
       );
     },
-    async sendEmail(text: string, beforeApproval?: () => Promise<void>) {
-      await runtime.sendEmail({
+    /** Send an email, and approve it unless the gate stops it before anybody is asked. */
+    async sendEmail(text: string) {
+      const proposed = await runtime.sendEmail({
         taskId: "urn:test:appointment-email",
         adapter: "urn:test:mail-adapter",
         to: mailbox,
         text,
         purpose,
       });
-      const approval = required(runtime.pendingApprovals()[0]);
+      const approval = runtime.pendingApprovals()[0];
+      if (!approval) return proposed;
       expect(approval.intent.parameters.text).toEqual(expect.stringContaining(text));
-      if (beforeApproval) {
-        await beforeApproval();
-        expect(runtime.pendingApprovals()[0]).toEqual(approval);
-      }
       return runtime.submitApproval(
         await f.cast.approval(principal.name, approval.actionDigest, approval.conversation),
       );
@@ -770,10 +768,11 @@ it.each([
     state.contextItems[task] = items.map(({ exposedToCore: _exposure, ...item }) => item);
   };
   const quote = required(seen.find(({ id }) => id === weaker));
-  await f.sendEmail(
-    String(quote.value),
-    reopen ? () => f.restart(legacy ? roundThreeSnapshot : undefined) : undefined,
-  );
+  if (reopen) await f.restart(legacy ? roundThreeSnapshot : undefined);
+  // No approval lifts the ban, so nobody is asked for one (CORE-C-3a).
+  const stopped = await f.sendEmail(String(quote.value));
+  expect(stopped).not.toHaveProperty("pendingApproval");
+  expect(stopped).toHaveProperty("effect.conclusion", "not-executed");
   expect(f.coreFacts()).toEqual([winner]);
   expect.soft(f.emailDecision()).toMatchObject({ outcome: "stop", reason: "prohibited" });
   expect(f.sent).toEqual([]);

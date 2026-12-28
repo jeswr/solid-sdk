@@ -863,7 +863,13 @@ solidTest("a failed final readiness check leaves neither a delivery record nor a
   }
 });
 
-type LostRow = { type?: string; check?: string; verdict?: string; outcome?: string };
+type LostRow = {
+  type?: string;
+  check?: string;
+  verdict?: string;
+  outcome?: string;
+  gateRun?: number;
+};
 it.each([
   ["delivery row", (row: LostRow) => row.type === "message-out"],
   ["last check", (row: LostRow) => row.check === "evidence" && row.verdict === "pass"],
@@ -879,6 +885,7 @@ it.each([
     const approvals: string[] = [];
     const byPerson = what.includes("a person");
     let intended: string | undefined;
+    let over = false;
     let exposed = false;
     let store: MemoryStateStore | undefined;
     const save = MemoryStateStore.prototype.save;
@@ -910,7 +917,9 @@ it.each([
             if (row.type === "message-release-sealed") intended = row.id;
             if (intended && row.type === "approval-consumed") approvals.push(String(row.id));
             exposed ||= !!intended && !!input.runtimes.get("sam-agent")!["state"].outbox[intended];
-            if (intended && lost?.(row)) {
+            // The fault ends with the delivery: the withdrawal of its access is recorded too.
+            if (row.type === "gate-decision" && row.outcome === "stop") over = true;
+            if (intended && !over && lost?.(row)) {
               failures++;
               throw new Error("Fictional append failure");
             }
@@ -957,11 +966,16 @@ it.each([
       // The trace of the path ends before the person approves.
       const written = [...(byPerson ? [] : [events]), records(fixture!, "sam-agent")];
       for (const rows of written as LostRow[][]) {
-        expect(rows.findLast(({ outcome }) => outcome)).toMatchObject({ outcome: "stop" });
-        expect(rows.findLast(({ check }) => check === "evidence")).toMatchObject({
-          verdict: "indeterminate",
-          reason: "record-unavailable",
-        });
+        const run = rows.filter(({ gateRun }) => gateRun !== undefined);
+        // The delivery stops, and the end of the access it had opened is a run of its own.
+        expect(run.filter(({ outcome }) => outcome).slice(-2)).toMatchObject([
+          { outcome: "stop", reason: "record-unavailable" },
+          { outcome: "go" },
+        ]);
+        expect(run.filter(({ check }) => check === "evidence").slice(-2)).toMatchObject([
+          { verdict: "indeterminate", reason: "record-unavailable" },
+          { verdict: "pass" },
+        ]);
       }
       expect(gateRunProblems(path.trace!.events)).toEqual([]);
       // The process ends here, and another opens what was saved.
