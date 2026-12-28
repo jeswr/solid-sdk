@@ -796,11 +796,21 @@ MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The 
                    'mortgage-terms-refusals': 'The lender checks which terms are current',
                    'mortgage-unpinned-key': 'The lender checks the signing key',
                    'mortgage-task-budget': 'The agent enforces the task step limit',
+                   'mortgage-reply-correlation': 'The agent checks which request a reply answers',
+                   'mortgage-tool-error': 'A tool error carries a signed reply',
+                   'mortgage-trust-root': 'Sam decides whether to accept a trust root',
+                   'mortgage-key-rotation': 'The payroll provider changes its key',
+                   'mortgage-discovery-mismatch': 'The agent stops after a discovery in a weaker configuration',
                    'mortgage-income-answer': 'Paywell answers the annual income query',
                    'mortgage-claim': 'Sam takes the fee dispute to the regulator',
                    'mortgage-deposit': 'Two banks confirm Sam’s total deposit',
                    'mortgage-deposit-missing-attestation': 'The lender refuses a deposit total with a missing attestation',
                    }
+# Further scenarios of a use case that already has its own main path.
+MORE_LABELS = {'change-approval': 'An approval covers one exact change',
+               'change-not-carried-out': 'The approved change is not carried out',
+               'payment-over-task-budget': 'One payment goes over the task\'s step limit',
+               'repair-reply': 'The landlord\'s agent answers in plain words'}
 RUNS_FILE = os.path.join(HERE, '..', 'data', 'scenario-runs.json')
 if os.path.exists(RUNS_FILE):
     by = {u['id']: u for u in U}
@@ -813,6 +823,7 @@ if os.path.exists(RUNS_FILE):
         path = p['path']
         idx = NAMED.get(path, int(path.split('-')[1]) - 1 if path.startswith('branch-') and path.split('-')[1].isdigit() else None)
         if is_mortgage and path == 'main': label = MORTGAGE_LABELS[sid]
+        elif path == 'main' and sid in MORE_LABELS: label = MORE_LABELS[sid]
         elif path == 'main': label = 'The main path'
         elif p.get('what'): label = p['what'].replace('\u2019', "'")
         elif idx is not None and idx < len(u['branches']): label = u['branches'][idx]['what']

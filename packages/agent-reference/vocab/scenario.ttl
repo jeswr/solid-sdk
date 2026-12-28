@@ -1145,6 +1145,16 @@ awps:key a rdf:Property;
     rdfs:comment "Records the property index key supplied by a compact map in a fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:string.
+awps:keyChangedAt a rdf:Property;
+    rdfs:label "key changed at";
+    rdfs:comment "The instant at which a source stops using its old signing key and starts using its new one.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:dateTime.
+awps:keyChanges a rdf:Property;
+    rdfs:label "key changes";
+    rdfs:comment "Lists the sources that replace their signing key during the scenario.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
 awps:kind a rdf:Property;
     rdfs:label "kind";
     rdfs:comment "Records kind in the authored fixture.";
@@ -1240,6 +1250,16 @@ awps:maxAmount a rdf:Property;
     rdfs:comment "Records max amount in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:decimal.
+awps:maxBytes a rdf:Property;
+    rdfs:label "max bytes";
+    rdfs:comment "Records the most UTF-8 bytes that a prose answer may hold.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+awps:maxHops a rdf:Property;
+    rdfs:label "max hops";
+    rdfs:comment "Lowers the number of delegations an agent accepts between a federation root and a party.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
 awps:maxLoanIncomeRatio a rdf:Property;
     rdfs:label "max loan income ratio";
     rdfs:comment "Records max loan income ratio in the authored fixture.";
@@ -1368,6 +1388,11 @@ awps:notBefore a rdf:Property;
     rdfs:comment "Records not before in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:decimal.
+awps:newKeyUntil a rdf:Property;
+    rdfs:label "new key until";
+    rdfs:comment "The instant at which the new signing key of a source stops being valid.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:dateTime.
 awps:note a rdf:Property;
     rdfs:label "note";
     rdfs:comment "Records note in the authored fixture.";
@@ -1411,6 +1436,11 @@ awps:OffgateCopyStep a owl:Class;
     rdfs:label "offgate copy step";
     rdfs:comment "A script step with the authored instruction kind “offgate-copy”.";
     rdfs:subClassOf awps:ScriptStep.
+awps:oldKeyLost a rdf:Property;
+    rdfs:label "old key lost";
+    rdfs:comment "Records that the old signing key was lost or stolen, so every agent blocks it.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:boolean.
 awps:on a rdf:Property;
     rdfs:label "on";
     rdfs:comment "Records on in the authored fixture.";
@@ -1715,6 +1745,11 @@ awps:ProveStep a owl:Class;
     rdfs:label "prove step";
     rdfs:comment "A script step with the authored instruction kind “prove”.";
     rdfs:subClassOf awps:ScriptStep.
+awps:proseReply a rdf:Property;
+    rdfs:label "prose reply";
+    rdfs:comment "Lets free text alone answer an operation, up to a size limit.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
 awps:provider a rdf:Property;
     rdfs:label "provider";
     rdfs:comment "Records provider in the authored fixture.";

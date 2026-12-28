@@ -358,6 +358,7 @@ import {
   NAMED_APPROVAL_OPERATION,
   namedApprovalInputSchema,
   type PendingNamedApproval,
+  shownEffectInput,
   snapshotApprovalRelease,
 } from "../wire/approval-release.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
@@ -579,7 +580,13 @@ type ApprovalCheck =
   | { ok: true; approval: OwnerApproval; conv?: ConversationState; held?: ConfigurationHold }
   | { ok: false; reason: "expired"; approval: OwnerApproval; conv: ConversationState }
   | { ok: false; reason: "stopped-by-principal" | "approval-mismatch"; approval: OwnerApproval }
-  | { ok: false; reason: "approval-denied"; detail?: string; persistVerification?: true };
+  | {
+      ok: false;
+      reason: "approval-denied";
+      detail?: string;
+      persistVerification?: true;
+      otherAction?: string;
+    };
 
 export interface StepResult {
   readonly malformedCarriage?: true;
@@ -787,6 +794,8 @@ export class AgentRuntime {
   private readonly inbound: InboundGate;
   private readonly outbound: OutboundGate;
   private recordReleaseDigest?: string;
+  /** By action digest, the adapter fields that the effect checks verified as signed documents. */
+  private readonly effectDocuments = new Map<string, readonly string[]>();
   private recordReleaseContent?: ReadonlyMap<string, ContextItem>;
   private readonly retainedMessageViews = new Map<string, AnyMessage>();
   private readonly paymentOffers = new Map<string, PaymentOfferNode>();
@@ -1619,6 +1628,21 @@ export class AgentRuntime {
       },
       requestNamedApproval: (intent, people) => {
         this.namedApprovalQuestion = { digest: actionDigest(intent), request: { people } };
+      },
+      effectInput: (intent) => {
+        const digest = actionDigest(intent);
+        const effect = Object.values(this.state.effects).find(
+          ({ intentDigest, status }) => intentDigest === digest && status !== "concluded",
+        );
+        const plan = effect && this.planOf(effect);
+        if (!plan || !this.effectPlanMatches(plan, effect)) return undefined;
+        const bound = plan.intent.effectParametersDigest;
+        return {
+          ...shownEffectInput(plan, this.effectDocuments.get(digest)),
+          ...(bound !== undefined && bound === this.localEffectInputDigest(plan)
+            ? { key: plan.key }
+            : {}),
+        };
       },
       personApproved: (intent, at) => this.usableOwnerApproval(intent, at) !== undefined,
       demandedApproval: (intent, at) => {
@@ -8453,7 +8477,7 @@ export class AgentRuntime {
       operation: plan.operation,
       acceptedModels: plan.models,
     });
-    this.record({
+    const selected = this.record({
       type: "configuration-selection",
       conversation: conv.id,
       ...(selection as unknown as JsonObject),
@@ -8519,6 +8543,28 @@ export class AgentRuntime {
       };
     }
     if (selection.configuration !== this.mustConversation(conv.id).configuration) {
+      // BL-8: the refusal is the core's own, so the trace shows its record entry, not a gate decision.
+      this.options.gates?.sink?.emit({
+        part: "record",
+        kind: "record",
+        reason: "unsupported-configuration",
+        messageId: msg.id,
+        ...this.linkedRecord(selected),
+        caption:
+          "The strongest configuration both agents accept is not the one used for discovery, so the agent refuses to go on.",
+      });
+      if (anonymous) {
+        this.closeLocally(
+          this.mustConversation(conv.id),
+          "unsupported",
+          "unsupported-configuration",
+        );
+        return {
+          disposition: "accepted" as const,
+          outbound: [],
+          reason: "unsupported-configuration",
+        };
+      }
       const out = await this.emit(
         conv.id,
         "unsupported",
@@ -11253,6 +11299,12 @@ export class AgentRuntime {
       };
     }
     if (!this.outbound.checkEffect(plan.intent, plan.params)) return [];
+    // The checks above verified these fields as signed documents, for exactly these parameters.
+    if (boundary?.releasesRecord || boundary?.publicationRecipient)
+      this.effectDocuments.set(
+        actionDigest(plan.intent),
+        boundary.releasesRecord ? ["request", "proofGrants"] : ["items"],
+      );
     const existing = this.state.effects[plan.key];
     if (existing?.status === "concluded") return []; // idempotent: already done
     if (existing?.status === "attempting") return this.reconcileOne(existing);
@@ -11450,7 +11502,7 @@ export class AgentRuntime {
     final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
     const at = this.now();
-    this.record({
+    const entry = this.record({
       type: "outcome",
       activity: effect.activity,
       conclusion: result.conclusion,
@@ -11460,6 +11512,20 @@ export class AgentRuntime {
       method,
       at,
     });
+    // CORE-OUT-9: a result that is not a success is shown as the action's result. It is not a
+    // gate decision, so it never appears as one. A refused effect was never attempted.
+    if (effect.status === "attempting" && result.conclusion !== "completed")
+      this.options.gates?.sink?.emit({
+        part: "record",
+        kind: "record",
+        reason: result.conclusion === "uncertain" ? "result-uncertain" : "execution-failed",
+        actionDigest: effect.intentDigest,
+        ...this.linkedRecord(entry),
+        caption:
+          result.conclusion === "uncertain"
+            ? "The result of the released action is not known, and the record says so."
+            : "The released action was not carried out. The record holds that result after the decision.",
+      });
     const challenge = effect.emailChallenge;
     if (challenge && result.conclusion === "completed")
       this.state.emailChallenges[canonicalJson([challenge.to, challenge.purpose])] =
@@ -13193,6 +13259,7 @@ export class AgentRuntime {
         ok: false,
         reason: "approval-denied",
         detail: "no action is waiting with this digest",
+        otherAction: a.actionDigest,
       };
     const continuation = waiting.continuation as unknown as Continuation;
     if (
@@ -13266,6 +13333,15 @@ export class AgentRuntime {
       if (reason === "expired") return this.expireChallenge(check.conv, check.approval.id);
       if (reason === "approval-denied") {
         if (!verified.ok || check.persistVerification) this.persist();
+        if (check.otherAction)
+          this.options.gates?.sink?.emit({
+            part: "principal",
+            kind: "record",
+            outcome: "refuse",
+            reason,
+            actionDigest: check.otherAction,
+            caption: "The signed approval is refused because it is for no action that is waiting.",
+          });
         return this.result("rejected", {
           reason,
           ...(check.detail !== undefined ? { detail: check.detail } : {}),

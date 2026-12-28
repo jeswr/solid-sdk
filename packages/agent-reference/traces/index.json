@@ -2994,7 +2994,7 @@
     "file": "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
     "scenario": {
       "id": "mortgage-main--mirror-unreachable",
-      "title": "A mortgage in principle: The independent record store goes down before application evidence leaves; the evidence gate holds the action until storage returns.",
+      "title": "A mortgage in principle: The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns.",
       "steps": {
         "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
@@ -3094,7 +3094,7 @@
     "file": "mortgage-main--translation-grants-more--usage-control-solid-access-control.json",
     "scenario": {
       "id": "mortgage-main--translation-grants-more",
-      "title": "A mortgage in principle: The proposed access-rule translation includes Write; the data terms gate refuses before any grant is applied.",
+      "title": "A mortgage in principle: The proposed access-rule translation includes Write; the outbound conditions of use check refuses before any grant is applied.",
       "steps": {
         "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
@@ -4994,7 +4994,7 @@
     "file": "mortgage-main--mailbox-reply-as-evidence--identity-email-endpoint.json",
     "scenario": {
       "id": "mortgage-main--mailbox-reply-as-evidence",
-      "title": "A mortgage in principle: The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The evidence check stops the unsigned prose because the income claim requires structured evidence.",
+      "title": "A mortgage in principle: The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The accountability check stops the unsigned prose because the income claim requires structured evidence.",
       "steps": {
         "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
@@ -6144,7 +6144,7 @@
     "file": "mortgage-main--origin-record-forwarded--authenticity-origin-hosted.json",
     "scenario": {
       "id": "mortgage-main--origin-record-forwarded",
-      "title": "A mortgage in principle: The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the evidence check would stop it next.",
+      "title": "A mortgage in principle: The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the accountability check would stop it next.",
       "steps": {
         "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
@@ -10554,6 +10554,307 @@
     },
     "configuration": "baseline",
     "events": 15
+  },
+  {
+    "file": "repair-reply--baseline.json",
+    "scenario": {
+      "id": "repair-reply",
+      "title": "The landlord’s agent answers a repair report in plain words",
+      "steps": {
+        "1": "The tenant’s agent checks the tenant’s own report.",
+        "2": "The tenant’s agent sends the signed report.",
+        "3": "The landlord’s agent admits the report.",
+        "4": "The tenant’s agent sends the report again as a reminder.",
+        "5": "The landlord’s agent admits the reminder.",
+        "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
+        "7": "The landlord reads the exact answer and decides.",
+        "8": "The tenant’s agent receives the answer as text, not as fact."
+      }
+    },
+    "configuration": "repair-reply-local",
+    "events": 98
+  },
+  {
+    "file": "repair-reply--answer-declined--baseline.json",
+    "scenario": {
+      "id": "repair-reply--answer-declined",
+      "title": "The landlord’s agent answers a repair report in plain words: The landlord reads the exact answer and declines it.",
+      "steps": {
+        "1": "The tenant’s agent checks the tenant’s own report.",
+        "2": "The tenant’s agent sends the signed report.",
+        "3": "The landlord’s agent admits the report.",
+        "4": "The tenant’s agent sends the report again as a reminder.",
+        "5": "The landlord’s agent admits the reminder.",
+        "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
+        "7": "The landlord reads the exact answer and decides.",
+        "8": "The tenant’s agent receives the answer as text, not as fact."
+      }
+    },
+    "configuration": "repair-reply-local",
+    "events": 72
+  },
+  {
+    "file": "payment-over-task-budget--baseline.json",
+    "scenario": {
+      "id": "payment-over-task-budget",
+      "title": "A payment beyond the task's step limit",
+      "steps": {}
+    },
+    "configuration": "payment-over-task-budget-local",
+    "events": 149
+  },
+  {
+    "file": "change-approval--baseline.json",
+    "scenario": {
+      "id": "change-approval",
+      "title": "An approval covers one exact change",
+      "steps": {
+        "1": "The operations agent proposes to restart a worker and is held for approval.",
+        "2": "The operations team approves that exact change and it runs."
+      }
+    },
+    "configuration": "baseline",
+    "events": 16
+  },
+  {
+    "file": "change-approval--approval-for-another-action--baseline.json",
+    "scenario": {
+      "id": "change-approval--approval-for-another-action",
+      "title": "An approval covers one exact change: The operations team’s signed answer about one change arrives while another change waits",
+      "steps": {
+        "1": "The operations agent proposes to restart a worker and is held for approval.",
+        "2": "The host keeps the question about the worker.",
+        "3": "The operations team approves that exact change and it runs.",
+        "4": "The operations agent proposes to restart a database, in the same conversation, and is held for approval.",
+        "5": "A second signed answer about the worker arrives. It is refused, and the database restart still waits.",
+        "6": "The result of that answer is a refusal."
+      }
+    },
+    "configuration": "baseline",
+    "events": 25
+  },
+  {
+    "file": "change-not-carried-out--baseline.json",
+    "scenario": {
+      "id": "change-not-carried-out",
+      "title": "Released changes that the outside system did not make, or did not report on",
+      "steps": {
+        "1": "The operations agent proposes a routine restart. The gate releases it, the deployment tool reports that nothing changed, and the agent’s record holds that failed result.",
+        "2": "The task ends without the restart.",
+        "3": "The agent proposes to clear a cache. The gate releases it, the deployment tool never says what it did, and the record says that the result is not known.",
+        "4": "The task ends with the result unknown."
+      }
+    },
+    "configuration": "baseline",
+    "events": 18
+  },
+  {
+    "file": "mortgage-reply-correlation--baseline.json",
+    "scenario": {
+      "id": "mortgage-reply-correlation",
+      "title": "Sam’s agent accepts only a reply that names its own request",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-reply-correlation--transport-direct-http-live.json",
+    "scenario": {
+      "id": "mortgage-reply-correlation",
+      "title": "Sam’s agent accepts only a reply that names its own request",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "transport-direct-http-live",
+    "events": 57
+  },
+  {
+    "file": "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json",
+    "scenario": {
+      "id": "mortgage-reply-correlation--reply-to-another-request",
+      "title": "Sam’s agent accepts only a reply that names its own request: The lender’s signed description says it answers a message that Sam’s agent never sent.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "transport-direct-http-live",
+    "events": 26
+  },
+  {
+    "file": "mortgage-trust-root--baseline.json",
+    "scenario": {
+      "id": "mortgage-trust-root",
+      "title": "Sam decides whether to accept a trust root",
+      "steps": {
+        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
+        "4": "Sam’s agent asks the lender’s agent to describe itself.",
+        "5": "The lender’s agent answers with its description.",
+        "6": "The lender checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 113
+  },
+  {
+    "file": "mortgage-trust-root--trust-federation.json",
+    "scenario": {
+      "id": "mortgage-trust-root",
+      "title": "Sam decides whether to accept a trust root",
+      "steps": {
+        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
+        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
+        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
+        "4": "Sam’s agent asks the lender’s agent to describe itself.",
+        "5": "The lender’s agent answers with its description.",
+        "6": "The lender checks the application."
+      }
+    },
+    "configuration": "trust-federation",
+    "events": 130
+  },
+  {
+    "file": "mortgage-trust-root--root-declined--trust-federation.json",
+    "scenario": {
+      "id": "mortgage-trust-root--root-declined",
+      "title": "Sam decides whether to accept a trust root: Sam declines the federation as a trust root, so its chain establishes nothing.",
+      "steps": {
+        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
+        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
+        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
+        "4": "Sam’s agent asks the lender’s agent to describe itself.",
+        "5": "The lender’s agent answers with its description.",
+        "6": "The lender checks the application."
+      }
+    },
+    "configuration": "trust-federation",
+    "events": 63
+  },
+  {
+    "file": "mortgage-trust-root--delegation-past-hop-limit--trust-federation.json",
+    "scenario": {
+      "id": "mortgage-trust-root--delegation-past-hop-limit",
+      "title": "Sam decides whether to accept a trust root: Sam accepts registers that the root names directly, and the lender’s chain has one delegation more.",
+      "steps": {
+        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
+        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
+        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
+        "4": "Sam’s agent asks the lender’s agent to describe itself.",
+        "5": "The lender’s agent answers with its description.",
+        "6": "The lender checks the application."
+      }
+    },
+    "configuration": "trust-federation",
+    "events": 69
+  },
+  {
+    "file": "mortgage-key-rotation--baseline.json",
+    "scenario": {
+      "id": "mortgage-key-rotation",
+      "title": "The lender keeps using a payroll statement after the payroll provider changes its key",
+      "steps": {
+        "1": "The lender receives Sam’s payroll statement in the morning.",
+        "2": "The payroll provider changes its signing key at noon.",
+        "3": "The lender checks the same statement again after noon.",
+        "4": "The lender receives a statement signed with the new key."
+      }
+    },
+    "configuration": "baseline",
+    "events": 21
+  },
+  {
+    "file": "mortgage-key-rotation--first-received-after-change--baseline.json",
+    "scenario": {
+      "id": "mortgage-key-rotation--first-received-after-change",
+      "title": "The lender keeps using a payroll statement after the payroll provider changes its key: The lender first receives the old statement after the payroll provider changed its key.",
+      "steps": {
+        "1": "The lender receives Sam’s payroll statement in the morning.",
+        "2": "The payroll provider changes its signing key at noon.",
+        "3": "The lender checks the same statement again after noon.",
+        "4": "The lender receives a statement signed with the new key."
+      }
+    },
+    "configuration": "baseline",
+    "events": 2
+  },
+  {
+    "file": "mortgage-key-rotation--old-key-stolen--baseline.json",
+    "scenario": {
+      "id": "mortgage-key-rotation--old-key-stolen",
+      "title": "The lender keeps using a payroll statement after the payroll provider changes its key: The payroll provider reports its old key stolen, so the lender has blocked it.",
+      "steps": {
+        "1": "The lender receives Sam’s payroll statement in the morning.",
+        "2": "The payroll provider changes its signing key at noon.",
+        "3": "The lender checks the same statement again after noon.",
+        "4": "The lender receives a statement signed with the new key."
+      }
+    },
+    "configuration": "baseline",
+    "events": 2
+  },
+  {
+    "file": "mortgage-discovery-mismatch--baseline.json",
+    "scenario": {
+      "id": "mortgage-discovery-mismatch",
+      "title": "Sam’s agent stops when discovery used a weaker configuration than both agents accept",
+      "steps": {
+        "3": "Sam’s agent asks the lender’s agent to describe itself, without saying who is asking.",
+        "4": "The description offers a signed configuration that both agents accept, so Sam’s agent does not go on under the unsigned one."
+      }
+    },
+    "configuration": "baseline",
+    "events": 31
+  },
+  {
+    "file": "mortgage-tool-error--baseline.json",
+    "scenario": {
+      "id": "mortgage-tool-error",
+      "title": "A tool reports an error, and the signed reply inside it still counts",
+      "steps": {
+        "3": "Sam’s agent asks the lender’s agent to describe itself.",
+        "4": "The lender’s agent answers with its signed description.",
+        "5": "The lender checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-tool-error--transport-mcp.json",
+    "scenario": {
+      "id": "mortgage-tool-error",
+      "title": "A tool reports an error, and the signed reply inside it still counts",
+      "steps": {
+        "3": "Sam’s agent asks the lender’s agent to describe itself.",
+        "4": "The lender’s agent answers with its signed description.",
+        "5": "The lender checks the application."
+      }
+    },
+    "configuration": "transport-mcp",
+    "events": 59
+  },
+  {
+    "file": "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json",
+    "scenario": {
+      "id": "mortgage-tool-error--tool-error-with-signed-reply",
+      "title": "A tool reports an error, and the signed reply inside it still counts: The tool marks its result as an error, while the signed reply inside is intact; the signed reply decides, and the application goes ahead.",
+      "steps": {
+        "3": "Sam’s agent asks the lender’s agent to describe itself.",
+        "4": "The lender’s agent answers with its signed description.",
+        "5": "The lender checks the application."
+      }
+    },
+    "configuration": "transport-mcp",
+    "events": 60
   },
   {
     "file": "mortgage-status-answer--baseline.json",

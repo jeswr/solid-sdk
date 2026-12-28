@@ -106,17 +106,18 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // Brief 60-28 adds two mortgage deposit branches; brief 60-36 adds three refusal scenarios
   // (7 envelope, 4 fee and 3 approval baseline paths), then 11 more refusal paths. Brief 60-38
   // and its follow-ups add seven baseline and four email paths. Brief 60-29 adds one payroll
-  // query branch. Brief 60-43 adds two named-approver baseline paths. The signed mandate status
-  // answer adds six baseline paths.
-  expect(manifest.paths).toHaveLength(348);
-  expect(traces).toBe(343 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(222 - missingPaths.length);
+  // query branch. Brief 60-43 adds two named-approver baseline paths. The nine scenarios of
+  // test/example-runs.test.ts add thirteen baseline and seven configured paths. The signed
+  // mandate status answer adds seven baseline paths.
+  expect(manifest.paths).toHaveLength(368);
+  expect(traces).toBe(363 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(235 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,
   );
-  expect(alternatives).toHaveLength(121);
-  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(121);
+  expect(alternatives).toHaveLength(128);
+  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(128);
   expect(alternatives.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(
     alternatives.find(
@@ -130,7 +131,7 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   });
   expect(blocked.every((path) => !path.trace)).toBe(true);
   expect(alternatives.filter((path) => path.configuration?.startsWith("transport-"))).toHaveLength(
-    16,
+    20,
   );
   expect(
     alternatives.filter((path) => path.configuration === "authenticity-data-integrity"),

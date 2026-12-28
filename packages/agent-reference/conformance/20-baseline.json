@@ -112,7 +112,7 @@
     },
     {
       "id": "BL-8",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/profile/description.ts",
         "src/profile/content.ts",
@@ -122,11 +122,15 @@
       "tests": [
         "test/configuration-matrix.test.ts",
         "test/no-step-down.test.ts",
-        "test/transport-bindings.test.ts"
+        "test/transport-bindings.test.ts",
+        "test/example-runs.test.ts"
       ],
-      "traces": ["mortgage-main--meaning-plain-language-upgrade.json"],
+      "traces": [
+        "mortgage-main--meaning-plain-language-upgrade.json",
+        "mortgage-discovery-mismatch--baseline.json"
+      ],
       "reasons": ["unsupported-configuration"],
-      "note": "Tests cover signed discovery, local ranking and the refusal when selection differs from the discovery configuration, but that refusal is an unsupported notice from the core, which the scenario engine cannot judge as a gate decision, so no committed trace shows it."
+      "note": "Tests cover signed discovery, local ranking and the refusal when selection differs from the discovery configuration. The refusal comes from the core and not from a gate, so the trace mortgage-discovery-mismatch shows it as a record event with unsupported-configuration, and nothing leaves after it."
     },
     {
       "id": "BL-9",

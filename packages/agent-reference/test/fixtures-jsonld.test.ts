@@ -33,7 +33,7 @@ const xsdString = "http://www.w3.org/2001/XMLSchema#string";
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 
 it("checks migration and the pre-migration engine-object digests", () => {
-  expect(checkMigration()).toBe(165);
+  expect(checkMigration()).toBe(174);
 });
 
 it("preserves the ordered reservation fields when validating currency amounts", () => {

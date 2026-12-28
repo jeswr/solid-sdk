@@ -4334,7 +4334,7 @@
       "path": "mirror-unreachable",
       "settlement": "rdf-order",
       "configuration": "accountability-pod-mirror",
-      "what": "The independent record store goes down before application evidence leaves; the evidence gate holds the action until storage returns.",
+      "what": "The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns.",
       "status": "runs",
       "actual": {
         "outcome": "ask-more",
@@ -4829,7 +4829,7 @@
       "path": "translation-grants-more",
       "settlement": "rdf-order",
       "configuration": "usage-control-solid-access-control",
-      "what": "The proposed access-rule translation includes Write; the data terms gate refuses before any grant is applied.",
+      "what": "The proposed access-rule translation includes Write; the outbound conditions of use check refuses before any grant is applied.",
       "status": "runs",
       "actual": {
         "outcome": "stop",
@@ -9637,7 +9637,7 @@
       "path": "mailbox-reply-as-evidence",
       "settlement": "rdf-order",
       "configuration": "identity-email-endpoint",
-      "what": "The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The evidence check stops the unsigned prose because the income claim requires structured evidence.",
+      "what": "The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The accountability check stops the unsigned prose because the income claim requires structured evidence.",
       "status": "runs",
       "actual": {
         "outcome": "stop",
@@ -11833,7 +11833,7 @@
       "path": "origin-record-forwarded",
       "settlement": "rdf-order",
       "configuration": "authenticity-origin-hosted",
-      "what": "The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the evidence check would stop it next.",
+      "what": "The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the accountability check would stop it next.",
       "status": "runs",
       "actual": {
         "outcome": "stop",
@@ -18833,6 +18833,496 @@
       },
       "consequences": [],
       "trace": "named-approver--unnamed--baseline.json"
+    },
+    {
+      "scenario": "repair-reply",
+      "useCase": "repair-request",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "context-not-clear",
+        "check": "data-terms"
+      },
+      "consequences": [
+        {
+          "seq": 89,
+          "agent": "receiver-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 97,
+          "agent": "owner-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "repair-reply--baseline.json"
+    },
+    {
+      "scenario": "repair-reply",
+      "useCase": "repair-request",
+      "path": "answer-declined",
+      "settlement": "rdf-order",
+      "what": "The landlord reads the exact answer and declines it.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 6,
+          "agent": "owner-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 20,
+          "agent": "owner-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 43,
+          "agent": "owner-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "repair-reply--answer-declined--baseline.json"
+    },
+    {
+      "scenario": "payment-over-task-budget",
+      "useCase": "pay-an-invoice",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "budget-exceeded",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 115,
+          "agent": "business-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 123,
+          "agent": "bank-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 131,
+          "agent": "bank-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 139,
+          "agent": "bank-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 148,
+          "agent": "business-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "payment-over-task-budget--baseline.json"
+    },
+    {
+      "scenario": "change-approval",
+      "useCase": "production-change",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 16,
+          "agent": "receiver-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "change-approval--baseline.json"
+    },
+    {
+      "scenario": "change-approval",
+      "useCase": "production-change",
+      "path": "approval-for-another-action",
+      "settlement": "rdf-order",
+      "what": "The operations team’s signed answer about one change arrives while another change waits",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "expected": {
+        "outcome": "ask-principal",
+        "reason": "approval-required"
+      },
+      "consequences": [],
+      "trace": "change-approval--approval-for-another-action--baseline.json"
+    },
+    {
+      "scenario": "change-not-carried-out",
+      "useCase": "production-change",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "change-not-carried-out--baseline.json"
+    },
+    {
+      "scenario": "mortgage-reply-correlation",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-reply-correlation--baseline.json"
+    },
+    {
+      "scenario": "mortgage-reply-correlation",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "configuration": "transport-direct-http-live",
+      "status": "runs",
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-reply-correlation--transport-direct-http-live.json"
+    },
+    {
+      "scenario": "mortgage-reply-correlation",
+      "useCase": "mortgage-in-principle",
+      "path": "reply-to-another-request",
+      "settlement": "rdf-order",
+      "configuration": "transport-direct-http-live",
+      "what": "The lender’s signed description says it answers a message that Sam’s agent never sent.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "wrong-audience",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "wrong-audience"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 15,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 22,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json"
+    },
+    {
+      "scenario": "mortgage-trust-root",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-trust-root--baseline.json"
+    },
+    {
+      "scenario": "mortgage-trust-root",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "configuration": "trust-federation",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 16,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 22,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 29,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 39,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 47,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 59,
+          "agent": "index",
+          "outcome": "go"
+        },
+        {
+          "seq": 70,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 79,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 87,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 94,
+          "agent": "lender",
+          "outcome": "go"
+        },
+        {
+          "seq": 103,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 112,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 120,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 129,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-trust-root--trust-federation.json"
+    },
+    {
+      "scenario": "mortgage-trust-root",
+      "useCase": "mortgage-in-principle",
+      "path": "root-declined",
+      "settlement": "rdf-order",
+      "configuration": "trust-federation",
+      "what": "Sam declines the federation as a trust root, so its chain establishes nothing.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "consequences": [
+        {
+          "seq": 33,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 62,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 23,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 41,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 53,
+          "agent": "index",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-trust-root--root-declined--trust-federation.json"
+    },
+    {
+      "scenario": "mortgage-trust-root",
+      "useCase": "mortgage-in-principle",
+      "path": "delegation-past-hop-limit",
+      "settlement": "rdf-order",
+      "configuration": "trust-federation",
+      "what": "Sam accepts registers that the root names directly, and the lender’s chain has one delegation more.",
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "lookup-failed",
+        "check": "source"
+      },
+      "expected": {
+        "outcome": "admit",
+        "reason": "lookup-failed"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 22,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 29,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 47,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 59,
+          "agent": "index",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-trust-root--delegation-past-hop-limit--trust-federation.json"
+    },
+    {
+      "scenario": "mortgage-key-rotation",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-key-rotation--baseline.json"
+    },
+    {
+      "scenario": "mortgage-key-rotation",
+      "useCase": "mortgage-in-principle",
+      "path": "first-received-after-change",
+      "settlement": "rdf-order",
+      "what": "The lender first receives the old statement after the payroll provider changed its key.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "unknown-key",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "unknown-key"
+      },
+      "consequences": [],
+      "trace": "mortgage-key-rotation--first-received-after-change--baseline.json"
+    },
+    {
+      "scenario": "mortgage-key-rotation",
+      "useCase": "mortgage-in-principle",
+      "path": "old-key-stolen",
+      "settlement": "rdf-order",
+      "what": "The payroll provider reports its old key stolen, so the lender has blocked it.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "unknown-key",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "unknown-key"
+      },
+      "consequences": [],
+      "trace": "mortgage-key-rotation--old-key-stolen--baseline.json"
+    },
+    {
+      "scenario": "mortgage-discovery-mismatch",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-discovery-mismatch--baseline.json"
+    },
+    {
+      "scenario": "mortgage-tool-error",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-tool-error--baseline.json"
+    },
+    {
+      "scenario": "mortgage-tool-error",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "configuration": "transport-mcp",
+      "status": "runs",
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-tool-error--transport-mcp.json"
+    },
+    {
+      "scenario": "mortgage-tool-error",
+      "useCase": "mortgage-in-principle",
+      "path": "tool-error-with-signed-reply",
+      "settlement": "rdf-order",
+      "configuration": "transport-mcp",
+      "what": "The tool marks its result as an error, while the signed reply inside is intact; the signed reply decides, and the application goes ahead.",
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "intact",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "admit",
+        "reason": "intact"
+      },
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json"
     },
     {
       "scenario": "mortgage-status-answer",
