@@ -291,8 +291,8 @@ it("skips heartbeats before a recorded intent and never queues renewals behind a
     expect(result.done).toEqual([]);
     expect(early).toBe(0);
     expect(reads).toBe(1);
-    expect(writes).toBe(0);
-    expect(warning).toHaveBeenCalled();
+    // The one renewal, which nobody else overtook, still counts although it took a minute.
+    expect(writes).toBe(1);
     expect(pod.pod.has(source)).toBe(true);
   } finally {
     release.resolve();
@@ -340,7 +340,7 @@ it("a renewal that comes due during a deletion waits, and never spoils that dele
 });
 
 it.each([
-  "expired",
+  "taken over while it was expired",
   "shortened",
   "extended",
   "replaced",
@@ -360,10 +360,18 @@ it.each([
     const intent = trashIndexFrom(current.dataset);
     const pending = intent.record(to);
     const until = (pending.leaseUntil as Date).getTime();
-    if (change === "expired") vi.setSystemTime(until + 1000);
-    else if (change === "replaced") pending.sourceVersions.clear();
+    if (change === "taken over while it was expired") {
+      vi.setSystemTime(until + 1000);
+      // Another tab settled it, and could only leave its receipt beside the copy.
+      intent.record(to).status = "partial";
+      await pod.pod.fetch(new URL("partial.ttl", to).href, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: await serializeTrashIndex(intent),
+      });
+    } else if (change === "replaced") pending.sourceVersions.clear();
     else pending.leaseUntil = new Date(until + (change === "extended" ? 120_000 : -15_000));
-    if (change !== "expired")
+    if (change !== "taken over while it was expired")
       await pod.pod.fetch(index, {
         method: "PUT",
         headers: { "content-type": "text/turtle" },
@@ -387,6 +395,28 @@ it.each([
     if (change !== "extended") expect(warning).toHaveBeenCalled();
   } finally {
     warning.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+// A renewal used to be refused once the lease had run out, so the whole folder was copied and then
+// nothing was deleted, at every try.
+it("finishes a move to Trash after the device slept past its lease", async () => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const move = client.move;
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  client.move = async function (...args) {
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    return move.apply(this, args);
+  };
+  try {
+    const result = await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER });
+    expect(result.failed).toEqual([]);
+    expect(result.done).toHaveLength(1);
+    expect(pod.pod.has(source)).toBe(false);
+  } finally {
     vi.useRealTimers();
   }
 });

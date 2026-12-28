@@ -386,6 +386,51 @@ it("keeps the song and smart playlist when an open menu predates a refresh", asy
   expect((await music.readTrash()).items).toEqual([]);
 });
 
+it("deletes a second song while the first one is still being deleted", async () => {
+  const gate = deferred<void>();
+  const { pod, tracks } = await fixture(
+    (fetch) => async (input, init) => {
+      if (init?.method === "PUT" && String(input).includes("/trash/")) await gate.promise;
+      return fetch(input, init);
+    },
+    h(Probe),
+    ["First", "Second", "Third"],
+  );
+  await ready();
+  const deleting: Promise<unknown>[] = [];
+  for (const id of tracks.slice(0, 2))
+    await act(async () => {
+      deleting.push(music.removeTracks([id]));
+    });
+  await act(async () => gate.resolve());
+  await act(async () => {
+    expect(await Promise.all(deleting)).not.toContain(undefined);
+  });
+  expect((await loadLibrary(pod.fetch, root)).tracks.map(({ title }) => title)).toEqual(["Third"]);
+});
+
+it("deletes a playlist while an edit made here is still saving", async () => {
+  const gate = deferred<void>();
+  const { pod, tracks } = await fixture((fetch) => async (input, init) => {
+    if (init?.method === "PUT" && String(input).includes("playlists/")) await gate.promise;
+    return fetch(input, init);
+  });
+  await ready();
+  const list = () => music.snapshot?.playlists[0] as MusicPlaylist;
+  await act(async () => {
+    void music.edit(list(), { kind: "add", tracks });
+  });
+  let deleted: Promise<unknown> | undefined;
+  await act(async () => {
+    deleted = music.remove(list());
+  });
+  await act(async () => gate.resolve());
+  await act(async () => {
+    expect(await deleted).toBeDefined();
+  });
+  expect(listPlaylists(await loadLibrary(pod.fetch, root))).toEqual([]);
+});
+
 it("returns a committed playlist and retains it when subsequent GETs fail, then reconciles separately", async () => {
   let blockReads = false;
   const { pod } = await fixture((fetch) => async (input, init) => {

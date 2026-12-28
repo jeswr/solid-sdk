@@ -1146,7 +1146,8 @@ describe("weak ETags that stay the same while the bytes change", () => {
   it.each([
     "bytes",
     "access link",
-    "lease",
+    "lease that another tab took over",
+    "lease that only ran out",
   ])("checks the %s again after a refused conditional DELETE", async (change) => {
     const server = await serve({ receipts: true, weakItem: SECRET });
     let refused = false;
@@ -1163,7 +1164,19 @@ describe("weak ETags that stay the same while the bytes change", () => {
         refused = true;
         if (change === "bytes")
           await server.f.pod.fetch(SECRET, { method: "PUT", body: "a fresh edit" });
-        if (change === "lease") now += 61000;
+        if (change.startsWith("lease")) now += 61000;
+        if (change === "lease that another tab took over") {
+          const index = `${DRIVE}.trash/index.ttl`;
+          const data = trashIndexFrom(
+            await parseRdf(await (await server.f.pod.fetch(index)).text(), "text/turtle"),
+          );
+          for (const record of data.records) record.status = "partial";
+          await server.f.pod.fetch(index, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle" },
+            body: await serializeTrashIndex(data),
+          });
+        }
         return new Response(null, { status: 412 });
       }
       const response = await server.options.fetch(input, init);
@@ -1181,6 +1194,12 @@ describe("weak ETags that stay the same while the bytes change", () => {
       const client = createSolidDriveClient({ ...server.options, fetch });
       const result = await trash(client, SECRET);
       expect(refused).toBe(true);
+      if (change === "lease that only ran out") {
+        // Still this transfer's own: it is renewed, everything is checked again, and it finishes.
+        expect(result.done).toHaveLength(1);
+        expect(server.f.pod.has(SECRET)).toBe(false);
+        return;
+      }
       expect(
         server.writes.filter(({ url, method }) => url === SECRET && method === "DELETE"),
       ).toEqual([]);

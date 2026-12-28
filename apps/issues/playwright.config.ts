@@ -49,7 +49,7 @@ export default defineConfig({
       // a not-yet-compiled view — the dominant source of E2E flakiness here. A
       // prod build is fully compiled up front, so the served pages are stable.
       // `next build` is idempotent and cheap; the timeout covers it on a cold run.
-      command: `npx next build && npx next start -p ${APP_PORT}`,
+      command: `NEXT_PUBLIC_ISSUES_LOCAL_SERVERS=1 npx next build && npx next start -p ${APP_PORT}`,
       url: `http://localhost:${APP_PORT}`,
       timeout: 300_000,
       reuseExistingServer: !process.env.CI,

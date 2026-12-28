@@ -27,7 +27,12 @@ import { createLocalSearchSource } from "./local-source";
 import { createPodSearchSource } from "./pod-source";
 
 const SearchSourceContext = createContext<SearchSource | null>(null);
-const AppItemsContext = createContext<((entry: AppItems) => void) | null>(null);
+const AppItemsContext = createContext<{
+  register: (entry: AppItems) => void;
+  /** Whose lists these are, and since when search has been keeping them. */
+  owner: string;
+  key: string;
+} | null>(null);
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 const empty = createLocalSearchSource([]);
 
@@ -126,6 +131,9 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setOpened((current) => (current?.scope === scope ? current : undefined));
   }, [scope]);
+  // An app that stays open while the sign-in is renewed or confirmed hands in its list again.
+  const owner = JSON.stringify([active?.id, active?.webId, active?.storageUrl, active?.kind]);
+  const items = useMemo(() => ({ register, owner, key }), [register, owner, key]);
   const source = index?.scope === scope ? index.source : empty;
   const entries = opened?.scope === scope ? opened.entries : undefined;
   const combined = useMemo<SearchSource>(() => {
@@ -169,7 +177,7 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
         onSource={setSource}
       />
       <AccountsContext.Provider value={reporting}>
-        <AppItemsContext.Provider value={register}>
+        <AppItemsContext.Provider value={items}>
           <SearchSourceContext.Provider value={combined}>{children}</SearchSourceContext.Provider>
         </AppItemsContext.Provider>
       </AccountsContext.Provider>
@@ -241,13 +249,18 @@ export function useAppSearchItems(
   /** Add these to what is found in the account's storage, instead of searching only them. */
   extra = false,
 ): void {
-  const register = useContext(AppItemsContext);
+  const { register, owner, key: lifetime } = useContext(AppItemsContext) ?? {};
   const latest = useRef(items);
   latest.current = items;
   // Lists are often rebuilt with nothing new in them, which must not start a search again.
   const key = useMemo(() => items && JSON.stringify(items), [items]);
+  const given = useRef<{ key: string; owner: string | undefined }>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new lifetime has no lists yet.
   useEffect(() => {
-    if (key !== undefined && latest.current)
-      register?.({ webId, app, items: latest.current, extra });
-  }, [register, webId, app, key, extra]);
+    if (key === undefined || !latest.current) return;
+    // Another account or storage must wait for a list of its own.
+    if (given.current?.key === key && given.current.owner !== owner) return;
+    given.current = { key, owner };
+    register?.({ webId, app, items: latest.current, extra });
+  }, [register, owner, lifetime, webId, app, key, extra]);
 }
