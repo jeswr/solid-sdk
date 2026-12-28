@@ -8339,7 +8339,7 @@ export class AgentRuntime {
       operation: plan.operation,
       acceptedModels: plan.models,
     });
-    this.record({
+    const selected = this.record({
       type: "configuration-selection",
       conversation: conv.id,
       ...(selection as unknown as JsonObject),
@@ -8405,6 +8405,27 @@ export class AgentRuntime {
       };
     }
     if (selection.configuration !== this.mustConversation(conv.id).configuration) {
+      // BL-8: the refusal is the core's own, so the trace shows its record entry, not a gate decision.
+      this.options.gates?.sink?.emit({
+        part: "record",
+        kind: "record",
+        reason: "unsupported-configuration",
+        ...this.linkedRecord(selected),
+        caption:
+          "The strongest configuration both agents accept is not the one used for discovery, so the agent refuses to go on.",
+      });
+      if (anonymous) {
+        this.closeLocally(
+          this.mustConversation(conv.id),
+          "unsupported",
+          "unsupported-configuration",
+        );
+        return {
+          disposition: "accepted" as const,
+          outbound: [],
+          reason: "unsupported-configuration",
+        };
+      }
       const out = await this.emit(
         conv.id,
         "unsupported",
