@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { TooltipProvider, tokens } from "@jeswr/suite-ui";
+import { DirectionProvider, TooltipProvider, tokens } from "@jeswr/suite-ui";
 import { Editor } from "@tiptap/react";
 import { createRef, createElement as h, type ReactElement, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -228,6 +230,68 @@ it("stages typing, commits on Enter/blur and restores the focused title with Esc
   expect(input.getAttribute("maxlength")).toBe("200");
 });
 
+it("moves between closed and open menus in right-to-left order", async () => {
+  render(h(DirectionProvider, { dir: "rtl" }, h(EditorMenubar, props(create()))));
+  await act(() => menuitem("File").focus());
+  key(menuitem("File"), "ArrowLeft");
+  expect(document.activeElement).toBe(menuitem("Edit"));
+  key(menuitem("Edit"), "ArrowRight");
+  expect(document.activeElement).toBe(menuitem("File"));
+  await openMenu("File");
+  key(screen.getByRole("menu"), "ArrowLeft");
+  await vi.waitFor(() => expect(screen.queryByRole("menuitem", { name: /^Undo/ })).not.toBeNull());
+  key(screen.getByRole("menu"), "ArrowRight");
+  await vi.waitFor(() => expect(screen.queryByRole("menuitem", { name: "Rename" })).not.toBeNull());
+});
+
+it("moves between colours in right-to-left order without reversing up and down", async () => {
+  render(
+    h(
+      DirectionProvider,
+      { dir: "rtl" },
+      h(ColourGrid, { value: null, label: "Text colour", choose: vi.fn() }),
+    ),
+  );
+  const red = screen.getByRole("gridcell", { name: "Red" });
+  await act(() => red.focus());
+  key(red, "ArrowLeft");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Orange");
+  key(document.activeElement as Element, "ArrowDown");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Blue");
+});
+
+it("follows a right-to-left formatting toolbar", async () => {
+  const editor = create();
+  render(
+    h(
+      DirectionProvider,
+      { dir: "rtl" },
+      h(
+        TooltipProvider,
+        null,
+        h(EditorToolbar, {
+          editor,
+          actions: props(editor).actions,
+          mac: false,
+          online: true,
+          zoom: 100,
+          setZoom: vi.fn(),
+          print: vi.fn(),
+        }),
+      ),
+    ),
+  );
+  await act(() => {
+    sizes[0]?.([{ contentRect: { width: 1800 } }] as ResizeObserverEntry[], {} as ResizeObserver);
+  });
+  const bold = button("Bold");
+  await act(() => bold.focus());
+  key(bold, "ArrowLeft");
+  expect(document.activeElement).toBe(button("Italic"));
+  key(button("Italic"), "ArrowRight");
+  expect(document.activeElement).toBe(bold);
+});
+
 it("gives the menubar one Tab stop, arrow/Home/End traversal and typeahead", async () => {
   const editor = create();
   render(h(EditorMenubar, props(editor)));
@@ -340,6 +404,23 @@ it("leaves focus where the person clicked after dismissing a menu outside", asyn
   outside.remove();
 });
 
+it("keeps the caret in the document when typing resumes as a menu closes", async () => {
+  const editor = create();
+  render(h(EditorMenubar, props(editor)));
+  document.body.append(editor.view.dom);
+  try {
+    await openMenu("Edit");
+    key(document.activeElement as Element, "Escape");
+    // A writer can start typing before the menu has restored focus.
+    await act(() => editor.view.focus());
+    await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.activeElement).toBe(editor.view.dom);
+  } finally {
+    editor.view.dom.remove();
+  }
+});
+
 it("ignores a stale close from a menu the bar already switched away from", () => {
   expect(openMenuAfter(null, "File", true)).toBe("File");
   expect(openMenuAfter("File", "Edit", true)).toBe("Edit");
@@ -406,6 +487,7 @@ it("runs file actions after menus close and preserves keyboard focus for Rename"
   const options = props(editor, {
     rename: () => input.focus(),
     fromTemplate: vi.fn(),
+    pageSetup: vi.fn(),
     saveTemplate: vi.fn(),
   });
   render(h(EditorMenubar, options));
@@ -416,6 +498,7 @@ it("runs file actions after menus close and preserves keyboard focus for Rename"
   expect(document.activeElement).toBe(input);
   for (const [label, callback] of [
     ["From template…", options.fromTemplate],
+    ["Page setup…", options.pageSetup],
     ["Make a copy", options.copy],
     ["Save as template", options.saveTemplate],
     ["Delete", options.remove],
@@ -581,6 +664,18 @@ it("shows the size a heading is drawn at, and steps from it", () => {
   expect(editor.getAttributes("textStyle").fontSize).toBe("15pt");
 });
 
+it("applies a typed size when the field is left, and lets focus go where it was sent", () => {
+  const editor = create();
+  editor.commands.selectAll();
+  render(h(FontSizeControl, { editor }));
+  const size = screen.getByRole("spinbutton", { name: "Font size in points" });
+  const focus = vi.spyOn(editor.view, "focus");
+  fireEvent.change(size, { target: { value: "13" } });
+  fireEvent.blur(size);
+  expect(editor.getAttributes("textStyle").fontSize).toBe("13pt");
+  expect(focus).not.toHaveBeenCalled();
+});
+
 it("offers a labelled colour grid with arrows, Home/End, selection and Reset", async () => {
   const choose = vi.fn();
   const view = render(
@@ -707,7 +802,7 @@ it("scales and reserves page geometry as content grows and bounds zoom to 50–2
   expect(scale.style.getPropertyValue("--docs-zoom")).toBe("0.5");
 });
 
-it("keeps the page on the light paper palette in every theme", () => {
+it("gives the page the light paper palette, which only a dark screen covers", () => {
   document.documentElement.classList.add("dark");
   const view = render(h(PageCanvas, { zoom: 100, title: "Paper" }, h("p", null, "Ink")));
   const page = screen.getByRole("article", { name: "Document page" });
@@ -716,8 +811,107 @@ it("keeps the page on the light paper palette in every theme", () => {
   expect(page.style.getPropertyValue("--surface")).not.toBe(
     tokens.find((token) => token.name === "--surface")?.dark,
   );
+  expect(page.style.getPropertyValue("--docs-paper-ink")).toBe(
+    page.style.getPropertyValue("--foreground"),
+  );
+  expect(page.dataset.paper).toBeUndefined();
+  view.rerender(h(PageCanvas, { zoom: 100, title: "Paper", light: true }, h("p", null, "Ink")));
+  expect(page.dataset.paper).toBe("light");
   view.unmount();
   document.documentElement.classList.remove("dark");
+});
+
+it("takes every colour the page uses from the theme on a dark screen", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/apps/docs/components/docs.css"), "utf8");
+  const rule = css.slice(css.indexOf('html.dark .docs-page:not([data-paper="light"]) {'));
+  const dark = rule.slice(0, rule.indexOf("}"));
+  // The text and the sheets use the same paper colour, even over a dark surround.
+  const separate = css.slice(css.indexOf(".docs-page-scale[data-pages] > .docs-page {"));
+  expect(separate.slice(0, separate.indexOf("}"))).toContain("background: var(--surface)");
+  const sheets = separate.slice(separate.indexOf(".docs-page-scale[data-pages] .docs-sheets {"));
+  expect(sheets.slice(0, sheets.indexOf("}"))).toContain("background: var(--docs-page-surround)");
+  // Colours of the apps, projects and people are the same marks on any ground.
+  const own = /^--(app|presence|project|rail|glyph)\b/;
+  for (const { name, category } of tokens)
+    if (category === "colour" && !own.test(name) && name !== "--background")
+      expect(dark).toContain(`${name}: inherit !important;`);
+});
+
+it("marks chosen colours for the screen and leaves them out of the document's HTML", () => {
+  const editor = create();
+  const red = `rgb${"("}192, 0, 0)`;
+  const html = `<p><span style="color: ${red}">Red</span> <span style="background-color: rgb${"("}255, 230, 120)">Lit</span> <span style="background-color: rgb${"("}255, 255, 255)">Pasted</span> <span style="font-size: 20pt">Big</span></p>`;
+  editor.commands.setContent(html);
+  const [ink, lit, pasted, big] = editor.view.dom.querySelectorAll<HTMLElement>("span");
+  expect(ink?.style.getPropertyValue("--docs-ink")).toBe(red);
+  expect(ink?.style.color).toBe(red);
+  expect(lit?.dataset.docsFill).toBe("colour");
+  expect(pasted?.dataset.docsFill).toBe("paper");
+  expect({ ...big?.dataset }).toEqual({});
+  expect(editor.getHTML()).toContain(`color: ${red}`);
+  expect(editor.getHTML()).not.toContain("docs-");
+});
+
+it("offers separate sheets in supporting browsers and explains pageless view elsewhere", async () => {
+  const editor = create();
+  const setPageView = vi.fn();
+  const menu = (supported: boolean) =>
+    h(EditorMenubar, props(editor, { pageView: { view: "pageless", supported }, setPageView }));
+  const view = render(menu(false));
+  await openMenu("View");
+  const pages = () => screen.getByRole("menuitemradio", { name: "Pages" });
+  expect(pages().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText("This browser can’t show separate pages yet.")).toBeTruthy();
+  view.rerender(menu(true));
+  expect(pages().hasAttribute("data-disabled")).toBe(false);
+  fireEvent.click(pages());
+  expect(setPageView).toHaveBeenCalledWith("pages");
+});
+
+it("keeps unavailable commands disabled while editing a footnote", async () => {
+  const editor = create();
+  render(h(EditorMenubar, props(editor, { note: create(), actions: [] })));
+  await openMenu("Format");
+  expect(menuitem("Paragraph styles").hasAttribute("data-disabled")).toBe(true);
+  expect(menuitem("Text").hasAttribute("data-disabled")).toBe(false);
+  await openSub("Text");
+  expect(menuitem("Bold").hasAttribute("data-disabled")).toBe(true);
+});
+
+it("offers a light page in the View menu only while the suite is dark", async () => {
+  const setLightPage = vi.fn();
+  const options = props(create());
+  const view = render(h(EditorMenubar, { ...options, setLightPage }));
+  await openMenu("View");
+  const choice = screen.getByRole("menuitemcheckbox", { name: "Light page" });
+  expect(choice.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(choice);
+  expect(setLightPage).toHaveBeenCalledWith(true);
+  view.rerender(h(EditorMenubar, options));
+  await openMenu("View");
+  expect(screen.queryByRole("menuitemcheckbox", { name: "Light page" })).toBeNull();
+});
+
+it("passes the keys that move between controls on from the font size, except in a menu", () => {
+  const moved = vi.fn();
+  const field = (role: string) =>
+    h(
+      "div",
+      { role, onKeyDown: (event: { key: string }) => moved(event.key) },
+      h(TooltipProvider, null, h(FontSizeControl, { editor: create() })),
+    );
+  const view = render(field("toolbar"));
+  const press = () => {
+    moved.mockClear();
+    const size = screen.getByRole("spinbutton", { name: "Font size in points" });
+    for (const name of ["ArrowLeft", "ArrowRight", "Home", "End", "ArrowUp", "4", "Tab"])
+      key(size, name);
+    return moved.mock.calls.flat();
+  };
+  expect(press()).toEqual(["ArrowLeft", "ArrowRight", "Home", "End", "Tab"]);
+  view.unmount();
+  render(field("menu"));
+  expect(press()).toEqual(["Tab"]);
 });
 
 it("keeps the default page height where ResizeObserver is unavailable", () => {
@@ -865,4 +1059,16 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   key(field, "Enter");
   expect(editor.getAttributes("textStyle").fontSize).toBe("13pt");
   view.unmount();
+});
+
+it("gives a selected page break its own line on screen while print adds no ink", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/apps/docs/components/docs.css"), "utf8");
+  const printed = css.match(/\.docs-page-break\s*\{[^{}]*break-after:\s*page;[^{}]*\}/u)?.[0];
+  expect(printed).toContain("visibility: hidden");
+  const shown = css.match(/\.docs-page-scale\[data-pages\] \.docs-page-break\s*\{[^{}]+\}/u)?.[0];
+  expect(shown).toContain("break-after: column");
+  expect(shown).not.toMatch(/height:\s*0/);
+  expect(css).not.toMatch(
+    /\.docs-page-scale\[data-pages\] \.docs-page-break::before\s*\{[^{}]*position:\s*absolute/u,
+  );
 });

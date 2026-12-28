@@ -402,15 +402,15 @@ for (const placement of ["memberAccess", "memberAccessControl"] as const)
       const principal = variant === "owner" ? owner : bob;
       // Independent fixture: identical folder/member data access, with extra member-ACR
       // management. Sharing the management policy must not hide its member provenance.
-      const bytes = `@prefix acp: <${ACP}>.
+      const bytes = `@prefix acp: <${ACP}>. @prefix acl: <${ACL}>.
         <${acr}> a acp:AccessControlResource; acp:resource <${folder}>;
           acp:accessControl <urn:owner-access>; acp:memberAccessControl <urn:owner-access>;
           acp:access <urn:owner-management>.
-        <urn:owner-access> acp:apply [ acp:allow acp:Read, acp:Write, acp:Append;
+        <urn:owner-access> acp:apply [ acp:allow acl:Read, acl:Write, acl:Append;
           acp:allOf [ acp:agent <${owner}> ] ].
-        <urn:owner-management> acp:allow acp:Read, acp:Write;
+        <urn:owner-management> acp:allow acl:Read, acl:Write;
           acp:allOf [ acp:agent <${owner}> ].
-        <urn:member-management> acp:allow acp:Read, acp:Write;
+        <urn:member-management> acp:allow acl:Read, acl:Write;
           acp:allOf [ acp:agent <${principal}> ].
         ${
           placement === "memberAccess"
@@ -423,7 +423,7 @@ for (const placement of ["memberAccess", "memberAccessControl"] as const)
           variant === "management-only"
             ? ""
             : `<${acr}> acp:accessControl <urn:reader>; acp:memberAccessControl <urn:reader>.
-                <urn:reader> acp:apply [ acp:allow acp:Read; acp:allOf [ acp:agent <${bob}> ] ].`
+                <urn:reader> acp:apply [ acp:allow acl:Read; acp:allOf [ acp:agent <${bob}> ] ].`
         }`;
       mem.attach(folder, bytes);
       const options = {

@@ -23,6 +23,8 @@ export interface DateTimeFieldProps {
    * host zone, so the host's clock changes never move it.
    */
   wallClock?: boolean;
+  /** An example of what can be typed, for a field where "tomorrow" makes no sense. */
+  hint?: string;
 }
 export function DateTimeField({
   label,
@@ -33,6 +35,7 @@ export function DateTimeField({
   disabled = false,
   initialText,
   wallClock = false,
+  hint = "Try tomorrow 5pm or next Mon.",
 }: DateTimeFieldProps) {
   const id = useId();
   const suiteLocale = useDateLocale();
@@ -104,7 +107,7 @@ export function DateTimeField({
         }}
       />
       <p id={`${id}-hint`} className="suite-date-note">
-        Try tomorrow 5pm or next Mon.
+        {hint}
       </p>
       <p
         id={`${id}-result`}

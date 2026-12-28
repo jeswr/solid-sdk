@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6
@@ -23,9 +24,10 @@ import { literalMapper, VALIDATED_DATATYPES } from "@jeswr/model-runtime";
 import type { NormalizedOntology } from "./adapter.js";
 import { isFailClosedSeverity, isHttpPattern, stringPatternGuard } from "./compile.js";
 import { type CodegenConfig, isCompositeConfig } from "./config.js";
-import { shapeInvariants } from "./invariants.js";
+import { alternatives } from "./either.js";
+import { readsXone, shapeInvariants } from "./invariants.js";
 import { orderedItemTargets } from "./ordered.js";
-import { Graph, RDF, SH } from "./rdf.js";
+import { Graph, RDF, SH, XSD } from "./rdf.js";
 import {
   implicitClassTargets,
   localName,
@@ -163,6 +165,27 @@ export function admit(
     ),
   );
   const nestedShapeIris = new Set<string>();
+  // Check each conjoined field. Another shape can supply its datatype or cardinality.
+  for (const shape of shapes.nodeShapes) {
+    for (const c of shape.properties) {
+      if (c.maxLength === undefined) continue;
+      if (
+        c.kind !== "literal" ||
+        c.datatype !== `${XSD}string` ||
+        c.maxCount !== 1 ||
+        (c.minCount ?? 0) > 0 ||
+        c.hasValue !== undefined
+      )
+        add(
+          "unsupported-constraint",
+          "error",
+          c.shapeIri,
+          "maxLength requires an optional xsd:string singleton",
+        );
+      if ((c.minLength ?? 0) > c.maxLength)
+        add("unsupported-constraint", "error", c.shapeIri, "minLength exceeds maxLength");
+    }
+  }
   // The sh:node / sh:class exemption below is decided per property-shape subject,
   // but a named property shape can be referenced by several NodeShapes. Exempt it
   // only when EVERY referencing constraint is ordered with the same descriptor;
@@ -235,12 +258,19 @@ export function admit(
     "minInclusive",
     "maxInclusive",
     "minLength",
+    "maxLength",
     "pattern",
     "class",
     "node",
     "hasValue",
   ]);
-  const nodeComponents = new Set(["targetClass", "property", "not", "and", "or"]);
+  const nodeComponents = new Set(["targetClass", "property", "not", "and", "or", "xone"]);
+  // The two alternatives of a link-or-text property were read whole by parseShapes.
+  const eitherAlternatives = new Set(
+    [...constraintByIri.values()]
+      .filter((c) => c.either)
+      .flatMap((c) => (alternatives(graph, c.shapeIri) ?? []).map((t) => t.value)),
+  );
   const aliasPathComponents = new Set(["alternativePath"]);
   const subjects = new Map(
     shapes.quads
@@ -253,7 +283,7 @@ export function admit(
       .map((q) => [q.subject.value, q.subject]),
   );
   for (const subject of subjects.values()) {
-    if (invariants.consumed.has(subject.value)) continue;
+    if (invariants.consumed.has(subject.value) || eitherAlternatives.has(subject.value)) continue;
     const isProperty =
       graph.objects(subject, `${SH}path`).length > 0 ||
       graph.has(subject, `${RDF}type`, `${SH}PropertyShape`);
@@ -263,6 +293,11 @@ export function admit(
       if (!q.predicate.value.startsWith(SH)) continue;
       const component = q.predicate.value.slice(SH.length);
       if (metadata.has(component)) continue;
+      if (component === "or" && c?.either) {
+        if (isNested)
+          add("unsupported-constraint", "error", subject.value, "a nested link is never text");
+        continue;
+      }
       const unsupported = (reason: string, severity: AdmissionSeverity = "error") =>
         add("unsupported-constraint", severity, subject.value, `${q.predicate.value}: ${reason}`);
       const components = aliasPathRoots.has(subject.value)
@@ -274,9 +309,14 @@ export function admit(
         unsupported("no runtime projection");
         continue;
       }
+      if (component === "xone" && !(shapeByIri.has(subject.value) && readsXone(graph, subject))) {
+        unsupported("no runtime projection");
+        continue;
+      }
       if (["not", "and", "or"].includes(component) && !shapeByIri.has(subject.value))
         unsupported("logical constraints require a projected NodeShape");
-      if (component === "hasValue" && !c) unsupported("hasValue requires a projected property");
+      if ((component === "hasValue" || component === "maxLength") && !c)
+        unsupported(`${component} requires a projected property`);
       const isAliasedTarget =
         component === "targetClass" &&
         (shapeByIri.get(subject.value)?.aliasTypeIris?.length ?? 0) > 0;
@@ -323,9 +363,15 @@ export function admit(
         unsupported("numeric bounds require a numeric projection");
       if (
         isNested &&
-        ["hasValue", "pattern", "in", "minLength", "minInclusive", "maxInclusive"].includes(
-          component,
-        )
+        [
+          "hasValue",
+          "pattern",
+          "in",
+          "minLength",
+          "maxLength",
+          "minInclusive",
+          "maxInclusive",
+        ].includes(component)
       )
         unsupported("nested links cannot carry scalar guards");
       if (component === "node") {
@@ -365,14 +411,22 @@ export function admit(
     if (c.definitions.length === 0)
       add("missing-definition", "error", c.iri, "class has no rdfs:comment / skos:definition");
   }
+  const describedByShapes = new Set(
+    shapes.nodeShapes.flatMap((s) =>
+      s.properties
+        .filter((c) => c.either || (c.kind === "iri" && c.in !== undefined))
+        .map((c) => c.pathIri),
+    ),
+  );
   for (const p of ontology.properties) {
     if (!inNamespace(p.iri, namespace)) continue;
     if (p.labels.length === 0)
       add("missing-label", "error", p.iri, "property has no rdfs:label / skos:prefLabel");
     if (p.definitions.length === 0)
       add("missing-definition", "error", p.iri, "property has no rdfs:comment / skos:definition");
-    // 2. domain + range, or an explicit waiver.
-    if (!(p.domain && p.range) && !p.unconstrainedWaiver) {
+    // 2. domain + range, or an explicit waiver. RDFS has no range for "a link or text",
+    //    nor for "one of these datatypes", so the shapes that say so stand in for it.
+    if (!(p.domain && p.range) && !p.unconstrainedWaiver && !describedByShapes.has(p.iri)) {
       add(
         "missing-domain-range",
         "error",

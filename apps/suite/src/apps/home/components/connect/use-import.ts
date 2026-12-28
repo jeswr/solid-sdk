@@ -29,12 +29,12 @@ import type { DataCategory } from "../../lib/model/domains";
 import type { useConnectors } from "../../state/connectors";
 import { domainForWrittenDocument } from "./completion";
 import {
-  addedCount,
   createImportWriter,
   fetchWithSignal,
   type OpenedFile,
   openMatched,
   readVersions,
+  recordsOf,
   runSavedImport,
   SignInExpiredError,
   tokenStillUsable,
@@ -72,12 +72,16 @@ export type ImportPhase = "idle" | "waiting" | "running" | "done" | "error" | "c
 
 export interface ImportOutcome {
   readonly added: number;
-  /** Items the pod already had. */
+  /** Items the pod had, which now say more or something else. */
+  readonly updated: number;
+  /** Items the pod already had, just as they are in the file. */
   readonly already: number;
   readonly skipped: number;
   readonly warnings: readonly string[];
   readonly unsupported: boolean;
   readonly domains: readonly DataCategory[];
+  /** The page that shows just this import, when its app has one. */
+  readonly page?: string | undefined;
   /** A bank statement's transactions, which can be taken back. */
   readonly imports?: StatementResult["imports"] | undefined;
 }
@@ -93,9 +97,10 @@ interface AppReport {
   readonly added: number;
   readonly already: number;
   readonly skipped: number;
+  readonly page?: string;
   readonly imports?: StatementResult["imports"];
 }
-type RunReport = (ImportReport & { readonly added?: number }) | AppReport;
+type RunReport = ImportReport | AppReport;
 
 /**
  * Add each file of one download in turn. One that cannot be read does not stop the others, and is
@@ -105,7 +110,7 @@ async function eachFile(
   files: readonly OpenedFile[],
   signal: AbortSignal,
   run: (file: OpenedFile) => Promise<ImportReport>,
-): Promise<ImportReport & { readonly added?: number }> {
+): Promise<ImportReport> {
   const reports: ImportReport[] = [];
   const failures: { name: string; error: unknown }[] = [];
   for (const file of files)
@@ -120,7 +125,11 @@ async function eachFile(
   if (files.length === 1) return last;
   return {
     ...last,
-    added: reports.reduce((sum, report) => sum + addedCount(report), 0),
+    records: reports.map(recordsOf).reduce((sum, { added, updated, unchanged }) => ({
+      added: sum.added + added,
+      updated: sum.updated + updated,
+      unchanged: sum.unchanged + unchanged,
+    })),
     written: reports.flatMap(({ written }) => written),
     skipped: reports.reduce((sum, { skipped = 0 }) => sum + skipped, 0),
     unsupported: reports.flatMap(({ unsupported = [] }) => unsupported),
@@ -145,6 +154,8 @@ export function useImport(
   const [written, setWritten] = useState(0);
   const [outcome, setOutcome] = useState<ImportOutcome>();
   const [failure, setFailure] = useState<unknown>();
+  /** The import ended because the connection did. */
+  const [dropped, setDropped] = useState(false);
   const [blockedHref, setBlockedHref] = useState<string>();
   const [popupClosed, setPopupClosed] = useState(false);
   const [notice, setNotice] = useState("");
@@ -171,6 +182,7 @@ export function useImport(
     const { signal } = abort;
     const mode = modeOf(request);
     setFailure(undefined);
+    setDropped(false);
     setOutcome(undefined);
     setBlockedHref(undefined);
     setPopupClosed(false);
@@ -338,13 +350,16 @@ export function useImport(
           const domain = domainsByResource.get(url);
           if (domain) domains.set(domain.id, domain);
         }
+      const { added, updated, unchanged } = recordsOf(result);
       setOutcome({
-        added: addedCount(result),
-        already: "already" in result ? result.already : 0,
+        added,
+        updated,
+        already: unchanged,
         skipped: result.skipped ?? 0,
         warnings: "written" in result ? (result.warnings ?? []) : [],
         unsupported: "written" in result && !!result.unsupported?.length,
         domains: [...domains.values()],
+        page: "page" in result ? result.page : undefined,
         imports: "imports" in result ? result.imports : undefined,
       });
       setPhase("done");
@@ -370,6 +385,7 @@ export function useImport(
         );
       } else {
         setFailure(error);
+        setDropped(offline);
         const privacyRefused =
           error instanceof PrivateDestinationError && error.phase === "after-write";
         setPhase(signal.aborted && !privacyRefused ? "cancelled" : "error");
@@ -396,6 +412,7 @@ export function useImport(
     written,
     outcome,
     failure,
+    dropped,
     blockedHref,
     popupClosed,
     notice,

@@ -86,7 +86,13 @@ export function RecipientField({ id, value, onValueChange, people, ...rest }: Pr
           }
         }}
       />
-      <div id={listId} role="listbox" className="mail-suggestions" hidden={!shown}>
+      <div
+        id={listId}
+        role="listbox"
+        aria-label="Suggestions"
+        className="mail-suggestions"
+        hidden={!shown}
+      >
         {shown &&
           suggestions.map((person, index) => (
             <button

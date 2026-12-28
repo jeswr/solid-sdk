@@ -1,6 +1,8 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import type { ScopedGrantSnapshot } from "@jeswr/pod-access/roles";
+import { toast } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -10,7 +12,11 @@ import {
   waitFor,
   within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
-import { DriveShareDialog, SCOPES_DIFFER } from "../src/apps/drive/components/drive-share";
+import {
+  DriveShareDialog,
+  type DriveShareDialogProps,
+  SCOPES_DIFFER,
+} from "../src/apps/drive/components/drive-share";
 import { ScopedSharing, scopesMatch } from "../src/apps/drive/components/share-scoped";
 import {
   applyScopedSharing,
@@ -695,15 +701,22 @@ it("opens the scope-aware editor only for a folder whose dialog allows it", asyn
   expect(loadScoped).not.toHaveBeenCalled();
 });
 
-it("refreshes Drive's cache but ignores a replaced adapter's late save display, reload and partial scope", async () => {
+it.each([
+  "write",
+  "confirmation",
+])("refreshes Drive's cache but ignores a replaced adapter's late save display, reload and partial scope during %s", async (step) => {
   Element.prototype.scrollIntoView = vi.fn();
   HTMLElement.prototype.hasPointerCapture = () => false;
   HTMLElement.prototype.setPointerCapture = () => {};
   HTMLElement.prototype.releasePointerCapture = () => {};
+  const confirmation = Promise.withResolvers<SharingSnapshot>();
   load.mockResolvedValueOnce(ordinary);
+  if (step === "confirmation") load.mockReturnValueOnce(confirmation.promise);
   load.mockResolvedValueOnce(ordinary);
   let finish!: (value: SharingSnapshot) => void;
-  const pending = vi.fn(() => new Promise<SharingSnapshot>((resolve) => (finish = resolve)));
+  const pending = vi.fn<NonNullable<DriveShareDialogProps["apply"]>>(
+    () => new Promise<SharingSnapshot>((resolve) => (finish = resolve)),
+  );
   const props = {
     item: { name: "drop", url: FOLDER },
     link: "/drive/p/drop",
@@ -717,18 +730,94 @@ it("refreshes Drive's cache but ignores a replaced adapter's late save display, 
   fireEvent.keyDown(general, { key: "ArrowDown" });
   fireEvent.click(screen.getByRole("option", { name: "Anyone with the link" }));
   await waitFor(() => expect(pending).toHaveBeenCalledOnce());
-  // Another account replaces the adapter while the first one's write is still in flight.
+  const saved = { ...ordinary, state: { ...folder, link: "viewer", public: "viewer" } } as const;
+  const signal = pending.mock.calls[0]?.[3];
+  expect(signal?.aborted).toBe(false);
+  if (step === "confirmation") {
+    finish(saved);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await screen.findByText("Sharing saved");
+  }
   view.rerender(<DriveShareDialog {...props} session={{ ...session }} />);
   await screen.findByRole("heading", { name: "People with access" });
-  // The first adapter's save stores a snapshot, and its reload then reports a partial scope.
-  finish({ ...ordinary, state: { ...folder, link: "viewer", public: "viewer" } });
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  if (step === "confirmation") {
+    // The first adapter's reload was already running when the account changed.
+    confirmation.reject(partial);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  } else {
+    expect(signal?.aborted).toBe(true);
+    finish(saved);
+  }
   await new Promise((resolve) => setTimeout(resolve, 0));
+  // A retired grant must not start a new read on the previous account.
+  if (step === "write") expect(load).toHaveBeenCalledTimes(2);
   // The late write may have stored access, so Drive's cached access is refreshed once.
   expect(onSaved).toHaveBeenCalledOnce();
   expect(screen.queryByText("Sharing saved")).toBeNull();
   expect(screen.queryByRole("region", { name: "Items inside" })).toBeNull();
   expect(loadScoped).not.toHaveBeenCalled();
+});
+
+it("does not open the previous account's scoped editor while reading a new account", async () => {
+  const view = show();
+  await editor();
+  expect(loadScoped).toHaveBeenCalledOnce();
+  const read = Promise.withResolvers<SharingSnapshot>();
+  load.mockReturnValueOnce(read.promise);
+  view.rerender(
+    <DriveShareDialog
+      item={{ name: "drop", url: FOLDER }}
+      session={{ ...session, webId: CAROL }}
+      link="/drive/p/drop"
+      onClose={onClose}
+      onSaved={onSaved}
+    />,
+  );
+  expect(screen.queryByRole("region", { name: "Items inside" })).toBeNull();
+  expect(loadScoped).toHaveBeenCalledOnce();
+  read.resolve(ordinary);
+  await screen.findByRole("heading", { name: "People with access" });
+});
+
+it.each([
+  true,
+  false,
+])("reports a late file name only to the same live account after closing (active %s)", async (active) => {
+  const warning = vi.spyOn(toast, "warning").mockReturnValue("inside");
+  const walk = Promise.withResolvers<insideAccess.InsideAccess>();
+  const clear = vi.spyOn(insideAccess, "clearInside").mockReturnValueOnce(walk.promise);
+  let signedIn = true;
+  try {
+    apply.mockImplementationOnce(saves);
+    const view = render(
+      <DriveShareDialog
+        item={{ name: "drop", url: FOLDER }}
+        session={{ ...session, active: () => signedIn }}
+        link="/drive/p/drop"
+        onClose={onClose}
+        onSaved={onSaved}
+      />,
+    );
+    await editor();
+    fireEvent.click(
+      screen.getByRole("button", { name: `Remove access for ${BOB} on items inside` }),
+    );
+    await waitFor(() => expect(clear).toHaveBeenCalledOnce());
+    signedIn = active;
+    view.unmount();
+    walk.resolve({ changed: [], remaining: [`${FOLDER}Budget.txt`], unchecked: [] });
+    await walk.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (active)
+      expect(warning).toHaveBeenCalledWith(
+        expect.stringContaining("Budget.txt"),
+        expect.anything(),
+      );
+    else expect(warning).not.toHaveBeenCalled();
+  } finally {
+    warning.mockRestore();
+    clear.mockRestore();
+  }
 });
 
 it.each([

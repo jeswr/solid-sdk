@@ -19,7 +19,7 @@ it("migrates Android signed assets before bridge construction and refuses startu
   expect(startup).toContain('"https".equals(config.getAndroidScheme())');
   expect(startup).toContain('"localhost".equals(config.getHostname())');
   expect(activity).toMatch(
-    /SecureStoreMigrationStartup.prepare\(this, config\);[\s\S]*?catch \(Exception e\) \{\s*refuse\(\);\s*return;/,
+    /SecureStoreMigrationStartup.prepare\(this, config\);[\s\S]*?catch \(Exception e\) \{\s*refuse\(R\.string\.sign_ins_not_cleared\);\s*return;/,
   );
 });
 

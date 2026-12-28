@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page, type TestInfo } from "@playwright/test";
@@ -50,6 +51,16 @@ export const test = base.extend({
             const reading = method === "GET" || method === "HEAD";
             if (reading && url === sessionStorage.getItem("sheets-fail-resource"))
               return new Response(null, { status: 503 });
+            const denied = sessionStorage.getItem("sheets-refused-log");
+            const list = sessionStorage.getItem("sheets-refused-list");
+            if (
+              (denied && url.startsWith(denied) && method === "PUT" && !url.endsWith("/")) ||
+              (list === url && reading)
+            ) {
+              const count = Number(sessionStorage.getItem("sheets-refusals") || 0);
+              sessionStorage.setItem("sheets-refusals", String(count + 1));
+              return new Response(null, { status: 403 });
+            }
             const response = await transport(input, init);
             const readOnly = sessionStorage.getItem("sheets-read-only");
             if (
@@ -87,9 +98,48 @@ export async function waitForEngine(page: Page, editable = true) {
   );
 }
 
+/** Capture the same page that passed the checks for a visual review of each layout. */
+export async function reviewSurface(page: Page, info: TestInfo, surface: string) {
+  if (!process.env.SHEETS_REVIEW) return;
+  const shot = (project: string) =>
+    page.screenshot({
+      path: `e2e/screenshots/sheets/${project}/${surface}.png`,
+      animations: "disabled",
+    });
+  await shot(info.project.name);
+  if (
+    !info.project.name.endsWith("-light") ||
+    !/^(answers-|area-|combined-|trend-|chart-options|chart-unavailable-|cell-history|custom-margins|editing-by-touch|file-star|filter-view|header|presence|recovery-|sort-several|version-)/.test(
+      surface,
+    )
+  )
+    return;
+  // Review the identical selection, menu or dialog in both themes in this run.
+  const theme = async (colorScheme: "light" | "dark") => {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction(
+      (colour) => document.documentElement.classList.contains(colour),
+      colorScheme,
+    );
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+  };
+  try {
+    await theme("dark");
+    await shot(info.project.name.replace("-light", "-dark"));
+  } finally {
+    await theme("light");
+  }
+}
+
 export async function accessible(page: Page, info: TestInfo, surface: string) {
   // Univer's canvas, ribbon and sheet bar are third-party DOM we cannot fix here (main's
-  // spec excluded them too). The app's own chrome, menus, dialogs and states are scanned.
+  // spec excluded them too), nor can we in a version's preview, which is Univer's as well.
+  // The app's own chrome, menus, dialogs and states are scanned.
   // A dialog halfway through fading in has colours that nobody reads.
   await page.evaluate(() =>
     Promise.all(
@@ -99,8 +149,10 @@ export async function accessible(page: Page, info: TestInfo, surface: string) {
         .map((animation) => animation.finished.catch(() => undefined)),
     ),
   );
+  await reviewSurface(page, info, surface);
   const { violations } = await new AxeBuilder({ page })
     .exclude('[data-testid="univer-container"]')
+    .exclude(".sht-version-grid")
     .analyze();
   const severe = violations.filter(
     (violation) => violation.impact === "serious" || violation.impact === "critical",
@@ -125,9 +177,52 @@ export async function openMenu(page: Page, menu: string) {
   } else await own.click();
 }
 
-export async function chooseFrom(page: Page, menu: string, name: string) {
+/** One entry of an open menu, whether or not it is something that is on or off. */
+export const menuEntry = (page: Page, name: string) =>
+  page
+    .getByRole("menuitem", { name, exact: true })
+    .or(page.getByRole("menuitemcheckbox", { name, exact: true }))
+    .last();
+
+/** The smaller menus that hold some of the commands. */
+const INSIDE: Record<string, Record<string, readonly (string | RegExp)[]>> = {
+  Edit: {
+    "Paste special": [/ only$/],
+    Delete: ["Values", /^(\d+ )?(Row|Column|row|column)s?$/, /^Cells, /],
+  },
+  View: { Freeze: [/reeze/], Zoom: [/%$/] },
+  Insert: {
+    Cells: [/^Move /],
+    Functions: ["Sum", "Average", "Count", /value$/, "More functions…"],
+  },
+  Format: {
+    "Number format": [
+      /^(Automatic|Plain text|Number|Whole number|Percent|Scientific|Currency \(.+\)|Date.*|Time|Duration)$/,
+      /decimal places$/,
+      "More number formats…",
+    ],
+    Text: ["Bold", "Italic", "Underline", "Strikethrough"],
+    "Font size": [/^\d+$/],
+    Align: [/^Align /],
+    Wrapping: [/text$|text overflow$/],
+    Rotation: [/^(No rotation|Tilt|Stack|Turn)/],
+    "Merge cells": [/^(Merge|Unmerge)/],
+    Rows: ["Row height…", /^Hide .*rows?$/, "Show hidden rows"],
+    Columns: ["Column width…", /^Hide .*columns?$/, "Show hidden columns"],
+  },
+};
+
+/** Choose a command by its name, opening the smaller menu that holds it if there is one. */
+export async function chooseFrom(page: Page, menu: string, name: string, inside?: string) {
   await openMenu(page, menu);
-  await page.getByRole("menuitem", { name, exact: true }).click();
+  const holder =
+    inside ??
+    Object.entries(INSIDE[menu] ?? {}).find(([, names]) =>
+      names.some((each) => (typeof each === "string" ? each === name : each.test(name))),
+    )?.[0];
+  // By key: a mouse that jumps from one menu to the next in no time closes the second.
+  if (holder) await page.getByRole("menuitem", { name: holder, exact: true }).press("Enter");
+  await menuEntry(page, name).press("Enter");
 }
 
 export const fileMenu = (page: Page, name: string) => chooseFrom(page, "File", name);

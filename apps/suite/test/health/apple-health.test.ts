@@ -37,6 +37,16 @@ it("supports ISO dates, grams and unspecified sleep, skipping unsupported kinds 
   </HealthData>`);
   expect(result.map((item) => item.value)).toEqual([70, 3600]);
 });
+// The preview promised two blood pressures, and the result said that one was in Health already.
+it("reads each half of a blood pressure once, and not again inside its Correlation", async () => {
+  const half = (type: string, value: number) =>
+    `<Record type="HKQuantityTypeIdentifierBloodPressure${type}" startDate="2025-01-01T08:00Z" value="${value}" unit="mmHg"/>`;
+  const both = half("Systolic", 120) + half("Diastolic", 80);
+  const result = await collect(
+    `<HealthData>${both}<Correlation type="HKCorrelationTypeIdentifierBloodPressure">${both}</Correlation></HealthData>`,
+  );
+  expect(result.map(({ value }) => value)).toEqual([120, 80]);
+});
 it("does not consume later chunks until the caller advances the iterator", async () => {
   let next = false;
   async function* source() {

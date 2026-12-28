@@ -11,15 +11,26 @@ const htmlEntities = {
 };
 const htmlEntityPattern = new RegExp(Object.keys(htmlEntities).join("|"), "g");
 
+/** Making a formatter costs far more than using one, and a long journal asks for every entry. */
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+function dayFormat(timeZone: string): Intl.DateTimeFormat {
+  let format = dayFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    dayFormats.set(timeZone, format);
+  }
+  return format;
+}
+
 /** Calendar days use the viewer's time zone, including at daylight-saving transitions. */
 export function dayKey(date: Date, timeZone = "UTC"): string {
   if (!Number.isFinite(date.getTime())) throw new TypeError("Invalid journal date");
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
+  const parts = dayFormat(timeZone).formatToParts(date);
   const part = (type: string) => parts.find((item) => item.type === type)?.value;
   return `${part("year")}-${part("month")}-${part("day")}`;
 }

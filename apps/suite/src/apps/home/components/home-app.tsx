@@ -15,9 +15,11 @@ import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/s
 import { useDateRefresh } from "@/lib/use-date-format";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { shownCounts } from "../lib/model/app-summaries";
+import { DOMAINS, UNCATEGORISED } from "../lib/model/domains";
 import { useDomainItems } from "../state/use-domain-items";
-import { HomeSidebar } from "./home-sidebar";
+import { domainFromPath, HomeSidebar } from "./home-sidebar";
 import { useDomainShortcuts } from "./use-domain-shortcuts";
+import { useHomeLabels } from "./use-home-labels";
 
 export const HomeSessionContext = createContext<PodSession | undefined>(undefined);
 
@@ -55,18 +57,40 @@ function SessionGate({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  return <HomeFrame session={state.session}>{children}</HomeFrame>;
+  const { webId, storageUrl } = state.session;
+  return (
+    // What is open belongs to one account: a file chosen in Connect never moves to another.
+    <HomeFrame key={JSON.stringify([webId, storageUrl])} session={state.session}>
+      {children}
+    </HomeFrame>
+  );
+}
+
+/** The page's own name, for the tab, history and Recent; undefined for Home itself. */
+export function pageName(
+  pathname: string,
+  domainName: ReturnType<typeof useHomeLabels>["domain"],
+): string | undefined {
+  if (pathname === "/shared") return "Shared with me";
+  if (pathname.startsWith("/connect")) return "Connect services";
+  if (pathname.startsWith("/permissions/requests")) return "Requests";
+  if (pathname.startsWith("/permissions/history")) return "History";
+  if (pathname.startsWith("/permissions")) return "Permissions";
+  const id = domainFromPath(pathname);
+  const domain = [...DOMAINS, UNCATEGORISED].find((entry) => entry.id === id);
+  return domain && domainName(domain);
 }
 
 function HomeFrame({ session, children }: { session: PodSession; children: ReactNode }) {
   const { counts, apps } = useDomainItems(session);
   const pathname = usePathname();
   useDomainShortcuts(pathname);
+  const labels = useHomeLabels();
   return (
     <HomeSessionContext value={session}>
       <AppFrame
-        app="home"
-        pageTitle={pathname === "/shared" ? "Shared with me" : undefined}
+        app={pathname.startsWith("/permissions") ? "permissions" : "home"}
+        pageTitle={pageName(pathname, labels.domain)}
         sidebar={<HomeSidebar counts={shownCounts(counts, apps)} />}
       >
         {children}
@@ -80,7 +104,7 @@ export function HomeApp({ children }: { children: ReactNode }) {
     <AppSessionGuard>
       <PodSessionProvider>
         <SessionGate>{children}</SessionGate>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

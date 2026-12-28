@@ -271,7 +271,8 @@ a.hm-connect-card-link:focus-visible::after {
   text-align: start;
 }
 .hm-connect-rows :is(th, td) {
-  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  padding-block: var(--space-1);
+  padding-inline: 0 var(--space-3);
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
   text-align: start;
@@ -395,6 +396,22 @@ a.hm-connect-card-link:focus-visible::after {
 }
 .hm-connect-filename {
   color: var(--foreground-muted);
+  overflow-wrap: anywhere;
+}
+/* Takes no room while empty, but stays there: a status that only appears with its text goes unsaid. */
+.hm-connect-contents:empty {
+  position: absolute;
+}
+.hm-connect-contents h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+.hm-connect-contents ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-5);
+  list-style: disc;
+}
+.hm-connect-contents li {
   overflow-wrap: anywhere;
 }
 .hm-connect-facts {

@@ -1,10 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
+import { linkPresentation } from "@jeswr/solid-publish";
 import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
   Input,
@@ -15,7 +18,9 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Placeholder } from "@tiptap/extensions";
+import { NodeSelection } from "@tiptap/pm/state";
 import {
+  type ChainedCommands,
   type Editor,
   EditorContent,
   type NodeViewProps,
@@ -29,6 +34,7 @@ import {
   ChevronDown,
   Code,
   CodeXml,
+  Columns2,
   ImagePlus,
   Italic,
   Link2,
@@ -36,15 +42,17 @@ import {
   ListOrdered,
   Minus,
   Quote,
+  RectangleHorizontal,
   Redo2,
+  Rows2,
   Star,
   Strikethrough,
+  Table as TableIcon,
   Trash2,
   Undo2,
 } from "lucide-react";
 import {
   createContext,
-  type FormEvent,
   type KeyboardEvent,
   type ReactNode,
   type Ref,
@@ -54,13 +62,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { insertPictures as insertInto } from "../lib/body/insert";
-import { typedLink } from "../lib/body/links";
+import { afterBlock, changeColumns, columnsHere, insertColumns } from "../lib/body/columns";
+import { insertPictures as insertInto, writeBelowPicture } from "../lib/body/insert";
 import { looksLikeMarkdown, type OpenedBody, openBody } from "../lib/body/parse";
-import { bodyExtensions, Picture } from "../lib/body/schema";
+import { bodyExtensions, MAX_SIDE_BY_SIDE, Picture } from "../lib/body/schema";
 import { closeBody } from "../lib/body/serialize";
 import { isOwnPicture, ownPastedHtml, PICTURE_ACCEPT } from "../lib/pictures";
 import { usePublish } from "../state/publish-context";
+import { LinkForm, type Linking } from "./link-form";
 import { usePictures } from "./private-pictures";
 
 interface PictureTools {
@@ -70,33 +79,82 @@ interface PictureTools {
 }
 const Tools = createContext<PictureTools | null>(null);
 
-function PictureView({ node, updateAttributes, deleteNode, selected }: NodeViewProps) {
+/** The picture before this one, if that is what stands before it, and whether one follows beside. */
+function neighbours(editor: Editor, getPos: NodeViewProps["getPos"]) {
+  const at = getPos();
+  if (at === undefined || at > editor.state.doc.content.size)
+    return { after: false, before: false };
+  const place = editor.state.doc.resolve(at);
+  const next = place.parent.maybeChild(place.index() + 1);
+  return {
+    after: place.nodeBefore?.type.name === "picture",
+    before: next?.type.name === "picture" && next.attrs.beside === true,
+  };
+}
+function PictureView({
+  editor,
+  getPos,
+  node,
+  updateAttributes,
+  deleteNode,
+  selected,
+}: NodeViewProps) {
   const { session } = usePublish();
   const { siteUrl, cover, setCover } = useContext(Tools) as PictureTools;
   const id = useId();
   const src = node.attrs.src as string;
   const own = isOwnPicture(src, siteUrl);
   const { loaded, failed } = usePictures(session, own ? [src] : []);
-  const shown = own ? loaded.get(src) : src;
+  const shown = loaded.get(src);
+  const near = useEditorState({ editor, selector: () => neighbours(editor, getPos) });
+  const beside = near.after && node.attrs.beside === true;
   return (
-    <NodeViewWrapper className="pub-picture" data-selected={selected || undefined}>
+    <NodeViewWrapper
+      className="pub-picture"
+      data-selected={selected || undefined}
+      data-row={beside || near.before || undefined}
+    >
       <div className="pub-picture-frame" contentEditable={false} data-drag-handle="">
         {shown ? (
           // biome-ignore lint/performance/noImgElement: private bytes read as their owner
           <img src={shown} alt={node.attrs.alt} referrerPolicy="no-referrer" />
         ) : (
-          <p role="status">{failed ? "This picture couldn't be loaded." : "Loading picture…"}</p>
+          <p role="status">
+            {!own
+              ? "Picture from another site. Its address is kept."
+              : failed
+                ? "This picture couldn't be loaded."
+                : "Loading picture…"}
+          </p>
         )}
         <div className="pub-picture-tools">
           <Button
             size="sm"
             variant="secondary"
             aria-pressed={cover === src}
+            title={cover === src ? "Cover picture" : "Use as cover"}
             onClick={() => setCover(cover === src ? "" : src)}
           >
             <Star size={14} aria-hidden="true" fill={cover === src ? "currentColor" : "none"} />
-            {cover === src ? "Cover picture" : "Use as cover"}
+            <span className="pub-cover-words">
+              {cover === src ? "Cover picture" : "Use as cover"}
+            </span>
           </Button>
+          {near.after && (
+            <IconButton
+              variant="secondary"
+              size="icon-sm"
+              label="Next to the picture before"
+              aria-pressed={beside}
+              onClick={() => updateAttributes({ beside: !beside })}
+            >
+              {beside ? (
+                <Rows2 size={14} aria-hidden="true" />
+              ) : (
+                <Columns2 size={14} aria-hidden="true" />
+              )}
+            </IconButton>
+          )}
           <IconButton
             variant="secondary"
             size="icon-sm"
@@ -170,7 +228,7 @@ export function BodyEditor({
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [adding, setAdding] = useState(0);
-  const [linking, setLinking] = useState(false);
+  const [linking, setLinking] = useState<Linking>(false);
   const latest = useRef({ onChange, addPicture });
   latest.current = { onChange, addPicture };
   const live = useRef<Editor | null>(null);
@@ -210,7 +268,14 @@ export function BodyEditor({
       handleKeyDown: (_view, event) => {
         if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return false;
         event.preventDefault();
-        setLinking(true);
+        if (live.current?.can().setMark("link")) setLinking("link");
+        else toast.info("Put the cursor in ordinary text to add a link.");
+        return true;
+      },
+      handleTextInput: (view, _from, _to, text) => {
+        if (!(view.state.selection instanceof NodeSelection)) return false;
+        writeBelowPicture(view);
+        view.dispatch(view.state.tr.insertText(text).scrollIntoView());
         return true;
       },
       transformPastedHTML: (html) => {
@@ -221,13 +286,14 @@ export function BodyEditor({
           );
         return kept;
       },
-      handlePaste: (_view, event) => {
+      handlePaste: (view, event) => {
         const files = picturesIn(event.clipboardData);
         const html = event.clipboardData?.getData("text/html");
         if (files.length && !html?.replace(/<[^>]*>/g, "").trim()) {
           void insertPictures(files);
           return true;
         }
+        writeBelowPicture(view);
         const text = event.clipboardData?.getData("text/plain") ?? "";
         if (html || !looksLikeMarkdown(text) || live.current?.isActive("codeBlock")) return false;
         live.current?.commands.insertContent(openBody(text).content);
@@ -238,7 +304,7 @@ export function BodyEditor({
         if (moved || !files.length) return false;
         event.preventDefault();
         const drop = view.posAtCoords({ left: event.clientX, top: event.clientY });
-        void insertPictures(files, drop ? view.state.doc.resolve(drop.pos).after(1) : undefined);
+        void insertPictures(files, drop ? afterBlock(view.state.doc.resolve(drop.pos)) : undefined);
         return true;
       },
     },
@@ -295,8 +361,8 @@ function EditorTools({
   insertPictures,
 }: {
   editor: Editor;
-  linking: boolean;
-  setLinking: (open: boolean) => void;
+  linking: Linking;
+  setLinking: (open: Linking) => void;
   insertPictures: (files: readonly File[]) => Promise<void>;
 }) {
   const file = useRef<HTMLInputElement>(null);
@@ -308,11 +374,15 @@ function EditorTools({
       italic: e.isActive("italic"),
       strike: e.isActive("strike"),
       link: e.isActive("link"),
+      canLink: e.can().setMark("link"),
+      button: linkPresentation(e.getAttributes("link").title).button,
       bullets: e.isActive("bulletList"),
       numbers: e.isActive("orderedList"),
       quote: e.isActive("blockquote"),
       code: e.isActive("code"),
       codeBlock: e.isActive("codeBlock"),
+      table: e.isActive("table"),
+      columns: columnsHere(e.state),
       undo: e.can().undo(),
       redo: e.can().redo(),
     }),
@@ -345,11 +415,17 @@ function EditorTools({
     const at = buttons.indexOf(document.activeElement as HTMLElement);
     if (!step || at < 0) return;
     event.preventDefault();
-    buttons[(at + step + buttons.length) % buttons.length]?.focus();
+    for (let i = 1; i <= buttons.length; i++) {
+      const next = buttons[(at + step * i + buttons.length) % buttons.length];
+      if (next && !next.matches(":disabled, [aria-disabled=true]")) {
+        next.focus();
+        break;
+      }
+    }
   }
   const size = { size: 17, "aria-hidden": true } as const;
   return (
-    <Popover open={linking} onOpenChange={setLinking}>
+    <Popover open={Boolean(linking)} onOpenChange={(open) => !open && setLinking(false)}>
       <PopoverAnchor asChild>
         <div
           className="pub-tools"
@@ -358,7 +434,7 @@ function EditorTools({
           aria-label="Formatting"
           onKeyDown={move}
         >
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="sm" className="pub-style">
                 <span className="sr-only">Text style: </span>
@@ -366,16 +442,22 @@ function EditorTools({
                 <ChevronDown size={14} aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+            <DropdownMenuContent
+              align="start"
+              onCloseAutoFocus={(event) => {
+                if (!editor.isDestroyed && editor.view.hasFocus()) event.preventDefault();
+              }}
+            >
               {STYLES.map(([name, level]) => (
                 <DropdownMenuItem
                   key={name}
-                  onSelect={() =>
-                    // After the menu has given focus back.
-                    setTimeout(() =>
-                      level ? run().setHeading({ level }).run() : run().setParagraph().run(),
-                    )
-                  }
+                  onSelect={() => {
+                    if (level) editor.commands.setHeading({ level });
+                    else editor.commands.setParagraph();
+                    // Restore the selection in this event. The next key can arrive
+                    // before a timer or the editor's deferred focus command runs.
+                    editor.view.focus();
+                  }}
                 >
                   <span className="pub-style-name" data-level={level}>
                     {name}
@@ -392,7 +474,20 @@ function EditorTools({
             () => run().toggleStrike().run(),
             state.strike,
           )}
-          {tool("Link", <Link2 {...size} />, () => setLinking(true), state.link)}
+          {tool(
+            "Link",
+            <Link2 {...size} />,
+            () => setLinking("link"),
+            state.link && !state.button,
+            !state.canLink,
+          )}
+          {tool(
+            "Button",
+            <RectangleHorizontal {...size} />,
+            () => setLinking("button"),
+            state.button,
+            !state.canLink,
+          )}
           <span className="pub-tools-gap" />
           {tool(
             "Bulleted list",
@@ -416,6 +511,27 @@ function EditorTools({
           )}
           <span className="pub-tools-gap" />
           {tool("Add picture", <ImagePlus {...size} />, () => file.current?.click())}
+          {state.table ? (
+            <TableMenu run={run} />
+          ) : (
+            tool(
+              state.columns ? "Tables need the full width, outside columns" : "Table",
+              <TableIcon {...size} />,
+              () =>
+                // After the selected words rather than in their place.
+                run()
+                  .setTextSelection(editor.state.selection.to)
+                  .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+                  .run(),
+              undefined,
+              Boolean(state.columns),
+            )
+          )}
+          {state.columns ? (
+            <ColumnsMenu editor={editor} full={state.columns === MAX_SIDE_BY_SIDE} />
+          ) : (
+            tool("Columns", <Columns2 {...size} />, () => insertColumns(editor))
+          )}
           {tool("Divider", <Minus {...size} />, () => run().setHorizontalRule().run())}
           <span className="pub-tools-gap" />
           {tool("Undo", <Undo2 {...size} />, () => run().undo().run(), undefined, !state.undo)}
@@ -435,76 +551,78 @@ function EditorTools({
           />
         </div>
       </PopoverAnchor>
-      <PopoverContent align="start" className="pub-link-form" aria-label="Link">
-        <LinkForm editor={editor} close={() => setLinking(false)} />
+      <PopoverContent
+        align="start"
+        className="pub-link-form"
+        aria-label="Link"
+        onEscapeKeyDown={(event) => {
+          event.preventDefault();
+          setLinking(false);
+          if (!editor.isDestroyed) editor.view.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!editor.isDestroyed && editor.view.hasFocus()) event.preventDefault();
+        }}
+      >
+        <LinkForm asButton={linking === "button"} editor={editor} close={() => setLinking(false)} />
       </PopoverContent>
     </Popover>
   );
 }
-function LinkForm({ editor, close }: { editor: Editor; close: () => void }) {
-  const id = useId();
-  const current = editor.getAttributes("link").href as string | undefined;
-  const [value, setValue] = useState(current ?? "");
-  const [error, setError] = useState("");
-  function apply(event: FormEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    const href = typedLink(value);
-    if (!href) {
-      setError("Enter a web address, such as example.org, or an email address.");
-      return;
-    }
-    const chain = editor.chain().focus();
-    if (editor.state.selection.empty && !current)
-      chain
-        .insertContent({
-          type: "text",
-          text: value.trim(),
-          marks: [{ type: "link", attrs: { href } }],
-        })
-        .run();
-    else chain.extendMarkRange("link").setLink({ href }).run();
-    close();
-  }
+/** What can be done with the table the caret is in. */
+function TableMenu({ run }: { run: () => ChainedCommands }) {
+  const item = (label: string, action: (chain: ChainedCommands) => ChainedCommands) => (
+    // After the menu has given focus back.
+    <DropdownMenuItem onSelect={() => setTimeout(() => action(run()).run())}>
+      {label}
+    </DropdownMenuItem>
+  );
   return (
-    <form onSubmit={apply}>
-      <Label htmlFor={id}>Link to</Label>
-      <Input
-        id={id}
-        value={value}
-        inputMode="url"
-        autoComplete="off"
-        placeholder="example.org"
-        aria-invalid={Boolean(error)}
-        aria-describedby={error ? `${id}-error` : undefined}
-        onChange={(event) => {
-          setValue(event.target.value);
-          setError("");
-        }}
-      />
-      {error && (
-        <p id={`${id}-error`} role="alert" className="pub-error">
-          {error}
-        </p>
-      )}
-      <div className="pub-actions">
-        {current && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              editor.chain().focus().extendMarkRange("link").unsetLink().run();
-              close();
-            }}
-          >
-            Remove link
-          </Button>
-        )}
-        <Button type="submit" size="sm">
-          {current ? "Change link" : "Add link"}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label="Change table">
+          <TableIcon size={17} aria-hidden="true" />
+          <ChevronDown size={14} aria-hidden="true" />
         </Button>
-      </div>
-    </form>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+        {item("Add row above", (chain) => chain.addRowBefore())}
+        {item("Add row below", (chain) => chain.addRowAfter())}
+        {item("Add column before", (chain) => chain.addColumnBefore())}
+        {item("Add column after", (chain) => chain.addColumnAfter())}
+        <DropdownMenuSeparator />
+        {item("Delete row", (chain) => chain.deleteRow())}
+        {item("Delete column", (chain) => chain.deleteColumn())}
+        {item("Delete table", (chain) => chain.deleteTable())}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+/** What can be done with the columns the caret is in. */
+function ColumnsMenu({ editor, full }: { editor: Editor; full: boolean }) {
+  const item = (label: string, change: Parameters<typeof changeColumns>[1], disabled = false) => (
+    // After the menu has given focus back.
+    <DropdownMenuItem
+      disabled={disabled}
+      onSelect={() => setTimeout(() => changeColumns(editor, change))}
+    >
+      {label}
+    </DropdownMenuItem>
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label="Change columns">
+          <Columns2 size={17} aria-hidden="true" />
+          <ChevronDown size={14} aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+        {item("Add a column after this one", "add", full)}
+        {item("Put everything in one column", "apart")}
+        <DropdownMenuSeparator />
+        {item("Delete this column", "remove")}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

@@ -26,6 +26,7 @@ import { createPortal } from "react-dom";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { formatAge } from "../lib/age";
+import { watchAttention } from "../lib/attention";
 import { currentCommentAnchor, type DraftAnchor } from "../lib/comments/anchors";
 import type { CellAnchor } from "../lib/comments/selector";
 import {
@@ -37,9 +38,12 @@ import {
   MAX_COMMENTS,
 } from "../lib/comments/store";
 import type { SheetEngine } from "../lib/contract";
+import { COMMENT_KEYS, onMac, pressed } from "../lib/shortcuts";
 
 /** How long the grid waits for its comments before it opens for editing without them. */
 export const COMMENTS_WAIT_MS = 15_000;
+/** How often an open spreadsheet asks whether someone else has commented. */
+export const COMMENTS_GLANCE_MS = 5_000;
 
 function CommentHint({ reason, children }: { reason: string; children: ReactNode }) {
   return (
@@ -70,6 +74,8 @@ export interface CommentPanelProps {
   open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
   actions?: Ref<CommentActions> | undefined;
+  /** Told why a comment can't be started now, and undefined when one can. */
+  onBlocked?: ((reason: string | undefined) => void) | undefined;
 }
 
 export function WorkbookComments({
@@ -138,6 +144,7 @@ export function CellComments({
   open: controlledOpen,
   onOpenChange,
   actions,
+  onBlocked,
 }: CommentPanelProps & {
   store: CellCommentStore;
   engine: SheetEngine | null;
@@ -167,12 +174,14 @@ export function CellComments({
     entry?: CellComment;
   }>();
   const [text, setText] = useState("");
+  /** What was typed in the forms that another one took the place of. */
+  const unsent = useRef(new Map<string, string>());
   const [error, setError] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each identity change starts a new asynchronous lifetime
   const lifetime = useMemo(
-    () => ({ active: false, locked: false, revision: 0, initialLoadSettled: false }),
+    () => ({ active: false, locked: false, revision: 0, initialLoadSettled: false, loaded: false }),
     [store, webId, local, engine],
   );
   const currentLifetime = useRef(lifetime);
@@ -182,10 +191,18 @@ export function CellComments({
   const [sent, setSent] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const refresh = async () => {
-    const revision = ++lifetime.revision;
+  const unload = () => {
+    lifetime.loaded = false;
     setLoaded(false);
     setPermissions({ append: false, write: false });
+  };
+  /**
+   * `keep` leaves the comments that are here usable until the new ones arrive. In the
+   * `background` they stay usable if that fails, too: nobody asked for it.
+   */
+  const refresh = async (how: "reset" | "keep" | "background" = "reset") => {
+    const revision = ++lifetime.revision;
+    if (how === "reset") unload();
     if (!lifetime.initialLoadSettled) {
       engine?.setCommentsLoading?.(true);
       onLoadingChange?.(true);
@@ -217,12 +234,15 @@ export function CellComments({
       });
       await Promise.race([Promise.all([listing, access]), late]).finally(() => clearTimeout(timer));
       if (isCurrent() && revision === lifetime.revision) {
+        lifetime.loaded = true;
         setLoaded(true);
-        setError(undefined);
+        if (how !== "background") setError(undefined);
       }
     } catch (cause) {
-      if (isCurrent() && revision === lifetime.revision)
+      if (how !== "background" && isCurrent() && revision === lifetime.revision) {
+        unload();
         setError(cause instanceof Error ? cause.message : "Couldn't load comments.");
+      }
     } finally {
       if (isCurrent() && revision === lifetime.revision && !lifetime.initialLoadSettled) {
         lifetime.initialLoadSettled = true;
@@ -240,17 +260,37 @@ export function CellComments({
     setThreads([]);
     setComposer(undefined);
     setText("");
+    unsent.current.clear();
     setError(undefined);
     setSent(false);
     setBusy(false);
     setPermissions({ append: false, write: false });
     const load = () => {
-      void refresh();
+      void refresh(lifetime.loaded ? "keep" : "reset");
     };
     load();
     window.addEventListener("focus", load);
+    const attention = watchAttention();
+    let asking = false;
+    const glance = async () => {
+      if (asking || lifetime.locked || !lifetime.loaded || !attention.present()) return;
+      asking = true;
+      const { revision } = lifetime;
+      try {
+        // Not if they were read again, here, while this asked.
+        if ((await store.changed()) && isCurrent() && revision === lifetime.revision)
+          await refresh("background");
+      } catch {
+        // The next one asks again.
+      } finally {
+        asking = false;
+      }
+    };
+    const timer = setInterval(() => void glance(), COMMENTS_GLANCE_MS);
     return () => {
       lifetime.active = false;
+      attention.stop();
+      clearInterval(timer);
       window.removeEventListener("focus", load);
     };
   }, [lifetime]);
@@ -275,6 +315,19 @@ export function CellComments({
       (!permissions.append
         ? "You can read these comments, but only people the owner lets comment can add one."
         : undefined));
+  const draftKey = (kind: string, entry?: CellComment) => `${kind} ${entry?.url ?? ""}`;
+  const key = composer && draftKey(composer.kind, composer.entry);
+  const keepDraft = () => {
+    if (!key) return;
+    if (text.trim()) unsent.current.set(key, text);
+    else unsent.current.delete(key);
+  };
+  /** The form is done with, sent or cancelled. */
+  const endDraft = () => {
+    unsent.current.delete(key as string);
+    setComposer(undefined);
+    setText("");
+  };
   const start = (kind: "add" | "reply" | "edit", entry?: CellComment) => {
     if (lifetime.locked || !loaded) return;
     if (
@@ -286,7 +339,12 @@ export function CellComments({
       return;
     setOpen(true);
     setSent(false);
-    setText(kind === "edit" ? (entry as CellComment).text : "");
+    // One form at a time. Coming back to one finds what was typed in it, and Add comment moves
+    // its words to the selected cell.
+    keepDraft();
+    setText(
+      unsent.current.get(draftKey(kind, entry)) ?? (kind === "edit" && entry ? entry.text : ""),
+    );
     setComposer({
       kind,
       ...(entry ? { entry } : {}),
@@ -308,8 +366,9 @@ export function CellComments({
   });
   useImperativeHandle(actions, () => ({ start: () => startLatest.current("add") }), []);
   useEffect(() => {
+    const mac = onMac();
     const key = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.altKey && event.key.toLowerCase() === "m") {
+      if (pressed(COMMENT_KEYS, event, mac)) {
         event.preventDefault();
         startLatest.current("add");
       }
@@ -317,7 +376,8 @@ export function CellComments({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const run = async (work?: () => Promise<unknown>, markSent = false) => {
+  /** `ends`: whether the open form is done with after this. */
+  const run = async (work?: () => Promise<unknown>, markSent = false, ends = true) => {
     if (lifetime.locked) return;
     lifetime.locked = true;
     setBusy(true);
@@ -325,8 +385,8 @@ export function CellComments({
       if (work) {
         await work();
         if (!isCurrent()) return;
-        setComposer(undefined);
-        setText("");
+        // Resolving or deleting something else leaves a half-written reply alone.
+        if (ends) endDraft();
         setSent(markSent);
       }
       setError(undefined);
@@ -339,7 +399,8 @@ export function CellComments({
       if (isCurrent()) setBusy(false);
     }
   };
-  const snapshot = engine?.snapshot() ?? {};
+  // Drawn again for every edit and move of the selection: never copy the workbook here.
+  const snapshot = engine?.peek?.() ?? engine?.snapshot() ?? {};
   const anchoredThreads = threads.map(({ root, replies }) => ({
     root: { ...root, anchor: currentCommentAnchor(snapshot, root.url, root.anchor as CellAnchor) },
     replies,
@@ -360,6 +421,7 @@ export function CellComments({
         : undefined
       : reason);
   const blocked = reason ?? (selection ? undefined : "Select a cell first.");
+  useEffect(() => onBlocked?.(blocked), [onBlocked, blocked]);
   const add = (
     <IconButton
       label="Comment"
@@ -407,7 +469,10 @@ export function CellComments({
               variant="ghost"
               onClick={() => {
                 setOpen(false);
-                if (!busy) setComposer(undefined);
+                if (!busy) {
+                  keepDraft();
+                  setComposer(undefined);
+                }
                 toggle.current?.focus();
               }}
             >
@@ -475,7 +540,7 @@ export function CellComments({
                 variant="ghost"
                 disabled={busy}
                 onClick={() => {
-                  setComposer(undefined);
+                  endDraft();
                   toggle.current?.focus();
                 }}
               >
@@ -524,7 +589,13 @@ export function CellComments({
                         variant="ghost"
                         size="sm"
                         disabled={busy || !loaded}
-                        onClick={() => void run(() => store.delete(comment, webId))}
+                        onClick={() =>
+                          void run(
+                            () => store.delete(comment, webId),
+                            false,
+                            comment.url === composer?.entry?.url,
+                          )
+                        }
                       >
                         Delete
                       </Button>
@@ -563,7 +634,10 @@ export function CellComments({
                         title={reason}
                         onClick={() => start("reply", root)}
                       >
-                        Reply
+                        {unsent.current.has(draftKey("reply", root)) &&
+                        !(composer?.kind === "reply" && composer.entry?.url === root.url)
+                          ? "Continue reply"
+                          : "Reply"}
                       </Button>
                     </CommentHint>
                     <Button
@@ -575,7 +649,9 @@ export function CellComments({
                           ? "Only people who can edit can resolve comments."
                           : undefined
                       }
-                      onClick={() => void run(() => store.resolve(root, !root.resolved))}
+                      onClick={() =>
+                        void run(() => store.resolve(root, !root.resolved), false, false)
+                      }
                     >
                       {root.resolved ? "Reopen" : "Resolve"}
                     </Button>

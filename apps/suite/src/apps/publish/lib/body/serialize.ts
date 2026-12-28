@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The editor's blocks back to Markdown. Blocks nobody touched keep their own source, byte for
- * byte, so editing one paragraph changes one paragraph of the stored text.
+ * byte, so editing one paragraph changes one paragraph of the stored text. Columns are one block:
+ * a change in one of them writes the others anew too, with the same meaning.
  */
 import type { JSONContent } from "@tiptap/react";
 import { type OpenedBody, openBody, type SourcePiece } from "./parse";
-import { isList, plain, tidy } from "./tidy";
+import { isBeside, isList, plain, tidy } from "./tidy";
 
 type Marks = NonNullable<JSONContent["marks"]>;
 const DELIMITERS: Record<string, readonly [plain: string, tag: string]> = {
@@ -108,6 +109,24 @@ function list(node: JSONContent, tags: boolean, other: boolean): string {
     })
     .join(tight ? "\n" : "\n\n");
 }
+const RULES: Record<string, string> = { left: ":---", center: ":---:", right: "---:" };
+/** The first row is the headings, and says how each column is lined up. */
+function table(node: JSONContent, tags: boolean): string {
+  const rows = (node.content as JSONContent[]).map((row) => row.content as JSONContent[]);
+  const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
+  // Code can't have a backslash straight before a "|" in a table: the cell would end there.
+  const readable = (child: JSONContent): JSONContent =>
+    child.text?.includes("\\|")
+      ? { ...child, marks: ((child.marks ?? []) as Marks).filter(({ type }) => type !== "code") }
+      : child;
+  const words = (cell: JSONContent) =>
+    inline((cell.content?.[0]?.content ?? []).map(readable), tags)
+      .replace(/\\\n/g, "<br>")
+      .replace(/\|/g, "\\|");
+  const [headings, ...others] = rows.map((cells) => line(cells.map(words)));
+  const rule = line((rows[0] as JSONContent[]).map((cell) => RULES[cell.attrs?.align] ?? "---"));
+  return [headings, rule, ...others].join("\n");
+}
 function write(node: JSONContent, tags: boolean, otherMarker = false): string {
   switch (node.type) {
     case "heading":
@@ -135,6 +154,13 @@ function write(node: JSONContent, tags: boolean, otherMarker = false): string {
     case "bulletList":
     case "orderedList":
       return list(node, tags, otherMarker);
+    case "table":
+      return table(node, tags);
+    case "columns":
+      // HTML around ordinary Markdown: any other reader shows the columns one under the other.
+      return `<div class="columns">\n${(node.content as JSONContent[])
+        .map((column) => `<div>\n\n${blocks(column.content as JSONContent[], tags)}\n\n</div>`)
+        .join("\n")}\n</div>`;
     case "picture": {
       const { src, alt, title } = node.attrs as Record<"src" | "alt" | "title", string>;
       return `![${escapeText(alt.replace(/\n+/g, " "))}](${destination(src)}${title ? quoted(title.replace(/\n+/g, " ")) : ""})`;
@@ -149,15 +175,22 @@ function write(node: JSONContent, tags: boolean, otherMarker = false): string {
   }
 }
 function blocks(nodes: readonly JSONContent[], tags: boolean, gap = "\n\n"): string {
-  let alternate = false;
+  let marker: string | undefined;
   return nodes
-    .map((node, index) => {
-      // Two lists of a kind in a row would become one, so every other one changes its marker.
-      alternate = isList(node) && nodes[index - 1]?.type === node.type && !alternate;
-      return write(node, tags, alternate);
+    .map((node) => {
+      // Two lists of a kind in a row would become one, so every other one changes its marker. A
+      // list kept as source counts as well.
+      const text = write(node, tags);
+      const kept = marker !== undefined && ".-".includes(marker) && markerOf(text) === marker;
+      const written = kept ? write(node, tags, true) : text;
+      marker = isList(node) || node.type === "source" ? markerOf(written) : undefined;
+      return written;
     })
-    .filter((text, index) => text || index === 0)
-    .join(gap);
+    .map((text, index) => {
+      if (!index) return text;
+      return text && (isBeside(nodes[index]) ? "\n" : gap) + text;
+    })
+    .join("");
 }
 /** A block without the formatting of its spaces, which moves when Markdown is written. */
 function visible(node: JSONContent): JSONContent[] {
@@ -219,7 +252,8 @@ export function closeBody(content: readonly JSONContent[], opened: OpenedBody): 
           ".-".includes(marker) &&
           (isList(node) || markerOf(plain(node)) === marker),
       );
-    output += previous ? (inPlace ? previous.piece?.gap : "\n\n") + source : source;
+    const apart = isBeside(node) ? "\n" : "\n\n";
+    output += previous ? (inPlace ? previous.piece?.gap : apart) + source : source;
     previous = { piece, source };
     if (piece) used.add(piece);
     at += piece?.blocks.length ?? 1;

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -36,6 +37,7 @@ export function ProjectFamilyConfirmationDialog() {
   const { project, kind, children, projects } = confirmation;
   const action = kind === "archive" ? "Archive" : "Delete";
   const affected = [project, ...projects];
+  const together = children === "cascade" && projects.length > 0;
   return (
     <AlertDialog
       open
@@ -49,11 +51,16 @@ export function ProjectFamilyConfirmationDialog() {
             {action} {project.tracker.title ?? "Untitled"}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            The sub-projects changed. Review the updated scope before continuing. {affected.length}{" "}
-            {affected.length === 1 ? "project" : "projects"}:{" "}
+            {confirmation.addedTasks
+              ? `This will also delete ${new Intl.ListFormat("en-GB").format(confirmation.addedTasks)}. `
+              : "The sub-projects changed. Review the updated scope before continuing. "}
+            {affected.length} {affected.length === 1 ? "project" : "projects"}:{" "}
             {affected.map((item) => item.tracker.title ?? "Untitled").join(", ")}.
             {children === "promote" && " Sub-projects will be moved to top level."}
-            {kind === "delete" && " This can't be undone."}
+            {kind === "delete" &&
+              (tasks.cache.isOwnProject(project.url)
+                ? ` ${together ? "They go" : "It goes"} to Trash with ${together ? "their" : "its"} tasks, where you can restore them for 30 days.`
+                : " This can't be undone.")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -65,10 +72,11 @@ export function ProjectFamilyConfirmationDialog() {
               const operation =
                 kind === "archive"
                   ? tasks.cache.archiveProject(project, children, scope)
-                  : tasks.cache.deleteProject(project, children, scope);
+                  : tasks.cache.deleteProject(project, children, scope, confirmation.taskScope);
               void operation.then((removed) => {
                 if (
                   removed &&
+                  tasks.groupSession?.active?.() !== false &&
                   (children === "cascade" ? affected : [project]).some((item) => {
                     const href = `/tasks/p/${encodeRef(item.url)}`;
                     return path === href || path === `${href}/board`;

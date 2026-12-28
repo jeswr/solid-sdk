@@ -284,7 +284,14 @@ export function planCompletion(
   const storedDue = data.dueDate ?? now;
   const due = data.allDay === undefined ? storedDue : allDayDate(data.allDay);
   // Count is measured through closed copies, rather than restarting count at each advanced due date.
-  const next = nextOccurrence({ ...rule, count: undefined }, due, due, data.allDay !== undefined);
+  // Done late, it goes to the next time still to come, not to one that has passed as well: an
+  // occurrence later today, or today's when it has no time, is still to be done.
+  const passed =
+    data.allDay === undefined
+      ? now
+      : new Date(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - 1);
+  const after = passed > due ? passed : due;
+  const next = nextOccurrence({ ...rule, count: undefined }, after, due, data.allDay !== undefined);
   if (!next) return close();
   const allDay =
     data.allDay === undefined

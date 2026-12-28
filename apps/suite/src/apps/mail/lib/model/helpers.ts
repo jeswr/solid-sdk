@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import type { MailboxDataset } from "./mailbox.js";
@@ -23,23 +24,33 @@ export function hasStoredValue(
 }
 /**
  * Whether a message shows in a folder: mail in Trash or Spam shows only there, whatever else it is
- * filed under, so its labels and Sent are still in place when it is put back.
+ * filed under, so its labels and Sent are still in place when it is put back. Inbox and Archive
+ * may still list a message that says it is kept elsewhere, when a move stopped half way; the
+ * message is right.
  */
 function shownIn(folder: string): (message: Message) => boolean {
   const container = folder.slice(0, folder.lastIndexOf("/") + 1);
-  const away = ["trash", "spam"].map((key) => `${container}system%3A${key}.ttl#it`);
+  const place = (key: string) => `${container}system%3A${key}.ttl#it`;
+  const away = ["trash", "spam"].map(place);
   if (away.includes(folder)) return () => true;
-  return (message) => !away.some((iri) => message.folderIris.has(iri));
+  const elsewhere = ["inbox", "archive"].map(place).filter((iri) => iri !== folder);
+  return (message) =>
+    !away.some((iri) => message.folderIris.has(iri)) &&
+    (elsewhere.length > 1 ||
+      message.folderIris.has(folder) ||
+      !elsewhere.some((iri) => message.folderIris.has(iri)));
+}
+function addMember<T>(index: Map<string, Set<T>>, key: string, value: T): void {
+  const members = index.get(key);
+  if (members) members.add(value);
+  else index.set(key, new Set([value]));
 }
 /** Counts describe the loaded snapshot; dangling membership is counted but not assumed unread. */
 export function folderCounts(mailbox: MailboxDataset) {
   const index = threadIndex(mailbox);
   const memberships = new Map<string, Set<string>>();
   for (const m of index.messages.values())
-    for (const folder of m.folderIris) {
-      if (!memberships.has(folder)) memberships.set(folder, new Set());
-      memberships.get(folder)!.add(m.value);
-    }
+    for (const folder of m.folderIris) addMember(memberships, folder, m.value);
   const unreadRows = new Set(
     index.rows.filter((row) => row.messages.some((m) => !m.isRead)).map((row) => row.id),
   );
@@ -67,8 +78,8 @@ export function folderCounts(mailbox: MailboxDataset) {
     };
   });
 }
-function sent(m: Message): number {
-  return m.dateSent?.getTime() ?? 0;
+function sent(m: Message | undefined): number {
+  return m?.dateSent?.getTime() ?? 0;
 }
 /**
  * Generated live sets answer `has` by re-validating every member, so membership checks in a
@@ -95,27 +106,27 @@ export interface ThreadPageRow {
 /** Index each membership direction once; no per-thread whole-mailbox scans. */
 function threadIndex(mailbox: MailboxDataset) {
   const messages = new Map([...mailbox.messages].map((m) => [m.value, m]));
-  const rows: ThreadPageRow[] = [...mailbox.threads].map((thread) => ({
-    id: thread.value,
-    thread,
-    messages: [],
-  }));
-  const byThread = new Map(rows.map((row) => [row.id, row]));
+  const byThread = new Map(
+    [...mailbox.threads].map((thread) => [
+      thread.value,
+      { id: thread.value, thread, messages: [] as Message[] },
+    ]),
+  );
   const byMessage = new Map<string, Set<ThreadPageRow>>();
   const add = (row: ThreadPageRow, message: Message) => {
     row.messages.push(message);
-    if (!byMessage.has(message.value)) byMessage.set(message.value, new Set());
-    byMessage.get(message.value)!.add(row);
+    addMember(byMessage, message.value, row);
   };
   for (const message of messages.values()) {
     const row = byThread.get(message.partOfThread as string);
     if (row) add(row, message);
   }
-  for (const row of rows)
-    for (const iri of row.thread!.messageIris) {
+  for (const row of byThread.values())
+    for (const iri of row.thread.messageIris) {
       const message = messages.get(iri);
       if (message && !byMessage.get(iri)?.has(row)) add(row, message);
     }
+  const rows: ThreadPageRow[] = [...byThread.values()];
   for (const message of messages.values())
     if (!byMessage.has(message.value)) {
       const row = { id: message.value, thread: undefined, messages: [message] };
@@ -130,16 +141,16 @@ export function pageThreads(mailbox: MailboxDataset, folder: string, offset = 0,
   const members = snapshot(mailbox.findFolder(folder)?.messageIris);
   const shown = shownIn(folder);
   const inFolder = (m: Message) => (members.has(m.value) || m.folderIris.has(folder)) && shown(m);
-  const threads = threadIndex(mailbox).rows.filter((row) => row.messages.some(inFolder));
-  const dates = new Map<string, number>();
-  for (const row of threads) {
-    row.messages.sort(byDate);
-    dates.set(row.id, sent(row.messages[row.messages.length - 1]!));
-  }
-  threads.sort((a, b) => dates.get(b.id)! - dates.get(a.id)! || a.id.localeCompare(b.id));
+  const threads = threadIndex(mailbox)
+    .rows.filter((row) => row.messages.some(inFolder))
+    .map((row) => {
+      row.messages.sort(byDate);
+      return { row, date: sent(row.messages.at(-1)) };
+    });
+  threads.sort((a, b) => b.date - a.date || a.row.id.localeCompare(b.row.id));
   const next = offset + limit;
   return {
-    items: threads.slice(offset, next),
+    items: threads.slice(offset, next).map(({ row }) => row),
     total: threads.length,
     next: next < threads.length ? next : null,
   };

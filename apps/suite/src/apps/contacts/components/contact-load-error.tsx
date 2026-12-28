@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, ErrorState } from "@jeswr/suite-ui";
 import { useLayoutEffect, useState } from "react";
 import { AddressBookIndexError } from "../lib/model";
-import { useAddressBook } from "../state/contacts-context";
+import { useAddressBook, useContactMutations } from "../state/contacts-context";
+import type { RetryReview } from "../state/outbox";
+import { ContactConflict } from "./contact-conflict";
 
 /**
  * A failed load, named by its category: only a network failure is described as a connection
@@ -77,6 +80,30 @@ export function ContactLoadError({ error, onRetry }: { error: unknown; onRetry()
   );
 }
 
+function WaitingDraft({ review, bookUrl }: { review: RetryReview; bookUrl: string }) {
+  const mutations = useContactMutations();
+  // Keep the versions being compared still while the dialog is open.
+  const [shown, setShown] = useState<RetryReview>();
+  return (
+    <section className="con-migration" aria-label="Changes to review">
+      <p role="status">{review.mine.name} changed elsewhere. Choose which details to keep.</p>
+      <Button variant="outline" size="sm" onClick={() => setShown(review)}>
+        Review changes
+      </Button>
+      <ContactConflict
+        bookUrl={bookUrl}
+        conflict={shown}
+        queued
+        onClose={() => setShown(undefined)}
+        onChoose={(mine) => {
+          if (shown) void mutations.resolveRetry(shown, mine);
+          setShown(undefined);
+        }}
+      />
+    </section>
+  );
+}
+
 /**
  * Above contacts that are shown but may not be up to date: the last refresh failed, or a change
  * stopped part-way. The offline notice says enough on its own.
@@ -90,11 +117,13 @@ export function ContactNotices() {
     </Button>
   );
   const names = state.unfinished ?? [];
+  const review = state.reviews?.[0];
   // Trying again can't help until the address book is repaired.
   if (state.refreshError instanceof AddressBookIndexError)
     return <ContactLoadError error={state.refreshError} onRetry={() => void state.retry()} />;
   return (
     <>
+      {review && <WaitingDraft key={review.entry.id} review={review} bookUrl={state.bookUrl} />}
       {state.refreshError !== undefined && (
         <section className="con-migration" aria-label="Contacts not updated">
           <p role="status">

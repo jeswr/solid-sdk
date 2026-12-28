@@ -29,6 +29,6 @@ describe("templates Type Index registration", () => {
     await templatesForSession(session);
     fixtures.options?.onRegistrationError?.("forbidden");
     expect(fixtures.warning).toHaveBeenCalledOnce();
-    expect(String(fixtures.warning.mock.calls[0]?.[0])).toMatch(/Type Index/);
+    expect(String(fixtures.warning.mock.calls[0]?.[0])).toMatch(/saved in your pod/);
   });
 });

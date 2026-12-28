@@ -29,7 +29,10 @@
       "https://jeswr.org/ns/events#publication": "publication",
       "https://jeswr.org/ns/events#rsvpDeadline": "rsvpDeadline",
       "http://purl.org/dc/terms/created": "created",
-      "http://purl.org/dc/terms/modified": "modified"
+      "http://purl.org/dc/terms/modified": "modified",
+      "https://jeswr.org/ns/events#repeats": "repeats",
+      "https://jeswr.org/ns/events#timeZone": "timeZone",
+      "https://jeswr.org/ns/events#skippedDate": "skippedDates"
     },
     "https://schema.org/RsvpAction": {
       "https://schema.org/agent": {
@@ -48,7 +51,8 @@
       "https://schema.org/comment": "comment",
       "https://schema.org/startTime": "repliedAt",
       "https://schema.org/name": "displayName",
-      "https://jeswr.org/ns/events#guestKey": "guestKey"
+      "https://jeswr.org/ns/events#guestKey": "guestKey",
+      "https://jeswr.org/ns/events#onDate": "onDate"
     },
     "https://schema.org/InviteAction": {
       "https://schema.org/recipient": {
@@ -65,10 +69,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/events",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "sha256": {
-      "ontology.ttl": "7dc77383f0161500944640789540b2970b1503728ff7227e0107df4795ede5d6",
-      "ontology.shacl.ttl": "e7c89ae8202be2245b5afae43da2cbb33e1fec13f526681f2b6864e73f3c227b"
+      "ontology.ttl": "7775b2909c154f0aabae307874cb84543c1dad5f7d712f2aac1f2f980fbc4482",
+      "ontology.shacl.ttl": "60223d1b80c7efa87f01f905651f8751e5e0f3802fcb0a99278993e98bb6eebe"
     }
   }
 }

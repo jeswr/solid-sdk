@@ -6,6 +6,9 @@ import type { ParsingContext } from "jsonld-streaming-parser/lib/ParsingContext.
  * jsonld-streaming-parser with two map-container faults closed, both of which lose data
  * without an error. `test/container-maps.test.ts` compares every map container with its
  * expansion, so a release that changes either behaviour fails there.
+ *
+ * Its `TypeError`s become plain `Error`s: `fetch` reports a lost connection as a `TypeError`,
+ * and callers tell the two apart by that.
  */
 export class MapSafeJsonLdParser extends JsonLdParser {
   /** The parser's state, which its published types mark private. */
@@ -26,7 +29,11 @@ export class MapSafeJsonLdParser extends JsonLdParser {
         "Unsupported JSON-LD: an array of graphs in a @graph and @index container with an index property.",
       );
     }
-    await super.newOnValueJob(keys, value, depth, lastDepthCheck);
+    try {
+      await super.newOnValueJob(keys, value, depth, lastDepthCheck);
+    } catch (cause) {
+      throw cause instanceof TypeError ? new Error(cause.message, { cause }) : cause;
+    }
     // Ending an array inside a map entry leaves a postponed flush that no handler runs. The
     // next nested map would run it and attach its nodes to the wrong subject.
     if (Array.isArray(value)) await this.state.handlePendingContainerFlushBuffers();

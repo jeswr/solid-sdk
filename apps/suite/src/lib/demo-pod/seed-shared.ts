@@ -40,6 +40,14 @@ export async function seedShared(now: number): Promise<DemoSeedFile[]> {
       "Viewer",
       5,
     ],
+    [
+      "music",
+      `${FRIENDS_ROOT}music/shared/songs-for-the-road/`,
+      "Songs for the road",
+      "maya",
+      "Viewer",
+      6,
+    ],
     ["calendar", `${FRIENDS_ROOT}calendar/work.ttl`, "Team calendar", "sam", "Viewer", 4],
   ] as const) {
     const path = `inbox/shared-${id}.ttl`;
@@ -71,7 +79,7 @@ export async function seedShared(now: number): Promise<DemoSeedFile[]> {
     const body = await new Promise<string>((resolve, reject) =>
       writer.end((error, value) => (error ? reject(error) : resolve(value))),
     );
-    files.push({ path, body, contentType: "text/turtle", modified: now });
+    files.push({ path, body, contentType: "text/turtle", modified: now - age * 3_600_000 });
   }
   return files;
 }

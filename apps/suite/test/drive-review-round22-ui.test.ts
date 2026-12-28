@@ -5,9 +5,13 @@ import { LiteralFrom, RequiredAs, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store, Writer } from "n3";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { assetMarker } from "../src/lib/demo-pod/assets";
+import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/constants";
+import * as demo from "../src/lib/demo-pod/open";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { demoUsage, largestItems } from "../src/shell/lib/settings-usage";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -293,6 +297,53 @@ it("ignores superseded metadata responses in cached Details", async () => {
   expect(fact(view.host.querySelector(".drv-details") as Element, "Size")).toBe("42 B");
   await act(async () => stale.resolve({ ...item, size: 12 }));
   expect(fact(view.host.querySelector(".drv-details") as Element, "Size")).toBe("42 B");
+});
+
+it("counts stored Drive files the same way as Settings while showing a sample's download size", async () => {
+  const pod = createDemoPod({
+    root: DEMO_ROOT,
+    seed: [
+      {
+        path: "drive/photo.jpg",
+        contentType: "image/jpeg",
+        body: assetMarker({ path: "/samples/photos/a.jpg", size: 149_700 }),
+      },
+      { path: "drive/own.txt", contentType: "text/plain", body: new Uint8Array(1200) },
+      { path: "drive/.trash/slot/notes.txt", contentType: "text/plain", body: new Uint8Array(100) },
+      { path: "docs/report.ttl", contentType: "text/turtle", body: new Uint8Array(400) },
+    ],
+  });
+  vi.spyOn(demo, "getDemoPod").mockResolvedValue(pod);
+  session = {
+    mode: "demo",
+    storageUrl: DEMO_ROOT,
+    webId: DEMO_WEBID,
+    displayName: "Alice",
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: vi.fn(),
+  };
+  const view = await mount(tree(h("div")));
+  const usage = view.host.querySelector(".drv-usage");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(usage?.textContent).toContain("1.3 KB in My Drive");
+  });
+  expect(usage?.textContent).toContain("Sample files don't use storage.");
+  const largest = largestItems(DEMO_ROOT);
+  const report = demoUsage(pod.snapshot().resources, largest.add);
+  expect(report).toEqual({ status: "known", used: 1700 });
+  expect(largest.items[0]).toEqual({ url: `${DEMO_ROOT}drive/own.txt`, size: 1200 });
+  const files = await drive.client.list(`${DEMO_ROOT}drive/`);
+  expect(files.find((file) => file.name === "photo.jpg")?.size).toBe(149_700);
+  await act(async () => {
+    await pod.fetch(`${DEMO_ROOT}drive/own.txt`, { method: "PUT", body: "New" });
+    drive.invalidate(`${DEMO_ROOT}drive/own.txt`);
+  });
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(usage?.textContent).toContain("103 B in My Drive");
+  });
 });
 
 it("debounces subtree usage changes and ignores superseded measurements", async () => {

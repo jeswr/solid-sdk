@@ -9,12 +9,8 @@ import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
 import { useDateFormat } from "@/lib/use-date-format";
 import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
-import {
-  parseRecentItems,
-  type RecentItem,
-  recentItemsKey,
-  savedRecentItems,
-} from "../lib/recent-items";
+import { parseRecentItems, type RecentItem, savedRecentItems } from "../lib/recent-items";
+import { recentItemsKey } from "../lib/recent-items-storage";
 import { useConnectionState } from "./offline-provider";
 
 function readRecentItems(): RecentItem[] {

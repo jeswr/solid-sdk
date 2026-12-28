@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -10,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Doc, encodeStateAsUpdate } from "yjs";
 import { pinScope } from "../src/apps/drive/state/saved-items";
 import { openedWorkbooks, rememberWorkbook } from "../src/apps/sheets/lib/opened-shared";
+import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
+import { editNamespace } from "../src/lib/session/edit-scope";
 import { registerOpenCopy } from "../src/lib/session/open-copies";
 import {
   AccountsProvider,
@@ -297,6 +300,14 @@ it("removes only the signed-out account's history and retains its pending outbox
   expect(localStorage.getItem("suite.outbox.v1.one")).toBe(outbox);
 });
 
+it("says which account only waits to be unlocked", async () => {
+  const first = { ...backend(one), locked: (account: SuiteAccount) => account.id === one.id };
+  await mount(h(AccountsProvider, { backends: [first, backend(two)], children: h(Probe) }));
+  expect(accounts.isLockedAccount?.(one.id)).toBe(true);
+  expect(accounts.isLockedAccount?.(two.id)).toBe(false);
+  expect(accounts.isLockedAccount?.("someone else")).toBe(false);
+});
+
 it.each([
   "signOut",
   "signOutAll",
@@ -396,10 +407,11 @@ it("shows a repeated skipped-retirement notice once when sign-out-all removes se
   const notice = "Signed out here. A session in another tab may still be active.";
   vi.spyOn(first, "signOut").mockResolvedValue({ notice });
   vi.spyOn(second, "signOut").mockResolvedValue({ notice });
-  // Contacts' and Calendar's saved copies leave with every account.
+  // Contacts', Calendar's and Wallet's saved copies leave with every account.
   for (const account of [one, two]) {
     localStorage.setItem(contactsCacheKey(account), "cached");
     localStorage.setItem(calendarCacheKey(account), "cached");
+    localStorage.setItem(walletCacheKey(account.webId, account.storageUrl), "cached");
   }
   await mount(h(AccountsProvider, { backends: [first, second], children: h(Probe) }));
   await act(async () => {
@@ -407,7 +419,10 @@ it("shows a repeated skipped-retirement notice once when sign-out-all removes se
   });
   expect(
     Object.keys(localStorage).filter(
-      (key) => key.startsWith("suite.contacts.cache.v1.") || key.startsWith("suite.calendar."),
+      (key) =>
+        key.startsWith("suite.contacts.cache.v1.") ||
+        key.startsWith("suite.calendar.") ||
+        key.startsWith("suite.wallet."),
     ),
   ).toEqual([]);
   expect(first.signOut).toHaveBeenCalledWith(one);
@@ -436,7 +451,7 @@ it.each(
   if (callback === "observer") {
     await act(() => vi.advanceTimersByTime(0));
     expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-      { title: document.title, href: "/search" },
+      { title: "Search", href: "/search" },
     ]);
   }
   localStorage.setItem(pinScope(one), "one");
@@ -2353,6 +2368,46 @@ describe("a recorded sign-out", () => {
     }
   });
 
+  it("closes only the old tab's documents before waiting on the sign-out lock, even if the account comes back", async () => {
+    const locks = sharedLocks();
+    const { solid } = recorded(one, three);
+    const release = Promise.withResolvers<void>();
+    const closeOld = vi.fn(async () => {});
+    const closeOther = vi.fn(async () => {});
+    const closeNew = vi.fn(async () => {});
+    const unregister: (() => void)[] = [];
+    try {
+      await start(solid);
+      void locks.request(`suite-sign-out:${one.id}`, () => release.promise);
+      unregister.push(
+        registerOpenCopy(one.webId, closeOld),
+        registerOpenCopy(three.webId, closeOther),
+      );
+      await act(async () => elsewhere(one));
+      expect(closeOld).toHaveBeenCalledOnce();
+      expect(closeOther).not.toHaveBeenCalled();
+      // A sign-in completed while this page was waiting. These are not the copies
+      // that were open when we heard about the sign-out.
+      unregister.push(registerOpenCopy(one.webId, closeNew));
+      localStorage.setItem(
+        "suite.accounts.v1",
+        JSON.stringify({ accounts: [one, three], activeId: one.id }),
+      );
+      localStorage.setItem("suite.recent.v1.one", "[]");
+      await act(async () => {
+        release.resolve();
+        await locks.request(`suite-sign-out:${one.id}`, () => {});
+      });
+      expect(closeNew).not.toHaveBeenCalled();
+      expect(closeOld).toHaveBeenCalledOnce();
+      expect(localStorage.getItem("suite.recent.v1.one")).toBe("[]");
+    } finally {
+      release.resolve();
+      for (const stop of unregister) stop();
+      locks.stop();
+    }
+  });
+
   it("tells other tabs when its documents are closed", async () => {
     const locks = sharedLocks();
     const { solid } = recorded(one);
@@ -2594,6 +2649,19 @@ const three: SuiteAccount = {
 };
 
 describe("accounts shared between tabs", () => {
+  it("reports the account that signed out without referring to tabs in the phone app", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+    try {
+      await mount(
+        h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }),
+      );
+      await otherTabStores({ activeId: "two", accounts: [two] });
+      expect(notices.toast).toHaveBeenCalledWith("Avery Reed was signed out.");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("drops an account signed out in another tab, says so, and never stores it again", async () => {
     const live = backend(one);
     await mount(h(AccountsProvider, { backends: [live, backend(two)], children: h(Probe) }));
@@ -2781,6 +2849,106 @@ describe("what sign-out leaves on the device", () => {
     expect(notices.toast).not.toHaveBeenCalled();
   });
 
+  async function waitingEdit(account: SuiteAccount) {
+    const name = `solid-offline-outbox:${editNamespace(account.storageUrl)}:${encodeURIComponent(account.webId)}`;
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onupgradeneeded = () => request.result.createObjectStore("items").put("waiting", 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+    });
+    return name;
+  }
+
+  it.each([
+    "one pod",
+    "both pods",
+  ])("counts and offers to discard only the changes leaving with %s of one person", async (which) => {
+    const elsewhere = { ...two, webId: one.webId };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: one.id, accounts: [one, elsewhere] }),
+    );
+    const first = await waitingEdit(one);
+    const second = await waitingEdit(elsewhere);
+    const otherPerson = await waitingEdit(two);
+    await mount(
+      h(AccountsProvider, {
+        backends: [backend(one), removable(elsewhere).session],
+        children: h(Probe),
+      }),
+    );
+    const all = which === "both pods";
+    await act(() => (all ? accounts.signOutAll() : accounts.signOut(elsewhere.id)));
+    await vi.waitFor(() =>
+      expect(notice()?.[0]).toContain(all ? "2 other changes" : "1 other change"),
+    );
+    expect(await databases()).toEqual([first, second, otherPerson].sort());
+    await act(async () => notice()?.[1].action.onClick());
+    await vi.waitFor(async () =>
+      expect(await databases()).toEqual(all ? [otherPerson] : [first, otherPerson].sort()),
+    );
+  });
+
+  it.each([
+    "signed in again",
+    "cannot list",
+    "cannot delete",
+  ])("keeps the scoped phone queue when Discard cannot proceed (%s)", async (reason) => {
+    const name = await waitingEdit(one);
+    await render();
+    await act(() => accounts.signOut("one"));
+    await vi.waitFor(() => expect(notice()).toBeDefined());
+    expect(await databases()).toContain(name);
+    const list = indexedDB.databases.bind(indexedDB);
+    const remove = indexedDB.deleteDatabase.bind(indexedDB);
+    const blocked =
+      reason === "cannot delete"
+        ? vi.spyOn(indexedDB, "deleteDatabase").mockImplementation((target) => {
+            if (target === name) throw new Error("Blocked");
+            return remove(target);
+          })
+        : vi.spyOn(indexedDB, "databases").mockImplementationOnce(async () => {
+            if (reason === "cannot list") throw new Error("No listing");
+            localStorage.setItem(
+              "suite.accounts.v1",
+              JSON.stringify({ activeId: "one", accounts: [one, two] }),
+            );
+            return list();
+          });
+    try {
+      await act(async () => notice()?.[1].action.onClick());
+      await vi.waitFor(() =>
+        expect(notices.toast).toHaveBeenCalledWith(
+          "Some changes couldn't be discarded. They may still be on this device.",
+        ),
+      );
+      expect(await databases()).toContain(name);
+    } finally {
+      blocked.mockRestore();
+    }
+  });
+
+  it("reports an incomplete device check without suggesting clearing browser data in the phone app", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+    await render();
+    const blocked = vi.spyOn(indexedDB, "databases").mockRejectedValue(new Error("No listing"));
+    try {
+      await act(() => accounts.signOut("one"));
+      await vi.waitFor(() =>
+        expect(notices.toast).toHaveBeenCalledWith(
+          "Solid Suite couldn't check which documents are saved on this device. Some copies may still be here.",
+        ),
+      );
+    } finally {
+      blocked.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("removes drafts that end with the session, and counts and can discard the rest", async () => {
     const removed = [
       `publish:outdated:1:${JSON.stringify([one.webId, `solid:${one.storageUrl}`])}`,
@@ -2824,6 +2992,10 @@ describe("what sign-out leaves on the device", () => {
       id: "1",
       inputs: { name: "Ash" },
     }),
+    [`recipes:list-changes:${one.webId}:${one.storageUrl}`]: JSON.stringify([
+      { id: "1", op: "addItem", text: "Milk" },
+      { id: "2", op: "addItem", text: "Tea" },
+    ]),
   };
   it.each([
     "signOut",
@@ -2835,7 +3007,7 @@ describe("what sign-out leaves on the device", () => {
     for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).not.toBeNull();
     await vi.waitFor(() => expect(notice()).toBeDefined());
     expect(notice()?.[0]).toBe(
-      "2 whiteboards with unsaved changes, 1 presentation with unsaved changes, 1 Publish page with unsaved changes and 1 form with unsent answers are still waiting on this device. They will be there when you sign in again.",
+      "2 whiteboards with unsaved changes, 1 presentation with unsaved changes, 1 Publish page with unsaved changes, 1 form with unsent answers and 2 changes to your shopping list are still waiting on this device. They will be there when you sign in again.",
     );
     await act(async () => notice()?.[1].action.onClick());
     for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).toBeNull();

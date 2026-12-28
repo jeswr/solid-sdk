@@ -1,7 +1,27 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+/* AUTHORED-BY GPT-6.3 Astra */
 .tsk-filter-dialog {
   max-height: 90dvh;
   overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.tsk-filter-dialog,
+.tsk-filter-form,
+.tsk-filter-form > fieldset,
+.tsk-filter-form label,
+.tsk-filter-written {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.tsk-filter-form [data-form-actions] {
+  flex-flow: row wrap;
+  justify-content: flex-end;
+}
+.tsk-filter-form [role="alert"] {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--destructive);
+  font-size: var(--text-sm);
 }
 .tsk-filter-form,
 .tsk-filter-form > fieldset {
@@ -50,4 +70,83 @@
 .tsk-filter-form select:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+  scroll-margin-block: var(--space-2);
+}
+.tsk-filter-form .tsk-filter-switch {
+  justify-self: start;
+  margin-inline-start: calc(-1 * var(--space-3));
+  height: auto;
+  white-space: normal;
+  text-align: start;
+}
+.tsk-filter-written {
+  display: grid;
+  gap: var(--space-3);
+}
+.tsk-filter-written p,
+.tsk-filter-written li {
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.tsk-filter-written p[data-error] {
+  color: var(--destructive);
+}
+.tsk-filter-written ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tsk-filter-written summary {
+  width: fit-content;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.tsk-filter-written summary:focus-visible,
+.tsk-filter-written li button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.tsk-filter-written h3 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+.tsk-filter-written code {
+  border-radius: var(--radius-sm);
+  padding: 1px 4px;
+  background: var(--surface-2);
+  color: var(--foreground);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.92em;
+}
+.tsk-filter-written li button {
+  min-height: 28px;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tsk-filter-written li button:hover code {
+  background: var(--surface-3);
+}
+@media (pointer: coarse), (max-width: 639px) {
+  .tsk-filter-written summary {
+    padding-block: var(--space-3);
+  }
+  .tsk-filter-written li button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 767px), (max-height: 480px) {
+  .tsk-filter-form [data-form-actions] {
+    border-top: 1px solid var(--border);
+  }
+  .tsk-filter-form [data-form-actions] button {
+    min-height: 44px;
+  }
 }

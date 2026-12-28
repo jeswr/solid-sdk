@@ -86,9 +86,13 @@ export type {
 export { createFactAssertion, PAYMENT_CARD_BRANDS } from "./templates.js";
 export type { WacDiscoveryOptions } from "./wac.js";
 export {
+  confirmWacProtection,
   discoverWacAcl,
   ensureOwnerOnlyContainer,
   ownerOnlyWacAcl,
+  PrivateWriteError,
+  removePrivateCopy,
   validateDedicatedWacAcl,
   validateOwnerOnlyWacAcl,
+  writeWithWac,
 } from "./wac.js";

@@ -51,6 +51,10 @@ export function connectionAuth(id: ConnectionId, origin: string, base: string) {
       clientId: appUrl("clientid.jsonld", base, origin),
       redirectUri: appUrl(`callback/${id}/`, base, origin),
       dev: import.meta.env.DEV,
+      // PodSpaces answers a request without credentials with a UMA challenge that pod-auth refuses,
+      // although the pod accepts the account's own sign-in. Send that sign-in on the first attempt.
+      // pod-auth does this for the account's own storage only.
+      preemptive: true,
     }),
   );
 }

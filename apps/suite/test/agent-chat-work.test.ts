@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { AGENT } from "@jeswr/agent-mandate/verify";
 import {
@@ -8,9 +9,11 @@ import {
 } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DraftFile } from "../src/apps/agent/lib/attachments";
 import {
   asChange,
   backInBox,
+  bringBackChatWork,
   chatWork,
   createChatWork,
   dropChatWork,
@@ -18,8 +21,10 @@ import {
   keepSearch,
   openChatWork,
   type PendingTurn,
+  refusedFor,
   searchedFor,
   takeFocusNew,
+  takenBack,
   turnTime,
   withoutChange,
 } from "../src/apps/agent/lib/chat-work";
@@ -34,9 +39,30 @@ import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+import { AgentWriteError } from "../src/apps/agent/lib/client";
+
+const [add, remove] = [vi.fn((_type: string) => {}), vi.fn((_type: string) => {})];
+vi.stubGlobal("addEventListener", add);
+vi.stubGlobal("removeEventListener", remove);
+
 const waiting = (at: string): PendingTurn => ({ key: at, text: "Hello", at, failed: false });
 
 describe("what is being written in a conversation", () => {
+  it("is settled once nothing queued is on its way, saved or not", async () => {
+    const work = createChatWork("trip");
+    await work.settled();
+    const sending = Promise.withResolvers<void>();
+    const ended = vi.fn();
+    const failed = work.queue(() => sending.promise);
+    const settled = work.settled().then(ended);
+    await Promise.resolve();
+    expect(ended).not.toHaveBeenCalled();
+    sending.reject(new Error("offline"));
+    await expect(failed).rejects.toThrow("offline");
+    await settled;
+    expect(ended).toHaveBeenCalledOnce();
+  });
   it("goes when the conversation is deleted", () => {
     const session = {};
     chatWork(session, "trip").set({ text: "Half a thou" });
@@ -51,6 +77,35 @@ describe("what is being written in a conversation", () => {
     expect(takeFocusNew(session)).toBe(false);
     focusNew(session);
     expect([takeFocusNew(session), takeFocusNew(session)]).toEqual([true, false]);
+  });
+  it("keeps the next save in order after a failed delete and ignores stale work", async () => {
+    const alice = {};
+    const current = chatWork(alice, "trip");
+    const failed = current.queue(async () => {
+      throw new Error("offline");
+    });
+    const write = vi.fn(async () => {});
+    const next = current.queue(write);
+    await expect(failed).rejects.toThrow("offline");
+    await next;
+    expect(write).toHaveBeenCalledOnce();
+    const late = current.queue(write);
+    dropChatWork(alice, "trip");
+    await late;
+    expect(write).toHaveBeenCalledOnce();
+    const pendingAfterDelete = current.queue(write);
+    bringBackChatWork(alice, "trip", current);
+    await pendingAfterDelete;
+    expect(write).toHaveBeenCalledOnce();
+    const waiting = current.queue(write);
+    dropChatWork(alice, "trip");
+    bringBackChatWork(alice, "trip", current);
+    await waiting;
+    expect(write).toHaveBeenCalledOnce();
+    dropChatWork(alice, "trip");
+    const reopened = chatWork(alice, "trip");
+    openChatWork(alice, current, "trip");
+    expect(chatWork(alice, "trip")).toBe(reopened);
   });
   it("keeps what was searched for, for each session", () => {
     const session = {};
@@ -110,12 +165,46 @@ describe("what is being written in a conversation", () => {
     expect(turnTime({ ...state, saved }, now)).toBe("2026-12-24T09:00:00.006Z");
     expect(Date.parse(turnTime(state))).toBeGreaterThan(Date.now() - 60_000);
   });
+  it("puts files back once, in front of others that wait", () => {
+    const [garden, plan] = ["garden", "plan"].map((key) => ({ key, name: `${key}.png` })) as [
+      DraftFile,
+      DraftFile,
+    ];
+    const box = { text: "", files: [plan], pending: [], saved: [] };
+    const back = takenBack(box, "", undefined, [garden]);
+    expect(back).toEqual({ text: "", about: undefined, files: [garden, plan] });
+    expect(takenBack({ ...box, ...back }, "", undefined, [garden]).files).toEqual([garden, plan]);
+    // A message without words leaves those in the box as they are.
+    expect(takenBack({ ...box, text: "Yes" }, "", undefined, [garden]).text).toBe("Yes");
+  });
   it("keeps typed words when a change is asked for, or a message comes back", () => {
     expect(asChange("make it shorter")).toBe("Change: make it shorter");
     expect(asChange("Change: make it shorter")).toBe("Change: make it shorter");
     expect(withoutChange("Change: make it shorter")).toBe("make it shorter");
     expect(backInBox("First", " ")).toBe("First");
     expect(backInBox("First", "Second")).toBe("First\n\nSecond");
+    const box = { files: [], pending: [], saved: [] };
+    const one = { id: "one" } as ActionProposal;
+    const two = { id: "two" } as ActionProposal;
+    // With nothing else written, the message brings its own request, or none.
+    for (const text of ["", "Change: "]) {
+      expect(takenBack({ ...box, text, about: two }, "Hi", one)).toEqual({
+        text: "Hi",
+        about: one,
+        files: [],
+      });
+      expect(takenBack({ ...box, text, about: two }, "Hi", undefined).about).toBeUndefined();
+    }
+    expect(takenBack({ ...box, text: "Yes", about: two }, "Hi", one)).toEqual({
+      text: "Hi\n\nYes",
+      about: two,
+      files: [],
+    });
+    expect(takenBack({ ...box, text: "Yes" }, "Hi", one).about).toBe(one);
+    // Asked for twice, it is there once.
+    expect(backInBox("First", "First")).toBe("First");
+    expect(backInBox("First", "First\n\nSecond")).toBe("First\n\nSecond");
+    expect(backInBox("First", "First thing")).toBe("First\n\nFirst thing");
   });
 });
 
@@ -246,4 +335,26 @@ describe("an approved request that failed", () => {
     // Without a decision of the owner's to stand on, it is still a question.
     expect(rows([], [attempt])).toMatchObject([{ state: "pending" }]);
   });
+});
+
+it("asks before the tab closes only while messages are being saved", async () => {
+  add.mockClear();
+  remove.mockClear();
+  const about = (spy: typeof add) =>
+    spy.mock.calls.filter(([type]) => type === "beforeunload").length;
+  const work = createChatWork();
+  const first = work.queue(async () => {});
+  const second = work.queue(async () => {});
+  expect([about(add), about(remove)]).toEqual([1, 0]);
+  await first;
+  expect(about(remove)).toBe(0);
+  await second;
+  expect(about(remove)).toBe(1);
+});
+it("knows when a pod refused a message for good", () => {
+  expect(
+    [new AgentWriteError(507), new AgentWriteError(413), new AgentWriteError(500), "lost"].map(
+      refusedFor,
+    ),
+  ).toEqual(["full", "large", undefined, undefined]);
 });

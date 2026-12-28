@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import type { PodSession } from "@/lib/session/pod-session";
+import { PhotoIoError } from "../model/io";
 import { fileOrientation } from "./file-orientation";
 
 /**
@@ -26,8 +28,9 @@ interface Entry {
 export interface LoadedImage {
   readonly src: string;
   readonly size: number;
-  /** The file's own EXIF orientation, which the browser applies when it draws the picture. */
-  readonly orientation: number;
+  /** The viewer needs this to apply edits relative to the file's own orientation. */
+  readonly orientation: number | undefined;
+  readOrientation(): Promise<number>;
 }
 type Media = Pick<PodSession, "fetch" | "storageUrl">;
 
@@ -57,16 +60,28 @@ export function createMediaCache({ fetch, storageUrl }: Media, limit = LIMIT) {
       abort,
       users: 0,
       ready: scoped(url, { signal: abort.signal }).then(async (response) => {
-        if (!response.ok) throw new Error("Media unavailable");
+        if (!response.ok) throw new PhotoIoError(url, response.status);
         const blob = await response.blob();
         const type = blob.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
         if (!PASSIVE.test(type)) throw new Error("Unexpected media type");
-        const orientation = await fileOrientation(blob);
         abort.signal.throwIfAborted();
+        // Browsers already orient thumbnails. Read EXIF only if this file is opened
+        // at full size, even when the same address serves both purposes.
+        let orientation: number | undefined;
+        let reading: Promise<number> | undefined;
         const loaded = {
           src: rasterBlobUrl(blob),
           size: blob.size,
-          orientation,
+          get orientation() {
+            return orientation;
+          },
+          readOrientation() {
+            reading ??= fileOrientation(blob).then((value) => {
+              orientation = value;
+              return value;
+            });
+            return reading;
+          },
         };
         entry.loaded = loaded;
         bytes += loaded.size;

@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Turns the files of a pod into the things a person would say are in it, one item for each. */
 import type { PodItem } from "@jeswr/pod-ask";
+import { MEAL_PLAN_CLASS } from "@jeswr/solid-recipe";
 import { NS } from "@jeswr/suite-vocab";
 import { health } from "./health";
+import { music } from "./music";
 import { CONTACT_CLASSES, CONTACTS, chats, contact, email, learnNames } from "./people";
 import {
   bookings,
@@ -14,6 +16,7 @@ import {
   task,
   trip,
 } from "./plans";
+import { ownProfile } from "./profile";
 import { album, mediaLog, money, named, photos, walletCard } from "./records";
 import {
   type PodDocument,
@@ -22,7 +25,7 @@ import {
   type Registered,
   typedSubjects,
 } from "./source";
-import { bookmark, deck, journal, recipe, textFile, workbook, writing } from "./writing";
+import { bookmark, deck, journal, mealPlan, recipe, textFile, workbook, writing } from "./writing";
 
 export type { PodDocument, PodOwner, Registered } from "./source";
 
@@ -51,6 +54,7 @@ const READERS: readonly (readonly [
   [`${NS.SCHEMA}DigitalDocument`, walletCard, ["wallet"]],
   [`${NS.SCHEMA}Place`, place, ["places"]],
   [`${NS.SCHEMA}Recipe`, recipe, ["recipes"]],
+  [MEAL_PLAN_CLASS, mealPlan, ["meal-plans"]],
   [`${NS.BOOKMARK}Bookmark`, bookmark, ["bookmarks"]],
   [`${NS.SCHEMA}ImageGallery`, album, ["photos"]],
   [`${NS.SCHEMA}Photograph`, photos, ["photos"]],
@@ -118,6 +122,8 @@ export async function podItems(
     ...read,
     ...bookings(source),
     ...money(source),
+    ...music(source),
+    ...ownProfile(source),
     ...(await chats(source)),
   ];
   const seen = new Set<string>();

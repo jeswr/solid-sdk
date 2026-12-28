@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { ChunkSlices } from "./chunk-slices.js";
 import { MAX_CSV_HEADER_CHARS, parseCsv, parseCsvRows } from "./csv.js";
+import { DamagedExportError } from "./errors.js";
 import { type ImportFile, MAX_FILE_BYTES } from "./file-import.js";
 import { ExportTextDecoder } from "./text-encoding.js";
 
@@ -148,7 +149,7 @@ export async function* csvRecords(
     }
     push(chunk, start, chunk.length);
   }
-  if (quoted) throw new Error("Unterminated quoted CSV record in export.");
+  if (quoted) throw new DamagedExportError("Unterminated quoted CSV record in export.");
   if (record.oversized) onSkip();
   else {
     const text = record.text();
@@ -318,6 +319,6 @@ export async function* xmlTags(
     else if (mode === "text") text.push(chunk, start, chunk.length, false);
     else if (mode === "cdata") cdataText.push(chunk, start, chunk.length, false);
   }
-  if (mode !== "text") throw new Error(`Unterminated XML ${mode} in export.`);
+  if (mode !== "text") throw new DamagedExportError(`Unterminated XML ${mode} in export.`);
   if (text.oversized) onSkip();
 }

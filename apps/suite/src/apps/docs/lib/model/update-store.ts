@@ -31,6 +31,8 @@ export function assertUpdateIdentities(updates: readonly Uint8Array[], instanceI
 
 /** Docs requires a complete load; a compactor may retire any listed resource. */
 export class DocumentUpdateStore extends SolidUpdateStore {
+  /** Entries added by this page. */
+  readonly written = new Set<string>();
   constructor(
     container: string,
     http: typeof fetch,

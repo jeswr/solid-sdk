@@ -117,17 +117,29 @@ and recording. When calling `decisionRecord` or `decisionRecordJsonLd` separatel
 pass the same `resolvePartyCollection` in their input so anonymous deciding rules
 are attributed correctly. Records preserve the `isPartOf` constraint and collection IRI.
 
-## Times
+## Missing, malformed and multiple values
 
-`dateTime` constraints, and constraints whose datatype is `xsd:dateTime` or `xsd:date`, compare
-exact instants: every fraction digit counts, offsets are applied, and `Z` equals `+00:00`. The
-evaluation clock is a `Date`, so assert `attributes.dateTime` to evaluate a time below a
-millisecond. A date is its midnight, in UTC unless it has an offset. Give every `dateTime` an
-offset: one without a zone is read in the host's zone.
+A permission or duty is satisfied only by a value the request supplies in a comparable
+form. A prohibition that would otherwise apply denies when the request leaves out the value
+it tests, or supplies one that cannot be compared: being silent about the purpose does not
+escape "prohibited unless the purpose is care". The exception is a matching permission under
+`conflict: "perm"`, which wins whether or not the prohibition applies; a delegation chain
+has no such exception.
 
-A value that is not such a date or time (text, a number, 30 February, a leap second) never
-satisfies a constraint, whatever the operator. A prohibition it leaves undecided returns
-`"deny"`, as unavailable membership evidence does.
+- `gt`, `gteq`, `lt` and `lteq` compare two numbers or two XSD dates or dateTimes. Plain
+  text has an order only against plain text, and never for an amount (`count`, `elapsedTime`,
+  `delegationDepth`). Durations have none.
+- Dates and dateTimes compare as exact instants: every fraction digit counts, offsets are
+  applied, and `Z` equals `+00:00`. A date is its midnight, in UTC unless it has an offset. The
+  evaluation clock is a `Date`, so assert `attributes.dateTime` to evaluate a time below a
+  millisecond. Give every `dateTime` an offset: one without a zone is read in the host's zone.
+- `eq`, `neq` and the ordering operators take exactly one right operand.
+- When a request supplies a list, every value must comply for a permission or a duty, and one
+  matching value is enough for a prohibition. `isAllOf` asks that every listed right operand
+  is among the request's values.
+- A prohibition also applies to a requested action that covers the prohibited one: `write`
+  includes `append`. A request for `use` names no single operation, so a prohibition on
+  `distribute` leaves it alone; ask for the operation itself before performing it.
 
 ## Key API
 
@@ -140,13 +152,22 @@ satisfies a constraint, whatever the operator. A prohibition it leaves undecided
   Writers retain profile IRIs verbatim and reject invalid actions with
   `OdrlSerializationError`. Standard evaluation applies only the standard action hierarchy.
 - Parse with `parsePolicy` or `policyFromRdf`. By default, readers map standard
-  action IRIs to short names and skip rules and duties with unrecognized actions.
+  action IRIs to short names and leave out permissions with unrecognized actions.
+  What cannot be read never widens a policy. A permission with an unreadable constraint,
+  target or assignee is kept but never matches, and an unreadable duty is kept but is never
+  fulfilled. An unreadable prohibition (an unrecognized action, or several actions, targets
+  or assignees in one rule) or policy-level ODRL term (such as `odrl:inheritFrom`) makes the
+  reader return `undefined`: treat that as no permission. A policy-level `odrl:target` or
+  `odrl:action` applies to the rules that name none.
   Pass `PolicyReadOptions.allowedActionIris` to admit specific extension actions
   by exact IRI match. For example, with `const options = { allowedActionIris: ["urn:example:pay"] }`,
   call `policyFromRdf(dataset, options)` or `parsePolicy(turtle, undefined, undefined, options)`.
+  A term from a vocabulary the reader does not know counts as a limit it cannot read. If your
+  code reads and applies such terms itself, name them in `PolicyReadOptions.handledTerms`.
 - Evaluate: `evaluate`, `constraintSatisfied`, `matchingPermissions`.
 - Delegation: `evaluateDelegated`, `delegationProvenance`.
-- Adapters: `requestContextFromA2AIntent`, `requestContextFromWac`.
+- Adapters: `requestContextFromA2AIntent` (`undefined` for a verb with no ODRL mapping: do
+  not permit it), `requestContextFromWac`.
 
 ## Links
 

@@ -966,6 +966,22 @@ listing that shows a new turn starts an ordinary pass, with every check below.
   An `ingest` audit record names the owner turn's digest and the conversation, by digest
   (`urn:sha256:…` of its URL) as channel threads are, so a shared audit trail does not
   reveal conversation ids.
+- **Pictures and files.** An owner turn may name up to five files in its conversation's own
+  `files/` folder. Only that folder is read, whatever address the turn gives, and what a file is
+  comes from its bytes: a picture (up to 3.5 MB), a PDF or a text file (up to 10 MB). One answer
+  takes at most 10 files and 15 MB, the newest message's first. The model is told of any of the
+  newest message's files it couldn't be given. A provider may refuse a request because of a file
+  that looks sound. The next attempt then leaves out the files of earlier messages, and the one
+  after that the newest message's too, so that the owner hears that they couldn't be opened. Files
+  left out this way aren't sent again until the daemon restarts. When a whole window of attempts
+  fails for another reason, such as running out of time, the last attempt of each later window goes
+  without files. A daemon from before this feature ignores a message with files.
+- **Progress.** While the model works, `agent/progress.ttl` names the owner turn being answered,
+  what the agent is doing (`looking`, `remembering`, `proposing` or `writing`) and, with an
+  Anthropic model, the reply as far as it is written. It is rewritten at most once a second, only
+  while the agent isn't stopped, and emptied when the turn is written, when the attempt fails and
+  when the daemon starts. A write is given up after five seconds, and emptying it is tried again
+  on the next pass. Nothing reads it but the owner's app.
 - **Reply.** One agent turn per owner turn, written at the next free number with
   `refersToProposal` listing the published (not refused) proposals. A model failure writes
   no turn and no cached result; its call counters are audited, and the turn is retried at
@@ -1014,6 +1030,28 @@ listing that shows a new turn starts an ordinary pass, with every check below.
   be the `createRememberApprovals` queue above, and replies that it awaits approval.
   Without `conversationMemory` it replies that memory is not set up. `/propose <text>` tells the model
   a proposal is expected. `/stop` is not answered: the suite signs the Halt itself.
+
+### Questions answered at a set time
+
+The owner can have a question of theirs answered again by itself, on chosen days at a chosen time.
+The app keeps these in `agent/conversations/repeats.ttl` (`repeatsIn` in `@jeswr/agent-model`), at
+most one for each conversation and 20 in all. After every pass over the conversations, so at most
+about 30 seconds late, the daemon answers the first one whose time has come. If there are more, the
+next pass follows at once, so that what the owner writes meanwhile doesn't wait for all of them.
+
+- **Which.** Only entries attributed to the owner, about an owner turn in that conversation, which is
+  read and checked as any other. `/stop`, `/remember` and `/propose` are never repeated.
+- **When.** On its own time zone's clock (`dueTime`). A daemon that wasn't running then answers later
+  the same day, and never for days before.
+- **What.** The model gets that question alone, with its files, as if asked now, and is told that the
+  owner may not be there. The rest is the ordinary path: the daily limit, the same tools, approval of
+  every proposal, the audit trail and the same failure budget.
+- **Once.** The answer is kept under the question and its due time before anything escapes, and so is
+  the turn name it is about to take. A restart or a lost response therefore neither asks the model
+  again nor writes twice.
+- **Order.** It is appended as an ordinary agent turn, and only when no message of the owner's still
+  waits for an answer, because the turn would pass for that answer. Nothing is asked or written once
+  the agent is stopped, or the question or its conversation is gone.
 
 ## Stop and resume
 

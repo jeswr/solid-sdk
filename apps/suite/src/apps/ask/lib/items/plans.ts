@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** What has a date: events, tasks, trips, bookings and visits. */
 import type { PodItem, PodOccurrence } from "@jeswr/pod-ask";
-import { type EventData, entities as events } from "@jeswr/solid-events";
+import { entities as events } from "@jeswr/solid-events";
 import { entities as places, type VisitData } from "@jeswr/solid-places";
 import { deduplicate, parseReservations, parseTrip, type Reservation } from "@jeswr/solid-trips";
 import { NS } from "@jeswr/suite-vocab";
@@ -14,6 +15,7 @@ import {
   parseCalendar,
   parseEvent,
 } from "@/apps/calendar/lib/model";
+import { scheduledEvent } from "@/apps/events/lib/agenda";
 import { taskDetails } from "@/apps/tasks/lib/model/task";
 import { TaskTracker } from "@/apps/tasks/lib/model/tracker";
 import { encodeRef } from "@/lib/refs";
@@ -95,15 +97,16 @@ export const calendarEvent: ItemReader = ({ url, dataset, modified }, source) =>
 };
 
 /** An event made in the Events app, with the people who said they are coming. */
-export const hostedEvent: ItemReader = ({ url, dataset, modified }) => {
-  const event: EventData | undefined = events.Event.parse(url, dataset);
-  if (!event || event.eventStatus.endsWith("EventCancelled")) return [];
+export const hostedEvent: ItemReader = ({ url, dataset, modified }, source) => {
+  const original = events.Event.parse(url, dataset);
+  const event = original && scheduledEvent(original, source.now);
+  if (!event) return [];
   return [
     item({
       url: `${url}#it`,
       kind: "event",
       app: "events",
-      href: "/events",
+      href: `/events?event=${encodeRef(url)}`,
       title: event.name,
       text: event.description,
       start: isoOf(event.startDate),

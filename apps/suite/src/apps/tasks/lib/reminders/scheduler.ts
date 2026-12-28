@@ -27,7 +27,7 @@ export interface ReminderTickResult {
 }
 
 /** All-day markers are browser-local dates, regardless of the stored UTC due time. */
-export function reminderDue(task: ReminderTask): Date | undefined {
+export function reminderDue(task: Pick<ReminderTask, "due" | "allDay">): Date | undefined {
   if (!task.allDay) return task.due;
   const [year, month, day] = task.allDay.split("-").map(Number) as [number, number, number];
   return new Date(year, month - 1, day);

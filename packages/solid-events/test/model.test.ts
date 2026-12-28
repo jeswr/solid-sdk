@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import {
   entities,
   eventDocumentUrl,
+  isEventPicture,
+  MAX_PICTURE_BYTES,
   type RsvpData,
   validateEvent,
   validateInvitee,
@@ -139,6 +141,27 @@ it("marks the WAC-writing package security critical", async () => {
   ).toBe(true);
 });
 
+it("takes a small picture kept in the event itself, and no other kind of data URL", async () => {
+  const largest = `data:image/webp;base64,${"A".repeat((MAX_PICTURE_BYTES / 3) * 4)}`;
+  for (const image of ["data:image/jpeg;base64,/9j/4A==", "data:image/png;base64,iVBO", largest]) {
+    expect(isEventPicture(image)).toBe(true);
+    expect(() => validateEvent({ ...event, image })).not.toThrow();
+  }
+  for (const image of [
+    `${largest}${"A".repeat(40)}`,
+    "data:image/svg+xml;base64,PHN2Zz4=",
+    "data:text/html;base64,PHN2Zz4=",
+    "data:image/png,plain",
+    "data:image/png;base64,",
+    "data:image/png;base64,iV BO",
+    "blob:https://host.example/one",
+    "javascript:alert(1)",
+  ]) {
+    expect(isEventPicture(image)).toBe(false);
+    expect(() => validateEvent({ ...event, image })).toThrow();
+  }
+  expect(isEventPicture("https://images.example/cover.jpg")).toBe(false);
+});
 it("shares the same URL validator across document and image policy", async () => {
   const { validateHttpUrl } = await import("../src/index.js");
   expect(validateHttpUrl("https://images.example/a?q=1#cover").href).toBe(

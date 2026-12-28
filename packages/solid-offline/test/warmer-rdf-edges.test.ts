@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 /** Parsing edges of the warmer's best-effort RDF helpers. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   aclFromLinkHeader,
   aclUrlFor,
@@ -8,6 +8,8 @@ import {
   deriveSeeds,
   isContainer,
   parseTurtle,
+  parseWacAllow,
+  typeIndexTargets,
 } from '../src/warmer-rdf.js';
 
 describe('warmer RDF edges', () => {
@@ -59,4 +61,41 @@ describe('warmer RDF edges', () => {
     // A WebID that is not an absolute URL has no document subject to fall back to.
     expect(deriveSeeds('alice', profile)).toEqual([]);
   });
+});
+
+it('lists a type index target once when both predicates name it', () => {
+  const solid = 'http://www.w3.org/ns/solid/terms#';
+  const target = 'https://pod.example/notes/';
+  const index = `<#a> <${solid}instance> <${target}> ; <${solid}instanceContainer> <${target}> .`;
+  expect(typeIndexTargets('https://pod.example/index', index)).toEqual([target]);
+});
+
+it('ignores WAC-Allow groups other than user and public', () => {
+  expect(parseWacAllow('user="read", friends="write", public="read append"')).toEqual({
+    user: new Set(['read']),
+    public: new Set(['read', 'append']),
+  });
+});
+
+it('derives each seed once when the WebID and its document are the same IRI', () => {
+  // Clearing the fragment always changes a real URL. Keep it to reach the guard for a
+  // WebID that already is its own document.
+  const webId = 'https://alice.example/profile#me';
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      override set hash(_value: string) {}
+      override get hash() {
+        return super.hash;
+      }
+    },
+  );
+  try {
+    const profile = `<${webId}> <http://www.w3.org/ns/pim/space#storage> <https://alice.example/> .`;
+    expect(deriveSeeds(webId, profile)).toEqual([
+      { url: 'https://alice.example/', kind: 'storage' },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

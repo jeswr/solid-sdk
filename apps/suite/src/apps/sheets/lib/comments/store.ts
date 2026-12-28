@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
@@ -20,6 +21,7 @@ const FRAGMENT = `${ANNOTATION}FragmentSelector`;
 const VALUE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#value";
 // Reuse Docs' resolved vocabulary; selector provenance is Sheets-specific.
 const DELETED = "https://jeswr.org/ns/sheets#cellDeleted";
+const SIZE = "http://www.w3.org/ns/posix/stat#size";
 const WORKBOOK_REVISION = "https://jeswr.org/ns/sheets#workbookRevision";
 export const MAX_COMMENT_LENGTH = 10_000;
 /** Anyone who can write to a spreadsheet's folder decides how many comments it lists. */
@@ -84,6 +86,9 @@ export class CellCommentStore {
   readonly workbook: string;
   /** Whether the last list left comments out because the folder held more than MAX_COMMENTS. */
   partial = false;
+  /** What the folder listed when the comments were last read. */
+  private seen: string | undefined;
+  private undated: CellComment[] = [];
   private readonly http: typeof fetch;
   constructor(container: string, transport: typeof fetch) {
     const layout = workbookLayout(container);
@@ -168,17 +173,50 @@ export class CellCommentStore {
     const modes = response.ok ? userModes(response.headers) : { write: false, append: false };
     return { append: modes.append || modes.write, write: modes.write };
   }
-  async list(): Promise<CellThread[]> {
+  /** The comments the folder lists, and a summary that tells two listings apart. */
+  private async listing() {
+    const undated = new Set<string>();
     let listing: Awaited<ReturnType<typeof readRdf>>;
     try {
       listing = await readRdf(this.container, this.http);
     } catch (error) {
-      if (error instanceof RdfFetchError && error.status === 404) return [];
+      if (error instanceof RdfFetchError && error.status === 404)
+        return { urls: [], seen: "", undated };
       throw error;
     }
     const urls = [...new Container(this.container, listing.dataset, DataFactory).contains]
       .map((child) => child.id)
       .filter((url) => isDirectChild(url, this.container) && url.endsWith(".ttl"));
+    // As they are written: servers give a size and a date different types.
+    const seen = urls.map((url) => {
+      const child = new SheetResource(url, listing.dataset, DataFactory);
+      const modified = child.text(DCT.modified);
+      if (!modified) undated.add(url);
+      return `${url} ${modified} ${child.text(SIZE)}`;
+    });
+    return { urls, seen: seen.sort().join("\n"), undated };
+  }
+  /** Whether comments were added, changed or deleted since they were last read. */
+  async changed(): Promise<boolean> {
+    if ((await this.listing()).seen !== this.seen) return true;
+    // A names-only listing (CSS 8) misses edits in place. Rotate through just the
+    // readable, undated comments, so a large folder cannot force a full read each tick.
+    const batch = this.undated.splice(0, 4);
+    this.undated.push(...batch);
+    const changes = await Promise.all(
+      batch.map(async (before) => {
+        if (before.etag) {
+          const response = await this.http(before.url, { method: "HEAD", cache: "no-store" });
+          return !response.ok || response.headers.get("etag") !== before.etag;
+        }
+        const after = await this.read(before.url).catch(() => undefined);
+        return !after || JSON.stringify(before) !== JSON.stringify(after.comment);
+      }),
+    );
+    return changes.some(Boolean);
+  }
+  async list(): Promise<CellThread[]> {
+    const { urls, seen, undated } = await this.listing();
     this.partial = urls.length > MAX_COMMENTS;
     const read = await mapConcurrent(urls.slice(0, MAX_COMMENTS), (url) =>
       this.read(url).then(
@@ -188,6 +226,8 @@ export class CellCommentStore {
       ),
     );
     const entries = read.flat();
+    this.seen = seen;
+    this.undated = entries.filter(({ url }) => undated.has(url));
     const order = (a: CellComment, b: CellComment) =>
       a.created.localeCompare(b.created) || a.url.localeCompare(b.url);
     return entries

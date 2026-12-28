@@ -15,12 +15,6 @@ import type { PhotosRoot } from "./photos-root";
 const seams = vi.hoisted(() => ({
   gallery: vi.fn(),
   discover: vi.fn(),
-  // The storages the sign-in core has verified for an account (auth/pod-auth.test.ts covers it).
-  storages: vi.fn<(webId: string) => Promise<string[]>>(),
-}));
-vi.mock("./auth/pod-auth", async (original) => ({
-  ...(await original<typeof import("./auth/pod-auth")>()),
-  verifiedStorages: seams.storages,
 }));
 vi.mock("@jeswr/pod-photos/ui", () => ({
   PhotoGallery: (props: PhotoGalleryProps) => {
@@ -65,7 +59,6 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   seams.gallery.mockReset();
-  seams.storages.mockReset().mockResolvedValue([POD_ROOT]);
   seams.discover
     .mockReset()
     .mockResolvedValue({ rootUrl: `${POD_ROOT}photos/`, isFallback: false });
@@ -151,7 +144,6 @@ it("passes the shared session fetch through discovery and gallery while preservi
     publicFetch,
     credentialRoots: [POD_ROOT],
   });
-  expect(seams.storages).toHaveBeenCalledWith(WEB_ID);
   expect(seams.gallery).toHaveBeenLastCalledWith(
     expect.objectContaining({ fetch: fake.auth.fetch }),
   );
@@ -270,20 +262,17 @@ it("never shows the first account's discovered root to the next account", async 
 
 it("offers the session fetch for a Type Index on every storage verified for the account, and only those", async () => {
   const second = "https://second.example/alice/";
-  seams.storages.mockResolvedValue([POD_ROOT, second]);
   const fake = fakePodAuth();
-  fake.auth.restore.mockResolvedValue(identity);
+  fake.auth.restore.mockResolvedValue({ ...identity, storages: [POD_ROOT, second] });
   // The public profile also claims a storage the core never verified: it is not passed on.
   mount(fake, [POD_ROOT, "https://claimed.example/alice/"]);
   await screen.findByTestId("photo-gallery");
-  expect(seams.storages).toHaveBeenCalledWith(WEB_ID);
   expect(seams.discover).toHaveBeenLastCalledWith(
     expect.objectContaining({ podRoot: POD_ROOT, credentialRoots: [POD_ROOT, second] }),
   );
 });
 
 it("offers the session fetch nowhere when the core verified no storage, the pod root included", async () => {
-  seams.storages.mockResolvedValue([]);
   const fake = fakePodAuth();
   fake.auth.restore.mockResolvedValue({ ...identity, storages: [] });
   // The pod root is then only what the public profile claims.

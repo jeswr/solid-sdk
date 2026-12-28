@@ -12,15 +12,17 @@
 #################################################################
 
 <https://jeswr.org/ns/events> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/events/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/events/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    owl:priorVersion <https://jeswr.org/ns/events/0.1.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/events/0.1.0> ;
     dcterms:title "Event invitations"@en ;
     dcterms:description "Events a person invites others to from their Solid pod: the event, its guest list and each guest’s reply."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Event invitations. Version 0.1.0. https://jeswr.org/ns/events" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Event invitations. Version 0.2.0. https://jeswr.org/ns/events" ;
+    dcterms:issued "2026-12-25"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-25"^^xsd:date ;
     vann:preferredNamespacePrefix "ev" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/events#"^^xsd:anyURI .
 
@@ -291,6 +293,15 @@ ev:guestListVisible a owl:DatatypeProperty ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "event-invitations#1" .
 
+ev:onDate a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "on date"@en ;
+    skos:definition "The one date of a repeating event that a reply is about: the day on which it starts, in the time zone of the event. A reply without one is about every date."@en ;
+    rdfs:domain schema:RsvpAction ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-010#1" .
+
 ev:publication a owl:DatatypeProperty ;
     rdfs:label "publication"@en ;
     skos:definition "Whether the event is still a draft or its invitation has been sent out."@en ;
@@ -300,6 +311,15 @@ ev:publication a owl:DatatypeProperty ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "event-invitations#1" .
 
+ev:repeats a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "repeats"@en ;
+    skos:definition "How an event that happens again and again repeats, as the value of an iCalendar recurrence rule (RFC 5545), such as “FREQ=WEEKLY;COUNT=10”. The start and end of the event are those of its first date."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-010#1" .
+
 ev:rsvpDeadline a owl:DatatypeProperty ;
     rdfs:label "reply deadline"@en ;
     skos:definition "When guests need to reply by."@en ;
@@ -308,6 +328,24 @@ ev:rsvpDeadline a owl:DatatypeProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "event-invitations#1" .
+
+ev:skippedDate a owl:DatatypeProperty ;
+    rdfs:label "skipped date"@en ;
+    skos:definition "A day on which a repeating event does not take place, although its rule names it. The day is the one on which that date would have started, in the time zone of the event."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-010#1" .
+
+ev:timeZone a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "time zone"@en ;
+    skos:definition "The IANA name of the time zone whose clock a repeating event keeps to, such as “Europe/London”."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-010#1" .
 
 ev:visibility a owl:DatatypeProperty ;
     rdfs:label "visibility"@en ;

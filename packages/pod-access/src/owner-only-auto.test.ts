@@ -39,14 +39,19 @@ const wac = (
   scope = "acl:accessTo",
 ) => `[] a acl:Authorization; ${scope} <${resource}>; ${selector}; acl:mode ${modes}.\n`;
 
+/** How the owner may change the rules: the one thing that tells the two servers' documents apart. */
+const manages = (dialect: "css" | "ess") =>
+  dialect === "css"
+    ? `<#control> acp:apply <#manage>. <#manage> acp:allow acl:Control; acp:allOf [ acp:agent <${OWNER}> ].\n`
+    : `<> acp:access <#manage>. <#manage> acp:allow acl:Read, acl:Write; acp:allOf [ acp:agent <${OWNER}> ].\n`;
 const acp = (
   resource: string,
   dialect: "css" | "ess",
   matcher = `acp:agent <${OWNER}>`,
   scope = "acp:accessControl",
-  modes = `${dialect === "css" ? "acl" : "acp"}:Read`,
+  modes = "acl:Read",
 ) => `<> a acp:AccessControlResource; acp:resource <${resource}>; ${scope} <#control>.
-<#control> acp:apply <#policy>.
+${manages(dialect)}<#control> acp:apply <#policy>.
 <#policy> acp:allow ${modes}; acp:allOf <#matcher>.
 <#matcher> ${matcher}.\n`;
 
@@ -102,7 +107,9 @@ function pod(spec: Spec, overrides: { protocol?: string; root?: string; wacAllow
     };
   });
   const read = vi.fn(async (url: string) => {
-    const doc = spec.docs[url] as Exclude<Doc, Error>;
+    const doc = spec.docs[url];
+    if (doc instanceof Error) throw doc;
+    if (doc === undefined) throw new StorageError("not-found", { url, method: "GET", status: 404 });
     const text = typeof doc === "string" ? doc : doc.text;
     const o = typeof doc === "string" ? {} : doc;
     return {
@@ -167,7 +174,7 @@ describe("detectAccessControl", () => {
   test.each([
     ["css", "acl", "css"],
     ["ess", "acp", "ess"],
-  ] as const)("ACP %s from the modes in the document, whatever the URL shape", async (dialect) => {
+  ] as const)("ACP %s from who may change the rules in the document, whatever the URL shape", async (dialect) => {
     // An ESS-looking URL on CSS-style content and the reverse: URLs never decide.
     const url = dialect === "css" ? `${FILE}?ext=acr` : `${FILE}.acr`;
     const { storage } = pod({
@@ -205,12 +212,21 @@ describe("detectAccessControl", () => {
 
   test.each([
     ["no modes", `<> a acp:AccessControlResource; acp:resource <${FILE}>.`],
-    ["both vocabularies", `${acp(FILE, "css")}<#p2> acp:allow acp:Read.\n`],
-    ["only unknown modes", acp(FILE, "css", undefined, undefined, "acp:Delete")],
+    ["both servers' signs", acp(FILE, "css") + manages("ess")],
+    ["Control and an old acp mode", `${acp(FILE, "css")}<#p2> acp:allow acp:Read.\n`],
+    [
+      "only unknown modes",
+      acp(FILE, "css", undefined, undefined, "acp:Delete").replace(manages("css"), ""),
+    ],
+    ["ordinary modes only", acp(FILE, "css").replace(manages("css"), "")],
   ])("ACP with %s: undecided dialect", async (_name, text) => {
     const { storage } = pod({
-      links: { [FILE]: acrLink(FILE) },
-      docs: { [`${FILE}.acr`]: text },
+      links: { [FILE]: acrLink(FILE), [FOLDER]: acrLink(FOLDER), [ROOT]: acrLink(ROOT) },
+      docs: {
+        [`${FILE}.acr`]: text,
+        [`${FOLDER}.acr`]: acp(FOLDER, "css").replace(manages("css"), ""),
+        [`${ROOT}.acr`]: acp(ROOT, "ess").replace(manages("ess"), ""),
+      },
     });
     expect(await detectAccessControl({ storage, url: FILE })).toEqual({
       model: "undecided",
@@ -218,7 +234,35 @@ describe("detectAccessControl", () => {
     });
   });
 
-  test("denied modes count as dialect evidence", async () => {
+  test("rules that are the same on both servers take the dialect of the nearest folder that shows one", async () => {
+    const plain = (url: string) => acp(url, "css").replace(manages("css"), "");
+    const run = (folder: string, relation = "acp") =>
+      detectAccessControl({
+        storage: pod({
+          links: {
+            [FILE]: acrLink(FILE),
+            [FOLDER]: acrLink(FOLDER, relation),
+            [ROOT]: acrLink(ROOT),
+          },
+          docs: {
+            [`${FILE}.acr`]: plain(FILE),
+            [`${FOLDER}.acr`]: folder,
+            [`${ROOT}.acr`]: acp(ROOT, "css"),
+          },
+        }).storage,
+        url: FILE,
+      });
+    const accessDocument = `${FILE}.acr`;
+    expect(await run(plain(FOLDER))).toEqual({ model: "acp", dialect: "css", accessDocument });
+    expect(await run(acp(FOLDER, "ess"))).toEqual({ model: "acp", dialect: "ess", accessDocument });
+    expect(await run(acp(FOLDER, "css") + manages("ess"))).toEqual({
+      model: "undecided",
+      reason: "ambiguous-dialect",
+    });
+    expect(await run(wac(FOLDER), "acl")).toEqual({ model: "undecided", reason: "mixed-models" });
+  });
+
+  test("denied old acp modes count as dialect evidence", async () => {
     const { storage } = pod({
       links: { [FILE]: acrLink(FILE) },
       docs: {
@@ -391,12 +435,12 @@ describe("detectAccessControl", () => {
       expect(result.private).toBe(false);
     });
 
-    test("a body that does not match the revalidated validator is undecided", async () => {
+    test("a body without a usable validator is undecided", async () => {
       const { storage, read } = wacPod({ [FILE]: wac(FILE) });
       read.mockImplementation(async (url: string) => ({
         url,
         status: 200 as const,
-        etag: '"changed"',
+        etag: "changed",
         contentType: "text/turtle",
         body: new Response(PREFIX + wac(FILE)).body,
       }));
@@ -890,9 +934,10 @@ describe("checkPresetAccess", () => {
     pod({ links: { [FOLDER]: { [relation]: [endpoint] } }, docs });
 
   test("passes when no access document is set up for the missing file", async () => {
-    const { storage, head } = preset({});
+    const { storage, head, read } = preset({});
     expect(await run(storage)).toBe(true);
-    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER, `${FILE}.acl`]);
+    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER]);
+    expect(read.mock.calls.map(([url]) => url)).toEqual([`${FILE}.acl`]);
   });
 
   test("passes an owner-only ACL", async () => {
@@ -932,6 +977,11 @@ describe("checkPresetAccess", () => {
     expect(await run(storage, dialect)).toBe(true);
     expect(await run(storage, dialect === "css" ? "ess" : "css")).toBe(false);
     expect(await run(storage)).toBe(false);
+    // Rules that show neither server count only when the caller knows which one it is.
+    const plain = acp(FILE, dialect).replace(manages(dialect), "");
+    const silent = preset({ [Acr]: plain }, `${FOLDER}.acr`, `${ACP}accessControl`).storage;
+    expect(await run(silent, dialect)).toBe(true);
+    expect(await run(silent, "detect")).toBe(false);
   });
 
   // r4 review L4: a candidate is judged only under the pod's own model.
@@ -970,9 +1020,10 @@ describe("checkPresetAccess", () => {
   });
 
   test("names an ESS-style candidate after the container's own query form", async () => {
-    const { storage, head } = preset({}, `${FOLDER}?ext=acr`);
+    const { storage, head, read } = preset({}, `${FOLDER}?ext=acr`);
     expect(await run(storage, "detect")).toBe(true);
-    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER, `${FILE}?ext=acr`]);
+    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER]);
+    expect(read.mock.calls.map(([url]) => url)).toEqual([`${FILE}?ext=acr`]);
   });
 
   test.each([
@@ -1320,9 +1371,11 @@ describe("checkAudienceWithin", () => {
             `<#c${n}> acp:apply <#p${n}>.\n<#p${n}> acp:${kind} ${modes}; acp:allOf <#m${n}>.\n<#m${n}> ${matcher}.\n`,
         )
         .join("")}`;
-    const [read, write, append] = ["Read", "Write", "Append"].map(
-      (mode) => `${dialect === "css" ? "acl" : "acp"}:${mode}`,
-    ) as [string, string, string];
+    const [read, write, append] = ["Read", "Write", "Append"].map((mode) => `acl:${mode}`) as [
+      string,
+      string,
+      string,
+    ];
     // dec16 review M2: ESS deny semantics are unestablished, so only CSS denials are proved.
     const decided = (verdict: AudienceResult) => (dialect === "css" ? verdict : undecided);
 

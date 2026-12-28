@@ -43,6 +43,9 @@ closed. Keep the installed-undici default-dispatcher regression as an upgrade ca
 Use the Node entry's explicit `ca` option for private trust. Keep multipart uploads replayable:
 copy foreign FormData into undici's realm without changing caller headers or stream/duplex rules.
 
+Refuse `localhost`, `*.localhost` and `*.local` by name in every branch and in the standalone
+dispatcher, before DNS. `allowLoopback` re-permits only the localhost forms.
+
 `allowUnresolvedHosts` never opts Node requests out of pinning; forcing `dnsLookup: null`
 on a Node server also requires a pinned transport or the explicit weaker opt-out.
 

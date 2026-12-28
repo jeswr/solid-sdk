@@ -172,6 +172,24 @@ async function fixture(
     },
   };
 }
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+it("keeps separate runs on a shared ledger and records the run of each query release", async () => {
+  const f = await fixture();
+  const events: TraceEventInput[] = [];
+  const options = { ...f.options, sink: (event: TraceEventInput) => events.push(event) };
+  expect((await new LocalDatasetHolder(options).query(await f.request())).ok).toBe(true);
+  expect((await new LocalDatasetHolder(options).query(await f.request())).ok).toBe(false);
+  const ids = events
+    .filter((e) => e.kind === "decision" && e.part === "inbound-gate")
+    .map((e) => e.gateRun);
+  expect(new Set(ids).size).toBe(2);
+  const checks = f.options.ledger
+    .entries()
+    .filter(({ record }) => record.type === "query-release-check");
+  expect(checks.length).toBeGreaterThan(0);
+  for (const { record } of checks) expect(ids).toContain(record.gateRun);
+});
+
 it("returns only a by-source answer, counts before release and rejects every requested reason", async () => {
   const f = await fixture();
   const answer = await f.service.query(await f.request());

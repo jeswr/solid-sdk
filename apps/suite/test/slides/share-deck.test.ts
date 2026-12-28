@@ -41,7 +41,11 @@ const deckWith = (...patches: Partial<Slide>[]): Deck => ({
   ...newDeck("Deck"),
   slides: patches.map((patch, position) => ({ ...newSlide(`${position}`), position, ...patch })),
 });
-const session = { storageUrl: "https://pod.example/", webId: "https://pod.example/me" };
+const session = {
+  storageUrl: "https://pod.example/",
+  webId: "https://pod.example/me",
+  fetch: async () => new Response(null, { status: 404 }),
+};
 async function open(deck: Deck, onClose = vi.fn()) {
   fixtures.slides = {
     session,

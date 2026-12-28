@@ -58,7 +58,7 @@ describe("Contacts demo seed", () => {
       controller.getSnapshot().data.people.find((p) => p.data.name === "Pax Orchard")?.data,
     ).toMatchObject({
       organization: "Fictional Bookshop",
-      note: "A friend from Pod Manager.",
+      note: "A friend from the choir.",
       phones: ["tel:+442079460123"],
     });
     const repeated = await buildDemoSeed(1000);

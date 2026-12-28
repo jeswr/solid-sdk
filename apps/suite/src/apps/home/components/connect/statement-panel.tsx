@@ -249,23 +249,25 @@ export function StatementPanel({
       Your bank {(match.members?.length ?? 1) > 1 ? "statements" : "statement"}
     </h2>
   );
+  // The same element in every state, so that the heading keeps the focus it was given: a page that
+  // drops it sends somebody who listens to the page back to its top.
   if (loaded.state === "reading")
     return (
-      <div className="hm-connect-result">
+      <form className="hm-connect-result" noValidate>
         {title}
         <p role="status">Reading {file.name}…</p>
-      </div>
+      </form>
     );
   if (loaded.state === "failed")
     return (
-      <div className="hm-connect-result">
+      <form className="hm-connect-result" noValidate>
         {title}
         <p role="alert">{loaded.message}</p>
         {bankSelect}
         <button type="button" className="hm-connect-button hm-connect-secondary" onClick={onCancel}>
           Choose another file
         </button>
-      </div>
+      </form>
     );
   const { lib, files, placed, accounts } = loaded;
   const several = files.length > 1;

@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Brief 32 test 5: the record audit on synthetic ledgers.
 import { describe, expect, it } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { auditReleases, type ReleaseEvaluator } from "../src/mechanisms/record-audit.js";
@@ -61,6 +63,59 @@ const audit = (entries: readonly LedgerEntry[], evaluate: ReleaseEvaluator) =>
   auditReleases(entries, evaluate, { head: entries.at(-1) });
 
 describe("record audit", () => {
+  const pass = { ...check, agent: "urn:test:agent", gateRun: 1 };
+  const release = { ...go, agent: pass.agent, gateRun: 1, checks: [digestOf(pass)] };
+  const blocked = { ...pass, verdict: "ask-principal" };
+  it("only clears a numbered release with the complete passing checks of that run", async () => {
+    const report = await audit(ledger(decision("use"), pass, release), evaluate);
+    expect(report.judged[0]?.verdict).toBe("inside");
+  });
+  it("leaves out the checks of an earlier run that ended without a decision", async () => {
+    // An effect refused after its permit leaves such a run. The next release was then unclear.
+    const second = { ...release, gateRun: 2 };
+    const again = { ...pass, gateRun: 2 };
+    for (const open of [pass, blocked]) {
+      const rows = [decision("use"), open, decision("use"), again];
+      const cites = (...checks: object[]) => ({ ...second, checks: checks.map(digestOf) });
+      const report = await audit(ledger(...rows, cites(again)), evaluate);
+      expect(report.judged.at(-1)?.verdict).toBe("inside");
+      expect(report.outside).toEqual([]);
+      // It may not cite them as its own, or leave out a check of its own run.
+      expect((await audit(ledger(...rows, cites(open, again)), evaluate)).outside).toHaveLength(1);
+      // Nor may a failed check pass as an earlier run's after its own have begun.
+      const late = ledger(decision("use"), again, { ...pass, verdict: "fail" }, cites(again));
+      expect((await audit(late, evaluate)).outside).toHaveLength(1);
+      const reopened = ledger(
+        ...[decision("use"), pass, release, decision("use")],
+        ...[{ ...pass, verdict: "fail" }, again, cites(again)],
+      );
+      expect((await audit(reopened, evaluate)).outside).toHaveLength(1);
+      const failed = { ...again, verdict: "fail" };
+      const hidden = ledger(...rows, failed, cites(again));
+      expect((await audit(hidden, evaluate)).outside).toHaveLength(1);
+    }
+  });
+  it.each(
+    [
+      [blocked, { ...release, checks: [digestOf(blocked)] }],
+      [{ ...check, verdict: "fail" }, go],
+      [pass, { ...release, gateRun: 2 }],
+      [pass, { ...release, checks: [] }],
+      [pass, { ...release, checks: [digestOf(blocked)] }],
+      [pass, { ...release, agent: "urn:test:other" }],
+      [decision("use", { decider: "urn:test:other" }), pass, release],
+      [pass, release, decision("use"), check, go],
+      [pass, go],
+      [check, release],
+      [release],
+      [blocked, pass, release],
+      [pass, release, decision("use"), pass, release],
+      [pass, { ...release, outcome: "stop" }, decision("use"), pass, release],
+    ].map((rows) => ({ rows })),
+  )("cannot clear a release against conflicting gate evidence %#", async ({ rows }) => {
+    const result = await audit(ledger(decision("use"), ...rows), evaluate);
+    expect(result.judged.at(-1)?.verdict, JSON.stringify(rows)).toBe("indeterminate");
+  });
   it("judges an autonomous release inside the mandate", async () => {
     const report = await audit(ledger(decision("use"), check, go), evaluate);
     expect(report.chain).toBe("intact");

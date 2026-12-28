@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -9,7 +10,8 @@ import { SHARED_CONTEXT_PATH } from "./agent-layout.js";
 import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { MAX_CONTENT_BYTES, mediaType } from "./content.js";
-import { verifyContextAcl } from "./context-access.js";
+import { advertisesAcp, requireAcpPrivate, verifyContextAcl } from "./context-access.js";
+import { strongWriteEtag } from "./generic-mutation.js";
 import { MemoryNode, status } from "./memory-context.js";
 import {
   connectorHealthArea,
@@ -57,7 +59,15 @@ const documentUrl = (value: string) => {
  */
 export function contextTypeIndex(
   pod: PodPort,
-  protect?: (url: string, inherit: boolean) => Promise<void>,
+  setup?: {
+    create(
+      url: string,
+      body: Uint8Array,
+      type: string,
+      container: boolean,
+    ): Promise<{ etag?: string }>;
+    replacePointer(url: string, body: Uint8Array, ifMatch: string): Promise<{ etag?: string }>;
+  },
 ) {
   const profileUrl = documentUrl(pod.webId);
   const profileReadUrl =
@@ -179,7 +189,8 @@ export function contextTypeIndex(
     dataset: DatasetCore | Iterable<import("@rdfjs/types").Quad>,
     ifMatch: string,
   ) {
-    if (!protect || ifMatch === "*") throw new Error("Context registration requires a strong ETag");
+    if (!setup || !strongWriteEtag(ifMatch))
+      throw new Error("Context registration requires a strong ETag");
     // Register re-reads on conflicts. A foreign concurrent registration must stop setup.
     if (discovered && discovered !== new URL(SHARED_CONTEXT_PATH, pod.root).href)
       fail("ambiguous_registration");
@@ -195,12 +206,11 @@ export function contextTypeIndex(
     const saved = new Store([...dataset]);
     for (const term of publicPointers.get(url) ?? [])
       new MemoryNode(pod.webId, saved, df).terms(`${SOLID}publicTypeIndex`).add(term);
-    const result = await pod.write(
-      pointer(url),
-      encoder.encode(serializeBoundedTurtle(saved)),
-      "text/turtle",
-      { ifMatch },
-    );
+    const body = encoder.encode(serializeBoundedTurtle(saved));
+    const result =
+      url === profileUrl
+        ? await pod.write(pointer(url), body, "text/turtle", { ifMatch })
+        : await setup.replacePointer(pointer(url), body, ifMatch);
     return { url, etag: result.etag ?? null, created: false };
   }
   const storage: StorageClient = {
@@ -227,7 +237,7 @@ export function contextTypeIndex(
         // Linked preferences/indexes must be readable, including on 404. Only unlinked
         // conventional bootstrap destinations may be created by the registration client.
         if (
-          protect &&
+          setup &&
           !profile &&
           !preferences.has(url) &&
           !indexes.has(url) &&
@@ -252,7 +262,7 @@ export function contextTypeIndex(
       } catch {
         return fail("type_index_unreadable");
       }
-      if (protect && url === new URL("settings/prefs.ttl", pod.root).href) preferences.add(url);
+      if (setup && url === new URL("settings/prefs.ttl", pod.root).href) preferences.add(url);
       // The client may read documents again during a retry; reset per index observation.
       if (!profile && !preferences.has(url)) {
         matches = 0;
@@ -266,13 +276,12 @@ export function contextTypeIndex(
     },
     writeRdf: (url, dataset, opts) => write(url, dataset, opts.ifMatch),
     async create(parent, body, opts) {
-      if (!protect || !opts?.name) return unsupported();
+      if (!setup || !opts?.name) return unsupported();
       const url = requirePodScopedUrl(
         { podRoot: pod.root },
         new URL(encodeURIComponent(opts.name), parent).href +
           (opts.kind === "container" ? "/" : ""),
       );
-      await protect(url, opts.kind === "container");
       const bytes =
         body === null
           ? new Uint8Array()
@@ -281,9 +290,12 @@ export function contextTypeIndex(
             : body instanceof Uint8Array
               ? body
               : unsupported();
-      const result = await pod.write(url, bytes, opts.contentType ?? "text/turtle", {
-        ifNoneMatch: "*",
-      });
+      const result = await setup.create(
+        url,
+        bytes,
+        opts.contentType ?? "text/turtle",
+        opts.kind === "container",
+      );
       return { url, etag: result.etag ?? null, created: true };
     },
     async head(url) {
@@ -291,6 +303,7 @@ export function contextTypeIndex(
       // pod-type-index inspects every mutation destination's Link evidence for auxiliary
       // resources, so expose the port's governing associations as storage-client links.
       const metadata = target === pod.root || pod.head ? await pod.head?.(target) : undefined;
+      if (metadata?.aclError) throw new Error("acl_unverifiable");
       const links = new Map<string, { target: string; params: Record<string, string> }[]>();
       const add = (rel: string, value: string) =>
         links.set(rel, [...(links.get(rel) ?? []), { target: value, params: {} }]);
@@ -306,9 +319,16 @@ export function contextTypeIndex(
       if (target === pod.root) {
         // Bootstrap must retain the Type Index client's root Write+Control precondition.
         const user = parseWacAllow(metadata?.wacAllow ?? "")?.user ?? [];
+        // Servers with ACP may send no such header. There the rules must give the root to the
+        // owner alone; whether this session may write to it, the server decides.
+        const proven = !!metadata && metadata.wacAllow === undefined && advertisesAcp(metadata);
+        if (proven) await requireAcpPrivate(pod, target);
         return {
           ...observed,
-          allow: { write: user.includes("write"), control: user.includes("control") },
+          allow: {
+            write: proven || user.includes("write"),
+            control: proven || user.includes("control"),
+          },
         } as unknown as Awaited<ReturnType<StorageClient["head"]>>;
       }
       try {

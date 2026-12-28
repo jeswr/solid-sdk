@@ -10,6 +10,7 @@ test("public parser, errors, fixture and cache entry points load", () => {
     "LinkHeaderOverflowError",
     "capabilities",
     "deriveFeatures",
+    "discoverStorage",
     "encodesPlainCharacter",
     "isAmbiguousResourceTarget",
     "isAuxiliaryResourceTarget",

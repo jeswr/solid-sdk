@@ -950,10 +950,10 @@ it("names every inbox item behind a row, so a dismissal can be keyed by them", a
   ]);
   const found = await client.invitations();
   expect(found.invitations.map((row) => row.room)).toEqual([room, far]);
-  expect(found.notifications).toEqual({
-    [room]: [`${INBOX}0.ttl`, `${INBOX}1.ttl`],
-    [far]: [`${INBOX}2.ttl`],
-  });
+  // In the order in which they were read, which says nothing.
+  expect(found.notifications?.[room]?.toSorted()).toEqual([`${INBOX}0.ttl`, `${INBOX}1.ttl`]);
+  expect(found.notifications?.[far]).toEqual([`${INBOX}2.ttl`]);
+  expect(Object.keys(found.notifications ?? {})).toHaveLength(2);
 });
 // AUTHORED-BY Claude Opus 5.6
 it("never delivers an invitation into the sender's own storage", async () => {

@@ -180,7 +180,7 @@ export function bookingName(item: ReservationInput): string {
     case "RentalCarReservation":
       return item.provider ? `Hire car from ${item.provider}` : "Hire car";
     default:
-      return item.provider ?? "Event";
+      return item.provider ?? "Activity";
   }
 }
 /**

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
@@ -14,6 +15,7 @@ import { useOptionalAccounts } from "../session/accounts-context";
 /** A salted hash of the owning account id, or "" when signed out; never the id itself. */
 const PAGES_OWNER_KEY = "suite.sw.pages-owner";
 const PAGES_SALT_KEY = "suite.sw.pages-salt";
+const PAGES_CLEARED_KEY = "suite.sw.pages-cleared";
 
 const enabled = () =>
   process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
@@ -33,12 +35,31 @@ export function registerServiceWorker(): void {
 let tabOwner: string | undefined;
 /** Bumped by each reconcile, so a slower, superseded switch never records its owner last. */
 let reconcileGeneration = 0;
+/** A request can spend the whole first visit waiting for the worker to install. */
+let pageGeneration = 0;
+/** Visits made while we identify the account belong after its initial cleanup. */
+let checking: Set<string> | undefined;
+/** Another tab may have cleared copies without changing the account. */
+function lastClear() {
+  try {
+    return localStorage.getItem(PAGES_CLEARED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function stillCurrent() {
+  const generation = pageGeneration;
+  const cleared = lastClear();
+  return () => generation === pageGeneration && cleared === lastClear();
+}
 
 /**
  * False when another tab has since made a different account the owner. This tab may still hold
  * its account in memory, and its visited paths must not join the other account's pages.
  */
 function ownsRememberedPages(): boolean {
+  if (tabOwner === "") return false;
   if (tabOwner === undefined) return true;
   try {
     const recorded = localStorage.getItem(PAGES_OWNER_KEY);
@@ -50,10 +71,56 @@ function ownsRememberedPages(): boolean {
 
 /** Ask the worker to keep a copy of this page (its HTML and assets) for offline use. */
 export function rememberPage(path: string): void {
-  if (!enabled() || !ownsRememberedPages()) return;
-  void navigator.serviceWorker.ready.then((registration) =>
-    registration.active?.postMessage({ type: REMEMBER_PAGE, path }),
-  );
+  if (!enabled()) return;
+  if (checking) {
+    checking.add(path);
+    return;
+  }
+  if (!ownsRememberedPages()) return;
+  const current = stillCurrent();
+  void navigator.serviceWorker.ready.then((registration) => {
+    if (current() && ownsRememberedPages())
+      registration.active?.postMessage({ type: REMEMBER_PAGE, path });
+  });
+}
+
+/** An old worker may still control this page and never answer. The caller also deletes directly. */
+async function forgetInController(worker: ServiceWorker): Promise<void> {
+  const { port1, port2 } = new MessageChannel();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve) => {
+      timeout = setTimeout(resolve, 2_000);
+      port1.onmessage = () => resolve();
+      worker.postMessage({ type: FORGET_PAGES }, [port2]);
+    });
+  } finally {
+    clearTimeout(timeout);
+    port1.close();
+  }
+}
+
+/** Cancel requests waiting here and writes already running in any version of the worker. */
+export async function forgetPendingPages(): Promise<void> {
+  ++pageGeneration;
+  if (!globalThis.navigator?.serviceWorker) return;
+  try {
+    localStorage.setItem(PAGES_CLEARED_KEY, randomToken());
+  } catch {
+    /* Blocked storage: pageGeneration still cancels requests in this tab. */
+  }
+  const workers = navigator.serviceWorker;
+  const controller = workers.controller;
+  const clearing = controller && forgetInController(controller).catch(() => {});
+  try {
+    const registration = await workers.getRegistration();
+    for (const worker of [registration?.installing, registration?.waiting, registration?.active]) {
+      if (worker && worker !== controller) worker.postMessage({ type: FORGET_PAGES });
+    }
+  } catch {
+    /* If there is no registration we can still delete the caches directly. */
+  }
+  await clearing;
 }
 
 /**
@@ -64,13 +131,7 @@ export function rememberPage(path: string): void {
 export async function clearRememberedPages(
   cacheStorage: Pick<CacheStorage, "keys" | "delete"> | undefined = globalThis.caches,
 ): Promise<void> {
-  try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    for (const worker of [registration?.installing, registration?.waiting, registration?.active])
-      worker?.postMessage({ type: FORGET_PAGES });
-  } catch {
-    /* No worker to tell; the caches are cleared below. */
-  }
+  await forgetPendingPages();
   if (!cacheStorage) return;
   try {
     const names = await cacheStorage.keys();
@@ -135,6 +196,9 @@ export async function reconcileRememberedPages(
 ): Promise<boolean> {
   const generation = ++reconcileGeneration;
   const superseded = () => generation !== reconcileGeneration;
+  const visits = new Set<string>();
+  checking = visits;
+  const before = stillCurrent();
   let previous: string | null = null;
   try {
     previous = storage?.getItem(PAGES_OWNER_KEY) ?? null;
@@ -144,21 +208,33 @@ export async function reconcileRememberedPages(
   const owner = await ownerToken(activeId, storage);
   // A later switch owns the outcome; this one must not claim or record a stale account.
   if (superseded()) return false;
-  if (previous === owner) {
-    tabOwner = owner;
-    return false;
-  }
-  await clearRememberedPages(cacheStorage);
-  if (superseded()) return true;
-  try {
-    storage?.setItem(PAGES_OWNER_KEY, owner);
-  } catch {
-    /* Blocked storage: cleared on every load, which is only slower. */
+  // A late download or page effect must not refill a signed-out tab during deletion.
+  if (!owner) tabOwner = "";
+  // On a first sign-in the new tab has no owner to save a visit for until deletion ends.
+  if (tabOwner) checking = undefined;
+  // The visits survive only this account's own cleanup. A clear here or in a
+  // different tab, either side of that cleanup, must still cancel them.
+  const keep = before();
+  if (previous !== owner) {
+    const clearing = clearRememberedPages(cacheStorage);
+    const during = stillCurrent();
+    await clearing;
+    if (superseded()) return true;
+    if (!during()) visits.clear();
+    try {
+      // Another tab may have finished a switch or signed out during the check.
+      if ((storage?.getItem(PAGES_OWNER_KEY) ?? null) === previous)
+        storage?.setItem(PAGES_OWNER_KEY, owner);
+    } catch {
+      /* Blocked storage: cleared on every load, which is only slower. */
+    }
   }
   // Claimed only once the caches are cleared and the owner recorded, so a page remembered during
   // the switch is neither dropped as foreign nor kept under the old owner.
   tabOwner = owner;
-  return true;
+  checking = undefined;
+  if (keep && owner) for (const path of visits) rememberPage(path);
+  return previous !== owner;
 }
 
 /** The active account id as persisted by the accounts store, read without React context. */

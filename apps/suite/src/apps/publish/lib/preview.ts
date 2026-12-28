@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** The site as readers would see it, made from what is on this device. */
 import {
   isSlug,
+  type LookData,
   type PageData,
   renderIndex,
   renderPage,
@@ -31,12 +33,12 @@ export function previewPages(
   return pages.length ? pages.map((page) => asPublished(working(page))) : EXAMPLE;
 }
 export function previewHtml(
-  data: SiteData,
+  { look, ...data }: SiteData & { look?: LookData | undefined },
   publicUrl: string,
   pages: readonly PageData[],
   slug?: string,
 ): string {
-  const site = { ...data, publicUrl };
+  const site = { ...data, publicUrl, ...(look && { look }) };
   const page = slug === undefined ? undefined : pages.find((entry) => entry.slug === slug);
   return page ? renderPage(site, page, pages) : renderIndex(site, pages, pages);
 }
@@ -61,7 +63,7 @@ export function previewTarget(href: string, publicUrl: string): PreviewTarget {
     const slug = path.replace(/\/(?:index\.html)?$/, "");
     return isSlug(slug) ? { kind: "page", slug } : { kind: "none" };
   }
-  return /^(?:https?|mailto):$/.test(url.protocol)
+  return /^(?:https?|mailto|tel):$/.test(url.protocol)
     ? { kind: "away", url: url.href }
     : { kind: "none" };
 }

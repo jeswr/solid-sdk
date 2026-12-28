@@ -4,6 +4,7 @@ import { getOrientationTransform } from "../library/orientation";
 import { turnedBy, turnFrom } from "../library/turn";
 import { type ImageEncoder, readExif, type ThumbnailPlan } from "../model";
 import { stripVideoLocation } from "../model/mp4";
+import { encodeCanvas, encodeThumbnail } from "./encode-canvas";
 import { fileOrientation } from "./file-orientation";
 import { readMovieInWorker } from "./movie";
 import { videoDimensions, videoThumbnail } from "./video";
@@ -15,7 +16,8 @@ import { videoDimensions, videoThumbnail } from "./video";
 async function decode(blob: Blob) {
   return createImageBitmap(blob, { imageOrientation: "from-image" });
 }
-async function render(blob: Blob, plan?: ThumbnailPlan, type = "image/webp", quality = 0.8) {
+/** A thumbnail by its plan, or without one the whole picture again as a file of its own type. */
+async function render(blob: Blob, plan?: ThumbnailPlan) {
   // Only what the person turned since is left to apply.
   const turn = plan ? turnFrom(await fileOrientation(blob), plan.orientation) : 0;
   const bitmap = await decode(blob);
@@ -37,17 +39,9 @@ async function render(blob: Blob, plan?: ThumbnailPlan, type = "image/webp", qua
     context.scale(width / transform.width, height / transform.height);
     context.transform(...transform.matrix);
     context.drawImage(bitmap, 0, 0);
-    const encoded =
-      canvas instanceof HTMLCanvasElement
-        ? await new Promise<Blob>((resolve, reject) =>
-            canvas.toBlob(
-              (value) => (value ? resolve(value) : reject(new Error("Image encoding failed"))),
-              type,
-              quality,
-            ),
-          )
-        : await canvas.convertToBlob({ type, quality });
-    if (encoded.type !== type) throw new Error("This browser cannot encode this image format");
+    if (plan) return await encodeThumbnail(canvas);
+    const encoded = await encodeCanvas(canvas, blob.type);
+    if (encoded.type !== blob.type) throw new Error("This browser cannot encode this image format");
     return encoded;
   } finally {
     bitmap.close();
@@ -84,6 +78,10 @@ function orientationTiff(orientation: number) {
     0,
   ]);
 }
+/** One part of bytes: Firefox can't recognise a picture whose file starts with a very short part. */
+async function joined(parts: BlobPart[], type: string) {
+  return new Blob([await new Blob(parts).arrayBuffer()], { type });
+}
 /** Walk every JPEG scan, preserving entropy bytes and removing inter-scan metadata too. */
 async function stripJpeg(original: Blob) {
   const buffer = await original.arrayBuffer();
@@ -108,7 +106,7 @@ async function stripJpeg(original: Blob) {
     }
     if (marker === 217) {
       parts.push(bytes.slice(start, offset));
-      return new Blob(parts, { type: "image/jpeg" });
+      return joined(parts, "image/jpeg");
     }
     if (marker === undefined || offset + 2 > bytes.length) throw new Error("Invalid JPEG segment");
     const length = ((bytes[offset] as number) << 8) | (bytes[offset + 1] as number);
@@ -191,7 +189,7 @@ async function stripWebp(original: Blob) {
     4 + chunks.reduce((sum, chunk) => sum + chunk.length, 0),
     true,
   );
-  return new Blob([header, ...chunks], { type: "image/webp" });
+  return joined([header, ...chunks], "image/webp");
 }
 export class LocationStripError extends Error {}
 /** Canvas captures only one APNG frame. Refuse stripping before any upload. */
@@ -236,14 +234,16 @@ export const browserEncoder: ImageEncoder = {
     // PNG encoding is lossless and drops ancillary metadata. Reject other formats
     // instead of silently uploading location or changing their media type.
     if (original.type !== "image/png")
-      throw new Error(
-        "Turn off Strip location for this image format, or upload a JPEG, PNG or WebP",
+      throw new LocationStripError(
+        "Location can't be removed from this format here. Turn off “Remove location from uploads”, then try again.",
       );
     const buffer = await original.arrayBuffer();
     assertStaticPng(buffer);
     const exif = await readExif(buffer);
     if ((exif.orientation ?? 1) !== 1)
-      throw new Error("Convert this oriented image to JPEG before stripping location");
-    return render(original, undefined, original.type);
+      throw new LocationStripError(
+        "Location can't be removed from this turned PNG here. Save it as a JPEG, or turn off “Remove location from uploads”, then try again.",
+      );
+    return render(original);
   },
 };

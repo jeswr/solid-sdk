@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { NS } from "@jeswr/suite-vocab";
 import {
   LiteralAs,
@@ -50,6 +51,17 @@ export function validateBudget(month: string, assignments: readonly Allocation[]
   for (const row of assignments) iri(row.categoryId);
 }
 
+/** The same category and MonetaryAmount are used for assignments and targets. */
+export function readAllocation(document: MoneyDocument, node: BudgetNode): Allocation {
+  if (node.budgetCategory === undefined) throw new TypeError("Missing budget category");
+  const value = document.money(node);
+  // RDF decimal producers may retain insignificant trailing zeros.
+  const decimal = value.amount.includes(".")
+    ? value.amount.replace(/0+$/, "").replace(/\.$/, "")
+    : value.amount;
+  return { categoryId: iri(node.budgetCategory), amount: parseMoney(value.currency, decimal) };
+}
+
 export function readBudget(document: MoneyDocument, url: string, month: string): Allocation[] {
   validateBudget(month, []);
   const roots = document.nodes(BUDGET.type);
@@ -57,18 +69,26 @@ export function readBudget(document: MoneyDocument, url: string, month: string):
   const root = nodeOf(document, `${iri(url)}#budget`);
   if (roots.length !== 1 || roots[0]?.value !== root.value || root.month !== month)
     throw new TypeError("Invalid monthly budget record");
-  const assignments = [...root.assignments].map((id) => {
-    const assignment = nodeOf(document, id);
-    if (assignment.budgetCategory === undefined) throw new TypeError("Missing budget category");
-    const value = document.money(assignment);
-    // RDF decimal producers may retain insignificant trailing zeros.
-    const decimal = value.amount.includes(".")
-      ? value.amount.replace(/0+$/, "").replace(/\.$/, "")
-      : value.amount;
-    return { categoryId: assignment.budgetCategory, amount: parseMoney(value.currency, decimal) };
-  });
+  const assignments = [...root.assignments].map((id) =>
+    readAllocation(document, nodeOf(document, id)),
+  );
   validateBudget(month, assignments);
   return assignments;
+}
+
+/** Takes out what a category was given when that is nothing. */
+export function dropEmptyAssignments(document: MoneyDocument, url: string, categoryId: string) {
+  const root = nodeOf(document, `${url}#budget`);
+  const empty = [...root.assignments].filter((id) => {
+    const row = readAllocation(document, nodeOf(document, id));
+    return row.categoryId === categoryId && row.amount.minor === 0;
+  });
+  for (const id of empty) {
+    root.assignments.delete(id);
+    const { amountNode } = nodeOf(document, id);
+    for (const subject of [amountNode, DataFactory.namedNode(id)])
+      for (const quad of [...document.dataset.match(subject)]) document.dataset.delete(quad);
+  }
 }
 
 /** Upsert by category/currency, retaining existing node identities and unmentioned memberships. */

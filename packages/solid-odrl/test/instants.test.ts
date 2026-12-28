@@ -210,14 +210,8 @@ describe("a value that is not an instant satisfies nothing", () => {
   it.each(Unreadable)("as a boundary: %s", (_name, boundary) => {
     const operators = [...SCALAR_OPERATORS, ...SET_OPERATORS];
     const asserted = "2026-06-16T09:00:00Z";
-    // The set operators are vacuous over an empty set, whatever its type.
-    const vacuous = Array.isArray(boundary) ? ["isNoneOf", "isAllOf"] : [];
-    expect(operators.filter((operator) => satisfied(asserted, operator, boundary))).toEqual(
-      vacuous,
-    );
-    expect(operators.filter((operator) => satisfied(undefined, operator, boundary))).toEqual(
-      vacuous,
-    );
+    expect(operators.filter((operator) => satisfied(asserted, operator, boundary))).toEqual([]);
+    expect(operators.filter((operator) => satisfied(undefined, operator, boundary))).toEqual([]);
   });
 
   it.each(
@@ -245,7 +239,12 @@ describe("a value that is not an instant satisfies nothing", () => {
     expect(satisfied([now, "nonsense"], "isAllOf", [now])).toBe(true);
   });
 
-  const decide = (type: "permission" | "prohibition", boundary: Operand, dateTime?: string) => {
+  const decide = (
+    type: "permission" | "prohibition",
+    boundary: Operand,
+    dateTime?: string,
+    conflict: "perm" | "prohibit" = "prohibit",
+  ) => {
     const open: OdrlRule = { type: "permission", action: "read", target: RES };
     const timed = (operator: "lteq" | "gteq"): OdrlRule => ({
       type,
@@ -258,7 +257,7 @@ describe("a value that is not an instant satisfies nothing", () => {
         evaluate(
           type === "permission"
             ? { id: "p", permissions: [timed(operator)] }
-            : { id: "p", conflict: "perm", permissions: [open], prohibitions: [timed(operator)] },
+            : { id: "p", conflict, permissions: [open], prohibitions: [timed(operator)] },
           { action: "read", target: RES, ...(dateTime && { attributes: { dateTime } }) },
           { now: NOW },
         ).decision,
@@ -280,8 +279,10 @@ describe("a value that is not an instant satisfies nothing", () => {
   it("denies when an unreadable time leaves a prohibition undecided", () => {
     expect(decide("prohibition", "not a date")).toEqual(["deny", "deny"]);
     expect(decide("prohibition", "2026-12-31T00:00:00Z", "soon")).toEqual(["deny", "deny"]);
-    // A readable time decides the prohibition as before.
-    expect(decide("prohibition", "2026-06-01T00:00:00Z")).toEqual(["permit", "permit"]);
+    // A readable time decides the prohibition.
+    expect(decide("prohibition", "2026-06-01T00:00:00Z")).toEqual(["permit", "deny"]);
+    // A permission that wins every conflict wins whether or not the prohibition applies.
+    expect(decide("prohibition", "not a date", undefined, "perm")).toEqual(["permit", "permit"]);
   });
 
   it("does not deny when another constraint rules the prohibition out", () => {

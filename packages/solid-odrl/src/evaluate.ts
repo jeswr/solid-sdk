@@ -13,8 +13,15 @@
 //     equals the requested target (or the rule has no target), its assignee equals
 //     the requesting agent (or the rule has no assignee), AND every one of its
 //     constraints is SATISFIED by the request context. A constraint whose
-//     left-operand value is not supplied by the context is UNSATISFIED
-//     (fail-closed) — so a constrained permission does not silently grant.
+//     left-operand value is not supplied by the context, or cannot be compared
+//     with the right operand, never satisfies a permission or a duty.
+//   - A PROHIBITION also matches a requested action that covers the prohibited
+//     one (a write request includes appending). Where such a prohibition tests a
+//     value that is missing or cannot be compared, nobody can say it does not
+//     apply, so the request is denied. The one exception is a policy whose
+//     `odrl:perm` strategy lets a matching permission win either way.
+//   - Every element of a multi-valued request value must satisfy a permission's
+//     constraint; one element is enough for a prohibition's.
 //   - If a matching PROHIBITION exists and no matching permission → deny.
 //   - If a matching PERMISSION exists and no matching prohibition → permit (with
 //     any duties reported; gated only if `requireDuties`).
@@ -28,9 +35,8 @@
 //                  caller fall through to a less-safe default; deny is fail-closed).
 //   - If NEITHER matches → notApplicable (the policy says nothing about this
 //     request; the caller decides the default — typically deny for usage control).
-//   - An otherwise applicable prohibition with indeterminate recipient membership, or
-//     with a dateTime that is not an instant, denies before conflict resolution. Only
-//     confirmed nonmembership or a readable time outside the constraint (or another
+//   - An otherwise applicable prohibition with indeterminate recipient membership
+//     denies before conflict resolution. Only confirmed nonmembership (or another
 //     unsatisfied conjunct) can rule it out; unavailable evidence cannot grant.
 
 import { safeIri } from "@jeswr/rdf-serialize";
@@ -89,8 +95,9 @@ function evaluateStandard(
   const matchedPermissionRules = matchingPermissions(policy, request, { ...options, now });
   const prohibitionMatches = effectiveProhibitions.map((rule) => ({
     rule,
-    status: ruleMatchStatus(rule, request, now, options),
+    status: ruleMatchStatus(rule, request, now, options, "prohibition"),
   }));
+  const statuses = prohibitionMatches.map(({ status }) => status);
   const matchedProhibitionRules = prohibitionMatches
     .filter(({ status }) => status === true)
     .map(({ rule }) => rule);
@@ -107,10 +114,15 @@ function evaluateStandard(
   const duties = collectDuties(policy, matchedPermissionRules, request, now, options);
 
   // --- resolve the decision -------------------------------------------------
-  if (prohibitionMatches.some(({ status }) => status === undefined)) {
+  if (
+    statuses.includes(undefined) ||
+    (statuses.includes("unsupplied") && !(hasPermit && policy.conflict === "perm"))
+  ) {
     return result(
       "deny",
-      "A potentially applicable prohibition has indeterminate recipient membership or an unreadable dateTime; denying (fail-closed).",
+      statuses.includes(undefined)
+        ? "A potentially applicable prohibition has indeterminate recipient membership or a constraint that cannot be read; denying (fail-closed)."
+        : "A potentially applicable prohibition tests a value the request does not supply in a comparable form; denying (fail-closed).",
       matchedPermissions,
       matchedProhibitions,
       [],
@@ -202,7 +214,30 @@ export function matchingPermissions(
   const now = options.now ?? new Date();
   return (policy.permissions ?? [])
     .map((r) => effectiveRule(r, policy))
-    .filter((r) => ruleMatchStatus(r, request, now, options) === true);
+    .filter((r) => ruleMatchStatus(r, request, now, options, "permission") === true);
+}
+
+/**
+ * Whether a prohibition of `policy` might apply to `request` but cannot be decided
+ * from the values supplied. Internal to the package: the delegation walker denies
+ * on this whatever the policy's own conflict strategy says.
+ */
+export function hasUndecidedProhibition(
+  policy: OdrlPolicy,
+  request: RequestContext,
+  options: EvaluateOptions = {},
+): boolean {
+  const now = options.now ?? new Date();
+  return (policy.prohibitions ?? []).some((rule) => {
+    const status = ruleMatchStatus(
+      effectiveRule(rule, policy),
+      request,
+      now,
+      options,
+      "prohibition",
+    );
+    return typeof status !== "boolean";
+  });
 }
 
 /** Decide a permit (honour `requireDuties`: an unfulfilled required duty → deny). */
@@ -278,17 +313,28 @@ function toDecisionRule(rule: OdrlRule, type: "permission" | "prohibition"): Dec
   };
 }
 
+/** Which way an unclear constraint must err: a permission is withheld, a prohibition applies. */
+export type RuleSide = "permission" | "prohibition";
+
 /**
- * Does `rule` apply to `request`? `undefined` preserves an indeterminate constraint.
- * A confirmed false conjunct rules out the rule regardless of constraint order.
+ * Whether a constraint (or a whole rule) holds. `undefined` is unavailable membership
+ * evidence or a constraint that could not be read; `"unsupplied"` is a request value
+ * that is missing or not comparable with the right operand.
+ */
+export type MatchStatus = boolean | "unsupplied" | undefined;
+
+/**
+ * Does `rule` apply to `request`? A confirmed false conjunct rules out the rule
+ * regardless of constraint order; otherwise an undecided conjunct leaves it undecided.
  */
 function ruleMatchStatus(
   rule: OdrlRule,
   request: RequestContext,
   now: Date,
   options: EvaluateOptions,
-): boolean | undefined {
-  if (!actionApplies(rule.action, request.action)) {
+  side: RuleSide,
+): MatchStatus {
+  if (!actionApplies(rule.action, request.action, side)) {
     return false;
   }
   // A rule with a target only applies to that target; a rule with no target is
@@ -300,24 +346,28 @@ function ruleMatchStatus(
   if (rule.assignee !== undefined && rule.assignee !== request.agent) {
     return false;
   }
-  // ALL constraints must be satisfied (fail-closed on a missing context value).
-  let status: boolean | undefined = true;
-  for (const c of rule.constraints ?? []) {
-    const constraint = constraintStatus(c, request, now, options);
-    if (constraint === false) {
-      return false;
-    }
-    if (constraint === undefined) {
-      status = undefined;
-    }
-  }
-  return status;
+  const statuses = (rule.constraints ?? []).map((c) =>
+    constraintStatus(c, request, now, options, side),
+  );
+  if (statuses.includes(false)) return false;
+  if (statuses.includes(undefined)) return undefined;
+  return statuses.includes("unsupplied") ? "unsupplied" : true;
 }
 
-/** Does the rule's action concept cover the requested action (odrl:use umbrella)? */
-function actionApplies(ruleAction: OdrlAction, requested: OdrlActionName): boolean {
-  // The rule's action applies if it is the requested action, or the umbrella `use`.
-  return ACTION_IMPLIED_BY[requested].has(ruleAction as OdrlActionName);
+/**
+ * Does the rule's action concept cover the requested action (odrl:use umbrella)? A
+ * prohibition also applies when the requested action covers the prohibited one, unless the
+ * request is for `use` itself: that names no single operation, and "use this, but do not
+ * distribute it" is a policy that permits use. Distributing is its own request.
+ */
+function actionApplies(ruleAction: OdrlAction, requested: OdrlActionName, side: RuleSide): boolean {
+  if (ACTION_IMPLIED_BY[requested].has(ruleAction as OdrlActionName)) return true;
+  return (
+    side === "prohibition" &&
+    requested !== "use" &&
+    Object.hasOwn(ACTION_IMPLIED_BY, ruleAction) &&
+    ACTION_IMPLIED_BY[ruleAction as OdrlActionName].has(requested)
+  );
 }
 
 /**
@@ -376,8 +426,10 @@ function toActiveDuty(
 }
 
 /**
- * Is a single constraint satisfied by the request context? Fail-closed: a
- * constraint whose left-operand value the context does not supply is UNSATISFIED.
+ * Is a single constraint of a permission or duty satisfied by the request context?
+ * Fail-closed: a constraint whose left-operand value the context does not supply, or
+ * supplies in a form that cannot be compared, is UNSATISFIED. Every element of a
+ * multi-valued request value must satisfy it.
  */
 export function constraintSatisfied(
   c: OdrlConstraint,
@@ -385,16 +437,17 @@ export function constraintSatisfied(
   now: Date,
   options: EvaluateOptions = {},
 ): boolean {
-  return constraintStatus(c, request, now, options) === true;
+  return constraintStatus(c, request, now, options, "permission") === true;
 }
 
-/** Internal tri-state result: unavailable membership and unreadable times are indeterminate. */
-function constraintStatus(
+/** {@link constraintSatisfied} for either kind of rule. Internal to the package. */
+export function constraintStatus(
   c: OdrlConstraint,
   request: RequestContext,
   now: Date,
   options: EvaluateOptions,
-): boolean | undefined {
+  side: RuleSide,
+): MatchStatus {
   const supplied = requestValueFor(c, request, now);
   if (c.operator === "isPartOf") {
     // ODRL 2.2 IM §2.5 / Vocabulary PartyCollection: this surface supports
@@ -416,17 +469,15 @@ function constraintStatus(
       return undefined;
     }
   }
-  if (supplied === undefined) {
-    return false; // fail-closed: no context value → not satisfied.
-  }
-  return compare(supplied, c, c.operator);
+  if (supplied === undefined) return "unsupplied";
+  return compare(supplied, c, side);
 }
 
 /**
  * The request value for a constraint's left-operand. `dateTime` falls back to the
  * injected `now` when the context does not assert one (so a time-window constraint
  * evaluates against the evaluation instant); every other left-operand must be
- * supplied explicitly in `request.attributes` (else `undefined` → fail-closed).
+ * supplied explicitly in `request.attributes` (else `undefined`).
  */
 function requestValueFor(
   c: OdrlConstraint,
@@ -435,8 +486,7 @@ function requestValueFor(
 ): string | number | ReadonlyArray<string | number> | undefined {
   const fromAttrs = request.attributes?.[c.leftOperand];
   if (fromAttrs !== undefined) {
-    // A boolean attribute is a duty-discharge flag, not a constraint operand —
-    // ignore it for constraint evaluation (fail-closed: undefined → unsatisfied).
+    // A boolean attribute is a duty-discharge flag, not a constraint operand.
     if (typeof fromAttrs === "boolean") {
       return undefined;
     }
@@ -448,81 +498,91 @@ function requestValueFor(
   return undefined;
 }
 
+/** `some` over three-valued results: a definite `true` decides, else an undecided one. */
+function anyHolds(results: readonly MatchStatus[]): MatchStatus {
+  if (results.includes(true)) return true;
+  return results.includes("unsupplied") ? "unsupplied" : false;
+}
+
+/** `every` over three-valued results: a definite `false` decides, else an undecided one. */
+function allHold(results: readonly MatchStatus[]): MatchStatus {
+  if (results.includes(false)) return false;
+  return results.includes("unsupplied") ? "unsupplied" : true;
+}
+
+function not(status: MatchStatus): MatchStatus {
+  return typeof status === "boolean" ? !status : status;
+}
+
 /**
- * Apply the operator between the request value and the constraint right-operand.
- * `undefined` when a temporal value that is not an instant leaves the result undecided.
+ * Apply the constraint's operator. A permission takes the reading in which every
+ * request value complies, a prohibition the one in which any request value is caught.
  */
 function compare(
   requestValue: string | number | ReadonlyArray<string | number>,
   c: OdrlConstraint,
-  operator: string,
-): boolean | undefined {
-  const rights = Array.isArray(c.rightOperand) ? c.rightOperand : [c.rightOperand];
-  // The ordering / equality operators are SCALAR — reduce an array request value
-  // to its first element (a multi-valued request asserted against `eq`/`gt`/… uses
-  // the first value; set membership uses the set operators below).
-  const scalar = (Array.isArray(requestValue) ? requestValue[0] : requestValue) as string | number;
-  const right0 = rights[0] as string | number;
-  const ordered = (holds: (order: number) => boolean): boolean | undefined => {
-    const order = compareScalars(scalar, right0, c);
-    return order === undefined ? undefined : holds(order);
+  side: RuleSide,
+): MatchStatus {
+  const values = asArray(requestValue);
+  const rights = asArray(c.rightOperand);
+  // Nothing to compare: `every` over an empty list would hold for any request.
+  if (values.length === 0 || rights.length === 0) return "unsupplied";
+  const over = side === "permission" ? allHold : anyHolds;
+  const equal = (a: string | number, b: string | number): MatchStatus => {
+    const order = compareTyped(a, b, c);
+    return order === undefined ? "unsupplied" : order === 0;
   };
 
-  switch (operator) {
-    case "eq":
-      return scalarsEqual(scalar, right0, c);
-    case "neq":
-      return not(scalarsEqual(scalar, right0, c));
-    case "gt":
-      return ordered((order) => order > 0);
-    case "gteq":
-      return ordered((order) => order >= 0);
-    case "lt":
-      return ordered((order) => order < 0);
-    case "lteq":
-      return ordered((order) => order <= 0);
+  switch (c.operator) {
     case "isAnyOf":
-      return any(asArray(requestValue), (rv) => any(rights, (r) => scalarsEqual(rv, r, c)));
+      return over(values.map((v) => anyHolds(rights.map((r) => equal(v, r)))));
     case "isNoneOf":
-      return not(any(asArray(requestValue), (rv) => any(rights, (r) => scalarsEqual(rv, r, c))));
-    case "isAllOf": {
+      return over(values.map((v) => allHold(rights.map((r) => not(equal(v, r))))));
+    case "isAllOf":
       // Every right-operand must be present in the request value set.
-      const rvSet = asArray(requestValue);
-      return not(any(rights, (r) => not(any(rvSet, (rv) => scalarsEqual(rv, r, c)))));
-    }
+      return allHold(rights.map((r) => anyHolds(values.map((v) => equal(v, r)))));
+  }
+
+  // The equality and ordering operators take ONE value on each side.
+  const [right] = rights;
+  if (right === undefined || rights.length !== 1) return "unsupplied";
+  if (side === "permission" && values.length !== 1) return "unsupplied";
+  return over(
+    values.map((v) => {
+      switch (c.operator) {
+        case "eq":
+          return equal(v, right);
+        case "neq":
+          return not(equal(v, right));
+        default:
+          return ordered(c.operator, compareOrdered(v, right, c));
+      }
+    }),
+  );
+}
+
+/** Apply an ordering operator to a 3-way compare (`undefined` = not comparable). */
+function ordered(operator: string, order: number | undefined): MatchStatus {
+  if (order === undefined) return "unsupplied";
+  switch (operator) {
+    case "gt":
+      return order > 0;
+    case "gteq":
+      return order >= 0;
+    case "lt":
+      return order < 0;
+    case "lteq":
+      return order <= 0;
     default:
-      return false;
+      return "unsupplied";
   }
 }
 
-/** Three-valued negation and disjunction: an undecided member decides nothing. */
-function not(value: boolean | undefined): boolean | undefined {
-  return value === undefined ? undefined : !value;
-}
-
-function any<T>(
-  values: readonly T[],
-  test: (value: T) => boolean | undefined,
-): boolean | undefined {
-  const results = values.map(test);
-  return results.includes(true) || (results.includes(undefined) ? undefined : false);
-}
-
-/** Coerce a scalar-or-array to an array (for set operators). */
+/** Coerce a scalar-or-array to an array. */
 function asArray(
   v: string | number | ReadonlyArray<string | number>,
 ): ReadonlyArray<string | number> {
   return Array.isArray(v) ? v : [v as string | number];
-}
-
-/** Equality with type-aware coercion (numeric / temporal / lexical). */
-function scalarsEqual(
-  a: string | number,
-  b: string | number,
-  c: OdrlConstraint,
-): boolean | undefined {
-  const order = compareScalars(a, b, c);
-  return order === undefined ? undefined : order === 0;
 }
 
 /** A 3-way sign compare (-1, 0, +1) over already-typed, comparable primitives. */
@@ -530,25 +590,76 @@ function cmp3<T extends string | number>(a: T, b: T): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/** Whether the constraint compares instants (by its left operand or its datatype). */
+function isTemporal(c: OdrlConstraint): boolean {
+  return (
+    c.leftOperand === "dateTime" || c.datatype === `${XSD}dateTime` || c.datatype === `${XSD}date`
+  );
+}
+
+/** The XSD numeric datatypes. */
+const NUMERIC_DATATYPES: ReadonlySet<string> = new Set(
+  [
+    "integer",
+    "decimal",
+    "double",
+    "float",
+    "long",
+    "int",
+    "short",
+    "byte",
+    "nonNegativeInteger",
+    "positiveInteger",
+    "nonPositiveInteger",
+    "negativeInteger",
+    "unsignedLong",
+    "unsignedInt",
+    "unsignedShort",
+    "unsignedByte",
+  ].map((name) => `${XSD}${name}`),
+);
+
+/** The left operands that name an amount: text there has no order a policy can mean. */
+const QUANTITIES: ReadonlySet<string> = new Set(["count", "elapsedTime", "delegationDepth"]);
+/** The datatypes whose values are plain text. */
+const TEXT_DATATYPES: ReadonlySet<string> = new Set([`${XSD}string`, `${XSD}anyURI`]);
+
 /**
- * A 3-way compare (<0, 0, >0). Temporal when the constraint's left-operand or datatype is
- * dateTime or date: exact instants, and `undefined` when either value is not an instant, so
- * that text order never stands in for time. Otherwise numeric when both sides are finite
- * numbers, else lexical.
+ * Order needs two instants or two numbers. Only plain text on both sides of an operand
+ * that is not an amount has a text order; a number against text, a duration or any other
+ * datatype has none.
  */
-function compareScalars(
+function compareOrdered(
   a: string | number,
   b: string | number,
   c: OdrlConstraint,
 ): number | undefined {
-  const isTemporal =
-    c.leftOperand === "dateTime" || c.datatype === `${XSD}dateTime` || c.datatype === `${XSD}date`;
-  if (isTemporal) return compareInstants(a, b);
-  // Only treat as numeric when BOTH parse to a finite number and the strings were
-  // genuinely numeric (avoid "" → 0). Guard empty/whitespace.
-  return isFiniteNumber(a) && isFiniteNumber(b)
-    ? cmp3(Number(a), Number(b))
-    : cmp3(String(a), String(b));
+  if (!isTemporal(c)) {
+    const numbers = [a, b].filter((v) => typeof v === "number" || isFiniteNumber(v)).length;
+    const text =
+      !QUANTITIES.has(c.leftOperand) &&
+      (c.datatype === undefined || TEXT_DATATYPES.has(c.datatype));
+    if (numbers === 1 || (numbers === 0 && !text)) return undefined;
+  }
+  return compareTyped(a, b, c);
+}
+
+/**
+ * A 3-way compare: as instants for a temporal constraint, as numbers when both sides
+ * are numbers, else as text. `undefined` when the
+ * constraint calls for instants or numbers and a side is not one.
+ */
+function compareTyped(
+  a: string | number,
+  b: string | number,
+  c: OdrlConstraint,
+): number | undefined {
+  if (isTemporal(c)) return compareInstants(a, b);
+  if (isFiniteNumber(a) && isFiniteNumber(b)) return cmp3(Number(a), Number(b));
+  if (typeof b === "number" || (c.datatype !== undefined && NUMERIC_DATATYPES.has(c.datatype))) {
+    return undefined;
+  }
+  return cmp3(String(a), String(b));
 }
 
 /** True if the value is a number, or a non-empty string that parses to a finite number. */

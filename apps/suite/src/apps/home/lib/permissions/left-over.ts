@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // An item inside a shared folder that has its own access document keeps a copy of the folder's
 // rules. When the folder stopped giving that access and the copy stayed, this finds it in what the
 // permissions check has already read, and takes it off when the owner asks.
@@ -12,6 +13,7 @@ import {
   type InsideSession,
   mergeInside,
 } from "../../../../shell/share/inside-access";
+import { copyUndo, type RestoreDelta } from "./revoke";
 import type { AgentRow, PermissionLine, WalkedAccess } from "./types";
 import { AccessNode } from "./vocab";
 
@@ -128,6 +130,7 @@ export async function removeLeftOver(
   places: ReadonlyMap<string, readonly string[]>,
   session: InsideSession,
   limit?: number,
+  remember?: (delta: RestoreDelta) => void,
 ): Promise<LeftOverResult> {
   const agent: AgentRef =
     row.kind === "public"
@@ -143,6 +146,10 @@ export async function removeLeftOver(
           done,
           await clearInside([folder], agent, session, {
             places: urls,
+            checkSaved: async (change) => {
+              const delta = await copyUndo(change, session);
+              remember?.(delta);
+            },
             ...(limit ? { limit } : {}),
             ...(done?.next ? { from: done.next } : {}),
           }),

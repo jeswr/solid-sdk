@@ -1,11 +1,42 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it, vi } from "vitest";
 import { DataFactory, Node, NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { savedFilters } from "../../src/apps/tasks/lib/views/filter-query";
+import { type FilterSubmission, TasksCache } from "../../src/apps/tasks/state/tasks-cache";
+import { webId } from "./pod";
 import { frameCache, frameStore } from "./tasks-frame-fixtures";
 import { project } from "./tasks-views-fixtures";
 
 describe("tracker saved views", () => {
+  it("does not adopt an identical filter after a definite create conflict", async () => {
+    const { pod, cache, inbox, store } = await frameCache();
+    const other = new TasksCache(frameStore(pod), vi.fn(), webId);
+    await other.start();
+    const query = { v: 2 as const, text: "today" };
+    const submission: FilterSubmission = {};
+    let created: FilterSubmission["intended"];
+    pod.intercept = async ({ method, url }) => {
+      if (method === "PUT" && url === inbox.url) {
+        pod.intercept = undefined;
+        created = await other.saveFilter("Daily", query);
+      }
+    };
+    expect(
+      await cache.saveFilter("Daily", query, undefined, undefined, submission),
+    ).toBeUndefined();
+    expect(submission.error).toMatchObject({ status: 412 });
+    expect(submission.intended).toBeUndefined();
+    const saved = await cache.saveFilter(
+      "Late",
+      { v: 2, text: "overdue" },
+      undefined,
+      undefined,
+      submission,
+    );
+    expect(saved?.iri).toBe(`${inbox.url}#view-late`);
+    expect((await store.readProject(inbox.url)).tracker.savedViews).toEqual([created, saved]);
+  });
   it("links local fragments, round-trips, renames with a stable IRI and removes", async () => {
     const { cache, pod, inbox } = await frameCache();
     const first = await cache.saveFilter("Bills", { v: 1, labels: ["bills"] });

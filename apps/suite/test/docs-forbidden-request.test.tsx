@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.5
-// sst-cfb6: a 403 on a document offers Request access only with the accessRequests capability.
+// sst-cfb6: a 403 on a document offers Request access unless the accessRequests capability is off.
 import { CapabilityProvider } from "@jeswr/suite-ui/sync";
 import { createElement, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import {
   screen,
   waitFor,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import { plainFileHref } from "../src/apps/drive/lib/files/urls";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { accessRequestProps } from "../src/shell/share";
 import { WacSharingAdapter } from "../src/shell/share/wac-adapter";
@@ -52,14 +53,14 @@ function show(capabilities: Record<string, boolean>, error: unknown = forbidden(
   );
 }
 
-it("keeps the 403 view unchanged while access requests are off", () => {
-  show({});
+it("keeps the 403 view unchanged while access requests are switched off", () => {
+  show({ accessRequests: false });
   expect(screen.getByText("You don't have access to this")).toBeTruthy();
   expect(screen.queryByRole("form", { name: "Request access" })).toBeNull();
 });
 
-it("offers the request form on a 403 with the accessRequests capability", () => {
-  show({ accessRequests: true });
+it("offers the request form on a 403", () => {
+  show({});
   expect(screen.getByRole("form", { name: "Request access" })).toBeTruthy();
 });
 
@@ -69,10 +70,10 @@ it("never offers it for other failures", () => {
 });
 
 it("builds request props with the session's credential-free fetch and the capability", async () => {
-  const off = accessRequestProps(session, resource, {});
+  const off = accessRequestProps(session, resource, { accessRequests: false });
   expect(off).toMatchObject({ url: resource, caps: { accessRequests: false } });
   expect(off.adapter).toBeInstanceOf(WacSharingAdapter);
-  expect(accessRequestProps(session, resource, { accessRequests: true }).caps).toEqual({
+  expect(accessRequestProps(session, resource, {}).caps).toEqual({
     accessRequests: true,
     grantPurpose: false,
     managerRole: false,
@@ -108,4 +109,15 @@ it("lets go of a half-made grant and stays on the page", async () => {
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(revoke).toHaveBeenCalledOnce();
   expect(failure.recover).not.toHaveBeenCalled();
+});
+
+it("hands a file that isn't a document back to Drive, as the file it is", () => {
+  const link = () => screen.queryByRole("link", { name: "Open in Drive" })?.getAttribute("href");
+  show({}, new Error("Not a document"));
+  expect(link()).toBe(plainFileHref(resource));
+  for (const error of [forbidden(), Object.assign(new Error("Gone"), { status: 404 })]) {
+    cleanup();
+    show({}, error);
+    expect(link()).toBeUndefined();
+  }
 });

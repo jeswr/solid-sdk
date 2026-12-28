@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   DropdownMenu,
@@ -12,8 +14,11 @@ import {
   ArrowDown,
   ArrowUp,
   Bold,
+  Brush,
+  Camera,
   Heading,
   ImagePlus,
+  Images,
   IndentDecrease,
   IndentIncrease,
   Italic,
@@ -22,6 +27,7 @@ import {
   ListOrdered,
   ListTodo,
   type LucideIcon,
+  Mic,
   MoreHorizontal,
   Pencil,
   Redo2,
@@ -30,7 +36,10 @@ import {
   Undo2,
 } from "lucide-react";
 import { Fragment, type KeyboardEvent, useEffect, useReducer, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { stepTask } from "../editor/checklist";
+import { isRecording } from "../lib/recordings";
+import { useMedia, usePhoneLayout } from "./use-note-images";
 
 interface Tool {
   id: string;
@@ -43,53 +52,57 @@ interface Tool {
   disabled?: boolean;
 }
 
-/** Whether the window is a phone's, where the toolbar has room for a handful of buttons. */
-export function useNarrowWindow() {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia("(max-width: 639px)");
-    const update = () => setNarrow(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
-  return narrow;
-}
-
-function moveFocus(event: KeyboardEvent<HTMLElement>) {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-  const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("button")];
-  const at = buttons.indexOf(document.activeElement as HTMLElement);
+function moveFocus(event: KeyboardEvent<HTMLElement>, horizontal: number) {
+  if (!horizontal && event.key !== "Home" && event.key !== "End") return;
+  const buttons = [...event.currentTarget.querySelectorAll("button")];
+  let at = buttons.indexOf(document.activeElement as HTMLButtonElement);
   if (at < 0) return;
   event.preventDefault();
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? buttons.length - 1
-        : (at + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
-  for (const button of buttons) button.tabIndex = -1;
-  const target = buttons[next] as HTMLElement;
-  target.tabIndex = 0;
-  target.focus();
+  const by = horizontal || (event.key === "End" ? -1 : 1);
+  if (event.key === "Home") at = -1;
+  if (event.key === "End") at = buttons.length;
+  for (let step = 0; step < buttons.length; step++) {
+    at = (at + by + buttons.length) % buttons.length;
+    const target = buttons[at];
+    if (target && !target.disabled && target.getAttribute("aria-disabled") !== "true")
+      return target.focus();
+  }
 }
 
 /** Formatting for the open note: one row of icons, with the rest in a menu. */
 export function NoteToolbar({
   editor,
   onImage,
+  onPictures,
+  onCamera,
   onImageAlt,
+  onDraw,
+  onChangeDrawing,
+  onRecord,
   onLink,
   announce,
 }: {
   editor: Editor;
-  onImage: () => void;
-  onImageAlt: () => void;
+  /** Absent where pictures can't be added. */
+  onImage?: () => void;
+  onPictures?: (() => void) | undefined;
+  /** Takes a photo, on a phone or tablet. */
+  onCamera?: () => void;
+  onImageAlt?: () => void;
+  onDraw?: () => void;
+  /** Present while the picture that is selected is a drawing. */
+  onChangeDrawing?: (() => void) | undefined;
+  /** Absent where nothing can be recorded. */
+  onRecord?: (() => void) | undefined;
   onLink: () => void;
   announce: (message: string) => void;
 }) {
-  const narrow = useNarrowWindow();
+  const narrow = usePhoneLayout();
+  const compact = useMedia("(max-width: 349px)");
+  const horizontal = useHorizontalStep();
+  // A computer's file dialog has no camera to open.
+  const handheld = useMedia("(pointer: coarse)");
+  const [entry, setEntry] = useState("checklist");
   // Buttons follow the caret and undo history, which change without the note's text changing.
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
@@ -119,7 +132,7 @@ export function NoteToolbar({
         id: "bullets",
         label: "Bullet list",
         icon: List,
-        first: true,
+        first: !onDraw && !onRecord,
         active: editor.isActive("bulletList"),
         run: () => chain().toggleBulletList().run(),
       },
@@ -136,7 +149,7 @@ export function NoteToolbar({
         id: "bold",
         label: "Bold",
         icon: Bold,
-        first: true,
+        first: !compact || !onRecord,
         active: editor.isActive("bold"),
         run: () => chain().toggleBold().run(),
       },
@@ -144,7 +157,6 @@ export function NoteToolbar({
         id: "italic",
         label: "Italic",
         icon: Italic,
-        first: true,
         active: editor.isActive("italic"),
         run: () => chain().toggleItalic().run(),
       },
@@ -159,13 +171,33 @@ export function NoteToolbar({
         id: "heading",
         label: "Heading",
         icon: Heading,
-        first: true,
+        first: !onDraw && !onRecord,
         active: editor.isActive("heading"),
         run: () => chain().toggleHeading({ level: 2 }).run(),
       },
     ],
     [
-      { id: "image", label: "Add image", icon: ImagePlus, first: true, run: onImage },
+      ...(onImage
+        ? [
+            {
+              id: "image",
+              label: "Add image",
+              icon: ImagePlus,
+              first: true,
+              run: onImage,
+            },
+          ]
+        : []),
+      ...(onPictures
+        ? [{ id: "pictures", label: "Photos or Drive", icon: Images, run: onPictures }]
+        : []),
+      ...(onCamera && handheld
+        ? [{ id: "camera", label: "Take a photo", icon: Camera, first: true, run: onCamera }]
+        : []),
+      ...(onDraw ? [{ id: "draw", label: "Draw", icon: Brush, first: true, run: onDraw }] : []),
+      ...(onRecord
+        ? [{ id: "record", label: "Record", icon: Mic, first: true, run: onRecord }]
+        : []),
       {
         id: "link",
         label: "Link",
@@ -192,12 +224,18 @@ export function NoteToolbar({
     ],
   ];
   // These only make sense for what is selected, so they appear with it.
+  const sound = isRecording(String(editor.getAttributes("image").src ?? ""));
   const imageTools: Tool[] = editor.isActive("image")
     ? [
-        { id: "image-alt", label: "Edit alt text", icon: Pencil, run: onImageAlt },
+        ...(onChangeDrawing
+          ? [{ id: "drawing", label: "Change drawing", icon: Brush, run: onChangeDrawing }]
+          : []),
+        ...(onImageAlt && !sound
+          ? [{ id: "image-alt", label: "Edit alt text", icon: Pencil, run: onImageAlt }]
+          : []),
         {
           id: "image-remove",
-          label: "Remove image",
+          label: sound ? "Remove recording" : "Remove image",
           icon: Trash2,
           run: () => chain().deleteSelection().run(),
         },
@@ -217,13 +255,15 @@ export function NoteToolbar({
   const menu = narrow
     ? [...imageTools, ...itemTools, ...groups.flat().filter((tool) => !tool.first)]
     : itemTools;
-  let serial = 0;
+  // Keep a tab stop when Record disappears, the menu closes or a phone turns sideways.
+  const inRow = row.some((group) => group.some((tool) => tool.id === entry && !tool.disabled));
+  const tabStop = inRow || (entry === "more" && menu.length) ? entry : "checklist";
   return (
     <div
       className="notes-toolbar"
       role="toolbar"
       aria-label="Note formatting"
-      onKeyDown={moveFocus}
+      onKeyDown={(event) => moveFocus(event, horizontal(event.key))}
     >
       {row.map((tools, index) => (
         <Fragment key={tools[0]?.id}>
@@ -233,7 +273,8 @@ export function NoteToolbar({
               key={id}
               label={label}
               variant="ghost"
-              tabIndex={serial++ === 0 ? 0 : -1}
+              tabIndex={id === tabStop ? 0 : -1}
+              onFocus={() => setEntry(id)}
               aria-pressed={active}
               disabled={disabled ?? false}
               // Keep the caret, and a phone's keyboard, where they are.
@@ -247,7 +288,13 @@ export function NoteToolbar({
       ))}
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <IconButton label="More formatting" variant="ghost" tabIndex={-1} disabled={!menu.length}>
+          <IconButton
+            label="More formatting"
+            variant="ghost"
+            tabIndex={tabStop === "more" ? 0 : -1}
+            onFocus={() => setEntry("more")}
+            disabled={!menu.length}
+          >
             <MoreHorizontal size={18} aria-hidden="true" />
           </IconButton>
         </DropdownMenuTrigger>

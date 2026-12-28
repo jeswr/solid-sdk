@@ -1,4 +1,7 @@
+// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
  * IndexedDB databases, how to tell whose they are, and what signing out does with them. Sign-out,
@@ -13,16 +16,37 @@
  */
 import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
+import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
+import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
+import { forgetReplies } from "@/apps/events/lib/reply-session";
+import { HEALTH_PENDING_PREFIX } from "@/apps/health/lib/browser/pending-key";
+import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
+import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
+import { INSIGHTS_CACHE_PREFIX } from "@/apps/insights/state/offline-cache-key";
+import { ENDINGS_PREFIX, FILES_PREFIX } from "@/apps/music/state/unfinished";
 import {
   CAPTURE_QUEUE_PREFIX,
   CHANGE_QUEUE_PREFIX,
   NOTES_SNAPSHOT_PREFIX,
 } from "@/apps/notes/lib/offline/keys";
 import { forgetSavedPeople, PHOTO_ACCESS_PREFIX } from "@/apps/photos/state/access-saved";
+import { NEW_PLACES_PREFIX, SAVED_PLACES_PREFIX } from "@/apps/places/lib/offline-key";
 import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
+import { readChanges as compactTrips } from "@/apps/trips/lib/data/edit-log";
+import {
+  SAVED_TRIPS_PREFIX,
+  SPARE_TICKETS_PREFIX,
+  TRIP_CHANGES_PREFIX,
+} from "@/apps/trips/lib/data/offline-key";
+import {
+  removeWalletCopy,
+  WALLET_ARCHIVE_PREFIX,
+  WALLET_CACHE_PREFIX,
+} from "@/apps/wallet/state/offline-cache-key";
+import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
 
 export type DeviceAccount = Pick<SuiteAccount, "id" | "webId" | "storageUrl" | "kind">;
@@ -34,10 +58,14 @@ export type UnsavedKind =
   | "calendar"
   | "contacts"
   | "deletions"
+  | "health"
   | "boards"
   | "presentations"
   | "pages"
-  | "formAnswers";
+  | "formAnswers"
+  | "shopping"
+  | "places"
+  | "trips";
 export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
 
 /** Whether the rest of a key (after the entry's prefix) names this account. */
@@ -47,13 +75,19 @@ interface Base {
   owns: Owns;
   /** Whether it was written while no one was signed in, so no sign-out removes it. */
   signedOut?: (rest: string) => boolean;
-  /** Keyed by the WebID alone, so another listed account of that WebID still uses it. */
-  shared?: true;
+  /**
+   * Still used by another listed account: of that WebID, for what is keyed by the WebID alone, or
+   * with "storage" only of that WebID and storage (`<webId>\0<storage>`).
+   */
+  shared?: true | "storage";
 }
 interface Deleted extends Base {
   atSignOut: "delete";
-  /** A copy of what the pod holds, which "Clear saved copies" removes as well. */
-  copy?: true;
+  /**
+   * A copy of what the pod holds, which "Clear saved copies" removes as well. "offline": kept
+   * only while Settings > Offline is on, under `<webId>\0<storage>`.
+   */
+  copy?: true | "offline";
   /** For keys of which a part must outlive the copy. */
   remove?: (storage: DeviceStorage, key: string) => void;
 }
@@ -61,6 +95,8 @@ interface Unsaved extends Base {
   atSignOut: "unsaved";
   /** Counted by the app's own code when absent. */
   counts?: UnsavedKind;
+  /** Drop cached records stored alongside older edits. Keep the edits themselves. */
+  compact?: (storage: DeviceStorage, key: string) => void;
   /** What one key holds, as names that are equal for the same piece of work. */
   items?: (rest: string, value: string | null) => string[];
 }
@@ -83,6 +119,8 @@ const byWebId: Owns = (rest, { webId }) =>
   rest === webId || [":", ".", "\u0000"].some((mark) => rest.startsWith(`${webId}${mark}`));
 const byEncodedWebId: Owns = (rest, { webId }) =>
   rest === encodeURIComponent(webId) || rest.startsWith(`${encodeURIComponent(webId)}:`);
+const webIdAndStorage = ({ webId, storageUrl }: Pick<DeviceAccount, "webId" | "storageUrl">) =>
+  `${webId}\u0000${storageUrl}`;
 /** `[webId, …]` */
 const byJson: Owns = (rest, { webId }) => {
   const parts = parsed(rest);
@@ -91,10 +129,12 @@ const byJson: Owns = (rest, { webId }) => {
 /** `[webId, storageUrl]` */
 const byJsonAccount: Owns = (rest, { webId, storageUrl }) =>
   rest === JSON.stringify([webId, storageUrl]);
+const byDriveAccount: Owns = (rest, { webId, storageUrl }) =>
+  rest.startsWith(`${JSON.stringify([storageUrl, webId])}.`);
 /** Slides: `<kind>:<webId>:<storage>` */
 const byKindAndWebId: Owns = (rest, account, value) =>
   byWebId(rest.slice(rest.indexOf(":") + 1), account, value);
-/** Publish: `[webId, "<kind>:<storage>", …]` */
+/** Publish and Slides: `[webId, "<kind>:<storage>", …]` */
 const byJsonStorage: Owns = (rest, account) =>
   byJson(rest, account, () => null) &&
   (parsed(rest) as unknown[])[1] === `${account.kind}:${account.storageUrl}`;
@@ -128,9 +168,24 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "solid-suite:chat:v1:room:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "solid-suite:chat:v1:blocked:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "solid-suite:chat:v1:blocked-name:", owns: byJson, shared: true, atSignOut: "delete" },
+  // Rooms whose access was put right; without the note it is checked once more.
+  { prefix: "solid-suite:chat:v1:mended:", owns: byJson, shared: true, atSignOut: "delete" },
+  // The emoji used last, and the skin tone chosen for them.
+  { prefix: "solid-suite:chat:v1:emoji:", owns: byJson, shared: true, atSignOut: "delete" },
+  // A named filter can contain text from a private cell. Each key is [webId, workbook, instance, sheet, id].
+  { prefix: "suite.sheets.view.v1:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
+  // The addresses of other people's files this person asked to open.
+  { prefix: "suite.access-asked:", owns: byJson, shared: true, atSignOut: "delete" },
+  {
+    prefix: "suite.docs.start:",
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) && (parsed(rest) as unknown[])[1] === account.storageUrl,
+    atSignOut: "delete",
+  },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
+  { prefix: DOCS_LIST_PREFIX, owns: byJsonAccount, atSignOut: "delete", copy: true },
   { prefix: "suite.mail.account.v1.", owns: byId, atSignOut: "delete" },
   { prefix: "suite.mail.account:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.notification-digest.v1.", owns: byId, atSignOut: "delete" },
@@ -146,21 +201,73 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     owns: byWebId,
     shared: true,
     atSignOut: "delete",
-    copy: true,
+    copy: "offline",
   },
   {
     prefix: CONTACTS_CACHE_PREFIX,
     owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+  },
+  // Often a name, a job and a phone number.
+  { prefix: "suite.mail.signature.v1.", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: "suite.mail.cache.v1.",
+    owns: byWebId,
     shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
+  // Field hashes used to recognise edits to an event added from another app.
+  {
+    prefix: "suite:calendar:offered:v1:",
+    owns: byWebId,
+    shared: "storage",
     atSignOut: "delete",
     copy: true,
   },
   {
     prefix: CALENDAR_CACHE_PREFIX,
     owns: byWebId,
-    shared: true,
+    shared: "storage",
     atSignOut: "delete",
-    copy: true,
+    copy: "offline",
+  },
+  {
+    prefix: INSIGHTS_CACHE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+  },
+  {
+    prefix: WALLET_CACHE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+    remove: removeWalletCopy,
+  },
+  {
+    prefix: WALLET_ARCHIVE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+  },
+  {
+    prefix: HOME_TODAY_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+  },
+  {
+    prefix: DRIVE_LISTINGS_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
   },
   {
     prefix: TASKS_CACHE_PREFIX,
@@ -172,13 +279,12 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     remove: purgeCacheKey,
   },
   { prefix: "suite.notes.labels.", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Where other people's notes opened here are.
+  { prefix: "suite.notes.opened.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
-  {
-    prefix: "suite.drive.upload-job.",
-    owns: (rest, { webId, storageUrl }) =>
-      rest.startsWith(`${JSON.stringify([storageUrl, webId])}.`),
-    atSignOut: "delete",
-  },
+  { prefix: "suite.drive.upload-job.", owns: byDriveAccount, atSignOut: "delete" },
+  { prefix: "suite.drive.folder-draft.", owns: byDriveAccount, atSignOut: "delete" },
+  { prefix: "suite.drive.share-retry.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "music:queue:1:", owns: byJsonAccount, atSignOut: "delete" },
   // Only announces a sign-out to other tabs, and is removed at once.
   {
@@ -198,16 +304,78 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // A diary's half-written entries never outlive the session (`journal/lib/drafts.ts`).
   {
     prefix: "journal:draft:1:",
-    owns: (rest, account, value) =>
-      byJson(rest, account, value) && (parsed(rest) as unknown[])[1] === account.storageUrl,
+    // Of any storage: the account may have moved to another one since they were written.
+    owns: byJson,
+    shared: true,
     atSignOut: "delete",
   },
-  // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
-  { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
-  // Other people's presentations opened here (`slides/state/shared-decks.ts`).
+  // When the newest answer to each form was last seen (`forms/lib/seen.ts`).
+  { prefix: "forms:seen:1:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Copies of the shopping list and of planned recipes (`recipes/state/device.ts`).
+  { prefix: "recipes:copy:", owns: byWebId, shared: true, atSignOut: "delete", copy: true },
+  // A single recipe's shopping ticks, cooking progress, timers and choices.
+  {
+    prefix: "recipes:device:",
+    owns: byWebId,
+    shared: true,
+    signedOut: (rest) => rest.startsWith("anonymous:"),
+    atSignOut: "delete",
+  },
+  // What this account agreed to open in other people's pods (`lib/other-pods/agreements.ts`). It
+  // goes with its own account, whoever else is signed in, and with the saved copies of its WebID.
+  {
+    prefix: AGREEMENTS_PREFIX,
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) &&
+      (!account.storageUrl || (parsed(rest) as unknown[])[1] === account.storageUrl),
+    atSignOut: "delete",
+    copy: true,
+    // Also ends what this page was allowed because of the list.
+    remove: forgetAgreements,
+  },
+  // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Other people's lists opened in Media, in the same way.
+  { prefix: "media:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Starred places, without visits or journeys.
+  {
+    prefix: SAVED_PLACES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: true,
+  },
+  // Own trips and editable shared trips (extra NUL and the trip URL). No separate bookings from other pods.
+  {
+    prefix: SAVED_TRIPS_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: true,
+  },
+  // Files of tickets that may be on no booking any more (`trips/lib/data/tickets.ts`).
+  { prefix: SPARE_TICKETS_PREFIX, owns: byWebId, shared: "storage", atSignOut: "delete" },
+  // Other people's trips and presentations opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
+  // One star per saved presentation so tabs can update different choices independently.
+  { prefix: "solid-slides:starred:", owns: byJsonStorage, atSignOut: "delete" },
+  // Other people's boards opened here (`whiteboard/lib/opened-boards.ts`).
+  { prefix: "whiteboard.opened.v1:", owns: byEncodedWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Links still being saved, there too (`bookmarks/lib/unsent-links.ts`).
+  { prefix: "suite.bookmarks.unsent.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
+  // The quick box keeps unfinished typing separate from links already submitted.
+  { prefix: "suite.bookmarks.quick.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
+  // New event forms and unsent replies, including a guest's separate replies to individual dates.
+  {
+    prefix: "events:form:",
+    owns: (rest, { webId }) => rest.split("\0", 1)[0] === webId,
+    signedOut: (rest) => rest.startsWith("anonymous\0"),
+    shared: true,
+    atSignOut: "delete",
+  },
   {
     prefix: "events:reply:",
     owns: byWebId,
@@ -256,6 +424,52 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       return Object.values(inputs ?? {}).some((input) => input.length > 0) ? [rest] : [];
     },
   },
+  // Health asks before keeping a reading or dose until this account can send it.
+  {
+    prefix: HEALTH_PENDING_PREFIX,
+    owns: byJson,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "health",
+    items: (rest) => [rest],
+  },
+  // Changes to the shopping list that Recipes hasn't saved to the pod yet.
+  {
+    prefix: "recipes:list-changes:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "shopping",
+    items: (rest, value) => listItems(rest, value),
+  },
+  // One entry per new place, kept until confirmed or explicitly discarded.
+  {
+    prefix: NEW_PLACES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "unsaved",
+    counts: "places",
+    items: (rest) => [rest],
+  },
+  // Own and shared trip changes (extra NUL and the shared trip URL), until the pod has them.
+  {
+    prefix: TRIP_CHANGES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "unsaved",
+    counts: "trips",
+    compact: compactTrips,
+    items: (rest, value) => listItems(rest, value, "waiting"),
+  },
+  // A note typed on a recipe, until Recipes has saved it. Removed when it is.
+  {
+    prefix: "recipes:note-drafts:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "noteDrafts",
+    items: (rest) => [rest],
+  },
   // Where other people's spreadsheets are, of which only those with unsent edits stay listed
   // (`forgetOthersWorkbooks`). The edits themselves are a database, which is what is counted.
   { prefix: "suite.sheets.opened.v1:", owns: byWebId, shared: true, atSignOut: "unsaved" },
@@ -288,11 +502,14 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "unsaved",
     counts: "noteDrafts",
     items: (rest, value) => {
-      const draft = parsed(value) as { title?: unknown; body?: unknown; items?: unknown } | null;
+      const draft = parsed(value) as Partial<Record<string, unknown>> | null;
       const typed = [draft?.title, draft?.body].some(
         (text) => typeof text === "string" && text.trim() !== "",
       );
-      return typed || (Array.isArray(draft?.items) && draft.items.length) ? [`capture${rest}`] : [];
+      const listed = [draft?.items, draft?.images].some(
+        (list) => Array.isArray(list) && list.length > 0,
+      );
+      return typed || listed ? [`capture${rest}`] : [];
     },
   },
   {
@@ -343,17 +560,32 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.outbox.v1.", byId, "the demo's sample queue"],
       ["suite:notification-reads:", byId, "notifications already read, so they stay read"],
       ["suite:notification-dismissals:", byId, "notifications cleared, so they stay cleared"],
+      [
+        "suite.requests.hidden.v1:",
+        byWebId,
+        "inbox items hidden from Requests, so they stay hidden",
+      ],
       ["suite.notes.prefs.", byWebId, "Notes view settings"],
+      ["suite.notes.picture-access.v1:", byWebId, "pictures whose access is still to be changed"],
       ["suite.notes.reminders.prompted.", byWebId, "whether Notes asked about reminders"],
       ["suite.notes.docs-reservations.", byJson, "unfinished copies to Docs to tidy up later"],
       ["suite.drive.prefs.saved.", byJson, "pinned files, which `purgeDrivePins` removes"],
       ["suite.drive.prefs.", byWebId, "Drive view settings"],
       ["suite.tasks.favourites:", byEncodedWebId, "favourite projects"],
       ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
+      [
+        "whiteboard.deleting.v1:",
+        byJsonAccount,
+        "boards deleted but still in the pod, so the next visit finishes it",
+      ],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
+      ["suite.media.book-lookup.v1:", byEncodedWebId, "whether Media may look up books"],
+      ["suite.places.map-images-declined.v1:", byEncodedWebId, "that map images were turned down"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
-      ["solid-suite:contacts:starred:", byWebId, "starred contacts, kept only on this device"],
+      ["suite.shared.inbox-offer:", byEncodedWebId, "that the offer of an inbox was dismissed"],
+      ["solid-suite:contacts:starred:", byWebId, "stars not yet saved to the address book"],
       ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],
+      ["solid-suite:contacts:sort:", byWebId, "whether contacts are sorted by last name"],
       ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],
       ["solid-suite:chat:v1:invitation-dismissals:", byJson, "invitations dismissed"],
       ["solid-suite:chat:v1:access:", byJson, "rooms whose access is still to be checked"],
@@ -367,12 +599,19 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite:calendar:default-reminder:", byWebId, "a Calendar setting"],
       ["suite:calendar:second-zone:", byWebId, "a Calendar setting"],
       ["suite:calendar:show-tasks:", byWebId, "a Calendar setting"],
+      ["suite:calendar:default-view:", byWebId, "a Calendar setting"],
+      ["suite:calendar:settings:", byWebId, "which of those settings the pod already has"],
       ["suite:calendar:", byWebId, "Calendar view settings"],
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],
+      [ENDINGS_PREFIX, byJsonAccount, "shared lists still to be closed and deleted"],
+      ["media:closing:", byJsonAccount, "Media list folders that still need to be closed"],
+      [FILES_PREFIX, byJsonAccount, "files of deleted songs, still to be deleted"],
       ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
+      [GET_STARTED_PREFIX, byWebId, "that Home's first steps were dismissed"],
       ["agent.lastRead:", byWebId, "how far each conversation was read"],
       ["agent.archived:", byWebId, "messages archived"],
+      ["suite.insights.off.", byWebId, "apps that Insights was told not to read"],
     ] as const
   ).map(([prefix, owns, why]) => ({ prefix, owns, why, atSignOut: "kept" as const })),
 ];
@@ -421,23 +660,30 @@ function browserStorages(): DeviceStorage[] {
 
 /**
  * Remove what goes with `account`, or, without one, with every account. `listed` are the accounts
- * still signed in: what is keyed by a WebID alone stays while one of them has that WebID.
+ * still signed in: what is keyed by a WebID alone stays while one of them has that WebID, and a
+ * copy of one storage while one of them has that storage too.
  */
 export function purgeDeviceKeys(
   account?: DeviceAccount,
-  listed: readonly Pick<DeviceAccount, "webId">[] = [],
+  listed: readonly Pick<DeviceAccount, "webId" | "storageUrl">[] = [],
   storages: readonly DeviceStorage[] = browserStorages(),
 ): void {
+  forgetReplies(account?.webId);
   const inUse = listed.some(({ webId }) => webId === account?.webId);
   for (const storage of storages) {
     eachKey(
       storage,
-      (entry) => entry.atSignOut === "delete" && !(entry.shared && inUse),
+      (entry) =>
+        (entry.atSignOut === "delete" || (entry.atSignOut === "unsaved" && !!entry.compact)) &&
+        !(entry.shared === true && inUse),
       (entry, key, rest) => {
+        if (entry.shared === "storage" && listed.some((other) => rest === webIdAndStorage(other)))
+          return;
         const mine = account
           ? entry.owns(rest, account, () => storage.getItem(key))
           : !entry.signedOut?.(rest);
         if (!mine) return;
+        if (entry.atSignOut === "unsaved") return entry.compact?.(storage, key);
         const { remove } = entry as Deleted;
         if (remove) remove(storage, key);
         else storage.removeItem(key);
@@ -462,15 +708,35 @@ export function clearCopiedKeys(
   for (const webId of new Set(webIds))
     eachKey(
       storage,
-      (entry) => entry.atSignOut === "delete" && !!entry.copy,
+      (entry) =>
+        (entry.atSignOut === "delete" && !!entry.copy) ||
+        (entry.atSignOut === "unsaved" && !!entry.compact),
       (entry, key, rest) => {
         const account = { id: "", webId, storageUrl: "", kind: "solid" } as const;
-        if (!entry.owns(rest, account, () => storage?.getItem(key) ?? null)) return;
+        if (!storage || !entry.owns(rest, account, () => storage.getItem(key))) return;
+        if (entry.atSignOut === "unsaved") return entry.compact?.(storage, key);
         const { remove } = entry as Deleted;
         if (remove && storage) remove(storage, key);
         else storage?.removeItem(key);
       },
     );
+}
+
+/** Settings > Offline was turned off for this account: its apps' offline copies go at once. */
+export function clearOfflineCopies(
+  account: Pick<DeviceAccount, "webId" | "storageUrl">,
+  storage: DeviceStorage | undefined = browserStorages()[0],
+): void {
+  eachKey(
+    storage,
+    (entry) => entry.atSignOut === "delete" && entry.copy === "offline",
+    (entry, key, rest) => {
+      if (!storage || rest !== webIdAndStorage(account)) return;
+      const { remove } = entry as Deleted;
+      if (remove) remove(storage, key);
+      else storage.removeItem(key);
+    },
+  );
 }
 
 /** The unsaved work of these WebIDs that this list counts, by kind. Kinds with none are absent. */

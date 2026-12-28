@@ -12,7 +12,7 @@
 
 <https://jeswr.org/ns/profiles/health/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Health readings"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/health/1.2.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/health/1.3.0> .
 
 #################################################################
 ### Shapes

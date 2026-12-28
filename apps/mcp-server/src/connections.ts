@@ -8,6 +8,7 @@ import {
   MAX_CONNECTION_BYTES,
   MCP,
   parseConnectionRecord,
+  revokeConnectionRecord,
   touchLastUsed,
 } from "@jeswr/mcp-connections";
 import type {
@@ -112,16 +113,20 @@ export function createConnectionGate(options: {
     options.upstreamFetch ??
     createNodeGuardedFetch({ maxBytes: MAX_CONNECTION_BYTES, timeoutMs: 3000, maxRedirects: 0 });
   const date = () => new Date(options.now() * 1000);
+  const owned = async (sessionId: string, signal: AbortSignal) =>
+    transport(
+      withCssCompatibility(transport(await options.sessions.fetchFor(sessionId), signal)),
+      signal,
+    );
+  const expected = (principal: AccessPrincipal) => ({
+    resource: options.resource,
+    client: provenanceId(principal.clientId, options.origin),
+  });
   return {
     async record(event: GrantEvent, access: "ReadOnly" | "ReadWrite") {
       await deadline(3000, async (signal) => {
         const root = await podRootFor(event.grant.session.webId, transport(upstream, signal));
-        const fetcher = transport(
-          withCssCompatibility(
-            transport(await options.sessions.fetchFor(event.grant.session.id), signal),
-          ),
-          signal,
-        );
+        const fetcher = await owned(event.grant.session.id, signal);
         // System writes are separate from the tools' read-only capability.
         const systemPod = createStoragePodPort(
           { fetch: fetcher, podRoot: root, webId: event.grant.session.webId, readOnly: false },
@@ -172,12 +177,7 @@ export function createConnectionGate(options: {
       try {
         const result = await deadline(3000, async (signal) => {
           const url = await connectionRecordUrl(podRoot, options.resource, principal.grantId);
-          const fetcher = transport(
-            withCssCompatibility(
-              transport(await options.sessions.fetchFor(principal.sessionId), signal),
-            ),
-            signal,
-          );
+          const fetcher = await owned(principal.sessionId, signal);
           const response = await fetcher(url, {
             cache: "no-store",
             headers: { accept: "text/turtle" },
@@ -185,10 +185,7 @@ export function createConnectionGate(options: {
           if (response.status !== 200) {
             void response.body?.cancel().catch(() => {});
             return {
-              state: classifyConnection(response.status, undefined, {
-                resource: options.resource,
-                client: provenanceId(principal.clientId, options.origin),
-              }),
+              state: classifyConnection(response.status, undefined, expected(principal)),
             };
           }
           // Transport failure is unavailable; malformed bytes/RDF are authoritative denial.
@@ -201,10 +198,7 @@ export function createConnectionGate(options: {
           }
           const contentType = response.headers.get("content-type") ?? "";
           const record = await parseConnectionRecord(body, contentType, url).catch(() => undefined);
-          const state = classifyConnection(200, record, {
-            resource: options.resource,
-            client: provenanceId(principal.clientId, options.origin),
-          });
+          const state = classifyConnection(200, record, expected(principal));
           return { state, record, body, contentType, etag: response.headers.get("etag"), url };
         });
         if (
@@ -216,12 +210,7 @@ export function createConnectionGate(options: {
         ) {
           try {
             await deadline(2000, async (signal) => {
-              const fetcher = transport(
-                withCssCompatibility(
-                  transport(await options.sessions.fetchFor(principal.sessionId), signal),
-                ),
-                signal,
-              );
+              const fetcher = await owned(principal.sessionId, signal);
               const body = await touchLastUsed(result.body, result.contentType, result.url, date());
               const response = await fetcher(result.url, {
                 method: "PUT",
@@ -237,6 +226,43 @@ export function createConnectionGate(options: {
         return result.state;
       } catch {
         return "unavailable" as const;
+      }
+    },
+    /**
+     * Mark the record of a connection that this server is about to end as ended, for the person's
+     * own list. Best effort: the grant is retired whether or not the pod can be written.
+     */
+    async revoke(principal: AccessPrincipal, podRoot: string): Promise<void> {
+      try {
+        await deadline(3000, async (signal) => {
+          const url = await connectionRecordUrl(podRoot, options.resource, principal.grantId);
+          const fetcher = await owned(principal.sessionId, signal);
+          // Another request may be noting the last use; then the newer version is marked instead.
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const current = await fetcher(url, {
+              cache: "no-store",
+              headers: { accept: "text/turtle" },
+            });
+            const etag = current.headers.get("etag");
+            if (current.status !== 200 || !strong(etag)) {
+              void current.body?.cancel().catch(() => {});
+              return;
+            }
+            const body = await text(current, signal);
+            const contentType = current.headers.get("content-type") ?? "";
+            const record = await parseConnectionRecord(body, contentType, url);
+            if (classifyConnection(200, record, expected(principal)) !== "live") return;
+            const response = await fetcher(url, {
+              method: "PUT",
+              headers: { "content-type": "text/turtle", "if-match": etag },
+              body: await revokeConnectionRecord(body, contentType, url, date()),
+            });
+            void response.body?.cancel().catch(() => {});
+            if (response.status !== 412) return;
+          }
+        });
+      } catch {
+        /* The caller retires the grant either way. */
       }
     },
   };

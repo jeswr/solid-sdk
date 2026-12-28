@@ -167,20 +167,27 @@ export function normalizeLibrary(
       key: artist.value,
       name: display(artist.title, "Unknown artist"),
     });
+  // One artist can have thousands of songs, so what is already listed is looked up, not searched.
+  const listed = new Set<string>();
+  const first = (artistId: string, id: string) => {
+    const key = `${artistId} ${id}`;
+    if (listed.has(key)) return false;
+    listed.add(key);
+    return true;
+  };
   for (const album of albums) {
     for (const member of album.tracks) {
       for (const credit of trackCredits.get(member.id) as Credit[]) {
         const artist = artistGroup(credit);
-        if (!artist.tracks.some((track) => track.id === member.id))
-          artist.tracks.push(member as MusicTrack);
-        if (!artist.albumIds.includes(album.id)) artist.albumIds.push(album.id);
+        if (first(credit.id, member.id)) artist.tracks.push(member as MusicTrack);
+        if (first(credit.id, album.id)) artist.albumIds.push(album.id);
       }
     }
   }
   for (const album of sourceAlbums)
     for (const credit of album.credits) {
       const artist = artistGroup(credit);
-      if (!artist.albumIds.includes(album.id)) artist.albumIds.push(album.id);
+      if (first(credit.id, album.id)) artist.albumIds.push(album.id);
     }
   const artists = [...artistsById.values()];
   for (const artist of artists) artist.durationSeconds = totalDuration(artist.tracks);

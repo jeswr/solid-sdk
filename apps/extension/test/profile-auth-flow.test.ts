@@ -1,7 +1,8 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.1-Sol (Codex)
 import * as jose from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initiateLogin, refreshSession } from '../src/background/auth-flow';
+import { initiateLogin, RefreshRefused, refreshSession } from '../src/background/auth-flow';
 import { profileCredentials } from './profile-fixtures';
 
 const WEBID = 'https://pod.example/alice/profile#me';
@@ -16,6 +17,7 @@ let discovery: Record<string, unknown>;
 let storage: Map<string, unknown>;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 let exchangeSucceeds: boolean;
+let tokenFields: Record<string, unknown>;
 /** The `iss` values in the provider's answer. */
 let answeredBy: string[];
 let stalled: string | undefined;
@@ -28,6 +30,7 @@ beforeEach(() => {
   claims = {};
   storage = new Map([['solid:session', { accessToken: 'fixture-legacy-unchanged' }]]);
   exchangeSucceeds = true;
+  tokenFields = {};
   answeredBy = [ISSUER];
   stalled = undefined;
   discovery = {};
@@ -100,6 +103,7 @@ beforeEach(() => {
         refresh_token: 'fixture-refresh',
         id_token: await mintIdToken(),
         expires_in: 3600,
+        ...tokenFields,
       });
     }
     throw new Error('Unexpected fixture URL');
@@ -137,6 +141,131 @@ describe('profile-owned auth credentials', () => {
       'Token exchange failed',
     );
     expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
+  });
+
+  it('answers one token endpoint nonce challenge during sign-in with the same key and code', async () => {
+    const provider = fetchMock.getMockImplementation()!;
+    const sent: RequestInit[] = [];
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === TOKEN && init) {
+        sent.push(init);
+        if (sent.length === 1)
+          return Response.json(
+            { error: 'use_dpop_nonce' },
+            {
+              status: 400,
+              headers: { 'DPoP-Nonce': 'provider-challenge' },
+            },
+          );
+      }
+      return provider(url, init);
+    });
+    const { keyPair, session } = await initiateLogin({ webId: WEBID, clientId: CLIENT });
+    expect(session.accessToken).toBe('fixture-access');
+    expect(sent).toHaveLength(2);
+    expect(String(sent[1].body)).toBe(String(sent[0].body));
+    const proofs = await Promise.all(
+      sent.map((init) => {
+        expect(init.redirect).toBe('error');
+        return jose.jwtVerify(new Headers(init.headers).get('dpop') ?? '', keyPair.publicKey);
+      }),
+    );
+    expect(proofs[0].payload.nonce).toBeUndefined();
+    expect(proofs[1].payload.nonce).toBe('provider-challenge');
+    expect(proofs[1].payload.jti).not.toBe(proofs[0].payload.jti);
+  });
+
+  it.each([
+    'denied',
+    'repeated',
+    'cancelled',
+  ])('stops a %s authorization-code challenge', async (mode) => {
+    const provider = fetchMock.getMockImplementation()!;
+    const controller = new AbortController();
+    let calls = 0;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) !== TOKEN) return provider(url, init);
+      calls++;
+      if (mode === 'cancelled') controller.abort();
+      return Response.json(
+        { error: mode === 'denied' ? 'invalid_grant' : 'use_dpop_nonce' },
+        {
+          status: 401,
+          headers: { 'DPoP-Nonce': 'challenge' },
+        },
+      );
+    });
+    await expect(
+      initiateLogin({ webId: WEBID, clientId: CLIENT, signal: controller.signal }),
+    ).rejects.toThrow(mode === 'cancelled' ? /cancelled/ : /Token exchange failed/);
+    expect(calls).toBe(mode === 'repeated' ? 2 : 1);
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === JWKS)).toBe(false);
+  });
+
+  it.each([
+    { access_token: ' ' },
+    { refresh_token: '' },
+    { expires_in: -1 },
+    { expires_in: '3600' },
+    { expires_in: null },
+    { error: 'invalid_grant' },
+  ])('does not accept unusable initial credentials (%j)', async (fields) => {
+    tokenFields = fields;
+    await expect(initiateLogin({ webId: WEBID, clientId: CLIENT })).rejects.toThrow(/usable token/);
+    expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
+  });
+
+  it.each([
+    'login',
+    'refresh',
+  ])('counts time spent waiting for a %s reply against its lifetime', async (mode) => {
+    const { session, keyPair } = await profileCredentials();
+    tokenFields = { expires_in: 2 };
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const provider = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (mode === 'refresh') {
+        clock.mockReturnValue(now + 3000);
+        return Response.json({ access_token: 'expired', expires_in: 2 });
+      }
+      if (String(input) === JWKS) clock.mockReturnValue(now + 3000);
+      return provider(input, init);
+    });
+    try {
+      const pending =
+        mode === 'login'
+          ? initiateLogin({ webId: WEBID, clientId: CLIENT })
+          : refreshSession(session, keyPair);
+      await expect(pending).rejects.toThrow(/usable token/);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('stops reading a provider response that exceeds the sign-in document limit', async () => {
+    const { session, keyPair } = await profileCredentials();
+    const cancel = vi.fn();
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream(
+          {
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(JSON.stringify({ access_token: 'a'.repeat(1_000_000) })),
+              );
+            },
+            pull(controller) {
+              controller.close();
+            },
+            cancel,
+          },
+          { highWaterMark: 0 },
+        ),
+      ),
+    );
+    await expect(refreshSession(session, keyPair)).rejects.toThrow(/usable token/);
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it('signs in with the token shapes of other providers', async () => {
@@ -258,6 +387,234 @@ describe('profile-owned auth credentials', () => {
       'No refresh token',
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a refused grant', 'invalid_grant', ''],
+    ['a refused token', '', 'DPoP error="invalid_token"'],
+    ['a refused client', 'invalid_client', 'DPoP error="use_dpop_nonce"'],
+  ])('stops on %s even when the provider offered a new nonce', async (_, error, challenge) => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock.mockResolvedValueOnce(
+      new Response(error ? JSON.stringify({ error }) : null, {
+        status: 401,
+        headers: { 'DPoP-Nonce': 'fresh', 'WWW-Authenticate': challenge },
+      }),
+    );
+    await expect(refreshSession(session, keyPair)).rejects.toThrow('Token refresh failed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['rate limit', () => new Response('Try later', { status: 429 })],
+    ['provider maintenance', () => Response.json({ message: 'offline' }, { status: 503 })],
+    ['unreadable JSON', () => new Response('{', { status: 503 })],
+    ['request timeout', () => new Response(null, { status: 408 })],
+    ['bad gateway', () => new Response('Unavailable', { status: 502 })],
+    ['gateway timeout', () => new Response(null, { status: 504 })],
+    ['internal error', () => Response.json({ error: 'server_error' }, { status: 500 })],
+    ['other server failure', () => new Response(null, { status: 599 })],
+    ['missing endpoint', () => new Response(null, { status: 404 })],
+    [
+      'gateway describing an error rather than refusing the grant',
+      () =>
+        new Response(null, {
+          status: 503,
+          headers: {
+            'WWW-Authenticate': 'DPoP error_description="See error=invalid_grant, for example"',
+          },
+        }),
+    ],
+    [
+      'rate limit with a challenge unrelated to the refresh grant',
+      () =>
+        new Response(null, {
+          status: 429,
+          headers: { 'WWW-Authenticate': 'DPoP error="invalid_token"' },
+        }),
+    ],
+  ] as const)('defers a refresh during a %s without an immediate retry', async (_, reply) => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock.mockResolvedValueOnce(reply());
+    await expect(refreshSession(session, keyPair)).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [400, 'invalid_request'],
+    [401, 'invalid_token'],
+    [403, 'forbidden'],
+    [408, 'invalid_grant'],
+    [429, 'invalid_client'],
+    [503, 'invalid_grant'],
+    [502, 'invalid_client'],
+    [200, 'invalid_grant'],
+  ] as const)('treats a conclusive refusal as final (%s, %s)', async (status, error) => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error }, { status, headers: { 'Retry-After': '120', 'DPoP-Nonce': 'next' } }),
+    );
+    await expect(refreshSession(session, keyPair)).rejects.toBeInstanceOf(RefreshRefused);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not let a retry hint hide an explicit grant refusal in the challenge', async () => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 503,
+        headers: { 'WWW-Authenticate': 'DPoP error="invalid_grant"', 'Retry-After': '70' },
+      }),
+    );
+    await expect(refreshSession(session, keyPair)).rejects.toBeInstanceOf(RefreshRefused);
+  });
+
+  it('waits when the connection drops while reading a nonce challenge', async () => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new TypeError('Connection dropped'));
+          },
+        }),
+        {
+          status: 401,
+          headers: {
+            'DPoP-Nonce': 'next',
+            'WWW-Authenticate': 'DPoP error="use_dpop_nonce"',
+            'Retry-After': '85',
+          },
+        },
+      ),
+    );
+    await expect(refreshSession(session, keyPair)).resolves.toEqual({ retryAfterMs: 85_000 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    '{',
+    'x'.repeat(1_000_001),
+  ])('rejects a complete malformed or oversized success body', async (body) => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock.mockResolvedValueOnce(new Response(body));
+    await expect(refreshSession(session, keyPair)).rejects.toBeInstanceOf(RefreshRefused);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['75', 75_000],
+    ['0', 30_000],
+    ['99999999999999999999', 300_000],
+    ['Sun, 27 Dec 2026 10:02:00 GMT', 120_000],
+    ['Sun, 27 Dec 2026 09:00:00 GMT', 30_000],
+    ['Sun, 27 Dec 2026 18:00:00 GMT', 300_000],
+    ['-1', undefined],
+    ['1.5', undefined],
+    ['invalid', undefined],
+  ] as const)('bounds a provider Retry-After of %s', async (value, after) => {
+    const { session, keyPair } = await profileCredentials();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-27T10:00:00Z'));
+    try {
+      fetchMock.mockResolvedValueOnce(
+        new Response('Busy', { status: 429, headers: { 'Retry-After': value } }),
+      );
+      await expect(refreshSession(session, keyPair)).resolves.toEqual(
+        after === undefined ? null : { retryAfterMs: after },
+      );
+      expect(fetchMock).toHaveBeenCalledOnce();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    'online',
+    'nonce retry',
+    'interrupted body',
+  ])('defers a lost reply (%s)', async (loss) => {
+    const { session, keyPair } = await profileCredentials();
+    vi.stubGlobal('navigator', { onLine: true });
+    if (loss === 'nonce retry')
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, { status: 401, headers: { 'DPoP-Nonce': 'next' } }),
+      );
+    if (loss === 'interrupted body')
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError('Connection lost'));
+            },
+          }),
+        ),
+      );
+    else fetchMock.mockRejectedValueOnce(new TypeError('Connection lost'));
+    await expect(refreshSession(session, keyPair)).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(loss === 'nonce retry' ? 2 : 1);
+  });
+
+  it('preserves cancellation instead of scheduling renewal on a caller abort', async () => {
+    const { session, keyPair } = await profileCredentials();
+    const caller = new AbortController();
+    const reason = new Error('Closed');
+    fetchMock.mockImplementationOnce(async () => {
+      caller.abort(reason);
+      throw new TypeError('network interrupted');
+    });
+    await expect(refreshSession(session, keyPair, caller.signal)).rejects.toBe(reason);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['headers', 'body'])('bounds a refresh stalled on response %s', async (stage) => {
+    const { session, keyPair } = await profileCredentials();
+    const clock = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(clock.signal);
+    fetchMock.mockImplementationOnce(async (_input, init) => {
+      const { signal } = init!;
+      if (stage === 'headers')
+        return new Promise<Response>((_, reject) =>
+          signal!.addEventListener('abort', () => reject(signal!.reason)),
+        );
+      return new Response(
+        new ReadableStream({
+          start: (controller) =>
+            signal!.addEventListener('abort', () => controller.error(signal!.reason)),
+        }),
+      );
+    });
+    try {
+      const caller = new AbortController();
+      const pending = refreshSession(
+        session,
+        keyPair,
+        stage === 'headers' ? caller.signal : undefined,
+      );
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+      expect(timeout).toHaveBeenCalledWith(15_000);
+      clock.abort(new DOMException('Deadline', 'TimeoutError'));
+      await expect(pending).resolves.toBeNull();
+      expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      expect(caller.signal.aborted).toBe(false);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('answers an explicit nonce challenge once', async () => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: 'use_dpop_nonce' },
+          { status: 400, headers: { 'DPoP-Nonce': 'fresh' } },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json({ access_token: 'renewed' }));
+    await expect(refreshSession(session, keyPair)).resolves.toMatchObject({
+      accessToken: 'renewed',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('reuses only the owning key for a nonce retry and returns rotated tokens without global persistence', async () => {

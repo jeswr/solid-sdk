@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { useDrivePreferences } from "@/apps/drive/state/prefs";
 import { removeSharedProjectForAccount, sharedProjectsKey } from "@/apps/tasks/state/preferences";
 import { parseSharedProjects } from "@/apps/tasks/state/preferences-reducer";
+import { withdrawAgreement } from "@/lib/other-pods/agreements";
 import type { PodSession } from "@/lib/session/pod-session";
 import { clearHiddenSharedForAccount, useHiddenSharedItems } from "./hidden";
 import { sharedInboxStore } from "./inbox-store";
@@ -92,11 +93,14 @@ export function useSharedItems(session: PodSession) {
     loading: !current,
     error: current?.failure !== undefined,
     failure: current?.failure,
+    /** No inbox, so nobody can announce what they share. */
+    noInbox: read?.status === "none",
     truncated: current?.truncated,
     storageUrl: session.storageUrl,
     /** True when the removal was a local hide, which `restore` can undo. */
     remove: (url: string): boolean => {
       if (active.current !== session) return false;
+      withdrawAgreement(session, url);
       // Tasks owns the forget + preference removal flow for its own Shared with me list only;
       // every other record, whatever its app label, is a local hide.
       if (current?.projects.some((project) => project.url === url)) {
@@ -107,7 +111,7 @@ export function useSharedItems(session: PodSession) {
       return true;
     },
     /**
-     * Undo a local hide (a Tasks project's removal is Tasks' own flow and is not undone here).
+     * Undo a local hide, though not what `remove` took back: a private item asks again (a Tasks project's removal is Tasks' own flow and is not undone here).
      * It still works once the page is left, but not after switching to another account.
      */
     restore: (url: string) => {

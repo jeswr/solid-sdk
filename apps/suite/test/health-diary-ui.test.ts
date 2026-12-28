@@ -981,3 +981,68 @@ it("shows the stored settings after a save that was kept but not confirmed priva
   expect((await preferences.read()).trigger).toBe("gluten");
   expect(select()?.value).toBe("gluten");
 });
+// Search and links could only open the Diary at this week.
+it("opens the entry an address asks for in its own week, once, and says when it has gone", async () => {
+  const { session, diary } = await setup();
+  const old = new Date(Date.now() - 40 * 86400000);
+  const entry = await diary.save(
+    { kind: "meal", at: old, foods: ["Asked soup"], ingredients: "", tags: [], note: "Salty" },
+    "asked",
+  );
+  const show = () => h(HealthProvider, { session, children: h(DiaryView) });
+  route.query = `open=${encodeRef(entry.url)}`;
+  const view = await mount(show());
+  await eventually(() =>
+    expect(document.querySelector<HTMLTextAreaElement>("#hlt-diary-note")?.value).toBe("Salty"),
+  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Edit meal");
+  await click(button("Cancel"));
+  expect(route.replace).toHaveBeenCalledWith(`/health/diary?date=${diaryDay(old)}`, {
+    scroll: false,
+  });
+  route.query = `date=${diaryDay(old)}`;
+  await view.render(show());
+  await eventually(() => expect(view.host.textContent).toContain("Asked soup"));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  // The same one again, from a search made here.
+  route.query = `open=${encodeRef(entry.url)}`;
+  await view.render(show());
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+  await click(button("Cancel"));
+  for (const gone of [encodeRef(`${diary.base}2026-01/gone.ttl`), "x"]) {
+    route.query = `open=${gone}`;
+    await view.render(show());
+    await eventually(() =>
+      expect(view.host.textContent).toContain("That entry is no longer in your diary."),
+    );
+  }
+  await view.unmount();
+});
+// It said to try again, with nothing to press.
+it("tries again when the entry an address asks for can't be read", async () => {
+  const { session, diary } = await setup();
+  const [entry] = await diary.list();
+  if (!entry) throw new Error("No entry");
+  let down = true;
+  const failing: PodSession = {
+    ...session,
+    fetch: async (input, init) =>
+      down && String(input) === entry.url
+        ? new Response(null, { status: 503 })
+        : session.fetch(input, init),
+  };
+  route.query = `open=${encodeRef(entry.url)}`;
+  const view = await mount(h(HealthProvider, { session: failing, children: h(DiaryView) }));
+  await eventually(() =>
+    expect(view.host.textContent).toContain("Couldn't open that entry. Check your connection"),
+  );
+  const again = () =>
+    click(button("Try again", view.host.querySelector('[role="alert"]') ?? undefined));
+  await again();
+  await eventually(() => expect(view.host.textContent).toContain("Couldn't open that entry."));
+  down = false;
+  await again();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+  expect(view.host.textContent).not.toContain("Couldn't open that entry.");
+  await view.unmount();
+});

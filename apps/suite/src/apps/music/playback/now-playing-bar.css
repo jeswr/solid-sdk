@@ -6,6 +6,12 @@ html {
 html[data-music-bar] {
   --music-bar-h: 60px;
 }
+html[data-music-bar="adding"] {
+  --music-bar-h: 44px;
+}
+html[data-music-bar="both"] {
+  --music-bar-h: 104px;
+}
 html[data-music-bar] .suite-shell {
   height: calc(100dvh - var(--music-bar-h));
 }
@@ -14,13 +20,16 @@ html[data-music-bar] .suite-shell .suite-rail {
   min-height: 0;
   height: 100%;
 }
-.mus-bar {
+.mus-bars {
   position: fixed;
   inset-inline: 0;
   inset-block-end: 0;
   z-index: 20;
+}
+.mus-bar {
+  position: relative;
   box-sizing: border-box;
-  height: var(--music-bar-h);
+  height: 60px;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -30,6 +39,10 @@ html[data-music-bar] .suite-shell .suite-rail {
   color: var(--foreground);
   font-family: var(--font-ui);
   font-size: var(--text-sm);
+}
+.mus-bar.mus-bar-adding {
+  height: 44px;
+  font-variant-numeric: tabular-nums;
 }
 .mus-bar :focus-visible {
   outline: 2px solid var(--ring);
@@ -133,8 +146,10 @@ html[data-music-bar] [data-sonner-toaster][data-y-position="bottom"] {
   html[data-music-bar] .suite-tabbar-slot {
     min-height: calc(56px + var(--music-bar-h) + env(safe-area-inset-bottom));
   }
-  .mus-bar {
+  .mus-bars {
     inset-block-end: calc(56px + env(safe-area-inset-bottom));
+  }
+  .mus-bar {
     gap: var(--space-1);
     padding-inline: var(--space-3) var(--space-1);
   }
@@ -151,7 +166,7 @@ html[data-music-bar] [data-sonner-toaster][data-y-position="bottom"] {
   }
 }
 @media print {
-  .mus-bar {
+  .mus-bars {
     display: none;
   }
   html[data-music-bar] .suite-shell {

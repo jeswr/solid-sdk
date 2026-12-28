@@ -7,6 +7,7 @@ import { generateDPoPKey, withDPoPNonceRetry } from "./dpopNonce.js";
 import { FencedCache, type FenceTicket, type Stamped } from "./FencedCache.js";
 import type { SessionFence } from "./SessionFence.js";
 import { clientAuthFor } from "./serverQuirks.js";
+import { assertTokenBound } from "./signInAnswer.js";
 import type { TokenProvider } from "./TokenProvider.js";
 import { type HttpOptions, oauthOptions } from "./transport.js";
 
@@ -169,6 +170,7 @@ export class ClientCredentialsTokenProvider implements TokenProvider {
       );
       return await oauth.processClientCredentialsResponse(as, this.#client, response);
     });
+    await assertTokenBound(as.issuer, result, dpop, this.#options.serverQuirks ?? true);
     const token: ClientCredentialsToken = { accessToken: result.access_token, dpopKey };
     if (result.expires_in !== undefined) token.expiresAt = Date.now() + result.expires_in * 1000;
     return token;

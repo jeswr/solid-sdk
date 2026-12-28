@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { resolveStorageDescription } from "@jeswr/storage-capabilities";
@@ -10,14 +11,13 @@ import {
   isPushRoute,
   type PushClient,
   type PushRegistrar,
+  type PushRegistrarOptions,
   type PushRegistrarState,
   type PushTopicSpec,
 } from "@jeswr/suite-native/push";
 import type { AccountsContextValue } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { pushRelayUrl } from "./config";
-import { createPushSubscriptions } from "./subscriptions";
-import { discoverPushTopics } from "./topics";
 
 export interface PushRuntime {
   push: PushClient;
@@ -46,13 +46,24 @@ export function signedIn(accounts: AccountsContextValue, id: string): boolean {
   );
 }
 
+/** Keep the registrar available for sign-out even while the delivery code is loading. */
+function subscriptionsFor(
+  fetchFor: (id: string) => typeof fetch,
+): PushRegistrarOptions["subscriptions"] {
+  const load = async () => (await import("./subscriptions")).createPushSubscriptions(fetchFor);
+  return {
+    subscribe: async (request) => (await load()).subscribe(request),
+    remove: async (request) => (await load()).remove(request),
+  };
+}
+
 /** This factory never loads the native binding on web or when the signed build omits a relay. */
 export async function createPushRuntime({
   accounts,
   relayUrl = pushRelayUrl(),
   loadPush = async () => createPush((await import("@jeswr/suite-native/capacitor")).pushPlugin),
   store,
-  discoverTopics = discoverPushTopics,
+  discoverTopics,
 }: {
   accounts: () => AccountsContextValue;
   relayUrl?: string | null;
@@ -77,7 +88,7 @@ export async function createPushRuntime({
       throw new Error("Sign in to manage push notifications");
     return shell.fetchFor(account, { extraResourceOrigins });
   };
-  const subscriptions = createPushSubscriptions(fetchFor);
+  const subscriptions = subscriptionsFor(fetchFor);
   // Only the removal adapter sees the temporary fetch. Subscribing and relay requests
   // still use the public account guard.
   const signOutRemoval = new Map<string, typeof subscriptions.remove>();
@@ -99,7 +110,8 @@ export async function createPushRuntime({
   const registrationRequest = async (account: SuiteAccount) => {
     if (account.kind !== "solid" || !signedIn(accounts(), account.id))
       throw new Error("Sign in to enable push notifications");
-    const topics = await discoverTopics(account, fetchFor(account.id));
+    const discover = discoverTopics ?? (await import("./topics")).discoverPushTopics;
+    const topics = await discover(account, fetchFor(account.id));
     const description = await resolveStorageDescription(account.storageUrl, {
       fetch: fetchFor(account.id),
       cache: createMemoryCache(),
@@ -162,7 +174,7 @@ export async function createPushRuntime({
     },
     async removeForSignOut(account, fetchPod) {
       if (!fetchPod || signOutRemoval.has(account.id)) return registrar.remove(account.id);
-      const scoped = createPushSubscriptions(() => fetchPod);
+      const scoped = subscriptionsFor(() => fetchPod);
       signOutRemoval.set(account.id, async (request) => {
         for (const { topic, expiresAt } of request.topics)
           if (expiresAt > Date.now()) assertWithinPodScope(account.storageUrl, topic);

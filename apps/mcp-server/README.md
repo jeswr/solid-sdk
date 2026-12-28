@@ -39,6 +39,12 @@ one fixed style sheet that the CSP permits by hash, and carries CSP, frame denia
 After login and approval POSTs, follow the native continuation link. This avoids
 cross-origin form redirects being blocked by `form-action 'self'`.
 
+To use a pod from Claude Desktop or Claude Code on your own computer you do not need this server:
+see [the local setup](../../packages/solid-mcp/README.md#set-it-up-on-your-own-computer). Once this
+server runs at a public HTTPS address, people connect with its `/mcp` address: in Claude under
+Customize › Connectors, in Claude Code with
+`claude mcp add --transport http solid-pod https://YOUR-SERVER/mcp` and then `/mcp` to sign in.
+
 Run locally from the repository root (Node 24):
 
 ```sh
@@ -119,6 +125,9 @@ and single-user scenarios run on the same CSS.
 `test/everyday.e2e.test.ts` passes data both ways between the everyday tools and the suite apps'
 own libraries, imported from `apps/suite/src` (the `@/` alias in `vitest.config.ts`). The packages
 those files need are devDependencies here so that Turbo builds them first.
+`test/everyday-requests.e2e.test.ts` carries out a day of ordinary requests in one family's pod
+(`test/household.ts`) and checks each in the apps' libraries. `test/everyday-apps.test.ts` needs no
+server: it compares the tools' rules for repeating events and tasks with the apps' on random input.
 
 `test/connectors.e2e.test.ts` exercises remote connector protocol profiles, using the
 SDK's Streamable HTTP client for initialization, tool listing and calls:
@@ -146,7 +155,7 @@ SDK's Streamable HTTP client for initialization, tool listing and calls:
 The connector harness refuses non-local fetches. Generic tools currently expose `agent/`
 and its context document; the explicitly named `it.todo` tracks the agent/context wall in
 sst-5ax.38. These are deterministic local protocol simulations, not runs of vendor UIs.
-The existing `agent-daemon-container` CSS CI workflow also runs all three MCP e2e files.
+The existing `agent-daemon-container` CSS CI workflow also runs the MCP e2e files.
 
 Run the suites with `pnpm --filter @jeswr/app-mcp-server test:e2e`, or only connector
 acceptance with `pnpm --filter @jeswr/app-mcp-server test:e2e:connectors`.
@@ -161,6 +170,9 @@ refusing redirects with a three-second deadline and a 64 KiB cap. Missing, malfo
 resource/client-mismatched records retire the verified grant and return generic 401, including
 when revocation cleanup fails. Pod/network/timeout/401/403/redirect/5xx failures return 503 with
 Retry-After: 5 without retiring the grant. Restoring a record cannot revive a retired session.
+A server that allows changes also needs an approval of its present list of changes (or a later
+one). Without it the connection's record is marked disconnected where possible, the grant is retired
+and the answer is 401; if the vault can't say, the answer is 503 and nothing ends.
 No migration exists for older grants without records. Last-used updates use a strong If-Match
 validator, a separate two-second deadline and a UTC day; conflicts/failures are best effort.
 The consent completion hook runs only after the browser's explicit approval, never at callback.

@@ -124,6 +124,30 @@ describe("every translation-table construct", () => {
       expect(result.policy.grants[0]?.who[0]).toEqual([{ kind: "agent", webId: targetOwner }]);
     }
   });
+  it("gives a WebID that its owner stops using nothing, and changes nobody else's access", () => {
+    const old: Subject = { kind: "agent", webId: sourceOwner };
+    const ctx = { ...context, dropSourceOwner: true };
+    for (const model of ["wac", "acp"] as const) {
+      const rules = policy(grant([[old]]), grant([[old], [agent], [{ kind: "owner" }]]), grant());
+      const kept = translated(rules, model, ctx);
+      expect(kept.report.map((item) => item.kind)).toEqual(["owner-mapped"]);
+      expect(kept.policy.grants.map((rule) => rule.who)).toEqual([
+        [[agent], [{ kind: "agent", webId: targetOwner }]],
+        [[{ kind: "public" }]],
+      ]);
+      // With one account for both pods there is nothing to stop using.
+      const same = translated(policy(grant([[old]])), model, { ...ctx, targetOwner: sourceOwner });
+      expect(same.policy.grants).toHaveLength(1);
+    }
+    const group = "https://source.example/people#team";
+    const members = { ...ctx, groups: new Map([[group, [sourceOwner, stranger]]]) };
+    const source = policy(grant([[{ kind: "group", group }]]));
+    const { report } = translatePolicy(source, "acp", members);
+    expect(
+      translatePolicy(source, "acp", members, { [report[0]?.id as string]: "expand" }).policy
+        .grants[0]?.who,
+    ).toEqual([[agent]]);
+  });
   it("narrows principal intersections rather than unioning them", () => {
     expect(
       translated(

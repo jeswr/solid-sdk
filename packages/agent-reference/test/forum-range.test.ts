@@ -28,6 +28,9 @@ import {
 import { MemoryStateStore } from "../src/store/state.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { controlsFixture, sender } from "./helpers/runtime-controls.js";
+import { serviceRuns } from "./helpers/service-runs.js";
+
+const runs = serviceRuns();
 
 const AT = "2026-11-13T09:00:00.000Z";
 type Attack =
@@ -129,7 +132,7 @@ async function fixture(
     now: () => AT,
     responseSeconds: 60,
     observers: [],
-    sink: () => {},
+    sink: runs.sink(),
   });
   const common = {
     profile: "urn:profile",

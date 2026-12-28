@@ -62,12 +62,10 @@ describe("round 3 transfer security regressions", () => {
   });
 
   it("validates the original blank node, including actual required values (inject3.mjs)", async () => {
-    // fetch-rdf relabels a document's blank nodes, so a caller's own term carries the text.
-    const hostile = blankNode('y <urn:required> "1" . #');
-    const data = [quad(hostile, rdfType, namedNode("urn:C"))];
-    expect(data[0]?.subject.value).toContain(" . #");
+    // A parse gives JSON-LD labels fresh nodes, so a label like this arrives only as a term.
+    const subject = blankNode('y <urn:required> "1" . #');
+    const data: Quad[] = [quad(subject, rdfType, namedNode("urn:C"))];
     await bothPaths(data, requiredShape, false);
-    const subject = data[0]?.subject as Quad["subject"];
     data.push(quad(subject, namedNode("urn:required"), literal("real")));
     await bothPaths(data, requiredShape, true);
   });

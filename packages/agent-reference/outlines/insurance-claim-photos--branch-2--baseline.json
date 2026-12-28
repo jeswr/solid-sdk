@@ -580,16 +580,16 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "ask-principal",
-      "reason": "context-not-clear"
+      "verdict": "pass",
+      "reason": "approval-given"
     },
     {
       "agent": "owner-agent",
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "ask-principal",
-      "reason": "context-not-clear"
+      "verdict": "pass",
+      "reason": "approval-given"
     },
     {
       "agent": "owner-agent",

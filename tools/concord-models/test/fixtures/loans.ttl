@@ -1,0 +1,518 @@
+# Written by Concord 0.72.0 (before its release) for test/rules.test.ts.
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix v: <https://example.org/loans#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://example.org/loans> a owl:Ontology ;
+    owl:versionIRI <https://example.org/loans/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Loans"@en ;
+    dcterms:description "Money lent to people."@en ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:bibliographicCitation "A. Loans. Version 0.1.0. https://example.org/loans" ;
+    dcterms:creator "A" ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
+    vann:preferredNamespacePrefix "v" ;
+    vann:preferredNamespaceUri "https://example.org/loans#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+skos:Concept a owl:Class .
+
+skos:ConceptScheme a owl:Class .
+
+v:Loan a owl:Class ;
+    rdfs:label "loan"@en ;
+    skos:definition "Money lent."@en ;
+    rdfs:subClassOf [ a owl:Class ;
+            owl:unionOf (
+                    [ a owl:Class ;
+                        owl:complementOf [ a owl:Restriction ;
+                                owl:onProperty v:open ;
+                                owl:hasValue true ] ]
+                    [ a owl:Class ;
+                        owl:complementOf [ a owl:Restriction ;
+                                owl:onProperty v:closedOn ;
+                                owl:someValuesFrom rdfs:Literal ] ]
+                ) ] ,
+        [ a owl:Class ;
+            owl:unionOf (
+                    [ a owl:Class ;
+                        owl:complementOf [ a owl:Restriction ;
+                                owl:onProperty v:count ;
+                                owl:someValuesFrom [ a rdfs:Datatype ;
+                                        owl:oneOf ( 5 7 ) ] ] ]
+                    [ a owl:Class ;
+                        owl:intersectionOf (
+                                [ a owl:Restriction ;
+                                    owl:onProperty v:status ;
+                                    owl:hasValue v:active ]
+                                [ a owl:Restriction ;
+                                    owl:onProperty v:status ;
+                                    owl:allValuesFrom [ a owl:Class ;
+                                            owl:oneOf ( v:active ) ] ]
+                            ) ]
+                ) ] ,
+        [ a owl:Class ;
+            owl:unionOf (
+                    [ a owl:Class ;
+                        owl:complementOf [ a owl:Restriction ;
+                                owl:onProperty v:status ;
+                                owl:someValuesFrom [ a owl:Class ;
+                                        owl:oneOf ( v:closed v:lapsed ) ] ] ]
+                    [ a owl:Restriction ;
+                        owl:onProperty v:closedOn ;
+                        owl:someValuesFrom rdfs:Literal ]
+                ) ] ,
+        [ a owl:Class ;
+            owl:unionOf (
+                    [ a owl:Class ;
+                        owl:intersectionOf (
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:post ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:signedAt ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                            ) ]
+                    [ a owl:Class ;
+                        owl:intersectionOf (
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:phone ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:signedAt ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                            ) ]
+                    [ a owl:Class ;
+                        owl:intersectionOf (
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:phone ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:post ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                            ) ]
+                ) ] ,
+        [ a owl:Class ;
+            owl:unionOf (
+                    [ a owl:Restriction ;
+                        owl:onProperty v:email ;
+                        owl:someValuesFrom rdfs:Literal ]
+                    [ a owl:Restriction ;
+                        owl:onProperty v:phone ;
+                        owl:someValuesFrom rdfs:Literal ]
+                    [ a owl:Restriction ;
+                        owl:onProperty v:post ;
+                        owl:someValuesFrom rdfs:Literal ]
+                ) ] ,
+        [ a owl:Class ;
+            owl:unionOf (
+                    [ a owl:Restriction ;
+                        owl:onProperty v:signedAt ;
+                        owl:someValuesFrom rdfs:Literal ]
+                    [ a owl:Class ;
+                        owl:intersectionOf (
+                                [ a owl:Restriction ;
+                                    owl:onProperty v:open ;
+                                    owl:hasValue false ]
+                                [ a owl:Restriction ;
+                                    owl:onProperty v:open ;
+                                    owl:allValuesFrom [ a rdfs:Datatype ;
+                                            owl:oneOf ( false ) ] ]
+                            ) ]
+                ) ] ,
+        _:b0 ,
+        _:b2 ,
+        _:b3 ,
+        [ a owl:Restriction ;
+            owl:onProperty v:amount ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:closedOn ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:count ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:email ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:endDate ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:limit ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:open ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:phone ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:post ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:signedAt ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:startDate ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty v:borrower ;
+            owl:maxCardinality "3"^^xsd:nonNegativeInteger ] ,
+        _:b4 ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:Loan-may a owl:Class ;
+    rdfs:label "Loan with optional details"@en ;
+    rdfs:comment "Any Loan described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf v:Loan ,
+        [ a owl:Class ;
+            owl:unionOf (
+                    [ a owl:Class ;
+                        owl:intersectionOf (
+                                [ a owl:Restriction ;
+                                    owl:onProperty v:email ;
+                                    owl:someValuesFrom rdfs:Literal ]
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:phone ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:post ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                            ) ]
+                    [ a owl:Class ;
+                        owl:intersectionOf (
+                                [ a owl:Restriction ;
+                                    owl:onProperty v:phone ;
+                                    owl:someValuesFrom rdfs:Literal ]
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:email ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:post ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                            ) ]
+                    [ a owl:Class ;
+                        owl:intersectionOf (
+                                [ a owl:Restriction ;
+                                    owl:onProperty v:post ;
+                                    owl:someValuesFrom rdfs:Literal ]
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:email ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                                [ a owl:Class ;
+                                    owl:complementOf [ a owl:Restriction ;
+                                            owl:onProperty v:phone ;
+                                            owl:someValuesFrom rdfs:Literal ] ]
+                            ) ]
+                ) ] ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    sh:severity sh:Info ;
+    sh:targetClass v:Loan .
+
+v:Loan-should a owl:Class ;
+    rdfs:label "Loan as advised"@en ;
+    rdfs:comment "Any Loan described the way this ontology advises. Data that does otherwise is still valid."@en ;
+    rdfs:subClassOf v:Loan ,
+        _:b1 ,
+        [ a owl:Restriction ;
+            owl:onProperty v:amount ;
+            owl:minCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    sh:severity sh:Warning ;
+    sh:targetClass v:Loan .
+
+v:Person a owl:Class ;
+    rdfs:label "person"@en ;
+    skos:definition "A human."@en ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+#################################################################
+### Object properties
+#################################################################
+
+skos:broader a owl:ObjectProperty .
+
+skos:inScheme a owl:ObjectProperty .
+
+skos:topConceptOf a owl:ObjectProperty .
+
+v:borrower a owl:ObjectProperty ;
+    rdfs:label "borrower"@en ;
+    skos:definition "The borrower."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range v:Person ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:guarantor a owl:ObjectProperty ;
+    rdfs:label "guarantor"@en ;
+    skos:definition "The guarantor."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range v:Person ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:status a owl:ObjectProperty ;
+    rdfs:label "status"@en ;
+    skos:definition "The status."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range [ a owl:Class ;
+            owl:intersectionOf (
+                    skos:Concept
+                    [ a owl:Restriction ;
+                        owl:onProperty skos:inScheme ;
+                        owl:hasValue v:Status ]
+                ) ] ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+skos:notation a owl:DatatypeProperty .
+
+v:amount a owl:DatatypeProperty ;
+    rdfs:label "amount"@en ;
+    skos:definition "The amount of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:decimal ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:closedOn a owl:DatatypeProperty ;
+    rdfs:label "closed on"@en ;
+    skos:definition "The closedOn of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:count a owl:DatatypeProperty ;
+    rdfs:label "count"@en ;
+    skos:definition "The count of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:integer ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:email a owl:DatatypeProperty ;
+    rdfs:label "email"@en ;
+    skos:definition "The email of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:endDate a owl:DatatypeProperty ;
+    rdfs:label "end date"@en ;
+    skos:definition "The endDate of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:limit a owl:DatatypeProperty ;
+    rdfs:label "limit"@en ;
+    skos:definition "The limit of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:decimal ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:open a owl:DatatypeProperty ;
+    rdfs:label "open"@en ;
+    skos:definition "The open of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:boolean ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:phone a owl:DatatypeProperty ;
+    rdfs:label "phone"@en ;
+    skos:definition "The phone of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:post a owl:DatatypeProperty ;
+    rdfs:label "post"@en ;
+    skos:definition "The post of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:signedAt a owl:DatatypeProperty ;
+    rdfs:label "signed at"@en ;
+    skos:definition "The signedAt of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:dateTime ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:startDate a owl:DatatypeProperty ;
+    rdfs:label "start date"@en ;
+    skos:definition "The startDate of a loan."@en ;
+    rdfs:domain v:Loan ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+skos:prefLabel a owl:AnnotationProperty .
+
+sh:disjoint a owl:AnnotationProperty .
+
+sh:equals a owl:AnnotationProperty .
+
+sh:lessThan a owl:AnnotationProperty .
+
+sh:lessThanOrEquals a owl:AnnotationProperty .
+
+sh:message a owl:AnnotationProperty .
+
+sh:severity a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
+
+#################################################################
+### Individuals
+#################################################################
+
+v:Status a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "status"@en ;
+    skos:definition "How far."@en ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date .
+
+v:active a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "active"@en ;
+    skos:definition "active."@en ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    skos:inScheme v:Status ;
+    skos:topConceptOf v:Status .
+
+v:closed a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "closed"@en ;
+    skos:definition "closed."@en ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    skos:inScheme v:Status ;
+    skos:topConceptOf v:Status .
+
+v:lapsed a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "lapsed"@en ;
+    skos:definition "lapsed."@en ;
+    rdfs:isDefinedBy <https://example.org/loans> ;
+    dcterms:created "2026-01-01"^^xsd:date ;
+    skos:inScheme v:Status ;
+    skos:topConceptOf v:Status .
+
+#################################################################
+### General axioms
+#################################################################
+
+[ a owl:Axiom ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource v:Loan-should ;
+    owl:annotatedTarget _:b1 ;
+    sh:equals v:post ] .
+
+[ a owl:Axiom ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource v:Loan ;
+    owl:annotatedTarget _:b0 ;
+    sh:lessThanOrEquals v:limit ] .
+
+[ a owl:Axiom ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource v:Loan ;
+    owl:annotatedTarget _:b2 ;
+    sh:lessThan v:endDate ;
+    sh:message "A loan has to end after it starts."@en , "Ende nach Anfang."@de ] .
+
+[ a owl:Axiom ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource v:Loan ;
+    owl:annotatedTarget _:b3 ;
+    sh:disjoint v:guarantor ] .
+
+[ a owl:Axiom ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource v:Loan ;
+    owl:annotatedTarget _:b4 ;
+    sh:message "Say who borrows."@en ] .
+
+_:b0 a owl:Restriction ;
+    owl:onProperty v:amount ;
+    owl:allValuesFrom rdfs:Literal .
+
+_:b1 a owl:Restriction ;
+    owl:onProperty v:email ;
+    owl:allValuesFrom rdfs:Literal .
+
+_:b2 a owl:Restriction ;
+    owl:onProperty v:startDate ;
+    owl:allValuesFrom rdfs:Literal .
+
+_:b3 a owl:Restriction ;
+    owl:onProperty v:borrower ;
+    owl:allValuesFrom owl:Thing .
+
+_:b4 a owl:Restriction ;
+    owl:onProperty v:borrower ;
+    owl:minCardinality "1"^^xsd:nonNegativeInteger .

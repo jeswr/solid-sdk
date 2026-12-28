@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { extractMediaType, fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
@@ -25,6 +26,7 @@ import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { containerExists } from "@/lib/existing-container";
 import { mapConcurrent } from "@/lib/parallel";
+import { completedPut, PutCompletedAfterSignOut } from "@/lib/session/account-fetch";
 import { gpxToWorkout } from "./gpx.js";
 import {
   addMeasurement,
@@ -50,6 +52,10 @@ export type Precondition = { etag: string } | { create: true };
  */
 export interface WriteOptions {
   readonly confirm?: boolean;
+  /** Last synchronous check after serialization and privacy checks, just before the PUT. */
+  readonly onAttempt?: (() => void) | undefined;
+  /** The pod acknowledged this PUT, even if the original session now rejects its reply. */
+  readonly onAccepted?: () => void;
 }
 export class HealthIoError extends Error {
   constructor(
@@ -114,8 +120,21 @@ export type HealthFolderState =
 /** The suite's RDF parse cap: a Health document or GPX route is never buffered beyond it. */
 const READ_CONCURRENCY = 12;
 export const MAX_HEALTH_BODY_BYTES = 16 * 1024 * 1024;
+export interface HealthStoreOptions {
+  /**
+   * Only for filling the demo pod in the browser, which nobody else can reach, with its sample.
+   * Folders are set up once instead of before every save, and a stored document isn't checked a
+   * second time. Its folder is still checked to be owner-only before it is written.
+   */
+  demoSample?: boolean;
+}
 /** Explicit pod scope + injected authenticated fetch; never uses a global transport. */
-export function createHealthStore(fetch: typeof globalThis.fetch, storage: string, owner: string) {
+export function createHealthStore(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  owner: string,
+  { demoSample = false }: HealthStoreOptions = {},
+) {
   if (safeHttpIri(owner) !== owner) throw new TypeError("Invalid owner IRI");
   const base = assertWithinPodScope(normalizePodBase(storage), "health/");
   const storageFetch = refuseRedirects(fetch);
@@ -189,7 +208,7 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
   }
   /** Containers' own policies are checked when they are made and before each write into them. */
   async function confirm(url: string, written: Response | undefined) {
-    if (!url.endsWith("/")) await confirmWrite(url, written);
+    if (!demoSample && !url.endsWith("/")) await confirmWrite(url, written);
   }
   async function put(
     path: string,
@@ -201,16 +220,24 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     precondition(condition);
     const url = resolve(path);
     await verifyDestination(url);
-    const written = checked(
-      await transport(url, {
-        method: "PUT",
-        headers: { "content-type": contentType, ...precondition(condition) },
-        body,
-      }),
-      "write",
-    );
-    if (options.confirm !== false) await confirm(url, written);
-    return written;
+    options.onAttempt?.();
+    try {
+      const written = checked(
+        await transport(url, {
+          method: "PUT",
+          headers: { "content-type": contentType, ...precondition(condition) },
+          body,
+        }),
+        "write",
+      );
+      if (!completedPut(written)) throw new HealthIoError(written.status, "write");
+      options.onAccepted?.();
+      if (options.confirm !== false) await confirm(url, written);
+      return written;
+    } catch (error) {
+      if (error instanceof PutCompletedAfterSignOut) options.onAccepted?.();
+      throw error;
+    }
   }
   async function write(
     path: string,
@@ -298,10 +325,25 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
       return;
     checked(response, "delete");
   }
-  async function initialize() {
+  async function setUpFolders() {
     if (await foldersReady()) return;
     await createContainer(base);
-    for (const path of HEALTH_FOLDERS.slice(0, 6)) await createContainer(path);
+    // Each is made, sealed and checked on its own below a folder that is already sealed.
+    const made = await Promise.allSettled(
+      HEALTH_FOLDERS.slice(0, 6).map((path) => createContainer(path)),
+    );
+    for (const result of made) if (result.status === "rejected") throw result.reason;
+  }
+  let once: Promise<void> | undefined;
+  async function initialize() {
+    if (!demoSample) return setUpFolders();
+    once ??= setUpFolders();
+    try {
+      await once;
+    } catch (error) {
+      once = undefined;
+      throw error;
+    }
   }
   /**
    * Why the Health folder failed its owner-only check, read fail closed. Only the Health folder's
@@ -387,12 +429,13 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     await write(path, document, condition);
     return iri;
   }
-  async function metric(kind: MetricKind, range: Range) {
+  async function metric(kind: MetricKind, range: Range, foreign?: (iri: string, at: Date) => void) {
     const months = await mapConcurrent(
       monthKeys(range),
       async (key) => {
         try {
-          return measurements((await read(`observations/${key}.ttl`)).document, kind, range);
+          const { document } = await read(`observations/${key}.ttl`);
+          return measurements(document, kind, range, foreign);
         } catch (error) {
           if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
           return [];
@@ -428,7 +471,38 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
   async function loadRecords(kind: RecordKind) {
     return (await loadRecordDocuments(kind)).flatMap((entry) => entry.records);
   }
-  async function importGpx(key: string, xml: string, onRouteSaved?: () => void) {
+  /** A private route file, independent of where the workout's description is kept. */
+  async function readRoute(key: string) {
+    const response = await transport(resolve(`workouts/${id(key)}/route.gpx`));
+    if (response.status === 404) return null;
+    checked(response, "read GPX");
+    return {
+      xml: await readBoundedText(response, MAX_HEALTH_BODY_BYTES),
+      etag: response.headers.get("etag"),
+    };
+  }
+  /** The caller initialises Health once for its batch. Check every route's own folder and file. */
+  async function saveRoute(key: string, xml: string) {
+    const path = `workouts/${id(key)}/`;
+    await verifyDestination(resolve(path));
+    await createContainer(path);
+    try {
+      await put(`${path}route.gpx`, xml, "application/gpx+xml", { create: true });
+    } catch (error) {
+      if (!(error instanceof HealthIoError && error.operation === "write" && error.status === 412))
+        throw error;
+      // Resume only an identical upload, with the same privacy check as a new one.
+      if ((await readRoute(key))?.xml !== xml) throw error;
+      await confirm(resolve(`${path}route.gpx`), undefined);
+    }
+  }
+  /** Saves a route and its entry, which is made from the route unless there is one to put back. */
+  async function importGpx(
+    key: string,
+    xml: string,
+    onRouteSaved?: () => void,
+    entry?: HealthDocument,
+  ) {
     const path = `workouts/${id(key)}/`;
     const iri = `${resolve(path)}index.ttl#it`;
     const { document, workout } = gpxToWorkout(xml, { workoutIri: iri, patient: owner });
@@ -437,18 +511,9 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     file.format = "application/gpx+xml";
     new Details(iri, document, DataFactory).source = "GPX";
     await initialize();
-    await createContainer(path);
-    try {
-      await put(`${path}route.gpx`, xml, "application/gpx+xml", { create: true });
-    } catch (error) {
-      if (!(error instanceof HealthIoError && error.operation === "write" && error.status === 412))
-        throw error;
-      // Resume only an identical upload; never replace a different route on retry.
-      const route = checked(await transport(resolve(`${path}route.gpx`)), "read GPX");
-      if ((await readBoundedText(route, MAX_HEALTH_BODY_BYTES)) !== xml) throw error;
-    }
+    await saveRoute(key, xml);
     onRouteSaved?.();
-    await write(`${path}index.ttl`, document, { create: true });
+    await write(`${path}index.ttl`, entry ?? document, { create: true });
     return workout;
   }
   async function loadWorkouts(
@@ -457,6 +522,8 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     const result = new Map<string, WorkoutSummary>();
     const paths = new Map<string, boolean>();
     for (const url of await listing("workouts/")) {
+      // These folders contain only the route. The yearly document is their index.
+      if (/^apple-[a-f0-9]{64}\/$/.test(url.slice(resolve("workouts/").length))) continue;
       const path = url.endsWith("/") ? `${url}index.ttl` : url;
       paths.set(path, url.endsWith("/"));
     }
@@ -511,6 +578,8 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     loadRecords,
     loadRecordDocuments,
     importGpx,
+    readRoute,
+    saveRoute,
     loadWorkouts,
     migrate,
   };

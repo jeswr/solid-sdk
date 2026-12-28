@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { Term } from "@rdfjs/types";
@@ -15,6 +16,9 @@ export const PUBLIC = `${DRIVE}public/`;
 export const OWNER = `${ROOT}profile#me`;
 export const ACL = "http://www.w3.org/ns/auth/acl#";
 export const EVERYONE = "http://xmlns.com/foaf/0.1/Agent";
+/** Encode the Turtle as one HTTP entity tag, including spaces and double quotes. */
+export const policyTag = (body: string | undefined) =>
+  body === undefined ? '"absent"' : `"${encodeURIComponent(body)}"`;
 export class WacFields extends TermWrapper {
   iris(predicate: string) {
     return SetFrom.subjectPredicate(this, predicate, NamedNodeAs.string, NamedNodeFrom.string);
@@ -122,7 +126,8 @@ export async function wacPod() {
       const current = policies.get(url);
       const headers = new Headers(init?.headers);
       if (
-        (headers.has("if-match") && headers.get("if-match") !== JSON.stringify(current)) ||
+        (headers.has("if-match") &&
+          (current === undefined || headers.get("if-match") !== policyTag(current))) ||
         (headers.get("if-none-match") === "*" && current !== undefined)
       )
         response = new Response(null, { status: 412 });
@@ -130,12 +135,12 @@ export async function wacPod() {
         policies.set(url, String(init?.body));
         response = new Response(null, {
           status: 201,
-          headers: { etag: JSON.stringify(policies.get(url)) },
+          headers: { etag: policyTag(policies.get(url)) },
         });
       } else
         response = new Response(method === "HEAD" ? null : (current ?? null), {
           status: current === undefined ? 404 : 200,
-          headers: { "content-type": "text/turtle", etag: JSON.stringify(current) ?? '"absent"' },
+          headers: { "content-type": "text/turtle", etag: policyTag(current) },
         });
     } else {
       const raw = await pod.fetch(input, init);

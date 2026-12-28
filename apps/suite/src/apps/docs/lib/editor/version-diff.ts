@@ -2,7 +2,9 @@
 // AUTHORED-BY Claude Opus 5.5
 import type { Node } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { JSONContent } from "@tiptap/react";
 import { type BlockChange, type DocumentNode, diffDocuments } from "../diff";
+import { jsonFootnotes, SIGN } from "./footnote-signs";
 
 /** Positions are absolute in the compared ("before") ProseMirror document. */
 export type VersionDiffMark =
@@ -47,6 +49,9 @@ function plainText(node: DocumentNode): string {
  * current document is inserted. Throws the diff library's RangeError/TypeError.
  */
 export function versionDiffMarks(before: Node, after: DocumentNode): VersionDiffMark[] {
+  // A sign alone would say nothing about what was added.
+  const signed = jsonFootnotes(after as JSONContent).length > 0;
+  const readable = (text: string) => (signed ? text.replaceAll(SIGN, "[footnote]") : text);
   const changes: BlockChange[] = diffDocuments(before.toJSON() as DocumentNode, after);
   const starts: number[] = [];
   before.forEach((_node, offset) => {
@@ -79,7 +84,7 @@ export function versionDiffMarks(before: Node, after: DocumentNode): VersionDiff
       marks.push({
         kind: "inserted-block",
         at: anchor < 0 ? 0 : end(anchor),
-        text: plainText(change.after),
+        text: readable(plainText(change.after)),
       });
     } else {
       const node = block(change.beforeIndex);
@@ -87,7 +92,7 @@ export function versionDiffMarks(before: Node, after: DocumentNode): VersionDiff
       const at = (position: number) => start + blockOffset(node, position);
       for (const inline of change.inline) {
         if (inline.kind === "inserted")
-          marks.push({ kind: "inserted", at: at(inline.before.from), text: inline.text });
+          marks.push({ kind: "inserted", at: at(inline.before.from), text: readable(inline.text) });
         else
           marks.push({
             kind: inline.kind === "deleted" ? "deleted" : "formatted",

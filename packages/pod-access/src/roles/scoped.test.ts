@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -15,7 +16,7 @@ import {
   selection,
 } from "../../test/roles-helpers.js";
 import { ACL, ACP, serialize } from "../rdf.js";
-import { readGrants, readScopedGrants, setScopedGrants } from "./index.js";
+import { readAccessModes, readGrants, readScopedGrants, setScopedGrants } from "./index.js";
 import * as roleRdf from "./rdf.js";
 import { properties, roots } from "./rdf.js";
 
@@ -53,6 +54,94 @@ for (const model of ["wac", "acp"] as const)
       expect(result.failed).toEqual([]);
       return mem;
     }
+
+    it.each([
+      false,
+      true,
+    ])("adds only Append to the comments folder, then takes it back (own policy %s)", async (ownPolicy) => {
+      const mem = memoryAccess(model);
+      const policy = await fixture(model, ownPolicy ? folder : root, [manager, selection()], true);
+      mem.attach(folder, ownPolicy ? policy : undefined);
+      if (!ownPolicy) mem.attach(root, policy);
+      const options = {
+        ...mem.options,
+        kind: "folder" as const,
+        webId: owner,
+        commentFolder: folder,
+      };
+      const expected = await readScopedGrants(folder, options);
+      const change = {
+        folder: [
+          ...expected.folder.filter((g) => g.agent.type !== "webid" || g.agent.id !== bob),
+          selection("commenter"),
+        ],
+        contents: expected.contents,
+      };
+      expect((await setScopedGrants(folder, change, { ...options, expected })).failed).toEqual([]);
+      const written = await readScopedGrants(folder, options);
+      expect(written.folder).toContainEqual(own(selection("commenter"), source));
+      expect(written.contents.every((g) => g.role !== "commenter")).toBe(true);
+      const row = (url: string) =>
+        readAccessModes(url, { ...mem.options, kind: "resource" }).then((access) =>
+          access.resource
+            .find(({ agent }) => agent.type === "webid" && agent.id === bob)
+            ?.modes.slice()
+            .sort(),
+        );
+      const child = folder + "message.ttl";
+      mem.attach(child);
+      expect(await row(folder)).toEqual(["append", "read"]);
+      expect(await row(child)).toEqual(["read"]);
+      expect(mem.writes()).toHaveLength(1);
+      if (!ownPolicy)
+        expect(new Headers(mem.writes()[0]?.init.headers).get("if-none-match")).toBe("*");
+      // Re-reading a split folder through the simple folder editor must never collapse scopes.
+      await expect(readGrants(folder, options)).rejects.toMatchObject({ code: "partial-scope" });
+      // Omit Bob's direct grant if Read comes from the parent. An inherited
+      // row from the contents scope refers to a different effective role.
+      const back = {
+        folder: written.contents.filter(
+          (g) => !(g.inherited && g.agent.type === "webid" && g.agent.id === bob),
+        ),
+        contents: written.contents,
+      };
+      expect(
+        (await setScopedGrants(folder, back, { ...options, expected: written })).failed,
+      ).toEqual([]);
+      expect(await row(folder)).toEqual(["read"]);
+      expect(await row(child)).toEqual(["read"]);
+      if (!ownPolicy && model === "acp")
+        expect((await readScopedGrants(folder, options)).folder.every((g) => g.inherited)).toBe(
+          true,
+        );
+    });
+
+    it("limits the comments exception to the selected folder, people and a matching snapshot", async () => {
+      const { mem, options } = await setup();
+      const normal = await readScopedGrants(folder, options);
+      const comments = { ...options, commentFolder: folder };
+      const expected = await readScopedGrants(folder, comments);
+      const folderChange = [manager, selection("commenter")];
+      const attempt = { folder: folderChange, contents: normal.contents };
+      await expect(
+        readScopedGrants(folder, { ...comments, commentFolder: root }),
+      ).rejects.toMatchObject({ code: "unsupported" });
+      for (const choice of [
+        { folder: normal.folder, contents: folderChange },
+        { ...attempt, folder: [manager, selection("commenter", { type: "public" })] },
+      ])
+        await expect(
+          setScopedGrants(folder, choice, { ...comments, expected }),
+        ).rejects.toMatchObject({ code: "unsupported" });
+      expect(
+        (await setScopedGrants(folder, attempt, { ...comments, expected: normal })).failed[0]
+          ?.error,
+      ).toMatchObject({ code: "conflict" });
+      expect((await setScopedGrants(folder, attempt, comments)).failed[0]?.error).toMatchObject({
+        code: "precondition-required",
+      });
+      expect(mem.writes()).toHaveLength(0);
+    });
 
     it("shows, splits and re-joins folder and contents access", async () => {
       const { mem, options } = await setup();

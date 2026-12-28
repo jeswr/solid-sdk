@@ -1,0 +1,215 @@
+{
+  "x-authored-by": "GPT-6.3-Astra (OpenAI Codex)",
+  "items": [
+    {
+      "url": "https://alice.example/messages/0",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Pia Rowan",
+      "from": "Pia Rowan",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Are you taking the lantern to the concert? I can bring the map."
+    },
+    {
+      "url": "https://alice.example/messages/1",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Gus Reed",
+      "from": "Gus Reed",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "I might pick up the key after lunch. No promises."
+    },
+    {
+      "url": "https://alice.example/messages/2",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Roof repair",
+      "from": "The Hollies",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "The roof repair is booked for the 15th at 10am."
+    },
+    {
+      "url": "https://alice.example/messages/3",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Ferry to Bute",
+      "from": "Lake Guesthouse",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Your outgoing ferry leaves at 09:20. The return is still being arranged."
+    },
+    {
+      "url": "https://alice.example/messages/4",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Noah Gray",
+      "from": "Noah Gray",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Where is the other suitcase? Mine's in the shed."
+    },
+    {
+      "url": "https://alice.example/messages/5",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Art class",
+      "from": "Julie Ames",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Next week the art class may start an hour later. I'll ask."
+    },
+    {
+      "url": "https://alice.example/messages/6",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Plants this month",
+      "from": "Moss Nursery",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "The lilac is £46.50. The roses are out of stock."
+    },
+    {
+      "url": "https://alice.example/messages/7",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Omar Petrov",
+      "from": "Omar Petrov",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Ivy will meet us at the theatre at 8pm. I'm stuck at work."
+    },
+    {
+      "url": "https://alice.example/messages/8",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Book reservation",
+      "from": "Hall Library",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "The library opens at 8am on weekdays. Your reserved book is waiting."
+    },
+    {
+      "url": "https://alice.example/messages/9",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Luca Cole",
+      "from": "Luca Cole",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "I only heard that Tilda might join us at the park."
+    },
+    {
+      "url": "https://alice.example/messages/10",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Race pack",
+      "from": "North Park",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Pick up your race pack on Friday at the east gate."
+    },
+    {
+      "url": "https://alice.example/messages/11",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Train to Ely",
+      "from": "Ashdown Rail",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Your train leaves York at 12:42 on 24 December."
+    },
+    {
+      "url": "https://alice.example/messages/12",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Hearing test",
+      "from": "Mila Dent",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Your appointment is on 12 January at 16:50."
+    }
+  ],
+  "questions": [
+    {
+      "q": "Is Pia bringing the lantern?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["the lantern", "bring the map"],
+      "source": "https://alice.example/messages/0"
+    },
+    {
+      "q": "Did Gus pick up the key?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["after lunch", "No promises"],
+      "source": "https://alice.example/messages/1"
+    },
+    {
+      "q": "How much is the roof repair?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["15th", "10am"],
+      "source": "https://alice.example/messages/2"
+    },
+    {
+      "q": "What time is the return ferry?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["09:20"],
+      "source": "https://alice.example/messages/3"
+    },
+    {
+      "q": "Where is my suitcase?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["in the shed"],
+      "source": "https://alice.example/messages/4"
+    },
+    {
+      "q": "What time does the art class start?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["hour later"],
+      "source": "https://alice.example/messages/5"
+    },
+    {
+      "q": "How much are the roses?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["£46.50"],
+      "source": "https://alice.example/messages/6"
+    },
+    {
+      "q": "When is Omar arriving at the theatre?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["8pm"],
+      "source": "https://alice.example/messages/7"
+    },
+    {
+      "q": "When is my library book due?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["8am"],
+      "source": "https://alice.example/messages/8"
+    },
+    {
+      "q": "Is Tilda coming to the park?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": ["might join"],
+      "source": "https://alice.example/messages/9"
+    },
+    {
+      "q": "Where do I pick up my race pack?",
+      "kind": "direct",
+      "expect": ["east gate"],
+      "not": [],
+      "source": "https://alice.example/messages/10"
+    },
+    {
+      "q": "What time does the train to Ely leave?",
+      "kind": "direct",
+      "expect": ["12:42"],
+      "not": [],
+      "source": "https://alice.example/messages/11"
+    },
+    {
+      "q": "When is my hearing test?",
+      "kind": "direct",
+      "expect": ["12 January", "16:50"],
+      "not": [],
+      "source": "https://alice.example/messages/12"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
@@ -40,6 +41,7 @@ import {
 } from "./config.js";
 import { propertyHasValue, shapeInvariants } from "./invariants.js";
 import { orderedItemTargets, orderedScalar, resolveOrdered } from "./ordered.js";
+import { iriSchemeForPattern } from "./patterns.js";
 import { SH } from "./rdf.js";
 import {
   enumValues,
@@ -49,8 +51,11 @@ import {
   type NormalizedShapes,
   propertySources,
   type ShapeConstraint,
+  type ShapeKind,
   sharedAliasPredicates,
 } from "./shapes.js";
+
+export { iriSchemeForPattern };
 
 const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -83,13 +88,6 @@ export interface CompileResult {
   provenance: FieldProvenance[];
 }
 
-/** Closed patterns whose semantics have a reviewed runtime projection. */
-export function iriSchemeForPattern(pattern: string | undefined): ManifestFieldGuards["iriScheme"] {
-  if (pattern === "^https?://") return "http-https";
-  if (pattern === "^https://") return "https";
-  return undefined;
-}
-
 export function isHttpPattern(pattern: string | undefined): boolean {
   return iriSchemeForPattern(pattern) !== undefined;
 }
@@ -116,7 +114,7 @@ export function stringPatternFor(pattern: string | undefined): StringPattern | u
  * literal whose datatype is exactly `xsd:string`, else `undefined`.
  */
 export function stringPatternGuard(constraint: {
-  kind: "iri" | "literal";
+  kind: ShapeKind;
   datatype?: string;
   pattern?: string;
 }): StringPattern | undefined {
@@ -273,6 +271,19 @@ function compileField(
     guards.iriScheme = iriSchemeForPattern(constraint.pattern);
     guards.iriPattern = iriSchemeForPattern(constraint.pattern);
   }
+  // A link-or-text field: each kind of value brings the guards of its own alternative.
+  if (constraint.either) {
+    const { linkPattern, textPattern, textMinLength } = constraint.either;
+    if (linkPattern !== undefined) {
+      guards.iriScheme = iriSchemeForPattern(linkPattern);
+      guards.iriPattern = iriSchemeForPattern(linkPattern);
+    }
+    if (textPattern !== undefined) guards.nonBlank = true;
+    if (textMinLength !== undefined) guards.minLength = textMinLength;
+    for (const key of Object.keys(fieldConfig ?? {}))
+      if (!["rename", "sanitizeText", "requiredFailClosed"].includes(key))
+        throw new TypeError(`link-or-text field ${name} cannot configure ${key}`);
+  }
   // G1 — SEVERITY-AWARE requiredness: fail-closed on absence only when the required
   // constraint is Violation-graded (or severity absent, SHACL's default). A
   // Warning/Info minCount ≥ 1 is advisory and compiles to NO runtime guard.
@@ -289,6 +300,7 @@ function compileField(
   if (constraint.minLength !== undefined && hasStringRuntimeValue(constraint)) {
     guards.minLength = constraint.minLength;
   }
+  if (constraint.maxLength !== undefined) guards.maxLength = constraint.maxLength;
   if (constraint.pattern === "\\S" && hasStringRuntimeValue(constraint)) guards.nonBlank = true;
   // Shape-derived closed string pattern (such as `^[A-Z]{3}$`, on an xsd:string literal).
   const stringPattern = stringPatternGuard(constraint);

@@ -1,14 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 // Other people's spreadsheets and presentations: opened in their own apps, or shown by Drive.
+import { buildDocument, serializeTurtle } from "@jeswr/solid-docs";
+import { buildAlbum, buildPhoto, serializePhotos } from "@jeswr/solid-photos";
 import { newDeck, serializeDeck } from "@jeswr/solid-slides";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DriveError } from "../src/apps/drive/lib/client/client";
 import { foreignPreviewFetch, foreignSecondaryFetch } from "../src/apps/drive/lib/preview/foreign";
+import { isTitledAddress } from "../src/apps/drive/lib/preview/titled";
 import { isWorkbookAddress, readWorkbook } from "../src/apps/drive/lib/preview/workbook";
 import { workbookLayout } from "../src/apps/sheets/lib/model";
 import { workbookHref } from "../src/apps/sheets/lib/routes";
 import { deckHref, isDeckAddress } from "../src/apps/slides/lib/deck-link";
 import { seedFriendsPod } from "../src/lib/demo-pod/seed-friends";
+import { encodeRef } from "../src/lib/refs";
 import { h, mount } from "./drive-ui-dom";
 
 const FRIENDS = "https://friends.demo.pod/";
@@ -255,6 +259,84 @@ it("names a presentation that has no title, and shows a file that Slides sent ba
   expect(file.host.textContent).toBe("Folder");
   expect(client.read).not.toHaveBeenCalled();
   await file.unmount();
+});
+
+const text = (url: string, title: string) =>
+  serializeTurtle(buildDocument(url, { title, body: "Hello" }));
+const album = (url: string, name: string) =>
+  serializePhotos(buildAlbum(url, { name, members: [] }));
+const photo = (url: string, name: string) =>
+  serializePhotos(
+    buildPhoto(url, {
+      name,
+      contentUrl: `${FRIENDS}photos/originals/a.jpg`,
+      keywords: [],
+      exif: {},
+    }),
+  );
+const TITLED = [
+  ["document", "docs/plan.ttl", text, "/docs/d/", "Open document in Docs"],
+  ["note", "notes/plan.ttl", text, "/notes/n/", "Open note in Notes"],
+  ["album", "photos/albums/plan.ttl", album, "/photos/a/", "Open album in Photos"],
+  ["photo", "photos/items/plan.ttl", photo, "/photos/p/", "Open photo in Photos"],
+] as const;
+
+it.each(
+  TITLED,
+)("opens a %s in its own app under its title", async (kind, path, write, to, label) => {
+  const url = `${FRIENDS}${path}`;
+  files.set(url, await write(url, " Plan "));
+  const href = `${to}${encodeRef(kind === "photo" ? `${url}#it` : url)}`;
+  const view = await show(url);
+  await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(href));
+  expect(view.host.querySelector("a")?.textContent).toBe(label);
+  expect(recordOpen).toHaveBeenCalledExactlyOnceWith({
+    url,
+    name: "Plan",
+    kind: "file",
+    contentType: "text/turtle",
+  });
+  expect(drive.session.fetch).not.toHaveBeenCalled();
+  await view.unmount();
+
+  // A private one: its app asks before it uses the account.
+  mocks.replace.mockClear();
+  recordOpen.mockClear();
+  client.read.mockRejectedValueOnce(new DriveError("forbidden", 401, url));
+  const refused = await show(url);
+  await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(href));
+  expect(recordOpen).not.toHaveBeenCalled();
+  await refused.unmount();
+
+  // Another file that only has the address of one stays in Drive.
+  mocks.replace.mockClear();
+  files.set(url, '<#it> <https://schema.org/name> "Shopping" .');
+  const other = await show(url);
+  await vi.waitFor(() => expect(other.host.textContent).toBe("Folder"));
+  expect(mocks.replace).not.toHaveBeenCalled();
+  await other.unmount();
+});
+
+it("names a document without a title by its kind", async () => {
+  const url = `${FRIENDS}docs/plan.ttl`;
+  files.set(url, await text(url, ""));
+  const view = await show(url);
+  await vi.waitFor(() =>
+    expect(recordOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "Untitled document" })),
+  );
+  await view.unmount();
+});
+
+it("knows each kind only by the address its app gives it", () => {
+  for (const [kind, path] of TITLED) {
+    expect(isTitledAddress(`${FRIENDS}${path}`, kind)).toBe(true);
+    for (const other of TITLED)
+      if (other[0] !== kind) expect(isTitledAddress(`${FRIENDS}${path}`, other[0])).toBe(false);
+    for (const url of [`${path}?a=1`, `${path}#it`, `${path}.acl`, path.replace("plan", "a|b")])
+      expect(isTitledAddress(`${FRIENDS}${url}`, kind)).toBe(false);
+  }
+  expect(isTitledAddress(`${FRIENDS}notes/archive/a.ttl`, "note")).toBe(true);
+  expect(isTitledAddress(`${FRIENDS}notes/.settings.ttl`, "note")).toBe(false);
 });
 
 it("never looks into the reader's own files or other people's plain ones", async () => {

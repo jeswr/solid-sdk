@@ -74,6 +74,7 @@ export function sessionFor(
     // The migrator must use the account-bound fetch, never the one that follows account changes.
     fetch: vi.fn<typeof fetch>().mockRejectedValue(new Error("Use accountFetch")),
     accountFetch: auth.fetch,
+    verifiedStorages: [],
     logout: auth.logout,
     restoringSession: false,
     ready: true,
@@ -113,6 +114,7 @@ export const samplePlan: MigrationPlan = {
       size: 80,
     },
   ],
+  agents: [],
   stats: { resources: 1, containers: 1, bytes: 80, aclDocuments: 2 },
   report: [
     {
@@ -149,7 +151,7 @@ export const samplePlan: MigrationPlan = {
         },
         {
           id: "abort" as const,
-          label: "Stop the migration",
+          label: "Stop the move",
           description: "Do not write anything to the destination.",
         },
       ],

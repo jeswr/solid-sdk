@@ -1,6 +1,7 @@
 "use client";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -37,40 +38,68 @@ export function OpenTrackerDialog({
   onOpen: (tracker: TrackerLocation) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<TrackerLocation | null>(null);
+  const lookup = useRef(0);
   const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: { webId: "" } });
 
+  const stopLookup = useCallback(() => {
+    lookup.current++;
+  }, []);
+  useEffect(() => (open ? stopLookup : undefined), [open, stopLookup]);
+
+  const close = () => {
+    stopLookup();
+    setPending(null);
+    setError(null);
+    onOpenChange(false);
+  };
+
   const submit = async (values: FormValues) => {
+    const attempt = ++lookup.current;
     setError(null);
     try {
-      const tracker = await resolveTracker(values.webId.trim());
+      const webId = values.webId.trim();
+      const tracker = pending ?? (await resolveTracker(webId));
+      if (attempt !== lookup.current) return;
+      // A profile can point at a separate site. Confirm that exact choice,
+      // without looking up the address again after the person agrees.
+      if (!pending && new URL(tracker.trackerUrl).origin !== new URL(webId).origin) {
+        setPending(tracker);
+        return;
+      }
       onOpen(tracker);
-      onOpenChange(false);
+      close();
       form.reset({ webId: "" });
-    } catch (e) {
-      setError(
-        e instanceof Error
-          ? `Couldn't open that tracker: ${e.message}`
-          : "Couldn't open that tracker.",
-      );
+    } catch {
+      if (attempt !== lookup.current) return;
+      setPending(null);
+      setError("Couldn't open that tracker. Check the address and try again.");
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent className="sm:max-w-md sm:w-md!">
         <DialogHeader>
           <DialogTitle>Open someone&apos;s tracker</DialogTitle>
           <DialogDescription>
-            Enter a person&apos;s WebID to open a tracker they&apos;ve shared with you.
+            {pending
+              ? `This tracker is on ${new URL(pending.trackerUrl).origin}. That site will know who you are. Continue?`
+              : "Enter their WebID to open a shared tracker. Their site will know who you are."}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={form.handleSubmit(submit)} className="space-y-3" noValidate>
+        <form
+          onSubmit={(event) => void form.handleSubmit(submit)(event)}
+          className="space-y-3"
+          noValidate
+        >
           <div className="space-y-1.5">
             <Label htmlFor="open-webid">Their WebID</Label>
             <Input
               id="open-webid"
               type="url"
+              readOnly={!!pending || form.formState.isSubmitting}
               autoFocus
               placeholder="https://…/profile/card#me"
               aria-invalid={!!form.formState.errors.webId}
@@ -92,12 +121,12 @@ export function OpenTrackerDialog({
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={close}>
               Cancel
             </Button>
             <Button type="submit" disabled={form.formState.isSubmitting}>
               {form.formState.isSubmitting && <Loader2 className="size-4 animate-spin" aria-hidden />}
-              Open tracker
+              {pending ? "Continue" : "Open tracker"}
             </Button>
           </DialogFooter>
         </form>

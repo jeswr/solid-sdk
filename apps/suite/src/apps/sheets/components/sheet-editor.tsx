@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -12,39 +13,56 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AppIcon,
   Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
   EditableText,
   IconButton,
+  Textarea,
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
-import { ArrowLeft, BarChart3, Table2, UserPlus } from "lucide-react";
+import { ArrowLeft, BarChart3, Check, Share2, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
+import { PrivateContainerError } from "@/lib/private-container-error";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
+import { AskForAccess } from "@/shell/share/ask-for-access";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { useForeignOwner } from "../../drive/state/foreign-owner";
+import { useDrivePreferences } from "../../drive/state/prefs";
 import { useKeepTyping } from "../hooks/use-keep-typing";
 import { useMedia } from "../hooks/use-media";
 import { useWorkbook } from "../hooks/use-workbook";
+import { formatAge } from "../lib/age";
+import { answerSource } from "../lib/answer-source";
 import type { SaveStatus } from "../lib/autosave";
+import type { WorkbookCollaboration } from "../lib/collaboration/persistence";
 import {
   PrivateWorkbookError,
   type SheetEngine,
@@ -53,18 +71,32 @@ import {
   WorkbookLinkError,
   WorkbookNotFoundError,
 } from "../lib/contract";
-import { fileDelimiter, importTitle } from "../lib/csv/import";
+import { fileDelimiter, importTitle, readDelimitedText } from "../lib/csv/import";
+import { downloadAsExcel, saveFile } from "../lib/download";
 import { loadEngine } from "../lib/engine";
-import { nameButtons } from "../lib/engine/names";
+import { easeLists } from "../lib/engine/lists";
+import { GRID_CELL, GRID_NOTE, nameButtons } from "../lib/engine/names";
+import { respoken } from "../lib/engine/speech";
 import { rememberWorkbook } from "../lib/opened-shared";
+import { painted } from "../lib/pause";
 import { pendingSaves } from "../lib/pending-saves";
+import { COMMENT_KEYS } from "../lib/shortcuts";
+import { shownList } from "../lib/shown-list";
 import { csvImportFailure } from "../lib/univer-spike/csv";
+import { cellIn } from "../lib/versions/cell-history";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 import { type CommentActions, WorkbookComments } from "./cell-comments";
 import type { ChartActions } from "./chart-workspace";
+import { type DataPanel, useDataTools } from "./data-tools";
+import { FilterViews, type ViewActions } from "./filter-views";
+import { tellLeftOut } from "./left-out";
+import { Preparing } from "./preparing";
+import type { PrintActions } from "./print-workbook";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
+import { SheetPresence } from "./sheet-presence";
+import { SheetToolbar } from "./sheet-toolbar";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
@@ -73,6 +105,7 @@ import {
   type ViewOnlyReason,
   workbookLoadCategory,
 } from "./sheets-states";
+import { SheetsShortcutHelp } from "./shortcut-help";
 import { trashWithUndo } from "./trash-actions";
 import "@univerjs/preset-sheets-sort/lib/index.css";
 import "@univerjs/preset-sheets-filter/lib/index.css";
@@ -84,6 +117,18 @@ import "@univerjs/preset-sheets-data-validation/lib/index.css";
 
 const ChartWorkspace = lazy(() =>
   import("./chart-workspace").then((module) => ({ default: module.ChartWorkspace })),
+);
+
+const FormAnswersDialog = lazy(() =>
+  import("./form-answers-dialog").then((module) => ({ default: module.FormAnswersDialog })),
+);
+
+const PrintWorkbook = lazy(() =>
+  import("./print-workbook").then((module) => ({ default: module.PrintWorkbook })),
+);
+
+const CellHistory = lazy(() =>
+  import("./cell-history").then((module) => ({ default: module.CellHistory })),
 );
 
 const SheetVersionHistory = lazy(() =>
@@ -107,6 +152,25 @@ const statusText: Record<SaveStatus, string> = {
   conflict: "Unsaved changes",
   error: "Couldn't save",
 };
+
+/** The time can change without a new save. Do not announce it again every minute. */
+function SavedAge({ modified }: { modified: Date }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const age = formatAge(modified, Math.max(now, modified.getTime()));
+  return (
+    <time
+      className="sht-save-age"
+      dateTime={modified.toISOString()}
+      title={modified.toLocaleString()}
+    >
+      · {age === "Just now" ? "just now" : age}
+    </time>
+  );
+}
 
 export { SheetNotFound } from "./sheets-states";
 
@@ -162,7 +226,7 @@ function Grid({
   onFollow: (read: () => Snapshot) => void;
   onSaved: (listener: SnapshotSaved) => (() => void) | undefined;
   engineRef: { current: SheetEngine | null };
-  onReady: (engine: SheetEngine | null) => void;
+  onReady: (engine: SheetEngine | null, log?: WorkbookCollaboration) => void;
   /** The workbook's real access. Only this decides how collaboration is built. */
   readOnly: boolean;
   /** False when the edit log can't be used: unsaved edits kept after losing access. */
@@ -182,14 +246,24 @@ function Grid({
   onAccess: (found: LogAccess) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  useEffect(() => (host.current ? nameButtons(host.current).dispose : undefined), []);
+  // Written to directly: drawing this component again for every cell would slow the arrow keys.
+  const spoken = useRef<HTMLDivElement>(null);
+  const here = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!host.current) return;
+    const { current } = host;
+    const eased = [nameButtons, easeLists].map((ease) => ease(current));
+    return () => {
+      for (const each of eased) each.dispose();
+    };
+  }, []);
   const service = useWorkbookService();
   const latestSnapshot = useRef({ snapshot, revision });
   latestSnapshot.current = { snapshot, revision };
   const { resolvedTheme } = useTheme();
   const dark = useRef(resolvedTheme === "dark");
   const [ready, setReady] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string>();
   const [localMirrorUnavailable, setLocalMirrorUnavailable] = useState(false);
   const [skippedUpdates, setSkippedUpdates] = useState(0);
   const [attempt, setAttempt] = useState(0);
@@ -249,7 +323,7 @@ function Grid({
     let unsubscribe: (() => void) | undefined;
     let unsubscribeSaved: (() => void) | undefined;
     let collaboration: Awaited<ReturnType<NonNullable<typeof service.collaborate>>> | undefined;
-    setFailed(false);
+    setFailed(undefined);
     setReady(false);
     setLocalMirrorUnavailable(false);
     setSkippedUpdates(0);
@@ -258,6 +332,7 @@ function Grid({
     let unsubscribeStored: (() => void) | undefined;
     let unsubscribeStale: (() => void) | undefined;
     let unsubscribeSkipped: (() => void) | undefined;
+    let unsubscribeRefused: (() => void) | undefined;
     void (async () => {
       const mount = await loadEngine();
       if (!live || !host.current) return;
@@ -302,6 +377,16 @@ function Grid({
       unsubscribeStale = collaboration?.onRetired?.(() => {
         if (live) staleRef.current();
       });
+      unsubscribeRefused = collaboration?.onRefused?.(() => {
+        if (!live || access.current) return;
+        // Capture a half-typed value before locking the grid and its save queue.
+        const active = engine;
+        if (active?.isEditing?.()) {
+          active.commitEdit?.();
+          onChange(() => active.snapshot());
+        }
+        onAccess({ refused: true, unsent: collaboration?.unsent === true, unlogged: false });
+      });
       unsubscribeSkipped = collaboration?.onSkipped?.((total) => {
         if (!live) return;
         // Once editing is paused, nothing typed can be saved.
@@ -315,12 +400,21 @@ function Grid({
       });
       engine = await mount(host.current, {
         collaboration,
-        snapshot: latestSnapshot.current.snapshot,
+        snapshot: collaboration?.recoveredSnapshot ?? latestSnapshot.current.snapshot,
         workbookRevision: latestSnapshot.current.revision,
         dark: dark.current,
         compact: matchMedia("(max-width: 639px)").matches,
         readOnly: viewOnly.current,
         commentsLoading: true,
+        speech: {
+          say: (text) => {
+            if (spoken.current)
+              spoken.current.textContent = respoken(spoken.current.textContent, text);
+          },
+          here: (text) => {
+            if (here.current) here.current.textContent = `${text}.`;
+          },
+        },
         onLinkRefused: () =>
           toast.error("That link can't be used. Enter a web address or an email address."),
       });
@@ -329,7 +423,7 @@ function Grid({
         return;
       }
       engineRef.current = engine;
-      onReady(engine);
+      onReady(engine, collaboration);
       engine.setDark(dark.current);
       applyLock(engine, access.current, viewOnly.current && !access.current);
       const active = engine;
@@ -341,10 +435,17 @@ function Grid({
         if (!viewOnly.current && origin !== "elsewhere") onChange(() => active.snapshot());
       });
       if (process.env.NEXT_PUBLIC_DEV_FIXTURES === "1") window.__sheetsEngine = engine;
-      setReady(true);
-    })().catch(() => {
+      await engine.drawn?.();
+      if (live) setReady(true);
+    })().catch((error: unknown) => {
       void collaboration?.destroy().catch(() => {});
-      if (live) setFailed(true);
+      if (!live) return;
+      const status = error instanceof Error && "status" in error ? error.status : undefined;
+      setFailed(
+        status === 403 || status === 401
+          ? "This account doesn’t have access to the edits for this spreadsheet. Check your access and try again."
+          : "Couldn't load the spreadsheet engine",
+      );
     });
     return () => {
       live = false;
@@ -353,6 +454,7 @@ function Grid({
       unsubscribeStale?.();
       unsubscribeStored?.();
       unsubscribeSkipped?.();
+      unsubscribeRefused?.();
       if (window.__sheetsEngine === engine) delete window.__sheetsEngine;
       engineRef.current = null;
       onReady(null);
@@ -378,10 +480,19 @@ function Grid({
       data-undo-scope="native"
       data-editable={ready && !preparing && !(readOnly || locked || held)}
       aria-label="Spreadsheet grid"
-      aria-describedby="sht-grid-note"
     >
-      <p id="sht-grid-note" className="sr-only">
-        This grid is rendered by the spreadsheet engine. Screen reader cell navigation is limited.
+      {/* Assertive, so that each move replaces the last: polite would read out every cell passed. */}
+      <div ref={spoken} className="sr-only" aria-live="assertive" aria-atomic="true" />
+      <p className="sr-only">
+        <span id={GRID_CELL} ref={here} />{" "}
+        <span id={GRID_NOTE}>
+          Use the arrow keys, Tab and Enter to move between cells. The value and address of each
+          cell are read out.{" "}
+          {readOnly || locked || held
+            ? "You can read this spreadsheet but not change it."
+            : "Type to edit a cell."}{" "}
+          To leave the grid, press Escape and then Tab, or Shift and Tab to go back.
+        </span>
       </p>
       {localMirrorUnavailable && <p role="status">Offline edits won't be kept on this device.</p>}
       {skippedUpdates > 0 && (
@@ -402,24 +513,16 @@ function Grid({
         <div className="sht-grid-loading">
           {failed ? (
             <div role="alert">
-              <p>Couldn't load the spreadsheet engine</p>
+              <p>{failed}</p>
               <Button onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
             </div>
           ) : (
-            <div className="sht-skeleton" role="status" aria-label="Loading spreadsheet grid">
-              <span />
-              <span />
-              <span />
-            </div>
+            <p role="status">Opening this spreadsheet…</p>
           )}
         </div>
       )}
       {/* Without this, words typed now were thrown away, under an alert about protected ranges. */}
-      {ready && preparing && (
-        <div className="sht-grid-preparing" role="status">
-          Getting this spreadsheet ready to edit…
-        </div>
-      )}
+      {ready && preparing && <Preparing scroll={(by) => engineRef.current?.view?.().wheel(by)} />}
       <div className="sht-univer" ref={host} data-testid="univer-container" />
     </section>
   );
@@ -435,7 +538,19 @@ export function SheetEditor({ container }: { container: string }) {
   const router = useRouter();
   const engine = useRef<SheetEngine | null>(null);
   const [commentsLoading, setCommentsLoading] = useState(true);
+  const [cellHistory, setCellHistory] =
+    useState<Pick<ComponentProps<typeof CellHistory>, "place" | "sheetName" | "now">>();
   const [chartEngine, setChartEngine] = useState<SheetEngine | null>(null);
+  const [collaboration, setCollaboration] = useState<WorkbookCollaboration>();
+  const presence = collaboration?.presenceLog;
+  const onReady = useCallback((ready: SheetEngine | null, log?: WorkbookCollaboration) => {
+    setChartEngine(ready);
+    setCollaboration(log);
+  }, []);
+  const [answers, setAnswers] =
+    useState<
+      Pick<ComponentProps<typeof FormAnswersDialog>, "session" | "engine" | "initialFile">
+    >();
   const [chartRevision, setChartRevision] = useState(0);
   const fileTrigger = useRef<HTMLButtonElement>(null);
   const loadTheirVersion = useRef<HTMLButtonElement>(null);
@@ -445,22 +560,22 @@ export function SheetEditor({ container }: { container: string }) {
     "import" | "share" | "template" | "fromTemplate" | "history" | "name-version" | "account"
   >();
   // One side panel at a time: the grid keeps most of the window.
-  const [panel, setPanel] = useState<"comments" | "charts">();
+  const [panel, setPanel] = useState<"comments" | "charts" | DataPanel>();
   const [commentTools, setCommentTools] = useState<HTMLElement | null>(null);
   const comments = useRef<CommentActions>(null);
+  /** Why nobody can comment from here now. */
+  const [cannotComment, setCannotComment] = useState<string>();
   const charts = useRef<ChartActions>(null);
+  const printing = useRef<PrintActions>(null);
+  const filterViews = useRef<ViewActions>(null);
+  /** For the File menu and the toolbar. */
+  const openPrint = () => printing.current?.open();
   const chartsToggle = useRef<HTMLButtonElement>(null);
   const narrow = useMedia(NARROW);
   const phone = useMedia("(max-width: 639px)");
-  // Charts a workbook already has are shown when it opens, where there is room beside the grid.
-  const chartsOffered = useRef(false);
-  const offerCharts = useCallback((count: number) => {
-    if (count === 0 || chartsOffered.current) return;
-    chartsOffered.current = true;
-    if (!globalThis.matchMedia?.(NARROW).matches) setPanel((open) => open ?? "charts");
-  }, []);
   const [mode, setMode] = useState<"new-sheet" | "replace-active">("new-sheet");
   const [csvFile, setCsvFile] = useState<File>();
+  const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [returnConflictFocus, setReturnConflictFocus] = useState(false);
@@ -487,6 +602,12 @@ export function SheetEditor({ container }: { container: string }) {
     [service, container, state.workbook?.container],
   );
   const viewingHistory = dialog === "history" || dialog === "name-version";
+  const dataTools = useDataTools({
+    engine: chartEngine,
+    locked: state.readOnly || commentsLoading || viewingHistory,
+    panel,
+    onPanel: setPanel,
+  });
   if (state.workbook?.container === container && grid?.container !== container)
     setGrid({ container, revision: 0 });
   useEffect(() => {
@@ -496,12 +617,29 @@ export function SheetEditor({ container }: { container: string }) {
       setReturnConflictFocus(false);
     }
   }, [returnConflictFocus, busy, state.status]);
-  const title = state.metadata?.title ?? "Untitled spreadsheet";
+  const title =
+    state.metadata?.title ??
+    shownList.title(container, `${service.webId} ${service.root}`) ??
+    "Untitled spreadsheet";
   const loadedTitle = state.metadata?.title;
   useEffect(() => {
     if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);
   }, [loadedTitle]);
   const account = service.webId;
+  const earlier = collaboration?.earlierCopy;
+  const [prefs, updatePrefs] = useDrivePreferences(account ?? "");
+  const canStar = !!account && !state.shared && state.workbook?.container === container;
+  const starred = prefs.starred.includes(container);
+  const starLabel = starred ? "Unstar spreadsheet" : "Star spreadsheet";
+  const toggleStar = () => {
+    if (!canStar) return;
+    updatePrefs((current) => {
+      const next = new Set(current.starred);
+      if (starred) next.delete(container);
+      else next.add(container);
+      return { ...current, starred: [...next] };
+    });
+  };
   const owner = useForeignOwner(templateSession, container, state.shared && !!state.workbook);
   useEffect(() => {
     if (state.shared && account && loadedTitle) rememberWorkbook(account, container, loadedTitle);
@@ -510,8 +648,12 @@ export function SheetEditor({ container }: { container: string }) {
     setBusy(true);
     try {
       await work();
-    } catch {
-      toast.error("Couldn't complete this action. Please try again.");
+    } catch (error) {
+      toast.error(
+        error instanceof PrivateContainerError
+          ? error.message
+          : "Couldn't complete this action. Please try again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -618,19 +760,11 @@ export function SheetEditor({ container }: { container: string }) {
   }, [conflicted, service, container]);
   const restoredElsewhere =
     storedId !== undefined && mountedId.current !== undefined && storedId !== mountedId.current;
-  const saveFile = (name: string, parts: BlobPart[], type: string) => {
-    const url = downloadBlobUrl(new Blob(parts, { type }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name.replace(/[\\/]/g, "-");
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  };
   const download = () => {
     if (!engine.current) return;
-    saveFile(
+    void saveFile(
       `${title} - ${engine.current.activeSheet().name}.csv`,
-      [engine.current.exportCsv(undefined, { escapeFormulas: true })],
+      [engine.current.exportCsv(undefined, { download: true })],
       "text/csv;charset=utf-8",
     );
   };
@@ -646,37 +780,37 @@ export function SheetEditor({ container }: { container: string }) {
       const data = csvArchive(
         book.sheetOrder.map((id) => ({
           name: book.sheets[id]?.name ?? "Sheet",
-          csv: current.exportCsv(id, { escapeFormulas: true }),
+          csv: current.exportCsv(id, { download: true }),
         })),
       );
-      saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
+      await saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
     });
+  const forCopy = (grid: Snapshot) => collaboration?.snapshotForCopy?.(grid) ?? grid;
   const downloadExcel = () =>
     action(async () => {
       if (!engine.current) return;
-      const { writeXlsx } = await import("../lib/xlsx");
-      const data = writeXlsx(engine.current.snapshot());
-      saveFile(
-        `${title}.xlsx`,
-        [new Uint8Array(data)],
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
+      const grid = engine.current.exportSnapshot?.() ?? engine.current.snapshot();
+      await downloadAsExcel(title, forCopy(grid));
     });
   const importExcel = async (file: File) => {
     setBusy(true);
+    const progress = toast.loading(`Importing ${file.name}…`);
     try {
+      await painted();
       if (/\.xlsm$/i.test(file.name))
         throw new XlsxImportError("Macro-enabled Excel files are not supported");
       if (file.size > LIMITS.compressedBytes)
         throw new XlsxImportError("Excel files must be 50 MiB or smaller");
       const { readXlsx } = await import("../lib/xlsx");
-      const book = readXlsx(new Uint8Array(await file.arrayBuffer()), { title });
+      const leftOut: string[] = [];
+      const book = readXlsx(new Uint8Array(await file.arrayBuffer()), { title, leftOut });
       const result = engine.current?.importSheets?.(book);
-      if (result?.status === "imported")
+      if (result?.status === "imported") {
         toast.success(
           result.sheets === 1 ? "Imported 1 sheet" : `Imported ${result.sheets} sheets`,
         );
-      else
+        tellLeftOut([...leftOut, ...(result.leftOut ?? [])]);
+      } else
         toast.error(
           result?.reason === "read-only"
             ? "You need Write access to import an Excel file."
@@ -694,13 +828,17 @@ export function SheetEditor({ container }: { container: string }) {
         error instanceof XlsxImportError ? error.message : "Couldn't import this Excel file",
       );
     } finally {
+      toast.dismiss(progress);
       setBusy(false);
     }
   };
   const importCsv = async (file: File) => {
+    if (importing) return;
+    setImporting(true);
     try {
+      await painted();
       const delimiter = fileDelimiter(file.name, file.type);
-      const result = engine.current?.importCsv(await file.text(), {
+      const result = engine.current?.importCsv(await readDelimitedText(file), {
         mode,
         name: importTitle(file.name),
         ...(delimiter ? { delimiter } : {}),
@@ -719,6 +857,8 @@ export function SheetEditor({ container }: { container: string }) {
       setDialog(undefined);
     } catch (error) {
       setImportError(csvImportFailure(error) ?? "Couldn't import this CSV. Try again.");
+    } finally {
+      setImporting(false);
     }
   };
   if (state.error instanceof WorkbookNotFoundError && state.error.reason === "missing")
@@ -747,17 +887,37 @@ export function SheetEditor({ container }: { container: string }) {
             state.openWithAccount && (
               <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
             )}
+          {((state.error instanceof WorkbookNotFoundError && state.error.reason === "forbidden") ||
+            (state.error instanceof PrivateWorkbookError && state.error.reason === "denied")) && (
+            <AskForAccess session={templateSession} url={container} />
+          )}
         </SheetsLoadError>
       </AppFrame>
     );
   const saveCopy = (name: string, leaving = false) =>
     action(async () => {
       if (!engine.current) return;
-      const copy = await service.create({ title: name, snapshot: engine.current.snapshot() });
-      if (leaving) {
-        state.discard();
-        // The copy has them now.
-        if (state.shared && state.readOnly) await service.dropUnsent?.(container).catch(() => {});
+      const current = engine.current;
+      const snapshot = forCopy(current.snapshot());
+      const finish = leaving ? state.discardAfterCopy() : undefined;
+      const copying = service.create({ title: name, snapshot, copy: true });
+      // Capture the local state before awaiting the pod. Later edits need their own copy.
+      const release =
+        leaving && (state.shared || unsent) && state.readOnly
+          ? service.dropUnsent?.(container, copying).catch(() => false)
+          : undefined;
+      const copy = await copying;
+      const cleared = await release;
+      if (engine.current !== current) return;
+      if (cleared === false) {
+        toast.info(
+          "Copy saved. Some edits could not be confirmed in the copy and are still on this device.",
+        );
+        return;
+      }
+      if (finish && !finish()) {
+        toast.success("Copy saved. Further changes are still here.");
+        return;
       }
       router.push(workbookHref(copy.container));
     });
@@ -765,6 +925,7 @@ export function SheetEditor({ container }: { container: string }) {
   const file: MenuEntry[] = [
     { label: "New spreadsheet", href: "/sheets/new" },
     { label: "From template…", run: () => setDialog("fromTemplate") },
+    ...(phone && canStar ? [{ label: starLabel, run: toggleStar }] : []),
     { label: "Make a copy", run: () => saveCopy(`${title} (copy)`) },
     null,
     { label: "Import CSV", run: () => setDialog("import"), disabled: locked },
@@ -776,6 +937,7 @@ export function SheetEditor({ container }: { container: string }) {
     { label: "Download as Excel (.xlsx)", run: downloadExcel },
     { label: "Download current sheet as CSV", run: download },
     { label: "Download all sheets as CSV (.zip)", run: downloadAllCsv },
+    { label: "Print…", run: openPrint, keys: "Mod+P", after: true, disabled: !chartEngine },
     null,
     { label: "Version history", run: () => setDialog("history"), disabled: !history },
     {
@@ -809,7 +971,20 @@ export function SheetEditor({ container }: { container: string }) {
       label: panel === "charts" ? "Hide charts" : "Show charts",
       run: () => setPanel(panel === "charts" ? undefined : "charts"),
     },
+    {
+      label: "Show edit history",
+      after: true,
+      disabled: !history || !chartEngine,
+      run: () => {
+        const grid = engine.current;
+        const place = grid?.selectedCell?.();
+        if (!grid || !place) return;
+        const now = cellIn(grid.snapshot(), place);
+        setCellHistory({ place, sheetName: grid.activeSheet().name, now });
+      },
+    },
   ];
+  const commentsOff = commentsLoading ? "Comments are still loading." : cannotComment;
   const insert: MenuEntry[] = [
     {
       label: "Chart",
@@ -823,17 +998,19 @@ export function SheetEditor({ container }: { container: string }) {
     {
       label: "Comment",
       after: true,
-      disabled: commentsLoading || state.offlineCopy !== undefined,
-      keys: "Ctrl+Alt+M",
+      disabled: state.offlineCopy !== undefined || commentsOff !== undefined,
+      reason: commentsOff,
+      keys: COMMENT_KEYS,
       run: () => comments.current?.start(),
     },
     {
       label: "Link",
       disabled: locked,
-      keys: "Ctrl+K",
+      keys: "Mod+K",
       inGrid: true,
       run: () => engine.current?.editLink?.(),
     },
+    ...dataTools.insert,
   ];
   const viewOnly: ViewOnlyReason =
     state.readOnly && (state.isUnsaved() || unsent)
@@ -846,6 +1023,115 @@ export function SheetEditor({ container }: { container: string }) {
           ? "maybe-editor"
           : "viewer";
   const keeping = viewOnly === "lost" || viewOnly === "unsent";
+  const shareDisabled =
+    !state.workbook || state.readOnly || state.shared || sharingConnection.disabled;
+  const saved =
+    !!state.workbook &&
+    !state.offlineCopy &&
+    !state.readOnly &&
+    !typing &&
+    state.status === "saved";
+  // A public link is anonymous. Only join the log this grid actually read.
+  const selections = presence &&
+    chartEngine &&
+    templateSession &&
+    templateSession.webId === account &&
+    state.workbook?.container === container &&
+    presence.container.startsWith(container) &&
+    (!state.shared || state.workbook.account) &&
+    !offline &&
+    !state.offlineCopy &&
+    !state.stranded &&
+    !unsent &&
+    !state.lostEditing &&
+    !viewingHistory &&
+    !refreshing && (
+      <SheetPresence
+        key={presence.container}
+        session={templateSession}
+        {...presence}
+        engine={chartEngine}
+        editing={!state.readOnly}
+      />
+    );
+  const save = (
+    <div className="sht-save" aria-live="polite">
+      {saved && !phone && <Check size={16} aria-hidden="true" />}
+      <span>
+        {state.offlineCopy
+          ? "Offline copy"
+          : state.readOnly
+            ? "View only"
+            : typing && (state.status === "saved" || state.status === "saving")
+              ? TYPING
+              : statusText[state.status]}
+      </span>
+      {state.status === "error" && !state.readOnly && (
+        <Button variant="ghost" size="sm" onClick={() => void state.retry()}>
+          Retry
+        </Button>
+      )}
+    </div>
+  );
+  const answersBlocked =
+    !templateSession ||
+    !chartEngine?.importSheets ||
+    locked ||
+    busy ||
+    !state.workbook ||
+    state.workbook.container !== container ||
+    templateSession.webId !== account ||
+    state.shared ||
+    state.stranded ||
+    !!state.offlineCopy ||
+    conflicted ||
+    viewingHistory ||
+    sharingConnection.disabled;
+  const instance = state.workbook?.snapshot.id;
+  const linked = state.workbook && answerSource(state.workbook.snapshot, "");
+  const menus = (
+    <DataMenus
+      engine={chartEngine}
+      locked={locked || viewingHistory}
+      viewOnly={state.readOnly}
+      comments={state.offlineCopy === undefined && commentsOff === undefined}
+      file={file}
+      view={view}
+      insert={insert}
+      data={[
+        {
+          label: "Filter views…",
+          after: true,
+          run: () => filterViews.current?.open(),
+          disabled: !chartEngine?.filterView,
+        },
+        {
+          label: linked ? "Refresh form answers…" : "Form answers…",
+          after: true,
+          disabled: answersBlocked,
+          reason: state.shared
+            ? "Only available in your own spreadsheets"
+            : sharingConnection.disabled
+              ? sharingConnection.reason
+              : undefined,
+          run() {
+            if (answersBlocked) return;
+            chartEngine.commitEdit?.();
+            const snapshot = chartEngine.peek?.() ?? chartEngine.snapshot();
+            setAnswers({
+              engine: chartEngine,
+              session: templateSession,
+              initialFile: answerSource(snapshot, chartEngine.activeSheet().id),
+            });
+          },
+        },
+        ...dataTools.data,
+      ]}
+      compact={narrow}
+      fileDisabled={!state.workbook || busy}
+      fileTrigger={fileTrigger}
+    />
+  );
   const shareReason = sharingConnection.disabled
     ? sharingConnection.reason
     : state.shared
@@ -863,7 +1149,9 @@ export function SheetEditor({ container }: { container: string }) {
           <Link className="sht-back" href="/sheets" aria-label="Back to spreadsheets">
             <ArrowLeft size={20} className="suite-rtl-mirror" aria-hidden="true" />
           </Link>
-          <Table2 className="sht-icon sht-title-icon" size={24} aria-hidden="true" />
+          <span className="sht-title-icon">
+            <AppIcon app="sheets" size={32} decorative />
+          </span>
           <div className="sht-title">
             <EditableText
               label="Spreadsheet title"
@@ -872,37 +1160,33 @@ export function SheetEditor({ container }: { container: string }) {
               disabled={!state.workbook || state.readOnly}
               validate={(value) => (value.trim() ? undefined : "Enter a name")}
             />
-            <div className="sht-save" aria-live="polite">
-              <span>
-                {state.offlineCopy
-                  ? "Offline copy"
-                  : state.readOnly
-                    ? "View only"
-                    : typing && (state.status === "saved" || state.status === "saving")
-                      ? TYPING
-                      : statusText[state.status]}
-              </span>
-              {state.status === "error" && !state.readOnly && (
-                <Button variant="ghost" size="sm" onClick={() => void state.retry()}>
-                  Retry
-                </Button>
-              )}
-            </div>
+            {phone && (
+              <div className="sht-save-row">
+                {save}
+                {selections}
+              </div>
+            )}
           </div>
+          {!phone && canStar && (
+            <IconButton
+              variant="ghost"
+              label={starLabel}
+              aria-pressed={starred}
+              className="sht-star"
+              onClick={toggleStar}
+            >
+              <Star aria-hidden="true" fill={starred ? "currentColor" : "none"} />
+            </IconButton>
+          )}
         </div>
       }
       actions={
         <div className="sht-actions">
-          <DataMenus
-            engine={chartEngine}
-            locked={locked || viewingHistory}
-            file={file}
-            view={view}
-            insert={insert}
-            compact={narrow}
-            fileDisabled={!state.workbook || busy}
-            fileTrigger={fileTrigger}
-          />
+          {!phone && save}
+          {!narrow && saved && state.metadata?.modified instanceof Date && (
+            <SavedAge modified={state.metadata.modified} />
+          )}
+          {narrow && menus}
           <div className="sht-comment-slot" ref={setCommentTools} />
           {!phone && (
             <IconButton
@@ -915,24 +1199,18 @@ export function SheetEditor({ container }: { container: string }) {
               <BarChart3 aria-hidden="true" />
             </IconButton>
           )}
+          {!phone && selections}
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
-                {/* biome-ignore lint/a11y/noNoninteractiveTabindex: focusable wrapper gives keyboard users the disabled control's tooltip */}
-                <span tabIndex={0}>
+                <span tabIndex={shareDisabled ? 0 : undefined}>
                   <Button
                     className="sht-share"
-                    disabled={
-                      !state.workbook ||
-                      state.readOnly ||
-                      state.shared ||
-                      sharingConnection.disabled
-                    }
-                    variant="outline"
+                    disabled={shareDisabled}
                     aria-haspopup="dialog"
                     onClick={() => setDialog("share")}
                   >
-                    <UserPlus aria-hidden="true" />
+                    <Share2 aria-hidden="true" />
                     <span>Share</span>
                   </Button>
                 </span>
@@ -947,6 +1225,7 @@ export function SheetEditor({ container }: { container: string }) {
           undo (sst-vl7p): focus on the toolbar or a side panel no longer hands the key to the
           shell's undo tray. */}
       <div className="sht-editor" data-undo-scope="native">
+        {!narrow && menus}
         {templateSession && (
           <TemplatePicker
             session={templateSession}
@@ -991,6 +1270,7 @@ export function SheetEditor({ container }: { container: string }) {
           }}
         />
         <h1 className="sr-only">{title}</h1>
+        <SheetsShortcutHelp />
         <SheetsAccessNotice
           offline={offline}
           readOnly={state.readOnly}
@@ -1028,6 +1308,62 @@ export function SheetEditor({ container }: { container: string }) {
             </div>
           )}
         </SheetsAccessNotice>
+        {earlier &&
+          earlier.webId === account &&
+          earlier.webId === templateSession?.webId &&
+          earlier.workbook === container && (
+            <div className="sht-access-notice">
+              <p role="status">This device has edits from an earlier version.</p>
+              <Dialog>
+                <DialogTrigger asChild>
+                  <Button size="sm" variant="outline">
+                    View earlier copy
+                  </Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Earlier copy on this device</DialogTitle>
+                    <DialogDescription>
+                      Select and copy any words you need. The current spreadsheet stays unchanged.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <Textarea
+                    aria-label="Earlier cells"
+                    className="max-h-[50dvh] min-h-40"
+                    readOnly
+                    value={earlier.text}
+                  />
+                </DialogContent>
+              </Dialog>
+            </div>
+          )}
+        {state.workbook && (
+          <SheetToolbar
+            engine={chartEngine}
+            locked={locked || viewingHistory}
+            viewOnly={state.readOnly}
+            phone={phone}
+            print={openPrint}
+            // Wider screens have this button in the header.
+            {...(phone &&
+              state.offlineCopy === undefined && {
+                comment: () => comments.current?.start(),
+                commentOff: commentsOff,
+              })}
+            chart={() => {
+              setPanel("charts");
+              charts.current?.start();
+            }}
+          />
+        )}
+        <FilterViews
+          key={JSON.stringify([account, container, instance])}
+          instance={typeof instance === "string" ? instance : ""}
+          engine={chartEngine}
+          account={account ?? ""}
+          book={container}
+          actions={filterViews}
+        />
         <div className="sht-editor-content">
           {state.workbook && !state.offlineCopy && (
             <WorkbookComments
@@ -1038,6 +1374,7 @@ export function SheetEditor({ container }: { container: string }) {
               toolbar={commentTools}
               open={panel === "comments"}
               onOpenChange={(open) => setPanel(open ? "comments" : undefined)}
+              onBlocked={setCannotComment}
               actions={comments}
             />
           )}
@@ -1052,7 +1389,7 @@ export function SheetEditor({ container }: { container: string }) {
                 onFollow={state.follow}
                 onSaved={state.onSaved}
                 engineRef={engine}
-                onReady={setChartEngine}
+                onReady={onReady}
                 readOnly={state.readOnly}
                 collaborative={!state.stranded}
                 locked={viewingHistory || refreshing}
@@ -1064,6 +1401,9 @@ export function SheetEditor({ container }: { container: string }) {
                 onAccess={onAccess}
               />
               <Suspense fallback={null}>
+                <PrintWorkbook engine={chartEngine} title={title} actions={printing} />
+              </Suspense>
+              <Suspense fallback={null}>
                 <ChartWorkspace
                   key={chartRevision}
                   engine={chartEngine}
@@ -1074,10 +1414,11 @@ export function SheetEditor({ container }: { container: string }) {
                     setPanel(undefined);
                     chartsToggle.current?.focus();
                   }}
-                  onCount={offerCharts}
+                  onOpen={() => setPanel("charts")}
                   actions={charts}
                 />
               </Suspense>
+              {dataTools.tools}
             </>
           ) : (
             <div className="sht-skeleton" role="status" aria-label="Opening spreadsheet">
@@ -1087,6 +1428,15 @@ export function SheetEditor({ container }: { container: string }) {
           )}
         </div>
       </div>
+      {answers && answers.engine === chartEngine && answers.session === templateSession && (
+        <Suspense fallback={<p role="status">Opening Forms…</p>}>
+          <FormAnswersDialog
+            {...answers}
+            blocked={answersBlocked}
+            close={() => setAnswers(undefined)}
+          />
+        </Suspense>
+      )}
       {viewingHistory && history && (
         <Suspense fallback={<p role="status">Loading version history…</p>}>
           <SheetVersionHistory
@@ -1100,11 +1450,17 @@ export function SheetEditor({ container }: { container: string }) {
               if (pending && pending.status !== "saved") throw new Error("Save changes first");
             }}
             restore={reloadGrid}
+            current={() => engine.current?.snapshot()}
             copy={async (snapshot) => {
-              const copy = await service.create({ title: `${title} (copy)`, snapshot });
+              const copy = await service.create({ title: `${title} (copy)`, snapshot, copy: true });
               router.push(workbookHref(copy.container));
             }}
           />
+        </Suspense>
+      )}
+      {cellHistory && history && (
+        <Suspense fallback={null}>
+          <CellHistory history={history} {...cellHistory} close={() => setCellHistory(undefined)} />
         </Suspense>
       )}
       {dialog === "share" && (
@@ -1171,8 +1527,12 @@ export function SheetEditor({ container }: { container: string }) {
           {commentsLoading && (
             <p role="status">Comments are loading. Try importing again when they finish.</p>
           )}
-          {importError && !commentsLoading && <p role="alert">{importError}</p>}
-          {csvFile && <p>{csvFile.name}</p>}
+          {importError && !commentsLoading && !importing && <p role="alert">{importError}</p>}
+          {csvFile && !importing && <p>{csvFile.name}</p>}
+          {/* Always there, so a screen reader hears the text arrive. */}
+          <p role="status" className="empty:sr-only">
+            {importing && csvFile ? `Importing ${csvFile.name}…` : ""}
+          </p>
           <Button
             disabled={state.readOnly || commentsLoading}
             onClick={() => input.current?.click()}
@@ -1224,7 +1584,7 @@ export function SheetEditor({ container }: { container: string }) {
                 : "Choose which version to keep. Your local changes stay here until you choose."}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="sm:flex-wrap">
             <AlertDialogCancel
               ref={loadTheirVersion}
               disabled={busy}

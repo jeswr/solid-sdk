@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import type { Invitation } from "@jeswr/solid-events";
 import { Button, EmptyState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
@@ -67,14 +68,20 @@ function PublicInvitation() {
           />
         )}
       </main>
-      <Toaster position="bottom-center" />
+      <Toaster />
     </div>
   );
 }
 export function PublicEventPage() {
   return (
     <PodSessionProvider>
-      <Suspense fallback={<LoadingSkeleton preset="list" />}>
+      <Suspense
+        fallback={
+          <main id="main-content" tabIndex={-1}>
+            <LoadingSkeleton preset="list" />
+          </main>
+        }
+      >
         <PublicInvitation />
       </Suspense>
     </PodSessionProvider>

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { entities } from "./generated/model.js";
 import { guardIriFields, isAddressIri, isHttpIri } from "./iri.js";
 import { publicWrapper } from "./wrapper.js";
@@ -20,6 +21,7 @@ export class Message extends publicWrapper(entities.Message.Wrapper) {
 guardIriFields(Message.prototype, entities.Message.Wrapper.prototype, {
   sender: isAddressIri,
   to: isAddressIri,
+  replyTo: isAddressIri,
   cc: isAddressIri,
   bcc: isAddressIri,
   attachments: isHttpIri,

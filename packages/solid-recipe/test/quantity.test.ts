@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { describe, expect, it } from "vitest";
 import {
+  aisleOf,
   convertTemperatures,
   findTimers,
   formatIngredient,
@@ -23,6 +25,8 @@ describe("quantities", () => {
     ["100 g flour", { factor: 1 / 3 }, "33.3 g flour"],
     ["1 tsp salt", { factor: 6 }, "2 tbsp salt"],
     ["1 tin beans", { factor: 2 }, "2 tins beans"],
+    ["1 pint milk", { factor: 2 }, "2 pints milk"],
+    ["2 punnets strawberries", { factor: 0.5 }, "1 punnet strawberries"],
     ["1 onion, finely chopped", { factor: 2 }, "2 onions, finely chopped"],
     ["2 spring onions", { factor: 0.5 }, "1 spring onion"],
     ["1 thumb-sized piece ginger", { factor: 2 }, "2 thumb-sized piece ginger"],
@@ -181,6 +185,15 @@ describe("shopping list", () => {
       ["star anise", "Everything else"],
     ]);
     expect(items[2]).toMatchObject({ amount: "4", from: ["Pancakes", "Stew"] });
+  });
+  it("puts olive oil with oils and leaves olives and tins in their own aisle", () => {
+    for (const line of ["olive oil", "Extra virgin olive oil", "250 ml olive oil", "olive-oil"])
+      expect(aisleOf(line)).toBe("Herbs, spices and oils");
+    for (const line of ["olives", "black olives", "olive paste", "tinned tuna in olive oil"])
+      expect(aisleOf(line)).toBe("Tins, jars and dry goods");
+    expect(shoppingList([{ line: "2 tbsp olive oil", from: "Soup" }])[0]?.aisle).toBe(
+      "Herbs, spices and oils",
+    );
   });
   it("finds the ingredients a step uses", () => {
     const ingredients = [

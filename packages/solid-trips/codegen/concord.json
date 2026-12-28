@@ -10,7 +10,8 @@
       "http://schema.org/subjectOf": "reservations",
       "http://purl.org/dc/terms/created": "created",
       "http://purl.org/dc/terms/modified": "modified",
-      "https://jeswr.org/ns/trips#archived": "archived"
+      "https://jeswr.org/ns/trips#archived": "archived",
+      "https://jeswr.org/ns/trips#checklist": "checklist"
     },
     "http://schema.org/Organization": {
       "http://schema.org/name": "name"
@@ -72,7 +73,11 @@
       "http://schema.org/dateModified": "modified",
       "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
       "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
-      "http://schema.org/reservationFor": "booking"
+      "http://schema.org/reservationFor": "booking",
+      "http://schema.org/description": "notes",
+      "http://schema.org/totalPrice": "price",
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/TrainReservation": {
       "http://schema.org/name": "title",
@@ -83,7 +88,11 @@
       "http://schema.org/dateModified": "modified",
       "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
       "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
-      "http://schema.org/reservationFor": "booking"
+      "http://schema.org/reservationFor": "booking",
+      "http://schema.org/description": "notes",
+      "http://schema.org/totalPrice": "price",
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/BusReservation": {
       "http://schema.org/name": "title",
@@ -94,7 +103,11 @@
       "http://schema.org/dateModified": "modified",
       "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
       "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
-      "http://schema.org/reservationFor": "booking"
+      "http://schema.org/reservationFor": "booking",
+      "http://schema.org/description": "notes",
+      "http://schema.org/totalPrice": "price",
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/LodgingReservation": {
       "http://schema.org/name": "title",
@@ -107,7 +120,11 @@
       "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
       "http://schema.org/reservationFor": "booking",
       "http://schema.org/checkinTime": "start",
-      "http://schema.org/checkoutTime": "end"
+      "http://schema.org/checkoutTime": "end",
+      "http://schema.org/description": "notes",
+      "http://schema.org/totalPrice": "price",
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/FoodEstablishmentReservation": {
       "http://schema.org/name": "title",
@@ -120,7 +137,11 @@
       "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
       "http://schema.org/reservationFor": "booking",
       "http://schema.org/startTime": "start",
-      "http://schema.org/endTime": "end"
+      "http://schema.org/endTime": "end",
+      "http://schema.org/description": "notes",
+      "http://schema.org/totalPrice": "price",
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/EventReservation": {
       "http://schema.org/name": "title",
@@ -131,7 +152,11 @@
       "http://schema.org/dateModified": "modified",
       "http://www.w3.org/ns/prov#wasDerivedFrom": "source",
       "https://jeswr.org/fedcon#emailMarkupTrust": "trust",
-      "http://schema.org/reservationFor": "booking"
+      "http://schema.org/reservationFor": "booking",
+      "http://schema.org/description": "notes",
+      "http://schema.org/totalPrice": "price",
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/RentalCarReservation": {
       "http://schema.org/name": "title",
@@ -146,15 +171,23 @@
       "http://schema.org/pickupTime": "start",
       "http://schema.org/dropoffTime": "end",
       "http://schema.org/pickupLocation": "from",
-      "http://schema.org/dropoffLocation": "to"
+      "http://schema.org/dropoffLocation": "to",
+      "http://schema.org/description": "notes",
+      "http://schema.org/totalPrice": "price",
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
+    },
+    "http://schema.org/Ticket": {
+      "http://schema.org/name": "name",
+      "http://schema.org/ticketToken": "file"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/trips",
-    "version": "0.1.0",
+    "version": "2.0.0",
     "sha256": {
-      "ontology.ttl": "5a9101ba57eb12490c9fa735a4906df91c1034308678031a6c2073ea6726367c",
-      "ontology.shacl.ttl": "5b4a9cc1526a0f52b7fe9aae8582878b449dd8ab19e0a08579acb871582fcab8"
+      "ontology.ttl": "e397e4f985153a511f54927245fc9f85b6685a6ab3d80f49ad8ea3f9978d9ddb",
+      "ontology.shacl.ttl": "65f90ebf32809d60f3fab78104c3be2400673200781b1a8beb23028a8ab8e8a8"
     }
   }
 }

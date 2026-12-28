@@ -2,7 +2,7 @@
 "use client";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { pageIdOf, placeHref, siteKeyOf } from "../lib/address";
-import { UNTITLED } from "../lib/editor";
+import { nameOf } from "../lib/editor";
 import { usePublish } from "./publish-context";
 
 /** Lets the header search find sites, posts and pages by title. */
@@ -17,17 +17,14 @@ export function usePublishSearchItems() {
           const site = siteKeyOf(url);
           return [
             { ...about, id: url, title: name, body: description, href: placeHref({ site }) },
-            ...(snapshot.pages[url] ?? []).map((page) => {
+            ...(snapshot.pages[url] ?? []).map((page) => ({
+              ...about,
+              id: page.url,
               // The words being written, which may not be public yet.
-              const { title, kind } = page.changes?.data ?? page.data;
-              return {
-                ...about,
-                id: page.url,
-                title: title || UNTITLED[kind],
-                parent: name,
-                href: placeHref({ site, page: pageIdOf(page.url) }),
-              };
-            }),
+              title: nameOf(page),
+              parent: name,
+              href: placeHref({ site, page: pageIdOf(page.url) }),
+            })),
           ];
         })
       : undefined,

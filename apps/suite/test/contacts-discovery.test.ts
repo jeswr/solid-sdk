@@ -119,18 +119,53 @@ describe("Type Index and vCard model adapters", () => {
       .join("\n");
     pod.seed(INDEX, `${prefixes}\n${registered}`);
     const announced: string[] = [];
-    const result = await discoverContacts(model, INDEX, 2, undefined, ({ url }) =>
-      announced.push(url),
-    );
+    const result = await discoverContacts(model, INDEX, 2, undefined, ({ url }) => {
+      announced.push(url);
+      return undefined;
+    });
     expect(result.books).toEqual(books.map((url) => `${url}#this`));
     expect(announced).toEqual([books[0]]);
+  });
+
+  test("leaves the people a book lists to that book, so a large one hides nobody elsewhere", async () => {
+    const { model, pod } = await setup();
+    const folder = `${ROOT}contacts/people/`;
+    const listed = Array.from({ length: 5 }, (_, index) => `${folder}${index}.ttl`);
+    const stray = `${folder}stray.ttl`;
+    pod.seed(
+      INDEX,
+      `${prefixes} <#a> a solid:TypeRegistration; solid:forClass vcard:AddressBook; solid:instance <${BOOK}> . <#b> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instanceContainer <${folder}> . <#c> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${PM}> .`,
+    );
+    pod.seed(
+      folder,
+      `<${folder}> <http://www.w3.org/ns/ldp#contains> ${[...listed, stray].map((url) => `<${url}>`).join(", ")} .`,
+    );
+    pod.seed(stray, `${prefixes} <#it> a vcard:Individual; vcard:fn "Stray" .`);
+    const before = pod.requests.length;
+    const result = await discoverContacts(model, INDEX, 4, undefined, async () =>
+      listed.map((url) => `${url}#this`),
+    );
+    expect(result.incomplete).toBe(false);
+    expect(result.flat.map(({ data }) => data.name).sort()).toEqual(["Pat Morgan", "Stray"]);
+    const read = pod.requests.slice(before).map(({ url }) => url);
+    for (const url of listed) expect(read).not.toContain(url);
+  });
+
+  test("finds a registered address book before contacts elsewhere use up the limit", async () => {
+    const { model, pod } = await setup();
+    pod.seed(
+      INDEX,
+      `${prefixes} <#a> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${PM}> . <#b> a solid:TypeRegistration; solid:forClass vcard:AddressBook; solid:instance <${BOOK}> .`,
+    );
+    const result = await discoverContacts(model, INDEX, 1);
+    expect(result).toEqual({ books: [`${BOOK}#this`], flat: [], incomplete: true });
   });
 
   test("caps discovery reads and reports incomplete results", async () => {
     const { model, pod } = await setup();
     pod.seed(
       INDEX,
-      `${prefixes} <#a> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${PM}> . <#b> a solid:TypeRegistration; solid:forClass vcard:AddressBook; solid:instance <${BOOK}> .`,
+      `${prefixes} <#a> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${PM}> . <#b> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${BOOK}> .`,
     );
     const result = await discoverContacts(model, INDEX, 1);
     expect(result.incomplete).toBe(true);
@@ -270,7 +305,7 @@ test("discovery stops before materializing out-of-limit contact fields or fetchi
     INDEX,
     `${prefixes}
     <#a> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${PM}> .
-    <#b> a solid:TypeRegistration; solid:forClass vcard:AddressBook; solid:instance <${BOOK}> .`,
+    <#b> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${BOOK}> .`,
   );
   pod.seed(PM, `${fixture("pm")} <#second> a vcard:Individual; vcard:fn "Other" .`);
   const names = vi.spyOn(Contact.prototype, "name", "get");
@@ -293,7 +328,7 @@ test("caps reads even when earlier sources contain no results", async () => {
     INDEX,
     `${prefixes}
     <#a> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${PM}> .
-    <#b> a solid:TypeRegistration; solid:forClass vcard:AddressBook; solid:instance <${BOOK}> .`,
+    <#b> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${BOOK}> .`,
   );
   const before = pod.requests.length;
   expect(await discoverContacts(model, INDEX, 1)).toEqual({

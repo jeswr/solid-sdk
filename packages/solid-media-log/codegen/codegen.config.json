@@ -36,7 +36,11 @@
             },
             "sourceLabel": {
               "rename": "source"
-            }
+            },
+            "season": {},
+            "progressTotal": {},
+            "added": {},
+            "privateNote": {}
           },
           "links": {
             "about": "work",
@@ -81,6 +85,25 @@
               "rename": "rating"
             }
           }
+        }
+      }
+    },
+    {
+      "name": "MediaList",
+      "targetClass": "https://jeswr.org/ns/media-log#List",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "name": "MediaListItem",
+      "targetClass": "http://schema.org/ListItem",
+      "subject": {
+        "convention": "self"
+      },
+      "fields": {
+        "item": {
+          "iriScheme": "http-https"
         }
       }
     }

@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/agentic-legacy-bridge",
   "version": "0.0.1",
+  "securityCritical": true,
   "description": "The path FROM today's channels (email first) TO the accountable web of agents: parse an inbound legacy message, model its sender as a Person/agent, interpret it into structured RDF with a per-datum reliability score, persist it owner-private in a Solid pod, and answer with a structured, upgrade-negotiating reply.",
   "type": "module",
   "main": "./dist/index.js",

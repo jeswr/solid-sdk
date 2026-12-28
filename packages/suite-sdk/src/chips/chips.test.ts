@@ -42,8 +42,9 @@ describe("chip candidates", () => {
       ],
     }));
     expect(await chipCandidates(" bob ", { search, contacts: [person], limit: 2 })).toEqual([
-      { iri: "https://pod.example/b", kind: "doc", label: "Bob document" },
+      // Someone with the name, before the files named after them.
       person,
+      { iri: "https://pod.example/b", kind: "doc", label: "Bob document" },
     ]);
     expect(search).toHaveBeenCalledWith({ text: "bob", limit: 50 }, { signal: undefined });
     expect(await chipCandidates("", { search, contacts: [] })).toHaveLength(4);
@@ -58,6 +59,35 @@ describe("chip candidates", () => {
       (await chipCandidates("", { search, contacts: refs, limit: 60 })).map((ref) => ref.iri),
     ).toEqual(refs.map((ref) => ref.iri).sort());
     expect(await chipCandidates("bob.example", { search, contacts: refs })).toEqual([refs[0]]);
+  });
+  it("puts people first by any word of their name, and not for words in every address", async () => {
+    const at = (id: string, label: string, kind: ChipRef["kind"] = "person"): ChipRef => ({
+      iri: `https://pod.example/${id}/profile/card#me`,
+      label,
+      kind,
+    });
+    const search = async () => ({
+      source: "local" as const,
+      results: [{ url: "https://pod.example/m", title: "Meadow map", type: "form", parent: "" }],
+    });
+    const contacts = [at("a", "Ana Vale"), at("b", "Bob Meadow"), at("c", "Carol Green")];
+    const labels = async (query: string) =>
+      (await chipCandidates(query, { search, contacts })).map(({ label }) => label);
+    expect(await labels("mea")).toEqual(["Bob Meadow", "Meadow map"]);
+    expect(await labels("car")).toEqual(["Carol Green"]);
+    expect(await labels("https://pod.example/a/")).toEqual(["Ana Vale"]);
+  });
+  it("offers a person once, before any number of files with their name", async () => {
+    const results = Array.from({ length: 14 }, (_, index) => ({
+      url: `https://pod.example/replies/${index}.ttl`,
+      title: "Bob Meadow",
+      parent: "",
+      type: "file",
+    }));
+    const search = vi.fn(async () => ({ source: "local" as const, results }));
+    const found = await chipCandidates("bob", { search, contacts: [person, person] });
+    expect(found[0]).toEqual(person);
+    expect(found.filter(({ kind }) => kind === "person")).toHaveLength(1);
   });
   it.each([0, -1, 1.5, 1001])("refuses invalid limit %s", async (limit) => {
     await expect(chipCandidates("", { search: vi.fn(), contacts: [], limit })).rejects.toThrow(
@@ -93,6 +123,7 @@ describe("chip candidates", () => {
       ["Spreadsheet", "sheet"],
       ["TextDigitalDocument", "note"],
       ["Vevent", "event"],
+      ["EmailMessage", "email"],
       ["Todo", "task"],
       ["Issue", "task"],
       ["Location", "place"],
@@ -233,6 +264,14 @@ describe("live resolution", () => {
       await resolveChip(file.iri, { fetch: other, label: "Stored", kind: "file" }),
     ).toMatchObject({ label: "Stored", kind: "file", icon: "file" });
   });
+  it("keeps a presentation one, although its type is a document's", async () => {
+    const deck = "https://pod.example/slides/launch.ttl";
+    const fetch = async () => ttl(`<${deck}> a <https://schema.org/DigitalDocument>.`);
+    expect(await resolveChip(deck, { fetch, kind: "presentation" })).toMatchObject({
+      kind: "presentation",
+      icon: "presentation",
+    });
+  });
   it("keeps the link's own kind when the resource has a type that no app claims", async () => {
     const event = "https://pod.example/launch.ttl#it";
     const fetch = async () => ttl(`<${event}> a <https://pod.example/ns#Appointment>.`);
@@ -262,6 +301,10 @@ describe("live resolution", () => {
     await expect(resolveChip("javascript:bad", { fetch })).rejects.toThrow();
   });
   it("preserves each stored label on unreadable resources, and handles readable binary files", async () => {
+    const deleted = await resolveChip(file.iri, {
+      fetch: vi.fn(async () => new Response("", { status: 404 })),
+    });
+    expect(deleted).toMatchObject({ readable: false, gone: true, icon: "lock" });
     const fetch = vi.fn(async () => new Response("Denied", { status: 403 }));
     expect(await resolveChip(file.iri, { fetch, label: "Secret", kind: "file" })).toMatchObject({
       label: "Secret",

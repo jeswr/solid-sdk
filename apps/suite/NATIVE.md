@@ -133,8 +133,18 @@ The bundled app opens without a network. A first launch without a restored accou
 needs a connection to sign in. With a usable restored account, previously read cacheable
 pod resources survive page reloads and can be read offline from that account's IndexedDB
 cache. This replaces the earlier narrower promise of in-memory pod data only. Resources
-that have not been read, bodies over 25 MiB, explicit freshness reads and uncachable responses still need the
+that have not been read, bodies over 25 MiB and responses marked `no-store` still need the
 network; the cache does not restore or bypass authentication.
+
+Opened without a network, the app is read-only: `ShellPodSessionProvider` passes `savedOnly`,
+so every read (access checks included) is answered with what was last read on this phone, and
+every change is refused as a lost connection before it is sent. That ends for good when the
+network is first seen and the sign-in is confirmed (`use-saved-only.ts`): the apps read again, and
+what someone was typing stays. Before the first save, the access rules that were answered from the
+phone are compared with the server's. Only if someone changed them meanwhile does the app get a new
+session, as after signing in again. Search and notifications read through
+a cache of the shell's own (`use-shell-pod-cache.ts`), so they work with no app open. An app opened
+with a network that is lost later keeps the ordinary rules: explicit freshness reads fail.
 
 The native `ShellPodSessionProvider` wraps its existing authenticated fetch with
 solid-offline's `createPageCache`, through the SDK offline facade. It shares the worker's

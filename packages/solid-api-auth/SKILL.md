@@ -8,9 +8,15 @@ Read [README.md](README.md) for the two verifier profiles and public options. Se
 
 Use `DpopApiVerifier` for trusted-issuer API authentication and optional owner authorization.
 It requires `at+jwt`, `exp`, `iat`, `sub`, `cnf` and the WebID claim, without pinning audience.
+The claim must be `https:`; `allowInsecureLoopback` also admits `http:` for the exact hosts
+`localhost`, `127.0.0.1` and `[::1]`, and nothing else.
 Keep the issuer allowlist check before discovery. Its default resolver uses the same guarded
 transport as its `webidFetch` seam. An injected `resolveIssuer` controls key selection;
 injected results still have bounded, coalesced ten-minute caching and load deadlines.
+
+Set its `publicOrigin` wherever the app has a fixed address and `request.url` is not it; `htu` and
+the same-origin check then use it alone. `trustForwardedHeaders` is only for a proxy that replaces
+the client's `X-Forwarded-Host` (Vercel), and a host with several values is refused.
 
 Use `createResourceTokenVerifier` for Solid-audience resource requests. It returns
 `{ webid, clientId, issuer, expiresAt }`; callers enforce route/client/sender policy.

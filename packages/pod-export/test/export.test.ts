@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { strFromU8, Unzip, UnzipPassThrough, unzipSync } from "fflate";
@@ -1009,6 +1010,35 @@ describe("review: inventory and selection boundaries", () => {
 });
 
 describe("review: shared migration inventory", () => {
+  it("does not scan every advertisement for each file in a large migration", async () => {
+    const names = Array.from({ length: 200 }, (_, i) => `file-${i}`);
+    const server = pod({
+      "": {},
+      ...Object.fromEntries(names.map((name) => [name, { link: `<${name}.acl>; rel=acl` }])),
+    });
+    // Count full scans independently of machine speed. Single-key lookups cost
+    // nothing here. An implementation building one extra prefix index is fine.
+    const iterate = Set.prototype[Symbol.iterator];
+    let scans = 0;
+    const trace = vi.spyOn(Set.prototype, Symbol.iterator).mockImplementation(function (
+      this: Set<unknown>,
+    ) {
+      if (this.has(`${root}file-0.acl`)) scans++;
+      return iterate.call(this);
+    });
+    try {
+      const plan = await inventoryPod({
+        fetch: server.fetch,
+        root,
+        skipAuxiliaries: true,
+        readMembers: async () => names.map((name) => root + name),
+      });
+      expect(plan.resources).toHaveLength(names.length + 1);
+    } finally {
+      trace.mockRestore();
+    }
+    expect(scans).toBeLessThanOrEqual(1);
+  });
   it("supports strict direct children, semantic readers, auxiliary omission and progress", async () => {
     const server = pod({
       "": { link: "<access>; rel=acl, <described>; rel=describedby" },
