@@ -13,10 +13,19 @@ import { digestBytes, digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
+import {
+  type AdmittedFact,
+  addContentScope,
+  type ContentAdmissionScope,
+  contentScopesOf,
+  MAX_PEER_CONTENT_SCOPES,
+} from "../src/gates/common.js";
 import { declaredPurpose } from "../src/gates/outbound.js";
 import { signMandate } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
+import type { ResourceGrant } from "../src/mechanisms/references.js";
 import { signStatement } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import type { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
@@ -32,6 +41,7 @@ import type { AgreementCredentialProtocol } from "../src/wire/agreement-credenti
 import * as authenticity from "../src/wire/authenticity.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { powerCut } from "./helpers/power-cut.js";
+import { PurposeResolver } from "./helpers/purpose-resolver.js";
 import {
   controlsFixture,
   operation,
@@ -57,6 +67,7 @@ const part = {
 const statusRef = "urn:status:publisher";
 const releaseConversation = "urn:conversation:catalogue-release";
 const otherConversation = "urn:conversation:catalogue-other";
+const sharedTaskId = "urn:task:shared";
 const service = { ...operation, version: "0.2" };
 const invoice = "urn:invoice:catalogue";
 const account = "urn:account:catalogue";
@@ -86,8 +97,11 @@ async function fixture({
   otherSigner = false,
   payment = false,
   withPersonApproval = false,
+  autonomousUse = true,
+  textApproval = false,
   intentParameters = {} as JsonObject,
-  gates = (_f: Controls): Partial<Gates> => ({}),
+  onInvoke = undefined as OperationHandler["onInvoke"] | undefined,
+  gates = (_f: Controls): Partial<Gates> | Promise<Partial<Gates>> => ({}),
   disk = undefined as ((f: Controls) => Promise<Disk>) | undefined,
 } = {}) {
   const f = await controlsFixture();
@@ -146,7 +160,7 @@ async function fixture({
     mandateOf(
       "catalogue-release",
       [
-        permit("use", operation.id, [purpose], [sender.party]),
+        ...(autonomousUse ? [permit("use", operation.id, [purpose], [sender.party])] : []),
         permit("distribute", operation.id, [purpose], [sender.party]),
         ...(payment
           ? [
@@ -160,7 +174,10 @@ async function fixture({
             ]
           : []),
       ],
-      withPersonApproval ? [permit("use", operation.id, [purpose], [sender.party])] : [],
+      [
+        ...(withPersonApproval ? [permit("use", operation.id, [purpose], [sender.party])] : []),
+        ...(textApproval ? [permit("distribute", operation.id, [purpose], [sender.party])] : []),
+      ],
     )({ owner: principal.party, actor: principal.actor, validFrom: at, validUntil: until }),
   );
   const agreementHandler: OperationHandler = {
@@ -212,7 +229,7 @@ async function fixture({
     }),
   };
   let paymentParameters: JsonObject | undefined;
-  const extraGates = gates(f);
+  const extraGates = await gates(f);
   const opened = await disk?.(f);
   const make = () => {
     const { recordMirror, ...stores } = opened?.open() ?? {};
@@ -222,7 +239,7 @@ async function fixture({
       handlers: [
         {
           ...f.handler,
-          ...(prose ? { onInvoke: () => ({ type: "none" as const }) } : {}),
+          ...(prose ? { onInvoke: onInvoke ?? (() => ({ type: "none" as const })) } : {}),
           contentProfile: {
             vocabulary: {},
             ...(prose ? { proseReply: { maxBytes: 1024 } } : {}),
@@ -550,6 +567,456 @@ it("refuses a statement that expires while the recipient is verified", async () 
   expect(ledgerTypes(f)).not.toContain("message-out");
 });
 
+it("refuses a statement whose source loses its authority while the recipient is verified", async () => {
+  let advanceOnCheck = false;
+  const f = await fixture({
+    expiringAuthority: true,
+    gates: (controls) => ({
+      webId: {
+        resolve: async () => undefined,
+        recipient: async () => {
+          if (advanceOnCheck) controls.advance(1000);
+          return undefined;
+        },
+      },
+    }),
+  });
+  const admitted = await f.admit("urn:statement:catalogue");
+  advanceOnCheck = true;
+  refused(await f.send(admitted), "source-not-authoritative", f.runtime);
+  expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+it("asks the resolver about a source for the purpose the statement is relied on for", async () => {
+  const f = await fixture({
+    gates: async (controls) => ({
+      resolver: new PurposeResolver(
+        {
+          principal: principal.name,
+          trust: await TrustStore.load(required(controls.cast.trust.get(principal.name))),
+          name: (id) => id ?? "unknown",
+          ownList: [{ party: sender.party, tasks: [operation.id] }],
+        },
+        purpose,
+      ),
+    }),
+  });
+  const refusedJws = await f.statement("urn:statement:archive");
+  expect(await f.admitJws(refusedJws, { purpose: otherPurpose })).toEqual({
+    admitted: 0,
+    refused: 1,
+  });
+  const admitted = await f.admit("urn:statement:catalogue");
+  released(await f.send(admitted), admitted);
+});
+
+it("does not pass on content without terms that the principal admitted for the purpose (control)", async () => {
+  const f = await fixture();
+  const jws = await f.statement("urn:statement:catalogue", {
+    terms: undefined,
+  } as unknown as JsonObject);
+  expect(await f.admitJws(jws)).toEqual({ admitted: 1, refused: 0 });
+  refused(await f.send(f.credential(jws)), "purpose-not-permitted", f.runtime);
+  expect(f.trace.events()).toContainEqual(
+    expect.objectContaining({ check: "data-terms", verdict: "fail" }),
+  );
+});
+
+/** The principal's own relay scope in `sharedTask`. */
+const own = { task: sharedTaskId, purpose: otherPurpose, sourceSubject: sender.party };
+/** What a peer's delivery of the statement adds there. */
+const delivery = { task: sharedTaskId, sourceSubject: sender.party, origin: "peer" as const };
+
+/** A shared gate task where the principal admitted the statement for `otherPurpose` only. */
+async function sharedTask(
+  gates: Partial<Gates> = {},
+  onInvoke?: NonNullable<OperationHandler["onInvoke"]>,
+  options: { withPersonApproval?: boolean; autonomousUse?: boolean } = {},
+) {
+  const f = await fixture({
+    ...options,
+    prose: true,
+    onInvoke,
+    gates: () => ({ taskId: sharedTaskId, ...gates }),
+  });
+  const jws = await f.statement("urn:statement:catalogue");
+  expect(await f.admitJws(jws, { purpose: otherPurpose, subject: sender.party })).toEqual({
+    admitted: 1,
+    refused: 0,
+  });
+  const evidence = f.credential(jws);
+  const deliver = async (i: number, declared: string) =>
+    f.runtime.receive(
+      await craftSigned(f.peer, {
+        ...f.message(i),
+        body: { operation, input: {}, basis: { kind: "public" }, purpose: declared },
+        evidence: [evidence],
+      }),
+    );
+  const scopes = () =>
+    Object.values(f.store.load().contextItems)
+      .flat()
+      .filter((item) => item.id === "urn:statement:catalogue")
+      .at(-1)?.contentAdmission?.scopes;
+  return { ...f, evidence, deliver, scopes };
+}
+
+/** Terms on a statement that let its reader use it, and with `share` pass it to the recipient. */
+const deliveredTerms = (id: string, share: boolean): JsonObject => ({
+  policy: {
+    id: `${id}#terms`,
+    permissions: [
+      permit("use", id, [purpose, otherPurpose]),
+      ...(share ? [permit("distribute", id, [purpose], [sender.party])] : []),
+    ],
+  } as unknown as JsonObject,
+});
+
+/** A runtime that holds the statement only because a peer delivered it. */
+async function deliveredOnly(declared: string, terms: (id: string) => JsonObject | undefined) {
+  const f = await fixture({
+    prose: true,
+    textApproval: true,
+    gates: () => ({ taskId: sharedTaskId }),
+  });
+  const id = "urn:statement:catalogue";
+  const given = terms(id);
+  const evidence = f.credential(await f.statement(id, { terms: given } as JsonObject));
+  expect(
+    await f.runtime.receive(
+      await craftSigned(f.peer, {
+        ...f.message(1),
+        body: { operation, input: {}, basis: { kind: "public" }, purpose: declared },
+        evidence: [evidence],
+      }),
+    ),
+  ).toMatchObject({ admitted: true });
+  return { ...f, evidence };
+}
+
+// sst-ans.175: the terms on the item decide whether delivered content is passed on. The rows
+// where the peer states the release purpose are controls: only its statement was wrongly read.
+describe.each([
+  ["another purpose", otherPurpose],
+  ["the release purpose (control)", purpose],
+])("content a peer delivered while stating %s", (_, declared) => {
+  it("is passed on when the issuer permits sharing for the release purpose", async () => {
+    const f = await deliveredOnly(declared, (id) => deliveredTerms(id, true));
+    // The peer's own message is in the task's context, so the principal decides the exact text.
+    const held = await f.send(f.evidence);
+    expect(held).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const result = await f.runtime.submitApproval(
+      await f.cast.approval(
+        principal.name,
+        required(held.pendingApproval).actionDigest,
+        required(held.conversation),
+        "approve",
+      ),
+    );
+    expect(result.outbound.map(({ message }) => message.content)).toEqual([[part]]);
+  });
+
+  // UC-8 and UC-10 ask for a permission that names `share`. One that limits neither recipient nor
+  // purpose permits it for every recipient and purpose, so it covers this release.
+  it("is passed on when the issuer permits sharing without naming a recipient or purpose", async () => {
+    const f = await deliveredOnly(declared, (id) => ({
+      policy: {
+        id: `${id}#terms`,
+        permissions: [
+          permit("use", id, [purpose, otherPurpose]),
+          { action: "distribute", target: id },
+        ],
+      } as unknown as JsonObject,
+    }));
+    const held = await f.send(f.evidence);
+    expect(held).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const result = await f.runtime.submitApproval(
+      await f.cast.approval(
+        principal.name,
+        required(held.pendingApproval).actionDigest,
+        required(held.conversation),
+        "approve",
+      ),
+    );
+    expect(result.outbound.map(({ message }) => message.content)).toEqual([[part]]);
+  });
+
+  it.each([
+    ["the issuer permits only use", (id: string) => deliveredTerms(id, false), "not-authorised"],
+    ["the item has no terms", () => undefined, "purpose-not-permitted"],
+    [
+      "a holder tightened terms that permitted sharing",
+      (id: string) => ({
+        policy: {
+          id: `${id}#holder`,
+          permissions: [permit("use", id, [purpose, otherPurpose])],
+          prohibitions: [{ action: "distribute", target: id }],
+        } as unknown as JsonObject,
+        inherited: [{ target: id, terms: deliveredTerms(id, true) }],
+      }),
+      "prohibited",
+    ],
+  ] as const)("is stopped when %s", async (_case, terms, reason) => {
+    const f = await deliveredOnly(declared, terms);
+    refused(await f.send(f.evidence), reason, f.runtime);
+    expect(f.trace.events()).toContainEqual(
+      expect.objectContaining({
+        part: "outbound-gate",
+        check: "data-terms",
+        verdict: "fail",
+        reason,
+      }),
+    );
+    expect(ledgerTypes(f)).not.toContain("message-out");
+  });
+});
+
+it("adds no relay scope for a peer message that asks for more evidence", async () => {
+  const f = await sharedTask({
+    actionClaims: [{ action: operation.id, claims: ["credit.score"] }],
+  });
+  expect((await f.deliver(1, purpose)).admitted).not.toBe(true);
+  expect(f.scopes()).toEqual([own]);
+});
+
+/** The agent reads the statement from its publisher itself, under a grant for one purpose. */
+async function fetchedFor(granted: string) {
+  const f = await fixture({
+    prose: true,
+    textApproval: true,
+    gates: () => ({ taskId: sharedTaskId }),
+  });
+  const id = "urn:statement:catalogue";
+  const ref = "urn:resource:catalogue";
+  const grant: ResourceGrant = {
+    type: "ResourceGrant",
+    id: "urn:grant:catalogue",
+    issuer: source,
+    ref,
+    reader: { actor: principal.actor, party: principal.party },
+    items: [{ id, claimType }],
+    purpose: granted,
+    validUntil: "2026-12-01T00:00:00.000Z",
+  };
+  const reference = {
+    ref,
+    claimTypes: [claimType],
+    grant: await signStatement(f.peer.ownerKey, "awp-resource-grant+jws", grant),
+  };
+  const jws = await f.statement(id, { resourceGrant: reference.grant });
+  const reader = { read: async () => ({ ok: true as const, jws, grant }) };
+  expect(await f.runtime.readReference(reference, reader, granted, id)).toMatchObject({ ok: true });
+  return { ...f, evidence: f.credential(jws) };
+}
+
+it("releases a statement the agent fetched for the release purpose (control)", async () => {
+  const f = await fetchedFor(purpose);
+  released(await f.send(f.evidence), f.evidence);
+});
+
+it.each([
+  ["and nobody delivered it (control)", false],
+  ["and a peer then delivers it for the same task", true],
+])("keeps the purpose limit of a statement the agent fetched itself, %s", async (_, delivered) => {
+  const f = await fetchedFor(otherPurpose);
+  if (delivered)
+    expect(
+      await f.runtime.receive(
+        await craftSigned(f.peer, {
+          ...f.message(1),
+          body: { operation, input: {}, basis: { kind: "public" }, purpose },
+          evidence: [f.evidence],
+        }),
+      ),
+    ).toMatchObject({ admitted: true });
+  // The issuer's terms permit sharing for the release purpose; the fetch was for another one.
+  refused(await f.send(f.evidence), "purpose-not-permitted", f.runtime);
+});
+
+it.each([
+  [purpose, true],
+  [otherPurpose, false],
+])("keeps the purpose of the agent's own request with the answer: %s", async (asked, allowed) => {
+  const f = await sharedTask();
+  f.runtime.close();
+  saveLegacyAdmission(f, "urn:statement:catalogue", {
+    scopes: [{ ...delivery, requestPurpose: asked }, delivery],
+  });
+  const runtime = await f.make();
+  const result = await f.send(f.evidence, { agent: runtime });
+  if (allowed) released(result, f.evidence);
+  else refused(result, "purpose-not-permitted", runtime);
+});
+
+it("records the purpose of the agent's own request with a statement that answers it", async () => {
+  const f = await fixture({ prose: true, gates: () => ({ taskId: sharedTaskId }) });
+  const request = await f.runtime.startInvocation({
+    peer: sender,
+    operation,
+    input: {},
+    basis: { kind: "public" },
+    purpose,
+    models: [],
+    configuration: CONFIG_ED25519,
+    discover: false,
+    conversation: "urn:conversation:catalogue:1",
+  });
+  const ref = required(request.outbound[0]).id;
+  const answer = {
+    ...f.message(1),
+    kind: "deliver",
+    inReplyTo: ref,
+    body: { ref, operation, output: {}, basis: { kind: "invocation", invocation: ref } },
+    evidence: [f.credential(await f.statement("urn:statement:catalogue"))],
+  };
+  expect(await f.runtime.receive(await craftSigned(f.peer, answer))).toMatchObject({
+    admitted: true,
+  });
+  const item = Object.values(f.store.load().contextItems)
+    .flat()
+    .find(({ id }) => id === "urn:statement:catalogue");
+  expect(item?.contentAdmission?.scopes).toEqual([{ ...delivery, requestPurpose: purpose }]);
+});
+
+it("records a peer's delivery without the purpose the peer stated", async () => {
+  const f = await sharedTask();
+  expect(await f.deliver(1, purpose)).toMatchObject({ admitted: true });
+  // A second delivery for the task adds nothing, whatever purpose the peer states with it.
+  expect(await f.deliver(2, otherPurpose)).toMatchObject({ admitted: true });
+  expect(f.scopes()).toEqual([own, delivery]);
+});
+
+// Controls: a refused message never added a scope.
+it.each([
+  "refuse",
+  "indeterminate",
+] as const)("adds no relay scope for a peer message its handler answers with %s", async (type) => {
+  const f = await sharedTask({}, () => ({ type, reason: "not-authorised" }));
+  expect((await f.deliver(1, purpose)).admitted).not.toBe(true);
+  expect(f.scopes()).toEqual([own]);
+});
+
+// "deny" is a control: the principal's own scope was kept there before too.
+it.each([
+  "approve",
+  "deny",
+] as const)("adds the relay scope of a message whose answer the principal had to decide on %s", async (decision) => {
+  const f = await sharedTask(
+    {},
+    (ctx) => ({
+      type: "deliver",
+      output: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        recipient: ctx.peer.party,
+        conversation: ctx.conversation.id,
+        purpose,
+        parameters: {},
+      },
+    }),
+    { withPersonApproval: true, autonomousUse: false },
+  );
+  const held = await f.deliver(1, purpose);
+  expect(held).toMatchObject({ disposition: "pending-approval" });
+  expect(f.scopes()).toEqual([own]);
+  const runtime = await f.restart();
+  const result = await runtime.submitApproval(
+    await f.cast.approval(
+      principal.name,
+      required(held.pendingApproval).actionDigest,
+      required(held.conversation),
+      decision,
+    ),
+  );
+  expect(result).toMatchObject({ disposition: "accepted", outbound: [{}] });
+  expect(f.scopes()).toEqual(decision === "approve" ? [own, delivery] : [own]);
+});
+
+// The first limit is a control: only the last one, on a request's purpose, was not kept.
+it("bounds the deliveries kept for one statement and keeps the principal's own scopes", () => {
+  let scopes = addContentScope([], own);
+  for (let i = 0; i < MAX_PEER_CONTENT_SCOPES + 2; i++)
+    scopes = addContentScope(scopes, { ...delivery, task: `urn:task:${i}` });
+  expect(scopes).toHaveLength(MAX_PEER_CONTENT_SCOPES + 1);
+  expect(scopes[0]).toEqual(own);
+  expect(scopes[1]?.task).toBe("urn:task:2");
+  // A purpose limit from the agent's own request is not pushed out either.
+  const asked = { ...delivery, requestPurpose: purpose };
+  scopes = addContentScope([], asked);
+  for (let i = 0; i < MAX_PEER_CONTENT_SCOPES + 2; i++)
+    scopes = addContentScope(scopes, { ...delivery, task: `urn:task:${i}` });
+  expect(scopes[0]).toEqual(asked);
+});
+
+it("reads the purpose older saved state kept with a delivery only as a limit", async () => {
+  const refuses = await deliveredOnly(purpose, (id) => deliveredTerms(id, false));
+  refuses.runtime.close();
+  // The saved purpose is the release purpose, and still the terms do not permit sharing.
+  saveLegacyAdmission(refuses, "urn:statement:catalogue", { scopes: [{ ...delivery, purpose }] });
+  const restored = await refuses.make();
+  refused(await refuses.send(refuses.evidence, { agent: restored }), "not-authorised", restored);
+  // That state did not say who set the purpose, so another one stops the release.
+  const f = await sharedTask();
+  f.runtime.close();
+  saveLegacyAdmission(f, "urn:statement:catalogue", {
+    scopes: [{ ...delivery, purpose: otherPurpose }],
+  });
+  const runtime = await f.make();
+  refused(await f.send(f.evidence, { agent: runtime }), "purpose-not-permitted", runtime);
+});
+
+it("reads the purpose of a delivery saved in the earlier shapes only as a limit", () => {
+  const admittingDelivery = { receipt: "urn:receipt:catalogue", task: sharedTaskId };
+  const fact = { admittingDelivery, admittedPurpose: otherPurpose } as AdmittedFact;
+  const limit = { requestPurpose: otherPurpose };
+  expect(contentScopesOf(fact)).toEqual([{ task: sharedTaskId, origin: "peer", ...limit }]);
+  expect(
+    contentScopesOf({
+      ...fact,
+      contentAdmission: { task: sharedTaskId, sourceSubject: sender.party },
+    }),
+  ).toEqual([{ ...delivery, ...limit }]);
+});
+
+it("reads the untagged scopes saved with a delivery as that peer's delivery", () => {
+  const { origin: _origin, ...saved } = { ...delivery, purpose: otherPurpose };
+  const read = (scopes: ContentAdmissionScope[], admission: object = {}, task = sharedTaskId) =>
+    contentScopesOf({
+      admittingDelivery: { receipt: "urn:receipt:catalogue", task },
+      admittedPurpose: otherPurpose,
+      contentAdmission: { scopes, ...admission },
+    } as unknown as AdmittedFact);
+  const peers = { ...delivery, requestPurpose: otherPurpose };
+  expect(read([saved])).toEqual([peers]);
+  // Of several for the task, the delivery is the one with its purpose. The others stay.
+  expect(read([{ ...saved, purpose }, saved])).toEqual([{ ...saved, purpose }, peers]);
+  expect(read([saved], {}, "urn:task:other")).toEqual([saved]);
+  // State that says who added each scope is read as it is.
+  expect(read([saved, delivery])).toEqual([saved, delivery]);
+  expect(read([saved], { origins: true })).toEqual([saved]);
+});
+
+it("lets the item's own terms decide about a delivery saved without its origin", async () => {
+  for (const [terms, reason] of [
+    [() => undefined, "purpose-not-permitted"],
+    [(id: string) => deliveredTerms(id, false), "not-authorised"],
+  ] as const) {
+    const f = await deliveredOnly(purpose, terms);
+    f.runtime.close();
+    const { origin: _origin, ...saved } = { ...delivery, purpose };
+    saveLegacyAdmission(
+      f,
+      "urn:statement:catalogue",
+      { scopes: [saved] },
+      { receipt: "urn:receipt:catalogue", task: sharedTaskId },
+    );
+    const runtime = await f.make();
+    refused(await f.send(f.evidence, { agent: runtime }), reason, runtime);
+  }
+});
+
 it("refuses a statement that expires while the record mirror flushes the staged release", async () => {
   let flushes = 0;
   let advanceOn: number | undefined;
@@ -651,8 +1118,9 @@ it("refuses relayed content on a release that asks for pod access", async () => 
   refused(await f.send(admitted), "evidence-invalid", f.runtime);
 });
 
-it("rechecks the inputs of a derived statement at release", async () => {
-  const f = await fixture({ derived: true });
+/** A catalogue its publisher derived from its own listing. */
+async function derivedFixture(gates?: (f: Controls) => Partial<Gates>) {
+  const f = await fixture({ derived: true, ...(gates ? { gates } : {}) });
   const value = 12;
   const admitted = await f.admit("urn:statement:derived-catalogue", {
     method: "derived",
@@ -681,12 +1149,17 @@ it("rechecks the inputs of a derived statement at release", async () => {
       outputDigest: digestOf(value),
     },
   });
+  return { ...f, admitted };
+}
+
+it("rechecks the inputs of a derived statement at release", async () => {
+  const f = await derivedFixture();
   f.advance(1000);
   // Another message came in before. The check at release is not about that one.
   const incoming = await f.runtime.receive(await f.signed(1));
   const before = f.ledger.entries().length;
   const waiting = f.runtime.undeliveredOutbound();
-  refused(await f.send(admitted), "source-not-authoritative");
+  refused(await f.send(f.admitted), "source-not-authoritative");
   expect(f.runtime.undeliveredOutbound()).toEqual(waiting);
   const rows = f.ledger
     .entries()
@@ -696,10 +1169,36 @@ it("rechecks the inputs of a derived statement at release", async () => {
   const stop = required(rows.find((row) => row.type === "gate-decision"));
   expect(recheck.length).toBeGreaterThan(0);
   for (const row of recheck) {
-    expect(row.statementDigest).toBe(digestBytes(admitted.value));
+    expect(row.statementDigest).toBe(digestBytes(f.admitted.value));
     expect(row.messageId).not.toBe(required(incoming.messageId));
     for (const name of ["messageId", "messageDigest", "digestBasis", "configuration"])
       expect(row[name], name).toBe(stop[name]);
+  }
+});
+
+// "just before" is a control.
+it.each([
+  ["just before", 999],
+  ["when", 1000],
+])("checks again after the recipient check, %s an input's source loses its authority: %i ms", async (_, ms) => {
+  let wait = 0;
+  const f = await derivedFixture((controls) => ({
+    webId: {
+      resolve: async () => undefined,
+      recipient: async () => {
+        controls.advance(wait);
+        wait = 0;
+        return undefined;
+      },
+    },
+  }));
+  wait = ms;
+  const result = await f.send(f.admitted);
+  expect(wait).toBe(0);
+  if (ms < 1000) released(result, f.admitted);
+  else {
+    refused(result, "source-not-authoritative", f.runtime);
+    expect(ledgerTypes(f)).not.toContain("message-out");
   }
 });
 
@@ -867,7 +1366,7 @@ function records(f: Controls): JsonObject[] {
 function saveLegacyAdmission(
   f: Controls,
   id: string,
-  legacy: { task: string; sourceSubject?: string },
+  legacy: NonNullable<AdmittedFact["contentAdmission"]>,
   delivery?: { receipt: string; task: string },
 ) {
   const state = f.store.load();

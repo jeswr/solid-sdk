@@ -3,6 +3,7 @@
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../../src/core/canonical.js";
 import type { AnyMessage } from "../../src/core/types.js";
+import { TrustStore } from "../../src/mechanisms/trust.js";
 import { MessageNode } from "../../src/model/message-nodes.js";
 import {
   CONFIG_ED25519,
@@ -14,6 +15,7 @@ import { Cast, craftSigned, mandateOf, signClaim } from "../../src/scenarios/com
 import { publishProtocolKey } from "../../src/settlement/adapter.js";
 import type { SettlementSuite } from "../../src/settlement/types.js";
 import { TraceRecorder } from "../../src/trace/recorder.js";
+import { TrustResolver } from "../../src/trust/resolver.js";
 import { writeMessagePacket } from "../../src/wire/message-packet.js";
 import { required } from "../helpers/runtime-controls.js";
 
@@ -22,6 +24,7 @@ it.each([
   "no source authority",
   "no source statement",
   "configuration floor",
+  "blocked sender",
 ])("admits a published protocol key only through its pinned identity and source check: %s", async (mode) => {
   const at = "2026-11-13T09:00:00.000Z";
   const cast = new Cast(() => new Date(at));
@@ -36,7 +39,7 @@ it.each([
     [],
   );
   cast.introduce("a", "b");
-  if (mode === "accepted" || mode === "configuration floor")
+  if (mode !== "no source authority" && mode !== "no source statement")
     cast.rule("b", {
       id: "urn:test:key-source",
       version: "1",
@@ -61,6 +64,17 @@ it.each([
     settlement: suite,
     gates: {
       sink: recorder.sink("b"),
+      ...(mode === "blocked sender"
+        ? {
+            // Only the agent is blocked: the party's own source rule still accepts its statement.
+            resolver: new TrustResolver({
+              principal: "b",
+              trust: await TrustStore.load(cast.trust.get("b")),
+              name: (id) => id ?? "unknown",
+              ownList: [{ party: a.identity.actor, tasks: [], block: true }],
+            }),
+          }
+        : {}),
       reliance: {
         id: "urn:test:key-reliance",
         rules: [
@@ -273,6 +287,15 @@ it.each([
         }),
       ),
     ).rejects.toMatchObject({ reason: "approval-required" });
+  } else if (mode === "blocked sender") {
+    await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
+      reason: "not-authorised",
+    });
+    expect(runtime.conversation(message.conversation)).toBeUndefined();
+    expect(recorder.events()).toContainEqual(
+      expect.objectContaining({ check: "source", verdict: "fail", reason: "not-authorised" }),
+    );
+    expect(recorder.events().at(-1)).toMatchObject({ outcome: "refuse", reason: "not-authorised" });
   } else {
     await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
       reason: "source-not-authoritative",

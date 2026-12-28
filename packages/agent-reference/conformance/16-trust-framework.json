@@ -62,7 +62,7 @@
       "tests": ["test/trust-federation-proofs.test.ts", "test/register-freshness.test.ts"],
       "traces": ["mortgage-main--trust-federation.json", "mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "The daemon's signed federation answers lack the explicit registration status required by TF-5, such as a signed suspension.",
+      "note": "Signed federation answers can state a registration status, and a suspension or withdrawal is refused in the reference and the daemon. An answer that states no status is still read as authorized, so TF-5's required status is not enforced.",
       "bead": "sst-ans.322"
     },
     {
@@ -76,12 +76,12 @@
         "mortgage-main--chain-with-a-gap--trust-federation.json"
       ],
       "reasons": [],
-      "note": "The daemon records one check time and optional expiry for the whole lookup rather than freshness per answer in the path, and its restart test does not reassert the saved path, freshness and decision association.",
+      "note": "The daemon records for each answer in the path when it was checked, fetched and signed and when it expires. Its restart test asserts the saved path, those times and the decision they supported. The resolver in this package records one check time and expiry for the whole lookup.",
       "bead": "sst-ans.329"
     },
     {
       "id": "TF-7",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/suites/trust-federation.ts",
         "src/gates/common.ts",
@@ -96,8 +96,7 @@
       ],
       "traces": ["mortgage-main--chain-with-a-gap--trust-federation.json"],
       "reasons": ["lookup-failed"],
-      "note": "An unreachable register still produces a failed integrity check and a daemon refusal with lookup-failed, leaving the required indeterminate check verdict absent.",
-      "bead": "sst-ans.323"
+      "note": "A register that cannot be reached during sender discovery gives an indeterminate integrity check with lookup-failed, and the message is refused. A presented chain with a statement missing or out of date gives an indeterminate trust framework check with the same reason, and one with a statement that does not verify fails it with evidence-invalid."
     },
     {
       "id": "TF-8",

@@ -44,6 +44,12 @@ export interface PathStep {
 export type ResolutionOutcome = "accepted" | "not-accepted" | "blocked" | "no-route" | "unresolved";
 
 export type SourceLookup = Parameters<TrustStore["assessSource"]>[0];
+/**
+ * A source question with the purpose the receiver would rely on the claim for: an agreement's
+ * purpose before the message's own. Absent when the caller relies for no stated purpose; a
+ * resolver whose authority is scoped to a purpose must then treat it as not covered.
+ */
+export type SourceQuery = SourceLookup & { readonly purpose?: Iri };
 export type SourceAssessor = (input: SourceLookup) => SourceAuthorityAssessment;
 
 /** Validate host-supplied authority identities without changing the spelling used by the own list. */
@@ -494,13 +500,7 @@ export class TrustResolver {
    * Is `source` accepted for claims of `claimType` about `subject`? The own list first (the
    * trust store's scoped source rules); otherwise the root and the register it delegates to.
    */
-  resolveSource(input: {
-    evaluator: Iri;
-    source: Iri;
-    claimType: string;
-    subject?: Iri;
-    at: string;
-  }): Resolution {
+  resolveSource(input: SourceQuery): Resolution {
     const { name } = this.opts;
     const question = `Is ${name(input.source)} an authority for ${input.claimType} claims${
       input.subject ? ` about ${name(input.subject)}` : ""
@@ -650,6 +650,8 @@ export class TrustResolver {
     at: string;
     registeredRole?: boolean;
     incoming?: boolean;
+    /** What the recipient gets the message for, for a resolver whose authority depends on it. */
+    purpose?: Iri;
   }): Resolution {
     const { name } = this.opts;
     const question = input.incoming

@@ -344,8 +344,10 @@ match the configured WebIDs when the daemon starts.
   It reads the last register lookups (`trustLookups`) from the checkpointed gate ledger.
   Each lookup reports a digest of the declared party (the party itself only when a
   verified answer named it), the matching configured block or accepted register, key
-  thumbprint, each source asked and what it said, when it was checked and when it
-  expires, and the decision it supported. No message content, unverified sender text,
+  thumbprint, each source asked, what it said and how fresh that answer was, and the
+  decision it supported. For each answer, `checkedAt` is when this lookup checked it,
+  `fetchedAt` when the register gave it, `issuedAt` when it was signed and `expires` when
+  it stops being usable. No message content, unverified sender text,
   statements or key material appear.
   Ask the sender for a new message when a check for that digest was interrupted.
   Identical raw-byte retries reuse their finalized verdicts when the verdict, commit
@@ -408,12 +410,12 @@ scope; no acceptance outlives it.
   receive, the gate checks the envelope's verified sender and declared party against the own
   list again. The envelope's verification is the one runtime `verification` record over
   exactly the compact message the key seam saw; a credential verified inside the message
-  never stands in for it. A signed document's key seam sees only a kid, so its envelope
+  never stands in for it. A signed document's key seam sees only hints, so its envelope
   cannot be tied to one record that way: **while any block is configured, every signed
   document is refused `source-not-authoritative`** (recorded as `blocked` by the own list),
   and so is any signed admission with no single envelope verification. With no block
-  configured, a signed document records its pin basis when its own verification is the
-  sole valid one attributed to the sender and used the sender's pinned key. Compact
+  configured, a signed document records its pin or register basis when its own verification
+  is the sole valid one attributed to the sender and used the key it declared. Compact
   credentials from other actors do not affect that basis. Ambiguous or unpinned sender
   attribution leaves no basis. Refusals here come
   before the daemon imports the delivery or counts its facts, though the reference runtime
@@ -426,7 +428,10 @@ scope; no acceptance outlives it.
   delivery reuses its saved verdict only while its own basis is still retained in the ledger
   (read again on every reuse) and still holds: nothing in it blocked, and the same pin or the
   same register scope and root keys in effect, and for a register basis the actor still
-  unpinned (an operator pin, under any key, ends register reuse). A verdict without a
+  unpinned (an operator pin, under any key, ends register reuse), its answer unexpired, and its
+  key not ended by later signed answers (see "Later answers"), also after a restart. So
+  what a register-only sender told the gate is recalled for as long as the register's answer
+  lasts, at most `maxAnswerSeconds`. A verdict without a
   receipt, a missing or pruned basis, or a changed one refuses `unknown-key`; the sender must
   send fresh evidence. Fact recall (`facts()`) checks the same retained basis on every call.
 - **Register lookups** run only for a compact-JWS message signed by an unpinned key whose
@@ -439,18 +444,28 @@ scope; no acceptance outlives it.
 - **Verification** uses the reference `verifyFederationChain` at the time the answer
   arrived: every signature from the operator's root key down, expiry, hop order, the
   scoped delegation (the message's purpose and the register's `claimTypes`) and that the
-  answer lists the sender's key. A route through a register other than the configured one
+  answer lists the sender's key. An answer may state `nbf` and `exp` on a key; outside that
+  window the key verifies nothing. A verified answer that lists no such key, or none usable
+  now, refuses `unknown-key`. A route through a register other than the configured one
   refuses `lookup-failed` before scope is interpreted.
-- **Order and outcomes (TF-7):** no entry moves to the next register; an unreachable,
-  timed-out or unverifiable answer refuses `lookup-failed` and stops; an answer outside the
-  scope refuses `source-not-authoritative`; no register listing the party refuses
-  `source-unknown`. Each call waits at most 5 s (`registerTimeoutMs`), and one deadline
+- **Order and outcomes (TF-7, TA-9):** no entry moves to the next register. An answer that is
+  unreachable, timed out, incomplete or no longer current refuses `lookup-failed` and stops, and
+  the engine records its integrity check as `indeterminate`. An answer with a signed statement
+  that does not verify refuses `evidence-invalid` and stops, and the check is a `fail`; the
+  sender must send a new message once the register is corrected. An answer outside the
+  scope refuses `source-not-authoritative`. So does a signed `metadata.answerable.status` of
+  `suspended` or `withdrawn` on the party's registration (TF-5; an answer that states no
+  status is read as authorized); on a delegation it refuses `status-withdrawn`. The integrity
+  check records the same reason. A status counts only within what the register's superiors let it
+  answer for (TA-3); outside that it refuses `source-not-authoritative` and ends nothing. No register
+  listing the party refuses `source-unknown`. A message refused `lookup-failed` was never received, so the same bytes sent again are
+  evaluated again (TA-20). Each call waits at most 5 s (`registerTimeoutMs`), and one deadline
   (8 s, `registerDeadlineMs`) bounds all register calls of a lookup.
-- **Caching and budget:** a chain is kept per register, party, purpose and key, verified
+- **Caching and budget:** an accepted chain is kept per register, party and key, verified
   again for every message, and reused until the earlier of the register's
-  `maxAnswerSeconds` and the chain's signed expiry. A cached chain that no longer verifies
-  gets one fresh fetch. A "no entry" answer is kept per party for one minute and removes
-  every chain cached from that register for the party and purpose; a failed fetch is kept
+  `maxAnswerSeconds` and the chain's signed expiry. A refused chain is never kept. A cached
+  chain that no longer verifies gets one fresh fetch. A "no entry" answer is kept per party for one minute. It removes
+  every chain cached from that register for the party. A failed fetch is kept
   per party and key, so another key's failed fetch never hides a current chain. Only
   fetches are budgeted, after the cache. Every fetch spends the window's total (default 60
   a minute) and needs room in the party's own count (default 6, `registerLimits`), but the
@@ -460,14 +475,38 @@ scope; no acceptance outlives it.
   Over budget, nothing is fetched or recorded and the message refuses
   `lookup-failed`; a sender whose current chain is cached goes on to the runtime's
   signature check whatever other traffic claims its identity.
+- **Later answers (TA-7):** a signed answer replaces only its own issuer's earlier ones, about the
+  same subject and purpose, and only for the kinds of claim it covers. Another register's answer
+  about the same party changes nothing. A `suspended` or `withdrawn` status ends every answer
+  signed no later than it. Any other answer ends the keys it does not list, in answers signed no
+  later than it. When one issuer signs
+  several lists at the same second, a key counts only if all of them list it; a withdrawal of the
+  same second wins. A saved admission or reply binding ends once no claim is left behind its key,
+  whichever key or party was asked about, and also after a restart. A new message needs every kind
+  of claim the operator asked of the register, so a cached chain goes with the first claim that
+  ends. The signed time decides, not the order of arrival: when a register sends an answer older
+  than one the gate has, the gate uses the chain it kept, or refuses the older answer as
+  superseded. An answer that only shortens a key's stated window does not shorten earlier uses of
+  that key.
+- **Room for signed answers:** the gate remembers the answers for 10,000 combinations of issuer,
+  subject, purpose and claim (`registerLimits.answers`). Over that it forgets the combination whose
+  last answer has the oldest signed time. From then on no cached chain or saved admission that
+  rests on an answer signed up to that time is used from memory. Reply bindings follow the same
+  cutoff, which the engine gets with each lookup. The register is asked again for the sender's next
+  message, and what it then answers decides. So neither the limit nor the order of arrival makes an
+  ended key usable from memory.
 - **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before
-  the gate decision it supports, content-free as described for `awp gate status`. An
-  accepted lookup is recorded only when the runtime verified the message with that key;
+  the gate decision it supports, content-free as described for `awp gate status`. Its path
+  has one step for each issuer's verified answer, with the times that issuer signed, and a
+  refusal ends at the issuer where it stopped. When the party's own statement decided, it has a
+  separate step after the registration, which names the party by digest. An
+  accepted lookup is recorded only when the runtime verified the message with that key, or when
+  it brought a signed answer that ends, or may end, an earlier key;
   block records have their own window (default 120 a minute).
 - **Resolver:** the gate always passes a trust resolver backed by operator pins and blocks.
-  A register answer never makes a source an authority: the engine relies on claims for an
-  effective purpose (an agreement's purpose before the message's own) that its source
-  query does not carry, so the daemon cannot establish that it equals the register's. A
+  A register answer never makes a source an authority: the engine's source query carries the
+  purpose it relies on a claim for (an agreement's purpose before the message's own), but
+  the daemon does not yet match that to the register's (sst-ans.321). A
   register acceptance answers a recipient question only within its receive and for the
   operations the operator listed (`operations`), never for a registered role. Outbound, an
   intent with a task that is not a reply to the verified sender, to a party neither pinned
@@ -475,12 +514,13 @@ scope; no acceptance outlives it.
   `indeterminate` with reason `lookup-failed`; a blocked recipient fails `not-authorised`.
   Intents without a task and replies to the verified sender pass as before.
 
-A register-only sender's invocation that needs no reply is admitted. When the reply needs
-the sender's key, the reference runtime's reply release still requires a pinned recipient
-key (`recipientBound`), so that step is refused `not-authorised` after the inbound admit
-(engine follow-up sst-ans.290). The document path (`resolveDeclared`) applies pins and
-blocks at the key seam and the declared-party block after the receive; it carries no
-declared party to look up a register for. `awp gate status` counts verdicts as the live gate
+A register-only sender's invocation is admitted, and the runtime can answer it: the reply is
+bound to the key the register lookup verified for that sender in that conversation. The
+binding ends when the register's answer or the key expires, when later signed answers end the
+key (see "Later answers"), or when the gate restarts, and it covers no other conversation. A saved
+reply that never left waits until its sender delivers a message in that conversation again. The document path (`resolveDeclared`) reads the kid, sender,
+party and purpose the unverified document declares, so blocks and register lookups apply
+there as they do to compact JWS, before the runtime processes the message. `awp gate status` counts verdicts as the live gate
 would reuse them under the current configuration.
 
 Refused content stays outside the inbox, models and suite audit. The reference

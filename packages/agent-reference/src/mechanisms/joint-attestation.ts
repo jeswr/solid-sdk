@@ -85,6 +85,11 @@ export function jointPolicy(gate: Pick<GateContext, "acceptedJoint">, fixed: Fix
   );
 }
 
+/** The statement kinds a holder's policy maps to the item of a joint question (DA-8). */
+export function jointInputKinds(entry: Pick<JointPolicy, "inputKinds"> | undefined) {
+  return entry?.inputKinds ?? { count: "joint.count", sum: "joint.sum" };
+}
+
 export function jointMethodOrder(profile: RelianceProfile | undefined, item: string) {
   return (
     profile?.rules.find(({ claimType }) =>

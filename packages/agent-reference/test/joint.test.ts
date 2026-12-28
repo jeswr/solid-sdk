@@ -25,6 +25,7 @@ import {
   JOINT_INPUT_ATTESTATION,
   jointInputFailure,
 } from "../src/mechanisms/joint-attestation.js";
+import { jointLogView } from "../src/mechanisms/joint-privacy.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
@@ -196,7 +197,14 @@ it("resumes durable holder state with signed attestations after restart", async 
         })),
       },
     };
-    const trust = await TrustStore.load(cast.trust.get("holder"));
+    const held = cast.trust.get("holder")!;
+    // The holder signs its input attestations with a pin that states a current window (ID-4).
+    const trust = await TrustStore.load({
+      ...held,
+      keys: held.keys.map((key) =>
+        key.kid === source.kid ? { ...key, validFrom: "2020-01-01T00:00:00Z" } : key,
+      ),
+    });
     const ledger = new (await import("../src/store/ledger.js")).MemoryLedger();
     const makeRuntime = async () =>
       AgentRuntime.create({
@@ -1443,6 +1451,54 @@ it("keeps a contribution about another subject at the outbound gate (DA-8)", asy
   expect(da8().at(-1)).toMatchObject({ verdict: "fail", reason: "prohibited" });
   release(["urn:input:count", "urn:input:sum"]);
   expect(da8().at(-1)).toMatchObject({ verdict: "pass" });
+});
+
+it("shows a joint result only to a view that holds its session and policy", async () => {
+  const f = await openingFixture();
+  const { fixed } = f;
+  const result = {
+    claimType: "joint.result",
+    value: 500,
+    derivation: {
+      assurance: "joint",
+      joint: { session: fixed.session },
+      inputs: [{ issuer: f.party }],
+      completeness: [],
+    },
+  };
+  const policy = {
+    acceptedJoint: [required(f.local.entry)],
+    fixedJointSessions: { [String(fixed.session.sessionId)]: fixed },
+  };
+  const hidden = { privateJointMessage: true, digest: digestOf(result) };
+  expect(jointLogView(result, policy)).toEqual(result);
+  // The packet is shown before any check, so a receiver outside the session proves nothing.
+  expect(jointLogView(result, { ...policy, fixedJointSessions: {} })).toEqual(hidden);
+  expect(jointLogView(result, { ...policy, acceptedJoint: [] })).toEqual(hidden);
+  expect(jointLogView(result, {})).toEqual(hidden);
+});
+
+it("commits only the statement kinds its policy maps to the question's item (DA-8)", async () => {
+  const f = await openingFixture();
+  const generic = f.local.facts;
+  f.local.entry = {
+    ...required(f.local.entry),
+    inputKinds: { count: "deposit.count", sum: "deposit.total" },
+  };
+  expect(await f.receive(f.make())).toEqual({ ok: false, reason: "rule-not-accepted" });
+  expect(f.records.at(-1)).toHaveProperty("failedTest", "inputs");
+  const mapped = generic.map((fact, i) => ({
+    ...fact,
+    claimType: i ? "deposit.total" : "deposit.count",
+  }));
+  f.local.facts = mapped;
+  const holder = f.make();
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  // The pair that names no item cannot replace the mapped one after the opening either.
+  f.local.facts = generic;
+  await expect(holder.contribute()).rejects.toThrow("joint inputs are unavailable or invalid");
+  f.local.facts = mapped;
+  expect(await holder.contribute()).toMatchObject({ ok: true });
 });
 
 it("refuses an expired input at opening and at contribution, and attests the earliest expiry", async () => {

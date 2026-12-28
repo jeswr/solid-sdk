@@ -20,7 +20,7 @@ import type { FixedJointSession, JointOutcome, JointProtocol } from "../derive/v
 import type { AgentRuntime } from "../runtime/agent.js";
 import type { HandlerContext } from "../runtime/operations.js";
 import type { StateStore } from "../store/state.js";
-import { buildAttestation, jointQuestionSchema } from "./joint-attestation.js";
+import { buildAttestation, jointInputKinds, jointQuestionSchema } from "./joint-attestation.js";
 
 export const JOINT_OPERATIONS = ["open", "contribute", "partial", "outcome"].map(
   (s) => `urn:op:joint:${s}`,
@@ -278,6 +278,7 @@ export class JointParty {
       return "minimumContributors";
     if (this.slot()?.computeOnly !== true) {
       const facts = this.inputFacts();
+      const kinds = Object.values(jointInputKinds(entry));
       if (facts.length !== this.options.inputs.length || !facts.length) return "inputs";
       const failed = this.options.runtime().jointInputFailure(facts, question);
       if (failed) return failed;
@@ -291,9 +292,7 @@ export class JointParty {
         return "minimumGroup";
       if (
         !facts.every(
-          (fact) =>
-            fact.issuer === this.options.party &&
-            (fact.claimType === "joint.count" || fact.claimType === "joint.sum"),
+          (fact) => fact.issuer === this.options.party && kinds.includes(String(fact.claimType)),
         )
       )
         return "inputs";
@@ -402,8 +401,9 @@ export class JointParty {
         entry.completeness && !computeOnly
           ? runtime.jointCompleteness(fixed, entry.completeness)
           : undefined;
-      const count = computeOnly ? 0 : facts.find((f) => f.claimType === "joint.count")?.value;
-      const sum = computeOnly ? 0 : facts.find((f) => f.claimType === "joint.sum")?.value;
+      const kinds = jointInputKinds(entry);
+      const count = computeOnly ? 0 : facts.find((f) => f.claimType === kinds.count)?.value;
+      const sum = computeOnly ? 0 : facts.find((f) => f.claimType === kinds.sum)?.value;
       if (
         typeof count !== "number" ||
         typeof sum !== "number" ||
