@@ -53,7 +53,7 @@
       return '<option value="' + esc(id) + '">' + esc(AX.scenarioTitle(id) + (AX.scenarioHasReal(id) ? '' : ' (fixture)')) + '</option>';
     }).join('');
     return '' +
-      '<section class="explore" aria-label="Explore a trace">' +
+      '<section class="explore" aria-label="Explore a trace"><h1 class="sr-only">Explore a trace</h1>' +
       '<div class="cfg" data-anchor="config">' +
       '  <div class="cfg-scn" id="indexed-scenario"><label for="scenario">Scenario</label><select id="scenario">' + scen + '</select>' +
       '  <p class="scn-summary" id="scn-summary"></p>' +
@@ -67,7 +67,7 @@
       '</div>' +
       '<aside class="chat" data-anchor="chat" aria-label="The principal\'s side"><details id="chat-details" open><summary>Sam\'s phone</summary>' +
       '<div class="chat-mode seg small" role="group" aria-label="Show the principal\'s side as"><button type="button" data-chat-mode="phone">Phone</button><button type="button" data-chat-mode="messages">Messages</button></div>' +
-      '<div class="phone-host" id="phone-host" data-anchor="phone"></div><ol class="chat-list" id="chat-list"></ol></details></aside>' +
+      '<h2 class="sr-only">The conversation</h2><div class="phone-host" id="phone-host" data-anchor="phone"></div><ol class="chat-list" id="chat-list"></ol></details></aside>' +
       '<section class="stage" aria-label="Stage">' +
       '  <div class="parties" id="parties" data-anchor="stage.parties"></div>' +
       '  <div class="pay-choice" id="pay-choice" data-anchor="stage.payment" hidden></div>' +
@@ -150,6 +150,13 @@
       toggleContext: function () { S.rdfContext = !S.rdfContext; renderInspector(); },
       pause: stop,
     });
+    // A details element does not bubble its toggle, so listen on the way down.
+    root.querySelector('#inspector').addEventListener('toggle', function (e) {
+      if (!e.target.matches('.rdf-linked, .fact')) return;
+      if (e.target.matches('.rdf-linked')) S.linkedOpen = e.target.open;
+      if (e.target.open) loadLinked(e.target);
+      else S.trace.linkedTableUnavailable = false; // opening it again tries again
+    }, true);
     root.querySelectorAll('[data-chat-mode]').forEach(function (b) {
       b.addEventListener('click', function () { S.chatMode = b.dataset.chatMode; AX.store.set('ax-chat-mode', S.chatMode); if (S.trace) renderChat(); });
     });
@@ -732,7 +739,7 @@
       h += '<details class="layer present"><summary>Attachments</summary>' + codeBlock(JSON.stringify(p.attachments, null, 2)) + '</details>';
     }
     var carriageSuite = S.trace.local ? p.carriage.suite : AX.suiteName('transport', p.carriage.suite);
-    h += '<div class="layer carriage"><div class="layer-head"><span class="ln">Carriage</span><span class="lstate untrusted">Never trusted</span></div><p>' + esc(carriageSuite + '. ' + displayText(p.carriage.summary)) + '</p></div>';
+    h += '<div data-anchor="inspector.layers"><div class="layer carriage"><div class="layer-head"><span class="ln">Carriage</span><span class="lstate untrusted">Never trusted</span></div><p>' + esc(carriageSuite + '. ' + displayText(p.carriage.summary)) + '</p></div>';
     h += '<div class="signed"><div class="signed-label">Signed by ' + esc(sender) + '</div>';
     AX.model.message.layers.filter(function (l) { return l.signed; }).forEach(function (ml) {
       var lv = (p.layers && p.layers[ml.id]) || { present: false, summary: 'Not in this trace.' };
@@ -747,7 +754,7 @@
         h += '<div class="' + cls + '"><div class="layer-head">' + head + '</div>' + body + '</div>';
       }
     });
-    h += '</div></section>';
+    h += '</div></div></section>';
     return h;
   }
   // A payment event: the chosen protocol's own objects as they were sent, then the terms the
@@ -861,7 +868,6 @@
     h += '<h2>' + esc(AX.stepTitle(t, step)) + '</h2>';
     h += '<p class="who"><span class="chip">' + esc(traceAgent(e.agent).name) + '</span><span class="chip">' + esc(AX.partName(e.part)) + '</span><span class="chip quiet">' + esc(AX.kindLabels[e.kind] || e.kind) + '</span></p></header>';
     if (!t.local) h += omittedAttachmentsHtml(e);
-    if (t.linkedTableUnavailable) h += '<p class="rdf-note">The linked RDF views could not be loaded.</p>';
     if (S.level === 'steps') h += stepSummaryHtml(step);
     if (e.kind === 'check') h += checkHtml(e);
     else if (e.kind === 'decision') {
@@ -882,19 +888,37 @@
     } else if (e.packet) {
       h += refsHtml(e.refs);
     }
+    var linked = '';
     views.forEach(function (view) {
       if (view === memory && e.fact && e.kind !== 'check' && e.kind !== 'decision' && !e.packet) return;
       var title = view.what === 'policy' ? 'The rule as policy' :
         view.what === 'trust-entry' ? 'The trust entry' :
         view.what === 'record-entry' && e.kind === 'decision' ? 'Recorded as' :
         view.what === 'record-entry' ? 'Record entry' : 'RDF view';
-      h += linkedHtml(view, title);
+      linked += linkedHtml(view, title);
     });
+    // The table behind these views loads when a reader first opens them. A stored fact has its own.
+    if (!linked && !AX.linked.ready(t) && (e.linked || []).length > (e.fact ? 1 : 0)) {
+      linked = '<p class="rdf-note" role="status">' + (t.linkedTableUnavailable ? 'The linked RDF views could not be loaded. Close this and open it to try again.' : 'Loading…') + '</p>';
+    }
+    if (linked) h += '<details class="rdf-linked"' + (S.linkedOpen ? ' open' : '') + '><summary>Rules, trust entries and records as RDF</summary>' + linked + '</details>';
     var ins = root.querySelector('#inspector');
     var keepOpen = {};
     ins.querySelectorAll('details.layer').forEach(function (d, k) { if (d.open) keepOpen[k] = true; });
     ins.innerHTML = h;
     if (S.lastIdx === S.idx) ins.querySelectorAll('details.layer').forEach(function (d, k) { if (keepOpen[k]) d.open = true; });
+  }
+
+  function loadLinked(box) {
+    var t = S.trace;
+    if (AX.linked.ready(t) || t.linkedTableUnavailable) return;
+    AX.linked.load(t, t.traceUrl).then(function () {
+      if (!root || S.trace !== t) return;
+      var hadFocus = box.contains(document.activeElement);
+      renderInspector();
+      var summary = hadFocus && root.querySelector('#inspector .' + (box.matches('.fact') ? 'fact' : 'rdf-linked') + ' > summary');
+      if (summary) summary.focus({ preventScroll: true });
+    });
   }
 
   function omittedAttachmentsHtml(value) {
