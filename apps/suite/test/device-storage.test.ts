@@ -826,6 +826,20 @@ describe("database copies", () => {
     );
   });
 
+  // The copy used to stay for good: one glance at it from another tab was taken for an open editor.
+  it.each([
+    ["document", docs(alice.webId, "read")],
+    [
+      "spreadsheet",
+      `suite.sheets.workbook:${JSON.stringify([alice.webId, "https://pod.example/sheets/read/"])}`,
+    ],
+  ])("removes a %s that another tab is only reading for a moment", async (_, name) => {
+    const reader = await create(name, empty);
+    reader.onversionchange = () => setTimeout(() => reader.close(), 100);
+    expect(await settleCopies([alice], { remove: true, factory })).not.toHaveProperty("failed");
+    expect(await left()).toEqual([]);
+  });
+
   it("does not leave a destructive request behind when a draft stays open", async () => {
     const name = docs(alice.webId, "held");
     const held = await create(name, empty);

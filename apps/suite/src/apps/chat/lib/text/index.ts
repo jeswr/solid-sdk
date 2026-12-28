@@ -18,6 +18,7 @@ export { draftQuery, editDraft, shownDraft } from "./draft";
 export {
   EMOJI_SHORTCODES,
   type EmojiShortcode,
+  emojiQuery,
   largeEmoji,
   suggestShortcodes,
 } from "./emoji";

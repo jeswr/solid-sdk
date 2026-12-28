@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
 import { containedResources } from "@jeswr/ldp-container";
@@ -37,6 +38,7 @@ import { mergeNotes } from "../merge";
 import type { NoteCopies, NoteCopy } from "../offline/copies";
 import { isNetworkFailure, markUnreachable } from "../offline/snapshot";
 import { deleteLabel, mergeLabels } from "../organise/labels";
+import { uploadRecording } from "../recordings";
 import { createBrowserFiredStore, type FiredReminderStore } from "../reminders/fired-store";
 import type { NoteRepeat } from "../reminders/repeat";
 import { reminderKey } from "../reminders/scheduler";
@@ -165,6 +167,8 @@ export class NotesStore {
       input: string;
     }
   >();
+  /** Retry may still hold the exact note whose version we changed to cancel a late delete. */
+  private readonly renewed = new WeakMap<StoredNote, StoredNote>();
   private readonly fired: FiredReminderStore | undefined;
   private readonly onSaved: NotesStoreOptions["saved"];
   private readonly onDeleted: NotesStoreOptions["deleted"];
@@ -201,9 +205,19 @@ export class NotesStore {
     });
   }
 
-  async uploadImage(file: Blob): Promise<string> {
+  async uploadImage(file: Blob, recordingId?: string): Promise<string> {
     await this.ensureContainers();
-    return uploadPodImage(file, notesMediaContainer(this.podRoot), this.fetchImpl);
+    if (file.type.startsWith("audio/"))
+      return uploadRecording(file, notesMediaContainer(this.podRoot), this.fetchImpl, recordingId);
+    return uploadPodImage(file, notesMediaContainer(this.podRoot), async (input, init) => {
+      // The shared uploader otherwise turns every status into the same "Upload failed".
+      const response = await this.fetchImpl(input, init);
+      if (response.status === 403) {
+        void response.body?.cancel().catch(() => {});
+        throw new ResourceWriteError(String(input), response.status);
+      }
+      return response;
+    });
   }
 
   private scope(url: string, location?: NoteLocation): NoteLocation {
@@ -279,6 +293,18 @@ export class NotesStore {
     });
   }
 
+  private async filesIn(container: string) {
+    try {
+      const { dataset } = await readRdf(container, this.fetchImpl);
+      return containedResources(dataset, container).filter(
+        (resource) => isDirectChild(resource.id, container) && !resource.isContainer,
+      );
+    } catch (error) {
+      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+      return undefined;
+    }
+  }
+
   /** `tell` hears what was left out, for a list that is shown. */
   private async readFolder(
     location: NoteLocation,
@@ -287,18 +313,11 @@ export class NotesStore {
     this.known ??= this.loadCopies();
     const known = await this.known;
     const container = this.containers[location];
-    let listing: ReturnType<typeof containedResources>;
-    try {
-      const { dataset } = await readRdf(container, this.fetchImpl);
-      listing = containedResources(dataset, container);
-    } catch (error) {
-      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+    const children = await this.filesIn(container);
+    if (!children) {
       tell?.([]);
       return [];
     }
-    const children = listing.filter(
-      (resource) => isDirectChild(resource.id, container) && !resource.isContainer,
-    );
     const settled = Date.now() - SETTLED_MS;
     const fresh: NoteCopy[] = [];
     const missed: string[] = [];
@@ -432,14 +451,17 @@ export class NotesStore {
     container: string,
     filename: string,
     build: (url: string) => Store | Promise<Store>,
+    taken?: ReadonlySet<string>,
   ): Promise<StoredNote> {
     const dot = filename.lastIndexOf(".");
     const stem = dot > 0 ? filename.slice(0, dot) : filename;
     const extension = dot > 0 ? filename.slice(dot) : "";
     for (let suffix = 1; suffix <= MAX_CAPTURE_NAMES; suffix++) {
       // A busy folder may already contain many notes with the same title.
-      const name = suffix === MAX_CAPTURE_NAMES ? crypto.randomUUID() : suffix;
-      const url = `${container}${stem}${suffix === 1 ? "" : `-${name}`}${extension}`;
+      const ending = suffix === MAX_CAPTURE_NAMES ? crypto.randomUUID() : suffix;
+      const name = `${stem}${suffix === 1 ? "" : `-${ending}`}${extension}`;
+      if (taken?.has(name)) continue;
+      const url = container + name;
       const location = this.scope(url);
       const dataset = await build(url);
       try {
@@ -460,14 +482,28 @@ export class NotesStore {
   async create(input: NoteChanges = {}, origin: NoteOrigin = {}): Promise<StoredNote> {
     await this.ensureContainers();
     const container = this.containers[origin.archived ? "archived" : "active"];
-    return this.allocate(container, `${toSlug(input.title) || "note"}.ttl`, (url) =>
-      buildNote(url, {
-        ...input,
-        title: input.title ?? "",
-        creator: this.webId,
-        created: origin.created,
-        now: origin.updated === undefined ? this.now() : new Date(origin.updated),
-      }),
+    // Links follow the filename across moves. Leave each name in the other
+    // folders to the note that already has it, including while it is in Trash.
+    const elsewhere = await Promise.all(
+      Object.values(this.containers)
+        .filter((folder) => folder !== container)
+        .map(
+          async (folder) =>
+            (await this.filesIn(folder))?.map(({ id }) => id.slice(folder.length)) ?? [],
+        ),
+    );
+    return this.allocate(
+      container,
+      `${toSlug(input.title) || "note"}.ttl`,
+      (url) =>
+        buildNote(url, {
+          ...input,
+          title: input.title ?? "",
+          creator: this.webId,
+          created: origin.created,
+          now: origin.updated === undefined ? this.now() : new Date(origin.updated),
+        }),
+      new Set(elsewhere.flat()),
     );
   }
 
@@ -482,8 +518,29 @@ export class NotesStore {
     if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw new RangeError("Invalid capture key");
     await this.ensureContainers();
     const stem = `${toSlug(input.title) || "note"}-${key.replaceAll("-", "").slice(0, 12).toLowerCase()}`;
+    // A move keeps the original filename, sometimes with a further suffix.
+    // The original address may be free again even though the note still exists.
+    // Read only possible matches and always check the full identity.
+    const folders = await Promise.all(
+      Object.values(this.containers).map(
+        async (container) =>
+          (await this.filesIn(container))?.filter(
+            ({ id }) =>
+              id.startsWith(container + stem) &&
+              /^(?:-\d+)*\.ttl$/.test(id.slice(container.length + stem.length)),
+          ) ?? [],
+      ),
+    );
+    const taken = new Set<string>();
+    for (const { id } of folders.flat()) {
+      const existing = await this.read(id);
+      if (existing?.instanceId === key) return existing;
+      taken.add(id.slice(id.lastIndexOf("/") + 1));
+    }
     for (let suffix = 1; suffix <= MAX_CAPTURE_NAMES; suffix++) {
-      const url = `${this.containers.active}${stem}${suffix === 1 ? "" : `-${suffix}`}.ttl`;
+      const name = `${stem}${suffix === 1 ? "" : `-${suffix}`}.ttl`;
+      if (taken.has(name)) continue;
+      const url = this.containers.active + name;
       const dataset = buildNote(url, {
         ...input,
         title: input.title ?? "",
@@ -692,16 +749,22 @@ export class NotesStore {
   }
 
   async move(
-    note: StoredNote,
+    original: StoredNote,
     action: NoteAction,
     progress?: NoteMoveProgress,
   ): Promise<StoredNote> {
+    const note = this.renewed.get(original) ?? original;
     this.scope(note.url, note.location);
     const state = stateAfter(note, action);
     if (state.status === note.location) return note;
     const sourceEtag = note.etag;
     await this.assertMovable(note);
     await this.ensureContainers();
+    // A return to this address must not recreate the same bytes and ETag, even
+    // when the clock has stood still or gone backwards since the last move.
+    const movedAt = new Date(
+      Math.max(this.now().getTime(), note.modified ? Date.parse(note.modified) + 1 : -Infinity),
+    );
     const filename = new URL(note.url).pathname.split("/").at(-1) as string;
     if (progress?.copy) this.scope(progress.copy.url, state.status);
     let moved =
@@ -726,7 +789,7 @@ export class NotesStore {
           previousContainer:
             state.status === "trashed" ? this.containers[state.previous] : undefined,
         });
-        new NoteDoc(documentSubject(url), dataset, DataFactory).modified = this.now();
+        new NoteDoc(documentSubject(url), dataset, DataFactory).modified = movedAt;
         if (progress) progress.prepare(parseNote(url, dataset, state.status) as Note);
         return dataset;
       }));
@@ -743,20 +806,33 @@ export class NotesStore {
     try {
       await this.remove(note.url, sourceEtag);
     } catch (error) {
-      const status = (error as { status?: unknown } | null)?.status;
       // Only explicit precondition/auth refusals establish that DELETE did not commit.
-      if (status !== 412 && status !== 401 && status !== 403) {
+      const refused =
+        error instanceof NoteConflictError ||
+        (error instanceof ResourceDeleteError && (error.status === 401 || error.status === 403));
+      if (!refused) {
         // Gateway/server failures can also hide a committed DELETE.
         // A different validator belongs to a replacement at the same slug. Keep
         // the original's destination; existence alone cannot justify rollback.
         try {
           const source = await readRdf(note.url, this.fetchImpl);
-          if (
-            (source.etag !== null && source.etag !== sourceEtag) ||
-            new NoteDoc(documentSubject(note.url), source.dataset, DataFactory).body !== note.body
-          )
+          const document = new NoteDoc(documentSubject(note.url), source.dataset, DataFactory);
+          if ((source.etag !== null && source.etag !== sourceEtag) || document.body !== note.body)
             return moved;
-          this.validator(note.url, source.etag);
+          // Seeing the old version doesn't mean its DELETE has finished. Change
+          // only the date on the exact dataset we read. If the DELETE wins or
+          // a different strong validator isn't confirmed, keep the other copy.
+          document.modified = movedAt;
+          const { etag } = await writeRdf(note.url, source.dataset, {
+            etag: source.etag,
+            fetchImpl: this.fetchImpl,
+            prefixes: PREFIXES,
+            readBack: true,
+          });
+          this.validator(note.url, etag);
+          if (etag === sourceEtag) throw new ConcurrencyValidatorError(note.url);
+          this.renewed.set(original, { ...note, etag, modified: movedAt.toISOString() });
+          this.onSaved?.(note.url, sourceEtag as string, etag);
         } catch (verification) {
           if (
             verification instanceof RdfFetchError &&

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import type { ChangeResult, Place } from "../model";
+// AUTHORED-BY GPT-6.3 Astra
+import type { ChangeResult, Place, SavedDraft } from "../model";
 import type { QuotedText } from "../quotes";
 export interface FolderView {
   iri: string;
@@ -43,6 +44,8 @@ export interface ThreadPage {
   next: number | null;
 }
 export interface AttachmentView {
+  /** Drafts can reuse the same file address for different bytes. */
+  draft?: SavedDraft;
   name: string;
   contentType: string;
   size: number;

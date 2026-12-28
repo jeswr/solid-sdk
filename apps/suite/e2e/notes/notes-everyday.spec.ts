@@ -1,7 +1,21 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { strToU8, zipSync } from "fflate";
-import { audit, capture, card, expect, folders, navigate, openNote, test } from "../fixtures/notes";
+import { decodeRef } from "../../src/lib/refs";
+import { seedDemoSession } from "../demo-session";
+import {
+  audit,
+  capture,
+  card,
+  expect,
+  folders,
+  navigate,
+  openNote,
+  searchBox,
+  test,
+} from "../fixtures/notes";
+import { historySettled } from "../history";
 
 const items = ["Milk", "Bread", "Apples", "Rice", "Tea"];
 
@@ -207,6 +221,79 @@ test("imports the ZIP that Google Takeout gives", async ({ page }) => {
   await expect(card(page, "Old address")).toBeVisible();
 });
 
+test("Back and Close keep the same place beyond the first sixty search results", async ({
+  page,
+}) => {
+  test.slow();
+  await page.setViewportSize({ width: 375, height: 740 });
+  const files = Object.fromEntries(
+    Array.from({ length: 72 }, (_, index) => {
+      const time = (Date.UTC(2021, 4, 3) + index * 1000) * 1000;
+      const title = `Station ${String(index + 1).padStart(2, "0")}`;
+      return [
+        `Takeout/Keep/${title}.json`,
+        strToU8(
+          JSON.stringify({
+            title,
+            textContent: "A walk along the coast",
+            color: "DEFAULT",
+            isTrashed: false,
+            isPinned: false,
+            isArchived: index % 2 === 0,
+            userEditedTimestampUsec: time,
+            createdTimestampUsec: time,
+          }),
+        ),
+      ];
+    }),
+  );
+  await page.goto("/notes");
+  await (await folders(page)).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Import from Keep", exact: true }).click();
+  const importer = page.getByRole("dialog", { name: "Import from Google Keep" });
+  await importer.getByLabel("Takeout ZIP or note files").setInputFiles({
+    name: "stations.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(zipSync(files)),
+  });
+  await importer.getByRole("button", { name: "Import 72 notes", exact: true }).click();
+  await expect(importer.getByRole("status")).toHaveText("Imported 72 notes.", { timeout: 60_000 });
+  await importer.getByRole("button", { name: "Done", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await historySettled(page);
+  const box = await searchBox(page);
+  await box.fill("coast");
+  await box.press("Enter");
+  await expect(page).toHaveURL(/\/notes\/search\?q=coast/);
+  const main = page.locator("#main-content");
+  const results = main.getByRole("article", { name: /^Station / });
+  await expect(results.nth(59)).toBeAttached();
+  await main.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(results).toHaveCount(72);
+  const chosen = results.nth(65);
+  const title = await chosen.getByRole("heading").innerText();
+  const offset = () => main.evaluate((el) => el.scrollTop);
+  for (const way of ["Back", "Close"]) {
+    await chosen.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await expect(chosen).toBeInViewport();
+    const before = await offset();
+    expect(before).toBeGreaterThan(740);
+    const dialog = await openNote(page, title);
+    await expect(page).toHaveURL(/\/notes\/n\//);
+    await historySettled(page);
+    if (way === "Back") await page.goBack();
+    else await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/notes\/search\?q=coast/);
+    await expect(results).toHaveCount(72);
+    await expect(card(page, title).getByRole("button", { name: title })).toBeFocused();
+    await expect.poll(async () => Math.abs((await offset()) - before)).toBeLessThanOrEqual(2);
+    await expect(card(page, title)).toBeInViewport();
+  }
+});
+
 test("a long text pasted from a page keeps its headings, lists and links, and undoes at once", async ({
   page,
 }) => {
@@ -270,9 +357,106 @@ test("one note links to another, the link leads there and back, also from the ar
   await expect(card(page, "Damson jam")).toHaveCount(0);
   await openNote(page, "Autumn plans");
   await chip.click();
+  await expect(page.getByText("Deleted, or not shared with you")).toHaveCount(0);
   await page.getByRole("link", { name: "Open Damson jam", exact: true }).click();
   // The address in the link is the one the note had before it was archived.
   await expect(title).toHaveValue("Damson jam");
+});
+
+test.describe("with a pod full of things", () => {
+  test.beforeEach(async ({ page }) => seedDemoSession(page, { story: true }));
+
+  test("a link to an event, a task or a note that was deleted says so, and can be taken out", async ({
+    page,
+  }) => {
+    test.slow();
+    await page.goto("/notes");
+    await capture(page, "Damson jam", "Two kilos of fruit");
+    await capture(page, "Odds and ends", "Links: ");
+    const dialog = await openNote(page, "Odds and ends");
+    const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+    const kinds = { event: "Design review", task: "Choose the map colours", note: "Damson jam" };
+    // An event used to be offered as a "file".
+    for (const [kind, name] of Object.entries(kinds)) {
+      await body.press("ControlOrMeta+End");
+      await body.pressSequentially(" @");
+      await page.getByRole("combobox", { name: "Mention a person or resource" }).fill(name);
+      await page
+        .getByRole("option", { name: `${name} (${kind})`, exact: true })
+        .first()
+        .click({ timeout: 30_000 });
+      await expect(body.locator(`a[data-chip-kind="${kind}"]`)).toHaveText(name);
+    }
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    const files = await body
+      .locator("a[data-chip]")
+      .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
+    await page.evaluate(
+      async (urls) => {
+        for (const url of urls) {
+          const gone = await window.__suiteDemoPod?.fetch(url, { method: "DELETE" });
+          if (!gone?.ok) throw new Error(`${gone?.status} ${url}`);
+        }
+      },
+      files.map((href) => decodeRef(/[^/=]+$/.exec(href)?.[0] ?? "").replace(/#.*$/, "")),
+    );
+    await page.reload();
+    for (const [kind, name] of Object.entries(kinds)) {
+      const chip = body.locator(`a[data-chip-kind="${kind}"]`);
+      await expect(chip).toHaveAttribute("data-unreadable", "true");
+      await chip.click();
+      // It used to look like somebody else's secret: a padlock, "Private or unavailable".
+      await expect(page.getByText("Deleted, or not shared with you")).toBeVisible();
+      await page.getByRole("button", { name: "Remove link", exact: true }).click();
+      await expect(chip).toHaveCount(0);
+      await expect(body).toContainText(name);
+    }
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+  });
+});
+
+test("a note whose page closed while it was being saved is there once, and nobody is asked", async ({
+  page,
+}) => {
+  // The pod has the note, but its answer never comes.
+  await page.addInitScript(() => {
+    let pod: typeof window.__suiteDemoPod;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      get: () => pod,
+      set(next: NonNullable<typeof pod>) {
+        if (next === pod) return;
+        const send = next.fetch;
+        const cutOff: typeof fetch = async (input, init) => {
+          const answer = await send(input, init);
+          const url = input instanceof Request ? input.url : String(input);
+          if (init?.method !== "PUT" || !/\/notes\/quince[^/]*\.ttl$/.test(url)) return answer;
+          if (sessionStorage.getItem("cut-off")) return answer;
+          sessionStorage.setItem("cut-off", "1");
+          return new Promise<Response>(() => {});
+        };
+        pod = Object.assign(next, { fetch: cutOff });
+      },
+    });
+  });
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Quince cheese");
+  await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Stir for an hour");
+  await page.getByRole("button", { name: "Pin note", exact: true }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("cut-off"))).toBe("1");
+  await page.reload();
+  await expect(card(page, "Quince cheese")).toHaveCount(1);
+  // The box used to come back open, asking the person to look for the note.
+  await expect(page.getByText("Your last note was already saved")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Take a note", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Note text", exact: true })).toHaveCount(0);
+  await expect(
+    card(page, "Quince cheese").getByRole("button", { name: "Unpin note", exact: true }),
+  ).toHaveCount(1);
+  await page.reload();
+  await expect(card(page, "Quince cheese")).toHaveCount(1);
+  await expect(page.getByRole("textbox", { name: "Take a note", exact: true })).toBeVisible();
 });
 
 test("Shared with me explains itself when nothing was opened yet", async ({ page }) => {

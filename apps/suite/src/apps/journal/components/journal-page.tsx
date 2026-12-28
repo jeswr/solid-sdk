@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
@@ -23,6 +24,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import {
+  Bell,
   BookOpen,
   CalendarDays,
   Download,
@@ -36,9 +38,10 @@ import {
   Printer,
   Smile,
   Tag,
+  Trash2,
   X,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { Highlight } from "@/apps/bookmarks/components/highlight";
 import { fromSidebar, SideLink } from "@/apps/bookmarks/components/side-link";
@@ -46,6 +49,7 @@ import { useTopOnChange } from "@/apps/bookmarks/components/use-top-on-change";
 import { type AddressMode, useUrlQuery } from "@/apps/bookmarks/components/use-url-query";
 import { matchExcerpt, searchTerms } from "@/apps/bookmarks/lib/highlight";
 import { UNDO_MS, undoHovered } from "@/apps/bookmarks/state/undo-window";
+import { NO_ACCESS } from "@/lib/bin";
 import { dateLocale } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
@@ -69,6 +73,7 @@ import { isWaitingEntry } from "../offline/entry";
 import { useDrafts, useJournal } from "../state/journal-context";
 import type { FailedEdit } from "../state/journal-controller";
 import { JournalCalendar, MiniCalendar } from "./calendar";
+import { DeletedView } from "./deleted-view";
 import { DraftActions } from "./draft-actions";
 import { Editor, type EditorStart, type Unfinished } from "./editor";
 import { ImportDialog } from "./import-dialog";
@@ -82,6 +87,7 @@ import { Reader } from "./reader";
 import { StrandedDrafts } from "./stranded-drafts";
 import { downloadMarkdown, UnsavedChanges } from "./unsaved-changes";
 import { WaitingEntries } from "./waiting-entries";
+import { type Reminder, WritingReminder } from "./writing-reminder";
 
 const VIEWS = [
   { key: "timeline", label: "Entries", icon: BookOpen },
@@ -89,7 +95,7 @@ const VIEWS = [
   { key: "photos", label: "Photos", icon: Images },
   { key: "moods", label: "Moods", icon: Smile },
 ] as const;
-type View = (typeof VIEWS)[number]["key"];
+type View = (typeof VIEWS)[number]["key"] | "deleted";
 const PAGE = 20;
 /** Tags and places listed before "Show all". */
 const LISTED = 8;
@@ -114,6 +120,7 @@ interface Writing {
 
 export function JournalPage() {
   const {
+    active,
     entries,
     loading,
     error,
@@ -138,7 +145,10 @@ export function JournalPage() {
   }, []);
   const [address, setAddress] = useUrlQuery();
   const params = useMemo(() => new URLSearchParams(address), [address]);
-  const view: View = VIEWS.find(({ key }) => key === params.get("view"))?.key ?? "timeline";
+  const view: View =
+    params.get("view") === "deleted"
+      ? "deleted"
+      : (VIEWS.find(({ key }) => key === params.get("view"))?.key ?? "timeline");
   const reading = params.get("entry");
   /** Whether this page opened the reader, so closing it can step back rather than add a step. */
   const pushed = useRef(false);
@@ -148,9 +158,22 @@ export function JournalPage() {
   const [writings, setWritings] = useState<Writing[]>([]);
   const [openKey, setOpenKey] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
+  const [reminding, setReminding] = useState(false);
+  const [lastReminder, setLastReminder] = useState<Reminder>();
   /** What is being printed, from the choice until the browser's print window closes. */
   const [printing, setPrinting] = useState<JournalEntry[]>();
+  useEffect(() => {
+    if (view === "deleted") setPrinting(undefined);
+  }, [view]);
   const [exporting, setExporting] = useState(false);
+  const exportId = useRef<string | undefined>(undefined);
+  useLayoutEffect(
+    () => () => {
+      if (exportId.current) toast.dismiss(exportId.current);
+      exportId.current = undefined;
+    },
+    [],
+  );
   const focusReturn = useRef<HTMLElement | null>(null);
   const writing = useRef(false);
   writing.current = openKey !== undefined;
@@ -306,29 +329,39 @@ export function JournalPage() {
     write(held ?? { id: crypto.randomUUID(), ...(day ? { day } : {}) });
   };
   const exportAll = async () => {
+    if (!active() || exportId.current) return;
     const id = crypto.randomUUID();
+    exportId.current = id;
+    const current = () => exportId.current === id && active();
     setExporting(true);
     toast("Preparing your journal…", { id, duration: Number.POSITIVE_INFINITY });
     try {
       const { exportArchive } = await import("../lib/export");
+      if (!current()) return;
       const { blob, missing } = await exportArchive(entries, photo, (done, total) => {
+        // This runs after each read, including missing photos. Stop before the next one.
+        if (!current()) throw new Error("Journal closed");
         if (done % 10 === 0)
           toast(`Preparing your journal: ${done} of ${total} photos`, {
             id,
             duration: Number.POSITIVE_INFINITY,
           });
       });
-      await saveBlob(blob, `my-journal-${today}.zip`, "application/zip");
-      toast.dismiss(id);
-      if (missing)
+      if (!current()) return;
+      const saved = await saveBlob(blob, `my-journal-${today}.zip`, "application/zip");
+      if (current() && saved && missing)
         toast.warning(
           `${missing} ${missing === 1 ? "photo" : "photos"} couldn't be read and ${missing === 1 ? "is" : "are"} not in the file.`,
         );
     } catch {
-      toast.dismiss(id);
-      toast.error("Couldn't export your journal. Check your connection and try again.");
+      if (current())
+        toast.error("Couldn't export your journal. Check your connection and try again.");
     } finally {
-      setExporting(false);
+      if (exportId.current === id) {
+        toast.dismiss(id);
+        exportId.current = undefined;
+        setExporting(false);
+      }
     }
   };
   const resume = (draft: JournalDraft) => {
@@ -402,6 +435,7 @@ export function JournalPage() {
     const undo = controller.removeWithUndo(entry, () => toast.dismiss(id), undoHovered);
     toast(`Deleted '${entryHeading(entry)}'`, {
       id,
+      description: "If your pod has no bin, deletion is permanent once Undo closes.",
       duration: UNDO_MS,
       action: { label: "Undo", onClick: undo },
     });
@@ -480,6 +514,16 @@ export function JournalPage() {
             <span>{label}</span>
           </SideLink>
         ))}
+        <SideLink
+          query={viewQuery("deleted")}
+          current={view === "deleted"}
+          onSelect={() =>
+            (view !== "deleted" || reading) && go({ view: "deleted", entry: null }, "push")
+          }
+        >
+          <Trash2 size={18} aria-hidden="true" />
+          <span>Recently deleted</span>
+        </SideLink>
       </nav>
       <MiniCalendar
         entries={entries}
@@ -606,7 +650,7 @@ export function JournalPage() {
                   <Download aria-hidden="true" />
                   Export as Markdown
                 </DropdownMenuItem>
-                {process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" && (
+                {view !== "deleted" && process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" && (
                   <DropdownMenuItem
                     disabled={!complete || !filtered.length || printing !== undefined}
                     onSelect={() => setPrinting(filtered)}
@@ -615,6 +659,16 @@ export function JournalPage() {
                     {filtering ? "Print these entries" : "Print or save as PDF"}
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem onSelect={() => setReminding(true)}>
+                  <Bell aria-hidden="true" />
+                  Remind me to write
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => view !== "deleted" && go({ view: "deleted" }, "push")}
+                >
+                  <Trash2 aria-hidden="true" />
+                  Recently deleted
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -700,7 +754,7 @@ export function JournalPage() {
             </Button>
           ))}
         </fieldset>
-        {chips.length > 0 && (
+        {view !== "deleted" && chips.length > 0 && (
           <fieldset className="jn-chips" aria-label="Filters">
             {chips.map(({ key, label }) => (
               <button
@@ -716,27 +770,35 @@ export function JournalPage() {
             ))}
           </fieldset>
         )}
-        {loading && entries.length > 0 && (
+        {view !== "deleted" && loading && entries.length > 0 && (
           <p className="jn-muted" role="status">
             Loading older entries…
           </p>
         )}
-        {loading && !entries.length ? (
+        {view === "deleted" ? (
+          <DeletedView now={now} online={connection === "online"} />
+        ) : loading && !entries.length ? (
           <LoadingSkeleton preset="list" label="Loading journal entries" />
         ) : error ? (
           <ErrorState
-            error="unreachable"
+            error={privacyMessage === NO_ACCESS ? "forbidden" : "unreachable"}
             actions={{
               retry: () => {
                 void controller.load();
               },
             }}
           >
-            <p>
-              We couldn't refresh your journal. Reconnect and try again. Export is paused until all
-              entries are available.
-            </p>
-            {privacyMessage && <p>{privacyMessage}</p>}
+            {privacyMessage === NO_ACCESS ? (
+              <Button variant="outline" onClick={() => void controller.load()}>
+                Try again
+              </Button>
+            ) : (
+              <p>
+                We couldn't refresh your journal. Reconnect and try again. Export is paused until
+                all entries are available.
+              </p>
+            )}
+            {privacyMessage && privacyMessage !== NO_ACCESS && <p>{privacyMessage}</p>}
             {needsPrivacy && (
               <PrivacyRepair
                 makePrivate={() => {
@@ -877,8 +939,16 @@ export function JournalPage() {
           returnFocus={() => focusReturn.current?.focus()}
         />
       ))}
+      {reminding && (
+        <WritingReminder
+          active={active}
+          onClose={() => setReminding(false)}
+          last={lastReminder}
+          onSaved={setLastReminder}
+        />
+      )}
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
-      {printing && (
+      {view !== "deleted" && printing && (
         <PrintView
           entries={printing}
           done={(missing) => {

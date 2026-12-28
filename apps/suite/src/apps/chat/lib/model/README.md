@@ -107,6 +107,40 @@ from, is left out on purpose: the address of a private conversation says who has
 it is called. Other apps show an ordinary message by its sender. The files it names are copied into
 the target room first (`lib/text/forward.ts`), because its readers can't open the first room's.
 
+## Polls
+
+<!-- AUTHORED-BY GPT-6.3 Astra -->
+A poll is an ordinary message whose text carries the question and the answers, so previews, search,
+copies, quotes, forwarding and any other chat app show that text. Beside it the message is an
+`as:Question` with its question as `as:name`, and its answers under `as:oneOf` (choose one) or
+`as:anyOf` (choose several). Each answer is `<message>-answer-<n>`, with its words as `as:name` and
+no type; `<n>` gives the order. A poll has 2 to 10 different answers. Chat shows the message text
+if the poll breaks these rules or if another editor changed the text without updating the poll.
+
+A vote is an `as:Like` whose `as:object` values are all the answers a person chose. It has no
+`as:content`, so it is distinct from a reaction. Chat appends it to the voter's own member folder
+on the day of the poll. A vote needs one author matching the folder owner, one time and a valid
+choice for one poll. The newest vote per person counts. Only its author can withdraw it, with
+an `as:Undo` in the same document. A shared, writable day cannot establish who voted, so rooms
+without separate member folders show only the message text.
+
+Only the person who asked can close a poll. Chat reads the members' days, then adds `as:closed`
+and an `as:likes` collection for each answer to the author's day under a strong ETag. Each
+`as:Collection` lists the accepted Like IDs as `as:items`, even if the list is empty. A Like still
+has to be in the voter's own day and match exactly those choices. Backdating a new vote or
+withdrawal cannot change the result. Older polls with only a closing date use the time cut-off.
+An unreadable day stops closing. A missing day means no votes from that folder. On a conflict
+Chat reads the room and days again and tries once more.
+
+The reads across several folders are not atomic. A concurrent vote may arrive too late. Pod access
+rules protect each person's folder from other members. They do not prevent the pod administrator
+from changing files, a poll author from omitting votes by editing the collections outside Chat,
+or a voter from deleting their own record. A missing or changed choice no longer counts.
+
+Chat disallows editing a poll. Deleting it removes the question, answers and the poll's own result
+collections. Chat leaves a collection intact if another subject in the document still refers to it.
+The votes stay with the voters and count nowhere. A forwarded poll is its text alone.
+
 ## Starred messages
 
 `settings/chat-starred/messages.ttl` in the owner's pod: a `schema:BookmarkAction` for each star,
@@ -234,3 +268,24 @@ newest message by somebody else that they have read, `as:published` when they ha
 folder's owner counts as the actor. A time in the future is read as now, and `saveSeen` moves the
 time forward only, under If-Match (once more on a 412). No lister of messages, files or previews
 reads the file. Rooms without member folders and SolidOS chats have no receipts.
+
+## Typing
+
+<!-- AUTHORED-BY GPT-6.3 Astra -->
+
+`members/<key>/typing.ttl`, in the member's own folder of a v2 room, only while they write a new
+message: `<#it> a as:Create; as:actor <member>; as:target <room index#it>; as:startTime;
+as:endTime`. It contains no draft text. The note lasts 14 seconds. Chat refreshes it every
+8 seconds while the person types and stops after 6 seconds of silence, on send, clear, blur,
+going offline, hiding the page or leaving the room. A best-effort keepalive DELETE uses the
+strong ETag from the last successful PUT so a second tab's newer note survives. When a write
+fails or returns no strong ETag, Chat lets the note expire. Expiry also covers a browser
+that exits before it can send the deletion.
+
+The actor must match the verified folder owner and the target must be this room. A different
+end time counts for 14 seconds by the reader's clock. On the first read, or after 14 seconds
+without a successful read of that member's note, Chat checks that it expires within the next
+minute. Typing notifications refresh only those notes. Switching
+typing off withdraws the current note and stops both sharing and reading. Rooms with no
+other members or more than 32 others, rooms without member folders, SolidOS chats, threads
+and demo pods have no typing indicators.

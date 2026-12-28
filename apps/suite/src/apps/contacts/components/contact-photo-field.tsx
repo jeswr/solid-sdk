@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Avatar,
@@ -170,6 +171,7 @@ function usePicture(picture: Blob | undefined) {
 export function ContactPhotoField({
   picture,
   photo,
+  preview = true,
   onPicture,
   onRemove,
   children,
@@ -178,13 +180,15 @@ export function ContactPhotoField({
   picture: Blob | undefined;
   /** The contact's photo address, as the form has it. */
   photo: string;
+  /** A link suggested by a profile may point into our own storage. Ask before reading it. */
+  preview?: boolean;
   onPicture(picture: Blob): void;
   onRemove(): void;
   /** The box for a photo on another site. */
   children?: ReactNode;
 }) {
   const chosen = usePicture(picture);
-  const stored = useStoredPhoto(photo || undefined);
+  const stored = useStoredPhoto((preview && photo) || undefined);
   const shown = picture ? chosen : stored;
   const [image, setImage] = useState<ImageBitmap>();
   const [error, setError] = useState("");

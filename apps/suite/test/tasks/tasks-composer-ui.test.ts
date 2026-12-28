@@ -10,8 +10,8 @@ import {
   writeDraft,
 } from "../../src/apps/tasks/state/session-draft";
 import "./en-gb-reader";
-import { BackLayerProvider } from "@jeswr/suite-ui";
-import { act, createElement } from "react";
+import { BackLayerProvider, toast } from "@jeswr/suite-ui";
+import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AddTaskRow } from "../../src/apps/tasks/components/add-task-row";
@@ -31,10 +31,15 @@ let inbox: StoredProject;
 let host: HTMLElement;
 let root: Root;
 let mobile = false;
+let active = true;
 let pod: Pod;
 let failures: ReturnType<typeof vi.fn<(error: unknown, retry: () => void) => void>>;
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({ cache, projects: cache.getSnapshot().projects }),
+  useTasks: () => ({
+    cache,
+    projects: cache.getSnapshot().projects,
+    groupSession: { active: () => active },
+  }),
 }));
 function query<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -92,6 +97,7 @@ async function paste(text: string) {
   });
 }
 beforeEach(async () => {
+  active = true;
   sessionStorage.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
@@ -134,6 +140,30 @@ afterEach(async () => {
 });
 
 describe("composer component with the real cache and model", () => {
+  it("keeps a suggestion's save result in the session that added it", async () => {
+    const added = vi.spyOn(toast, "success").mockReturnValue("test");
+    const project = await cache.createProject("Home");
+    if (!project) throw new Error("Missing project");
+    await cache.loadTasks(project);
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          project: inbox,
+          modal: true,
+          onClose: vi.fn(),
+          given: { title: "Letter", description: "From this email" },
+        }),
+      ),
+    );
+    await type("Private letter #Home");
+    pod.intercept = ({ method, url }) => {
+      if (method === "PUT" && url.startsWith(project.tracker.stateStore as string)) active = false;
+    };
+    await submit(project.url);
+    expect(active).toBe(false);
+    expect(added).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Added 'Private letter'");
+  });
   it("creates parsed projects and labels, then restores the row context for the next task", async () => {
     await act(async () =>
       root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })),
@@ -641,6 +671,93 @@ describe("composer component with the real cache and model", () => {
     await open("second");
     expect(input().value).toBe("Buy brushes");
     expect(readDraft(draftKey(undefined, early))).toEqual({});
+  });
+  it.each([
+    "leave",
+    "discard",
+    "save",
+  ])("keeps edits to the first Mail task when storage is full and I %s the next", async (action) => {
+    const open = (key: string, title?: string) =>
+      act(async () =>
+        root.render(
+          createElement(
+            StrictMode,
+            null,
+            createElement(Composer, {
+              key,
+              project: inbox,
+              modal: true,
+              given: title ? { title, description: "From this email" } : undefined,
+              onClose: vi.fn(),
+            }),
+          ),
+        ),
+      );
+    const description = () => query<HTMLTextAreaElement>('[aria-label="Description"]');
+    await open("first", "Boiler tomorrow p1");
+    await type("Call Anna first", description());
+    await clickText("Due");
+    await clickText("Today");
+    const place = draftKey(undefined, "quick-add");
+    const first = readDraft(`${place} given`);
+    expect(first.choices).toBeTruthy();
+    const write = window.Storage.prototype.setItem;
+    const quota = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (this === sessionStorage) throw new DOMException("Full", "QuotaExceededError");
+      write.call(this, key, value);
+    });
+    await open("second", "Next email");
+    expect(input().value).toBe("Next email");
+    if (action === "discard") {
+      await key("Escape");
+      await clickText("Discard");
+    } else if (action === "save") await submit();
+    await open("ordinary");
+    expect(input().value).toBe("Boiler tomorrow p1");
+    expect(description().value).toBe("Call Anna first");
+    expect(query("form.tsk-composer").textContent).toContain("Due Today");
+    expect(readDraft(`${place} given`)).toEqual(first);
+    quota.mockRestore();
+    await submit(inbox.url, action === "save" ? 2 : 1);
+    await open("again");
+    expect(input().value).toBe("");
+    expect(description().value).toBe("");
+  });
+  it("recovers each edited suggestion once even if the next one is edited after storage recovers", async () => {
+    const open = (key: string, title?: string) =>
+      act(async () =>
+        root.render(
+          createElement(Composer, {
+            key,
+            project: inbox,
+            modal: true,
+            onClose: vi.fn(),
+            given: title ? { title, description: "" } : undefined,
+          }),
+        ),
+      );
+    await open("one", "First");
+    await type("First edit");
+    const quota = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    await open("two", "Second");
+    await type("Second edit");
+    expect(host.ownerDocument.body.textContent).toContain("Add the task before leaving");
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+    quota.mockRestore();
+    await type("Second edit saved");
+    expect(host.ownerDocument.body.textContent).not.toContain("Add the task before leaving");
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    for (const title of ["First edit", "Second edit saved", ""]) {
+      await open(`recover ${title}`);
+      expect(input().value).toBe(title);
+      await type("");
+    }
   });
   it("keeps words that wait from a failed save when a filled-in form opens, and that form's own", async () => {
     const place = draftKey(undefined, "quick-add");

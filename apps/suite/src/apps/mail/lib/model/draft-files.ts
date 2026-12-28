@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { isStrongEtag } from "@/lib/strong-etag";
-import { MailError, type MailStore } from "./io.js";
+import { MailError, type MailStore, mailHttpError } from "./io.js";
 
 /** Stop reading as soon as an attachment exceeds the allowed size. */
 export async function cappedBlob(response: Response, limit: number): Promise<Blob | undefined> {
@@ -61,31 +61,46 @@ export async function rememberUpload(
   return version;
 }
 
+export function forgetUpload(store: MailStore, url: string) {
+  uploaded.get(store)?.delete(url);
+}
+
+/** What the storage holds now. Undefined for a missing file, null for one without a version. */
+export async function storedVersion(
+  store: MailStore,
+  url: string,
+): Promise<string | null | undefined> {
+  for (const method of ["HEAD", "GET"]) {
+    const read = await store.fetch(url, {
+      method,
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    });
+    void read.body?.cancel().catch(() => {});
+    if (read.url && read.url !== url) return null;
+    if (read.status === 404) return undefined;
+    if (read.status !== 200 && read.status !== 405 && read.status !== 501)
+      throw mailHttpError(read.status);
+    const version = read.headers.get("etag");
+    if (read.status === 200 && isStrongEtag(version)) return version;
+  }
+  return null;
+}
+
 /** Undefined for a missing file, null for one that cannot safely be deleted. */
 export async function fileVersion(
   store: MailStore,
   url: string,
+  failed?: (error: unknown) => void,
 ): Promise<string | null | undefined> {
   const known = uploaded.get(store)?.get(url);
   if (known !== undefined) return known;
   try {
-    for (const method of ["HEAD", "GET"]) {
-      const read = await store.fetch(url, {
-        method,
-        cache: "no-store",
-        signal: AbortSignal.timeout(15_000),
-      });
-      void read.body?.cancel().catch(() => {});
-      if (read.url && read.url !== url) return null;
-      if (read.status === 404) return undefined;
-      if (read.status !== 200 && read.status !== 405 && read.status !== 501) return null;
-      const version = read.headers.get("etag");
-      if (read.status === 200 && isStrongEtag(version)) return version;
-    }
-  } catch {
+    return await storedVersion(store, url);
+  } catch (error) {
+    failed?.(error);
     return null;
   }
-  return null;
 }
 
 /** Whether the file is gone. Keep an unverified or replaced file and say so. */
@@ -94,19 +109,14 @@ export async function clearFile(
   url: string,
   version: string | null | undefined,
   remove: (url: string, etag: string) => Promise<void>,
-  attempts = 1,
 ) {
   if (version === undefined) return true;
   if (version === null) return false;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      await remove(url, version);
-      const versions = uploaded.get(store);
-      if (versions?.get(url) === version) versions.delete(url);
-      return true;
-    } catch (error) {
-      if (error instanceof MailError && error.code !== "http") break;
-    }
+  try {
+    await remove(url, version);
+    forgetUpload(store, url);
+    return true;
+  } catch {
+    return false;
   }
-  return false;
 }

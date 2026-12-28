@@ -11,6 +11,7 @@ import "@/apps/chat/components/chat-forward.css";
 import "@/apps/chat/components/chat-starred.css";
 import "@/apps/chat/components/chat-past.css";
 import "@/apps/chat/components/chat-text.css";
+import "@/apps/chat/components/chat-typing.css";
 export const metadata: Metadata = { title: "Chat · Solid Suite" };
 export default function ChatLayout({ children }: { children: ReactNode }) {
   return <ChatApp>{children}</ChatApp>;

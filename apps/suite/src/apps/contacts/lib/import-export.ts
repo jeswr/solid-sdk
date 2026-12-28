@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { normaliseEmail, normalisePhone } from "./dedupe/normalise";
 import {
@@ -606,7 +607,7 @@ export interface ImportResult {
   withoutPhoto?: string[];
 }
 /** The bytes of a picture written in base64. Empty when they are damaged. */
-function pictureBytes(base64: string): Blob {
+export function pictureBytes(base64: string): Blob {
   try {
     return new Blob([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))]);
   } catch {

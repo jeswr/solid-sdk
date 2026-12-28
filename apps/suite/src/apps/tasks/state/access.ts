@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { checkOwnerOnlyAuto, checkPresetAccess, type OwnerOnlySweep } from "@jeswr/pod-access";
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/types";
+import { ModelError } from "../lib/model/errors";
+import { passing } from "../lib/model/trash-store";
 
 type AccessSession = Pick<PodSession, "fetch" | "storageUrl" | "webId"> & { mode: string };
 
@@ -89,7 +92,37 @@ async function verifyOwnerOnly(
 export function prepareAccess(session: AccessSession): void {
   if (session.mode !== "demo") storageOf(session).catch(() => {});
 }
-export const ensurePrivateTasksAccess = verifyOwnerOnly;
+export async function ensurePrivateTasksAccess(
+  session: AccessSession,
+  target: string,
+  owner: string,
+  sweep?: OwnerOnlySweep,
+) {
+  if (!target.startsWith(new URL("tasks/.trash/", session.storageUrl).href))
+    return verifyOwnerOnly(session, target, owner, sweep);
+  // The access verifier collapses every inconclusive answer to false. A passing failure must
+  // leave a deletion waiting, whereas a real refusal means there can be no private copy.
+  let trouble: ModelError | undefined;
+  const verified = await verifyOwnerOnly(
+    {
+      ...session,
+      fetch: async (input, init) => {
+        try {
+          const response = await session.fetch(input, { ...init, cache: "no-store" });
+          if (passing(response.status)) trouble = new ModelError(response.status, target);
+          return response;
+        } catch (cause) {
+          trouble = new ModelError(0, target, null, { cause });
+          throw cause;
+        }
+      },
+    },
+    target,
+    owner,
+  );
+  if (!verified && trouble) throw trouble;
+  return verified;
+}
 export const ensurePrivateIndexAccess = verifyOwnerOnly;
 /** Sharing reads and writes the project's access documents, which needs a signed-in pod. */
 export const supportsTasksSharing = (session: Pick<AccessSession, "mode">): boolean =>

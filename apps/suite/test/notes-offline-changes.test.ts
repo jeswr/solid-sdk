@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { beforeEach, expect, it, vi } from "vitest";
 import { NoteConflictError, NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
@@ -251,6 +252,22 @@ it("leaves notes changed, moved or deleted since alone and says so", async () =>
     { title: "Missing", reason: "gone" },
     { title: "Lost", reason: "gone" },
   ]);
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+});
+
+it("keeps a refused offline change and says why until a retry succeeds", async () => {
+  queue({ type: "archive" });
+  const apply = vi
+    .fn()
+    .mockRejectedValueOnce(new RdfFetchError("Refused", { status: 403 }))
+    .mockResolvedValue(note({ location: "archived" }));
+  const read = async () => note();
+  expect(await drain(read, apply)).toMatchObject({ failed: 1, stopped: false });
+  expect(listNoteChanges(localStorage, WEBID)[0]).toMatchObject({
+    changes: [{ type: "archive" }],
+    error: "You don't have access.",
+  });
+  expect(await drain(read, apply, true)).toMatchObject({ applied: 1 });
   expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
 });
 

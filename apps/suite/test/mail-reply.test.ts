@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 // biome-ignore-all lint/style/noNonNullAssertion: Tests establish fixture entries before use.
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
@@ -248,7 +249,6 @@ describe("reply prefill", () => {
       "sam.alias@example.net",
     ]);
   });
-  // The composer took Reply-To, but nothing gave it the header, so answers went to the sender.
   describe("Reply-To", () => {
     const list = (header: string): Mail => ({
       ...MAILS[0]!,
@@ -273,6 +273,32 @@ describe("reply prefill", () => {
         },
       };
     }
+    it.each([
+      403, 404,
+    ])("uses stored reply addresses without needing the original (%i)", async (status) => {
+      const { client, iri, to, fetched } = await answer("Reply-To: old@example.org");
+      await client.store.mutate(iri.replace("#it", ""), (box) => {
+        box
+          .message(iri)
+          .replyTo.add("https://address.example/#person")
+          .add("mailto:desk%2Brota%40example.org")
+          .add("mailto:alex@example.org")
+          .add("mailto:sam@example.net");
+      });
+      fetched.mockResolvedValue(new Response(null, { status }));
+      const addresses = ["desk+rota@example.org", "alex@example.org"];
+      expect(await to("reply")).toEqual({ to: addresses, cc: [] });
+      expect(await to("all")).toEqual({ to: addresses, cc: ["noel@example.org"] });
+      expect(await to("forward")).toEqual({ to: [], cc: [] });
+      expect(fetched).not.toHaveBeenCalled();
+    });
+    it("uses the original header when no stored reply address is usable", async () => {
+      const { client, iri, to } = await answer("Reply-To: rota@example.org");
+      await client.store.mutate(iri.replace("#it", ""), (box) => {
+        box.message(iri).replyTo.add("mailto:nobody").add("mailto:%FF@example.org");
+      });
+      expect((await to("reply")).to).toEqual(["rota@example.org"]);
+    });
     it("answers the addresses the writer asked for, and leaves the reader's own out", async () => {
       const { to } = await answer(
         'Reply-To: "The Rota" <rota@example.org>,\n =?utf-8?q?Zo=C3=AB?= <zoe@example.org>, sam@example.net',

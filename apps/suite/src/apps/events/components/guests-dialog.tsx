@@ -26,6 +26,7 @@ import { shortWebId } from "@/lib/profile/display-name";
 import { count } from "../lib/format";
 import { inviteesFrom } from "../lib/forms";
 import type { FormGuest } from "../lib/kept-form";
+import { sessionGuard } from "../lib/reply-session";
 import { useEvents } from "../state/events-context";
 import { GuestPicker } from "./guest-picker";
 import { InviteInstead } from "./invite-instead";
@@ -46,6 +47,7 @@ export function GuestsDialog({
   onClose(): void;
 }) {
   const { session, controller } = useEvents();
+  const current = sessionGuard(session);
   const [people, setPeople] = useState<SharingPerson[]>([]);
   const [send, setSend] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -64,12 +66,13 @@ export function GuestsDialog({
     }
     setBusy(true);
     const list = await controller.invite(event, guests);
+    if (!current()) return;
     setBusy(false);
     // A failure has already been explained, and the chosen people stay for another try.
     if (!list) return;
     onChange(list);
     setPeople([]);
-    if (send && !draft) void sendInvitations(controller, event, guests);
+    if (send && !draft) void sendInvitations(controller, event, guests, session);
     else toast.success(`${count(guests.length, "guest")} added`);
     onClose();
   }
@@ -77,6 +80,7 @@ export function GuestsDialog({
     setRemoving(undefined);
     setBusy(true);
     const list = await controller.uninvite(event, guest.webId as string);
+    if (!current()) return;
     setBusy(false);
     if (!list) return;
     onChange(list);

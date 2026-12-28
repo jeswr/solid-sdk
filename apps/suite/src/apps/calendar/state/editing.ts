@@ -15,10 +15,11 @@ import {
   wallClock,
 } from "../lib/model";
 import { EventQuickAddError, namesClock, parseEventQuickAdd } from "../lib/quickadd";
-import { isEntryDocument } from "./add-to-calendar";
+import { entryDocumentName, isEntryDocument } from "./add-to-calendar";
 import type { WrittenChange } from "./outbox";
 import type { CalendarAccount, EventWrite } from "./repository";
 import { accountOf, type CalendarInfo, dateKey, type Occurrence } from "./view";
+import { isRefusal } from "./write-status";
 
 /** The calendar whose events folder an address is in. */
 export const calendarHolding = (
@@ -293,6 +294,8 @@ export interface SeriesMutations {
 /** A confirmed replacement created by an unfinished compound save; removed on failure/retry. */
 export interface SeriesReplacement {
   current: { url: string; etag: string | null; durable?: boolean } | undefined;
+  /** A caller with more work to do can check a move whose last response was lost. */
+  trackMove?(check: () => Promise<string | undefined>, finish?: () => Promise<void>): void;
 }
 export async function removeReplacement(
   mutations: SeriesMutations,
@@ -315,6 +318,7 @@ export async function applySeriesPlan({
   target,
   mutations,
   replacement,
+  invitation,
   newId = () => crypto.randomUUID(),
 }: {
   plan: SeriesPlan;
@@ -323,6 +327,8 @@ export async function applySeriesPlan({
   target: CalendarInfo;
   mutations: SeriesMutations;
   replacement: SeriesReplacement;
+  /** Save a single event under its invitation's identity, confirmed before anyone is invited. */
+  invitation?: string;
   newId?: () => string;
 }): Promise<string> {
   let written = source.url;
@@ -333,28 +339,37 @@ export async function applySeriesPlan({
   const moving =
     source.url &&
     plan.original &&
-    plan.original.inCalendar !== source.data.inCalendar &&
+    (plan.original.inCalendar !== source.data.inCalendar ||
+      (invitation && source.data.uid !== invitation)) &&
     mode === "all";
   // An event added from another app keeps its name and source when it moves to another calendar,
   // so that adding it again there finds it instead of making a second. In someone else's calendar
   // nothing says where in the person's own storage it came from.
   const added = moving && !target.shared && isEntryDocument(source.url);
-  const createUrl = () =>
-    new URL(added ? (source.url.split("/").at(-1) as string) : `${newId()}.ttl`, target.container)
-      .href;
-  const newUid = () => (added ? source.data.uid : newId());
+  const createUrl = () => {
+    const name = invitation
+      ? entryDocumentName(invitation)
+      : added
+        ? (source.url.split("/").at(-1) as string)
+        : `${newId()}.ttl`;
+    return new URL(name, target.container).href;
+  };
+  const newUid = () => invitation ?? (added ? source.data.uid : newId());
   const create = async (event: CalendarEvent, compound: boolean) => {
     const url = createUrl();
     written = url;
-    await mutations.create(url, { ...event, uid: newUid(), ...retained }, compound);
+    await mutations.create(url, { ...event, uid: newUid(), ...retained }, compound || !!invitation);
     if (compound) {
       replacement.current = { url, etag: null };
       replacement.current.etag = await mutations.resolve(url, null);
     }
+    return url;
   };
   const compound = Boolean(plan.created || moving);
   // Compound operations require confirmed prerequisites; ordinary edits can stay queued offline.
-  const etag = source.url ? await mutations.resolve(source.url, source.etag, compound) : "";
+  const etag = source.url
+    ? await mutations.resolve(source.url, source.etag, compound || !!invitation)
+    : "";
   // The replacement is written before the series changes; preview the series change at once
   // so the old occurrence doesn't sit beside its replacement while that write confirms.
   const release =
@@ -395,10 +410,21 @@ export async function applySeriesPlan({
     else if (plan.created) await create(plan.created, true);
     if (source.url) {
       if (plan.original && !moving)
-        await mutations.update(source.url, plan.original, etag, compound);
+        await mutations.update(source.url, plan.original, etag, compound || !!invitation);
       else await mutations.delete(source.url, etag, compound);
     } else if (plan.original) await create(plan.original, false);
   } catch (failure) {
+    const version = replacement.current?.etag;
+    if (moving && version && !isRefusal(failure)) {
+      // The copy is confirmed, but the original DELETE may still land. The editor
+      // must verify the copy before it can finish the move without a journal.
+      replacement.current = undefined;
+      replacement.trackMove?.(
+        async () => version,
+        () => mutations.delete(source.url, etag, true, true),
+      );
+      throw failure;
+    }
     // Compensate before the preview goes, so the old occurrence never shows beside a
     // replacement; if that delete fails, `replacement` keeps it for the caller to retry.
     await removeReplacement(mutations, replacement).catch(() => undefined);

@@ -1,8 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** New notes still being written, as the box for them keeps them on this device: one per tab. */
 import { z } from "zod";
 import { NoteColour } from "../model/prefs";
+import type { StoredNote } from "../model/store";
+import { recoveredNote } from "../ui/capture";
 import { CAPTURE_DRAFT_PREFIX } from "./keys";
+import { splitImages } from "./pictures";
 
 export const captureDraft = z.object({
   webId: z.string(),
@@ -24,7 +28,14 @@ export const captureDraft = z.object({
     .optional(),
   /** `picture` names one that only this device has (`pictures.ts`); its `src` is empty. */
   images: z
-    .array(z.object({ src: z.string(), alt: z.string(), picture: z.string().optional() }))
+    .array(
+      z.object({
+        src: z.string(),
+        alt: z.string(),
+        picture: z.string().optional(),
+        voice: z.literal(true).optional(),
+      }),
+    )
     .optional(),
   labels: z.array(z.string()),
   pinned: z.boolean(),
@@ -35,6 +46,8 @@ export const captureDraft = z.object({
   submitting: z.boolean().optional(),
   /** Its create may have reached the pod before the page closed: never save it without asking. */
   maybeSaved: z.boolean().optional(),
+  /** The identity its create gives the note, once it was sent with these very words. */
+  noteId: z.string().optional(),
 });
 export type CaptureDraft = z.infer<typeof captureDraft>;
 export interface KeptCaptureDraft {
@@ -75,3 +88,36 @@ export function listCaptureDrafts(
 /** Written for a storage other than this one. Text of no known storage is not. */
 export const forOtherStorage = ({ saved }: KeptCaptureDraft, podRoot: string): boolean =>
   saved.podRoot !== undefined && saved.podRoot !== podRoot;
+
+/** What a person wrote in the box, without how it is kept. */
+const wordsOf = ({ title, body, items, images, labels }: DraftWords) =>
+  JSON.stringify([title, body, items ?? null, images ?? [], labels]);
+type DraftWords = Pick<CaptureDraft, "title" | "body" | "labels"> & {
+  items?: readonly unknown[] | undefined;
+  images?: readonly unknown[] | undefined;
+};
+export const sameWords = (a: DraftWords, b: DraftWords): boolean => wordsOf(a) === wordsOf(b);
+
+/**
+ * Only the note with the draft's identity can settle it. Older drafts without an identity
+ * can match by their exact words, labels and pictures outside Trash, provided every file
+ * has already reached storage.
+ */
+export function noteOfDraft(
+  draft: CaptureDraft,
+  notes: readonly StoredNote[],
+): StoredNote | undefined {
+  if (draft.noteId !== undefined)
+    return notes.find(({ instanceId }) => instanceId === draft.noteId);
+  const { sent, kept } = splitImages(draft.images ?? []);
+  const written = recoveredNote(draft.title, draft.body, draft.items, sent);
+  if (kept.length || !written) return undefined;
+  const labels = JSON.stringify([...new Set(draft.labels)].sort());
+  return notes.find(
+    (note) =>
+      note.location !== "trashed" &&
+      note.title === written.title &&
+      note.body === written.body &&
+      JSON.stringify([...note.labels].sort()) === labels,
+  );
+}

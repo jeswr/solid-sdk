@@ -3,12 +3,14 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { Button, Toaster, toast } from "@jeswr/suite-ui";
+import { Button, Toaster } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { sessionToast } from "@/lib/session/session-toast";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useAppSearchItems } from "@/shell/search/search-context";
@@ -33,6 +35,8 @@ function MigrationBanner() {
   const mutations = useContactMutations();
   const [dismissed, setDismissed] = useState(false);
   const [moving, setMoving] = useState(false);
+  const session = usePodSessionState();
+  const notify = sessionToast(session.status === "ready" ? session.session : undefined);
   if (dismissed || !data.flat.length) return null;
   return (
     <section className="con-migration" aria-label="Contacts saved by another app">
@@ -50,9 +54,9 @@ function MigrationBanner() {
           void mutations
             .migrate()
             .then(({ moved, failed }) => {
-              toast(
+              notify(
                 failed
-                  ? `${moved} moved. ${failed} could not be moved; their originals are safe. Try those again.`
+                  ? `${moved} moved. We couldn't confirm ${failed} ${failed === 1 ? "move" : "moves"}. Check your address book before trying again.`
                   : moved === 1
                     ? "1 contact moved into your address book."
                     : `${moved} contacts moved into your address book.`,
@@ -68,7 +72,7 @@ function MigrationBanner() {
       <button
         type="button"
         className="con-icon"
-        aria-label="Dismiss migration banner"
+        aria-label="Dismiss this message"
         onClick={() => setDismissed(true)}
       >
         <X size={16} aria-hidden="true" />
@@ -108,7 +112,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const state = useAddressBook();
   const match = /^\/contacts\/c\/([^/]+)$/.exec(pathname);
   const ref = match?.[1];
-  const formRoute = pathname === "/contacts/new" || /^\/contacts\/c\/[^/]+\/edit$/.test(pathname);
+  const adding = pathname === "/contacts/new" || pathname === "/contacts/scan";
+  const formRoute = adding || /^\/contacts\/c\/[^/]+\/edit$/.test(pathname);
   const [wide, setWide] = useState(false);
   const returnPath = useRef("/contacts");
   const openedId = useRef<string | null>(null);
@@ -221,7 +226,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     pathname === "/contacts/frequent" ||
     pathname.startsWith("/contacts/label/");
   if (listRoute) returnPath.current = pathname + (params.toString() ? `?${params.toString()}` : "");
-  if (pathname === "/contacts/new") returnPath.current = "/contacts";
+  if (adding) returnPath.current = "/contacts";
   const basePath: string =
     ref || formRoute ? (returnPath.current.split("?")[0] as string) : pathname;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Another view is the trigger.
@@ -345,6 +350,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const detail = ref ? (
     <ContactDetail contactRef={ref} onClose={close} onDeleted={leave} />
   ) : undefined;
+  const awaitingChoice = state.reviews !== undefined && state.reviews.length === state.queued;
   const filter = (text: string) => {
     setTyped(text);
     forget();
@@ -416,13 +422,15 @@ function ContactsChrome({ children }: { children: ReactNode }) {
                 : `${state.queued} changes wait on this device`}
               {state.queuedOffline
                 ? " and will be saved when you're back online."
-                : state.saving
-                  ? state.queued === 1
-                    ? " and is being saved."
-                    : " and are being saved."
-                  : ": your contacts couldn't be saved yet."}
+                : awaitingChoice
+                  ? " for review."
+                  : state.saving
+                    ? state.queued === 1
+                      ? " and is being saved."
+                      : " and are being saved."
+                    : ": your contacts couldn't be saved yet."}
             </p>
-            {!state.queuedOffline && !state.saving && (
+            {!state.queuedOffline && !state.saving && !awaitingChoice && (
               <Button variant="outline" size="sm" onClick={() => void state.retry()}>
                 Try again
               </Button>

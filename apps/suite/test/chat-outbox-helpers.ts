@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import type { StorageClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createOutbox, type Outbox } from "@jeswr/suite-sdk/offline";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, assert, beforeEach, vi } from "vitest";
 import type { Message } from "../src/apps/chat/lib/client";
 import { messageSubject } from "../src/apps/chat/lib/model";
 import {
@@ -30,13 +30,17 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+export function required<T>(value: T | undefined): T {
+  assert.isDefined(value, "Expected the outbox value to exist");
+  return value;
+}
 export function result(
   target: string,
   draft: string,
   input: { id?: string; at?: Date } = {},
 ): Message {
   return {
-    id: messageSubject(target, input.at!, input.id!),
+    id: messageSubject(target, required(input.at), required(input.id)),
     content: draft,
     author: webId,
     mediaType: "text/plain",

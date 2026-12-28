@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DEFAULT_FORMAT } from "@jeswr/solid-docs/vocab";
 import { z } from "zod";
 import { isStrongEtag } from "@/lib/strong-etag";
-import { NoteConflictError, NoteMoveBlockedError } from "../model/errors";
+import { accessDenied, NO_ACCESS, NoteConflictError, NoteMoveBlockedError } from "../model/errors";
 import { NOTE_REVISION_BYTES, NOTE_REVISION_LIMIT, type Note } from "../model/note";
 import { digest, noteDigest } from "../model/note-digest";
 import type { NoteMoveProgress, StoredNote } from "../model/store";
@@ -629,7 +630,14 @@ export async function drainNoteChanges(options: {
         // Changes queued while it failed stay with it; one discarded meanwhile stays discarded.
         const now = latest(current, false);
         if (!now) continue;
-        rewrite(storage, { ...now, error: FAILED });
+        // A move that was undone gave the note a new version, and the entry followed it.
+        const kept = stored(now.id);
+        const followed = kept?.sent?.etag === now.etag ? { etag: kept.etag } : {};
+        rewrite(storage, {
+          ...now,
+          ...followed,
+          error: accessDenied(error) ? NO_ACCESS : FAILED,
+        });
         result.failed++;
       }
     }

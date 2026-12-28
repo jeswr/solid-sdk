@@ -392,7 +392,9 @@ test("a guest reviews a changed schedule after this device forgets the earlier o
   await seedDemoSession(page, { story: true });
   await page.clock.setFixedTime(new Date("2026-12-24T12:00Z"));
   const host = await walk(page, "2027-01-08T09:00Z", "FREQ=WEEKLY;COUNT=4");
-  const open = page.getByRole("link", { name: "Open in Calendar" });
+  const open = page
+    .getByRole("dialog", { name: "Add to calendar" })
+    .getByRole("link", { name: "Open in Calendar" });
   const add = async () => {
     await day(page, 0).press("ArrowRight");
     await expect(day(page, 1)).toBeChecked();

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import PostalMime from "postal-mime";
 import {
   ComposeError,
@@ -38,7 +39,12 @@ const PLACEHOLDER = "unknown-sender@invalid";
 
 function mailAddress(message: Message, iri: string | undefined): MailAddress | undefined {
   if (!iri?.toLowerCase().startsWith("mailto:")) return undefined;
-  return usable(bareAddress(iri), mailAddressName(message, iri));
+  try {
+    return usable(bareAddress(iri), mailAddressName(message, iri));
+  } catch {
+    // A mailto IRI can contain invalid UTF-8 escapes. Keep the other addresses.
+    return undefined;
+  }
 }
 function usable(email: string, given?: string): MailAddress | undefined {
   const name = given?.replace(/\p{Cc}+/gu, " ").trim();
@@ -74,12 +80,10 @@ async function headersOf(response: Response): Promise<string> {
   }
   return text;
 }
-/**
- * Where the writer asked for answers to go (`Reply-To`). The mail model has no field for it, so it
- * is read from the original kept beside the message. A message without one, or whose original
- * can't be read, is answered to its sender.
- */
+/** Older imports keep Reply-To only in the original message. */
 async function askedFor(client: MailClient, message: Message): Promise<MailAddress[]> {
+  const stored = list(message, message.replyTo);
+  if (stored.length) return stored;
   // The message could name any address as its original; only its own file is read.
   const original = documentOf(message.value).replace(/\.ttl$/, ".eml");
   if (message.encoding !== original) return [];

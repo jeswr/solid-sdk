@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -18,6 +19,7 @@ import {
 import { appFolderFetch } from "@/lib/app-folder";
 import { createConcurrentMapper } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
+import { sessionToast } from "@/lib/session/session-toast";
 import { useDateRefresh } from "@/lib/use-date-format";
 import {
   accountPreferenceKey,
@@ -329,7 +331,8 @@ export function MailProvider({ session, children }: { session: PodSession; child
           }),
         );
         const unsaved = lost(failed);
-        if (unsaved && mounted.current) toast.error(failure(failed, changes.length));
+        if (unsaved && mounted.current)
+          sessionToast(session).error(failure(failed, changes.length));
         else if (unsaved) leftUnsaved(unsaved);
         if (!--waiting.current) invalidate();
         return failed;
@@ -337,7 +340,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
       queue.current = operation;
       return operation;
     },
-    [invalidate, leftUnsaved, rows],
+    [invalidate, leftUnsaved, rows, session],
   );
   const value = useMemo(
     () => ({
@@ -585,7 +588,8 @@ function placement(
 const OFFER_MS = 150;
 
 export function useMailActions() {
-  const { client, run, rows, show, invalidate } = useMail();
+  const { client, run, rows, show, invalidate, session } = useMail();
+  const notify = sessionToast(session);
   const history = useOptionalUndo();
   const change = (thread: string, fields: PatchFields) =>
     changeOf(thread, rows.get(thread), fields);
@@ -637,8 +641,9 @@ export function useMailActions() {
    * Without that history (false) the message alone has it.
    */
   const offerUndo = (label: string, undo: () => Promise<void>, id: string): boolean => {
+    if (session.active?.() === false) return false;
     if (history?.push({ label, undo })) return true;
-    toast(label, {
+    notify(label, {
       id,
       duration: 8000,
       action: { label: "Undo", onClick: () => void undo().catch(() => undefined) },
@@ -654,7 +659,7 @@ export function useMailActions() {
     try {
       unread = (await all()).filter((row) => row.unread).map(({ iri }) => iri);
     } catch (error) {
-      toast.error(mailErrorMessage(error));
+      notify.error(mailErrorMessage(error));
       return false;
     }
     if (!unread.length) return true;
@@ -696,10 +701,11 @@ export function useMailActions() {
    * back to the Inbox.
    */
   const move = async (conversations: readonly Conversation[], place: Place, from?: string) => {
+    if (from === "drafts") return false;
     const threads = conversations.map(({ iri }) => iri);
     const shown = new Map(threads.map((iri) => [iri, rows.get(iri)]));
     const changes = threads.map((iri) => change(iri, { place }));
-    const before = new Map<string, Placement>();
+    const before = new Map<string, Map<string, MessageChange>>();
     const id = `mail-move-${crypto.randomUUID()}`;
     let offered = false;
     let taken = false;
@@ -708,10 +714,7 @@ export function useMailActions() {
       taken = true;
       const back = await run(
         changes.map((change) => undone(change, shown.get(change.thread))),
-        () =>
-          save(before.keys(), (thread) =>
-            (before.get(thread) as Placement).map(({ iri, places }) => [iri, { places }]),
-          ),
+        () => save(before.keys(), (thread) => before.get(thread) as Map<string, MessageChange>),
         "put back",
       );
       if (back.size) throw new Error("Some mail couldn't be moved back");
@@ -729,15 +732,14 @@ export function useMailActions() {
           threads,
           (thread, messages) => {
             const moves = placement(messages, place, from);
-            const moving = new Set(moves.filter(({ placed }) => !placed).map(({ iri }) => iri));
+            const original = new Map(messages.map(({ iri, labels }) => [iri, placesOf(labels)]));
+            const undo = new Map<string, MessageChange>();
+            for (const { iri, placed, places } of moves) {
+              if (!placed)
+                undo.set(iri, { places: original.get(iri) as Place[], ifPlaces: places });
+            }
             // Kept even when the move fails part way, so Undo can repair either outcome.
-            if (moving.size)
-              before.set(
-                thread,
-                messages
-                  .filter(({ iri }) => moving.has(iri))
-                  .map(({ iri, labels }) => ({ iri, places: placesOf(labels) })),
-              );
+            if (undo.size) before.set(thread, undo);
             return moves.map(({ iri, places }) => [iri, { places }]);
           },
           () => {
@@ -778,7 +780,7 @@ export function useMailActions() {
     const changes = threads.map((iri) => change(iri, { deleted: place }));
     const done = !(await run(changes, work, "delete")).size;
     if (done)
-      toast(
+      notify(
         gone === 0
           ? `Nothing was deleted. This mail isn't in ${place === "trash" ? "Trash" : "Spam"} any more.`
           : said("deleted for good", gone),
@@ -810,7 +812,7 @@ export function useMailActions() {
       return new Map();
     };
     const done = !(await run(changes, work, "delete")).size;
-    if (done) toast(place === "trash" ? "Trash emptied" : "Spam emptied");
+    if (done) notify(place === "trash" ? "Trash emptied" : "Spam emptied");
     return done;
   };
   /** With the label's name it says what was done, and offers Undo. */
@@ -853,7 +855,7 @@ export function useMailActions() {
     const done = new Set([...changed.values()].filter((thread) => !failed.has(thread))).size;
     if (name !== undefined && done)
       offerUndo(said(`labelled “${name}”`, done), undo, `mail-label-${crypto.randomUUID()}`);
-    else if (name !== undefined && !failed.size) toast(`Already labelled “${name}”`);
+    else if (name !== undefined && !failed.size) notify(`Already labelled “${name}”`);
     return !failed.size;
   };
   const forRows = async (shown: readonly ThreadRow[], kind: "read" | "star", on = true) => {

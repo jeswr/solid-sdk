@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { createRoom, onPhone, resetChatDemo, send } from "./helpers";
+import { finger, keyboardOverlay, type Point, panKeyboard } from "../touch";
+import { aboveKeyboard, createRoom, onPhone, resetChatDemo, send } from "./helpers";
 
 // The conversation itself: where the focus goes, what a finger does, and how it fits the screen.
 test.use({ locale: "en" });
@@ -103,20 +105,6 @@ test("a conversation fits the screen: nothing sticks out, and few messages sit b
 
 test.describe("with a finger", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
-  type Point = [number, number];
-  async function finger(page: Page) {
-    const session = await page.context().newCDPSession(page);
-    const point = (type: string, at?: Point) =>
-      session.send("Input.dispatchTouchEvent", {
-        type: type as "touchStart",
-        touchPoints: at ? [{ x: at[0], y: at[1] }] : [],
-      });
-    return {
-      down: (at: Point) => point("touchStart", at),
-      move: (at: Point) => point("touchMove", at),
-      up: () => point("touchEnd"),
-    };
-  }
   async function inside(message: Locator): Promise<Point> {
     const box = await message.locator(".chat-message-text").boundingBox();
     if (!box) throw new Error("The message is not on screen");
@@ -177,4 +165,56 @@ test("with a phone's keyboard open the message box is whole, with messages above
   const log = await page.getByRole("log", { name: "Messages", exact: true }).boundingBox();
   expect(log?.height).toBeGreaterThan(200);
   await expect(page.getByText("Are you nearly there?", { exact: true })).toBeInViewport();
+});
+
+test.describe("Phone keyboard", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("at 390 by 380 a long message and Save stay above either kind of keyboard", async ({
+    page,
+  }) => {
+    await createRoom(page, "Keyboard room");
+    const message = await send(page, "Leave the keys downstairs");
+    const field = composer(page);
+    const form = page.locator(".chat-room > .chat-composer");
+    const back = page.getByRole("link", { name: "Back to conversations", exact: true });
+    const log = page.getByRole("log", { name: "Messages", exact: true });
+    await field.focus();
+    await page.setViewportSize({ width: 390, height: 380 });
+    await aboveKeyboard(form);
+    await aboveKeyboard(back);
+    await aboveKeyboard(field);
+    expect((await log.boundingBox())?.height).toBeGreaterThan(200);
+    await expect(message).toBeInViewport();
+    const long = Array.from({ length: 12 }, (_, index) => `Line ${index + 1}`).join("\n");
+    await field.fill(long);
+    await field.press("End");
+    await field.press("Enter");
+    await expect(field).toHaveValue(`${long}\n`);
+    await aboveKeyboard(form);
+    await aboveKeyboard(page.getByRole("button", { name: "Send message", exact: true }));
+    await expect(field).toBeFocused();
+    await field.fill("");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await field.press("ArrowUp");
+    const edit = page.getByRole("textbox", { name: "Edit message", exact: true });
+    await expect(edit).toHaveValue("Leave the keys downstairs");
+    await keyboardOverlay(page);
+    await edit.fill(long);
+    await aboveKeyboard(form);
+    await aboveKeyboard(edit);
+    await aboveKeyboard(back);
+    const save = page.getByRole("button", { name: "Save edit", exact: true });
+    await aboveKeyboard(save);
+    await save.tap();
+    await expect(message).toHaveCount(0);
+    await expect(page.getByRole("article").filter({ hasText: "Line 12" })).toContainText("edited");
+    await expect(field).toBeFocused();
+    await aboveKeyboard(form);
+    // The browser may pan to the caret after a tap. Both ends of the room must stay in view.
+    await panKeyboard(page, 120);
+    await aboveKeyboard(back, 380, 120);
+    await aboveKeyboard(form, 380, 120);
+    await aboveKeyboard(field, 380, 120);
+  });
 });

@@ -30,7 +30,7 @@ export function InviteInstead({
     <>
       <p>They don't need one: anyone with the link can open this event and reply.</p>
       <Button asChild variant="outline" size="sm">
-        <a href={invitationEmail(event, guestPage(event.url, window.location.origin), to)}>
+        <a href={invitationEmail(event, guestPage(event.url), to)}>
           <Mail size={16} aria-hidden="true" />
           Email invitation
         </a>

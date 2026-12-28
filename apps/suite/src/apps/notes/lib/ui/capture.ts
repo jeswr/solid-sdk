@@ -58,6 +58,8 @@ export interface CaptureImage {
   alt: string;
   /** Set while only this device has the picture (`offline/pictures.ts`). */
   picture?: string | undefined;
+  /** It is a recording, and `alt` says its name and length (`recordings.ts`). */
+  voice?: true | undefined;
 }
 
 const ITEM = /^\s*(?:([-*•])|(\d{1,4})[.)]) (.*\S.*)$/;

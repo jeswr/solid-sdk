@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { z } from "zod";
 import { onDiscardUnsaved } from "@/lib/session/device-storage";
 import type { NotesStore, StoredNote } from "../lib/model/store";
+import { CAPTURE_DRAFT_PREFIX } from "../lib/offline/keys";
 import { noteDraftSchema, storedNoteSchema } from "../lib/offline/stored-note";
 import { createPendingDrafts, type PendingDraft } from "./pending-drafts";
 
@@ -37,29 +39,35 @@ export function heartbeatLive(storage: Pick<Storage, "getItem">, id: string, now
   return last !== null && Number.isFinite(Number(last)) && now - Number(last) <= HEARTBEAT_TTL;
 }
 
-let pageTabId: string | undefined;
 /**
  * The tab id lives in sessionStorage so a reload keeps its own drafts. A page
  * clears its heartbeat on pagehide, so a reload finds no live heartbeat and
  * reuses the id; a duplicated tab copies sessionStorage while the original is
- * still live, so it sees a fresh heartbeat and takes a new id.
+ * still live, so it sees a fresh heartbeat and takes a new id. Each account's
+ * registry needs its own id too, as a new note is stored under the tab id alone.
  */
-function getTabId(): string {
-  if (pageTabId) return pageTabId;
+function getTabId(webId: string): string {
   try {
     const saved = sessionStorage.getItem(TAB_KEY);
-    pageTabId =
-      saved && !heartbeatLive(localStorage, saved, Date.now()) ? saved : crypto.randomUUID();
-    sessionStorage.setItem(TAB_KEY, pageTabId);
+    if (saved && !heartbeatLive(localStorage, saved, Date.now())) {
+      const capture = localStorage.getItem(`${CAPTURE_DRAFT_PREFIX}:${saved}`);
+      if (capture === null || JSON.parse(capture)?.webId === webId) return saved;
+    }
   } catch {
-    pageTabId ??= crypto.randomUUID();
+    // Don't overwrite a draft whose owner can't be checked.
   }
-  return pageTabId;
+  const id = crypto.randomUUID();
+  try {
+    sessionStorage.setItem(TAB_KEY, id);
+  } catch {
+    // The account's registry still has this id for the lifetime of the page.
+  }
+  return id;
 }
 
 /** Independent tabs own independent durable snapshots, including for the same note. */
 export function createDraftRegistry(webId: string, seams: RegistrySeams) {
-  const { storage, now, tabId = getTabId() } = seams;
+  const { storage, now, tabId = getTabId(webId) } = seams;
   const key = `suite.notes.pending-drafts.${webId}`;
   const prefix = `${key}:`;
   const heartbeat = () => {

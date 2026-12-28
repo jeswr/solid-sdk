@@ -24,9 +24,9 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => ({
 }));
 vi.mock("../src/apps/contacts/state/use-usage", () => ({ useUsage: () => ({ record: vi.fn() }) }));
 vi.mock("../src/apps/contacts/components/contact-export", () => ({
-  canShareContact: () => false,
   downloadContacts: () => {},
 }));
+vi.mock("../src/apps/contacts/components/contact-share", () => ({ ContactShare: () => null }));
 vi.mock("../src/apps/contacts/components/contact-profile", () => ({ ContactProfile: () => null }));
 
 import { ContactDetail } from "../src/apps/contacts/components/contact-detail";

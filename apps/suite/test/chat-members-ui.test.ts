@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
 import { ChatModelError } from "../src/apps/chat/lib/model";
@@ -137,6 +138,26 @@ it("keeps the room marked for an access check when removal can't be confirmed", 
   await act(() => undefined);
 });
 
+it("keeps a late member removal notice out of another account", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Team", members: [BOB] });
+  let active = true;
+  mocks.session = { ...(mocks.session as ChatSession), active: () => active };
+  const { toast } = await import("@jeswr/suite-ui");
+  const error = vi.spyOn(toast, "error");
+  const response = Promise.withResolvers<never>();
+  const remove = vi
+    .spyOn(ChatClient.prototype, "removeMembers")
+    .mockReturnValueOnce(response.promise);
+  const { pane } = await details(room.url);
+  await click(buttons(pane(), "Remove")[0] as Element);
+  await click(buttons(dialog() as HTMLElement, "Remove")[0] as Element);
+  expect(remove).toHaveBeenCalledOnce();
+  active = false;
+  await act(() => response.reject({ status: 403 }));
+  expect(error).not.toHaveBeenCalled();
+});
+
 it("says where to look when a folder's sharing still lets in someone removed", async () => {
   const client = setup();
   const room = await client.createRoom({ name: "Team", members: [BOB] });
@@ -173,13 +194,21 @@ it("deletes the reader's own attachment from the Files list after confirmation",
   const error = vi.spyOn(toast, "error");
   const failing = vi
     .spyOn(ChatClient.prototype, "deleteAttachment")
-    .mockRejectedValueOnce(new Error("offline"));
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce({ status: 403 });
   await click(buttons(pane(), "Delete")[0] as Element);
   expect(dialog()?.textContent).toContain("Delete plan.pdf?");
+  expect(dialog()?.textContent).toContain("This can't be undone.");
   await click(buttons(dialog() as HTMLElement, "Delete")[0] as Element);
   await vi.waitFor(() => expect(dialog()).toBeNull());
   expect(error).toHaveBeenCalledWith("Couldn't delete the file. Try again.");
   expect(pane().textContent).toContain("plan.pdf");
+  await click(buttons(pane(), "Delete")[0] as Element);
+  await click(buttons(dialog() as HTMLElement, "Delete")[0] as Element);
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(error).toHaveBeenLastCalledWith("You don't have access");
+  expect(pane().textContent).toContain("plan.pdf");
+  expect(await client.files(room.url)).toContain(mine);
   failing.mockRestore();
   await click(buttons(pane(), "Delete")[0] as Element);
   await click(buttons(dialog() as HTMLElement, "Delete")[0] as Element);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Mail, MessageCircle } from "lucide-react";
 import Link from "next/link";
@@ -38,12 +39,12 @@ export function ContactRecent({
 }) {
   const heading = useId();
   const activity = useRecentActivity(emails, webId);
-  if (!activity || (!activity.emails.length && !activity.chat)) return null;
+  if (!activity || (!activity.emails.length && !activity.chat && !activity.partial)) return null;
   const { chat } = activity;
   return (
     <section className="con-recent" aria-labelledby={heading}>
       <h3 id={heading}>Recent</h3>
-      <ul>
+      <ul hidden={!chat && !activity.emails.length}>
         {chat && (
           <li>
             <Link href={chat.href} prefetch={false}>
@@ -78,9 +79,18 @@ export function ContactRecent({
           </li>
         ))}
       </ul>
-      {activity.emails.length > 0 && (
+      {activity.partial && (
+        <p className="con-recent-meta" role="status">
+          {activity.mailProblem === "forbidden"
+            ? "You don't have access to some mail."
+            : activity.mailProblem === "unavailable"
+              ? "We couldn't check all your mail."
+              : "Only some mail was checked."}
+        </p>
+      )}
+      {(activity.emails.length > 0 || activity.partial) && (
         <Link className="con-recent-more" href={activity.searchHref} prefetch={false}>
-          {activity.partial ? "Search all mail with" : "See all mail with"} {name}
+          Search Mail for {name}
         </Link>
       )}
     </section>

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import { createAccountIdSet } from "@/lib/account-id-set";
 import { blockedListWritten, CHAT_STATE_PREFIX as PREFIX } from "@/lib/chat-blocked";
 import type { ChatClient, KnownRoom } from "../lib/client";
@@ -69,9 +70,25 @@ const MENDED = 1;
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
 
+export const pollDraftKey = (room: string) => `${room}#poll`;
+const isPollDraft = (key: string) => key.endsWith("/#poll");
+
+/** Keep the number of answer boxes and the switch, but only count words at sign-out. */
+function hasDraftText(key: string, text: unknown): boolean {
+  if (typeof text !== "string" || !text.trim()) return false;
+  if (!isPollDraft(key)) return true;
+  try {
+    const { question, rows } = JSON.parse(text) as { question: string; rows: { text: string }[] };
+    return !!question.trim() || rows.some((row) => row.text.trim());
+  } catch {
+    // Count an unrecognised draft rather than risk overlooking someone's words.
+    return true;
+  }
+}
+
 /** Best-effort local intent storage. Identity and room are checked twice on read. */
 export class ChatLocalState {
-  private drafts = new Map<string, string>();
+  private drafts = new Map<string, { text: string; revision?: string }>();
   private draftTimes = new Map<string, number>();
   private marks = new Map<string, AccessMark | undefined>();
   /** People blocked here whom storage would not keep: they stay blocked for this visit. */
@@ -89,7 +106,10 @@ export class ChatLocalState {
   read(kind: Kind, room: string): unknown {
     return this.envelope(kind, room)?.data;
   }
-  private envelope(kind: Kind, room: string): { data: unknown; at?: unknown } | undefined {
+  private envelope(
+    kind: Kind,
+    room: string,
+  ): { data: unknown; at?: unknown; revision?: unknown } | undefined {
     try {
       const raw = localStorage.getItem(keyFor(kind, this.webId, room));
       if (!raw) return undefined;
@@ -101,11 +121,11 @@ export class ChatLocalState {
     }
     return undefined;
   }
-  write(kind: Kind, room: string, data: unknown, at?: number): boolean {
+  write(kind: Kind, room: string, data: unknown, at?: number, revision?: string): boolean {
     try {
       localStorage.setItem(
         keyFor(kind, this.webId, room),
-        JSON.stringify({ v: 1, webId: this.webId, room, data, at }),
+        JSON.stringify({ v: 1, webId: this.webId, room, data, at, revision }),
       );
       return true;
     } catch {
@@ -151,6 +171,7 @@ export class ChatLocalState {
    */
   unsentCount(): number {
     let count = 0;
+    const drafts = new Set<string>();
     try {
       for (let index = 0; index < localStorage.length; index++) {
         const key = String(localStorage.key(index));
@@ -159,15 +180,19 @@ export class ChatLocalState {
           const queued = this.read("outbox", room);
           if (Array.isArray(queued)) count += queued.length;
         } else if (this.ownKey(key, "draft")) {
-          const [, draftRoom] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
-          const draft = typeof draftRoom === "string" ? this.read("draft", draftRoom) : undefined;
-          if (typeof draft === "string" && draft.trim()) count++;
+          const [, room, revision] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
+          if (typeof room !== "string") continue;
+          const words =
+            revision === undefined
+              ? hasDraftText(room, this.read("draft", room))
+              : localStorage.getItem(key) === "1";
+          if (words) drafts.add(room);
         }
       }
     } catch {
       /* Unavailable storage holds nothing. */
     }
-    return count;
+    return count + drafts.size;
   }
   private ownKey(key: string, kind: Kind): boolean {
     if (!key.startsWith(`${PREFIX}${kind}:`)) return false;
@@ -191,11 +216,15 @@ export class ChatLocalState {
     return rooms;
   }
   draft = (room: string): string => {
-    if (!this.drafts.has(room)) {
-      const stored = this.read("draft", room);
-      this.drafts.set(room, typeof stored === "string" ? stored : "");
-    }
-    return this.drafts.get(room) as string;
+    const cached = this.drafts.get(room);
+    if (cached) return cached.text;
+    const stored = this.envelope("draft", room);
+    const text = typeof stored?.data === "string" ? stored.data : "";
+    this.drafts.set(room, {
+      text,
+      ...(typeof stored?.revision === "string" && { revision: stored.revision }),
+    });
+    return text;
   };
   /** When the draft was last written, in this visit or an earlier one; 0 when that isn't known. */
   draftAt(room: string): number {
@@ -206,12 +235,74 @@ export class ChatLocalState {
     return this.draftTimes.get(room) as number;
   }
   setDraft = (room: string, text: string): void => {
+    if (isPollDraft(room)) {
+      void this.savePollDraft(room, text);
+      return;
+    }
     const at = Date.now();
     this.write("draft", room, text, at);
-    this.drafts.set(room, text);
+    this.drafts.set(room, { text });
     this.draftTimes.set(room, at);
     for (const listener of this.listeners) listener();
   };
+  /** Only the storage operation takes the lock. Typing and sending never hold it over a request. */
+  private async withPollLock(key: string, update: () => void): Promise<void> {
+    try {
+      const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+      if (locks) {
+        await locks.request(keyFor("draft", this.webId, key), update);
+        return;
+      }
+    } catch {
+      // Private windows can deny access to the lock manager or to the lock itself.
+    }
+    update();
+  }
+  /** A send adds its retry details only to the draft the sender was looking at. */
+  async savePollDraft(key: string, text: string, sending = false): Promise<string> {
+    const previous = this.drafts.get(key);
+    const revision = crypto.randomUUID();
+    const at = Date.now();
+    this.drafts.set(key, { text, revision });
+    this.draftTimes.set(key, at);
+    // Discard can run in another tab while this edit waits for its lock. Register it
+    // first, under the same draft prefix, without keeping a second copy of the words.
+    const pending = `${PREFIX}draft:${JSON.stringify([this.webId, key, revision])}`;
+    try {
+      localStorage.setItem(pending, hasDraftText(key, text) ? "1" : "0");
+    } catch {
+      // The live draft is still editable when the browser denies storage.
+    }
+    const saved = this.withPollLock(key, () => {
+      try {
+        if (localStorage.getItem(pending) === null) return;
+        localStorage.removeItem(pending);
+      } catch {
+        return;
+      }
+      if (sending) {
+        const current = this.envelope("draft", key);
+        if (current && (current.revision !== previous?.revision || current.data !== previous?.text))
+          return;
+      }
+      this.write("draft", key, text, at, revision);
+    });
+    for (const listener of this.listeners) listener();
+    await saved;
+    return revision;
+  }
+  /** A successful send can clear only its own revision, even if a second tab typed the same words. */
+  async clearSentPoll(key: string, revision: string): Promise<void> {
+    await this.withPollLock(key, () => {
+      if (this.drafts.get(key)?.revision !== revision) return;
+      if (this.envelope("draft", key)?.revision === revision) {
+        this.write("draft", key, "", Date.now());
+      }
+      this.drafts.delete(key);
+      this.draftTimes.delete(key);
+      for (const listener of this.listeners) listener();
+    });
+  }
   /**
    * What still has to be settled about who can open a room this account created: a change to its
    * members started and never confirmed (the recheck failed, the dialog was cancelled, or the tab

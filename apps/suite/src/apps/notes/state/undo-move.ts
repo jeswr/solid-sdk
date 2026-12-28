@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import type { StoredNote } from "../lib/model/store";
@@ -33,9 +34,9 @@ function noteName({ title, body }: StoredNote): string {
 
 /** Say what a move did, with an Undo that puts every note back where it was. */
 export function useMoveWithUndo() {
-  const { move, attempt, mutations } = useNotesContext();
+  const { move, attempt, mutations, session } = useNotesContext();
   const announce = (moved: readonly MovedNote[], action: NoteMove) => {
-    if (!moved.length) return;
+    if (!moved.length || session.active?.() === false) return;
     toast.success(done[action](moved.length, noteName((moved[0] as MovedNote).before)), {
       action: {
         label: "Undo",
@@ -43,7 +44,7 @@ export function useMoveWithUndo() {
           // A retry after a failure must not move the notes that already went back.
           const waiting = [...moved];
           attempt(async () => {
-            while (waiting.length) {
+            while (waiting.length && session.active?.() !== false) {
               const { before, after } = waiting[0] as MovedNote;
               const back = await move(after, inverse[action]);
               waiting.shift();

@@ -37,6 +37,7 @@ import {
 } from "../../src/apps/events/lib/invitations";
 import { changeEmail, invitationEmail } from "../../src/apps/events/lib/links";
 import { readReplyDrafts, replyDraftKey } from "../../src/apps/events/lib/reply-drafts";
+import { forgetReplies } from "../../src/apps/events/lib/reply-session";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { act, click, deferred, h, mount } from "../drive-ui-dom";
 
@@ -738,7 +739,9 @@ it("distinguishes a delivered reply from one the browser could remember", async 
     expect(noteOf(view.host).value).toBe("Only a short visit");
     expect(notices.warning.mock.lastCall?.[0]).toContain("sent");
     expect(notices.warning.mock.lastCall?.[0]).toContain("remember");
-    expect(readAnswers(undefined, event.url).dates.get("2027-01-28")?.response).toBe(no);
+    // It is still known until the page goes, and it is the later answer for every date.
+    expect(readAnswers(undefined, event.url).all?.response).toBe(maybe);
+    expect(readAnswers(undefined, event.url).dates.size).toBe(0);
   } finally {
     full.mockRestore();
   }
@@ -773,7 +776,7 @@ it("does not claim a pending answer, or overwrite what the guest typed while wai
 it.each([
   "closed",
   "edited",
-  "cleared",
+  "signed out on another page",
   "signed out",
 ])("handles the host's late reply after the form was %s, without restoring or losing edits", async (state) => {
   const pending = deferred<Response>();
@@ -802,14 +805,15 @@ it.each([
     const second = await mount(form());
     await typeNote(second.host, "Bringing a piano");
   }
-  if (state === "cleared") sessionStorage.clear();
+  if (state === "signed out on another page") forgetReplies(session.webId);
   if (state === "signed out") active = false;
   await act(async () =>
     pending.resolve(
       new Response(null, { status: 201, headers: { location: `${event.url}/../rsvps/own.ttl` } }),
     ),
   );
-  if (!active) {
+  if (state.startsWith("signed out")) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(onReply).not.toHaveBeenCalled();
     expect(readAnswers(session.webId, event.url).dates.size).toBe(0);
     return;
@@ -817,8 +821,8 @@ it.each([
   await vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(1));
   expect(onReply.mock.lastCall?.[0]).toMatchObject({ onDate: dayDate(day), comment: "Setting up" });
   const answer = readAnswers(session.webId, event.url).dates.get(day);
-  if (state === "closed") expect(answer?.comment).toBe("Setting up");
-  else expect(answer).toBeUndefined();
+  // The host has it, whatever has been typed since.
+  expect(answer?.comment).toBe("Setting up");
   if (state === "edited")
     expect(sessionStorage.getItem(sessionStorage.key(0) as string)).toContain("Bringing a piano");
   else expect(sessionStorage.length).toBe(0);

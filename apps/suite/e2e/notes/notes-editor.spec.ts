@@ -24,8 +24,10 @@ for (const locale of ["ar", "en-GB"])
       const dialog = await openNote(page, "Book club");
       const tools = dialog.getByRole("toolbar", { name: "Note formatting" });
       const first = tools.getByRole("button", { name: "Checklist", exact: true });
-      const next = tools.getByRole("button", { name: "Bullet list", exact: true });
-      const last = tools.locator("button:enabled").last();
+      // A phone has no room for every button, so which one is second differs.
+      const usable = tools.locator('button:enabled:not([aria-disabled="true"])');
+      const next = usable.nth(1);
+      const last = usable.last();
       const rtl = locale === "ar";
       await expect(page.locator("html")).toHaveAttribute("dir", rtl ? "rtl" : "ltr");
       await first.press(rtl ? "ArrowLeft" : "ArrowRight");
@@ -71,20 +73,30 @@ test("sets a reminder, finds it in Reminders, then removes it in the editor", as
   await page.getByRole("button", { name: /^Tomorrow morning/ }).click();
   await expect(card(page, "Water the plants")).toHaveAttribute("aria-busy", "false");
   await expect(card(page, "Water the plants").locator("time")).toBeVisible();
+  await historySettled(page);
   await navigate(page, "Reminders");
   await expect(card(page, "Water the plants")).toBeVisible();
+  await historySettled(page);
   await page.reload();
   const dialog = await openNote(page, "Water the plants");
   await dialog.getByRole("button", { name: "Remind me", exact: true }).click();
   await page.getByRole("button", { name: "Remove reminder", exact: true }).click();
   await expect(dialog.locator("time")).toHaveCount(0);
+  await historySettled(page);
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Notes with reminders appear here", exact: true }),
-  ).toBeVisible();
+  // The empty list can already be visible behind the editor while Close changes the address.
+  const empty = page.getByRole("heading", {
+    name: "Notes with reminders appear here",
+    exact: true,
+  });
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/notes\/reminders\/?$/);
+  await expect(empty).toBeVisible();
   await page.reload();
+  await expect(empty).toBeVisible();
   await expect(card(page, "Water the plants")).toHaveCount(0);
   await navigate(page, "Notes");
+  await expect(card(page, "Water the plants")).toBeVisible();
   await expect(card(page, "Water the plants").locator("time")).toHaveCount(0);
 });
 

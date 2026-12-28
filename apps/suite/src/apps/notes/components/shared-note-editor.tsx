@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { Button, toast } from "@jeswr/suite-ui";
@@ -9,7 +10,7 @@ import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem } from "../editor/checklist";
-import { notesExtensions } from "../editor/extensions";
+import { noteViewExtensions } from "../editor/recordings";
 import { syncBody } from "../editor/sync-body";
 import { noticesFetch } from "../lib/live-note";
 import { createNotesStore, type StoredNote } from "../lib/model/store";
@@ -21,6 +22,7 @@ import { KeptWordsChoice, ownNotes, useRescue } from "./kept-words";
 import { LinkPopover } from "./link-popover";
 import { NoteNews } from "./note-news";
 import { NoteToolbar } from "./note-toolbar";
+import { reviewRecordingName } from "./recording-player";
 import { ReminderChip } from "./reminder-picker";
 
 /** The first wait before a save that failed is tried again; each next one is twice as long. */
@@ -57,7 +59,7 @@ export function SharedNoteEditor({
   );
   const own = useMemo(() => ownNotes(session), [session]);
   const pending = getPendingDrafts(session.webId);
-  const { draft, change, flush, resolve, status, viewOnly, arrival } = useNoteDraft(
+  const { draft, change, restoreBody, flush, resolve, status, viewOnly, arrival } = useNoteDraft(
     note,
     store,
     setNote,
@@ -87,9 +89,10 @@ export function SharedNoteEditor({
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
-      ...notesExtensions(
+      ...noteViewExtensions(
         images ?? ("publicFetch" in session ? session.publicFetch : session.fetch),
         ownerRoot,
+        restoreBody,
       ).map((extension) =>
         extension.name === "taskItem" ? NotesTaskItem.configure(extension.options) : extension,
       ),
@@ -196,6 +199,7 @@ export function SharedNoteEditor({
       />
       {stuck && (
         <KeptWordsChoice
+          denied={gone === "denied" || (!gone && !!viewOnly)}
           busy={rescuing}
           onSave={() =>
             void rescue(async (create) => {
@@ -234,7 +238,14 @@ export function SharedNoteEditor({
         </div>
       </div>
       <p>
-        <Link href="/notes/shared">All notes shared with you</Link>
+        <Link
+          href="/notes/shared"
+          onClick={(event) => {
+            if (reviewRecordingName(editor)) event.preventDefault();
+          }}
+        >
+          All notes shared with you
+        </Link>
       </p>
     </article>
   );

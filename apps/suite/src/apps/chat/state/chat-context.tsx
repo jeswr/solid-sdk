@@ -40,6 +40,8 @@ import {
   blockedUrl,
   ChatModelError,
   formerBlockedUrl,
+  type PollInput,
+  pollText,
   type ReadPreferences,
   type RoomAboutInput,
   roomSettings,
@@ -312,6 +314,8 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const changed = (url: string) => {
+      // Presence changes are handled by the open room. They never change messages or unread counts.
+      if (url.endsWith("/typing.ttl")) return;
       if (url === blockedUrl(session.storageUrl) || url === formerBlockedUrl(session.storageUrl))
         rereadBlocked.current();
       if (
@@ -530,6 +534,7 @@ export function useRoomUpdates(url: string, shown: readonly Message[] | undefine
       client,
       url,
       shown: () => onScreen.current,
+      canReadTyping: (person) => client.typing.canRead(url, person),
       feed,
       changed: () => {
         refreshRoom(url);
@@ -776,7 +781,7 @@ const markAfter = (error: unknown): AccessMark | undefined =>
       }[error.code as string]
     : undefined;
 export function useChatActions() {
-  const { client, local, invalidate } = useChat();
+  const { client, local, invalidate, refreshRoom } = useChat();
   return useMemo(() => {
     /**
      * A change to who is in a room. The room is marked before the first write and kept marked
@@ -868,6 +873,23 @@ export function useChatActions() {
         await client.react(url, subject, emoji);
         invalidate();
       },
+      /** `id` and `at` stay the same when it is tried again, so it is never asked twice. */
+      async sendPoll(url: string, poll: PollInput, { id, at }: { id: string; at: Date }) {
+        await client.send(url, pollText(poll), { id, at, poll });
+        invalidate();
+      },
+      async vote(url: string, subject: string, answers: readonly string[]) {
+        try {
+          await client.vote(url, subject, answers);
+        } finally {
+          // Also after a failure: the poll may have been closed or deleted meanwhile.
+          refreshRoom(url);
+        }
+      },
+      async closePoll(url: string, subject: string) {
+        await client.closePoll(url, subject);
+        refreshRoom(url);
+      },
       async toTask(url: string, subject: string, task: { title: string; due?: Date }) {
         await client.toTask(url, subject, task);
         invalidate();
@@ -901,5 +923,5 @@ export function useChatActions() {
         return room;
       },
     };
-  }, [client, local, invalidate]);
+  }, [client, local, invalidate, refreshRoom]);
 }

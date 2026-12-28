@@ -2,7 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { ChatModelError } from "../src/apps/chat/lib/model";
 import { ChatLocalState } from "../src/apps/chat/state/local-state";
-import { box, reopen, result, room, webId } from "./chat-outbox-helpers";
+import { box, reopen, required, result, room, webId } from "./chat-outbox-helpers";
 
 it("keeps offline sends optimistic, flushes in order, and prunes acknowledged entries", async () => {
   let online = false;
@@ -19,9 +19,9 @@ it("keeps offline sends optimistic, flushes in order, and prunes acknowledged en
   expect(send.mock.calls.map(([, text]) => text)).toEqual(["one", "two"]);
   expect(queue.snapshot().map((item) => item.status)).toEqual([undefined, undefined]);
   expect((await reopen()).pending()).toEqual([]);
-  await queue.acknowledge(new Set([pending[0]!.id]));
+  await queue.acknowledge(new Set([required(pending[0]).id]));
   expect(queue.snapshot()).toHaveLength(1);
-  await queue.discard(pending[1]!.id);
+  await queue.discard(required(pending[1]).id);
   expect(queue.snapshot()).toEqual([]);
 });
 
@@ -42,7 +42,7 @@ it("keeps failed drafts durable until Retry or Discard, preserving the intent ID
   send.mockRejectedValueOnce(new Error("unavailable"));
   const first = box(send, () => true);
   await first.queue.send(room, "Draft");
-  const item = first.queue.snapshot()[0]!;
+  const item = required(first.queue.snapshot()[0]);
   expect(item.status).toBe("failed");
   first.close();
   const restored = box(send, () => true);
@@ -180,10 +180,10 @@ it("keeps a queued reply in its thread through the durable queue and delivers it
   await other.queue.ready;
   expect(other.queue.snapshot()[0]?.inReplyTo).toBe(parent);
   // An intent whose reply target is not a string is refused rather than sent to the room.
-  const good = queue.snapshot()[0]!;
+  const good = required(queue.snapshot()[0]);
   await sdk.enqueue({
     op: "write",
-    url: good.id.split("#")[0]!,
+    url: required(good.id.split("#")[0]),
     body: JSON.stringify({
       webId,
       storageUrl: "https://alice.example/",

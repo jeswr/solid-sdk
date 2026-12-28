@@ -19,6 +19,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { Opening } from "../components/opening";
 import { ensureEventsSample } from "../demo/sample";
+import { sessionGuard } from "../lib/reply-session";
 import { EventsController, explain } from "./controller";
 import { ownCalendar } from "./own-calendar";
 
@@ -32,6 +33,13 @@ export function EventsProvider({
 }) {
   const controller = useMemo(() => {
     const follow = ownCalendar(session);
+    const active = sessionGuard(session);
+    const warn = (message: string) => {
+      if (active()) toast.warning(message);
+    };
+    const fail = (message: string) => {
+      if (active()) toast.error(message);
+    };
     return new EventsController(
       createEventsRepository({
         fetch: session.fetch,
@@ -40,16 +48,14 @@ export function EventsProvider({
         demo: session.mode === "demo",
         factory: DataFactory,
         onAccessRemoved: () =>
-          toast.warning(
+          warn(
             "Other people had access to this draft. Drafts are private, so their access was removed.",
           ),
         onInvalidInvitation: () =>
-          toast.error(
-            "Some events couldn't be read just now, so they may be missing or out of date.",
-          ),
+          fail("Some events couldn't be read just now, so they may be missing or out of date."),
       }),
-      (error) => toast.error(explain(error)),
-      (message) => toast.warning(message),
+      (error) => fail(explain(error)),
+      warn,
       (now, before) => void follow(now, before),
     );
   }, [session]);

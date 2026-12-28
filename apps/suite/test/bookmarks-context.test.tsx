@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
@@ -12,10 +13,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/bookmarks/demo/sample";
 import {
   BookmarksProvider,
+  useBookmarkBin,
   useBookmarkSnapshot,
   useBookmarks,
 } from "../src/apps/bookmarks/state/bookmarks-context";
 import { undoHovered } from "../src/apps/bookmarks/state/undo-window";
+import { BinUnavailableError, createBin } from "../src/lib/bin";
 import { foldersOf } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -36,10 +39,16 @@ vi.mock("../src/lib/pod-reloads", async (original) => {
 vi.mock("../src/apps/bookmarks/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 const notify = vi.hoisted(() => vi.fn());
 const dismiss = vi.hoisted(() => vi.fn());
+const tell = vi.hoisted(() => vi.fn());
+const put = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../src/lib/bin", async (original) => ({
+  ...(await original<typeof import("../src/lib/bin")>()),
+  createBin: vi.fn(() => ({ put })),
+}));
 vi.mock("@jeswr/suite-ui", async () => {
   const React = await import("react");
   return {
-    toast: { error: notify, dismiss },
+    toast: Object.assign(tell, { error: notify, dismiss }),
     ErrorState: ({
       children,
       actions,
@@ -608,4 +617,144 @@ it("ignores initialisation that completes after teardown", async () => {
 
 it("knows whether Undo is under the pointer", () => {
   expect(undoHovered()).toBe(false);
+});
+
+it("puts deleted bookmarks in a private bin, whose changes don't read the library again", async () => {
+  const f = fixture();
+  const bins: unknown[] = [];
+  let remove = () => {};
+  const Deleter = () => {
+    const store = useBookmarks();
+    bins.push(useBookmarkBin());
+    remove = () => {
+      store?.remove(["https://pod.example/one.ttl"], () => {});
+    };
+    return null;
+  };
+  // Leaving Bookmarks carries the deletion out at once.
+  const deleteAndLeave = async (accounts?: unknown) => {
+    const root = createRoot(document.createElement("div"));
+    await act(async () =>
+      root.render(
+        <AccountsContext value={(accounts ?? null) as never}>
+          <BookmarksProvider session={f.session} fallback={fallback}>
+            <Deleter />
+          </BookmarksProvider>
+        </AccountsContext>,
+      ),
+    );
+    const reads = vi.mocked(f.repo.list).mock.calls.length;
+    await act(async () => f.changed("https://pod.example/bookmarks/.trash/one.ttl"));
+    expect(f.repo.list).toHaveBeenCalledTimes(reads);
+    remove();
+    await act(async () => root.unmount());
+    await act(async () => {});
+  };
+  await deleteAndLeave();
+  expect(createBin).toHaveBeenCalledWith({
+    storage: expect.any(Object),
+    folder: "https://pod.example/bookmarks/",
+    now: expect.any(Function),
+    onCleanupDenied: expect.any(Function),
+    secure: expect.any(Function),
+    parse: parseBookmark,
+  });
+  expect(bins.at(-1)).toEqual({ put });
+  await vi.mocked(createBin).mock.calls[0]?.[0].now?.();
+  vi.mocked(createBin).mock.calls[0]?.[0].onCleanupDenied?.();
+  expect(notify).toHaveBeenCalledWith(
+    "You don't have access. Your bookmark is back. We couldn't remove the copy from Recently deleted.",
+  );
+  expect(put).toHaveBeenCalledExactlyOnceWith({ url: "https://pod.example/one.ttl", etag: '"1"' });
+  expect(f.repo.remove).not.toHaveBeenCalled();
+  // Storage that can't keep a bin still deletes, and says that this one can't come back.
+  put.mockRejectedValueOnce(new BinUnavailableError());
+  await deleteAndLeave();
+  expect(f.repo.remove).toHaveBeenCalledOnce();
+  expect(tell).toHaveBeenCalledExactlyOnceWith(
+    "Your pod can't keep deleted bookmarks, so this one was deleted for good.",
+  );
+  // Another account's message is not shown.
+  put.mockRejectedValueOnce(new BinUnavailableError());
+  await deleteAndLeave({ active: {}, getActiveAccount: () => undefined });
+  const earlier = notify.mock.calls.length;
+  vi.mocked(createBin).mock.calls.at(-1)?.[0].onCleanupDenied?.();
+  expect(notify).toHaveBeenCalledTimes(earlier);
+  expect(tell).toHaveBeenCalledOnce();
+  put.mockRejectedValue(new BinUnavailableError());
+  vi.mocked(f.repo.list).mockResolvedValue({
+    items: ["one", "two"].map((id) => ({
+      url: `https://pod.example/${id}.ttl`,
+      etag: '"1"',
+      data: { url: "https://example.org/" },
+    })),
+    skipped: [],
+  });
+  const Both = () => {
+    const store = useBookmarks();
+    remove = () => {
+      store?.remove(["https://pod.example/one.ttl", "https://pod.example/two.ttl"], () => {});
+    };
+    return null;
+  };
+  await act(async () =>
+    f.root.render(
+      <BookmarksProvider session={f.session} fallback={fallback}>
+        <Both />
+      </BookmarksProvider>,
+    ),
+  );
+  remove();
+  await f.close();
+  await act(async () => {});
+  expect(tell).toHaveBeenLastCalledWith(
+    "Your pod can't keep deleted bookmarks, so 2 were deleted for good.",
+  );
+  put.mockReset();
+});
+
+it("stops save and bin notices once the session ends, even before the account list changes", async () => {
+  const f = fixture();
+  let active = true;
+  try {
+    await act(async () =>
+      f.root.render(
+        <BookmarksProvider session={{ ...f.session, active: () => active }} fallback={fallback}>
+          <Probe />
+        </BookmarksProvider>,
+      ),
+    );
+    expect(createBin).toHaveBeenCalledOnce();
+    const update = Promise.withResolvers<never>();
+    vi.mocked(f.repo.update).mockReturnValueOnce(update.promise);
+    await act(async () => f.host.querySelector("button")?.click());
+    expect(f.repo.update).toHaveBeenCalledOnce();
+    active = false;
+    await act(async () => update.reject({ status: 403 }));
+    vi.mocked(createBin).mock.calls[0]?.[0].onCleanupDenied?.();
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+it("tells the opening screen to explain access denied for a 403", async () => {
+  const f = fixture();
+  try {
+    vi.mocked(ensureSample).mockRejectedValueOnce({ status: 403 });
+    await act(async () =>
+      f.root.render(
+        <BookmarksProvider
+          session={f.session}
+          fallback={(_retry, denied) => <p>{denied ? "You don't have access" : "offline"}</p>}
+        >
+          <Probe />
+        </BookmarksProvider>,
+      ),
+    );
+    expect(f.host.textContent).toBe("You don't have access");
+    expect(f.repo.list).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
 });

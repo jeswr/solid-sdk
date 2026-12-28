@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import type { Editor } from "@tiptap/react";
 import { Parser, Store } from "n3";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -10,6 +11,7 @@ import { NoteConflictError, NoteMoveBlockedError } from "../src/apps/notes/lib/m
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { formatDay } from "../src/lib/dates";
 import { encodeRef } from "../src/lib/refs";
+import { setPickerHost } from "../src/shell/pickers/pick";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -96,9 +98,10 @@ vi.mock("@tiptap/react", async (original) => {
   };
 });
 const { getPendingDrafts } = await import("../src/apps/notes/state/draft-registry");
-const captureKey = () =>
-  `notes-capture-draft:${getPendingDrafts("https://pod.example/profile/card#me").tabId}`;
+const webId = "https://pod.example/#me";
+const captureKey = () => `notes-capture-draft:${getPendingDrafts(webId).tabId}`;
 const { CaptureBar } = await import("../src/apps/notes/components/capture-bar");
+const { useRescue } = await import("../src/apps/notes/components/kept-words");
 const { NoteDialog } = await import("../src/apps/notes/components/note-dialog");
 const { NotesGrid } = await import("../src/apps/notes/components/notes-grid");
 const { NoteCard } = await import("../src/apps/notes/components/note-card");
@@ -155,6 +158,9 @@ beforeEach(() => {
   localStorage.clear();
   const save = vi.fn(async (baseline, input) => ({ ...baseline, ...input, etag: '"v2"' }));
   mocks.context = {
+    active: {},
+    archived: {},
+    trashed: {},
     labels: ["A", "B"],
     create: vi.fn(async () => note()),
     store: { save, read: vi.fn(), assertMovable: vi.fn(async () => {}) },
@@ -164,7 +170,7 @@ beforeEach(() => {
     session: {
       fetch: vi.fn(),
       storageUrl: "https://pod.example/",
-      webId: "https://pod.example/#me",
+      webId,
     },
     prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     pin: vi.fn(),
@@ -196,11 +202,17 @@ it("opens the capture bar from the first-run primary action", async () => {
     expect.objectContaining({ title: "My first note" }),
     false,
     "default",
+    [],
+    expect.any(String),
   );
 });
 
-it("retries a failed Notes list instead of presenting it as an empty list", async () => {
-  const resource = { data: undefined, loading: false, error: new Error("Unavailable") };
+it.each([
+  [new TypeError("Failed to fetch"), "unreachable"],
+  [new Error("Unavailable"), "unknown"],
+  [Object.assign(new Error("Refused"), { status: 403 }), "forbidden"],
+] as const)("retries a failed Notes list instead of presenting it as an empty list (%s)", async (error, category) => {
+  const resource = { data: undefined, loading: false, error };
   Object.assign(mocks.context, {
     notes: [],
     active: resource,
@@ -209,7 +221,7 @@ it("retries a failed Notes list instead of presenting it as an empty list", asyn
     prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
   });
   await mount(h(NotesGrid));
-  expect(document.querySelector('[data-category="unreachable"]')).toBeTruthy();
+  expect(document.querySelector(`[data-category="${category}"]`)).toBeTruthy();
   expect(document.querySelector('[data-variant="first-use"]')).toBeNull();
   await click(button("Retry"));
   expect(mocks.context.refresh).toHaveBeenCalledOnce();
@@ -228,6 +240,8 @@ it("submits a nonempty capture on keyboard navigation unmount, once", async () =
     },
     false,
     "default",
+    [],
+    expect.any(String),
   );
 });
 
@@ -244,6 +258,8 @@ it("captures unsupported checklist markers literally when keyboard navigation re
     },
     false,
     "default",
+    [],
+    expect.any(String),
   );
 });
 
@@ -259,7 +275,9 @@ it.each([
   await fill("Note text", raw);
   await ui.unmount();
   await act(() => writing.reject(new Error("Offline")));
-  expect(JSON.parse(localStorage.getItem(captureKey()) as string).body).toBe(raw);
+  const kept = JSON.parse(localStorage.getItem(captureKey()) as string);
+  expect(kept.webId).toBe(webId);
+  expect(kept.body).toBe(raw);
   const reopened = await mount(h(CaptureBar));
   expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Note text"]')?.value).toBe(raw);
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't create");
@@ -316,6 +334,8 @@ it("keeps a failed capture editable, and does not resubmit an unfinished Close o
     { title: "", body: `<p>${line}</p>`, labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   await act(() => first.reject(new Error("Offline")));
   expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Note text"]')?.value).toBe(line);
@@ -328,6 +348,8 @@ it("keeps a failed capture editable, and does not resubmit an unfinished Close o
     { title: "Corrected", body: `<p>${line}</p>`, labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   await ui.unmount();
   expect(create).toHaveBeenCalledTimes(2);
@@ -406,6 +428,7 @@ it.each([
   await fill("Note title", "Still wanted");
   await vi.waitFor(() => expect(document.body.textContent).toContain("deleted or moved"), 3000);
   expect(document.body.textContent).not.toContain("Keep mine");
+  expect(document.body.textContent).toContain("can't be undone");
   await click(button("Close"));
   expect(document.activeElement).toBe(button("Save as a new note"));
   await click(button(choice));
@@ -520,6 +543,24 @@ it("confirms Move to Docs, holds the snapshot read-only during conversion, then 
   expect(mocks.toast.success).not.toHaveBeenCalled();
 });
 
+it("explains which part of a voice note expires after Move to Docs", async () => {
+  const original = {
+    ...note(),
+    body: '<p>Wind</p><img src="https://pod.example/notes/media/wind.webm" alt="Wind (0:12)">',
+  };
+  await mount(h(NoteDialog, { note: original }));
+  await openDocs();
+  expect(document.body.textContent).toContain("You can restore the note from Trash for 30 days.");
+  expect(document.body.textContent).toContain("Docs gets the names and lengths of recordings.");
+  expect(document.body.textContent).toContain(
+    "Unused recordings stay in Notes until you clean them up.",
+  );
+  expect(document.body.textContent).not.toContain("deleted with the note");
+  await click(button("Cancel"));
+  expect(mocks.createDoc).not.toHaveBeenCalled();
+  expect(mocks.context.move).not.toHaveBeenCalled();
+});
+
 it("unlocks the draft when document conversion fails", async () => {
   mocks.createDoc.mockRejectedValue(new Error("Offline"));
   await mount(h(NoteDialog, { note: note() }));
@@ -626,6 +667,7 @@ it.each([
   await fill(field, "First text");
   await act(() => vi.advanceTimersByTimeAsync(200));
   expect(JSON.parse(localStorage.getItem(captureKey()) as string)).toMatchObject({
+    webId,
     title: "Unfinished title",
     ...(list ? { items: [{ text: "First text", checked: false }] } : { body: "First text" }),
   });
@@ -894,6 +936,41 @@ it("opens read-only notes with locked title and body, recovery actions and no wr
   expect((mocks.context.store as { save: unknown }).save).not.toHaveBeenCalled();
 });
 
+it("opens pictures directly at phone widths and keeps the open note when the picker is cancelled", async () => {
+  const before = globalThis.matchMedia;
+  const host = vi.fn();
+  const release = setPickerHost(host);
+  // A wide phone using a mouse has a fine pointer, even in the shell's phone layout.
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...window.matchMedia(query),
+    matches: query.includes("max-width: 767px"),
+  }));
+  try {
+    const ui = await mount(h(NoteDialog, { note: note() }));
+    const input = document.querySelector<HTMLInputElement>(
+      '[aria-label="Choose note image"]',
+    ) as HTMLInputElement;
+    expect(input.accept).toBe("image/*");
+    expect(input.multiple).toBe(false);
+    expect(input.hasAttribute("capture")).toBe(false);
+    const picker = vi.spyOn(input, "click");
+    await fill("Note title", "On the hill");
+    await click(button("Add image"));
+    expect(picker).toHaveBeenCalledOnce();
+    expect(host).not.toHaveBeenCalled();
+    await act(() => input.dispatchEvent(new Event("cancel")));
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Note title"]')?.value).toBe(
+      "On the hill",
+    );
+    expect(mocks.editor?.getText()).toBe("Body");
+    expect(mocks.context.closeNote).not.toHaveBeenCalled();
+    await ui.unmount();
+  } finally {
+    release();
+    vi.stubGlobal("matchMedia", before);
+  }
+});
+
 it("locks the mounted editor on a 403 save and keeps the local text available", async () => {
   const { ResourceWriteError } = await import("../src/apps/docs/lib/model/errors");
   const target = note();
@@ -909,11 +986,19 @@ it("locks the mounted editor on a 403 save and keeps the local text available", 
   expect(document.querySelector<HTMLInputElement>('[aria-label="Note title"]')?.value).toBe(
     "Local work",
   );
+  expect(document.body.textContent).toContain("You don't have access to edit this note");
   const pending = getPendingDrafts((mocks.context.session as { webId: string }).webId);
   await act(() => pending.retry());
   await ui.unmount();
   expect(save).toHaveBeenCalledTimes(1);
   expect(pending.get(target.url)?.draft.title).toBe("Local work");
+});
+
+it("shows a refused save and where the changes are kept after closing the editor", async () => {
+  mocks.context.unsaved = () => "read-only";
+  const ui = await mount(h(NoteCard, { note: note() }));
+  expect(ui.host.textContent).toContain("You don't have access to edit this note");
+  expect(ui.host.textContent).toContain("Your changes are on this device");
 });
 
 it("shows the shared card indicator only for known grants", async () => {
@@ -1007,6 +1092,67 @@ it("empty trash reports refused notes and continues deleting the rest", async ()
   expect(alert?.querySelectorAll("button")).toHaveLength(2);
   await click(alert?.querySelector("button") as HTMLButtonElement);
   expect(mocks.context.openShare).toHaveBeenCalledExactlyOnceWith(shared.url);
+});
+
+it.each([
+  "saved",
+  "failed",
+])("does not announce rescued words after a session change (%s)", async (outcome) => {
+  let active = true;
+  const writing = deferred<void>();
+  function Rescue() {
+    const { rescue } = useRescue({
+      ...(mocks.context.session as Parameters<typeof useRescue>[0]),
+      active: () => active,
+    });
+    return h("button", { onClick: () => void rescue(() => writing.promise) }, "Rescue");
+  }
+  await mount(h(Rescue));
+  await click(button("Rescue"));
+  active = false;
+  await act(() => (outcome === "saved" ? writing.resolve() : writing.reject({ status: 403 })));
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+});
+
+it.each([
+  "saved",
+  "failed",
+])("does not show a deleted title or close the new account's editor after a delayed move (%s)", async (outcome) => {
+  let active = true;
+  Object.assign(mocks.context.session as object, { active: () => active });
+  const moving = deferred<StoredNote>();
+  mocks.context.move = vi.fn().mockReturnValueOnce(moving.promise);
+  const original = note();
+  await mount(h(NoteDialog, { note: original }));
+  await click(button("Delete"));
+  expect(mocks.context.move).toHaveBeenCalledOnce();
+  active = false;
+  await act(() =>
+    outcome === "saved" ? moving.resolve(original) : moving.reject({ status: 403 }),
+  );
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+  expect(mocks.context.closeNote).not.toHaveBeenCalled();
+});
+
+it.each([
+  true,
+  false,
+])("does not offer a document link when the account changed during Copy to Docs (private %s)", async (confirmed) => {
+  let active = true;
+  Object.assign(mocks.context.session as object, { active: () => active });
+  const writing = deferred<StoredDocument>();
+  mocks.createDoc.mockReturnValueOnce(writing.promise);
+  mocks.owner.confirmed = confirmed;
+  await mount(h(NoteDialog, { note: note() }));
+  await openDocs("Copy to Docs");
+  expect(mocks.createDoc).toHaveBeenCalledOnce();
+  active = false;
+  await act(() => writing.resolve(createdDocument()));
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+  expect(mocks.push).not.toHaveBeenCalled();
 });
 
 it.each([

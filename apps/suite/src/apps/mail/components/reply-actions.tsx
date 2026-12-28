@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -14,22 +15,48 @@ import { Ellipsis, Forward, Reply, ReplyAll } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
-import { eventFromMail } from "@/lib/calendar-mail";
+import { MAX_DESCRIPTION } from "@/apps/calendar/state/new-event";
+import { mailDraftLink } from "@/lib/mail-draft";
 import { encodeRef } from "@/lib/refs";
-import { CREATE_PARAM } from "@/shell/lib/registry";
+import { PUBLIC_SUITE_URL } from "@/lib/urls";
 import type { ReplyMode } from "../lib/client";
+import { downloadMessage } from "../state/files";
 import { useContactPage } from "../state/people";
+import { useFileAction } from "./file-action";
 
 /** Where a reply, reply-all or forward of a message is composed. */
 export function replyHref(iri: string, mode: ReplyMode): string {
   return `/mail/compose?reply=${encodeRef(iri)}&mode=${mode}`;
 }
 
-/** What starts a task or an event from a message: its subject, and the way back to it. */
-export function takenFrom(subject: string, thread: string): { title: string; description: string } {
-  const page = new URL(`/mail/t/${encodeRef(thread)}`, window.location.origin);
-  const title = subject === "(No subject)" ? "" : subject;
-  return { title, description: `From this email: ${page}` };
+function conversation(thread: string) {
+  const suite =
+    process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : window.location.origin;
+  return `${suite}/mail/t/${encodeRef(thread)}`;
+}
+
+/** The sender's own words, as many as an event has room for beside the link back. */
+function eventText(text: string, link: string): string {
+  const words = Array.from(text.replace(/\r\n?/g, "\n").trim());
+  const room = MAX_DESCRIPTION - link.length - 2;
+  // Calendar says that only the start is here when it ends like this.
+  const kept = words.length > room ? `${words.slice(0, room - 1).join("")}…` : words.join("");
+  return kept ? `${kept}\n\n${link}` : link;
+}
+
+/** Calendar accepts lists. One sender can suggest at most one guest, never a list of addresses. */
+function eventGuest(address: string | undefined): string | undefined {
+  if (!address) return undefined;
+  if (address.length <= 254 && /^[\w.+!'-]+@[\w-]+(?:\.[\w-]+)+$/.test(address)) return address;
+  if (
+    address.length > 2000 ||
+    !/^https?:\/\//i.test(address) ||
+    /[\s\p{Cc}\\?,;]/u.test(address) ||
+    !URL.canParse(address)
+  )
+    return undefined;
+  const url = new URL(address);
+  return url.username || url.password ? undefined : url.href;
 }
 
 /**
@@ -42,34 +69,53 @@ export function ReplyActions({
   others,
   sender,
   subject,
-  message,
+  text = "",
   thread,
   details,
+  original,
+  onPrint,
 }: {
   iri: string;
   others: number;
   sender?: { name: string; address?: string } | undefined;
   subject: string;
-  message: { owner: string; body: () => string };
+  /** Plain text without quoted history or a signature. */
+  text?: string;
   /** The conversation it is in. */
   thread: string;
   details: ReactNode;
+  /** Where the message is kept as it arrived, when it is. */
+  original?: string | undefined;
+  /** Prints the conversation. */
+  onPrint?: (() => void) | undefined;
 }) {
   const router = useRouter();
+  const { client, session, run } = useFileAction();
+  const download = (url: string) => run((_signal, check) => downloadMessage(client, url, check));
   const [shown, setShown] = useState(false);
   const email = sender?.address ?? sender?.name;
   const known = email?.includes("@") ? email : undefined;
   const [open, setOpen] = useState(false);
   const contact = useContactPage(known, open);
-  const task = () => {
-    const { title, description } = takenFrom(subject, thread);
+  const title = subject === "(No subject)" ? "" : subject;
+  const startTask = () => {
     router.push(
-      `/tasks/inbox?${new URLSearchParams({ [CREATE_PARAM]: "task", title, description })}`,
+      mailDraftLink(session, { title, description: `From this email: ${conversation(thread)}` }),
     );
   };
-  const event = () => {
-    const { title, description } = takenFrom(subject, thread);
-    router.push(eventFromMail(message.owner, title, description, message.body(), known));
+  const startEvent = () => {
+    const name = title
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^(?:(?:re|fwd?)\s*:\s*)+/i, "");
+    const people = eventGuest(email);
+    router.push(
+      mailDraftLink(session, {
+        name: Array.from(name).slice(0, 500).join(""),
+        description: eventText(text, `Open the email: ${conversation(thread)}`),
+        ...(people && { people }),
+      }),
+    );
   };
   return (
     <>
@@ -107,8 +153,8 @@ export function ReplyActions({
             <DropdownMenuItem onSelect={() => setShown(!shown)}>
               {shown ? "Hide details" : "Show details"}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={task}>Add to Tasks</DropdownMenuItem>
-            <DropdownMenuItem onSelect={event}>Create event</DropdownMenuItem>
+            <DropdownMenuItem onSelect={startTask}>Add to Tasks</DropdownMenuItem>
+            <DropdownMenuItem onSelect={startEvent}>Create event</DropdownMenuItem>
             {known && (
               <>
                 {contact ? (
@@ -138,6 +184,12 @@ export function ReplyActions({
                 </DropdownMenuItem>
               </>
             )}
+            {original && (
+              <DropdownMenuItem onSelect={() => void download(original)}>
+                Download message
+              </DropdownMenuItem>
+            )}
+            {onPrint && <DropdownMenuItem onSelect={onPrint}>Print conversation</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

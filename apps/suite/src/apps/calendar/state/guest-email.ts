@@ -1,28 +1,33 @@
 // AUTHORED-BY GPT-6.3 Astra
-import { key, mailbox } from "@/apps/mail/lib/compose/validation";
+// AUTHORED-BY Claude Opus 5.6
 import type { CalendarEvent } from "../lib/model";
+import { guestEmail } from "./new-event";
 import { eventDateRange, recurrenceSummary } from "./view";
 
-export class GuestError extends Error {}
-
-/** Calendar events have no email-address field. Keep recipients out of the event,
- * even for calendars that are private today. */
-export function guestAddresses(value: string): string[] {
-  if (!value.trim()) return [];
-  const people = new Map<string, string>();
-  for (const part of value.split(",")) {
-    const address = part.trim();
-    try {
-      mailbox(address);
-    } catch {
-      throw new GuestError("Enter an email address for each guest.");
-    }
-    people.set(key(address), address);
-  }
-  return [...people.values()];
+/** An invitation that the person looks over here and then sends in their own mail app. */
+export interface EmailDraft {
+  label: string;
+  recipients: string;
+  /** Guests get a link to reply. Without it they only get the title, time and place. */
+  link: boolean;
+  /** Open the person's mail app or explain which addresses need checking. */
+  open(recipients: string): string | undefined;
 }
 
-/** A draft in the person's email app. Only the public details go with it.
+/** Each address once, in the order typed, or what is wrong with them. */
+export function emailRecipients(value: string, most: number): string[] | string {
+  const addresses = value.split(/[,\n]\s*/);
+  if (addresses.length > most) return `Invite up to ${most} people at a time.`;
+  const to = new Map<string, string>();
+  for (const address of addresses) {
+    const email = guestEmail(address);
+    if (!email) return "Check the email addresses. Separate them with commas.";
+    to.set(email.toLowerCase(), email);
+  }
+  return [...to.values()];
+}
+
+/** A draft in the person's email app. Only the title, time and place go with it.
  * The time shown by eventDateRange is always in this device's time zone. */
 export function guestInvitation(event: CalendarEvent, addresses: readonly string[]): string {
   const subject = `Invitation: ${event.name.replace(/\s+/g, " ")}`;

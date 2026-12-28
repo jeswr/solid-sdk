@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, expect, it, vi } from "vitest";
@@ -254,4 +255,29 @@ it("keeps the drafts of a storage the account left, and never mixes them with th
     (url) => url === alice.storageUrl,
   );
   expect(beside.getStranded()).toEqual([]);
+});
+
+it("allows a failed draft write to be retried when space is available", () => {
+  const written = storage();
+  let full = true;
+  const drafts = createJournalDrafts(
+    () => ({
+      ...written,
+      setItem(key: string, value: string) {
+        if (full) throw new Error("Full");
+        written.setItem(key, value);
+      },
+    }),
+    alice,
+  );
+  expect(drafts.put(draft("one"))).toBe(false);
+  expect(drafts.put(draft("one", 2))).toBe(false);
+  expect(drafts.put(draft("two"))).toBe(false);
+  expect(drafts.put(draft("three"))).toBe(false);
+  expect(drafts.stored("one")).toBeUndefined();
+  full = false;
+  expect(drafts.put(draft("one", 3))).toBe(true);
+  expect(drafts.stored("one")).toEqual(draft("one", 3));
+  drafts.remove("two");
+  expect(drafts.stored("one")).toEqual(draft("one", 3));
 });

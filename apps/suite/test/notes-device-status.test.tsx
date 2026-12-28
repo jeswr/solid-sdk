@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "./drive-ui-dom";
 
@@ -58,6 +59,24 @@ it("says when it shows the device copy and how many captures wait", async () => 
   );
   expect(ui.host.textContent).toContain("2 notes are saved on this device");
   expect(ui.host.textContent).not.toContain("Showing the copy");
+});
+
+it("distinguishes refused notes and changes without showing raw errors", async () => {
+  const error = "You don't have access.";
+  const ui = await mount(
+    h(NotesDeviceStatus, {
+      queued: [
+        { id: "new", input: { title: "New note" }, error },
+        { id: "other", input: { title: "Plan" }, error: "raw" },
+      ],
+      changes: [{ id: "old", title: "Old note", error }],
+      onRetry: vi.fn(),
+      onDiscard: vi.fn(),
+    }),
+  );
+  expect(ui.host.textContent).toContain(`New note ${error}`);
+  expect(ui.host.textContent).toContain(`Old note ${error}`);
+  expect(ui.host.textContent).not.toContain("raw");
 });
 
 it("offers to retry or discard captures that couldn't be added", async () => {

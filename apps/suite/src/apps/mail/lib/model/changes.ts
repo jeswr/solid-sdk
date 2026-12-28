@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { createConcurrentMapper } from "@/lib/parallel";
 import { isAppDraft } from "./drafts.js";
 import { type LoadedMail, MailError, type MailStore } from "./io.js";
@@ -24,6 +25,8 @@ const REQUESTS = 12;
 export interface MessageChange {
   /** Keep it in exactly these places. */
   places?: readonly Place[];
+  /** Undo a move only while the message is still where that move put it. */
+  ifPlaces?: readonly Place[];
   read?: boolean;
   /** Folders to add it to (true) or take it out of (false): labels and Starred. */
   folders?: Readonly<Record<string, boolean>>;
@@ -71,12 +74,12 @@ export class Failures {
 export async function changeDocument(
   store: MailStore,
   url: string,
-  change: (loaded: LoadedMail) => boolean,
+  change: (loaded: LoadedMail) => boolean | Promise<boolean>,
   create = false,
 ): Promise<void> {
   let loaded = await store.recall(url, create);
   for (let attempt = 1; ; attempt++) {
-    if (!change(loaded)) {
+    if (!(await change(loaded))) {
       if (attempt > 1) return;
     } else {
       try {
@@ -96,15 +99,17 @@ export function changeList(
   folder: string,
   iris: Iterable<string>,
   on: boolean,
+  confirm?: (changing: string[]) => Promise<string[]>,
 ): Promise<void> {
   const title = Object.keys(TITLES).find((key) => systemFolder(root, key) === folder);
   return changeDocument(
     store,
     documentOf(folder),
-    ({ mailbox }) => {
+    async ({ mailbox }) => {
       let found = mailbox.findFolder(folder);
       const listed = new Set(found?.messageIris);
-      const changing = [...iris].filter((iri) => listed.has(iri) !== on);
+      const wanted = [...iris].filter((iri) => listed.has(iri) !== on);
+      const changing = confirm ? await confirm(wanted) : wanted;
       if (!changing.length) return false;
       if (!found) {
         // A label that is gone stays gone.
@@ -182,8 +187,13 @@ export async function changeMessages(
   const failures = new Failures();
   const each = createConcurrentMapper(REQUESTS);
   const iris = [...changes.keys()];
-  const waiting = () => iris.filter((iri) => !failures.has(iri));
   const plans = new Map<string, Plan>();
+  const left = new Map(iris.map((iri) => [iri, new Set<string>()]));
+  const waiting = () => iris.filter((iri) => plans.has(iri) && !failures.has(iri));
+  const matches = (message: Message, places: readonly Place[]) =>
+    PLACES.every(
+      (place) => message.folderIris.has(systemFolder(root, place)) === places.includes(place),
+    );
   const planned = (iri: string) => plans.get(iri) as Plan;
   const find = ({ mailbox }: LoadedMail, iri: string): Message => {
     const message = mailbox.findMessage(iri);
@@ -192,8 +202,18 @@ export async function changeMessages(
   };
   await each(iris, (iri) =>
     failures.during([iri], async () => {
+      const change = changes.get(iri) as MessageChange;
+      // Check before joining a folder, even if the other device didn't notify this tab.
+      if (change.ifPlaces) store.changed(documentOf(iri));
       const message = find(await store.recall(documentOf(iri)), iri);
-      plans.set(iri, planFor(root, message, changes.get(iri) as MessageChange));
+      if (!change.ifPlaces || matches(message, change.ifPlaces)) {
+        plans.set(iri, planFor(root, message, change));
+      } else if (change.places && matches(message, change.places)) {
+        // The original move may have added a listing but failed to save the message.
+        // Keep its placement and tidy only a stray listing left by that move.
+        plans.set(iri, planFor(root, message, {}));
+        left.set(iri, new Set(change.ifPlaces.map((place) => systemFolder(root, place))));
+      }
     }),
   );
   await each(
@@ -201,16 +221,36 @@ export async function changeMessages(
     ([folder, joining]) =>
       failures.during(joining, () => changeList(store, root, folder, joining, true)),
   );
-  const left = new Map(iris.map((iri) => [iri, new Set<string>()]));
   await each(waiting(), (iri) =>
     failures.during([iri], async () => {
       const { on, off, read } = planned(iri);
       if (!on.size && !off.size && read === undefined) return;
-      await changeDocument(store, documentOf(iri), (loaded) =>
-        apply(find(loaded, iri), planned(iri), at, left.get(iri) as Set<string>),
-      );
+      const from = left.get(iri) as Set<string>;
+      const { ifPlaces } = changes.get(iri) as MessageChange;
+      await changeDocument(store, documentOf(iri), (loaded) => {
+        const message = find(loaded, iri);
+        from.clear();
+        if (ifPlaces && !matches(message, ifPlaces)) {
+          // Another writer won the conditional save. Only take back our provisional
+          // listings, and leave any folder the new message actually uses alone.
+          plans.set(iri, planFor(root, message, {}));
+          for (const folder of on) if (!message.folderIris.has(folder)) from.add(folder);
+          return false;
+        }
+        return apply(message, planned(iri), at, from);
+      });
     }),
   );
+  // A later move can win while the folder itself is being saved. Recheck its membership
+  // on every attempt, using a separate queue from the folder operations that await these reads.
+  const recheck = createConcurrentMapper(REQUESTS);
+  const confirm = (folder: string) => async (changing: string[]) => {
+    const allowed = await recheck(changing, async (iri) => {
+      if (!changes.get(iri)?.ifPlaces) return true;
+      return !find(await store.load(documentOf(iri)), iri).folderIris.has(folder);
+    });
+    return changing.filter((_, index) => allowed[index]);
+  };
   await each(
     byFolder(waiting(), (iri) => {
       // With nothing to take off the message, an interrupted move may still have left it listed.
@@ -218,7 +258,9 @@ export async function changeMessages(
       return from.size ? from : planned(iri).off;
     }),
     ([folder, leaving]) =>
-      failures.during(leaving, () => changeList(store, root, folder, leaving, false)),
+      failures.during(leaving, () =>
+        changeList(store, root, folder, leaving, false, confirm(folder)),
+      ),
   );
   return failures.of(iris);
 }

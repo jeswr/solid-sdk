@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { extractMediaType, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { containedResources } from "@jeswr/ldp-container";
@@ -16,7 +17,7 @@ import { MailboxDataset } from "./mailbox.js";
 import { serialiseToTurtle } from "./serialise.js";
 import { TypeIndexDataset } from "./typeIndex.js";
 
-export { parseMailbox };
+export { failure as mailHttpError, parseMailbox };
 
 /**
  * Message documents carry whole decoded bodies as literals, which can exceed fetch-rdf's default
@@ -162,10 +163,11 @@ export class MailStore {
     return { mailbox, url, etag: document.etag, exists: true };
   }
   /** The triples of a document, for joining many of them into one dataset. */
-  async quads(url: string): Promise<Iterable<Quad>> {
-    if (!this.kept) return (await this.load(url)).mailbox;
-    const found = await this.recalled(url, false);
-    return Array.isArray(found) ? found[0].quads : found.mailbox;
+  async quads(url: string, versions?: Map<string, string | null>): Promise<Iterable<Quad>> {
+    const found = this.kept ? await this.recalled(url, false) : await this.load(url);
+    const document = Array.isArray(found) ? found[0] : found;
+    versions?.set(url, document.etag);
+    return "quads" in document ? document.quads : document.mailbox;
   }
   /** The kept document, or a fresh one that can't be kept: absent, or stored under another name. */
   private async recalled(url: string, create: boolean): Promise<LoadedMail | [KeptDocument]> {
@@ -250,7 +252,9 @@ export class MailStore {
   private async read(url: string): Promise<LoadedMail> {
     try {
       const result = await fetchRdf(url, {
-        fetch: this.fetch,
+        // A load may be checking the version after a file read or a lost write response.
+        // Leave reuse to recall(), which explicitly chooses when a kept document is safe.
+        fetch: (input, init) => this.fetch(input, { ...init, cache: "no-store" }),
         maxTermLength: MAIL_MAX_TERM_LENGTH,
       });
       return {

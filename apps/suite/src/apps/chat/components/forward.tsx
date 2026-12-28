@@ -1,6 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-/** Passing a message on to other conversations, and the mark on a message that was. */
 import {
   Button,
   Checkbox,
@@ -13,12 +12,13 @@ import {
   Input,
   Label,
   LoadingSkeleton,
-  toast,
 } from "@jeswr/suite-ui";
 import { Forward } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 import { boundedBlob } from "@/apps/drive/lib/preview/image-resolver";
 import { encodeRef } from "@/lib/refs";
+/** Passing a message on to other conversations, and the mark on a message that was. */
+import { sessionToast } from "@/lib/session/session-toast";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type ChatClient, type Message, type Room, roomTitle } from "../lib/client";
 import { ChatModelError, MAX_ATTACHMENT_BYTES } from "../lib/model";
@@ -117,7 +117,8 @@ export function ForwardDialog({
   back: () => HTMLElement | undefined;
   onClose: () => void;
 }) {
-  const { client, send } = useChat();
+  const { client, send, session } = useChat();
+  const notify = sessionToast(session);
   const { targets, failed, retry, nameOf } = useTargets();
   const offline = useConnectionState() !== "online";
   const id = useId();
@@ -177,7 +178,7 @@ export function ForwardDialog({
     const sent = chosen.filter((url) => !missed.includes(url));
     const [first] = sent;
     if (first !== undefined)
-      toast.success(
+      notify.success(
         sent.length === 1
           ? `Forwarded to ${names(sent)}`
           : `Forwarded to ${sent.length} conversations`,

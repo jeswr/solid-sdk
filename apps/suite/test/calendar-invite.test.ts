@@ -1,10 +1,12 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it } from "vitest";
-import { guestAddresses, guestInvitation } from "../src/apps/calendar/state/guest-email";
+import { emailRecipients, guestInvitation } from "../src/apps/calendar/state/guest-email";
 import { inviteHref, inviteNote } from "../src/apps/calendar/state/invite";
 import type { CalendarInfo } from "../src/apps/calendar/state/view";
 import { readNewEvent } from "../src/apps/events/lib/links";
+import { encodeRef } from "../src/lib/refs";
 
 const storage = "https://pod.example/";
 const own = {};
@@ -16,18 +18,20 @@ const start = new Date("2027-01-04T18:00Z");
 
 describe("email invitations from Calendar", () => {
   it("accepts a comma-separated list, and keeps its order without duplicates", () => {
-    expect(guestAddresses("  ")).toEqual([]);
-    expect(guestAddresses(" Jo+walk@example.org, pat@example.org, Jo+walk@example.org ")).toEqual([
-      "Jo+walk@example.org",
-      "pat@example.org",
-    ]);
+    expect(
+      emailRecipients(" Jo+walk@example.org, pat@example.org,\nJo+walk@example.org ", 50),
+    ).toEqual(["Jo+walk@example.org", "pat@example.org"]);
+    expect(emailRecipients("a@example.org,b@example.org", 1)).toBe(
+      "Invite up to 1 people at a time.",
+    );
   });
   it.each([
+    "  ",
     "alice@",
     "a@b.com, other",
     "a@b.com\r\nBcc:bad@example.org",
-  ])("explains incomplete addresses before saving (%s)", (value) => {
-    expect(() => guestAddresses(value)).toThrow(/email address/);
+  ])("explains incomplete addresses before opening the draft (%s)", (value) => {
+    expect(emailRecipients(value, 50)).toMatch(/email address/);
   });
   it("leaves sending to the person, without exposing guests to each other or mailing notes", () => {
     const event = {
@@ -60,6 +64,28 @@ describe("email invitations from Calendar", () => {
 });
 
 describe("inviting people to an event", () => {
+  it("goes straight to Guests on a saved appointment without putting its contents in the address", () => {
+    const event = { name: "Tea", start, location: "Café", description: "Private note" };
+    const saved = { url: `${storage}calendar/work/visit.ttl`, back: "/calendar/day?d=2027-01-04" };
+    const target = new URL(inviteHref(event, own, storage, saved) as string, storage);
+    expect(target.pathname).toBe(`/calendar/e/${encodeRef(saved.url)}`);
+    expect(Object.fromEntries(target.searchParams)).toEqual({
+      occurrence: start.toISOString(),
+      return: saved.back,
+      focus: "guests",
+    });
+    for (const separate of [
+      { ...event, start: "2027-01-04" },
+      { ...event, recurrence: { frequency: "WEEKLY" as const } },
+    ])
+      expect(inviteHref(separate, own, storage, saved)).toMatch(/^\/events\?new=1/);
+    expect(
+      inviteHref(event, own, storage, {
+        ...saved,
+        url: `${storage}calendar/work/from-${"a".repeat(40)}.ttl`,
+      }),
+    ).toMatch(/^\/events\?new=1/);
+  });
   it("fills in the form of Events, which reads the same details back", () => {
     const query = fields(
       inviteHref(

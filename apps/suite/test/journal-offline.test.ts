@@ -111,6 +111,11 @@ it("shows the waiting entry and photo again without making an access change or d
   await expect(cold.makePrivate()).rejects.toThrow("Reconnect");
   await expect(cold.remove(original)).rejects.toThrow("Reconnect");
   await expect(cold.remove(entry)).rejects.toThrow("Wait");
+  // Recently deleted moves an entry itself, so it must meet the same refusals.
+  const move = vi.fn(async () => {});
+  await expect(cold.moveAway(original, move)).rejects.toThrow("Reconnect");
+  await expect(cold.moveAway(entry, move)).rejects.toThrow("Wait");
+  expect(move).not.toHaveBeenCalled();
   await expect(cold.attach(photo)).rejects.toThrow("Reconnect");
   expect(fetch).not.toHaveBeenCalled();
   expect(queue.pending()).toHaveLength(1);

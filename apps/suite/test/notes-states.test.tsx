@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "./drive-ui-dom";
 
@@ -46,6 +47,40 @@ it("retries a load failure and changes its explanation when offline", async () =
   expect(ui.host.querySelector('[role="alert"]')?.getAttribute("data-category")).toBe("offline");
   await click(ui.host.querySelector("button") as HTMLButtonElement);
   expect(retry).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [403, "forbidden", "You don't have access to this", "who can open the notes folder"],
+  [401, "forbidden", "You don't have access to this", "switch to the account that owns it"],
+  [500, "unknown", "Something went wrong", "Your storage has a problem"],
+  [429, "unknown", "Something went wrong", "Your storage has a problem"],
+] as const)("names what a storage answered with %i, which is no lost connection", async (status, category, title, says) => {
+  const retry = vi.fn();
+  const error = new RdfFetchError("Refused", { status });
+  const ui = await mount(h(NotesLoadError, { error, retry }));
+  const alert = ui.host.querySelector('[role="alert"]');
+  expect(alert?.getAttribute("data-category")).toBe(category);
+  expect(alert?.querySelector("h2")?.textContent).toBe(title);
+  expect(alert?.textContent).toContain(says);
+  expect(alert?.textContent).not.toContain("Can't reach");
+  expect(alert?.querySelector("a")?.getAttribute("href")).toBe(
+    category === "forbidden" ? "/permissions" : undefined,
+  );
+  await click(ui.host.querySelector("button") as HTMLButtonElement);
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+it("says that the storage can't be reached only when it gave no answer", async () => {
+  const retry = vi.fn();
+  const silent = new RdfFetchError("Failed", { cause: new TypeError("Failed to fetch") });
+  const ui = await mount(h(NotesLoadError, { error: silent, retry }));
+  const category = () => ui.host.querySelector('[role="alert"]')?.getAttribute("data-category");
+  expect(category()).toBe("unreachable");
+  // A mistake of our own is neither a refusal nor a lost connection.
+  await ui.render(h(NotesLoadError, { error: new Error("Oops"), retry }));
+  expect(category()).toBe("unknown");
+  await click(ui.host.querySelector("button") as HTMLButtonElement);
+  expect(retry).toHaveBeenCalledOnce();
 });
 
 it("says when notes are left out, and reads them again", async () => {

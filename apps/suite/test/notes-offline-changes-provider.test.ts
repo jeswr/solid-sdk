@@ -93,8 +93,8 @@ function fixture() {
         release();
       };
     },
-    async mount() {
-      const ui = await mount(h(NotesProvider, { session, children: h(Harness) }));
+    async mount(shown = session) {
+      const ui = await mount(h(NotesProvider, { session: shown, children: h(Harness) }));
       await vi.waitFor(() => expect(value.active.loading).toBe(false));
       return ui;
     },
@@ -568,4 +568,42 @@ it("keeps both notes and the pending change if the interrupted copy changed", as
   expect(await store.list("archived")).toEqual([
     expect.objectContaining({ body: "<p>Changed elsewhere</p>", labels: [] }),
   ]);
+});
+
+it("a queued move survives a DELETE that finishes after its 504, and is made on the next try", async () => {
+  const s = fixture();
+  const reach = s.session.fetch;
+  let late: (() => Promise<Response>) | undefined;
+  const session: PodSession = {
+    ...s.session,
+    fetch: async (input, init) => {
+      if (init?.method === "DELETE" && !late) {
+        late = () => reach(input, init);
+        return new Response(null, { status: 504 });
+      }
+      return reach(input, init);
+    },
+  };
+  await s.mount(session);
+  await act(async () => {
+    await s.value.create({ title: "Recipe", body: "<p>Only copy</p>" }, false, "default");
+  });
+  const source = titled(s, "Recipe");
+  if (!source) throw new Error("Missing note");
+  await goOffline();
+  await act(async () => s.value.offlineChanges.queue([source], { type: "archive" }));
+  await goOnline();
+  await vi.waitFor(() => expect(s.value.offlineChanges.changes[0]?.error).toBeDefined());
+  expect((await late?.())?.status).toBe(412);
+  const store = createNotesStore({ fetch: reach, podRoot: POD, webId: WEBID });
+  const kept = await store.read(source.url);
+  expect(kept).toMatchObject({ body: source.body });
+  // The entry follows the new version, so the pod's note doesn't count as changed elsewhere.
+  expect(listNoteChanges(localStorage, WEBID)).toMatchObject([{ etag: kept?.etag }]);
+  await act(async () => {
+    await s.value.offlineChanges.retry();
+  });
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+  expect(await store.list("active")).toEqual([]);
+  expect(await store.list("archived")).toMatchObject([{ body: source.body }]);
 });

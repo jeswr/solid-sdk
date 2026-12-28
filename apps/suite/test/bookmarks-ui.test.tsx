@@ -1,15 +1,19 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { act, type ReactNode } from "react";
+import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BookmarksApp } from "../src/apps/bookmarks/components/bookmarks-app";
+import type { DeletedBookmark } from "../src/apps/bookmarks/state/bin-store";
 import type { LibrarySnapshot } from "../src/apps/bookmarks/state/library-store";
+import { BinMovePendingError } from "../src/lib/bin";
 import { useHandFile } from "../src/lib/handed-file";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
+import { WebKeyboard } from "../src/shell/phone/keyboard";
 
 let snapshot: LibrarySnapshot;
 const retryImport = vi.hoisted(() => vi.fn());
@@ -21,6 +25,15 @@ const store = vi.hoisted(() => ({
   remove: vi.fn(() => () => {}),
   settled: vi.fn(async () => {}),
   importBookmarks: vi.fn(async () => {}),
+  reload: vi.fn(async () => {}),
+}));
+const bin = vi.hoisted(() => ({
+  folder: "https://me.example/bookmarks/.trash/",
+  available: true,
+  put: vi.fn(),
+  list: vi.fn(),
+  restore: vi.fn(async () => ""),
+  remove: vi.fn(async (item: DeletedBookmark): Promise<DeletedBookmark | "gone"> => item),
 }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -33,17 +46,23 @@ vi.mock("../src/apps/bookmarks/state/bookmarks-context", () => ({
   BookmarksProvider: ({ children }: { children: ReactNode }) => children,
   useBookmarkSnapshot: () => snapshot,
   useBookmarks: () => ({ ...store, retryImport, getSnapshot: () => snapshot }),
+  useBookmarkBin: () => bin,
 }));
+let signedIn = true;
 vi.mock("../src/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
   usePodSessionState: () => ({
     status: "ready",
-    session: { webId: "https://me.example/#i", storageUrl: "https://me.example/" },
+    session: {
+      webId: "https://me.example/#i",
+      storageUrl: "https://me.example/",
+      active: () => signedIn,
+    },
   }),
 }));
 vi.mock("../src/shell/app-frame", () => ({
   AppSessionGuard: ({ children }: { children: ReactNode }) => children,
-  AppHeading: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
+  AppHeading: (props: ComponentProps<"h1">) => <h1 {...props} />,
   AppFrame: ({ children, sidebar, search }: FrameProps) => (
     <div>
       <button type="button" onClick={() => search.onSubmit(searched)}>
@@ -70,6 +89,8 @@ const searchFor = (words: string) => {
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  signedIn = true;
+  bin.available = true;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {} }));
   snapshot = {
@@ -699,11 +720,28 @@ const reply = () => {
 };
 const input = (id: string) => document.querySelector<HTMLInputElement>(id) as HTMLInputElement;
 
+it("warns at the first Undo when this pod can't keep deleted bookmarks", async () => {
+  bin.available = false;
+  await render();
+  await rowAction("First", "Delete");
+  const options = toast.mock.lastCall?.[1];
+  expect(options.description).toContain("can't be undone");
+  expect(options.description).not.toContain("30 days");
+  expect(options.action.label).toBe("Undo");
+  await click(link("Recently deleted"));
+  expect(host.textContent).toContain("Your pod has no bin");
+  expect(host.textContent).not.toContain("30 days");
+  expect(bin.list).not.toHaveBeenCalled();
+});
+
 it("deletes at once, names the bookmark, and warns if the page closes before it is done", async () => {
   await render();
   await rowAction("First", "Delete");
   expect(store.remove).toHaveBeenCalledWith(["one"], expect.any(Function), expect.any(Function));
-  expect(toast).toHaveBeenLastCalledWith("Deleted 'First'", expect.anything());
+  expect(toast).toHaveBeenLastCalledWith(
+    "Deleted 'First'",
+    expect.objectContaining({ description: "It stays in Recently deleted for 30 days." }),
+  );
   snapshot = { ...snapshot, saving: 1 };
   await render();
   const leave = new Event("beforeunload", { cancelable: true });
@@ -1282,4 +1320,209 @@ it("says how long ago a recent bookmark was saved, with the day at hand", async 
     times[1]?.getAttribute("title"),
   ]);
   expect(times[0]?.getAttribute("title")).toMatch(/\d{4}/);
+});
+
+const inBin = (name: string, days: number) => ({
+  url: `${bin.folder}${name}.ttl`,
+  etag: '"1"',
+  original: `https://me.example/bookmarks/${name}.ttl`,
+  deletedAt: new Date(Date.now() - days * 86_400_000),
+  data: { url: `https://${name}.example/`, title: name },
+});
+const inBinTitles = () => [...host.querySelectorAll(".bkm-deleted h2")].map((n) => n.textContent);
+it("lists what was deleted, restores one, deletes one for good and keeps the focus in the list", async () => {
+  bin.list.mockResolvedValue({
+    items: [inBin("a", 0), inBin("b", 3), inBin("c", 4), inBin("old", 31)],
+    unreadable: 1,
+  });
+  await render();
+  await click(link("Recently deleted"));
+  expect(location.search).toBe("?view=deleted");
+  expect(inBinTitles()).toEqual(["a", "b", "c"]);
+  expect(host.textContent).toContain("Deleted 3 days ago, deleted for good in 27 days");
+  expect(host.textContent).toContain("1 deleted item couldn't be read");
+  expect(bin.remove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ etag: '"1"' }));
+  // The library, with its search, counts and selection, is not on screen.
+  expect(host.querySelector(".bkm-quick")?.closest("[hidden]")).not.toBeNull();
+  await click(button("Restore a"));
+  expect(bin.restore).toHaveBeenCalledOnce();
+  expect(store.reload).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(button("Restore b"));
+  expect(host.querySelector(".bkm-deleted-status")?.textContent).toBe("Restored 'a'.");
+  await click(button("Delete for good: c"));
+  expect(document.querySelector("[role=alertdialog]")?.textContent).toContain(
+    "Delete 'c' for good?",
+  );
+  await click(button("Delete for good"));
+  expect(inBinTitles()).toEqual(["b"]);
+  await vi.waitFor(() => expect(document.activeElement).toBe(button("Restore b")));
+  expect(host.querySelector(".bkm-deleted-status")?.textContent).toBe("Deleted 'c' for good.");
+  await click(button("All bookmarks"));
+  expect(location.search).toBe("");
+  expect(host.querySelector(".bkm-quick")?.closest("[hidden]")).toBeNull();
+});
+it("empties the bin after saying how many go, and says when some could not", async () => {
+  address = "view=deleted";
+  bin.list.mockResolvedValue({ items: [inBin("a", 1), inBin("b", 2)], unreadable: 0 });
+  bin.remove.mockRejectedValueOnce(new Error("offline"));
+  await render();
+  await click(button("Empty bin"));
+  const dialog = () => document.querySelector("[role=alertdialog]") as HTMLElement;
+  expect(dialog().textContent).toContain("This deletes 2 bookmarks for good.");
+  await click(button("Empty bin", dialog()));
+  expect(inBinTitles()).toEqual(["a"]);
+  expect(toast.error).toHaveBeenCalledWith("1 bookmark couldn't be deleted for good. Try again.");
+  await click(button("Empty bin"));
+  await click(button("Empty bin", dialog()));
+  expect(host.textContent).toContain("Nothing deleted recently");
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Recently deleted"));
+});
+it.each([1, 2])("doesn't claim a restored bookmark was deleted when removing %i", async (count) => {
+  address = "view=deleted";
+  bin.list.mockResolvedValue({
+    items: [inBin("a", 1), inBin("b", 2)].slice(0, count),
+    unreadable: 0,
+  });
+  bin.remove.mockResolvedValueOnce("gone");
+  await render();
+  await click(button("Empty bin"));
+  await click(button("Empty bin", document.querySelector("[role=alertdialog]") as HTMLElement));
+  await vi.waitFor(() =>
+    expect(host.querySelector(".bkm-deleted-status")?.textContent).toBe(
+      count === 1
+        ? "1 bookmark had already left Recently deleted."
+        : "1 bookmark deleted for good. 1 bookmark had already left Recently deleted.",
+    ),
+  );
+  expect(store.reload).toHaveBeenCalledOnce();
+  expect(inBinTitles()).toEqual([]);
+});
+it("offers another try when the bin can't be read, and a restore that failed comes back", async () => {
+  address = "view=deleted";
+  bin.list.mockRejectedValueOnce(new Error("offline"));
+  await render();
+  bin.list.mockResolvedValue({ items: [inBin("a", 1)], unreadable: 0 });
+  await click(button("Retry"));
+  bin.restore.mockRejectedValueOnce(new Error("offline"));
+  await click(button("Restore a"));
+  expect(toast.error).toHaveBeenCalledWith("Couldn't restore 'a'. Try again.");
+  expect(inBinTitles()).toEqual(["a"]);
+  expect(store.reload).not.toHaveBeenCalled();
+});
+
+it("distinguishes access refusals when listing, restoring and deleting for good", async () => {
+  address = "view=deleted";
+  bin.list.mockRejectedValueOnce({ status: 403 });
+  await render();
+  expect(host.textContent).toContain("You don't have access");
+  expect(host.textContent).not.toContain("Check your connection");
+  bin.list.mockResolvedValue({ items: [inBin("a", 1)], unreadable: 0, incomplete: true });
+  await click(button("Try again"));
+  expect(host.textContent).toContain("Some items may be missing");
+  bin.restore.mockRejectedValueOnce({ code: "forbidden" });
+  await click(button("Restore a"));
+  expect(toast.error).toHaveBeenLastCalledWith("You don't have access.");
+  bin.remove.mockRejectedValueOnce({ status: 403 });
+  await click(button("Delete for good: a"));
+  await click(button("Delete for good"));
+  expect(toast.error).toHaveBeenCalledTimes(2);
+  expect(toast.error).toHaveBeenLastCalledWith("You don't have access.");
+  expect(inBinTitles()).toEqual(["a"]);
+});
+it("reports a refused 30-day deletion and clears the warning once it succeeds", async () => {
+  address = "view=deleted";
+  bin.list.mockResolvedValue({ items: [inBin("old", 31)], unreadable: 0 });
+  bin.remove.mockRejectedValueOnce({ status: 403 });
+  await render();
+  expect(host.textContent).toContain("You don't have access.");
+  expect(host.textContent).toContain("Some older bookmarks couldn't be deleted for good.");
+  expect(host.textContent).not.toContain("Nothing deleted recently");
+  await click(button("Try again"));
+  expect(bin.remove).toHaveBeenCalledTimes(2);
+  expect(host.textContent).not.toContain("You don't have access.");
+  expect(host.textContent).toContain("Nothing deleted recently");
+});
+
+it.each([
+  "fails",
+  "succeeds",
+])("a restore that %s after closing cannot notify the next account", async (outcome) => {
+  address = "view=deleted";
+  const pending = Promise.withResolvers<string>();
+  bin.list.mockResolvedValue({ items: [inBin("Private", 1)], unreadable: 0 });
+  bin.restore.mockReturnValueOnce(pending.promise);
+  await render();
+  await click(button("Restore Private"));
+  expect(bin.restore).toHaveBeenCalledOnce();
+  expect(inBinTitles()).toEqual([]);
+  await act(async () => root.render(null));
+  toast.error.mockClear();
+  await act(async () => {
+    if (outcome === "fails") pending.reject(new Error("Timeout"));
+    else pending.resolve("Restored");
+  });
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(store.reload).not.toHaveBeenCalled();
+});
+
+it.each([
+  "fails",
+  "succeeds",
+])("a restore that %s during an account switch stays private before the page closes", async (outcome) => {
+  address = "view=deleted";
+  const pending = Promise.withResolvers<string>();
+  bin.list.mockResolvedValue({ items: [inBin("Private", 1)], unreadable: 0 });
+  bin.restore.mockReturnValueOnce(pending.promise);
+  await render();
+  await click(button("Restore Private"));
+  expect(bin.restore).toHaveBeenCalledOnce();
+  signedIn = false;
+  await act(async () => {
+    if (outcome === "fails") pending.reject(new Error("Timeout"));
+    else pending.resolve("Restored");
+  });
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(store.reload).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain("Private");
+});
+
+it("tracks a touch browser's keyboard while saving a bookmark", async () => {
+  const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+  const listen = vi.spyOn(viewport, "addEventListener");
+  vi.stubGlobal("visualViewport", viewport);
+  vi.stubGlobal("innerHeight", 800);
+  vi.stubGlobal("innerWidth", 375);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addListener() {}, removeListener() {} }));
+  await act(async () =>
+    root.render(
+      <>
+        <WebKeyboard />
+        <BookmarksApp />
+      </>,
+    ),
+  );
+  expect(listen.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1);
+  const html = document.documentElement;
+  field("Link to save").focus();
+  Object.assign(viewport, { height: 380, offsetTop: 110 });
+  viewport.dispatchEvent(new Event("resize"));
+  expect(html.getAttribute("data-phone-keyboard")).toBe("");
+  expect(html.style.getPropertyValue("--keyboard-inset")).toBe("310px");
+  expect(html.style.getPropertyValue("--keyboard-offset")).toBe("110px");
+  await act(async () => root.render(null));
+  expect(html.hasAttribute("data-phone-keyboard")).toBe(false);
+});
+
+it("keeps a bookmark available to retry while the original move finishes", async () => {
+  address = "view=deleted";
+  bin.list.mockResolvedValue({ items: [inBin("Moving", 1)], unreadable: 0 });
+  bin.restore.mockRejectedValueOnce(new BinMovePendingError());
+  await render();
+  await click(button("Restore Moving"));
+  expect(toast.error).toHaveBeenCalledWith(
+    "This item is still being moved. Try again in a moment.",
+  );
+  expect(inBinTitles()).toEqual(["Moving"]);
+  await click(button("Restore Moving"));
+  expect(store.reload).toHaveBeenCalledOnce();
 });

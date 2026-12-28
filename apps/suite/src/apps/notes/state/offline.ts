@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { toast } from "@jeswr/suite-ui";
@@ -41,6 +42,7 @@ type Create = (
   pinned: boolean,
   colour: NoteColour,
   key?: string,
+  saved?: StoredNote,
 ) => Promise<StoredNote>;
 
 /** First wait before sending a capture again whose create got no answer while online. */
@@ -243,10 +245,21 @@ export function useNotesOffline(options: {
     id: string,
     progress?: (pictures: QueuedPicture[]) => void,
   ) => {
+    // An earlier save can have succeeded before its reply was lost. Check the
+    // pod lists before sending any files, including after a move to Trash.
+    for (const list of [active, archived, trashed]) {
+      const saved = list.data?.find((note) => note.instanceId === id);
+      if (saved) {
+        // The first write may have landed before its pin and colour were saved.
+        await createRef.current(input, pinned, colour, id, saved);
+        tidyPictures(kept.map((picture) => picture.id));
+        return saved;
+      }
+    }
     if (!kept.length) return createRef.current(input, pinned, colour, id);
     const { html, missing } = await sendPictures(kept, {
       read: pictures.read,
-      upload: (picture) => store.uploadImage(picture),
+      upload: (picture, id) => store.uploadImage(picture, id),
       ...(progress ? { progress } : {}),
     });
     const note = await createRef.current(
@@ -255,11 +268,12 @@ export function useNotesOffline(options: {
       colour,
       id,
     );
-    if (missing)
+    const noun = kept.some(({ voice }) => voice) ? "file" : "picture";
+    if (missing && session.active?.() !== false)
       toast.error(
         missing === 1
-          ? "A picture for a note is no longer on this device. The note was added without it."
-          : `${missing} pictures for a note are no longer on this device. The note was added without them.`,
+          ? `A ${noun} for a note is no longer on this device. The note was added without it.`
+          : `${missing} ${noun}s for a note are no longer on this device. The note was added without them.`,
       );
     tidyPictures(kept.map((picture) => picture.id));
     return note;
@@ -334,6 +348,7 @@ export function useNotesOffline(options: {
               ),
             retryFailed,
           });
+          if (session.active?.() === false) return;
           if (result.created)
             toast.success(
               result.created === 1
@@ -375,8 +390,9 @@ export function useNotesOffline(options: {
     pinned: boolean,
     colour: NoteColour,
     kept: readonly QueuedPicture[] = [],
+    /** The note's identity: asked again with the same one, the pod gets no second note. */
+    id: string = crypto.randomUUID(),
   ) => {
-    const id = crypto.randomUUID();
     let waitingPictures = kept;
     if (latestOnline.current) {
       try {
@@ -409,8 +425,12 @@ export function useNotesOffline(options: {
     );
     reload();
     // Online, the create may have landed with only its answer lost: try again soon.
-    if (latestOnline.current) scheduleRetry();
-    toast.success("Saved on this device. It will be added to your notes when you're back online.");
+    if (session.active?.() !== false) {
+      if (latestOnline.current) scheduleRetry();
+      toast.success(
+        "Saved on this device. It will be added to your notes when you're back online.",
+      );
+    }
     return queuedCaptureNote(entry, store.containers.active);
   };
 
@@ -466,10 +486,12 @@ export function useNotesOffline(options: {
           throw new Error("Couldn't remove this capture");
       });
     } catch {
+      // The browser refused the lock, so the note may still be waiting here.
       reload();
-      toast.error("This note couldn't be discarded. Try again.");
+      if (session.active?.() !== false) toast.error("This note couldn't be discarded. Try again.");
       return;
     }
+    if (session.active?.() === false) return;
     if (!removed) {
       toast.error("This note is being added to your notes right now, so it can't be discarded.");
       return;
@@ -479,8 +501,8 @@ export function useNotesOffline(options: {
       action: {
         label: "Undo",
         onClick: () => {
+          if (session.active?.() === false) return;
           try {
-            if (session.active?.() === false) throw new Error("The account changed");
             restoreQueuedCapture(storage, entry);
             if (latestOnline.current) scheduleRetry();
           } catch {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { beforeEach, expect, it, vi } from "vitest";
 import type { WaitingItem } from "../src/apps/notes/state/waiting-elsewhere";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -28,7 +29,9 @@ const item = (value: Partial<WaitingItem>): WaitingItem => ({
 beforeEach(() => vi.clearAllMocks());
 
 it("shows nothing when nothing waits", async () => {
-  const { host } = await mount(h(WaitingElsewhere, { waiting: [] }));
+  const { host, render } = await mount(h(WaitingElsewhere, { waiting: [] }));
+  expect(host.textContent).toBe("");
+  await render(h(WaitingElsewhere, {}));
   expect(host.textContent).toBe("");
 });
 
@@ -61,8 +64,10 @@ it("promises nothing for words that someone else's note no longer takes", async 
   const { host, render } = await mount(h(WaitingElsewhere, { waiting: [refused] }));
   expect(host.textContent).toContain("can't be saved in someone else's note any more");
   expect(host.textContent).not.toContain("saved when you open that storage again");
-  await render(h(WaitingElsewhere, { waiting: [refused, item({ id: "two" })] }));
+  const recording = item({ id: "two", pictures: true, recordings: true });
+  await render(h(WaitingElsewhere, { waiting: [refused, recording] }));
   expect(host.textContent).toContain("saved when you open that storage again");
+  expect(host.textContent).toContain("Its files stay in the other storage");
 });
 
 it("asks before it discards", async () => {
@@ -71,9 +76,22 @@ it("asks before it discards", async () => {
   await click(button("Discard Plan"));
   expect(discard).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('"Plan" is only on this device.');
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("This can't be undone.");
   await click(button("Cancel"));
   expect(discard).not.toHaveBeenCalled();
   await click(button("Discard Plan"));
   await act(async () => button("Discard").click());
   await vi.waitFor(() => expect(discard).toHaveBeenCalledOnce());
+});
+
+it("warns before removing a change and keeps it when cancelled", async () => {
+  const { saveHere: _none, ...change } = item({ kind: "change", title: "Shopping" });
+  await mount(h(WaitingElsewhere, { waiting: [change] }));
+  await click(button("Discard Shopping"));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "Discarding deletes the change. This can't be undone.",
+  );
+  await click(button("Cancel"));
+  expect(change.discard).not.toHaveBeenCalled();
+  expect(button("Discard Shopping")).toBeDefined();
 });

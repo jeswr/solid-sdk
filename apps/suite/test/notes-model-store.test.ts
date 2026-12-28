@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { RedirectRefusedError } from "@jeswr/guarded-fetch";
 import { DataFactory, Store } from "n3";
 import { assert, describe, expect, it, vi } from "vitest";
@@ -114,6 +115,19 @@ async function fixture(
 }
 
 describe("notes store", () => {
+  it("retains an access refusal on an image or drawing upload", async () => {
+    const s = await fixture();
+    const file = new Blob(["drawing"], { type: "image/png" });
+    expect(await s.store.uploadImage(file)).toMatch(/notes\/media\/.*\.png$/);
+    s.intercept(async (url) =>
+      url.endsWith(".png") ? new Response("Forbidden", { status: 403 }) : undefined,
+    );
+    await expect(s.store.uploadImage(file)).rejects.toMatchObject({ status: 403 });
+    const refused = new Response("Forbidden", { status: 403 });
+    await refused.text();
+    s.intercept(async (url) => (url.endsWith(".png") ? refused : undefined));
+    await expect(s.store.uploadImage(file)).rejects.toMatchObject({ status: 403 });
+  });
   it("tells its owner which version each save replaced", async () => {
     const s = await fixture();
     const saved = vi.fn();
@@ -844,6 +858,127 @@ describe("notes store", () => {
     );
   });
 
+  it.each([
+    "archive",
+    "trash",
+  ] as const)("survives a late source DELETE after a 504 during %s", async (action) => {
+    const s = await fixture();
+    const note = await s.store.create({
+      title: "Family",
+      body: "<p>Only copy</p>",
+      labels: ["Keep"],
+      reminder: new Date(NOW.getTime() + 60_000).toISOString(),
+    });
+    const destination = s.store.destinationOf(note, action) as string;
+    let delayed!: RequestInit;
+    s.intercept(async (url, init) => {
+      if (url === note.url && init?.method === "DELETE") {
+        delayed = init;
+        return new Response(null, { status: 504 });
+      }
+    });
+    s.calls.length = 0;
+    await expect(s.store[action](note)).rejects.toMatchObject({ status: 504 });
+    expect(new Headers(delayed.headers).get("if-match")).toBe(note.etag);
+    const answer = await s.pod.fetch(note.url, delayed);
+    const fresh = createNotesStore(s.options);
+    const remaining = await fresh.list("active");
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]).toMatchObject({
+      title: note.title,
+      body: note.body,
+      labels: note.labels,
+      reminder: note.reminder,
+      reminderId: note.reminderId,
+      revisions: note.revisions,
+      created: note.created,
+    });
+    expect(remaining[0]?.etag).not.toBe(note.etag);
+    expect(answer.status).toBe(412);
+    expect(s.pod.has(destination)).toBe(false);
+    const writes = s.calls.filter(({ method }) => method === "PUT" || method === "DELETE");
+    expect(writes.map(({ url, method }) => [method, url])).toEqual([
+      ["PUT", destination],
+      ["DELETE", note.url],
+      ["PUT", note.url],
+      ["DELETE", destination],
+    ]);
+    expect(writes[2]?.headers.get("if-match")).toBe(note.etag);
+    // Retry from the action which still holds the note it was given.
+    s.intercept(async () => undefined);
+    const moved = await s.store[action](note);
+    expect(moved.body).toBe(note.body);
+    expect(s.pod.has(note.url)).toBe(false);
+  });
+
+  it.each([
+    "deleted",
+    "edited",
+    "refused",
+    "same tag",
+    "no tag",
+  ])("keeps the destination unless the pending DELETE has been fenced out (%s)", async (race) => {
+    const s = await fixture();
+    const note = await s.store.create({ body: "Original" });
+    let delayed!: RequestInit;
+    s.intercept(async (url, init) => {
+      if (url !== note.url) return;
+      if (init?.method === "DELETE") {
+        delayed = init;
+        throw new TypeError("Connection lost");
+      }
+      if (init?.method !== "PUT") return;
+      if (race === "deleted") await s.pod.fetch(note.url, delayed);
+      if (race === "edited")
+        await writeRdf(note.url, buildNote(note.url, { title: "New", body: "Later edit" }), {
+          fetchImpl: s.pod.fetch,
+          etag: note.etag,
+        });
+      if (race === "refused") return new Response(null, { status: 403 });
+      if (race === "same tag")
+        return new Response(null, { headers: { etag: note.etag as string } });
+      if (race === "no tag") return new Response(null, { status: 204 });
+    });
+    await expect(s.store.archive(note)).rejects.toBeInstanceOf(NoteMoveUncertainError);
+    expect(s.calls.filter(({ method }) => method === "DELETE")).toHaveLength(1);
+    if (race !== "deleted") await s.pod.fetch(note.url, delayed);
+    const fresh = createNotesStore(s.options);
+    expect((await fresh.list("archived")).map(({ body }) => body)).toEqual(["Original"]);
+    expect((await fresh.list("active")).map(({ body }) => body)).toEqual(
+      race === "edited" ? ["Later edit"] : [],
+    );
+  });
+
+  it.each([
+    "archive",
+    "trash",
+  ] as const)("never restores the bytes an earlier DELETE can still match after %s", async (action) => {
+    const s = await fixture();
+    const note = await s.store.create({ title: "Return", body: "Keep this" });
+    const first = await s.store[action](note);
+    const back = action === "archive" ? "unarchive" : "restore";
+    const before = await s.store[back](first);
+    const bytes = await (await s.pod.fetch(before.url)).text();
+    let delayed!: RequestInit;
+    s.intercept(async (url, init) => {
+      if (url === before.url && init?.method === "DELETE" && !delayed) {
+        delayed = init;
+        return new Response(null, { status: 504 });
+      }
+    });
+    await expect(s.store[action](before)).rejects.toThrow();
+    const fresh = createNotesStore(s.options);
+    const source = await fresh.read(before.url);
+    assert(source);
+    const again = await fresh[action](source);
+    const restored = await fresh[back](again);
+    expect(restored.url).toBe(before.url);
+    expect(restored.body).toBe(before.body);
+    // A pod using a content-based ETag would honour that old DELETE on identical bytes.
+    expect(new Headers(delayed.headers).get("if-match")).toBe(before.etag);
+    expect(await (await s.pod.fetch(restored.url)).text()).not.toBe(bytes);
+  });
+
   it("keeps both copies when a 502 cannot be verified", async () => {
     const s = await fixture();
     const note = await s.store.create();
@@ -1100,9 +1235,18 @@ it("never deletes a replacement at the confirmed trash URL", async () => {
   );
   const restored = await s.store.restore(confirmed);
   await s.store.archive(restored);
-  const replacement = await s.store.trash(
-    await s.store.create({ title: "Same title", body: "Replacement" }),
+  // Simulate another client reusing the address that Notes now reserves.
+  await writeRdf(
+    restored.url,
+    buildNote(restored.url, { title: "Same title", body: "Replacement" }),
+    {
+      fetchImpl: s.pod.fetch,
+      createOnly: true,
+    },
   );
+  const other = await s.store.read(restored.url);
+  assert(other);
+  const replacement = await s.store.trash(other);
   expect(replacement.url).toBe(confirmed.url);
   expect(replacement.etag).not.toBe(confirmed.etag);
   s.calls.length = 0;
@@ -1314,8 +1458,13 @@ it("recognizes a replacement by its creation date on older notes without an iden
   };
   const old = await s.store.create({ title: "Letter", body: "<p>Dear</p>" }, origin);
   const moved = await s.store.unarchive(old);
-  const other = await s.store.create({ title: "Letter", body: "<p>Dear</p>" }, { archived: true });
-  expect(other.url).toBe(old.url);
+  // Notes now leaves this address to the note that moved. Another client can still use it.
+  await writeRdf(old.url, buildNote(old.url, { title: "Letter", body: "<p>Dear</p>", now: NOW }), {
+    fetchImpl: s.pod.fetch,
+    createOnly: true,
+  });
+  const other = await s.store.read(old.url);
+  assert(other);
   expect(other.created).not.toBe(old.created);
   expect(moved.created).toBe(origin.created);
   await expect(s.store.save(old, { body: "<p>Private</p>" }, old.etag)).rejects.toBeInstanceOf(

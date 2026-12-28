@@ -11,13 +11,13 @@ import {
   useVoiceRecorder,
   type VoiceRecorder,
 } from "../state/recorder";
-import { pausePlaying } from "./player";
+import { pausePlaying, VoicePreview } from "./player";
 
 const never = () => () => {};
 /**
  * Records a voice message. Idle it is one button; while it records, a bar with the time, how loud
- * it is, Cancel, Pause and Send takes the place of what is beside it in `.chat-compose-row`.
- * Absent where the browser can't record.
+ * it is, Cancel, Pause and Send takes the place of what is beside it in `.chat-compose-row`. While
+ * it is paused, what was said can be listened to. Absent where the browser can't record.
  */
 export function VoiceButton({
   room,
@@ -101,7 +101,11 @@ export function VoiceButton({
                 ? "Recording"
                 : (note ?? "Paused")}
         </span>
-        {phase !== "asking" && <Elapsed recorder={recorder} going={going} />}
+        {phase === "paused" || phase === "ended" ? (
+          <VoicePreview load={recorder.soFar} length={recorder.elapsed() / 1000} />
+        ) : (
+          phase !== "asking" && <Elapsed recorder={recorder} going={going} />
+        )}
         {going && <Level recorder={recorder} />}
       </span>
       {(going || phase === "paused") && (

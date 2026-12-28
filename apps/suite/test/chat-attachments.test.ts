@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
@@ -16,6 +17,7 @@ import {
   messageAttachments,
 } from "../src/apps/chat/lib/text";
 import { ChatProvider, type ChatSession } from "../src/apps/chat/state/chat-context";
+import { ChatLocalState } from "../src/apps/chat/state/local-state";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -241,6 +243,51 @@ async function pick(host: Element, file: File) {
   });
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
+
+it.each(["saved", "denied"])("ignores a late Chat upload after Discard (%s)", async (outcome) => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const error = vi.spyOn(toast, "error");
+  let active = true;
+  const pod = createDemoPod({ root: ROOT });
+  const session: ChatSession = {
+    mode: "demo",
+    webId: ME,
+    storageUrl: ROOT,
+    displayName: "Alice",
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+    active: () => active,
+  };
+  const upload = Promise.withResolvers<string>();
+  const attach = vi.fn(() => upload.promise);
+  const local = new ChatLocalState(ME);
+  local.setDraft(ROOM, "Private draft");
+  const view = await mount(
+    h(ChatProvider, {
+      session,
+      children: h(Composer, {
+        url: ROOM,
+        attach,
+        send: vi.fn(),
+        editing: undefined,
+        onEdit: vi.fn(),
+        lastOwn: undefined,
+      }),
+    }),
+  );
+  await pick(view.host, new File(["x"], "Plans.pdf"));
+  expect(attach).toHaveBeenCalledOnce();
+  active = false;
+  local.discardUnsent();
+  await act(() =>
+    outcome === "saved"
+      ? upload.resolve(`${ROOM}0a1b2c3d-Plans.pdf`)
+      : upload.reject({ status: 403 }),
+  );
+  expect(new ChatLocalState(ME).draft(ROOM)).toBe("");
+  expect(error).not.toHaveBeenCalled();
+});
 
 it("attaches picked files below the draft, and explains failures", async () => {
   const pod = createDemoPod({ root: ROOT });

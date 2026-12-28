@@ -2,6 +2,7 @@
 /** One thumb: add several tasks in a row, then swipe one done and give another a date. */
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { finger } from "../touch";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London", hasTouch: true, isMobile: true });
 test.beforeEach(async ({ page }) => {
@@ -9,22 +10,17 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
 });
 
-async function swipe(page: Page, title: string, distance: number, release = true) {
+async function swipe(page: Page, title: string, distance: number) {
   const row = page.locator("[data-task-url]").filter({ hasText: title });
   const box = await row.boundingBox();
   if (!box) throw new Error(`Missing row ${title}`);
-  const cdp = await page.context().newCDPSession(page);
+  const touch = await finger(page);
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-  for (let step = 1; step <= 8; step++)
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchMove",
-      touchPoints: [{ x: x + (distance * step) / 8, y: y + 2 }],
-    });
+  await touch.down([x, y]);
+  for (let step = 1; step <= 8; step++) await touch.move([x + (distance * step) / 8, y + 2]);
   // Pulling a row aside must not let the page scroll sideways.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  if (release) await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  return cdp;
+  await touch.up();
 }
 
 test("adds five tasks without leaving the field, then swipes to complete and to reschedule", async ({

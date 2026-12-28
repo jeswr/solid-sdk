@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import {
   AddressTakenError,
   type createEventsRepository,
@@ -16,6 +17,7 @@ import {
   sameEvent,
   UnshareError,
 } from "@jeswr/solid-events";
+import { withJournalLock } from "@jeswr/solid-offline/journal";
 
 /** Deleting stopped part way or was refused; the event is still listed and can be deleted again. */
 export class EventDeletionError extends Error {
@@ -73,6 +75,12 @@ export interface GuestListChanges {
 }
 
 type Repository = ReturnType<typeof createEventsRepository>;
+// Calendar and Events mustn't change the guest list in another tab between the last
+// audience check and the conditional write. Both use the same invitation address.
+export function withInvitationLock<T>(url: string, work: () => Promise<T>) {
+  return withJournalLock(`events:invitation:${url}`, work);
+}
+
 // A controller can outlive its provider while a save completes. Carry only an invalidation
 // signal across remounts; each listener re-reads through its own account's repository.
 const savesSettled = new Set<(source: EventsController) => void>();
@@ -286,9 +294,8 @@ export class EventsController {
     existing: Invitation,
     work: (current: Invitation) => Promise<T>,
   ): Promise<T> {
-    const current = this.current(existing);
     try {
-      return await work(current);
+      return await withInvitationLock(existing.url, () => work(this.current(existing)));
     } catch (error) {
       throw isChange(error) ? new EventChangedError(error) : error;
     }

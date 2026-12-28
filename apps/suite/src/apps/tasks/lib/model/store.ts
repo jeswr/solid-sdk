@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { createOwnerOnlySweep, type OwnerOnlySweep } from "@jeswr/pod-access";
 import type { Quad } from "@rdfjs/types";
@@ -9,7 +10,13 @@ import { isDirectChild } from "../../../docs/lib/model/layout";
 import { projectMoveData } from "../detail/task-data";
 import { inside } from "../issues/discovery";
 import { isIssuesProject } from "../issues/model";
-import { TaskCommentStore } from "./comments";
+import {
+  commentsOfTasks,
+  isProjectComment,
+  readComment,
+  sameComment,
+  TaskCommentStore,
+} from "./comments";
 import { InboxAclRecoveryError, ModelError, ProjectFolderError } from "./errors";
 import { listContainers, RdfIO, type Resource, readEach, requireEtag } from "./io";
 import { TaskMove } from "./move";
@@ -26,13 +33,35 @@ import {
 } from "./rdf";
 import { createTask, type TaskDetails, TaskItem, taskDetails, validateTask } from "./task";
 import { createTracker, TaskTracker } from "./tracker";
+import { cleanupEtag, type DeletedItem, documentIn, restoredTask } from "./trash";
+import {
+  createOnce,
+  matchesRestore,
+  refusal,
+  restoreRevision,
+  sameDocument,
+  type TrashAttempts,
+  type TrashContents,
+  TrashStore,
+} from "./trash-store";
 import { type PrivateIndexAccess, type Registration, TypeIndex } from "./type-index";
 
 const initializationState = `${NS.SCHEDULING}initializationState`;
 const initializationOwner = `${NS.SCHEDULING}initializationOwner`;
 const cleanupResources = `${NS.SCHEDULING}cleanupResources`;
-const cleanupEtag = `${NS.SCHEDULING}cleanupEtag`;
 const deletionState = `${NS.SCHEDULING}deletionState`;
+/** A reply may have arrived after the thread was copied. Keep it with its
+ * original comment even when the original itself is unchanged. */
+function changedThread(comments: Resource[], snapshot: TrashContents["rest"]) {
+  const copied = new Map(snapshot.map((doc) => [doc.url, doc]));
+  return comments.some((comment) => {
+    const saved = copied.get(comment.url);
+    if (saved) return !sameDocument(saved, comment);
+    const { kind, target } = readComment(comment);
+    return kind === "reply" && copied.has(target.slice(0, -3));
+  });
+}
+
 /** How long ago a task must have changed before its time of change identifies what it says. */
 const SETTLED_MS = 60_000;
 /** The start of the validator of a change still waiting on this device (`TasksOffline`). */
@@ -72,12 +101,25 @@ export interface StoredTask extends Resource {
 }
 export interface StoredProject extends Resource {
   tracker: TaskTracker;
+  /** This restore kept a comment edited since the backup. */
+  keptNewerComments?: boolean;
 }
 /** Kept by one create operation, including when a PUT commits without a response. */
 export interface ProjectCreation {
   owner: string;
   reservation?: { name: string; dataset: Store } | undefined;
 }
+export interface DeletionOptions {
+  trash?: boolean;
+  projectTitle?: string | undefined;
+  onSkipped?: (status: number) => void;
+  /** Check a retried project's scope against what the person confirmed. */
+  checkTasks?: (tasks: readonly StoredTask[], uncopied: boolean) => void;
+  /** A failed check after a lost DELETE must stop dependent deletions until a fresh read. */
+  onUnconfirmed?: () => void;
+  onProjectCopy?: (copy: Pick<Resource, "url" | "etag">) => void;
+}
+export type TrashAudience = "owner" | "others" | "unknown";
 export interface StoreOptions {
   storage: string;
   webId: string;
@@ -96,6 +138,8 @@ export interface StoreOptions {
    * Return true only when confirmed; unreadable/unsupported policy fails closed.
    */
   ensurePrivateTasksAccess?: PrivateIndexAccess;
+  readTrashAudience?: (folder: string) => Promise<TrashAudience>;
+  trashAttempts?: TrashAttempts;
   /** Required for registration; verify/establish effective owner-only ACL/ACP access. */
   ensurePrivateIndexAccess?: PrivateIndexAccess;
 }
@@ -110,6 +154,7 @@ export class TaskStore {
   private readonly index: TypeIndex;
   private readonly now: () => Date;
   private readonly uuid: () => string;
+  private readonly trash: TrashStore;
   private readonly pendingCleanup = new Map<string, ProjectCleanup>();
   constructor(private readonly options: StoreOptions) {
     this.projects = new URL("tasks/projects/", options.storage).href;
@@ -122,6 +167,15 @@ export class TaskStore {
     );
     this.now = options.now ?? (() => new Date());
     this.uuid = options.uuid ?? (() => crypto.randomUUID());
+    this.trash = new TrashStore(
+      this.io,
+      this.projects,
+      options.webId,
+      this.now,
+      this.uuid,
+      (target) => this.protectTasks(target),
+      options.trashAttempts,
+    );
   }
   /**
    * The folder this project's tasks live in. A tracker can be written by everyone who may edit
@@ -398,6 +452,11 @@ export class TaskStore {
       const path = url.replace(/\/$/, "");
       return path.slice(path.lastIndexOf("/") + 1).replace(/\.ttl$/, "");
     });
+    // Inbox has a fixed address. Opening it must work even if Trash is unavailable.
+    const deleted = inbox ? [] : await this.trash.projectNames();
+    if (operation.reservation && deleted.includes(operation.reservation.name))
+      throw new ModelError(409, this.trash.folder);
+    used.push(...deleted);
     candidates: for (let attempt = 0; attempt < 100; attempt++) {
       const reservation = operation.reservation;
       const name = reservation?.name ?? (inbox ? "inbox" : uniqueSlug(title, used));
@@ -791,7 +850,12 @@ export class TaskStore {
    * Requests that belong together. A store that queues writes keeps theirs in order across
    * resources, from each `start` on, and leaves every other request alone.
    */
-  protected ordered(): { fetch: typeof globalThis.fetch; start: () => void } {
+  protected ordered(): {
+    fetch: typeof globalThis.fetch;
+    start: (queueCopy?: boolean) => void;
+    queued?: () => boolean;
+    bindTrash?: (url: string) => void;
+  } {
     return { fetch: this.options.fetch, start: () => {} };
   }
   /** Prepare once so Retry uses the same data, destination and reference revisions. */
@@ -849,26 +913,86 @@ export class TaskStore {
     if (source.url === target.url) return item;
     return this.prepareTaskMove(item, source, target, id).run();
   }
-  async deleteTask(item: StoredTask): Promise<void> {
+  /** Only the offline store may defer checking the folder until the copy is delivered. */
+  protected queueTrash(_item: StoredTask) {
+    return false;
+  }
+  /** A retry may confirm an absent task without issuing another DELETE. */
+  async confirmTaskDeletion(url: string) {
+    await this.trash.confirmMissing(url);
+    this.invalidateTrash();
+  }
+  async deleteTask(item: StoredTask, options: DeletionOptions = {}): Promise<void> {
+    if (options.trash && item.url.startsWith(this.projects)) {
+      const ordered = this.ordered();
+      const queued = this.queueTrash(item);
+      ordered.start(queued);
+      const io = new RdfIO(ordered.fetch);
+      // An unreadable thread stays where it is. The remaining threads travel with the task.
+      const comments = await this.commentStore(item)
+        .snapshot([], "trash")
+        .catch(() => []);
+      const copy = await this.trash.save(
+        item,
+        comments,
+        item.task.title,
+        options.projectTitle,
+        io,
+        queued,
+      );
+      ordered.bindTrash?.(copy.url);
+      try {
+        await io.remove(item.url, item.etag);
+      } catch (error) {
+        // A queued copy has no pod revision to tidy up yet.
+        if (queued || ordered.queued?.()) throw error;
+        // Only one check after a lost reply. If it fails, retain the retry details
+        // and stop dependent deletes until the user retries with a fresh view.
+        const remaining = await this.readListedResource(item.url).catch((failure: unknown) => {
+          options.onUnconfirmed?.();
+          throw failure;
+        });
+        if (remaining) {
+          await this.trash.unused(item, copy, error, remaining).catch(() => {});
+          throw error;
+        }
+        copy.fresh = false;
+      }
+      if (queued || ordered.queued?.()) {
+        this.trash.finish(item.url);
+        return;
+      }
+      // A second client can see the copy immediately, but cannot take it until
+      // the last conditional comment removal has settled.
+      for (const comment of comments)
+        await this.removeIfPresent(comment.url, comment.etag).catch((error: unknown) => {
+          if (!refusal(error)) copy.fresh = false;
+        });
+      await this.trash.complete(copy, item.url);
+      this.sweepTrash();
+      return;
+    }
     await this.io.remove(item.url, item.etag);
+    // A project on another pod is explicitly outside this account's Trash.
+    if (options.trash) options.onSkipped?.(403);
     // The task is gone: its comments must not outlive it. A failure here never undoes or
     // blocks the delete; it stays queued and is retried on the next delete or retry call.
-    const folder = item.url.slice(0, item.url.lastIndexOf("/") + 1);
     try {
-      this.pendingCommentCleanup.set(
-        item.url,
-        new TaskCommentStore(
-          { tracker: { stateStore: folder } },
-          item,
-          this.options.webId,
-          // A flushed pending delete can run as Tasks unmounts: keepalive reads outlive it too.
-          (input, init) => this.options.fetch(input, { ...init, keepalive: true }),
-        ),
-      );
+      this.pendingCommentCleanup.set(item.url, this.commentStore(item));
     } catch (error) {
       console.warn("Tasks: cannot locate comments of a deleted task.", error);
     }
     await this.retryCommentCleanup();
+  }
+  private commentStore(item: Pick<StoredTask, "url" | "task">) {
+    const folder = item.url.slice(0, item.url.lastIndexOf("/") + 1);
+    return new TaskCommentStore(
+      { tracker: { stateStore: folder } },
+      item,
+      this.options.webId,
+      // A flushed pending delete can run as Tasks unmounts: keepalive reads outlive it too.
+      (input, init) => this.options.fetch(input, { ...init, keepalive: true }),
+    );
   }
   private readonly pendingCommentCleanup = new Map<string, TaskCommentStore>();
   /** Task URLs whose comments could not be removed yet. */
@@ -902,44 +1026,396 @@ export class TaskStore {
    * Reserve the tracker before removing anything; the persisted marker permits recovery after a
    * restart. Only the project's own folder is removed, whatever folder its tracker names.
    */
-  async deleteProject(project: StoredProject): Promise<void> {
+  async deleteProject(project: StoredProject, options: DeletionOptions = {}): Promise<void> {
     const container = requireProjectFolder(project.url, projectFolder(project.url), this.projects);
     const current = await this.io.optional(project.url);
     if (!current) {
       await this.removeAcl(container);
       await this.removeAcl(project.url);
+      await this.trash.confirmMissing(project.url);
       return;
     }
-    const pending = node(project.tracker.id, current.dataset).text(deletionState) === "pending";
-    if (!pending && current.etag !== project.etag)
-      throw new ModelError(412, project.url, current.etag);
     const dataset = new Store([...current.dataset]);
     const marker = node(project.tracker.id, dataset);
+    const pending = marker.text(deletionState) === "pending";
+    if (!pending && current.etag !== project.etag)
+      throw new ModelError(412, project.url, current.etag);
+    requireEtag(current.etag);
+    // The suffix identifies the copy across restarts. A numeric suffix from
+    // an older client records a refusal, never permission to skip the backup.
+    const previous = pending ? marker.text(initializationOwner)?.split(":")[1] : undefined;
+    let tasks: StoredTask[] | undefined;
+    let threads: Awaited<ReturnType<TaskStore["projectComments"]>> | undefined;
+    let copy: Resource | undefined;
+    const resuming = previous?.endsWith(".ttl");
+    if (options.trash || previous) {
+      tasks = await this.listTasks(container);
+      options.checkTasks?.(tasks, pending && !resuming);
+      threads = await this.projectComments(container);
+      if (resuming) {
+        const saved = await this.trash.read(this.trash.folder + previous);
+        if (saved.main.url !== project.url) throw new ModelError(409, project.url);
+        // A newer revision was never copied. Leave it alone, even on a new device.
+        const copied = (doc: Resource) => saved.rest.some((part) => sameDocument(doc, part));
+        if (!tasks.every(copied)) throw new ModelError(412, project.url);
+        if (!threads.items.every(copied)) threads.complete = false;
+        threads.items = threads.items.filter(copied);
+        copy = await this.trash.resume(saved);
+      } else {
+        const included = commentsOfTasks(threads.items, tasks);
+        if (included.length !== threads.items.length) threads.complete = false;
+        threads.items = included;
+        copy = await this.trash.save(
+          current,
+          [...tasks, ...threads.items],
+          project.tracker.title || "Untitled",
+        );
+      }
+    }
     marker.setText(deletionState, "pending");
-    marker.setText(initializationOwner, crypto.randomUUID());
-    const reserved = await this.io.write(project.url, dataset, { etag: current.etag });
-    for (const item of await this.listTasks(container))
-      await this.removeIfPresent(item.url, item.etag);
+    const claim = crypto.randomUUID();
+    marker.setText(
+      initializationOwner,
+      copy ? `${claim}:${copy.url.slice(this.trash.folder.length)}` : claim,
+    );
+    let reserved: Resource | undefined;
+    try {
+      reserved = await this.io.write(project.url, dataset, { etag: current.etag });
+      for (const item of tasks ?? (await this.listTasks(container)))
+        await this.removeIfPresent(item.url, item.etag);
+      await this.removeProjectComments(container, threads);
+      // Removing an own ACL first falls back to the private projects container.
+      await this.removeAcl(project.url);
+      try {
+        await this.removeIfPresent(project.url, reserved.etag);
+      } catch (error) {
+        // A missing tracker confirms a committed delete even when its response was lost.
+        if (!copy || (await this.io.optional(project.url))) throw error;
+      }
+    } catch (error) {
+      if (copy) {
+        const tidy =
+          !reserved && !resuming
+            ? this.trash.unused(current, copy, error)
+            : this.trash.interrupt(copy);
+        await tidy.catch(() => {});
+      }
+      throw error;
+    }
+    if (copy) {
+      const saved = await this.trash.complete(copy, project.url);
+      options.onProjectCopy?.({ url: saved.url, etag: saved.etag });
+      this.sweepTrash();
+    }
+  }
+
+  /** A comment that can't be read remains where it is, along with its folder. */
+  private async projectComments(folder: string) {
+    const container = `${folder}comments/`;
+    const items: Resource[] = [];
+    let failure: unknown;
+    try {
+      const urls = (await this.io.list(container)).filter((url) => documentIn(url, container));
+      for (const read of await readEach(urls, (url) => this.readListedResource(url))) {
+        if (read.status === "rejected") failure = read.reason;
+        else if (read.value) {
+          if (isProjectComment(read.value, folder)) items.push(read.value);
+          else failure = new TypeError("Unrecognised document in the comments folder.");
+        }
+      }
+    } catch (error) {
+      failure = error;
+    }
+    return { items, complete: !failure, failure };
+  }
+
+  private async removeProjectComments(
+    container: string,
+    threads?: { items: Resource[]; complete: boolean },
+  ) {
     const comments = `${container}comments/`;
-    for (const url of await this.io.list(comments)) {
-      // Never follow foreign or nested entries advertised by an untrusted listing.
-      if (!isDirectChild(url, comments)) continue;
-      const comment = await this.io.optional(url);
-      if (!comment) continue;
-      await this.removeAcl(url);
-      await this.removeIfPresent(url, comment.etag);
+    if (threads) {
+      for (const comment of threads.items) {
+        await this.removeAcl(comment.url);
+        await this.removeIfPresent(comment.url, comment.etag);
+      }
+    } else {
+      for (const url of await this.io.list(comments)) {
+        // Never follow foreign or nested entries advertised by an untrusted listing.
+        if (!isDirectChild(url, comments)) continue;
+        const comment = await this.io.optional(url);
+        if (!comment) continue;
+        await this.removeAcl(url);
+        await this.removeIfPresent(url, comment.etag);
+      }
     }
     await this.removeAcl(comments);
-    const commentContainer = await this.io.optional(comments);
-    if (commentContainer) await this.removeIfPresent(comments, commentContainer.etag);
+    if (!threads || threads.complete) {
+      const commentContainer = await this.io.optional(comments);
+      if (commentContainer) await this.removeIfPresent(comments, commentContainer.etag);
+    }
     // Auxiliary ACLs are listed by some pods; remove them before the folder DELETE.
     await this.removeAcl(container);
-    const resource = await this.io.optional(container);
-    if (resource) await this.removeIfPresent(container, resource.etag);
-    // Removing an own ACL first falls back to the private projects container.
-    await this.removeAcl(project.url);
-    await this.removeIfPresent(project.url, reserved.etag);
+    if (!threads || threads.complete) {
+      const resource = await this.io.optional(container);
+      if (resource) await this.removeIfPresent(container, resource.etag);
+    }
   }
+  async trashAudience(): Promise<TrashAudience> {
+    if (this.options.readTrashAudience) return this.options.readTrashAudience(this.trash.folder);
+    return this.protectTasks(this.trash.folder).then(
+      () => "owner" as const,
+      () => "unknown" as const,
+    );
+  }
+
+  private listing: ReturnType<TrashStore["load"]> | undefined;
+  /** A pod notification or local change must not reuse an older, unfinished read. */
+  invalidateTrash() {
+    this.listing = undefined;
+  }
+  async loadTrash() {
+    this.listing ??= this.trash.load((copy) => this.clearComments(copy));
+    const reading = this.listing;
+    try {
+      return await reading;
+    } finally {
+      if (this.listing === reading) this.listing = undefined;
+    }
+  }
+
+  /** Expire old copies even if the person never opens Trash. At most once a day per store. */
+  private swept = Number.NEGATIVE_INFINITY;
+  private sweepTrash() {
+    this.invalidateTrash();
+    const now = +this.now();
+    if (now - this.swept < 86_400_000) return;
+    this.swept = now;
+    void this.loadTrash().catch(() => {
+      this.swept = Number.NEGATIVE_INFINITY;
+    });
+  }
+
+  async deleteForever(items: readonly DeletedItem[]) {
+    let remaining = 0;
+    let forbidden: ModelError | undefined;
+    for (const item of items) {
+      try {
+        await this.trash.purge(item, (copy) => this.clearComments(copy));
+      } catch (error) {
+        remaining++;
+        if (error instanceof ModelError && error.status === 403) forbidden = error;
+      }
+    }
+    this.invalidateTrash();
+    if (forbidden) throw forbidden;
+    return remaining;
+  }
+
+  /** Keep the only complete revision while a project deletion is unfinished. Never remove
+   * comments from a restored task or a replacement at the same address. */
+  private async clearComments({ item, main, rest }: TrashContents) {
+    const back = await this.io.optional(main.url);
+    if (back) {
+      // The only safe copy of a task can still be the one in Trash.
+      if (
+        item.kind === "task" &&
+        !item.settled &&
+        main.etag &&
+        (!back.etag || back.etag === main.etag)
+      )
+        throw new ModelError(409, main.url);
+      if (
+        item.kind === "project" &&
+        node(`${main.url}#this`, back.dataset).text(deletionState) === "pending"
+      )
+        throw new ModelError(409, main.url);
+      return;
+    }
+    if (item.kind === "task") {
+      const task = new TaskItem(`${main.url}#it`, main.dataset, DataFactory);
+      const comments = await this.commentStore({ task, url: main.url }).snapshot();
+      // The same task may have been deleted again offline. Its only threads
+      // can still be here. Leave a changed conversation intact, replies included.
+      if (!comments.length || (await this.trash.needsComments(item))) return;
+      if (!changedThread(comments, rest) && !(await this.io.optional(main.url)))
+        for (const comment of comments) await this.removeIfPresent(comment.url, comment.etag);
+      return;
+    }
+    const folder = projectFolder(main.url);
+    // A replacement project may already be taking shape. Do not touch its comments.
+    if ((await this.io.list(folder)).some((url) => documentIn(url, folder))) return;
+    const threads = await this.projectComments(folder);
+    if (!threads.complete) throw threads.failure;
+    if (
+      threads.items.length &&
+      ((await this.trash.needsComments(item)) || changedThread(threads.items, rest))
+    )
+      return;
+    if (!(await this.io.optional(main.url))) await this.removeProjectComments(folder, threads);
+  }
+
+  async restoreFromTrash(item: DeletedItem, target?: StoredProject): Promise<StoredProject> {
+    const copy = await this.trash.read(item.url, item);
+    requireEtag(copy.resource.etag);
+    const { phase } = copy.item;
+    if (phase === "deleting" || phase === "purging") throw new ModelError(409, item.url);
+    const destination =
+      copy.item.kind === "project" ? copy.main.url : (target?.url ?? copy.item.projectUrl);
+    if (copy.item.destination && copy.item.destination !== destination)
+      throw new ModelError(409, item.url);
+    let reserved = copy.resource;
+    const begin = async () => {
+      reserved = await this.trash.restoring(copy.resource, item, destination);
+      this.invalidateTrash();
+    };
+    const { project, remaining } =
+      copy.item.kind === "project"
+        ? { project: await this.restoreProject(copy, begin), remaining: [] }
+        : await this.restoreTask(copy, destination, begin);
+    // Keep the original set of comment addresses intact across retries. Their
+    // order determines the restored addresses until the copy has gone.
+    await this.trash.drop(reserved);
+    this.invalidateTrash();
+    if (remaining.length) {
+      try {
+        if (
+          !(await this.trash.needsComments(copy.item)) &&
+          !(await this.io.optional(copy.main.url))
+        )
+          for (const comment of remaining) await this.removeIfPresent(comment.url, comment.etag);
+      } catch {
+        // All threads are already in the chosen project. Leave spare copies in place.
+      }
+    }
+    return project;
+  }
+
+  private async restoreProject({ item, main, rest }: TrashContents, begin: () => Promise<void>) {
+    const { url } = main;
+    const folder = projectFolder(url);
+    const current = await this.io.optional(url);
+    const claim = current && node(`${url}#this`, current.dataset);
+    // Only this copy's own interrupted deletion can be cancelled. Its remaining
+    // documents may have changed or been added since the original snapshot.
+    const cancel =
+      claim?.text(deletionState) === "pending" &&
+      claim.text(initializationOwner)?.split(":")[1] === item.url.slice(this.trash.folder.length);
+    const dataset = new Store([...(cancel && current ? current.dataset : main.dataset)]);
+    const tracker = new TaskTracker(`${url}#this`, dataset, DataFactory);
+    tracker.stateStore = folder;
+    tracker.archivedAt = undefined;
+    tracker.setGroupMembers([this.options.webId]);
+    const marker = node(tracker.id, dataset);
+    marker.clear(deletionState);
+    marker.setText(initializationState, "ready");
+    marker.setText(initializationOwner, item.url);
+    if (current && !cancel && !sameDocument(current, { url, dataset }))
+      throw new ModelError(409, url);
+    // An unfinished restore can have made some of these tasks. Never claim another
+    // project's tasks just because it has no tracker yet.
+    if (!cancel) {
+      const documents = new Map(rest.map((doc) => [doc.url, doc]));
+      for (const child of await this.io.list(folder)) {
+        if (!documentIn(child, folder)) continue;
+        const expected = documents.get(child);
+        if (
+          !expected ||
+          !matchesRestore(
+            await this.io.read(child),
+            expected,
+            restoreRevision(expected, item.deletedAt),
+          )
+        )
+          throw new ModelError(409, url);
+      }
+    }
+    await this.protectFolders();
+    await this.protectTasks(url);
+    await this.protectTasks(folder);
+    await begin();
+    await this.openTaskFolder(folder, false);
+    await this.protectTasks(folder);
+    if (item.comments) {
+      await this.protectTasks(`${folder}comments/`);
+      if (await this.io.folder(`${folder}comments/`)) await this.protectTasks(`${folder}comments/`);
+    }
+    // Each resource can have its own access rules. Never re-use a former sharing grant.
+    let keptNewerComments = false;
+    for (const doc of rest) {
+      await this.protectTasks(doc.url);
+      const revision = restoreRevision(doc, item.deletedAt);
+      if (cancel && documentIn(doc.url, folder)) {
+        const existing = await this.io.optional(doc.url);
+        if (existing && existing.etag !== revision?.etag) continue;
+      }
+      if (documentIn(doc.url, `${folder}comments/`)) {
+        const latest = await this.io.optional(doc.url);
+        if (
+          latest &&
+          !matchesRestore(latest, doc, revision) &&
+          isProjectComment(latest, folder) &&
+          sameComment(doc, latest)
+        ) {
+          keptNewerComments = true;
+          continue;
+        }
+      }
+      await createOnce(this.io, doc, revision);
+    }
+    // Publish the tracker last. Never overwrite another project's claim.
+    const resource =
+      cancel && current
+        ? await this.io.write(url, dataset, { etag: current.etag })
+        : await createOnce(this.io, { url, dataset });
+    return {
+      ...resource,
+      tracker: new TaskTracker(tracker.id, resource.dataset, DataFactory),
+      ...(keptNewerComments && { keptNewerComments }),
+    };
+  }
+
+  private async restoreTask(
+    { item, main, rest }: TrashContents,
+    url: string,
+    begin: () => Promise<void>,
+  ) {
+    const folder = requireProjectFolder(url, projectFolder(url), this.projects);
+    const project = await this.readProject(url);
+    if (
+      project.tracker.archivedAt ||
+      node(project.tracker.id, project.dataset).text(deletionState) === "pending"
+    )
+      throw new ModelError(409, url);
+    let task = main;
+    let comments = rest;
+    let remaining: Resource[] = [];
+    if (url !== item.projectUrl) {
+      const name = item.url.slice(this.trash.folder.length);
+      if (!/^[a-zA-Z0-9_-]+[.]ttl$/.test(name)) throw new ModelError(400, item.url);
+      task = restoredTask(main, folder + name, project.tracker.id);
+      const original = new TaskItem(`${main.url}#it`, main.dataset, DataFactory);
+      const threads = this.commentStore({ task: original, url: main.url });
+      // A queued deletion did not necessarily have the comments on this device.
+      // A failed read must leave the copy and destination untouched.
+      remaining = await threads.snapshot();
+      const all = new Map([...rest, ...remaining].map((doc) => [doc.url, doc]));
+      comments = threads.restored(
+        [...all.values()].sort((a, b) => (a.url < b.url ? -1 : 1)),
+        task.url,
+      );
+    }
+    const current = await this.io.optional(task.url);
+    const revision = restoreRevision(task, item.deletedAt);
+    if (current && !matchesRestore(current, task, revision)) throw new ModelError(409, task.url);
+    await begin();
+    await createOnce(this.io, task, revision);
+    if (comments.length) await this.io.folder(`${folder}comments/`);
+    for (const comment of comments)
+      await createOnce(this.io, comment, restoreRevision(comment, item.deletedAt));
+    return { project, remaining };
+  }
+
   private async removeAcl(resource: string): Promise<void> {
     const acl = await this.io.optional(`${resource}.acl`);
     if (acl) await this.removeIfPresent(acl.url, acl.etag);

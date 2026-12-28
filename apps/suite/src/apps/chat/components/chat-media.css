@@ -342,6 +342,42 @@
 .chat-voice-now > .chat-voice-time {
   font-size: var(--text-sm);
 }
+/* On a line of its own, so that why it paused can be read and the bar is long enough to use. */
+.chat-voice-preview {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.chat-voice-now:has(> .chat-voice-preview) {
+  row-gap: 0;
+}
+/* AUTHORED-BY GPT-6.3 Astra */
+/* Leave the whole width for seeking, including when the timer shows both times. */
+@container chat-pane (max-width: 26rem) {
+  .chat-voice[data-active]:has(.chat-voice-preview) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    row-gap: 0;
+  }
+  .chat-voice-now:has(> .chat-voice-preview) {
+    display: contents;
+  }
+  .chat-voice-now:has(> .chat-voice-preview) .chat-voice-status {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .chat-voice-preview {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .chat-voice-preview .chat-voice-time {
+    min-width: 10ch;
+    text-align: end;
+    white-space: nowrap;
+  }
+}
 .chat-voice-level {
   position: relative;
   flex: 1;

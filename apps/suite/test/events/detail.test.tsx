@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import {
   EVENT_STATUS,
   type EventData,
@@ -18,7 +19,7 @@ import { EventForm, type GuestChanges } from "../../src/apps/events/components/e
 import { EventHeader } from "../../src/apps/events/components/event-view";
 import { GuestInvitation } from "../../src/apps/events/components/guest-invitation";
 import { RepliesPanel } from "../../src/apps/events/components/replies-panel";
-import { writeReceipt } from "../../src/apps/events/lib/invitations";
+import { readReceipt, writeReceipt } from "../../src/apps/events/lib/invitations";
 import { EventDeletionError } from "../../src/apps/events/state/controller";
 import { useReplies } from "../../src/apps/events/state/replies";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -33,11 +34,12 @@ const page = {
   listingLimited: false,
   members: [],
 };
-const read = vi.hoisted(() => ({ invitation: vi.fn() }));
+const read = vi.hoisted(() => ({ invitation: vi.fn(), append: vi.fn() }));
 vi.mock("@jeswr/solid-events", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-events")>()),
   readReplies: vi.fn(),
   readInvitation: read.invitation,
+  appendRsvp: read.append,
 }));
 const notices = vi.hoisted(() => ({
   success: vi.fn(),
@@ -102,6 +104,11 @@ vi.mock("../../src/apps/events/components/send-invitations", async (original) =>
   tellOfChange: after.changing,
   emailGuests: after.email,
 }));
+const calendar = vi.hoisted(() => ({ answered: vi.fn(), opened: vi.fn(), hosted: vi.fn() }));
+vi.mock("../../src/apps/events/state/own-calendar", () => ({
+  invitedCalendar: () => calendar,
+  hostedTime: calendar.hosted,
+}));
 const context = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../src/apps/events/state/events-context", () => ({ useEvents: () => context.value }));
 
@@ -145,6 +152,7 @@ const press = async (host: ParentNode, label: string) => {
 beforeEach(() => {
   vi.mocked(readReplies).mockReset().mockResolvedValue(page);
   read.invitation.mockReset();
+  calendar.hosted.mockReset().mockResolvedValue(undefined);
   for (const mock of Object.values(after)) mock.mockReset();
   for (const notice of Object.values(notices)) notice.mockReset();
   localStorage.clear();
@@ -392,6 +400,48 @@ it("explains an invitation that cannot be opened, without offering what would no
   const demo = "https://alex.demo.pod/events/a/index.ttl";
   await lost.render(h(GuestInvitation, { url: demo, session: undefined }));
   expect(lost.host.textContent).toContain("part of the demo");
+});
+it("gives the calendar the event as it is when the answer is sent, and never the host's own", async () => {
+  calendar.answered.mockClear();
+  calendar.opened.mockClear();
+  const answered = { ...reply("gia"), response: RSVP_RESPONSE.yes };
+  read.append.mockReset().mockResolvedValue(answered);
+  const session = solid();
+  const first = { ...event, visibility: "link" as const };
+  const now = { ...first, description: "Bring a hat" };
+  read.invitation.mockResolvedValueOnce(first).mockResolvedValue(now);
+  const view = await mount(h(GuestInvitation, { url: event.url, session }));
+  await vi.waitFor(() => expect(calendar.opened).toHaveBeenCalledWith(first));
+  const send = (host: ParentNode) =>
+    act(async () => {
+      const form = host.querySelector(".ev-rsvp form") as HTMLFormElement;
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  await send(view.host);
+  await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledWith(now, RSVP_RESPONSE.yes));
+  expect(readReceipt(session.webId, event.url)?.response).toBe(RSVP_RESPONSE.yes);
+  // Somebody who leaves before the host's pod has answered has replied all the same.
+  calendar.answered.mockClear();
+  localStorage.clear();
+  const slow = deferred<typeof answered>();
+  read.append.mockReset().mockReturnValueOnce(slow.promise);
+  const leaving = await mount(h(GuestInvitation, { url: event.url, session }));
+  await vi.waitFor(() => expect(leaving.host.querySelector(".ev-rsvp form")).not.toBeNull());
+  await send(leaving.host);
+  await vi.waitFor(() => expect(read.append).toHaveBeenCalled());
+  expect(leaving.host.textContent).toContain("Sending…");
+  expect(leaving.host.textContent).not.toContain("You replied");
+  expect(readReceipt(session.webId, event.url)).toBeUndefined();
+  await leaving.render(null);
+  slow.resolve(answered);
+  await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledOnce());
+  expect(calendar.answered).toHaveBeenCalledWith(now, RSVP_RESPONSE.yes);
+  expect(readReceipt(session.webId, event.url)?.response).toBe(RSVP_RESPONSE.yes);
+  calendar.opened.mockClear();
+  read.invitation.mockResolvedValue({ ...first, organizer: session.webId });
+  const own = await mount(h(GuestInvitation, { url: event.url, session }));
+  await vi.waitFor(() => expect(own.host.querySelector("h1")).not.toBeNull());
+  expect(calendar.opened).not.toHaveBeenCalled();
 });
 it("names the host only from their own pod, and otherwise says whose claim it is", async () => {
   read.invitation.mockResolvedValue({ ...event, organizer: "https://famous.example/me" });
@@ -738,6 +788,29 @@ it("can be closed while it saves, and says afterwards how that ended", async () 
   await act(async () => offer.action.onClick());
   expect(controller.submit.mock.calls[1]?.[0]).toMatchObject({ name: "Dinner" });
   expect(notices.success).toHaveBeenCalledWith("'Dinner' is saved");
+});
+it.each([
+  "saved",
+  "failed",
+])("keeps a closed form's title out of a later account (%s)", async (result) => {
+  const controller = organise();
+  let active = true;
+  context.value.session = solid({ webId: event.organizer, active: () => active });
+  const saving = deferred<Invitation>();
+  controller.submit.mockReturnValueOnce(saving.promise);
+  const view = await mount(detail());
+  await press(view.host, "Edit");
+  await change(view.host.querySelector("#ev-name"), "Private dinner");
+  await submitForm(view.host, "Save changes");
+  await press(view.host, "Close");
+  expect(controller.submit).toHaveBeenCalledOnce();
+  active = false;
+  await act(async () => {
+    if (result === "failed") saving.reject(new Error("offline"));
+    else saving.resolve({ ...event, name: "Private dinner" });
+  });
+  expect(notices.error).not.toHaveBeenCalled();
+  expect(notices.success).not.toHaveBeenCalled();
 });
 it("doesn't close the next form when an earlier one has finished saving", async () => {
   const onClose = vi.fn();
@@ -1303,4 +1376,138 @@ it("lets the host delete a reply after asking, and says when that couldn't be co
   await vi.waitFor(() => expect(notices.success).toHaveBeenCalledWith("Reply deleted"));
   // What is left counts, and is shown.
   expect((await ask("Before")).textContent).toContain("reply again");
+});
+
+// AUTHORED-BY GPT-6.3 Astra
+it("doesn't show a private invitation that finished loading after an account switch", async () => {
+  let active = true;
+  const session = solid({ active: () => active });
+  const reading = deferred<Invitation>();
+  const onOpened = vi.fn();
+  read.invitation.mockReturnValueOnce(reading.promise);
+  const view = await mount(h(GuestInvitation, { url: event.url, session, onOpened }));
+  active = false;
+  await act(async () => reading.resolve(event));
+  expect(onOpened).not.toHaveBeenCalled();
+  expect(view.host.textContent).not.toContain(event.name);
+});
+
+it.each([
+  "host",
+  "guest",
+])("hides a late calendar time comparison from the next account (%s)", async (kind) => {
+  let active = true;
+  const session = solid({
+    active: () => active,
+    webId: kind === "host" ? event.organizer : "https://guest.example/me",
+  });
+  const comparison = deferred<unknown>();
+  if (kind === "host") {
+    organise();
+    context.value.session = session;
+    calendar.hosted.mockReturnValueOnce(comparison.promise);
+  } else {
+    read.invitation.mockResolvedValue(event);
+    calendar.opened.mockReturnValueOnce(comparison.promise);
+  }
+  const view = await mount(
+    kind === "host" ? detail() : h(GuestInvitation, { url: event.url, session }),
+  );
+  expect(kind === "host" ? calendar.hosted : calendar.opened).toHaveBeenCalled();
+  active = false;
+  await act(async () =>
+    comparison.resolve({
+      before: { start: new Date("2099-02-01T15:00:00Z") },
+      after: { start: event.startDate },
+      update: vi.fn(),
+      href: "/calendar/week",
+    }),
+  );
+  expect(view.host.querySelector('[aria-label="Calendar time"]')).toBeNull();
+});
+
+it("shows both times even without a receipt and changes only after a fresh check and a click", async () => {
+  const before = { name: "My title", start: new Date("2099-02-01T15:00:00Z") };
+  const after = { name: event.name, start: event.startDate };
+  const update = vi.fn().mockResolvedValue(true);
+  const session = solid();
+  const current = { ...event, etag: '"latest"' };
+  read.invitation.mockResolvedValueOnce(event).mockResolvedValue(current);
+  calendar.opened.mockResolvedValueOnce({
+    before,
+    after,
+    href: "/calendar/week?d=2099-02-01",
+    update,
+  });
+  const view = await mount(h(GuestInvitation, { url: event.url, session }));
+  const notice = view.host.querySelector('[aria-label="Calendar time"]');
+  expect(notice?.textContent).toContain("Your calendar has a different time");
+  expect(notice?.textContent).toMatch(/15:00|3:00/);
+  expect(notice?.textContent).toMatch(/18:00|6:00/);
+  expect(notice?.querySelector("a")?.getAttribute("href")).toBe("/calendar/week?d=2099-02-01");
+  expect(update).not.toHaveBeenCalled();
+  await press(view.host, "Update time");
+  await vi.waitFor(() => expect(update).toHaveBeenCalledWith(current));
+  expect(view.host.textContent).toContain("Time updated in your calendar");
+  expect(buttonIn(view.host, "Update time")).toBeUndefined();
+  expect(readReceipt(session.webId, event.url)).toBeUndefined();
+});
+
+it("explains a refused or stale change of time and lets me keep mine", async () => {
+  const update = vi
+    .fn()
+    .mockRejectedValueOnce({ status: 403 })
+    .mockRejectedValueOnce({ status: 412 })
+    .mockResolvedValue(false);
+  read.invitation.mockResolvedValue(event);
+  calendar.opened.mockResolvedValueOnce({
+    before: { start: new Date("2099-02-01T15:00:00Z") },
+    after: { start: event.startDate },
+    update,
+    href: "/calendar/week",
+  });
+  const view = await mount(h(GuestInvitation, { url: event.url, session: solid() }));
+  await press(view.host, "Update time");
+  expect(view.host.textContent).toContain("You don't have access");
+  await press(view.host, "Update time");
+  expect(view.host.textContent).toContain("changed");
+  await press(view.host, "Keep my time");
+  expect(view.host.querySelector('[aria-label="Calendar time"]')).toBeNull();
+  expect(update).toHaveBeenCalledTimes(2);
+});
+
+it("lets the host compare the time on another device and checks the latest event before updating", async () => {
+  const controller = organise();
+  const current = { ...event, etag: '"two"' };
+  const read = vi.fn().mockResolvedValue(current);
+  Object.assign(controller.repository, { read });
+  const update = vi.fn().mockResolvedValue(true);
+  calendar.hosted.mockResolvedValue({
+    before: { start: new Date("2099-02-01T15:00:00Z") },
+    after: { start: event.startDate },
+    update,
+    href: "/calendar/week",
+  });
+  const view = await mount(detail());
+  expect(view.host.textContent).toContain("Your calendar has a different time");
+  expect(update).not.toHaveBeenCalled();
+  await press(view.host, "Keep my time");
+  expect(buttonIn(view.host, "Update time")).toBeUndefined();
+  await view.render(detail(current));
+  await press(view.host, "Update time");
+  expect(read).toHaveBeenCalledWith(event.url);
+  expect(update).toHaveBeenCalledWith(current);
+  expect(view.host.textContent).toContain("Time updated in your calendar");
+});
+
+it("keeps the host's event available if the calendar can't be checked", async () => {
+  organise();
+  calendar.hosted
+    .mockRejectedValueOnce({ status: 403 })
+    .mockRejectedValueOnce(new Error("offline"));
+  const view = await mount(detail());
+  expect(view.host.textContent).toContain("You don't have access to this calendar");
+  await view.render(detail({ ...event, etag: '"two"' }));
+  expect(view.host.textContent).toContain("Couldn't check the time in your calendar");
+  expect(buttonIn(view.host, "Edit")).toBeDefined();
 });

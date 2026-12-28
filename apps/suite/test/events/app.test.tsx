@@ -137,7 +137,7 @@ it("opens a new event once it is saved, and leaves a failure to the form", async
   expect(router.push).not.toHaveBeenCalled();
   await save(event, changes);
   expect(opened().event).toBe(event.url);
-  expect(mocks.send).toHaveBeenCalledWith(controller, event, []);
+  expect(mocks.send).toHaveBeenCalledWith(controller, event, [], mocks.events.session);
 });
 // Each press made an address of its own, so saving again after a lost answer made a second event.
 it("saves to one address for as long as the form is open, and to another from the next form", async () => {

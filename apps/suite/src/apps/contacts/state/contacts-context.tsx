@@ -17,6 +17,7 @@ import {
 } from "react";
 import { appFolder, appFolderFetch } from "@/lib/app-folder";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { sessionToast } from "@/lib/session/session-toast";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { reportAppQueue } from "@/shell/lib/app-queues";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
@@ -99,11 +100,12 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
   const controller = useMemo(() => {
     if (session.status !== "ready") return null;
     const pod = session.session;
+    const notify = sessionToast(pod);
     const controller = new ContactsController(
       appFolderFetch(pod, "contacts"),
       session.session.storageUrl,
       session.session.webId,
-      (message) => toast.error(message, { duration: Infinity }),
+      (message) => notify.error(message, { duration: Infinity }),
       browserIntentStorage,
       (token) => {
         const url = "queued" in token ? token.url : token.person.url;
@@ -111,7 +113,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
         const name =
           trash.find(({ data }) => data.original === url)?.data.contact.name ??
           people.find((person) => person.url === url)?.data.name;
-        toast(name ? `Deleted '${name}'` : "Contact deleted", {
+        notify(name ? `Deleted '${name}'` : "Contact deleted", {
           duration: 10_000,
           ...("queued" in token
             ? { description: "It moves to Trash once your changes are saved." }

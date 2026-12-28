@@ -1,7 +1,7 @@
-/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Codex GPT-6 */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .mail-boot {
   display: grid;
   place-content: center;
@@ -166,6 +166,9 @@
   min-height: calc(var(--control-h) + var(--space-3));
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+}
+.mail-grid[data-drafts] .mail-row {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .mail-row[data-unread="true"] {
   background: var(--background);
@@ -576,6 +579,72 @@
 
 .mail-row .mail-row-meta {
   display: flex;
+  background: inherit;
+}
+.mail-row .mail-row-quick {
+  display: none;
+}
+@media (hover: hover) and (min-width: 1024px) {
+  /* A click aimed at the date or sender still opens the row as the buttons appear. */
+  .mail-row {
+    min-height: calc(var(--control-h) + var(--space-6));
+  }
+  /* Over the date, so nothing moves. Not hidden outright: a closing dialog gives the focus back. */
+  .mail-row .mail-row-quick {
+    position: absolute;
+    z-index: 1;
+    inset-block: 2px;
+    inset-inline-end: var(--space-1);
+    display: flex;
+    align-items: end;
+    padding-inline-start: var(--space-1);
+    color: var(--foreground);
+    background: inherit;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .mail-row:is(:hover, :focus-within) .mail-row-quick {
+    opacity: 1;
+  }
+  /* Only the buttons intercept a click on the row. */
+  .mail-row:is(:hover, :focus-within) .mail-row-quick button {
+    pointer-events: auto;
+  }
+  .mail-row-quick button:hover {
+    background: var(--surface-3);
+  }
+}
+/* A row pulled aside carries the colour behind it along, just past its own edge. */
+.mail-grid[data-swiping] {
+  overflow-x: clip;
+}
+.mail-row .mail-row-swipe {
+  position: absolute;
+  inset-block: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-4);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.mail-row .mail-row-swipe[data-way="forward"] {
+  inset-inline-end: 100%;
+  flex-direction: row-reverse;
+}
+.mail-row .mail-row-swipe[data-way="back"] {
+  inset-inline-start: 100%;
+}
+.mail-row .mail-row-swipe[data-place="trash"] {
+  background: var(--destructive);
+  color: var(--destructive-foreground);
+}
+/* Bigger once letting go will do it. */
+.mail-row[data-swipe-far] .mail-row-swipe svg {
+  transform: scale(1.25);
 }
 
 .mail-sidebar [data-slot="select-trigger"] {
@@ -638,10 +707,14 @@
   min-height: 12rem;
   resize: vertical;
 }
+.mail-compose-quote,
 .mail-compose-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+.mail-compose-quote {
+  align-items: center;
 }
 .mail-error {
   color: var(--destructive);
@@ -729,6 +802,38 @@
 .mail-compose-status {
   margin-inline-start: auto;
   align-self: center;
+  overflow-wrap: anywhere;
+}
+.mail-compose-status:empty {
+  position: absolute;
+}
+.mail-compose-form[data-dropping] {
+  outline: 2px dashed var(--primary);
+  outline-offset: var(--space-2);
+}
+.mail-drop-note {
+  margin: 0 0 var(--space-2);
+  color: var(--primary);
+}
+.mail-handoff-files :is(p, ul) {
+  margin: 0 0 var(--space-2);
+}
+.mail-handoff-files,
+.mail-handoff {
+  min-width: 0;
+}
+.mail-handoff-files [data-slot="button"] {
+  max-width: 100%;
+  min-height: var(--control-h-sm);
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mail-handoff-files ul {
+  max-height: 10rem;
+  padding-inline-start: var(--space-4);
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .mail-handoff {
   display: flex;
@@ -755,38 +860,142 @@
     white-space: normal;
   }
 }
-/* The bottom tabs otherwise peek out below Send while a short screen scrolls. */
-@media (max-width: 767px) and (max-height: 480px) {
-  .suite-shell:has(.mail-compose-form:focus-within) .suite-tabbar-slot {
+/* The shell holds the form actions above the keyboard, even when it overlays the page. */
+@media (max-width: 767px), (max-height: 480px) {
+  .mail-compose-actions {
+    border-top: 1px solid var(--border);
+    padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+    box-shadow: 0 var(--space-10) 0 var(--background);
+  }
+  /* The line being typed stays above the bar, also when it says at length why nothing was saved. */
+  .suite-shell .suite-main:has(.mail-compose-actions),
+  html:has(.mail-compose-actions) {
+    scroll-padding-bottom: calc(140px + var(--keyboard-inset, 0px));
+  }
+}
+@media screen and (max-width: 767px) and (max-height: 480px) {
+  /* Keep just one scroll area. Otherwise the shell scrolls part of its tabs under Send. */
+  .suite-shell:has(.mail-compose-actions) {
+    grid-template-rows: var(--suite-topbar-size) minmax(0, 1fr) 0;
+    overflow-y: hidden;
+  }
+  .suite-shell:has(.mail-compose-actions) .suite-tabbar-slot {
     display: none;
   }
 }
-/* Send and Save stay in reach while a long message scrolls under them, including
-   on a wide touch screen with a keyboard covering the lower half. */
-@media (max-width: 767px), (pointer: coarse) and (max-height: 480px) {
+@media (max-width: 374px) {
   .mail-compose-actions {
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
-    padding-block: var(--space-3);
-    border-top: 1px solid var(--border);
-    background: var(--background);
-    /* Covers the page's own margin below it. */
-    box-shadow: 0 var(--space-6) 0 var(--background);
+    gap: var(--space-1);
   }
-  /* The line being typed stays above the bar, also when it says at length why nothing was saved. */
-  .suite-main:has(.mail-compose-actions),
-  html:has(.mail-compose-actions) {
-    scroll-padding-bottom: 140px;
+  .mail-compose-actions > [data-slot="button"] {
+    padding-inline: var(--space-2);
   }
 }
 .mail-compose-form textarea {
   scroll-margin-top: var(--space-6);
 }
-/* AUTHORED-BY Codex GPT-6 */
-/* Keep the whole keyboard-height viewport for the editor and its Send bar. */
-@media (max-width: 767px) and (max-height: 480px) {
-  .suite-shell:has(.mail-compose-form:focus-within) .suite-tabbar-slot {
+.mail-attachments-all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: calc(-1 * var(--space-1));
+}
+.mail-attachments-all [aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+.mail-attachment .mail-thumbnail {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  margin-block: var(--space-1);
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+/* On paper: the open conversation, in dark ink also when the screen is dark.
+   `color-scheme` makes the system colours black on white. */
+@media print {
+  html:has(.mail-thread),
+  body:has(.mail-thread),
+  .suite-shell:has(.mail-thread) {
+    color-scheme: light;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .mail-thread {
+    --foreground: CanvasText;
+    --foreground-muted: color-mix(in srgb, CanvasText 73%, Canvas);
+    --primary: CanvasText;
+    --app-mail: CanvasText;
+    --surface: transparent;
+    --surface-2: transparent;
+    --border: color-mix(in srgb, CanvasText 27%, Canvas);
+    padding: 0;
+    color: CanvasText;
+  }
+  .suite-shell .mail-thread :focus-visible {
+    outline: none;
+  }
+  .suite-main:has(.mail-thread),
+  .mail-page:has(.mail-thread) {
+    padding: 0;
+  }
+  .mail-page:has(.mail-thread) :is(.mail-page-head, .mail-page-title, .mail-search-filters),
+  .mail-page:has(.mail-thread) > :not(.mail-split, .mail-thread),
+  .mail-split[data-reading="true"] .mail-list-panel,
+  .mail-offline-notice,
+  .mail-thread
+    :is(
+      .mail-actions,
+      .mail-message[data-draft],
+      .mail-chips,
+      .mail-expand,
+      .mail-reply-actions,
+      .mail-attachments-all,
+      .mail-images-note,
+      .mail-action-link,
+      .mail-avatar,
+      .mail-quotes > summary
+    ),
+  .mail-invitation :is(button, [data-slot="button"]),
+  body:has(.mail-thread) :is([data-sonner-toaster], [data-radix-popper-content-wrapper]) {
     display: none;
+  }
+  .mail-page .mail-split[data-reading="true"] {
+    display: block;
+  }
+  .mail-page .mail-split .mail-reading-panel {
+    position: static;
+    max-height: none;
+    margin: 0;
+    overflow: visible;
+    border: 0;
+  }
+  .mail-message {
+    overflow: visible;
+    border-width: 1px 0 0;
+    border-radius: 0;
+  }
+  .mail-message-header,
+  .mail-message-content {
+    padding-inline: 0;
+  }
+  .mail-message-header {
+    break-after: avoid;
+    break-inside: avoid;
+  }
+  .mail-message-header[aria-expanded="true"] .mail-message-to {
+    display: block;
+  }
+  .mail-html {
+    max-width: 100%;
+  }
+  .mail-attachment {
+    border: 0;
+    padding: 0;
+    color: CanvasText;
+    background: none;
   }
 }

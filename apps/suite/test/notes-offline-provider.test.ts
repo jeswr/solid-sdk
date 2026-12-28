@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { CaptureBar } from "../src/apps/notes/components/capture-bar";
@@ -16,7 +17,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
-import { act, h, mount } from "./drive-ui-dom";
+import { act, click, h, mount } from "./drive-ui-dom";
 
 const toasts = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -124,6 +125,35 @@ const goOnline = async () => {
     window.dispatchEvent(new Event("online"));
   });
 };
+
+/** Storage has accepted the write. Only its reply is lost. */
+function lostReply(failure: "network" | "gateway", ending = ".ttl") {
+  const pod = createDemoPod({ root: POD });
+  const writes: string[] = [];
+  const s = fixture({
+    ...pod,
+    fetch: async (input, init) => {
+      const response = await pod.fetch(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      const method = input instanceof Request ? input.method : init?.method;
+      if (
+        response.ok &&
+        method === "PUT" &&
+        url.startsWith(`${POD}notes/`) &&
+        url.endsWith(ending)
+      ) {
+        writes.push(url);
+        if (writes.length === 1) {
+          if (failure === "network") throw new TypeError("Failed to fetch");
+          return new Response(null, { status: 504 });
+        }
+      }
+      return response;
+    },
+  });
+  const other = createNotesStore({ fetch: pod.fetch, webId: WEBID, podRoot: POD });
+  return { s, pod, other, writes };
+}
 
 it("waits even when the transport could accept a write during a connection check", async () => {
   const s = fixture();
@@ -283,8 +313,9 @@ it("reads the lists again when they failed although the connection is back", asy
   await back.mount();
   expect(back.value.active.fromDevice).toBe(true);
   // The read that follows at once fails too, and there is one more after it.
-  const first = back.fetchCount();
-  await vi.waitFor(() => expect(back.fetchCount()).toBeGreaterThan(first));
+  // Opening asks four times and that read three times. On a slow machine both can be over by now,
+  // so waiting for one more than there were here would wait for nothing.
+  await vi.waitFor(() => expect(back.fetchCount()).toBeGreaterThanOrEqual(7));
   await settle();
   expect(back.value.active.fromDevice).toBe(true);
   back.setMode("ok");
@@ -380,6 +411,41 @@ it("queues a capture whose create can't reach the pod, but not one the pod refus
   expect(toasts.success).toHaveBeenLastCalledWith(
     "A note saved on this device was added to your notes",
   );
+});
+
+it.each([
+  "send",
+  "discard",
+  "undo",
+])("keeps offline capture messages and actions in their session (%s)", async (action) => {
+  const s = fixture();
+  await s.mount();
+  let active = true;
+  s.value.session.active = () => active;
+  s.setMode("network");
+  await act(() => s.value.create({ title: "Private capture" }, false, "default"));
+  const [entry] = s.value.offline.queued;
+  expect(entry).toBeDefined();
+  toasts.success.mockClear();
+  s.setMode("ok");
+  await act(async () => {
+    const operation =
+      action === "send"
+        ? s.value.offline.retry()
+        : s.value.offline.discard(entry as NonNullable<typeof entry>);
+    if (action !== "undo") active = false;
+    await operation;
+  });
+  if (action === "undo") {
+    const undo = toasts.success.mock.lastCall?.[1].action;
+    expect(undo.label).toBe("Undo");
+    active = false;
+    await act(() => undo.onClick());
+  } else {
+    expect(toasts.success).not.toHaveBeenCalled();
+  }
+  // A discard that the change of account overtook leaves the note waiting for its owner.
+  expect(listQueuedCaptures(localStorage, WEBID)).toHaveLength(action === "discard" ? 1 : 0);
 });
 
 it("lets a failed capture be retried or discarded with undo", async () => {
@@ -493,6 +559,151 @@ it("sends a capture whose answer was lost while online, without waiting for a re
   const saved = s.value.notes.find((note) => note.title === "Lost answer");
   expect(saved?.etag).not.toBeNull();
   expect(s.value.prefs.pinned).toEqual([saved?.url]);
+});
+
+it("retries a 504 after the note was stored with the same ID and no second note", async () => {
+  const { s, other, writes } = lostReply("gateway");
+  const ui = await s.mount();
+  await s.openBox();
+  await click(ui.host.querySelector('[aria-label="Take a note"]') as HTMLElement);
+  const field = ui.host.querySelector("textarea");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      "Instructions for Friday",
+    );
+    field?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(
+    [...ui.host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Close",
+    ) as HTMLElement,
+  );
+  await vi.waitFor(() =>
+    expect(toasts.error).toHaveBeenCalledWith(
+      expect.stringContaining("Couldn't create"),
+      expect.any(Object),
+    ),
+  );
+  const [saved] = await other.list("active");
+  expect(saved?.title).toBe("Instructions for Friday");
+  const retry = toasts.error.mock.calls.find(([message]) =>
+    message.includes("Couldn't create"),
+  )?.[1].action;
+  expect(retry.label).toBe("Retry");
+  await act(() => retry.onClick());
+  await vi.waitFor(() => expect(ui.host.querySelector("textarea")).toBeNull());
+  expect(writes).toEqual([saved?.url]);
+  expect((await other.list("active")).map((note) => note.instanceId)).toEqual([saved?.instanceId]);
+  await ui.unmount();
+});
+
+it("keeps the pin and colour when the first write has reached the list before retry", async () => {
+  const { s, other, writes } = lostReply("network");
+  const ui = await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Important" }, true, "blue");
+  });
+  const [saved] = await other.list("active");
+  if (!saved) throw new Error("The first write did not reach storage");
+  expect(s.value.offline.queued[0]?.id).toBe(saved.instanceId);
+  await act(async () => {
+    await s.value.active.refresh();
+  });
+  await vi.waitFor(() => expect(s.value.offline.queued).toHaveLength(0));
+  expect(writes).toEqual([saved.url]);
+  expect(s.value.prefs.pinned).toEqual([saved.url]);
+  expect(s.value.prefs.colours[saved.url]).toBe("blue");
+  await ui.unmount();
+});
+
+it("verifies the first recording after a lost upload reply and uses it for the queued note", async () => {
+  const { s, pod, other, writes } = lostReply("network", ".webm");
+  const ui = await s.mount();
+  const id = await s.value.pictures.keep(new Blob(["private voice"], { type: "audio/webm" }));
+  await act(async () => {
+    await s.value.create({ title: "Voice" }, false, "default", [
+      { id, alt: "Just me (0:02)", voice: true },
+    ]);
+  });
+  expect(s.value.offline.queued).toHaveLength(1);
+  expect(writes).toHaveLength(1);
+  await act(async () => {
+    await s.value.offline.retry();
+  });
+  expect(s.value.offline.queued).toHaveLength(0);
+  expect(writes).toHaveLength(1);
+  expect(await (await pod.fetch(writes[0] as string)).text()).toBe("private voice");
+  const saved = await other.list("active");
+  expect(saved).toHaveLength(1);
+  expect(saved[0]?.body).toContain(writes[0]);
+  await ui.unmount();
+});
+
+it.each([
+  "archived",
+  "trashed",
+] as const)("does not recreate a queued note %s elsewhere after storage accepted the first save", async (location) => {
+  const { s, pod, other, writes } = lostReply("network");
+  const ui = await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Buy presents" }, false, "default");
+  });
+  expect(s.value.offline.queued).toHaveLength(1);
+  const [saved] = await other.list("active");
+  expect(writes).toEqual([saved?.url]);
+  expect(saved?.instanceId).toBe(s.value.offline.queued[0]?.id);
+  if (!saved) throw new Error("The first write did not reach storage");
+  const moved = await (location === "archived" ? other.archive(saved) : other.trash(saved));
+  // Try both a fresh page and a page whose lists predate the move.
+  let back = s;
+  let page = ui;
+  if (location === "trashed") {
+    await ui.unmount();
+    back = fixture(pod);
+    page = await back.mount();
+  } else {
+    await act(async () => {
+      await s.value.offline.retry();
+    });
+  }
+  await vi.waitFor(() => expect(back.value.offline.queued).toHaveLength(0));
+  expect((await other.list("active")).map((note) => note.instanceId)).toEqual([]);
+  expect((await other.list(location)).map((note) => note.instanceId)).toEqual([moved.instanceId]);
+  expect(back.value.notes.filter((note) => note.location === "active")).toEqual([]);
+  await page.unmount();
+});
+
+it("settles a second interrupted draft by ID in Trash without creating another note", async () => {
+  const s = fixture();
+  const other = createNotesStore({ fetch: s.pod.fetch, webId: WEBID, podRoot: POD });
+  const noteId = crypto.randomUUID();
+  await other.trash(await other.createOnce({ title: "Meeting notes" }, noteId));
+  for (const draft of [
+    { tabId: "recent", updatedAt: 120, body: "Unrelated" },
+    { tabId: "older", updatedAt: 100, body: "Meeting notes", noteId },
+  ]) {
+    localStorage.setItem(
+      `notes-capture-draft:${draft.tabId}`,
+      JSON.stringify({
+        webId: WEBID,
+        podRoot: POD,
+        title: "",
+        labels: [],
+        pinned: false,
+        colour: "default",
+        ...draft,
+      }),
+    );
+  }
+  const ui = await s.mount();
+  expect(s.value.trashed.data?.map((note) => note.instanceId)).toContain(noteId);
+  await s.openBox();
+  expect(ui.host.querySelector("textarea")?.value).toBe("Unrelated");
+  await vi.waitFor(() => expect(localStorage.getItem("notes-capture-draft:older")).toBeNull());
+  expect(await other.list("active")).toHaveLength(0);
+  expect((await other.list("trashed")).map((note) => note.instanceId)).toEqual([noteId]);
+  await ui.unmount();
 });
 
 it("keeps a capture waiting through a long outage while online, with no error, and sends it after", async () => {

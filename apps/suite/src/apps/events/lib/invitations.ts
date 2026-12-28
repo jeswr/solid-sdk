@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
@@ -13,6 +14,7 @@ import {
   dayKey,
   EVENT_STATUS,
   type EventDate,
+  entities,
   eventDates,
   eventDocumentUrl,
   type Invitation,
@@ -30,6 +32,7 @@ import type { CalendarEntry } from "@/apps/calendar/state/add-to-calendar";
 import { dateLocale } from "@/lib/dates";
 import { nameList, period } from "./format";
 import { repeatText } from "./repeat-text";
+import { replyKeys, savedReply, saveReply } from "./reply-session";
 
 /** What a host's notice says, word for word. It names neither the event nor its date: an inbox can
  * be readable by others, and the event page says them. */
@@ -196,6 +199,31 @@ export function knownFrom(event: Invitation, now = new Date()): KnownInvitation 
 const knownKey = (webId: string) => `events:reply:${webId}:@known`;
 export const receiptKey = (webId: string | undefined, url: string) =>
   `events:reply:${webId ?? "anonymous"}:${url}`;
+
+// A host can read their own previous invitation. All we need to remember is whether
+// that exact version reached this calendar. A private draft or failed write cannot count.
+type Host = { webId: string; storageUrl: string };
+const hostKey = ({ webId, storageUrl }: Host, { url }: Invitation) =>
+  receiptKey(webId, `@host:${JSON.stringify([storageUrl, url])}`);
+export const usableVersion = (etag: string | null): etag is string =>
+  !!etag && etag.length <= 512 && etag !== "*" && !etag.startsWith("W/");
+
+export function hostOffered(host: Host, event: Invitation): boolean {
+  try {
+    return usableVersion(event.etag) && localStorage.getItem(hostKey(host, event)) === event.etag;
+  } catch {
+    return false;
+  }
+}
+export function rememberHostOffer(host: Host, event: Invitation, offered: boolean): void {
+  try {
+    const key = hostKey(host, event);
+    if (offered && usableVersion(event.etag)) localStorage.setItem(key, event.etag);
+    else localStorage.removeItem(key);
+  } catch {
+    // The next device or visit will still be able to compare the times.
+  }
+}
 
 function dateFrom(input: unknown): Date | undefined {
   const parsed = typeof input === "string" ? new Date(input) : undefined;
@@ -426,6 +454,17 @@ export function changeText(
 
 /** The reply this device sent, kept because nobody but the host can read it from the pod. */
 export interface Receipt {
+  /** A fresh identity even when two tabs give the same answer in the same millisecond. */
+  revision?: string;
+  /** What a calendar in this particular storage heard, including a later cancellation. */
+  calendar?: {
+    storage: string;
+    modified: Date;
+    leftOut: boolean;
+    version?: string;
+    /** The last removal may have reached the calendar even if its answer never arrived. */
+    removing?: boolean;
+  };
   guestKey?: string;
   repliedAt?: Date;
   receivedAt?: Date;
@@ -441,16 +480,46 @@ export interface Receipt {
   /** Calendar has not yet handled this reply, or the host cancelled an accepted event. */
   due?: boolean;
 }
+// A host controls the length of its description and address. Keep complete values or
+// leave the snapshot out. A shortened value would be unsafe to compare with an edit.
+const MAX_RECEIPT_BYTES = 16_384;
+const fits = (text: string) =>
+  text.length <= MAX_RECEIPT_BYTES &&
+  new TextEncoder().encode(text).byteLength <= MAX_RECEIPT_BYTES;
+
 export function readReceipt(webId: string | undefined, url: string): Receipt | undefined {
   try {
-    const value = JSON.parse(localStorage.getItem(receiptKey(webId, url)) ?? "null");
-    if (!value || typeof value !== "object") return undefined;
+    const raw = savedReply(webId, receiptKey(webId, url)) ?? "null";
+    const value = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
     const repliedAt = dateFrom(value.repliedAt);
     const receivedAt = dateFrom(value.receivedAt);
     const text = (key: string) =>
       typeof value[key] === "string" ? { [key]: value[key] as string } : {};
+    const modified = dateFrom(value.calendar?.modified);
+    const calendar =
+      modified &&
+      modified.toISOString() === value.calendar.modified &&
+      typeof value.calendar.storage === "string" &&
+      typeof value.calendar.leftOut === "boolean"
+        ? {
+            storage: value.calendar.storage,
+            modified,
+            leftOut: value.calendar.leftOut,
+            ...(typeof value.calendar.version === "string" && { version: value.calendar.version }),
+            ...(value.calendar.removing === true && { removing: true }),
+          }
+        : undefined;
+    // A broken record of which pod heard the reply isn't an older receipt without one.
+    // Keep the person's answer, but it can't authorise a change in this calendar.
+    const usable = fits(raw) && (value.calendar === undefined || calendar !== undefined);
     return {
+      ...(calendar && { calendar }),
+      ...text("revision"),
       ...text("guestKey"),
+      ...text("url"),
+      ...(repliedAt && { repliedAt }),
+      ...(receivedAt && { receivedAt }),
       ...text("url"),
       ...(repliedAt && { repliedAt }),
       ...(receivedAt && { receivedAt }),
@@ -463,8 +532,8 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
         ? { additionalGuests: value.additionalGuests }
         : {}),
       ...parsePlan(value.plan),
-      ...parseOffered(value.offered),
-      ...(value.due === true && { due: true }),
+      ...(usable && parseOffered(value.offered, url)),
+      ...(usable && value.due === true && { due: true }),
     };
   } catch {
     return undefined;
@@ -483,11 +552,24 @@ function parsePlan(value: unknown): Pick<Receipt, "plan"> {
     },
   };
 }
-/** Restore calendarEntry's dates and field order so reopening an unchanged series is a no-op. */
-function parseOffered(value: unknown): Pick<Receipt, "offered"> {
+/** Restore calendarEntry's dates and field order so reopening an unchanged event is a no-op.
+ * Anything incomplete is no baseline: a guess could overwrite the person's own edit. */
+function parseOffered(value: unknown, url: string): Pick<Receipt, "offered"> {
   const row = value as Record<string, unknown> | null | undefined;
   const start = dateFrom(row?.start);
-  if (!row || !start || typeof row.source !== "string" || typeof row.name !== "string") return {};
+  const end = dateFrom(row?.end);
+  if (
+    !row ||
+    !start ||
+    start.toISOString() !== row.start ||
+    (row.end !== undefined && (!end || end.toISOString() !== row.end || end <= start)) ||
+    row.source !== entities.Event.subject(url) ||
+    typeof row.name !== "string" ||
+    !row.name.trim() ||
+    (row.location !== undefined && typeof row.location !== "string") ||
+    (row.description !== undefined && typeof row.description !== "string")
+  )
+    return {};
   const timing = repetitionFrom(row);
   if (row.repeats !== undefined && !repeatOf({ startDate: start, ...timing })) return {};
   const { repeats, timeZone } = timing;
@@ -499,49 +581,80 @@ function parseOffered(value: unknown): Pick<Receipt, "offered"> {
       source: row.source,
       name: row.name,
       start,
-      end: dateFrom(row.end),
-      location: typeof row.location === "string" ? row.location : undefined,
-      description: typeof row.description === "string" ? row.description : undefined,
+      end,
+      location: row.location,
+      description: row.description,
       repeats,
       ...(repeats && { timeZone, exceptDate }),
     },
   };
 }
+
+function saveReceipt(webId: string | undefined, key: string, receipt: Receipt) {
+  const { offered, plan, ...reply } = receipt;
+  const whole = JSON.stringify(receipt);
+  if (fits(whole)) return saveReply(webId, key, whole);
+  // The person's own words take priority, then the plan they answered.
+  const answer = JSON.stringify({ ...reply, plan });
+  const small = fits(answer) ? answer : JSON.stringify(reply);
+  return saveReply(webId, key, fits(small) ? small : null);
+}
+
+/** Observing a change retires older prompts even when all we do is compare the two times.
+ * It doesn't settle an outstanding answer or say the calendar changed. */
+export function noteInvitation(
+  webId: string,
+  key: string,
+  receipt: Receipt,
+  calendar: NonNullable<Receipt["calendar"]>,
+): void {
+  saveReceipt(webId, key, { ...receipt, calendar });
+}
+
 export function writeReceipt(
   webId: string | undefined,
   url: string,
-  reply: RsvpData,
+  reply: RsvpData & Partial<Pick<Reply, "receivedAt" | "url">>,
   event: Invitation,
 ): boolean {
-  try {
-    const offered = readReceipt(webId, url)?.offered;
-    localStorage.setItem(
-      receiptKey(webId, url),
-      JSON.stringify({ ...reply, plan: planOf(event), offered, due: true }),
-    );
-    return true;
-  } catch {
-    // The reply is already with the host, but this device couldn't keep its copy.
-    return false;
-  }
+  const { offered, calendar } = readReceipt(webId, url) ?? {};
+  const { guestKey, displayName, response, additionalGuests, comment, repliedAt } = reply;
+  return saveReceipt(webId, receiptKey(webId, url), {
+    revision: crypto.randomUUID(),
+    ...(guestKey && { guestKey }),
+    ...(reply.url && { url: reply.url }),
+    repliedAt,
+    ...(reply.receivedAt && { receivedAt: reply.receivedAt }),
+    ...(displayName !== undefined && { displayName }),
+    response,
+    additionalGuests,
+    ...(comment !== undefined && { comment }),
+    plan: planOf(event),
+    ...(offered && { offered }),
+    ...(calendar && { calendar }),
+    due: true,
+  });
 }
-/** Calendar can acknowledge an existing reply without changing the plan the guest answered. */
+/** Note beside the reply what the calendar now has, or that it has nothing. The plan the guest
+ * answered stays as it was. */
 export function writeOffered(
   webId: string,
   url: string,
   offered: CalendarEntry | undefined,
   removed = false,
+  progress?: { revision: string | undefined; calendar: NonNullable<Receipt["calendar"]> },
 ): void {
-  const key = receiptKey(webId, url);
-  try {
-    const kept = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (!kept) return;
-    // If the host calls it back on, the guest's yes still stands.
-    const due = removed && kept.response !== RSVP_RESPONSE.no;
-    localStorage.setItem(key, JSON.stringify({ ...kept, offered, due }));
-  } catch {
-    /* This device cannot keep a record of what Calendar received. */
-  }
+  const kept = readReceipt(webId, url);
+  if (!kept) return;
+  // Taken out after a yes, it was the host who called it off: it returns if the event does.
+  // If another reply arrived during the write, it must still be applied. The entry
+  // that write left behind is the starting point for the newer answer.
+  if (!progress || progress.revision === kept.revision)
+    kept.due = removed && kept.response !== RSVP_RESPONSE.no;
+  if (progress) kept.calendar = progress.calendar;
+  if (offered) kept.offered = offered;
+  else delete kept.offered;
+  saveReceipt(webId, receiptKey(webId, url), kept);
 }
 
 /** Where a reply to one date of an event is kept: beside the one to all of its dates. */
@@ -549,15 +662,11 @@ const dateAddress = (url: string, day: string) => `${url}#${day}`;
 /** The days that this device sent a reply about by itself. */
 function answeredDays(webId: string | undefined, url: string): string[] {
   const start = receiptKey(webId, dateAddress(url, ""));
-  try {
-    return Array.from({ length: localStorage.length }, (_, index) => `${localStorage.key(index)}`)
-      .filter((key) => key.startsWith(start))
-      .map((key) => key.slice(start.length))
-      .filter((day) => /^\d{4}-\d\d-\d\d$/.test(day))
-      .sort();
-  } catch {
-    return [];
-  }
+  return replyKeys(webId)
+    .filter((key) => key.startsWith(start))
+    .map((key) => key.slice(start.length))
+    .filter((day) => /^\d{4}-\d\d-\d\d$/.test(day))
+    .sort();
 }
 /** What this device sent to an event: its answer for all dates, and those for one. */
 export interface Answers {
@@ -595,14 +704,11 @@ export function keepAnswer(
     return newer(readReceipt(webId, address), reply) || writeReceipt(webId, address, reply, event);
   }
   if (!writeReceipt(webId, event.url, reply, event)) return false;
-  try {
-    for (const day of answeredDays(webId, event.url)) {
-      const address = dateAddress(event.url, day);
-      if (!newer(readReceipt(webId, address), reply))
-        localStorage.removeItem(receiptKey(webId, address));
-    }
-  } catch {
-    // readAnswers also checks the times, in case the browser refused removal.
+  // readAnswers also checks the times, in case the browser refuses a removal.
+  for (const day of answeredDays(webId, event.url)) {
+    const address = dateAddress(event.url, day);
+    if (!newer(readReceipt(webId, address), reply))
+      saveReply(webId, receiptKey(webId, address), null);
   }
   return true;
 }
