@@ -1651,6 +1651,67 @@ it.each([
   }
 });
 
+// CORE-OUT-15: one kind arrived only as a letter, which alone would ask for a structured form.
+it.each([
+  ["nothing else is needed", ["assessment"], "ask-more", "structured-form-required"],
+  ["another needed kind failed", ["assessment", "other"], "stop", "source-not-authoritative"],
+  ["another needed kind never arrived", ["assessment", "absent"], "stop", "evidence-missing"],
+  [
+    "the kind that failed is checked first",
+    ["other", "assessment"],
+    "stop",
+    "source-not-authoritative",
+  ],
+  ["the support is still to come", ["assessment"], "ask-more", "structured-form-required"],
+  ["the proposed support was refused", ["assessment"], "stop", "source-not-authoritative"],
+] as const)("checks every needed kind before asking for one (%s)", async (why, kinds, outcome, reason) => {
+  const f = await fixture(["assessment"]);
+  const rules = f.gate.reliance!.rules as unknown as { claimType: string }[];
+  rules.push({ ...rules[0]!, claimType: "other" });
+  (f.gate.actionClaims![0] as unknown as { claims: string[] }).claims = [...kinds];
+  Object.assign(f.sources, { other: [], absent: [] });
+  const letter = {
+    ...f.claim,
+    id: "urn:test:assessor-letter",
+    claimType: "unstructured-content",
+    value: { contentDigest: digestOf("The damage is serious.") },
+  };
+  const failed = { ...f.claim, id: "urn:test:other", claimType: "other", method: "self-reported" };
+  await f.inbound.admitStatements(
+    [{ jws: await signClaim(f.key, letter) }, { jws: await signClaim(f.key, failed) }],
+    { task: "urn:test:task", operation: OP, purpose: PURPOSE },
+  );
+  expect([...f.memory.facts.keys()]).toEqual([letter.id]);
+  const support = why.includes("refused")
+    ? [failed.id]
+    : why.includes("to come")
+      ? ["urn:test:assessment-to-come"]
+      : [letter.id];
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: { support },
+  };
+  const release = f.outbound.release(intent, {
+    type: "authorisation-decision",
+    decider: "urn:test:receiver-agent",
+    actionDigest: digestOf(intent),
+    action: intent,
+    at: AT,
+    outcome: "permit",
+    reason: "within-mandate",
+    policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+  });
+  expect(release).toMatchObject({ outcome, decision: { reason } });
+  const decisions = f.recorder
+    .events()
+    .filter((e) => e.part === "outbound-gate" && e.kind === "decision");
+  expect(decisions).toMatchObject([{ outcome, reason }]);
+});
+
 const insuranceRoot = new URL("..", import.meta.url).pathname;
 
 it.each([

@@ -2189,6 +2189,9 @@ export class OutboundGate {
         const block = this.relyOnRetainedAuthorities([String(held.statement.issuer)], at);
         if (block) return denyRetainedSource(block);
       }
+    // The first request for a structured form. It waits until every kind was checked, because a
+    // kind that failed or never arrived stops the action (CORE-C-3a, CORE-OUT-15).
+    let formRequest: { readonly source: string; readonly claimType: string } | undefined;
     for (const claimType of requiredClaims) {
       let blocked: AuthorityRefusal | undefined;
       const admitted = [...this.deps.memory.facts.values()].find((fact) => {
@@ -2295,16 +2298,7 @@ export class OutboundGate {
         this.verdict(verdicts, subject, "fitness", "ask-more", request, {
           reason: "structured-form-required",
         });
-        this.decide(
-          "ask-more",
-          `Ask source ${requestSource} for ${claimType}.`,
-          "structured-form-required",
-        );
-        return {
-          outcome: "ask-more",
-          verdicts,
-          decision: { ...decision, outcome: "ask-more", reason: "structured-form-required" },
-        };
+        formRequest ??= { source: requestSource, claimType };
       }
     }
 
@@ -2319,7 +2313,16 @@ export class OutboundGate {
       if (block) return denyRetainedSource(block);
     }
     if (
-      support.some((id) => !this.disclosedFact(intent, String(id)) && !relianceIds.has(String(id)))
+      support.some(
+        (id) =>
+          !this.disclosedFact(intent, String(id)) &&
+          !relianceIds.has(String(id)) &&
+          // Support that the request above asks for has not arrived yet. Support that arrived and
+          // was refused stops the action.
+          (!formRequest ||
+            (this.deps.memory.refusals[`statement:${String(id)}`] !== undefined &&
+              !taskItems.some((i) => i.id === id && ["reading", "content"].includes(i.kind)))),
+      )
     ) {
       const unacceptedReading = taskItems.find(
         (i) => i.kind === "reading" && support.includes(i.id),
@@ -2369,6 +2372,18 @@ export class OutboundGate {
         outcome: "stop",
         verdicts,
         decision: { ...decision, outcome: "deny", reason: "evidence-invalid" },
+      };
+    }
+    if (formRequest) {
+      this.decide(
+        "ask-more",
+        `Ask source ${formRequest.source} for ${formRequest.claimType}.`,
+        "structured-form-required",
+      );
+      return {
+        outcome: "ask-more",
+        verdicts,
+        decision: { ...decision, outcome: "ask-more", reason: "structured-form-required" },
       };
     }
     const relianceDigest = digestOf(reliance.map((h) => h.digest).sort());
