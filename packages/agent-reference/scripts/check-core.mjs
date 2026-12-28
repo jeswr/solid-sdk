@@ -8,15 +8,18 @@
 //   node scripts/check-core.mjs --records  runs the reviewed scenarios again and checks each
 //                                          agent's whole record, which a trace does not hold
 //   --trace=<file>                         prints the projection of one committed trace
+//   --traces=<directory>                   reads the traces from there instead
 //   --record=<file>                        checks the record of another implementation, given as
 //                                          a JSON file in the CoreRecord form of core-record.ts
 //
-// Exits 1 when a run gives a reason outside its reviewed set, or a reviewed subject is absent.
-// The other findings are gaps in the trace format or the engine and do not fail the command.
+// Exits 1 when a reviewed recording is missing or its file holds another run, when a run gives a
+// reason outside its reviewed set, or when a reviewed subject is absent. The other findings are
+// gaps in the trace format or the engine and do not fail the command. Any file with a member name
+// given twice is refused (CF-14).
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { join } from "path";
+import { dirname, join, resolve } from "path";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { fileURLToPath } from "url";
 import {
@@ -27,42 +30,52 @@ import {
 import { checkCoreRecord, RECORD_CLAUSES, verifyCoreRecord } from "../dist/engine/core-record.js";
 import { loadCase } from "../dist/engine/load.js";
 import { runScenario } from "../dist/engine/run.js";
-import { expandTrace } from "../dist/trace/compact.js";
+import { readTraceText } from "../dist/trace/compact.js";
+import { strictJson } from "../dist/wire/strict-json.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const reviewed = JSON.parse(
   readFileSync(join(root, "conformance/core-permitted-reasons.json"), "utf8"),
 );
 const tally = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
-// The linked store entries sit in a table beside the trace. A projection does not use them.
+const readJson = (path) => strictJson(readFileSync(path), 1 << 26, 128, 5_000_000);
+const option = (name) =>
+  process.argv.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+const directory = resolve(option("--traces") ?? join(root, "traces"));
 const readTrace = (file) => {
-  const trace = JSON.parse(readFileSync(join(root, "traces", file), "utf8"));
-  return trace.schema === "agent-trace/0.2" ? expandTrace(trace) : trace;
+  const path = resolve(directory, file);
+  return readTraceText(readFileSync(path), {
+    resolveLinkedTable: (reference) => readJson(join(dirname(path), reference)),
+  });
 };
 const wrong = [];
 
-/** Compares a baseline main path with the reviewed sets. Branches are not reviewed. */
-function reasonsOf(projection, label) {
-  const findings = checkPermittedReasons(projection, reviewed);
-  for (const { subject, at, code, problem } of findings ?? []) {
-    console.log(`  ${label}: ${subject} ${at} ${code ?? ""}: ${problem}`);
+/** Compares the main path of a reviewed recording with its sets. True when nothing is wrong. */
+function matches(projection, { scenario, configuration }, label) {
+  const report = (problem) => {
+    console.log(`  ${label}: ${problem}`);
     wrong.push(label);
-  }
-  return findings;
+    return false;
+  };
+  if (projection.scenario !== scenario || projection.configuration !== configuration)
+    return report(`holds ${projection.scenario} under ${projection.configuration}`);
+  const findings = checkPermittedReasons(projection, reviewed);
+  for (const { subject, at, code, problem } of findings ?? [])
+    report(`${subject} ${at} ${code ?? ""}: ${problem}`);
+  return findings ? findings.length === 0 : report("no reviewed sets");
 }
 
-const option = (name) =>
-  process.argv.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
 const wanted = option("--trace");
 const foreign = option("--record");
 if (wanted) {
   console.log(JSON.stringify(projectCore(readTrace(wanted)), null, 2));
 } else if (foreign) {
-  const report = checkCoreRecord(JSON.parse(readFileSync(foreign, "utf8")));
+  const report = checkCoreRecord(readJson(foreign));
   console.log(JSON.stringify(report, null, 2));
 } else if (process.argv.includes("--records")) {
   const problems = new Map();
-  for (const { scenario: id } of reviewed.scenarios) {
+  for (const recording of reviewed.recordings) {
+    const id = recording.scenario;
     const loaded = loadCase(root, id);
     const paths = await runScenario(loaded.profile, loaded.scenario, {
       compare: false,
@@ -70,7 +83,7 @@ if (wanted) {
     });
     const main = paths.find((path) => path.pathKind === "main");
     if (!main?.trace) throw new Error(`${id} has no main path: ${main?.blocked}`);
-    reasonsOf(projectCore(main.trace), id);
+    matches(projectCore(main.trace), recording, id);
     for (const [agent, { entries, head }] of main.records) {
       const { clauses, findings } = verifyCoreRecord(entries, head);
       console.log(
@@ -86,13 +99,16 @@ if (wanted) {
   console.log("Findings:");
   for (const [problem, count] of [...problems].sort()) console.log(`  ${count} ${problem}`);
 } else {
-  const files = readdirSync(join(root, "traces"))
+  const files = readdirSync(directory)
     .filter((name) => name.endsWith(".json") && name !== "index.json")
     .sort();
   const withGap = new Map();
   const unshown = new Map();
   let clear = 0;
   let matched = 0;
+  const expected = new Map(
+    reviewed.recordings.map((r) => [`${r.scenario}--${r.configuration}.json`, r]),
+  );
   for (const file of files) {
     const projection = projectCore(readTrace(file));
     const gaps = new Set(projection.gaps.map((entry) => entry.gap));
@@ -100,10 +116,13 @@ if (wanted) {
     for (const gap of gaps) tally(withGap, gap);
     for (const reason of projection.reasons)
       if (!reason.notEstablished.includes(reason.code)) tally(unshown, `${reason.code} ${file}`);
-    const isReviewed = reviewed.scenarios.some(
-      (s) => file === `${s.scenario}--${s.configuration}.json`,
-    );
-    if (isReviewed && reasonsOf(projection, file)?.length === 0) matched++;
+    const recording = expected.get(file);
+    if (recording && matches(projection, recording, file)) matched++;
+    expected.delete(file);
+  }
+  for (const file of expected.keys()) {
+    console.log(`  ${file}: no such trace`);
+    wrong.push(file);
   }
   console.log(
     `${files.length} traces. No trace carries whole records, so none is evidence for a claim to Core alone.`,
@@ -111,7 +130,11 @@ if (wanted) {
   console.log(`${clear} have nothing else missing. Traces with each other gap:`);
   for (const gap of PROJECTION_GAPS) console.log(`  ${withGap.get(gap) ?? 0} ${gap}`);
   console.log(
-    `${matched} of ${reviewed.scenarios.length} reviewed scenarios give only permitted reasons.`,
+    `${matched} of ${reviewed.recordings.length} reviewed recordings give only permitted reasons.`,
+  );
+  const { length } = reviewed.required;
+  console.log(
+    `None of the ${length} scenarios a baseline claim needs is recorded: the recordings with those names show other or earlier definitions (conformance/core-permitted-reasons.json).`,
   );
   console.log("Reasons given where no check in the trace shows the question as open:");
   for (const [reason, count] of [...unshown].sort()) console.log(`  ${count} ${reason}`);

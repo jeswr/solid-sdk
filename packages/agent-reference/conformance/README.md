@@ -62,9 +62,13 @@ the output is a report, not a claim.
 The record check does not need this engine. Another implementation writes its record as JSON in
 the `CoreRecord` form of `src/engine/core-record.ts` and runs
 `pnpm run check:core --record=<file>`. That form has no chain, record type name or check name of
-ours: it states what each entry is about, and whether the writer can detect a change. The
+ours: it states what each entry is about, by identifier and digest, and whether the writer can detect a change. The
 projection still reads this engine's trace format only.
 
 `core-permitted-reasons.json` gives, for each outcome or reply that carries a reason, the
-codes a correct run may give and the scenario facts behind them. Change it when the facts of
+codes a correct run may give and the facts behind them. `recordings` holds the sets for the
+committed traces, by the scenario their traces name, and says which published scenario each one
+shows: several carry the name of a scenario they no longer show. `required` holds the sets for
+the nine scenarios that a baseline claim needs, taken from the mortgage profile's text. None of
+those is recorded yet, so nothing is compared with them. Change a set when the facts of
 a scenario change, never to make a run pass. Its `review` field says who has read it.
