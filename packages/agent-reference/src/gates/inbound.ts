@@ -2508,6 +2508,12 @@ export class InboundGate {
     let c = r.claim;
     let label = c ? this.labelOf(c) : "A relayed statement";
     const opaque = !!c?.derivation && opaqueDerivation(c as JsonObject);
+    // A joint invocation stands or falls with the message or the outcome that it carries.
+    const decides =
+      need.jointOperation &&
+      (c?.claimType === "joint.message" || need.jointOperation === "urn:op:joint:outcome")
+        ? { decidesMessage: true as const }
+        : {};
     if (
       phase === "source" &&
       c?.claimType === "joint.message" &&
@@ -2525,6 +2531,7 @@ export class InboundGate {
       this.verdictEvent("source", failure ? "fail" : "pass", caption, {
         reason: failure ? "rule-not-accepted" : "source-accepted",
         rule: { id: "DA-8", text: "The holder checks the opening against its own policy." },
+        ...(failure ? decides : {}),
       });
       if (failure) {
         const entry = {
@@ -2623,6 +2630,7 @@ export class InboundGate {
                   id: "DER-14",
                   text: "Verify the complete joint outcome in the inbound source gate.",
                 },
+                ...(checked.ok ? {} : decides),
               },
             );
             if (!checked.ok) {
@@ -2694,7 +2702,10 @@ export class InboundGate {
       c = result.statement as Claim;
       if (result.verifiedCondition === false) {
         const reason = "not-authorised";
-        this.verdictEvent("source", "fail", QUERY_CONDITION_FALSE, { reason });
+        this.verdictEvent("source", "fail", QUERY_CONDITION_FALSE, {
+          reason,
+          decidesMessage: true,
+        });
         cache.set(item.value, {
           ...r,
           claim: c,
@@ -2819,6 +2830,7 @@ export class InboundGate {
           ...(r.reason ? { reason: r.reason } : {}),
           ...(r.rule ? { rule: r.rule } : {}),
           ...(r.resolution ? resolutionTrace(r.resolution, this.deps.gate, r.rule?.id) : {}),
+          ...(r.verdict === "pass" ? {} : decides),
         },
         r.verdict !== "pass" ? { kind: "withheld-statement", evidence: item, claim: c } : undefined,
       );
@@ -3625,12 +3637,14 @@ export class InboundGate {
               : r.reason);
           const request =
             r.claim && reason ? this.requiredFailure(r.claim, reason, opts.operation) : undefined;
+          // Terms that cannot be read refuse the message, whatever else could be asked for.
+          const unreadable = termsOk.get(ev.value) === false && reason === "unsupported-term";
           const incurable =
             !!r.claim &&
             this.needs(opts.operation, r.claim.claimType) &&
             !this.curable(r.claim.claimType, r.claim.subject);
           this.decisionEvent(
-            reference || incurable
+            reference || incurable || unreadable
               ? "refuse"
               : request
                 ? "ask-more"
@@ -4002,6 +4016,7 @@ export class Admission {
       this.gate.verdictEvent("source", "fail", detail, {
         ...resolutionTrace(federationBlock, this.deps.gate),
         reason: "not-authorised",
+        decidesMessage: true,
       });
       this.sourceFailure ??= { reason: "not-authorised", detail };
     } else if (
@@ -4022,6 +4037,7 @@ export class Admission {
         this.gate.verdictEvent("source", "fail", detail, {
           ...resolutionTrace(result.block, { ...this.deps.gate, resolver: federation }),
           reason: "not-authorised",
+          decidesMessage: true,
         });
         this.sourceFailure ??= { reason: "not-authorised", detail };
       } else if (msg.from.onBehalfOf === federation.policy.subject) {
@@ -4031,7 +4047,10 @@ export class Admission {
           result.ok
             ? "The lender presents a current chain to the principal’s federation anchor, covering this mortgage."
             : "The lender’s presented federation chain does not establish its authority for this mortgage.",
-          { reason: result.ok ? "source-accepted" : result.reason },
+          {
+            reason: result.ok ? "source-accepted" : result.reason,
+            ...(result.ok ? {} : { decidesMessage: true }),
+          },
         );
         if (!result.ok)
           this.sourceFailure ??= {
@@ -4069,6 +4088,7 @@ export class Admission {
             : "The signed pod reference did not meet the receiver’s conditions.";
           this.gate.verdictEvent("source", "fail", detail, {
             reason,
+            decidesMessage: true,
             ...(resolution ? resolutionTrace(resolution, this.deps.gate) : {}),
           });
           this.sourceFailure ??= { reason, detail };

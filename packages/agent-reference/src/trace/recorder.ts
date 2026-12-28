@@ -185,6 +185,7 @@ export class TraceRecorder {
         if (this.rule) this.current = this.rule(agent, event, this.current);
         const {
           recordSubject: _subject,
+          decidesMessage: _decides,
           settlementFacts,
           settlementDocument,
           linkedInputs,

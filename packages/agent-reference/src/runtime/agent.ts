@@ -184,7 +184,7 @@ import {
 } from "../gates/outbound.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
-import { endsRun, guardedCheck, rulesOut } from "../gates/ruled-out.js";
+import { endingProblem, endsRun, type GuardedVerdict, guardedCheck } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
   DATASET_QUERY_OPERATION,
@@ -680,12 +680,6 @@ type TransmitStep =
   | { readonly lookup: number }
   | { readonly send: number; readonly resend: boolean };
 
-/** One verdict of a gate run that is still open. */
-interface GateVerdict {
-  readonly check?: string;
-  readonly verdict?: string;
-}
-
 /** A message that waits for a named person gets no reply until they decide (CORE-C-7). */
 const HELD_FOR_PRINCIPAL = {
   disposition: "pending-approval" as const,
@@ -997,8 +991,8 @@ export class AgentRuntime {
     // Each used number has at least one sealed entry. The high-water mark survives pruning.
     const firstRun = (head?.seq ?? this.ledger.entries().at(-1)?.seq ?? 0) + 1;
     const gateRuns = {
-      "inbound-gate": { id: firstRun, released: 0, verdicts: [] as GateVerdict[] },
-      "outbound-gate": { id: firstRun, released: 0, verdicts: [] as GateVerdict[] },
+      "inbound-gate": { id: firstRun, released: 0, verdicts: [] as GuardedVerdict[] },
+      "outbound-gate": { id: firstRun, released: 0, verdicts: [] as GuardedVerdict[] },
     };
     const beginRun = (part: keyof typeof gateRuns) => {
       const run = gateRuns[part];
@@ -1033,12 +1027,8 @@ export class AgentRuntime {
         if (event.kind === "decision" && run) {
           if (!run.verdicts.length && event.outcome !== "stop" && event.outcome !== "refuse")
             throw new Error(`A gate run cannot end in ${event.outcome} without a verdict`);
-          if (
-            run.verdicts.some(({ check, verdict }) =>
-              rulesOut(event.part, event.outcome, check, verdict),
-            )
-          )
-            throw new Error(`A gate run cannot end in ${event.outcome} over a blocking verdict`);
+          const problem = endingProblem(event.part, run.verdicts, event.outcome, event.reason);
+          if (problem) throw new Error(`A gate run ${problem}`);
         }
         if (event.kind === "check" && run?.verdicts.some((v) => endsRun(event.part, v.verdict)))
           throw new Error("A gate run cannot check anything after a hold");
@@ -1169,8 +1159,9 @@ export class AgentRuntime {
         }
         if (run && event.kind === "check")
           run.verdicts.push({
-            check: guardedCheck(event.part, event.check, event.rule?.id),
+            check: guardedCheck(event.part, { ...event, rule: event.rule?.id }),
             verdict: event.verdict,
+            reason: event.reason,
           });
         if (run && event.kind === "decision") {
           run.released = run.id++;
@@ -1183,7 +1174,7 @@ export class AgentRuntime {
             if (extra.length)
               event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
           }
-          const { recordSubject: _subject, ...presented } = event;
+          const { recordSubject: _subject, decidesMessage: _decides, ...presented } = event;
           originalSink.emit(
             gateRun === undefined ? presented : { ...presented, gateRun },
             originalSink.observePayloads ? observation : undefined,

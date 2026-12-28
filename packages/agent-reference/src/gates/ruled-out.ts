@@ -25,20 +25,41 @@ export const CANDIDATE_REASONS: ReadonlySet<string> = new Set([
   "representation-out-of-scope",
 ]);
 
+/** What the guards read of a recorded verdict. */
+export interface GuardedVerdict {
+  readonly check?: string;
+  readonly verdict?: string;
+  readonly reason?: string;
+}
+
 /**
  * The check a verdict counts as here. Only an item's failure can be left out of a message, so a
- * verdict on the message as a whole counts as a check of its own. Such a verdict is the one on the
- * message's terms, which names no terms rule (an item's always does), and the one on what the
- * operation needs, which names CORE-IN-20 or CORE-IN-21.
+ * verdict on the message as a whole counts as a check of its own. These verdicts are the one that
+ * the gate marks as deciding the message, the one on the message's terms, which names no terms
+ * rule (an item's always does), the one on an item's terms that cannot be read, for which section
+ * 5.2 always refuses the message, and the one on what the operation needs, which names CORE-IN-20
+ * or CORE-IN-21.
  */
 export function guardedCheck(
   part: string,
-  check: string | undefined,
-  rule: string | undefined,
+  {
+    check,
+    rule,
+    reason,
+    decidesMessage,
+  }: {
+    readonly check?: string;
+    readonly rule?: string;
+    readonly reason?: string;
+    readonly decidesMessage?: boolean;
+  },
 ): string | undefined {
   const onMessage =
     part === "inbound-gate" &&
-    ((check === "terms" && !rule) || rule === "CORE-IN-20" || rule === "CORE-IN-21");
+    (decidesMessage ||
+      (check === "terms" && (!rule || reason === "unsupported-term")) ||
+      rule === "CORE-IN-20" ||
+      rule === "CORE-IN-21");
   return onMessage ? `message ${check}` : check;
 }
 
@@ -56,6 +77,31 @@ const RULED_OUT: Readonly<Record<string, readonly string[]>> = {
 /** An inbound verdict that holds the message ends its run: no check follows it (CORE-C-3a). */
 export function endsRun(part: string, verdict: string | undefined): boolean {
   return part === "inbound-gate" && verdict === "ask-principal";
+}
+
+/**
+ * What is wrong with ending a gate run in this decision, or nothing. An inbound hold is the
+ * decision of its run, so the two have the same outcome and reason, and no run holds a message
+ * without one.
+ */
+export function endingProblem(
+  part: string,
+  verdicts: readonly GuardedVerdict[],
+  outcome: string | undefined,
+  reason: string | undefined,
+): string | undefined {
+  const over = new Set(
+    verdicts
+      .filter(({ check, verdict }) => rulesOut(part, outcome, check, verdict))
+      .map(({ verdict }) => verdict),
+  );
+  if (over.size) return `ends in ${outcome} over ${[...over].join(", ")}`;
+  const hold = verdicts.find(({ verdict }) => endsRun(part, verdict));
+  if (hold && (outcome !== "ask-principal" || reason !== hold.reason))
+    return `ends in ${outcome} for ${reason} after a hold for ${hold.reason}`;
+  if (!hold && part === "inbound-gate" && outcome === "ask-principal")
+    return "asks the principal without a hold";
+  return undefined;
 }
 
 /** Whether a gate run that holds this verdict must not end in this outcome. */

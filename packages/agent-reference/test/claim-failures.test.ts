@@ -503,6 +503,36 @@ it.each([
   }
 });
 
+// Section 5.2: terms that cannot be read refuse the message, whatever else could be asked for.
+it("asks for no mapping when a statement's own terms cannot be read", async () => {
+  const kind = "income.gross.monthly-series";
+  const f = await fixture([kind]);
+  Object.assign(f.sources, { [kind]: [ISSUER] });
+  Object.assign(f.gate, { registryMeaning: { policy: { routes: [] } } });
+  const constraints = [{ leftOperand: "urn:test:unknown", operator: "eq", rightOperand: 1 }];
+  const terms = {
+    policy: {
+      id: "urn:test:terms",
+      type: "Set",
+      conflict: "prohibit",
+      permissions: [{ ...use, constraints }],
+    },
+  } as unknown as JsonObject;
+  await f.inbound.admitStatements([{ jws: await signClaim(f.key, { ...f.claim, terms }) }], {
+    task: "urn:test:task",
+    operation: OP,
+    purpose: PURPOSE,
+  });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({ check: "terms", reason: "unsupported-term" }),
+  );
+  expect(f.recorder.events().at(-1)).toMatchObject({
+    kind: "decision",
+    outcome: "refuse",
+    reason: "unsupported-term",
+  });
+});
+
 it("does not offer a statement for personal reliance when its terms forbid the use", async () => {
   for (const forbidden of [false, true]) {
     const f = await fixture();

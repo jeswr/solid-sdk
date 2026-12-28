@@ -37,6 +37,9 @@ const decision = (part: Part, outcome: string): TraceEventInput =>
     kind: "decision",
     outcome,
     actionDigest: "sha-256:action",
+    ...(part === "inbound-gate" && outcome === "ask-principal"
+      ? { reason: "approval-required" }
+      : {}),
     caption: "A decision.",
   }) as TraceEventInput;
 const admitted = {
@@ -77,7 +80,7 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     const recorded = ledger.entries().length;
     expect(recorded).toBeGreaterThan(before);
     expect(() => sink.emit(decision(part, outcome))).toThrow(
-      `A gate run cannot end in ${outcome} over a blocking verdict`,
+      `A gate run ends in ${outcome} over ${blocking}`,
     );
     // Nothing says it went ahead, in the record or in the trace.
     expect(ledger.entries()).toHaveLength(recorded);
@@ -134,7 +137,7 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     sink.emit(verdict("inbound-gate", given, check));
     const recorded = ledger.entries().length;
     expect(() => sink.emit(decision("inbound-gate", "admit"))).toThrow(
-      "A gate run cannot end in admit over a blocking verdict",
+      `A gate run ends in admit over ${given}`,
     );
     expect(ledger.entries()).toHaveLength(recorded);
     expect(gateRunProblems([...trace.events(), admitted])).toHaveLength(1);
@@ -187,6 +190,39 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     sink.emit(decision("inbound-gate", "ask-principal"));
     expect(gateRunProblems(trace.events())).toEqual([]);
   });
+  it("cannot leave out an item's unreadable terms, or a source failure of the whole message", async () => {
+    const item = { rule: { id: "default-terms", text: "The item's terms." } };
+    for (const [check, extra, ends] of [
+      ["terms", { ...item, reason: "unsupported-term" }, true],
+      ["terms", { ...item, reason: "indeterminate-policy" }, false],
+      ["source", { reason: "source-unknown", decidesMessage: true }, true],
+      ["source", { reason: "source-unknown" }, false],
+    ] as const) {
+      const { sink, trace } = await sinkFixture();
+      sink.emit({ ...verdict("inbound-gate", "fail", check), ...extra } as TraceEventInput);
+      const admit = () => sink.emit(decision("inbound-gate", "admit"));
+      if (ends) expect(admit).toThrow("A gate run ends in admit over fail");
+      else expect(admit).not.toThrow();
+      expect(JSON.stringify(trace.events())).not.toContain("decidesMessage");
+    }
+  });
+  it("ends a hold in its own decision and reason", async () => {
+    for (const [outcome, reason] of [
+      ["refuse", "approval-required"],
+      ["ask-principal", "representation-out-of-scope"],
+    ] as const) {
+      const { sink } = await sinkFixture();
+      sink.emit(verdict("inbound-gate", "ask-principal", "authority"));
+      expect(() =>
+        sink.emit({ ...decision("inbound-gate", outcome), reason } as TraceEventInput),
+      ).toThrow(`A gate run ends in ${outcome} for ${reason} after a hold for approval-required`);
+    }
+    const { sink } = await sinkFixture();
+    sink.emit(verdict("inbound-gate", "ask-more", "authority"));
+    expect(() => sink.emit(decision("inbound-gate", "ask-principal"))).toThrow(
+      "A gate run asks the principal without a hold",
+    );
+  });
   it.each([
     ["fail", "stale-data"],
     ["fail", "representation-out-of-scope"],
@@ -198,7 +234,9 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
       const { sink } = await sinkFixture();
       sink.emit({ ...verdict("inbound-gate", given, "authority"), reason } as TraceEventInput);
       sink.emit(verdict("inbound-gate", outcome, "authority"));
-      expect(() => sink.emit(decision("inbound-gate", outcome))).toThrow(/over a blocking/);
+      expect(() => sink.emit(decision("inbound-gate", outcome))).toThrow(
+        `A gate run ends in ${outcome} over ${given}`,
+      );
     }
   });
   it("gives an approved message with no action stage its own run", async () => {

@@ -64,7 +64,16 @@ export function verifiesRun(
         row.gateRun === gateRun &&
         typeof row.check === "string" &&
         typeof row.verdict === "string" &&
-        !rulesOut(gate, outcome, guardedCheck(gate, row.check, namedRule(row)), row.verdict) &&
+        !rulesOut(
+          gate,
+          outcome,
+          guardedCheck(gate, {
+            check: row.check,
+            rule: namedRule(row),
+            ...(typeof row.reason === "string" ? { reason: row.reason } : {}),
+          }),
+          row.verdict,
+        ) &&
         digestOf(row) === cited[i],
     )
   );
