@@ -8,7 +8,7 @@
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { AsyncResource } from "async_hooks";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
@@ -1301,14 +1301,24 @@ it.each([
 describe("ends each release in one decision, whichever write is lost (CORE-C-1d)", () => {
   type Row = { type: string; verdict?: string; outcome?: string };
   const kind = ({ type, verdict, outcome }: Row) => [type, verdict, outcome].join(" ");
-  const ends = (row: Row) =>
-    row.verdict === "fail" ||
-    row.outcome === "stop" ||
-    /^(action-stopped|payment-reservation-released|.*-aborted)$/.test(row.type);
+  const reasons = {
+    nothing: /^(execution-failed|evidence-invalid)$/,
+    "a stop": /^stopped-by-principal$/,
+    "the end of the mandate": /^(mandate-invalid|not-authorised)$/,
+  };
+  let beforeSigning: (() => Promise<void>) | undefined;
+  beforeEach(() => {
+    const sign = authenticity.sign;
+    const signing = vi.spyOn(authenticity, "sign").mockImplementation(async (...args) => {
+      await beforeSigning?.();
+      return sign(...args);
+    });
+    return () => signing.mockRestore();
+  });
   /** Send once. Lose the ledger write or the mirror write with this number. */
   async function attempt(
     { relayed, mirrored, event }: { relayed: boolean; mirrored: boolean; event: string },
-    lost: { row?: number; flush?: number } = {},
+    lost: { row?: number; flush?: number; throws?: boolean } = {},
   ) {
     let sending = false;
     let stopping: Promise<unknown> | undefined;
@@ -1336,9 +1346,10 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
                 flush: async () => {
                   if (!sending) return true;
                   flushes++;
-                  if (flushes === lost.flush) throw new Error("Fictional mirror failure");
                   if (flushes === last) await act();
-                  return true;
+                  if (flushes !== lost.flush) return true;
+                  if (lost.throws) throw new Error("Fictional mirror failure");
+                  return false;
                 },
               },
             }
@@ -1350,25 +1361,24 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
     const traced = f.trace.events().length;
     const append = f.ledger.append.bind(f.ledger);
     let lostRow: Row | undefined;
-    vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+    // Not a spy: Vitest would keep every fixture until the file ends.
+    f.ledger.append = (record, ...rest) => {
       if (sending) written.push(record as unknown as Row);
       if (sending && written.length === lost.row) {
         lostRow = written.at(-1);
         throw new Error("Fictional append failure");
       }
       return append(record, ...rest);
-    });
-    const sign = authenticity.sign;
-    const signing = vi.spyOn(authenticity, "sign").mockImplementation(async (...args) => {
-      if (sending && !mirrored) await act();
-      return sign(...args);
-    });
+    };
+    beforeSigning = async () => {
+      if (!mirrored) await act();
+    };
     sending = true;
     try {
       await f.send(evidence, { relayed }).catch(() => undefined);
       await stopping;
     } finally {
-      signing.mockRestore();
+      beforeSigning = undefined;
       sending = false;
     }
     const events = f.trace.events().slice(traced);
@@ -1390,36 +1400,59 @@ describe("ends each release in one decision, whichever write is lost (CORE-C-1d)
     };
   }
 
+  const releases = [true, false].flatMap((mirrored) =>
+    [true, false].map((relayed) => ({ mirrored, relayed })),
+  );
+  const events = ["nothing", "a stop", "the end of the mandate"] as const;
+
   it.each(
-    [true, false].flatMap((mirrored) =>
-      ["nothing", "a stop", "the end of the mandate"].map((event) => ({
-        mirrored,
-        relayed: mirrored,
-        event,
-      })),
-    ),
+    releases.flatMap((release) => events.map((event) => ({ ...release, event }))),
   )("relayed: $relayed, mirrored: $mirrored, $event arrives", async (release) => {
+    const { event } = release;
     const whole = await attempt(release);
-    const outcome = release.event === "nothing" ? "go" : "stop";
+    const outcome = event === "nothing" ? "go" : "stop";
     expect(whole).toMatchObject({ decisions: [outcome], recorded: [outcome], problems: [] });
-    if (release.event === "a stop") expect(whole.reason).toBe("stopped-by-principal");
-    const found = [];
-    // One row of each kind. A release that ends early shares its first rows with one that goes.
-    const kinds = whole.written.map(kind);
-    for (const [index, row] of whole.written.entries())
-      if (kinds.indexOf(kind(row)) === index && (outcome === "go" || ends(row)))
-        found.push(await attempt(release, { row: index + 1 }));
-    for (let flush = 1; outcome === "go" && flush <= whole.flushes; flush++)
-      found.push(await attempt(release, { flush }));
-    expect(found.length).toBeGreaterThan(1);
-    for (const { name, decisions, recorded, queued, problems, stoppedRows } of found) {
+    if (event !== "nothing") expect(whole.reason).toMatch(reasons[event]);
+    // Until the event arrives, a release writes the rows of one that nothing disturbs.
+    const plain =
+      event === "nothing" ? [] : (await attempt({ ...release, event: "nothing" })).written;
+    const first = whole.written.findIndex((row, i) => !plain[i] || kind(row) !== kind(plain[i]));
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(whole.written.length).toBeGreaterThan(first + 1);
+    for (let row = first + 1; row <= whole.written.length; row++) {
+      const found = await attempt(release, { row });
+      const { name, decisions, recorded, queued, problems, stoppedRows, reason } = found;
       expect.soft(recorded, name).toHaveLength(1);
       expect.soft(decisions, name).toEqual(recorded);
       expect.soft(queued, name).toBe(recorded[0] === "go" ? 1 : 0);
+      if (recorded[0] !== "go") {
+        expect.soft(recorded, name).toEqual(["stop"]);
+        expect.soft(reason, name).toMatch(reasons[event]);
+      }
       expect.soft(problems, name).toEqual([]);
-      if (release.event === "a stop") expect.soft(stoppedRows, name).toBeLessThanOrEqual(1);
+      expect.soft(stoppedRows, name).toBe(event === "a stop" ? 1 : 0);
     }
-  }, 120_000);
+  }, 300_000);
+
+  it.each(
+    releases
+      .filter(({ mirrored }) => mirrored)
+      .flatMap((release) =>
+        events.flatMap((event) => [true, false].map((throws) => ({ ...release, event, throws }))),
+      ),
+  )("relayed: $relayed, $event arrives, a mirror write fails (throws: $throws)", async ({
+    throws,
+    ...release
+  }) => {
+    const { flushes } = await attempt(release);
+    expect(flushes).toBeGreaterThan(1);
+    for (let flush = 1; flush <= flushes; flush++) {
+      const { name, recorded, queued } = await attempt(release, { flush, throws });
+      // Which decision this must be is part of the CORE-OUT-9a fix on lane/release2 (sst-ans.143).
+      expect.soft(recorded, name).not.toContain("go");
+      expect.soft(queued, name).toBe(0);
+    }
+  }, 300_000);
 });
 
 it("owes no notice for a use that a stop held back (sst-ans.59)", async () => {
