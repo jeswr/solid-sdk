@@ -11883,6 +11883,49 @@ export class AgentRuntime {
       startedAt: at,
     };
     if (queryGrant) this.recordDatasetQueryGrant(ownerId, queryGrant);
+  /** Write the row of an effect's result, and show a result that is not a success. */
+  private recordResult(
+    effect: EffectState,
+    { result, method, at }: NonNullable<EffectState["unrecorded"]>,
+    /** The write was begun before, so its row can be there already. */
+    again: boolean,
+  ): void {
+    if (
+      again &&
+      this.ledger
+        .entries()
+        .some(
+          ({ record }) =>
+            record.type === "outcome" && record.activity === effect.activity && record.at === at,
+        )
+    )
+      return;
+    const entry = this.recordEnding({
+      type: "outcome",
+      activity: effect.activity,
+      conclusion: result.conclusion,
+      ...(result.conclusion === "completed"
+        ? { observed: result.observed }
+        : { reason: result.reason }),
+      method,
+      at,
+    });
+    // CORE-OUT-9: a result that is not a success is shown as the action's result. It is not a
+    // gate decision, so it never appears as one. A refused effect was never attempted.
+    if (effect.status === "attempting" && result.conclusion !== "completed")
+      this.options.gates?.sink?.emit({
+        part: "record",
+        kind: "record",
+        reason: result.conclusion === "uncertain" ? "result-uncertain" : "execution-failed",
+        actionDigest: effect.intentDigest,
+        ...this.linkedRecord(entry),
+        caption:
+          result.conclusion === "uncertain"
+            ? "The result of the released action is not known, and the record says so."
+            : "The released action was not carried out. The record holds that result after the decision.",
+      });
+  }
+
     this.state.effects[plan.key] = attempting;
     this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
@@ -11930,37 +11973,20 @@ export class AgentRuntime {
    * neither; recover() re-derives whichever is missing.
    */
   private async conclude(
-    effect: EffectState,
+    { unrecorded, ...effect }: EffectState,
     result: EffectResult,
     method: "direct-response" | "reconciliation" | "recovery",
     final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
     const at = this.now();
     if (result.conclusion === "not-executed") this.endUnfinishedRun(effect.key, undefined);
-    const entry = this.recordEnding({
-      type: "outcome",
-      activity: effect.activity,
-      conclusion: result.conclusion,
-      ...(result.conclusion === "completed"
-        ? { observed: result.observed }
-        : { reason: result.reason }),
-      method,
-      at,
-    });
-    // CORE-OUT-9: a result that is not a success is shown as the action's result. It is not a
-    // gate decision, so it never appears as one. A refused effect was never attempted.
-    if (effect.status === "attempting" && result.conclusion !== "completed")
-      this.options.gates?.sink?.emit({
-        part: "record",
-        kind: "record",
-        reason: result.conclusion === "uncertain" ? "result-uncertain" : "execution-failed",
-        actionDigest: effect.intentDigest,
-        ...this.linkedRecord(entry),
-        caption:
-          result.conclusion === "uncertain"
-            ? "The result of the released action is not known, and the record says so."
-            : "The released action was not carried out. The record holds that result after the decision.",
-      });
+    const observed = unrecorded ?? { result, method, at };
+    if (effect.status === "attempting" && !unrecorded) {
+      // Saved first: a result that was observed gets its row, also when this write is lost.
+      this.state.effects[effect.key] = { ...effect, unrecorded: observed };
+      this.persist();
+    }
+    this.recordResult(effect, observed, !!unrecorded);
     const challenge = effect.emailChallenge;
     if (challenge && result.conclusion === "completed")
       this.state.emailChallenges[canonicalJson([challenge.to, challenge.purpose])] =
@@ -12056,7 +12082,15 @@ export class AgentRuntime {
     ];
   }
 
-  private reconcileOne(effect: EffectState): Promise<OutboundMessage[]> {
+  private async reconcileOne(open: EffectState): Promise<OutboundMessage[]> {
+    const { unrecorded, ...effect } = open;
+    if (unrecorded) {
+      const { result, method } = unrecorded;
+      if (result.conclusion === "completed") return this.conclude(open, result, method);
+      this.recordResult(effect, unrecorded, true);
+      this.state.effects[effect.key] = effect;
+      this.persist();
+    }
     return this.evaluated(effect.key, () => this.reconcileEffect(effect));
   }
 
@@ -16585,12 +16619,34 @@ export class AgentRuntime {
     const transfers = new Map<string, LedgerEntry["record"]>();
     const notices = new Map<string, LedgerEntry["record"]>();
     const messages = new Set<string>();
-    for (const { seq, record } of this.interruptedEntries()) {
+    const entries = this.interruptedEntries();
+    for (const { seq, record } of entries) {
       const { type, id, releaseId, period, item, message, use } = record;
       const payment = canonicalJson([releaseId, period]);
       const transfer = canonicalJson([message, item]);
       if (type === "payment-reservation-released") payments.delete(payment);
       else if (type === "item-release-aborted") transfers.delete(transfer);
+    // An outcome says which message, question, rule and configuration it is about (CORE-R-2).
+    const about = (message: unknown): JsonObject => {
+      const last = (is: (record: LedgerEntry["record"]) => boolean) =>
+        entries.findLast(({ record }) => is(record))?.record;
+      const checked = last((r) => r.type === "gate-check" && r.messageId === message);
+      const intended = last((r) => r.type === "message-release-intended" && r.id === message);
+      const fields = {
+        messageDigest: checked?.messageDigest ?? intended?.digest,
+        digestBasis: checked?.digestBasis,
+        check: checked?.check,
+        rule: checked?.rule,
+        appliedRule: checked?.appliedRule,
+        appliedRuleId: checked?.appliedRuleId,
+        configuration: checked?.configuration,
+      };
+      return Object.fromEntries(
+        Object.entries(fields).flatMap(([name, value]) =>
+          typeof value === "string" ? [[name, value]] : [],
+        ),
+      );
+    };
       else if (type === "duty-cancelled") notices.delete(String(id));
       else if (type === "message-release-aborted") messages.delete(String(id));
       // Later rows belong to steps that were saved whole.
@@ -16618,9 +16674,10 @@ export class AgentRuntime {
     for (const { item, message } of transfers.values())
       append({ type: "item-release-aborted", item, message, reason, at });
     for (const { id, use } of notices.values())
-      append({ type: "duty-cancelled", id, use, reason, at });
+      append({ type: "duty-cancelled", id, use, ...about(use), reason, at });
     const detail = "The agent stopped before it saved this message, so it was never sent.";
-    for (const id of messages) append({ type: "message-release-aborted", id, reason, detail });
+    for (const id of messages)
+      append({ type: "message-release-aborted", id, ...about(id), reason, detail });
     delete this.state.domain[INTERRUPTED_KEY];
   }
 
@@ -16643,6 +16700,7 @@ export class AgentRuntime {
   /** Why a release that failed ends. A row that cannot be written is no verdict (CORE-OUT-9a). */
   private failureReason(cause: unknown): string {
     if (cause instanceof MessageReleaseError && cause.result.reason) return cause.result.reason;
+    const before = this.ledger.head()?.seq ?? 0;
     return cause !== undefined && cause === this.lostWrite
       ? "record-unavailable"
       : "execution-failed";
@@ -16650,11 +16708,19 @@ export class AgentRuntime {
 
   /**
    * Record a row that ends or takes back a release. One lost write must not leave the record
-   * without that outcome, so it is tried again.
+   * without that outcome, so it is tried again, unless the ledger failed after it took the row.
    */
   private recordEnding<T extends LedgerRecord>(record: T): LedgerEntry {
     try {
-      return this.record(record);
+      const last = this.ledger.entries().at(-1);
+      const written =
+        !!last &&
+        last.seq > before &&
+        Object.entries(jointLogView(record)).every(
+          ([name, value]) =>
+            value === undefined || digestOf(last.record[name] ?? null) === digestOf(value),
+        );
+      return written ? last : this.record(record);
     } catch {
       return this.record(record);
     }

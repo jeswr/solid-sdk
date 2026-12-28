@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import type { EffectResult } from "../src/runtime/operations.js";
@@ -203,12 +203,87 @@ it.each([
     "reconcile",
     `execute after run ${runs[1]}`,
   ]);
-  expect(conclusions(f)).toEqual(["completed"]);
+  // The first result was observed, so it has its row as well.
+  expect(conclusions(f)).toEqual(["not-executed", "completed"]);
   const checks = f.trace
     .events()
     .filter(({ kind, gateRun }) => kind === "check" && gateRun === runs[1]);
   expect(checks.map(({ check }) => check)).toEqual(expect.arrayContaining(["mandate", "evidence"]));
   expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
+it("records an outcome once when the ledger fails after it took the row (CORE-R-1)", async () => {
+  const f = await controlsFixture(false, true);
+  const execute = vi.fn(
+    async (): Promise<EffectResult> => ({
+      conclusion: "completed",
+      observed: { restarted: true },
+    }),
+  );
+  const effects = [{ id: "urn:adapter:deploy", execute, reconcile: execute }];
+  const make = () => f.make({ gates: { sink: f.trace.sink("receiver") }, effects });
+  let runtime = await make();
+  const append = f.ledger.append.bind(f.ledger);
+  let failures = 0;
+  f.ledger.append = (record, ...rest) => {
+    const entry = append(record, ...rest);
+    if (record.type !== "outcome") return entry;
+    failures++;
+    throw new Error("Fictional failure after the append");
+  };
+  const result = await runtime.runTask({
+    taskId: task,
+    kind: "deploy",
+    plan: plan("restart-worker"),
+  });
+  expect(result.effect?.conclusion).toBe("completed");
+  expect(failures).toBe(1);
+  expect(conclusions(f)).toEqual(["completed"]);
+  f.ledger.append = append;
+  runtime.close();
+  runtime = await make();
+  await runtime.recover();
+  expect(conclusions(f)).toEqual(["completed"]);
+  expect(execute).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["before its row is written", false],
+  ["after its row is written", true],
+])("concludes with a result that was observed %s and a restart (CORE-R-1)", async (_, written) => {
+  const f = await controlsFixture(false, true);
+  const execute = vi.fn(
+    async (): Promise<EffectResult> => ({
+      conclusion: "completed",
+      observed: { restarted: true },
+    }),
+  );
+  const effects = [{ id: "urn:adapter:deploy", execute, reconcile: execute }];
+  const make = () => f.make({ gates: { sink: f.trace.sink("receiver") }, effects });
+  let runtime = await make();
+  const append = f.ledger.append.bind(f.ledger);
+  const save = f.store.save.bind(f.store);
+  if (!written)
+    f.ledger.append = (record, ...rest) => {
+      if (record.type === "outcome") throw new Error("Fictional failure");
+      return append(record, ...rest);
+    };
+  f.store.save = (state) => {
+    if (conclusions(f).length) throw new Error("Fictional failure");
+    save(state);
+  };
+  const run = runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") });
+  await expect(run).rejects.toThrow("Fictional failure");
+  f.ledger.append = append;
+  f.store.save = save;
+  runtime.close();
+  runtime = await make();
+  await runtime.recover();
+  expect(conclusions(f)).toEqual(["completed"]);
+  expect(execute).toHaveBeenCalledOnce();
+  const [effect] = Object.values(runtime["state"].effects);
+  expect(effect).toMatchObject({ status: "concluded", conclusion: "completed", attempts: 1 });
+  expect(effect).not.toHaveProperty("unrecorded");
 });
 
 it.each([
