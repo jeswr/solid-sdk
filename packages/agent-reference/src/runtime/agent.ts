@@ -9993,6 +9993,26 @@ export class AgentRuntime {
     return paymentBudget ? { ...effective, paymentBudget } : effective;
   }
 
+  /** The recheck of `authorise`, for a release that is already staged: it records nothing. */
+  private stillPermitted(intent: ActionIntent, evidence?: readonly EvidenceItem[]): boolean {
+    const { decision, matched } = this.actionDecision(intent, this.now(), undefined, true, true);
+    this.reauthorising = true;
+    try {
+      const { outcome, decision: checked } = this.outbound.checkEffectRelease(
+        intent,
+        decision,
+        this.releaseEvidence(evidence),
+        false,
+        undefined,
+        true,
+        matched,
+      );
+      return outcome === "go" && checked.outcome === "permit";
+    } finally {
+      this.reauthorising = false;
+    }
+  }
+
   private releaseEvidence(evidence: readonly EvidenceItem[] = []): readonly EvidenceItem[] {
     return [...evidence, ...(this.options.gates?.supplementaryEvidence ?? [])];
   }
@@ -14717,16 +14737,12 @@ export class AgentRuntime {
         : undefined;
     // So can the end of the mandate, of an approval or of the message's own time.
     const lapse = (): Required<ReleaseFailure> | undefined => {
-      const at = this.now();
-      if (!instantBefore(at, message.expiresAt))
+      if (!instantBefore(this.now(), message.expiresAt))
         return { reason: "expired", detail: "The message expired before it could be released." };
-      if (
-        opts.intent &&
-        this.actionDecision(opts.intent, at, undefined, true, true).decision.outcome !== "permit"
-      )
+      if (opts.intent && !this.stillPermitted(opts.intent, message.evidence))
         return {
           reason: "not-authorised",
-          detail: "The mandate or approval ended before the message could be released.",
+          detail: "The action was no longer permitted when the message could be released.",
         };
       return undefined;
     };

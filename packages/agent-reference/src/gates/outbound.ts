@@ -1738,7 +1738,7 @@ export class OutboundGate {
     approval: ActionApproval | undefined,
     mayAskBudget: boolean,
     matched: MatchedMandatePermission | undefined,
-    releaseId: string,
+    releaseId?: string,
     emailContext?: { text: string; approved: boolean },
   ): Release {
     const gate = this.actionEvaluator(() => decision.at);

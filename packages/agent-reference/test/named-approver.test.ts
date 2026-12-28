@@ -1006,6 +1006,35 @@ it("checks the current WebID actor binding when that identity suite is selected"
   expect(changed.released()).toBe(0);
 });
 
+it("releases nothing when a named approval lapses while the record recovers (sst-ans.143)", async () => {
+  const validUntil = "2026-11-13T09:01:00.000Z";
+  let available = true;
+  let recovered = 0;
+  let advance: ((time: string) => void) | undefined;
+  const f = await fixture({
+    webId: true,
+    invoke: true,
+    recordMirror: {
+      flush: async () => available,
+      recover: async () => {
+        recovered++;
+        advance?.(validUntil);
+        available = true;
+      },
+    },
+  });
+  advance = f.advance;
+  const seal = f.runtime["outbound"].seal.bind(f.runtime["outbound"]);
+  vi.spyOn(f.runtime["outbound"], "seal").mockImplementation((...args) => {
+    available = false;
+    return seal(...args);
+  });
+  const result = await f.submit({ validUntil });
+  expect(recovered).toBe(1);
+  expect(result).toMatchObject({ disposition: "rejected", reason: "not-authorised", outbound: [] });
+  expect(Object.keys(f.runtime["state"].outbox)).toHaveLength(0);
+});
+
 it("rechecks a named person's WebID binding when transmitting an approved message", async () => {
   const f = await fixture({ webId: true, invoke: true });
   const approval = await f.submit();
