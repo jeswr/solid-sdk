@@ -59,6 +59,12 @@ runs the reviewed scenarios again and checks each agent's whole record against C
 CORE-R-3 and CORE-E-4. Add `--trace=<file>` to print one projection. Nothing is written, and
 the output is a report, not a claim.
 
+The record check does not need this engine. Another implementation writes its record as JSON in
+the `CoreRecord` form of `src/engine/core-record.ts` and runs
+`pnpm run check:core --record=<file>`. That form has no chain, record type name or check name of
+ours: it states what each entry is about, and whether the writer can detect a change. The
+projection still reads this engine's trace format only.
+
 `core-permitted-reasons.json` gives, for each outcome or reply that carries a reason, the
 codes a correct run may give and the scenario facts behind them. Change it when the facts of
 a scenario change, never to make a run pass. Its `review` field says who has read it.

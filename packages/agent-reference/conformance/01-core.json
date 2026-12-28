@@ -829,7 +829,7 @@
         "mortgage-main--entry-withheld--accountability-regulator-claim.json"
       ],
       "reasons": ["record-unavailable"],
-      "note": "Brief 60-12 refuses unsealed fields, negative zero and duplicate keys and verifies purpose-store rows at startup, and a published trace shows a sequence gap refused, but disclosed-range verification still accepts unsealed fields and other spellings of one number (sst-ans.75); the record verifier confirms the chain and its head on the main baseline path of the nine required scenarios.",
+      "note": "Brief 60-12 refuses unsealed fields, negative zero and duplicate keys and verifies purpose-store rows at startup, and a published trace shows a sequence gap refused, but disclosed-range verification still accepts unsealed fields and other spellings of one number (sst-ans.75); the record verifier, which takes another implementation's own answer on alteration in place of a chain, confirms the chain and its head on the main baseline path of the nine required scenarios.",
       "bead": "sst-ans.75"
     },
     {

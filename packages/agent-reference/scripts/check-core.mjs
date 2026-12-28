@@ -8,6 +8,8 @@
 //   node scripts/check-core.mjs --records  runs the reviewed scenarios again and checks each
 //                                          agent's whole record, which a trace does not hold
 //   --trace=<file>                         prints the projection of one committed trace
+//   --record=<file>                        checks the record of another implementation, given as
+//                                          a JSON file in the CoreRecord form of core-record.ts
 //
 // Exits 1 when a run gives a reason outside its reviewed set, or a reviewed subject is absent.
 // The other findings are gaps in the trace format or the engine and do not fail the command.
@@ -22,7 +24,7 @@ import {
   PROJECTION_GAPS,
   projectCore,
 } from "../dist/engine/core-projection.js";
-import { RECORD_CLAUSES, verifyCoreRecord } from "../dist/engine/core-record.js";
+import { checkCoreRecord, RECORD_CLAUSES, verifyCoreRecord } from "../dist/engine/core-record.js";
 import { loadCase } from "../dist/engine/load.js";
 import { runScenario } from "../dist/engine/run.js";
 import { expandTrace } from "../dist/trace/compact.js";
@@ -49,9 +51,15 @@ function reasonsOf(projection, label) {
   return findings;
 }
 
-const wanted = process.argv.find((arg) => arg.startsWith("--trace="))?.slice(8);
+const option = (name) =>
+  process.argv.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+const wanted = option("--trace");
+const foreign = option("--record");
 if (wanted) {
   console.log(JSON.stringify(projectCore(readTrace(wanted)), null, 2));
+} else if (foreign) {
+  const report = checkCoreRecord(JSON.parse(readFileSync(foreign, "utf8")));
+  console.log(JSON.stringify(report, null, 2));
 } else if (process.argv.includes("--records")) {
   const problems = new Map();
   for (const { scenario: id } of reviewed.scenarios) {

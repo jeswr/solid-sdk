@@ -2,8 +2,12 @@
 /**
  * Reads one agent's record on its own and checks it against Answerable Core section 7:
  * CORE-R-1 (what has an entry), CORE-R-2 (what an entry states), CORE-R-3 (later alteration is
- * detectable) and the recording order of CORE-E-4. It trusts nothing outside the entries
- * except the head the writer kept.
+ * detectable) and the recording order of CORE-E-4. It trusts nothing outside the entries,
+ * except the writer's own answer on whether the record was altered.
+ *
+ * `checkCoreRecord` takes a record in a form of its own, so another implementation can map its
+ * record to it, whatever its entries are called and however it detects alteration.
+ * `readReferenceRecord` is that mapping for this engine's ledger.
  *
  * It cannot show that a question was taken up and never recorded (CORE-R-4). It reports what
  * the entries themselves contradict or leave out.
@@ -36,8 +40,8 @@ export type RecordProblem =
   | "subject-placeholder"
   /** CORE-R-2: the entry says that no configuration was in force. */
   | "configuration-none"
-  /** CORE-R-3: the chain, its seals or its head do not verify. */
-  | "chain-broken"
+  /** CORE-R-3: the record was altered or cut off, or alteration would not be detected. */
+  | "not-intact"
   /** CORE-E-4: an action was taken and no decision in the record allowed it. */
   | "decision-missing"
   /** CORE-E-4: nothing after the decision records how the action came out. */
@@ -67,7 +71,7 @@ export interface RecordReport {
 const ENTRY_KINDS = ["question", "outcome", "request", "reply", "action", "result"] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
 
-interface CoreRecordEntry {
+export interface CoreRecordEntry {
   readonly position: number;
   readonly kind: EntryKind;
   /** The writer's own name for this type of entry. */
@@ -90,7 +94,13 @@ interface CoreRecordEntry {
   /** The entry says that no configuration was in force. */
   readonly noConfiguration?: boolean;
   /** The question entries an outcome rests on, or the action entry a result belongs to. */
-  readonly names: readonly string[];
+  readonly names?: readonly string[];
+}
+export interface CoreRecord {
+  /** In the order they were written. */
+  readonly entries: readonly CoreRecordEntry[];
+  /** What the writer's means of detecting alteration says. A record with none is not `ok`. */
+  readonly integrity: { readonly ok: boolean; readonly problem?: string };
 }
 
 /** The record types the reference engine writes for each kind. */
@@ -155,12 +165,24 @@ function missingFields(entry: CoreRecordEntry): string[] {
   return missing;
 }
 
-export function verifyCoreRecord(
+/** Maps this engine's ledger. Its other record types are not entries that CORE-R-1 names. */
+export function readReferenceRecord(
   entries: readonly LedgerEntry[],
   head: LedgerHead | undefined,
-): RecordReport {
+): CoreRecord {
+  return {
+    entries: entries.flatMap((entry) => readEntry(entry) ?? []),
+    integrity: verifyLedgerAtHead(entries, head),
+  };
+}
+
+export const verifyCoreRecord = (
+  entries: readonly LedgerEntry[],
+  head: LedgerHead | undefined,
+): RecordReport => checkCoreRecord(readReferenceRecord(entries, head));
+
+export function checkCoreRecord({ entries: record, integrity }: CoreRecord): RecordReport {
   const findings: RecordFinding[] = [];
-  const record = entries.flatMap((entry) => readEntry(entry) ?? []);
   const of = (kind: EntryKind) => record.filter((entry) => entry.kind === kind);
   const find = (
     clause: RecordClause,
@@ -176,8 +198,8 @@ export function verifyCoreRecord(
     });
   };
 
-  const chain = verifyLedgerAtHead(entries, head);
-  if (!chain.ok) find("CORE-R-3", "chain-broken", chain.problem ?? "the chain does not verify");
+  if (!integrity.ok)
+    find("CORE-R-3", "not-intact", integrity.problem ?? "alteration would not be detected");
 
   for (const entry of record) {
     const missing = missingFields(entry);
@@ -208,7 +230,7 @@ export function verifyCoreRecord(
         : question.action !== undefined && question.action === outcome.action;
 
     const rests: CoreRecordEntry[] = [];
-    for (const name of outcome.names) {
+    for (const name of outcome.names ?? []) {
       const written = questions.filter((q) => q.id === name && q.position < position);
       const question = take(written.find((q) => !used.has(q)) ?? written[0]);
       if (question) rests.push(question);
@@ -241,7 +263,7 @@ export function verifyCoreRecord(
       );
     };
     const refusedByPerson = reason === "approval-denied" && replied("deny");
-    if (!outcome.names.length && !refusedByPerson)
+    if (!outcome.names?.length && !refusedByPerson)
       find("CORE-R-1", "outcome-without-question", `${result} ${reason}`, outcome);
 
     if (result === "ask-principal") {
@@ -280,7 +302,7 @@ export function verifyCoreRecord(
       !of("result").some(
         (entry) =>
           entry.position > Math.max(position, taken.position) &&
-          (taken.id ? entry.names.includes(taken.id) : same(entry)),
+          (taken.id ? entry.names?.includes(taken.id) : same(entry)),
       )
     )
       find("CORE-E-4", "result-missing", subject, outcome);
@@ -300,7 +322,7 @@ export function verifyCoreRecord(
   const exercised: Record<RecordClause, boolean> = {
     "CORE-R-1": record.length > 0,
     "CORE-R-2": record.length > 0,
-    "CORE-R-3": entries.length > 0,
+    "CORE-R-3": record.length > 0,
     "CORE-E-4": counts.action > 0 || of("outcome").some((entry) => entry.result === "go"),
   };
   const clauses = Object.fromEntries(

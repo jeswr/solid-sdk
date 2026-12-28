@@ -1,7 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
-import { type RecordClause, verifyCoreRecord } from "../src/engine/core-record.js";
+import {
+  type CoreRecordEntry,
+  checkCoreRecord,
+  type RecordClause,
+  verifyCoreRecord,
+} from "../src/engine/core-record.js";
 import { type LedgerRecord, MemoryLedger } from "../src/store/ledger.js";
 
 const at = "2026-11-13T09:00:00.000Z";
@@ -254,5 +259,37 @@ describe("verifyCoreRecord", () => {
     expect(verifyCoreRecord(ledger.entries().slice(0, -1), ledger.head()).clauses["CORE-R-3"]).toBe(
       "fails",
     );
+  });
+
+  it("reads the record of another implementation, with its own names and no chain", () => {
+    const about = {
+      time: at,
+      message: { id: "in-1", digest: "sha-256:i" },
+      configuration,
+      rule: "CORE-E-1",
+      reason: "fit-for-use",
+    };
+    const entries: CoreRecordEntry[] = [
+      {
+        ...about,
+        position: 7,
+        kind: "question",
+        label: "asked",
+        id: "q1",
+        question: "Is it fit for the purpose?",
+        result: "established",
+      },
+      { ...about, position: 9, kind: "outcome", label: "ruled", result: "admit", names: ["q1"] },
+    ];
+    const signed = checkCoreRecord({ entries, integrity: { ok: true } });
+    expect(signed).toMatchObject({
+      findings: [],
+      clauses: { "CORE-R-1": "holds", "CORE-R-3": "holds", "CORE-E-4": "not-exercised" },
+    });
+    const bare = checkCoreRecord({ entries: entries.slice(1), integrity: { ok: false } });
+    expect(bare.findings.map((f) => [f.problem, f.seq, f.type])).toEqual([
+      ["not-intact", undefined, undefined],
+      ["question-missing", 9, "ruled"],
+    ]);
   });
 });
