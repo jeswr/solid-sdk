@@ -23,8 +23,13 @@ export interface GuardedDereferenceOptions {
   readonly profile?: RootProfile;
   /** Milliseconds from any fixed point. */
   readonly clock?: () => number;
-  /** Replaces the guarded client in tests. It must refuse the same addresses. */
-  readonly client?: Fetch;
+  /** Builds the guarded client from the limits it must keep. Tests give it another transport. */
+  readonly connect?: (limits: ClientLimits) => Fetch;
+}
+export interface ClientLimits {
+  readonly maxBytes: number;
+  readonly timeoutMs: number;
+  readonly maxRedirects: 0;
 }
 
 const DOCUMENT_TYPES = "text/turtle, application/ld+json;q=0.9";
@@ -67,13 +72,14 @@ class FetchBudget {
 export function guardedDereferencer({
   profile = ROOT_PROFILE,
   clock = () => performance.now(),
-  client = createDirectHttpGuardedFetch({
+  connect = createDirectHttpGuardedFetch,
+}: GuardedDereferenceOptions = {}): Dereferencer {
+  const budget = new FetchBudget(profile, clock);
+  const client = connect({
     maxBytes: profile.maxBytes,
     timeoutMs: profile.fetchMs,
     maxRedirects: 0,
-  }) as Fetch,
-}: GuardedDereferenceOptions = {}): Dereferencer {
-  const budget = new FetchBudget(profile, clock);
+  });
   return {
     begin(sender: Iri): Dereference {
       const deadline = AbortSignal.timeout(profile.lookupMs);
@@ -89,7 +95,7 @@ export function guardedDereferencer({
             credentials: "omit",
             referrerPolicy: "no-referrer",
             redirect: "manual",
-            signal: AbortSignal.any([deadline, AbortSignal.timeout(profile.fetchMs)]),
+            signal: deadline,
           });
         } catch {
           throw new LookupNotMade("down");
