@@ -78,6 +78,7 @@ import {
 } from "../trace/gate-subject.js";
 import { memoryLink, termsLinks } from "../trace/linked.js";
 import { checkCarriageSize } from "../wire/attachments.js";
+import { refusal } from "../wire/document.js";
 import {
   declaredJwsKid,
   declaredSender,
@@ -691,8 +692,11 @@ export class InboundGate {
       let declared: ReturnType<typeof documentConfiguration>;
       try {
         declared = documentConfiguration(wire);
-      } catch {
-        return { ok: false, reason: "malformed", detail: "invalid-rdf-document" };
+      } catch (error) {
+        const refused = refusal(error);
+        return refused.reason === "bounds-exceeded"
+          ? refused
+          : { ok: false, reason: "malformed", detail: "invalid-rdf-document" };
       }
       const config = configurationById(declared.configuration);
       const suite =
