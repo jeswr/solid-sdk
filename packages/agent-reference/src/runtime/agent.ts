@@ -560,6 +560,13 @@ interface ConfigurationIngress {
   readonly replay?: Omit<SeenEntry, "disposition" | "responses">;
 }
 
+/** Why a message must not leave again. When `decided`, the gate has recorded its decision. */
+type DispatchRefusal = {
+  readonly reason: "expired" | "not-authorised" | "condition-failed" | "approval-required";
+  readonly detail: string;
+  readonly decided?: boolean;
+} & Omit<Parameters<OutboundGate["refuseQueuedRelease"]>[1], "detail" | "reason">;
+
 export type Disposition = "accepted" | "duplicate" | "rejected" | "pending-approval" | "local";
 
 export type MandateReloadResult =
@@ -7308,22 +7315,25 @@ export class AgentRuntime {
       return refuseBlockedSender(senderBlocked);
     }
     if (seen) {
-      const responses = seen.responses
+      const entries = seen.responses
         .map((id) => this.state.outbox[id])
-        .filter((e): e is OutboxEntry => Boolean(e))
+        .filter((e): e is OutboxEntry => Boolean(e));
+      for (const { intent } of entries) if (intent) await this.refreshApprovalActors(intent);
+      const responses = entries
         .filter((e) => !this.outbound.stopBoundary(e.id, e.conversation))
         .map((e) => this.outboundFromEntry(e));
       // Each cached response is a new handoff under the current own list.
       this.admission = undefined;
       for (const response of responses) {
-        const entry = this.state.outbox[response.id]!;
-        const refusal = this.queuedReleaseRefusal(entry, response.message);
+        const { message } = response;
+        const refusal = this.dispatchRefusal(this.state.outbox[response.id]!, message);
         if (!refusal) continue;
-        const { detail } = refusal;
-        this.outbound.refuseQueuedRelease(response.message, refusal);
-        this.record({ type: "rejection", message: msg.id, reason: "not-authorised", detail, at });
+        const { detail, decided } = refusal;
+        const reason = refusal.reason === "condition-failed" ? "not-authorised" : refusal.reason;
+        if (!decided) this.outbound.refuseQueuedRelease(message, { ...refusal, reason });
+        this.record({ type: "rejection", message: msg.id, reason, detail, at });
         this.persist();
-        return this.result("rejected", { reason: "not-authorised", detail, outbound: [] });
+        return this.result("rejected", { reason, detail, outbound: [] });
       }
       // An entry still `processing`/`interrupted` means a crash cut dispatch short after a
       // write-ahead snapshot. The message is NOT re-dispatched (its partial effects are
@@ -11836,6 +11846,27 @@ export class AgentRuntime {
     return this.outbound.checkReleaseAuthorities(message, entry.authorities);
   }
 
+  /** Why a message that was released before must not leave again now, or undefined if it may. */
+  private dispatchRefusal(entry: OutboxEntry, message: AnyMessage): DispatchRefusal | undefined {
+    if (!instantBefore(this.now(), message.expiresAt))
+      return { reason: "expired", detail: `message expired at ${message.expiresAt}` };
+    const refusal = this.queuedReleaseRefusal(entry, message);
+    if (refusal) return { ...refusal, reason: "not-authorised" };
+    const condition = this.conditionFailure(entry);
+    if (condition) return { reason: "condition-failed", detail: condition };
+    if (!entry.intent) return undefined;
+    const { outcome, reason } = this.authorise(entry.intent, true, message.evidence);
+    if (outcome === "permit") return undefined;
+    // That evaluation has written its own decision.
+    return outcome === "approval-required"
+      ? {
+          reason: "approval-required",
+          detail: "the action needs a current owner approval",
+          decided: true,
+        }
+      : { reason: "not-authorised", detail: `${outcome}: ${reason}`, decided: true };
+  }
+
   /** A binding confirms it durably took these outbound messages. */
   markHandedOff(ids: readonly Iri[]): Promise<void> {
     return this.exclusive(async () => {
@@ -12421,34 +12452,25 @@ export class AgentRuntime {
     const message = this.outboundFromEntry(entry).message;
     const unlisted = this.unlistedTransmission(message);
     if (unlisted) return unlisted;
-    if (!instantBefore(this.now(), message.expiresAt))
-      return ["expired", `message expired at ${message.expiresAt}`];
-    const refusal = this.queuedReleaseRefusal(entry, message);
+    if (entry.intent) await this.refreshApprovalActors(entry.intent);
+    const refusal = this.dispatchRefusal(entry, message);
     if (refusal) {
-      this.outbound.refuseQueuedRelease(message, refusal);
-      if (entry.namedApproval && message.to?.party)
-        this.recordNamedApprovalHold(
-          entry.namedApproval.actionDigest,
-          entry.conversation,
-          message.to.party,
-        );
-      return ["not-authorised", refusal.detail];
+      if (refusal.reason === "not-authorised" && !refusal.decided) {
+        this.outbound.refuseQueuedRelease(message, { ...refusal, reason: refusal.reason });
+        if (entry.namedApproval && message.to?.party)
+          this.recordNamedApprovalHold(
+            entry.namedApproval.actionDigest,
+            entry.conversation,
+            message.to.party,
+          );
+      }
+      return [refusal.reason, refusal.detail];
     }
     if (
       entry.namedApproval &&
       !(await this.outbound.ensureRecord(entry.namedApproval.actionDigest).catch(() => false))
     )
       return ["not-authorised", "The record for the pending approval is unavailable."];
-    const condition = this.conditionFailure(entry);
-    if (condition) return ["condition-failed", condition];
-    if (entry.intent) {
-      await this.refreshApprovalActors(entry.intent);
-      const decision = this.authorise(entry.intent, true, message.evidence);
-      if (decision.outcome === "approval-required")
-        return ["approval-required", "the action needs a current owner approval"];
-      if (decision.outcome !== "permit")
-        return ["not-authorised", `${decision.outcome}: ${decision.reason}`];
-    }
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
     if (attempts >= maxAttempts)
       return ["attempt-limit", `${attempts} provider attempts already made`];
@@ -14623,14 +14645,30 @@ export class AgentRuntime {
             record: () => this.outbound.stopWaitingRelease(message.id, conv.id),
           }
         : undefined;
+    // So can the end of the mandate, of an approval or of the message's own time.
+    const lapse = (): Required<ReleaseFailure> | undefined => {
+      const at = this.now();
+      if (!instantBefore(at, message.expiresAt))
+        return { reason: "expired", detail: "The message expired before it could be released." };
+      if (
+        opts.intent &&
+        this.actionDecision(opts.intent, at, undefined, true, true).decision.outcome !== "permit"
+      )
+        return {
+          reason: "not-authorised",
+          detail: "The mandate or approval ended before the message could be released.",
+        };
+      return undefined;
+    };
     let announced = false;
     const releaseRefusal = (entry: OutboxEntry): Refusal | undefined => {
       const stopped = announced ? undefined : stopRefusal();
       if (stopped) return stopped;
-      const refusal = this.queuedReleaseRefusal(entry, message);
+      const refusal =
+        this.queuedReleaseRefusal(entry, message) ?? (announced ? undefined : lapse());
       return (
         refusal && {
-          failure: { reason: "not-authorised", detail: refusal.detail },
+          failure: { reason: "not-authorised", ...refusal },
           record: () => this.outbound.refuseQueuedRelease(message, refusal),
         }
       );
@@ -14687,6 +14725,8 @@ export class AgentRuntime {
         this.result("rejected", { ...refusal.failure, conversation: conv.id, outbound: [] }),
       );
     };
+    // After an approval no message is being received, and the reply names the one it answers.
+    const answered = this.current?.id ?? message.inReplyTo;
     const publish = (entry: OutboxEntry, release?: PreparedPublication) => {
       refuseRelease(releaseRefusal(entry));
       const out = this.outboundFromEntry(entry, message);
@@ -14708,9 +14748,9 @@ export class AgentRuntime {
           // The go is recorded, so the message goes out whatever fails from here.
           staged = false;
           // Link a committed response before handing its trace to the presentation sink.
-          const seen = this.current ? this.state.seen[this.current.id] : undefined;
-          if (this.current && seen && !seen.responses.includes(message.id)) {
-            this.state.seen[this.current.id] = {
+          const seen = answered ? this.state.seen[answered] : undefined;
+          if (answered && seen && !seen.responses.includes(message.id)) {
+            this.state.seen[answered] = {
               ...seen,
               responses: [...seen.responses, message.id],
             };
@@ -15101,9 +15141,9 @@ export class AgentRuntime {
         this.persist(); // Publish the outbox, expiry duties and approval use in the same snapshot.
       } catch (error) {
         delete this.state.outbox[entry.id];
-        const seen = this.current && this.state.seen[this.current.id];
-        if (this.current && seen) {
-          this.state.seen[this.current.id] = {
+        const seen = answered && this.state.seen[answered];
+        if (answered && seen) {
+          this.state.seen[answered] = {
             ...seen,
             responses: seen.responses.filter((id) => id !== entry.id),
           };
@@ -15116,7 +15156,7 @@ export class AgentRuntime {
     } catch (error) {
       if (
         error instanceof MessageReleaseError &&
-        ["not-authorised", "stopped-by-principal"].includes(String(error.result.reason))
+        ["not-authorised", "stopped-by-principal", "expired"].includes(String(error.result.reason))
       )
         throw error;
       if (!abandoned) abandonRelease({ reason: "execution-failed" });

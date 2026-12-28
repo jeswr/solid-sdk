@@ -483,9 +483,10 @@ export class OutboundGate {
 
   refuseQueuedRelease(
     message: AnyMessage,
-    refusal: { detail: string; block?: Resolution; recipient?: boolean },
+    refusal: { detail: string; reason?: string; block?: Resolution; recipient?: boolean },
   ): void {
     const gate = this.deps.gate;
+    const reason = refusal.reason ?? "not-authorised";
     const check = refusal.recipient ? "recipient" : "evidence";
     this.bindMessage(message);
     gate.sink?.emit({
@@ -497,7 +498,7 @@ export class OutboundGate {
       recordSubject: this.recordSubject,
       caption: refusal.detail,
       ...checkRefs(gate, check),
-      reason: "not-authorised",
+      reason,
       ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
     });
     gate.sink?.emit({
@@ -508,7 +509,7 @@ export class OutboundGate {
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
-      reason: "not-authorised",
+      reason,
     });
   }
   private credentialVerdict?: { readonly subject: string; readonly text: string };
