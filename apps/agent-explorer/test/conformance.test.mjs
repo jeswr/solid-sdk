@@ -64,7 +64,7 @@ test('Conformance lists the baseline scenarios from the spec with or without rea
   const reasons = [
     [/No projection has been published and no checker for one exists/, /Answerable Core, cannot be tested yet.*not been published.*no checker/],
     [/have not been reviewed apart from the runs that produced them/, /reviewed the expected results apart from the runs/],
-    [/No test applies CORE-C-1c or the outcome table to the traces, and published traces break both/, /CORE-C-1c.*table of outcomes.*published runs break both/],
+    [/now applies CORE-C-1c.*15 published traces are older recordings that break them.*No test applies the whole outcome table/, /CORE-C-1c.*15 published runs.*No test applies the whole table of outcomes/],
     [/no claim binds that commit to their trace and expectation digests/, /no claim ties that commit/],
   ];
   assert.equal(gaps.length, reasons.length);
