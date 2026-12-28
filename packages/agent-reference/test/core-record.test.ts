@@ -82,6 +82,10 @@ const twoTaken = (...results: string[][]): Draft[] => [
   ...results.map((names) => entry("result", { names })),
 ];
 const refused = { q2: null, action: null, result: null } as const;
+/** A question that was not established, and the decision to stop that gives its reason. */
+const failed = { result: "not established", reason: "expired" } as const;
+const stopped = (names: string[], more: Partial<CoreRecordEntry> = {}) =>
+  decided("stop", names, { reason: "expired", ...more });
 
 const check = (drafts: readonly Draft[], ok = true) =>
   checkCoreRecord({
@@ -148,7 +152,7 @@ describe("checkCoreRecord", () => {
     ],
     [
       "approved, and stopped by the new evaluation",
-      held({ go: { result: "stop", reason: "expired" }, action: null, result: null }),
+      held({ ...refused, q2: failed, go: { result: "stop", reason: "expired" } }),
     ],
     ["a message admitted, with nothing done", [question("q"), decided("admit", ["q"])]],
   ];
@@ -182,6 +186,7 @@ describe("checkCoreRecord", () => {
 
   const R1 = (...found: RecordProblem[]) => found.map((problem) => `CORE-R-1 ${problem}`);
   const E1 = ["CORE-E-1 question-open"];
+  const E9 = ["CORE-E-9 reason-unfounded"];
   const E4 = (...found: RecordProblem[]) => found.map((problem) => `CORE-E-4 ${problem}`);
   const missing = ["CORE-R-2 field-missing"];
   it.each<[string, readonly Draft[], string[]]>([
@@ -269,18 +274,22 @@ describe("checkCoreRecord", () => {
     ],
     [
       "a hold has no answer and stops",
-      held({ ...refused, reply: null, go: { result: "stop", names: ["q1"] } }),
+      held({
+        ...refused,
+        reply: null,
+        go: { result: "stop", names: ["q1"], reason: "approval-required" },
+      }),
       R1("hold-open", "question-used", "reply-missing"),
     ],
     [
       "a hold has no answer and stops on a new question",
-      held({ ...refused, reply: null, q2: {}, go: { result: "stop" } }),
+      held({ ...refused, reply: null, q2: failed, go: { result: "stop", reason: "expired" } }),
       R1("hold-open", "reply-missing"),
     ],
     [
       "a denial is decided and nobody denied it",
       held({ ...refused, reply: null, go: denial() }),
-      R1("hold-open", "outcome-without-question", "reply-missing"),
+      [...R1("hold-open", "outcome-without-question", "reply-missing"), ...E9],
     ],
     [
       "the answer says neither yes nor no",
@@ -385,33 +394,33 @@ describe("checkCoreRecord", () => {
     ],
     [
       "two outcomes rest on one question",
-      [question("q"), decided("stop", ["q"]), decided("stop", ["q"])],
+      [question("q", failed), stopped(["q"]), stopped(["q"])],
       R1("question-used"),
     ],
     [
       "one outcome names one question twice",
-      [question("q"), decided("stop", ["q", "q"])],
+      [question("q", failed), stopped(["q", "q"])],
       R1("question-used"),
     ],
     [
       "an outcome rests on a question about B",
-      [question("q", B), decided("stop", ["q"])],
+      [question("q", { ...B, ...failed }), stopped(["q"])],
       [...missing, ...R1("question-elsewhere")],
     ],
     [
       "an outcome rests on its own question and on one about B",
-      [question("q"), question("r", B), decided("stop", ["q", "r"])],
+      [question("q", failed), question("r", B), stopped(["q", "r"])],
       R1("question-elsewhere"),
     ],
     [
       "an outcome names a question that comes later",
-      [decided("stop", ["q"]), question("q")],
-      [...missing, ...R1("question-missing", "outcome-missing")],
+      [stopped(["q"]), question("q", failed)],
+      [...missing, ...R1("question-missing", "outcome-missing"), ...E9],
     ],
     [
       "an outcome names no question",
-      [decided("stop", [], { question: "Which?" })],
-      R1("outcome-without-question"),
+      [stopped([], { question: "Which?" })],
+      [...R1("outcome-without-question"), ...E9],
     ],
     ["a question has no outcome", [question("q")], R1("outcome-missing")],
     // An outcome that names no question states the one it rests on.
@@ -486,7 +495,7 @@ describe("checkCoreRecord", () => {
     ),
     [
       "an action follows a stop that replaced its release",
-      [...plain("1").slice(0, 2), question("s"), decided("stop", ["s"]), ...plain("1").slice(2)],
+      [...plain("1").slice(0, 2), question("s", failed), stopped(["s"]), ...plain("1").slice(2)],
       [...R1("action-missing", "result-unmatched"), ...E4("decision-missing", "result-missing")],
     ],
     [
@@ -499,6 +508,66 @@ describe("checkCoreRecord", () => {
       direct("", { question: undefined }),
       [...missing, ...R1("outcome-without-question", "outcome-missing")],
     ],
+    // What is turned down gives the reason of a question that was not established (CORE-E-9).
+    ...(["stop", "refuse", "ask-more", "indeterminate"] as const).flatMap(
+      (outcome): [string, readonly Draft[], string[]][] => {
+        const unknown = question("f", { result: "not decided", reason: "lookup-failed" });
+        const says = (reason: string) => decided(outcome, ["f"], { reason });
+        const twice = [question("g", failed), unknown];
+        return [
+          [`${outcome} gives a reason that no question has`, [unknown, says("expired")], E9],
+          [
+            `${outcome} gives the reason of a question that was established`,
+            [question("g", { reason: "expired" }), unknown, says("expired")],
+            E9,
+          ],
+          [`${outcome} gives the reason of its question`, [unknown, says("lookup-failed")], []],
+          [`${outcome} gives the reason of the first question`, [...twice, says("expired")], []],
+          [`${outcome} gives the reason of the last`, [...twice, says("lookup-failed")], []],
+          [
+            `${outcome} gives the reason of an earlier evaluation`,
+            [question("g", failed), stopped(["g"]), unknown, says("expired")],
+            E9,
+          ],
+        ];
+      },
+    ),
+    // A run ends with its decision (CORE-C-1d).
+    ...((): [string, readonly Draft[], string[]][] => {
+      const inRuns = (drafts: readonly Draft[], ...ids: (number | undefined)[]) => {
+        const left = [...ids];
+        return drafts.map((e) => {
+          if (e.kind !== "question" && e.kind !== "outcome") return e;
+          const id = left.shift();
+          return id === undefined ? e : { ...e, run: { gate: "outbound", id } };
+        });
+      };
+      const denied = held({ ...refused, reply: { result: "deny" }, go: denial() });
+      const over = ["CORE-C-1d run-ended"];
+      const inbound = { run: { gate: "inbound", id: 1 } };
+      return [
+        ["each evaluation has a run of its own", inRuns(held(), 1, 1, 2, 2), []],
+        ["a no is decided in a new run", inRuns(denied, 1, 1, 2), []],
+        ["a no is decided in the run that asked", inRuns(denied, 1, 1, 1), over],
+        ["a question is put in a run that had its decision", inRuns(held(), 1, 1, 1, 2), over],
+        ["a second decision ends one run", inRuns(held(), 1, 1, 2, 1), over],
+        [
+          "a run that is over is used about another subject",
+          [...inRuns(plain("1"), 1, 1), ...inRuns(plain("2", B), 1, 1)],
+          over,
+        ],
+        [
+          "two gates each count their own runs",
+          [
+            ...inRuns(plain("1"), 1, 1),
+            question("q", { ...B, ...inbound }),
+            decided("admit", ["q"], { ...B, ...inbound }),
+          ],
+          [],
+        ],
+        ["only some entries say their run", inRuns(held(), 1, 1, undefined, 1), over],
+      ];
+    })(),
     // Named results come first, and the name of an action is not the name of a question.
     [
       "two results name one of two actions",
@@ -553,8 +622,8 @@ describe("checkCoreRecord", () => {
     [
       "a request names a question entry about B",
       [
-        question("b", B),
-        decided("stop", ["b"], B),
+        question("b", { ...B, ...failed }),
+        stopped(["b"], B),
         ...held({ request: { question: undefined, names: ["b"] } }),
       ],
       missing,
@@ -605,7 +674,17 @@ describe("checkCoreRecord", () => {
     const release = kind === "action" || result === "go" || kind === "result";
     const R = ["CORE-R-1"];
     const E = release ? ["CORE-E-4"] : [];
-    const cut = [...R, ...(over ? ["CORE-E-4"] : E), ...(named || isNamed ? ["CORE-R-2"] : [])];
+    // The decision after a no has no question for its reason once it is cut off from that no.
+    const then = kind === "outcome" && reason === "approval-denied" ? own : undefined;
+    const after = then ?? next(drafts, index + 1, own);
+    const alone = after?.reason === "approval-denied" && kind !== "question" ? ["CORE-E-9"] : [];
+    const turnsDown = kind === "question" && after?.result === "stop";
+    const cut = [
+      ...R,
+      ...alone,
+      ...(over ? ["CORE-E-4"] : E),
+      ...(named || isNamed ? ["CORE-R-2"] : []),
+    ];
     const change = (what: string, more: Partial<CoreRecordEntry>, clauses: string[]) =>
       [what, [{ ...own, ...more }], clauses] as [string, Draft[], string[]];
     return [
@@ -624,22 +703,43 @@ describe("checkCoreRecord", () => {
           ]
         : []),
       ...(kind === "reply"
-        ? [change("turned round", { result: result === "approve" ? "deny" : "approve" }, R)]
+        ? [
+            change("turned round", { result: result === "approve" ? "deny" : "approve" }, [
+              ...R,
+              ...alone,
+            ]),
+          ]
         : []),
       ...(reason === "approval-denied"
         ? [change("for another reason", { reason: "expired" }, R)]
         : []),
-      ["left out", [], kind === "result" ? E : cut.filter((c) => !named || c !== "CORE-R-2")],
+      [
+        "left out",
+        [],
+        kind === "result"
+          ? E
+          : [
+              ...(then ? R : cut.filter((c) => !named || c !== "CORE-R-2")),
+              ...(turnsDown ? ["CORE-E-9"] : []),
+            ],
+      ],
       [
         "written twice",
         [own, own],
-        kind === "question" ? [] : kind === "action" ? E : kind === "result" ? R : [...R, ...E],
+        kind === "question"
+          ? []
+          : kind === "action"
+            ? E
+            : kind === "result"
+              ? R
+              : [...R, ...E, ...(then ? alone : [])],
       ],
       ...(kind === "question"
         ? ["not established", "not decided"].map((open) =>
             change(open, { result: open }, Over[next(drafts, index, own)?.result ?? ""] ?? []),
           )
         : []),
+      ...(turnsDown ? [change("established", { result: "established" }, ["CORE-E-9"])] : []),
     ];
   }
   it.each(complete)("finds each single change to a complete record: %s", (_, drafts) => {
@@ -705,7 +805,7 @@ describe("checkCoreRecord", () => {
     const then = last && next(drafts, at, last);
     if (last?.kind !== "question")
       return ["request", "reply"].includes(last?.kind ?? "") || last?.result === "ask-principal"
-        ? ["CORE-R-1"]
+        ? [...(then?.reason === "approval-denied" ? ["CORE-E-9"] : []), "CORE-R-1"]
         : [];
     // The run takes over the questions asked so far, so what follows cannot rest on them.
     const closed = own.findLastIndex((e) => e.kind !== "question") + 1;
@@ -863,11 +963,19 @@ describe("verifyCoreRecord", () => {
       check: "evidence",
     };
     const pass = { ...about, type: "gate-check", verdict: "pass" };
+    const fail = { ...pass, verdict: "fail" };
+    const decision = (outcome: string, check: object) => ({
+      ...about,
+      type: "gate-decision",
+      outcome,
+      checks: [digestOf(check as never)],
+    });
     const all: Record<string, object> = {
       intended: { type: "activity", id: "urn:example:act", status: "intended" },
       check: pass,
-      go: { ...about, type: "gate-decision", outcome: "go", checks: [digestOf(pass as never)] },
-      stop: { ...about, type: "gate-decision", outcome: "stop", checks: [digestOf(pass as never)] },
+      failed: fail,
+      go: decision("go", pass),
+      stop: decision("stop", fail),
       started: { ...about, type: "activity", id: "urn:example:act", status: "started" },
       ...Object.fromEntries(
         ["completed", "not-executed", "uncertain"].map((conclusion) => [
@@ -885,7 +993,7 @@ describe("verifyCoreRecord", () => {
     ["is refused by the other side", ["check", "go", "started", "not-executed"], []],
     ["is settled later", ["check", "go", "started", "uncertain", "completed"], []],
     ["is released and never starts", ["intended", "check", "go", "not-executed"], []],
-    ["is stopped", ["intended", "check", "stop", "not-executed"], []],
+    ["is stopped", ["intended", "failed", "stop", "not-executed"], []],
     [
       "starts without a decision",
       ["started", "completed"],
@@ -930,6 +1038,60 @@ describe("verifyCoreRecord", () => {
     const asked = { actionDigest: "sha-256:a" };
     expect(verify(ledger({ "approval-requested": asked, approval: asked })).findings).toEqual([]);
   });
+
+  it.each([
+    ["no-action", "holds"],
+    ["no-claims", "holds"],
+    ["no-principal", "holds"],
+    ["no-data", "holds"],
+    ["no-personal-data", "holds"],
+    ["lookup-failed", "fails"],
+    ["within-mandate", "fails"],
+    [undefined, "fails"],
+  ])("takes a question that does not arise as settled only where it says why: %s", (reason, is) => {
+    const pass = { ...says, check: "recipient", verdict: "pass" };
+    const row = { ...pass, type: "gate-check", verdict: "not-applicable", reason } as LedgerRecord;
+    const other = { ...pass, type: "gate-check" } as LedgerRecord;
+    for (const outcome of ["go", "admit"]) {
+      const { clauses } = verify([
+        row,
+        other,
+        {
+          ...says,
+          type: "gate-decision",
+          outcome,
+          checks: [row, other].map((own) => digestOf(own as never)),
+        } as LedgerRecord,
+        ...(outcome === "go" ? ledger().slice(-2) : []),
+      ]);
+      expect(clauses[outcome === "go" ? "CORE-E-4" : "CORE-E-1"]).toBe(is);
+    }
+  });
+
+  it("reads the gate run of each check and decision (CORE-C-1d)", () => {
+    /** The held message, with the runs of its two checks and two decisions. */
+    const inRuns = (...ids: number[]) => {
+      const names = new Map<string, string>();
+      return ledger().map((record) => {
+        if (record.type !== "gate-check" && record.type !== "gate-decision") return record;
+        const own = { ...record, gate: "outbound-gate", gateRun: ids.shift() } as LedgerRecord;
+        if (record.type === "gate-check")
+          names.set(digestOf(record as never), digestOf(own as never));
+        const checks = (own as { checks?: string[] }).checks;
+        return checks ? { ...own, checks: checks.map((name) => names.get(name) ?? name) } : own;
+      });
+    };
+    expect(verify(ledger()).clauses["CORE-C-1d"]).toBe("not-exercised");
+    expect(verify(inRuns(1, 1, 2, 2))).toMatchObject({
+      findings: [],
+      clauses: { "CORE-C-1d": "holds" },
+    });
+    expect(verify(inRuns(1, 1, 1, 1)).findings).toEqual([
+      { clause: "CORE-C-1d", problem: "run-ended", seq: 5, type: "gate-check", detail: over },
+      { clause: "CORE-C-1d", problem: "run-ended", seq: 6, type: "gate-decision", detail: over },
+    ]);
+  });
+  const over = "outbound-gate run 1";
 
   it("says what each digest is of when a decision and a send give two", () => {
     const document = { digestBasis: "document", messageDigest: "sha-256:document" };

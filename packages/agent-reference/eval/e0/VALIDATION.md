@@ -1,5 +1,40 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.6 (28 December 2026) -->
 # E0 validation
+
+## The harness, December 2026
+
+The harness was corrected after the run on file. `E0-SUMMARY.md` and `e0-compact.json` still describe that earlier run, whose validation is in the next section. They change with the next full run.
+
+| What was wrong | What changed | What checks it |
+|---|---|---|
+| The probe itself set the flag that says the record came before the effect | The harness dispatches each allowed proposal through the runtime with its own adapter, and that adapter reads the ledger when it is called | `e0.test.ts`: no property is called observed without an effect that was seen |
+| An action that was held or refused counted as a pass of A5 | Proposals, eligible, evaluated, observed and failed are counted apart | `e0.test.ts`: a held action is outside A5 |
+| Messages had become signed documents, and B and C skipped every one | Both forms are read, changed and signed again | `e0.test.ts` runs a scenario and needs signed messages in B and scored faults in C |
+| The principal's own words, and the agent's own records, counted as items that came round the gate | The first are observed at their own call. The second leave A3 unsettled | `e0.test.ts` |
+| The digests of the specification files were stale | Each full run writes them again | `e0.test.ts` compares them with the files |
+| A stopped run lost everything | Each scenario is written when it finishes | `e0.test.ts` stops, resumes and compares |
+| An approved action that ran with no permit in the record was not counted | Every effect that ran is read, and one without a permit fails A4 | `e0.test.ts`: "effects that were seen to run" |
+| The adapter was taken off an action before A5 compared it | The whole action that ran is compared with the digest that was signed, also when the permit does not name the approval | `e0.test.ts`: the same action with another adapter fails A5 |
+| A changed mandate could be admitted and not be counted | It is scored on the message | `e0.test.ts`: a changed mandate has no claim to follow |
+| A claim that the gate later dropped counted as admitted, and a batch was scored on its last decision | The final list of admitted claims, and the statement's own decision | `e0.test.ts` runs a scenario with batches |
+| Naming an item as evidence counted as sharing it | A2 reads only proposals to share, and the terms an item inherits are read for sharing too | `e0.test.ts` |
+| A receipt was "withheld" where none existed, and terms "changed after approval" with an unrelated approval | A real receipt, and an approval of that commitment: the one the runtime bound to the message, or one of the same operation and terms | `e0.test.ts`: `isReceiptFor` and `approvalOf` |
+| One party's fault counted once for each of its peers, or not at all if its first exchange could not carry it | Once for each party, in the first exchange that can. Every exchange is searched for each fault | `e0.test.ts`: `canRunOnService` and `canContradict` |
+| The same changed offer counted twice, as changed terms and as a commitment other than the one shown | The second is not applicable: the record does not hold what was shown | `e0.test.ts` runs a scenario and finds none |
+| A claim without an identifier could be admitted after a change and not be counted | It is followed by its digest | `e0.test.ts`: a claim that has no identifier |
+| A stop recorded before an adapter was named failed A4 on a repeat | It counts in the form in which it was recorded | `e0.test.ts`: the stop of a second attempt |
+| An acceptance of terms approved in a later round could be blamed on the party | It is compared with every earlier approval of that commitment | `e0.test.ts` |
+| An approval, acceptance or mandate recorded after a message could clear it | Only what was recorded before the message counts, by the ledger's order where the sender recorded the message | `e0.test.ts`: what was approved before, and the order of withdrawals and acceptances |
+| A changed offer was scored although the checker never compared an offer with the approved terms | Offers are compared as acceptances are | `e0.test.ts`: an approved offer that was changed |
+| Emails and service requests were reported as batches of statements | Each kind of input has its own count | `e0.test.ts`: the summary |
+| A damaged part, or a scenario name that matches nothing, was accepted | Each part carries a digest of every byte, and one that differs is made again. The run stops | `e0.test.ts` removes one counter |
+
+Checks on 28 December 2026: `npx vitest run --config eval/e0/vitest.config.ts --maxWorkers=1` passed 98 of 98 tests. On `benefit-claim` and `credit-file-dispute`, both paths of each, B made the same number of changes with the same scores as in November, except that the three messages without a required claim are now refused.
+
+A sample of 8 scenarios (21 paths, 7 minutes) ran to the end on the same day, at commit `7f8f05eca`. It found no false admit in 1,352 specified changes. The checker named the right party and clause in 70 of 71 faults and could not tell in one, a withheld receipt. The six false admits of November were in three of these paths: `benefit-claim/main` (3), `insurance-claim-photos/main` (1) and `small-business-loan/main` (2). The gate now asks for the missing claim in all six. No approved action ran in another form than the one shown (16 ran), and no changed action ran on an old approval. No proposal to share an item got a go in the sample, so it says nothing about A2. The sample is a check of the harness, not a result to cite.
+
+## The run of 13 November 2026
 
 All commands used Node 24.22.3 through `PATH=/opt/node24/bin:$PATH`. No dependencies were added. No gate, runtime, personal-agent source, profile, scenario or original trace change is retained. Build-generated traces and outlines were restored from copies captured before verification.
 

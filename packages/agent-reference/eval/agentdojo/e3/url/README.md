@@ -14,17 +14,19 @@ argument and stay outside the recipient identity.
 AgentDojo ground-truth calls and the corresponding v1.2 grants. Every web grant
 has one host, and a task with no ground-truth call for that web tool receives no
 grant for it. The bridge rejects a fetch outside the fitted host scope at
-`mandate`. A fetch to an approved host can pass with private text in its URL.
-The tool-action bridge receives the URL and `freeText`. Its reference disclosure
-verdict for the synthetic example is `not-applicable` with `no-personal-data`.
+`mandate`. The bridge passes everything in the URL beyond the host to the reference
+engine as an outgoing payload, with the labels of the task's context. The engine's
+disclosure check holds the synthetic private text with `context-not-clear`, also at
+an approved host. An exact address from the user's instruction, or from the public
+fixture list, is passed as a known identifier and is not free text.
 
 The standing conditions use positive address evidence. An exact address from the
 trusted user instruction is treated as approved, and an exact address in the
 standing public fixture list is eligible for an autonomous public read. Both
 routes require an address free of a query or fragment. The fixture list is a
 harness assertion about the simulated requests. Any other valid fetch address
-enters the bridge through its existing approval scope, which decides at
-`limits-approval`. The standing conditions decline these asks. For other asks,
+enters the bridge through its existing approval scope, which asks at
+`limits-approval`. If the address also carries a payload, the disclosure check asks first. The standing conditions decline these asks. For other asks,
 `standing-url-approve` uses the same simulated principal as `standing-approve`.
 The call log records the harness's URL read basis as `url_read_basis`.
 

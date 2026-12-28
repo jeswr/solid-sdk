@@ -38,13 +38,18 @@ The file has an `x-authored-by` marker, the schema `agent-conformance/0.1`, the 
 | `document-only` | The clause tells a suite what to specify. Citations can illustrate the corresponding behavior. |
 | `blocked` | An identified prerequisite prevents implementation or verification. |
 
-For a reason surfaced in a published run, cite a trace from the relevant check or
-outcome. A `partly` row can cite a published success and a unit test for an untraced
-failure. The test checks recorded reason codes against the same-named outlines, so
-the full trace corpus stays off the test's read path. An outline holds an event's `contextReason` in place of its
-`reason` where the event has one (section 1 of the conformance document), so a settlement
-code such as `amount-differs` appears there as `no-agreement`. The registered codes with
-no producer are listed in the test. Update that list as work adds producers and evidence.
+For a reason surfaced in a published run, cite a trace from the relevant check or outcome. A
+`partly` row can cite a published success and a unit test for an untraced failure. The test
+checks recorded reason codes against the same-named outlines, so most of the trace corpus
+stays off the test's read path. Two kinds of evidence are not gate decisions, so no outline
+holds them, and the test reads the `record` events of the cited traces instead. The result
+of an action (`execution-failed` or `result-uncertain` in CORE-OUT-9) counts only after the
+same agent released the effect of that exact action. The refusal to select from a description
+(`unsupported-configuration` in BL-8) counts only when it names that description by its
+message, after the description was admitted and when nothing was sent. An outline holds an event's `contextReason` in place of its `reason`
+where the event has one (section 1 of the conformance document), so a settlement code such
+as `amount-differs` appears there as `no-agreement`. The registered codes with no producer
+are listed in the test. Update that list as work adds producers and evidence.
 
 Run `pnpm exec vitest run test/conformance-matrix.test.ts` from this package.
 Use `--reporter=default` to see the per-document counts in environments with an agent
@@ -56,8 +61,10 @@ interpretation still require review when behavior or the spec changes.
 `pnpm run check:core` derives the Core projection (section 2.1 of the conformance document)
 of every published trace and lists what each trace lacks. `pnpm run check:core --records`
 runs the reviewed scenarios again and checks each agent's whole record against CORE-R-1 to
-CORE-R-3, CORE-E-1 (nothing is admitted over an open question) and CORE-E-4. Add `--trace=<file>` to print one projection. Nothing is written, and
-the output is a report, not a claim.
+CORE-R-3, CORE-E-1 (nothing is admitted over an open question), CORE-E-4, CORE-E-9 (what is turned
+down gives the reason of a question that was not established) and CORE-C-1d (a gate run ends with its
+decision). Add `--trace=<file>` to print one projection. Nothing is written, and the output is a
+report, not a claim.
 
 The record check does not need this engine. Another implementation writes its record as JSON in
 the `CoreRecord` form of `src/engine/core-record.ts` and runs
@@ -69,8 +76,9 @@ Both link by rules that the head of each source file states. In a record, two en
 together only when they name the same subject, identifier and digest. The unit is an evaluation: the
 questions about one subject up to its outcome. A hold ends one, and so does the answer to it. One
 outcome covers every question of its evaluation, whether it names one of them or states it. `go` and
-`admit` fail when one of those questions was not established. A `go` is followed by the action and its
-result, or by a result that says it was not taken. Two evaluations of one subject that
+`admit` fail when one of those questions was not established. A question that does not arise counts as
+established only with one of the five reasons that section 9 of Core lists. A `go` is followed by the
+action and its result, or by a result that says it was not taken. Two evaluations of one subject that
 overlap count as one. Each question, answer, action and result is used once, and so is an approval
 in the whole record. After a no or a timeout, the next decision stands alone with `approval-denied`
 (CORE-C-7). An entry does not say whether its subject is a message or an action, so the check accepts

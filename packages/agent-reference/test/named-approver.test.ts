@@ -51,6 +51,8 @@ import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { TraceRecorder } from "../src/trace/recorder.js";
+import type { TraceEvent } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
@@ -207,6 +209,8 @@ async function fixture({
     : undefined;
   await profiles?.setup();
   let released = 0;
+  const executed: JsonObject[] = [];
+  const trace = new TraceRecorder();
   const ledger = new MemoryLedger();
   const handlers: OperationHandler[] = invoke
     ? [
@@ -237,8 +241,9 @@ async function fixture({
   const effects: EffectAdapter[] = [
     {
       id: adapter,
-      async execute() {
+      async execute(_key, params) {
         released++;
+        executed.push(params);
         return uncertain
           ? { conclusion: "uncertain", reason: "response lost" }
           : { conclusion: "completed", observed: {} };
@@ -263,6 +268,7 @@ async function fixture({
       store: state,
       now: () => new Date(now),
       gates: {
+        sink: trace.sink("publisher"),
         webId: profiles,
         recordMirror,
         personDecisions,
@@ -306,7 +312,12 @@ async function fixture({
     expect(admission, JSON.stringify(ledger.entries().slice(-12))).toMatchObject({ admitted: 1 });
   }
   const parameters = { language: "en", text: "private text from the core" };
-  const propose = (task = conversation, on = runtime, params = adapterInput ?? parameters) =>
+  const propose = (
+    task = conversation,
+    on = runtime,
+    params = adapterInput ?? parameters,
+    about = conversation,
+  ) =>
     on.runTask({
       taskId: task,
       kind: "publish-note",
@@ -319,7 +330,7 @@ async function fixture({
           operation,
           target: operation,
           recipient: org,
-          conversation,
+          conversation: about,
           parameters: { ...parameters, ...(support ? { support: [...support] } : {}) },
         },
         params,
@@ -372,6 +383,8 @@ async function fixture({
     },
     ownerApproval: () => cast.approval("publisher", pending.actionDigest, pending.conversation),
     released: () => released,
+    executed: () => executed,
+    trace,
   };
 }
 
@@ -677,6 +690,97 @@ it("holds a local use for approval of its exact adapter arguments", async () => 
   });
   expect(f.released()).toBe(0);
   expect(await f.runtime.submitApproval(approval)).toMatchObject({ disposition: "accepted" });
+  expect(f.released()).toBe(1);
+});
+
+const asked = (f: { trace: { events(): readonly TraceEvent[] } }) =>
+  f.trace.events().flatMap(({ kind, chat }) => (kind === "ask-principal" && chat ? chat.text : []));
+
+it("shows the principal the input that the tool gets, apart from the facts for the rules", async () => {
+  const adapterInput = { destination: "notes", language: "en" };
+  const f = await fixture({ rules: [permission], adapterInput });
+  const [text, ...more] = asked(f);
+  expect(more).toEqual([]);
+  expect(text).toContain(`Parameters: ${JSON.stringify(adapterInput)}`);
+  expect(text).toContain(`Key: "${conversation}:effect"`);
+  expect(text).toContain(
+    'For the rules only, not sent to the tool: {"text":"private text from the core"}',
+  );
+  await f.runtime.submitApproval(await f.ownerApproval());
+  expect(f.executed()).toEqual([adapterInput]);
+});
+
+it("shows the key that the approval binds when the tool also gets every fact", async () => {
+  const adapterInput = { destination: "notes", language: "en", text: "private text from the core" };
+  const f = await fixture({ rules: [permission], adapterInput });
+  expect(f.pending.intent.effectParametersDigest).toBe(
+    digestOf({ key: `${conversation}:effect`, params: adapterInput }),
+  );
+  expect(asked(f)).toEqual([
+    expect.stringContaining(
+      `Parameters: ${JSON.stringify(adapterInput)} Key: "${conversation}:effect"`,
+    ),
+  ]);
+});
+
+it("leaves out a key that the approval does not bind", async () => {
+  const f = await fixture({ rules: [permission], support: ["urn:directory:role"], role: true });
+  expect(f.pending.intent.effectParametersDigest).toBeDefined();
+  expect(asked(f)).toEqual([expect.not.stringContaining("Key: ")]);
+});
+
+it("shows text that only looks like a signed document as it is", async () => {
+  const command = `eyJx.eyJy.${"a".repeat(80)}`;
+  const f = await fixture({ rules: [permission], adapterInput: { language: "en", command } });
+  expect(asked(f)).toEqual([expect.stringContaining(`"command":"${command}"`)]);
+  expect(asked(f)[0]).not.toContain("signed document");
+});
+
+it("keeps the tool input and the facts out of what a named approver gets", async () => {
+  const f = await fixture({ adapterInput: { language: "en", destination: "notes" } });
+  const [request, ...more] = await f.runtime.pendingNamedApprovalRequests();
+  expect(request).toBeDefined();
+  expect(more).toEqual([]);
+  expect(asked(f)).toHaveLength(1);
+  for (const text of [...asked(f), JSON.stringify(request)]) {
+    expect(text).not.toContain("private text from the core");
+    expect(text).not.toContain("notes");
+  }
+});
+
+it("shows the tool input when a person decides, a role approves or a recipient asks for more", async () => {
+  const adapterInput = { destination: "notes", language: "en" };
+  const input = `Parameters: ${JSON.stringify(adapterInput)} Key: `;
+  const rulesOnly =
+    'For the rules only, not sent to the tool: {"text":"private text from the core"}';
+  const decided = await fixture({ personDecisions: [{ action: "use" }], adapterInput });
+  expect(asked(decided)).toHaveLength(1);
+  expect(asked(decided)[0]).toContain(`${input}"${conversation}:effect"`);
+  expect(asked(decided)[0]).toContain(rulesOnly);
+
+  const role = await fixture({
+    role: true,
+    peopleRule: { count: 1, roles: ["controller"], distinctFromRequester: true },
+    adapterInput,
+  });
+  expect(asked(role)).toHaveLength(1);
+  expect(asked(role)[0]).toContain(`${input}"${conversation}:effect"`);
+  expect(asked(role)[0]).toContain(rulesOnly);
+
+  const f = await fixture({ autonomousRules: [permission], rules: [], adapterInput });
+  expect(asked(f)).toEqual([]);
+  const snapshot = f.store.load();
+  const next = "urn:task:next-note";
+  snapshot.domain[`_challenge:${next}`] = {
+    approval: "urn:approval:certified",
+    label: "a certified approval",
+  };
+  const reopened = await f.open(MemoryStateStore.from(snapshot));
+  await f.propose(next, reopened, adapterInput, next);
+  expect(asked(f)).toHaveLength(1);
+  expect(asked(f)[0]).toContain("a certified approval");
+  expect(asked(f)[0]).toContain(`${input}"${next}:effect"`);
+  expect(asked(f)[0]).toContain(rulesOnly);
   expect(f.released()).toBe(1);
 });
 

@@ -1028,6 +1028,20 @@ test("standalone runtime import refuses before changing the trace directory, man
   assert.equal(readFileSync(output, "utf8"), "previous valid bundle");
 });
 
+test("scenario descriptions use the check names the site shows", () => {
+  // The import copies these texts as they are, so an old name in the source reaches the page.
+  const { paths } = JSON.parse(readFileSync(join(root, "data/scenario-runs.json"), "utf8"));
+  const source = readFileSync(
+    join(root, "../../packages/agent-reference/scenarios/mortgage-main.json"),
+    "utf8",
+  );
+  for (const path of ["translation-grants-more", "mailbox-reply-as-evidence", "origin-record-forwarded"]) {
+    const { what } = paths.find((run) => run.scenario === "mortgage-main" && run.path === path);
+    assert.ok(source.includes(JSON.stringify(what)), path);
+  }
+  assert.doesNotMatch(source, /\b(?:evidence (?:check|gate)|data terms gate)\b/);
+});
+
 test("engine reimport removes blocked traces and wholly unreferenced tables", async (t) => {
   const dir = bundleFixture(t);
   const script = "scripts/import-engine-runs.py";
