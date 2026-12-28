@@ -25,7 +25,8 @@ its terms. It is `rule-not-accepted`, as DA-13 says. The open question is closed
 changes, so no profile has a new version.
 
 Revised 28 December 2026: `solid-access-control` has a closed mapping from terms to access
-rules, which is version 0.2 of that profile and is Defined.
+rules, which is version 0.2 of that profile and is Defined. The section on the checks says in one
+place who decides whether an item may be passed on. The clauses it names have not changed.
 
 **Question: what may be done with the data, and who enforces it?**
 
@@ -195,6 +196,12 @@ accountability layer's question.
 Inbound conditions of use: can I accept these terms. Outbound mandate: does my principal's own policy
 allow this. Outbound disclosure and conditions of use: do the terms on each item allow sending it
 to this recipient for this purpose.
+
+Whether an item may be passed on is for the party that supplies it to declare, in the terms on
+the item. It is passed on only where those terms permit `share` for that recipient and purpose.
+An item that needs terms and has none, or whose terms say only `use`, is not passed on (UC-8,
+UC-10). A holder may tighten the terms and never loosen them (CORE-E-6). A purpose that a peer
+states in its message gives no permission to pass anything on.
 
 ## Profiles
 
