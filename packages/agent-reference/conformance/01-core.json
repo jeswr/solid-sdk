@@ -788,7 +788,7 @@
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The record verifier (scripts/check-core.mjs --records) finds every entry this clause requires on the main baseline path of the nine required scenarios and mortgage-stopped, but a message held for the principal gets no request or reply entry (consent-for-a-child branch-1, flat-share main and branch-1), a second ask for one action gets no second request entry (master-data-change main), the executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
+      "note": "The record verifier (scripts/check-core.mjs --records) finds every entry this clause requires on the main baseline path of the nine required scenarios and mortgage-stopped, but a message held for the principal gets no request or reply entry (consent-for-a-child branch-1, flat-share main and branch-1), a second ask for one action gets no second request entry (master-data-change main), the hold of a free text names an action digest that none of its questions name (trip-booking branch-1), the executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
       "bead": "sst-ans.44"
     },
     {
