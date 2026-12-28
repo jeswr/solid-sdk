@@ -650,6 +650,29 @@ test("a proposal whose operation throws after the engine held it still follows t
   });
 });
 
+test.each([
+  ["while the adapter runs", false],
+  ["across a restart", true],
+])("a throwing operation that holds an action again is tied to its own hold %s", async (_name, restart) => {
+  const h = await harness();
+  const first = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.approve(D1, "deny");
+  expect(await h.adapter.status(first.id)).toMatchObject({ reason: "approval-denied" });
+  const again = await h.adapter.propose("throwAfterHold", {
+    digest: D1,
+    prompt: "May I send it?",
+  });
+  expect(again).toMatchObject({ outcome: "unknown", reason: "approval-outcome-unknown" });
+  expect(await h.adapter.status(again.id)).toEqual(again);
+  h.commit();
+  const { adapter } = restart ? await harness({ root: h.root, engine: h.engine }) : h;
+  // The action now has two holds on record: only the later one was made by this operation.
+  const asked = { id: again.id, outcome: "ask-principal", requestId: D1 };
+  expect(await adapter.status(again.id)).toEqual(asked);
+  expect(await adapter.status(again.id)).toEqual(asked);
+  expect(await adapter.status(first.id)).toMatchObject({ reason: "approval-denied" });
+});
+
 test("a hold left by a throwing operation keeps its own conversation across a restart", async () => {
   const h = await harness();
   const failed = await h.adapter.propose("throwAfterHold", {

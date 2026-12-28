@@ -83,10 +83,13 @@ type Status = {
   link?: string;
   from?: number;
   heldBefore?: string[];
-  /** The committed record head when the operation started; holds after it are its own. */
+  /**
+   * The committed record head when the operation started; holds after it are its own. Kept with a
+   * link that has no `from` yet, so that an earlier hold of the action is not taken for this one.
+   */
   heldFrom?: number;
 };
-type Link = { digest: string; from?: number };
+type Link = { digest: string; from?: number; heldFrom?: number };
 /**
  * What the committed record says about one hold of an approval request after `from`.
  * `unsettled` means the committed record could not be established, or rows past the saved
@@ -342,7 +345,7 @@ export class Adapter {
         continue;
       }
       // Saved without a hold position: migrate only when the record has one hold of it.
-      const from = this.onlyHold(digest);
+      const from = this.onlyHold(digest, status.heldFrom);
       if (from !== undefined) this.saveStatus(status.conversation, status.result, { digest, from });
       else unknown(`an earlier version's status cannot be tied to one hold of ${digest}`);
     }
@@ -370,7 +373,7 @@ export class Adapter {
     result: Outcome,
     link?: Link,
     heldBefore?: string[],
-    heldFrom?: number,
+    heldFrom = link?.from === undefined ? link?.heldFrom : undefined,
   ): Outcome {
     const status: Status = {
       conversation,
@@ -453,9 +456,11 @@ export class Adapter {
     return holds?.length === 1 ? holds[0] : undefined;
   }
 
-  private linkTo(digest: string): Link {
+  /** Link to the current hold, or to the one that will be on record after `heldFrom`. */
+  private linkTo(digest: string, heldFrom?: number): Link {
     const from = this.occurrence(digest);
-    return from === undefined ? { digest } : { digest, from };
+    if (from !== undefined) return { digest, from };
+    return heldFrom === undefined ? { digest } : { digest, heldFrom };
   }
 
   /**
@@ -766,7 +771,7 @@ export class Adapter {
   }
 
   /** Save an outcome, linked to the current hold when it waits on one. */
-  private save(conversation: string, result: Outcome, held: readonly string[]) {
+  private save(conversation: string, result: Outcome, held: readonly string[], heldFrom?: number) {
     const digest =
       result.outcome === "ask-principal"
         ? result.requestId
@@ -774,7 +779,11 @@ export class Adapter {
             (result.reason === "approval-prompt-missing" || result.reason === "approval-required")
           ? held.find((digest) => this.isPending(digest))
           : undefined;
-    return this.saveStatus(conversation, result, digest ? this.linkTo(digest) : undefined);
+    return this.saveStatus(
+      conversation,
+      result,
+      digest ? this.linkTo(digest, heldFrom) : undefined,
+    );
   }
 
   /** The outcome the committed record gives a proposal whose hold left the engine. */
@@ -831,7 +840,7 @@ export class Adapter {
           return status?.outcome === "go" ? status.receipt.conversation : undefined;
         });
       } catch {
-        return this.failed(id, id, before);
+        return this.failed(id, id, before, heldFrom);
       }
       const conversation = step.conversation ?? id;
       // Persist the proposal-to-action association before any request is published.
@@ -840,7 +849,7 @@ export class Adapter {
         this.saveStatus(
           conversation,
           { id, outcome: "ask-principal", requestId: first },
-          this.linkTo(first),
+          this.linkTo(first, heldFrom),
         );
       const messages: string[] = [];
       try {
@@ -855,10 +864,11 @@ export class Adapter {
               ? { id, outcome: "go", receipt: this.receipt(conversation, handoff) }
               : { id, outcome: "stop", reason: this.stopReason(step) }),
           held,
+          heldFrom,
         );
       } catch {
         // Messages the gate released and handed on are never reported as stopped.
-        if (messages.length === 0) return this.failed(id, conversation, before, step);
+        if (messages.length === 0) return this.failed(id, conversation, before, heldFrom, step);
         return this.saveStatus(conversation, {
           id,
           outcome: "go",
@@ -876,6 +886,7 @@ export class Adapter {
     id: string,
     conversation: string,
     before: ReadonlySet<string>,
+    heldFrom?: number,
     step?: StepResult,
   ): Outcome {
     const digest = this.held(before, step)[0];
@@ -886,7 +897,7 @@ export class Adapter {
       ? this.saveStatus(
           hold.conversation,
           { id, outcome: "unknown", reason: "approval-outcome-unknown" },
-          this.linkTo(hold.actionDigest),
+          this.linkTo(hold.actionDigest, heldFrom),
         )
       : this.saveStatus(conversation, { id, outcome: "stop", reason: "adapter-error" });
   }
@@ -957,8 +968,8 @@ export class Adapter {
         // Holds cannot be told apart without a settled record: leave the status as saved.
         if (current === undefined) continue;
         // A status saved without a hold position adopts the current hold only when it is the
-        // one hold of that digest on record.
-        const from = link.from ?? this.onlyHold(link.digest);
+        // one hold of that digest on record since its operation started.
+        const from = link.from ?? this.onlyHold(link.digest, link.heldFrom);
         if (from === current) {
           // Still this hold: it waits on the principal.
           const held = this.heldOutcome(id, [link.digest]);
