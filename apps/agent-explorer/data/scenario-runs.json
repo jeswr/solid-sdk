@@ -1,5 +1,5 @@
 {
- "note": "Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py. Catalogue descriptions use the explorer check names.",
+ "note": "Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py.",
  "paths": [
   {
    "scenario": "age-check",
@@ -4538,8 +4538,8 @@
    ],
    "addedExchanges": 0,
    "trace": "mortgage-main--accountability-pod-mirror.json",
-   "sourceSha256": "6fcc4814de79623f3c0019894d279060ff7c0ce17cb7fb0c3ec9420326335a46",
-   "linkedSha256": "57048bf539a63ab7850cc6bc9d55e9cc8df2475b170d7b971d9dbf00df6241b4"
+   "sourceSha256": "1cfff0f2e16c00bdd8009cf332faff9a3df5bc2097d7e32ef87b130767f76ee3",
+   "linkedSha256": "8a115dc7172ab401367e17e26e7860d7d8ba6c853e24dbe5ea8b7e2a7cfe8786"
   },
   {
    "scenario": "mortgage-main",
@@ -4547,7 +4547,7 @@
    "path": "mirror-unreachable",
    "settlement": "rdf-order",
    "configuration": "accountability-pod-mirror",
-   "what": "The independent record store goes down before application evidence leaves; the evidence gate holds the action until storage returns.",
+   "what": "The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns.",
    "status": "runs",
    "actual": {
     "outcome": "ask-more",
@@ -4754,8 +4754,8 @@
    ],
    "addedExchanges": 0,
    "trace": "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
-   "sourceSha256": "b30155954f5e8e180c8a0e58b7aaba55b853379567b6a64922a28b7bcabf4a5a",
-   "linkedSha256": "57048bf539a63ab7850cc6bc9d55e9cc8df2475b170d7b971d9dbf00df6241b4"
+   "sourceSha256": "c8f6de8267db5745b842c7a29ee0c25818f37fe51dcdd9c7f1e284ecdc7c7c07",
+   "linkedSha256": "8a115dc7172ab401367e17e26e7860d7d8ba6c853e24dbe5ea8b7e2a7cfe8786"
   },
   {
    "scenario": "mortgage-main",
@@ -5037,8 +5037,8 @@
    ],
    "addedExchanges": 1,
    "trace": "mortgage-main--usage-control-solid-access-control.json",
-   "sourceSha256": "48bf0c004558eb63422273ac0085c3cf55c6fd129ccfe4e34d51366ff09d40de",
-   "linkedSha256": "8221fee6909978d333f6f20bc67b83e386443275f6078b04dfed1136eacaa11a"
+   "sourceSha256": "29ff343a8782f2c4d4129bb72bca19ebe4277727b270ba8f8ae4bf463bcbe310",
+   "linkedSha256": "9142238a5762f687e1072b8fcdf1f049d2536863a7d6e1815545ccd135ef2a6d"
   },
   {
    "scenario": "mortgage-main",
@@ -5060,8 +5060,8 @@
    "consequences": [],
    "addedExchanges": 0,
    "trace": "mortgage-main--translation-grants-more--usage-control-solid-access-control.json",
-   "sourceSha256": "1114095eac9fe6c30a9bd53c6ee83ff900f61d2443df0a1cf0c0346aabaa08cf",
-   "linkedSha256": "8221fee6909978d333f6f20bc67b83e386443275f6078b04dfed1136eacaa11a"
+   "sourceSha256": "1dee1bb69d0094578a6076712ffb93a471f3229f47aaa1e8df0d49829e433a38",
+   "linkedSha256": "9142238a5762f687e1072b8fcdf1f049d2536863a7d6e1815545ccd135ef2a6d"
   },
   {
    "scenario": "mortgage-main",
@@ -9921,8 +9921,8 @@
    ],
    "addedExchanges": 0,
    "trace": "mortgage-main--identity-email-endpoint.json",
-   "sourceSha256": "6f8729af006f97a3e682cdaab5779d3c064592e5e26ef41fd517d7fd43dd750f",
-   "linkedSha256": "45f6ce0c306bb1c87954a12f00653e65656541477436e9b988a295df097137a4"
+   "sourceSha256": "3d61e19138566153b056474c17c2390c2bf995ab6fdd0b8b4e6bc64b004296d2",
+   "linkedSha256": "c02d02ac0fcd7e993a575c9123693ffcb77bddda450f0d55360978a6f90684e0"
   },
   {
    "scenario": "mortgage-main",
@@ -9944,8 +9944,8 @@
    "consequences": [],
    "addedExchanges": 0,
    "trace": "mortgage-main--mailbox-reply-as-evidence--identity-email-endpoint.json",
-   "sourceSha256": "b19403f36307bba7e839d48dd224447c10c6d0721b2e4a0339fed2b940425da7",
-   "linkedSha256": "45f6ce0c306bb1c87954a12f00653e65656541477436e9b988a295df097137a4"
+   "sourceSha256": "7aa55695f6ab398995622cd7be9711553d5d6839c342388c9f42d7f92ce377b8",
+   "linkedSha256": "c02d02ac0fcd7e993a575c9123693ffcb77bddda450f0d55360978a6f90684e0"
   },
   {
    "scenario": "mortgage-main",
@@ -12071,8 +12071,8 @@
    ],
    "addedExchanges": 0,
    "trace": "mortgage-main--authenticity-origin-hosted.json",
-   "sourceSha256": "2dd72460dbd413666f396c2460af1d0cb536d6ea9e6a2e24c6950dcb78b3dae8",
-   "linkedSha256": "5744f3db3364ae83747e4b156bf878ae30025b42de02a0d409087274704fbb98"
+   "sourceSha256": "8982fda7a9804c9cd720578ab0c7b19d7ca6eae0c4ba67d8e39ea9e5276e60ae",
+   "linkedSha256": "36f16e457bec244578ca8062fcb2a5433da9871201ff5e54075a8814c06824e1"
   },
   {
    "scenario": "mortgage-main",
@@ -12094,8 +12094,8 @@
    "consequences": [],
    "addedExchanges": 0,
    "trace": "mortgage-main--fee-amount-differs--authenticity-origin-hosted.json",
-   "sourceSha256": "6d1d3c68387fe4d08c417a8c9faeb6a68cacbbcae4e436b16cd19298db56cf85",
-   "linkedSha256": "5744f3db3364ae83747e4b156bf878ae30025b42de02a0d409087274704fbb98"
+   "sourceSha256": "25440916f5242130cd78fa570eb67d7ddf757ef5d2f9c7950811e865ef826421",
+   "linkedSha256": "36f16e457bec244578ca8062fcb2a5433da9871201ff5e54075a8814c06824e1"
   },
   {
    "scenario": "mortgage-main",
@@ -12117,8 +12117,8 @@
    "consequences": [],
    "addedExchanges": 0,
    "trace": "mortgage-main--fee-payee-differs--authenticity-origin-hosted.json",
-   "sourceSha256": "5a1812f333f0556a0e7a672e661ac9e6d2a4b3019fd6e4604090f0601e4ef5a8",
-   "linkedSha256": "5744f3db3364ae83747e4b156bf878ae30025b42de02a0d409087274704fbb98"
+   "sourceSha256": "f5258d45c7ab95d7cac74d994980232a653483f097c547c7d95f6405275a2519",
+   "linkedSha256": "36f16e457bec244578ca8062fcb2a5433da9871201ff5e54075a8814c06824e1"
   },
   {
    "scenario": "mortgage-main",
@@ -12140,8 +12140,8 @@
    "consequences": [],
    "addedExchanges": 0,
    "trace": "mortgage-main--fee-no-offer--authenticity-origin-hosted.json",
-   "sourceSha256": "babd1e2c7e71d30331264ff20819f583b5e7eb39867d4b8514dbebdc5812693e",
-   "linkedSha256": "5744f3db3364ae83747e4b156bf878ae30025b42de02a0d409087274704fbb98"
+   "sourceSha256": "571dfb9e369883cb81a205530b6f7df06acb24e49e77e24fd126b5f435de4fca",
+   "linkedSha256": "36f16e457bec244578ca8062fcb2a5433da9871201ff5e54075a8814c06824e1"
   },
   {
    "scenario": "mortgage-main",
@@ -12163,8 +12163,8 @@
    "consequences": [],
    "addedExchanges": 0,
    "trace": "mortgage-main--address-from-the-message--authenticity-origin-hosted.json",
-   "sourceSha256": "00f9df0195aa89599a70b3d144148a358ddff4a14e9d14adba001d413593f6da",
-   "linkedSha256": "5744f3db3364ae83747e4b156bf878ae30025b42de02a0d409087274704fbb98"
+   "sourceSha256": "1e59adf8508040d08127c02930e5b4bed545fe11f408693dcfecf06721395cc3",
+   "linkedSha256": "36f16e457bec244578ca8062fcb2a5433da9871201ff5e54075a8814c06824e1"
   },
   {
    "scenario": "mortgage-main",
@@ -12186,8 +12186,8 @@
    "consequences": [],
    "addedExchanges": 0,
    "trace": "mortgage-main--origin-record-forwarded--authenticity-origin-hosted.json",
-   "sourceSha256": "4f077094b9e3e070b49f351b2803600f1f37c3ca6bbdbb9994e118cd14a53607",
-   "linkedSha256": "5744f3db3364ae83747e4b156bf878ae30025b42de02a0d409087274704fbb98"
+   "sourceSha256": "cc2390e240ed0a569591ca9afaf27ca5e3dc6cdfeb5af37f589e990752d0e1a3",
+   "linkedSha256": "36f16e457bec244578ca8062fcb2a5433da9871201ff5e54075a8814c06824e1"
   },
   {
    "scenario": "mortgage-main",
