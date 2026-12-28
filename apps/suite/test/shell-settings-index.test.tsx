@@ -48,6 +48,14 @@ afterEach(() => {
   nav.replace.mockClear();
 });
 
+it("mirrors its arrows for right-to-left languages", async () => {
+  screen(false);
+  nav.path = "/settings/account";
+  const view = await mount(h(SettingsLayout, null as never, h(SettingsIndex)));
+  for (const arrow of view.host.querySelectorAll("a svg"))
+    expect(arrow.classList.contains("suite-rtl-mirror")).toBe(true);
+});
+
 it("lists every section on a phone, and opens Account once the window is wide", async () => {
   screen(false);
   nav.path = "/settings";

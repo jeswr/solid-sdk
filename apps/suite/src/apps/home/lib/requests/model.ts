@@ -131,6 +131,27 @@ export function purposeLine(purpose: string | undefined): string | undefined {
   return first.toLocaleUpperCase() + text.slice(first.length);
 }
 
+/**
+ * The one file or folder a request asks for, and nothing else. Undefined for every other request,
+ * including one that names a file beside a kind of data.
+ */
+export function askedResource(
+  entry: Pick<ReadableRequest, "dataTypes" | "resources">,
+): string | undefined {
+  return entry.dataTypes.length === 1 && entry.resources?.length === 1
+    ? entry.resources[0]
+    : undefined;
+}
+
+/** Files and kinds of data in one request that doesn't say which it means: it can only be denied. */
+export function isMixed(entry: Pick<ReadableRequest, "dataTypes" | "resources">): boolean {
+  const files = entry.resources?.length ?? 0;
+  return files > 0 && files < entry.dataTypes.length;
+}
+
+export const MIXED_REQUEST =
+  "This request asks for files and kinds of data together, so it can't be approved. You can only deny it.";
+
 export interface RequestCard {
   /** The Home data type id, or the requested IRI when the Home model has no data type for it. */
   id: string;
@@ -138,6 +159,8 @@ export interface RequestCard {
   description: string;
   /** For a class the Home model doesn't sort: its full IRI, shown under the label. */
   classIri?: string;
+  /** The file or folder in the owner's storage this card stands for, instead of a data type. */
+  resource?: string;
   /** Home domain id, for item counts from the Home model. */
   domainId?: string;
   /** The request's data type IRIs this card stands for. */
@@ -150,6 +173,8 @@ export interface RequestCard {
   modes: RequestMode[];
 }
 
+const FILE_DESCRIPTION = "A file in your storage.";
+const FOLDER_DESCRIPTION = "A folder in your storage, with everything in it now and later.";
 const OTHER_DESCRIPTION = "Data this request names that isn't sorted into your usual data types.";
 /** Shown instead of a role for cards no sharing role can grant. */
 export const ADD_ONLY_TEXT = "Can only add — can't be shared yet";
@@ -178,13 +203,27 @@ function shareable(modes: readonly RequestMode[] | undefined): boolean {
 
 /**
  * One card per Home data type; requested IRIs of the same data type share a card. Each class the
- * Home model doesn't sort gets its own card, named after the class.
+ * Home model doesn't sort gets its own card, named after the class. Each file or folder asked for
+ * by its address gets one too, under the name in that address, never one the requester wrote.
  */
 export function requestCards(
-  entry: Pick<ReadableRequest, "dataTypes" | "modesByType">,
+  entry: Pick<ReadableRequest, "dataTypes" | "modesByType" | "resources">,
 ): RequestCard[] {
   const cards = new Map<string, RequestCard>();
   for (const iri of entry.dataTypes) {
+    if (entry.resources?.includes(iri)) {
+      const modes = entry.modesByType[iri] ?? [];
+      cards.set(iri, {
+        id: iri,
+        label: classLocalName(iri),
+        description: iri.endsWith("/") ? FOLDER_DESCRIPTION : FILE_DESCRIPTION,
+        resource: iri,
+        dataTypes: [iri],
+        shareableTypes: shareable(modes) ? [iri] : [],
+        modes: [...modes],
+      });
+      continue;
+    }
     const { domain, dataType } = classificationForClass(iri);
     const id = dataType?.id ?? iri;
     const card: RequestCard = cards.get(id) ?? {
@@ -249,6 +288,19 @@ export function cardLabels(cards: readonly RequestCard[], selected?: readonly st
     .map((card) => card.label);
 }
 
+export type AskedRole = "viewer" | "editor";
+/** The most that a request about one file or folder asks for. */
+export function askedRole(entry: Pick<ReadableRequest, "modesByType">): AskedRole {
+  return Object.values(entry.modesByType).some((modes) => modes.includes("write"))
+    ? "editor"
+    : "viewer";
+}
+const VERB: Record<AskedRole, string> = { viewer: "view", editor: "edit" };
+/** "Bob would like to view Trip plan". `item` is the owner's name for it, never the request's. */
+export function askedHeadline(name: string, role: AskedRole, item: string): string {
+  return `${name} would like to ${VERB[role]} ${item}`;
+}
+
 const NOT_TOLD = (name: string) =>
   ` We couldn't tell ${name}; they'll see it next time they check.`;
 
@@ -263,8 +315,21 @@ export function approvedMessage(
   return `${name} can now ${verb} your ${listText(cardLabels(chosen))}.${notified ? "" : NOT_TOLD(name)}`;
 }
 
-export function deniedMessage(name: string, notified: boolean): string {
-  return `You denied ${name}'s request.${notified ? "" : NOT_TOLD(name)}`;
+/** What approving a request about one file or folder did. */
+export function sharedMessage(
+  name: string,
+  role: AskedRole,
+  item: string,
+  notified: boolean,
+): string {
+  return `${name} can now ${VERB[role]} ${item}.${notified ? "" : NOT_TOLD(name)}`;
+}
+
+export function deniedMessage(name: string, notified: boolean, recorded = true): string {
+  const gone = recorded
+    ? ""
+    : " It was deleted, because this storage can't keep a list of decisions.";
+  return `You denied ${name}'s request.${gone}${notified ? "" : NOT_TOLD(name)}`;
 }
 
 /**
@@ -392,6 +457,8 @@ export type ReviewError =
       finish?: true;
       /** Approving can't work, but denying can: offer Deny first. */
       deny?: true;
+      /** The reason alone, where a smaller choice than this one can still be approved. */
+      less?: string;
     };
 
 /** Shown for any failure without a known plain-language cause; the raw error goes to the console. */
@@ -402,6 +469,8 @@ const CHANGED = "Something else changed this request at the same time. Try again
 const KNOWN_ERRORS: readonly {
   match: RegExp;
   message: string;
+  /** Set when only editing was refused: the reason alone, for an owner who can still allow less. */
+  less?: string;
   retry: boolean;
   finish?: true;
   deny?: true;
@@ -451,6 +520,52 @@ const KNOWN_ERRORS: readonly {
     finish: true,
   },
   {
+    match: /no longer exists, so it can't be shared$/,
+    message: "This isn't in your storage any more, so it can't be shared. You can still deny it.",
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /can't be shared through an access request$/,
+    message:
+      "This request asks for something that can't be shared from a request, such as your settings, your profile, your groups or your whole storage. You can only deny it.",
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /controls who has access, so editing it can't be approved from a request$/,
+    less: "This would let them change who can open your things, such as a group or your profile.",
+    message:
+      "This would let them change who can open your things, such as a group or your profile, so it can't be approved. You can only deny it.",
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /^This request asks for files and kinds of data/,
+    message: MIXED_REQUEST,
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /^Checking what would be shared failed/,
+    message: "We couldn't check everything this would share. Try again.",
+    retry: true,
+  },
+  {
+    match: /^Too many files to share$/,
+    less: "This has too many files to check before letting someone edit them.",
+    message:
+      "This has too many files to share from here. Open it and choose Share there. You can then deny this request to clear it.",
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /^The parts of this item couldn't be checked$/,
+    message:
+      "We couldn't check everything needed to open this. Try again, or open it and choose Share there.",
+    retry: true,
+  },
+  {
     match: /^Request no longer exists/,
     message: "This request isn't in your inbox any more.",
     retry: false,
@@ -470,9 +585,10 @@ export function reviewError(error: unknown, approve: boolean, online = true): Re
       kind: "error",
       category: "unsupported",
       message: approve
-        ? "Approving requests isn't available on this storage yet"
+        ? "Requests can't be approved on this storage yet. You can still deny this one."
         : "Answering requests isn't available on this storage yet",
       retry: false,
+      ...(approve && { deny: true as const }),
     };
   if (!online)
     return {
@@ -497,6 +613,18 @@ export function reviewError(error: unknown, approve: boolean, online = true): Re
         message: "Sharing this would lock you out of your own data, so nothing was changed.",
         retry: false,
       };
+    // Answers are only recorded where nobody else can read them. A server that keeps several
+    // people's storage may hide its own rules from them, so that can't be checked there.
+    if (/^The server's (root|parent) access rules(?!.*try again\))/.test(error.message))
+      return {
+        kind: "error",
+        category: "unsupported",
+        message: approve
+          ? "Requests can't be approved on this storage. Open the item and choose Share to give this person access. You can then deny this request to clear it."
+          : "Requests can't be answered on this storage.",
+        retry: false,
+        ...(approve && { deny: true as const }),
+      };
     if (error.code !== "conflict") console.error("Access request decision failed", error);
     return {
       kind: "error",
@@ -515,6 +643,7 @@ export function reviewError(error: unknown, approve: boolean, online = true): Re
       retry: known.retry,
       ...(known.finish && { finish: true as const }),
       ...(known.deny && { deny: true as const }),
+      ...(known.less && { less: known.less }),
     };
   console.error("Access request decision failed", error);
   return { kind: "error", category: "unknown", message: NOT_SAVED, retry: true };

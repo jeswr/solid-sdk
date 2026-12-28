@@ -6,7 +6,7 @@
 import type { DatasetCore } from "@rdfjs/types";
 import { Policy } from "@solid/object";
 import { DataFactory } from "n3";
-import { publicFromAbove } from "./above.js";
+import { fromAbove, publicFromAbove, type SignedInAbove } from "./above.js";
 import {
   containersAbove,
   type DetectedAccessControl,
@@ -80,11 +80,22 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    * A fetch without anyone's credentials (default: `globalThis.fetch`), used only on a CSS-dialect
    * ACP pod below its server's root. There the rules of the folders above the pod reach into it,
    * and the owner cannot read them, so a `private: true` verdict also needs one HEAD of a name
-   * that does not exist in the pod to be refused to the public. That cannot show a rule above the
-   * pod for signed-in people or for one other person, or one that lets the public write but not
-   * read: only the server's operator can write those.
+   * that does not exist in the pod to be refused to the public. By itself that cannot show a rule
+   * above the pod for signed-in people: pass `signedInAbove` as well. Neither can show a rule for
+   * one other person, app or issuer, or one that lets others write but not read: only the
+   * server's operator can write those.
    */
   publicFetch?: typeof globalThis.fetch | undefined;
+  /**
+   * Asks for a name beside the pod as the signed-in owner, on the same pods as `publicFetch`: pass
+   * `(root, signal) => auth.accessAboveStorage?.(root, { signal })` with a pod-auth session (a
+   * session's own `fetch` sends no credentials there, so it would always look closed). It finds a
+   * rule above the pod that lets every signed-in account read the pod, which the public's request
+   * does not. With it, `private: true` also needs the answer `"closed"`; anything else, a rejection
+   * included, is a refusal with reason `"unknown"`. WITHOUT it such a pod can still be reported
+   * `private: true` although every account on its server can read it.
+   */
+  signedInAbove?: SignedInAbove | undefined;
 }
 
 /**
@@ -140,10 +151,7 @@ function policy(
   model: "wac" | "acp",
   dialect: "css" | "ess",
 ): EffectivePolicy {
-  const vocabulary = model === "acp" && dialect === "ess" ? ACP : ACL;
-  const allowed = (["read", "append", "write", "control"] as const).map((mode) =>
-    modeIri(mode).replace(ACL, vocabulary),
-  );
+  const allowed = (["read", "append", "write", "control"] as const).map((mode) => modeIri(mode));
   const canonical = canonicalIri(resource);
   for (const q of dataset) {
     if (q.graph.termType !== "DefaultGraph") throw new TypeError("Named access graph");
@@ -260,7 +268,7 @@ function assertAgrees(
 async function inspect(
   options: Pick<
     OwnerOnlyOptions,
-    "storage" | "url" | "ownerWebId" | "sweep" | "publicFetch" | "signal"
+    "storage" | "url" | "ownerWebId" | "sweep" | "publicFetch" | "signedInAbove" | "signal"
   >,
   model: "wac" | "acp",
   acpDialect: "css" | "ess" | undefined,
@@ -290,6 +298,15 @@ async function inspect(
     let current: string | undefined = url;
     // Detection has just walked these: ask for all of them again, together.
     readAhead(storage, expected, sweep);
+    const publicAbove = () =>
+      shared(sweep.above, root, () =>
+        publicFromAbove(root, options.publicFetch ?? globalThis.fetch, options.signal),
+      );
+    if (model === "acp") {
+      // Every rule up to the root counts, whatever the nearest document says: ask for them all.
+      readAhead(storage, containersAbove(url, root), sweep);
+      if (acpDialect === "css" && !audience?.own) publicAbove().catch(() => {});
+    }
     for (let depth = 0; current !== undefined && depth < 64; depth++) {
       const target: string = current;
       const head = await shared(sweep.heads, target, () =>
@@ -316,19 +333,19 @@ async function inspect(
         if (explicitModel) throw ownerOnlyConflict("model", "wac", "acp");
         return done(refused("unknown"));
       }
-      // Only a revalidated HEAD 404 establishes absence and permits inheritance. An unreadable
+      // Only a revalidated 404 establishes absence and permits inheritance. An unreadable
       // document never establishes private access. On ACP only CSS leaves a resource without an
       // ACR, and it then applies the ancestors' member rules alone; a missing ACR anywhere else,
       // or one the server names with the ACP relation, refuses.
       const document = await shared(sweep.documents, found.endpoint, () =>
-        loadAccessDocument(storage, found.endpoint, sweep.documentHeads),
+        loadAccessDocument(storage, found.endpoint),
       );
       if (!document) {
         if (model === "acp" && (acpDialect !== "css" || found.acpLink))
           return done(refused("unknown"));
         // Nothing of its own: whatever decides is above, so ask for all of that together.
-        // What detection has walked is already asked for.
-        if (depth === 0 && !expected.length)
+        // On ACP, and for what detection has walked, that has been asked for.
+        if (depth === 0 && model === "wac" && !expected.length)
           readAhead(storage, containersAbove(current, root), sweep);
         current = parent(current, root);
         continue;
@@ -388,14 +405,20 @@ async function inspect(
       // ACRs with rel="acl" as well. The gate blocks only this verdict. Non-owner grants above
       // are reported either way, so a public resource whose WAC-Allow shows only the anonymous
       // view (storage-client then reports no `allow`) still reads as exposed, never undecided.
+      // Nothing above the pod is asked about either: WAC uses the nearest ACL alone, and one inside
+      // the pod decided here, so no ACL above the pod's root can add to it.
       if (model === "wac")
         return evidence ? done({ private: true }, endpoint) : done(refused("no-wac-evidence"));
       if (current === root) {
         // A source audience may be understated, so it needs no word on the folders above.
         if (acpDialect === "css" && !audience?.own) {
-          const above = await shared(sweep.above, root, () =>
-            publicFromAbove(root, options.publicFetch ?? globalThis.fetch, options.signal),
-          );
+          // Kept apart in a sweep: a check that asks as the owner never takes the lesser answer.
+          const { signedInAbove } = options;
+          const above = await (signedInAbove
+            ? shared(sweep.above, `signed-in ${root}`, () =>
+                fromAbove(root, publicAbove, signedInAbove, options.signal),
+              )
+            : publicAbove());
           if (above === "unknown" || (audience && above === "public"))
             return done(refused("unknown"));
           if (above === "public")
@@ -431,7 +454,7 @@ async function inspect(
  * its `acl:accessTo`-only rules being ignored unless they give Control, whose holder could
  * change the defaults. ACP evaluates the resource's own ACR and then
  * every ancestor's member policies up to a `pim:Storage` root; a CSS-dialect resource without an
- * ACR has only the ancestors' (see `publicFetch` for the folders above the pod).
+ * ACR has only the ancestors' (see `publicFetch` and `signedInAbove` for the folders above the pod).
  */
 export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOnlyResult> {
   const { storage, acpDialect } = options;
@@ -484,7 +507,14 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
 export async function checkOwnerOnlyAuto(
   options: Pick<
     OwnerOnlyOptions,
-    "storage" | "url" | "ownerWebId" | "signal" | "forNewMember" | "sweep" | "publicFetch"
+    | "storage"
+    | "url"
+    | "ownerWebId"
+    | "signal"
+    | "forNewMember"
+    | "sweep"
+    | "publicFetch"
+    | "signedInAbove"
   >,
 ): Promise<OwnerOnlyAutoResult> {
   return withSignal(options.storage, options.signal, (storage) => auto({ ...options, storage }));
@@ -493,7 +523,14 @@ export async function checkOwnerOnlyAuto(
 async function auto(
   options: Pick<
     OwnerOnlyOptions,
-    "storage" | "url" | "ownerWebId" | "signal" | "forNewMember" | "sweep" | "publicFetch"
+    | "storage"
+    | "url"
+    | "ownerWebId"
+    | "signal"
+    | "forNewMember"
+    | "sweep"
+    | "publicFetch"
+    | "signedInAbove"
   >,
 ): Promise<OwnerOnlyAutoResult> {
   // Without a caller's sweep, judging reads everything afresh: a policy that changed after
@@ -558,7 +595,7 @@ const DOCUMENT_SUFFIX = /^(?:\.[A-Za-z]{1,16}|\?ext=[a-z]{1,16})$/;
  * `?ext=acr`); a container whose document is named any other way refuses. A candidate that is
  * absent (revalidated 404) passes. One that exists passes only when every rule naming the
  * resource is held by the exact owner, read under the vocabulary the document shows: WAC, or ACP
- * in `acpDialect` (`"detect"`: the dialect its modes show). The shown model must also be the
+ * in `acpDialect` (`"detect"`: the dialect it shows). The shown model must also be the
  * pod's: the one `storage.features` names, else ACP when the container advertises an ACP relation
  * or `acpDialect` is `"css"` or `"ess"`. Everything else refuses (`false`), including an empty
  * or unreadable document and one in an unexpected model or dialect. It can only add a
@@ -612,7 +649,8 @@ async function preset(options: {
           ? "acp"
           : undefined;
     if (configured !== undefined && configured !== model) return false;
-    const shown = model === "acp" ? shownDialect(dataset) : "css";
+    const stated = acpDialect === "detect" ? undefined : acpDialect;
+    const shown = model === "acp" ? (shownDialect(dataset) ?? stated) : "css";
     if (!shown || (model === "acp" && acpDialect !== "detect" && acpDialect !== shown))
       return false;
     const parsed = policy(dataset, url, endpoint, model, shown);
@@ -672,6 +710,10 @@ export async function checkAudienceWithin(options: {
   ownerWebId: string;
   acpDialect?: "css" | "ess" | "detect" | undefined;
   signal?: AbortSignal | undefined;
+  /** As for `checkOwnerOnly`, for the destination on a CSS ACP pod. */
+  publicFetch?: typeof globalThis.fetch | undefined;
+  /** As for `checkOwnerOnly`, for the destination on a CSS ACP pod. */
+  signedInAbove?: SignedInAbove | undefined;
 }): Promise<AudienceResult> {
   return withSignal(options.storage, options.signal, async (storage) => {
     const read = (url: string, own: boolean) => audienceOf({ ...options, storage, url }, own);
@@ -734,6 +776,9 @@ async function audienceOf(
     url: string;
     ownerWebId: string;
     acpDialect?: "css" | "ess" | "detect" | undefined;
+    signal?: AbortSignal | undefined;
+    publicFetch?: typeof globalThis.fetch | undefined;
+    signedInAbove?: SignedInAbove | undefined;
   },
   own: boolean,
 ): Promise<Audience | undefined> {

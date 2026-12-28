@@ -6,7 +6,6 @@ on:
     paths:
       - 'apps/agent-daemon/**'
       - 'apps/mcp-server/**'
-      - 'packages/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'package.json'
@@ -15,6 +14,9 @@ on:
       - 'turbo.json'
       - 'tsconfig.base.json'
       - '.github/workflows/agent-daemon-container.yml'
+  # Every night, for what the packages it uses break.
+  schedule:
+    - cron: "38 5 * * *"
   workflow_dispatch:
 # A new push to a PR supersedes its queued or running image check.
 concurrency:

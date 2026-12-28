@@ -558,7 +558,7 @@ describe("WHOOP hostile files and cancellation", () => {
     ],
     ["Unknown,Data\n1,2", /^Unrecognised WHOOP CSV headers\.$/],
     ["", /^Missing WHOOP CSV header\.$/],
-    ['Sleep onset,Wake onset\n"unterminated', /Unterminated quoted CSV record/],
+    ['Sleep onset,Wake onset\n"unterminated', /This file is damaged/],
     [`${"x".repeat(65537)}\n1`, /CSV header exceeds the 64 KiB/],
   ])("rejects malformed/ambiguous headers and broken records before writes", async (text, error) => {
     const pod = createMemoryPod();

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   type AudioStatus,
   createAudioEngine,
+  mediaPosition,
   mediaSession,
 } from "../src/apps/music/lib/browser/audio";
 import { sampleWav } from "./music-wav";
@@ -286,6 +287,26 @@ it("handles missing and partial MediaSession implementations and publishes play/
   cleanup();
   Reflect.deleteProperty(navigator, "mediaSession");
 });
+it("tells the system where the song is, within its length, and nothing while that is unknown", () => {
+  mediaPosition(1, 10);
+  const setPositionState = vi.fn();
+  const define = (value: object) =>
+    Object.defineProperty(navigator, "mediaSession", { configurable: true, value });
+  define({});
+  mediaPosition(1, 10);
+  define({ setPositionState });
+  mediaPosition(4, 120);
+  mediaPosition(130, 120);
+  mediaPosition(-1, 120);
+  mediaPosition(4, 0);
+  Reflect.deleteProperty(navigator, "mediaSession");
+  expect(setPositionState.mock.calls).toEqual([
+    [{ duration: 120, position: 4, playbackRate: 1 }],
+    [{ duration: 120, position: 120, playbackRate: 1 }],
+    [{ duration: 120, position: 0, playbackRate: 1 }],
+    [],
+  ]);
+});
 it("says a file that was not served as audio cannot be played, and publishes no URL for it", async () => {
   const { pod, engine, status } = await fixture();
   await pod.fetch(`${root}music/files/page.mp3`, {
@@ -296,4 +317,267 @@ it("says a file that was not served as audio cannot be played, and publishes no 
   await engine.load(`${root}music/files/page.mp3`);
   expect(status().error).toBe("This isn't an audio file. Try another file.");
   expect(URL.createObjectURL).not.toHaveBeenCalled();
+});
+
+// AUTHORED-BY Claude Opus 5.6
+const song = (name: string) => `${root}music/files/${name}.wav`;
+async function two(fetchOverride?: Parameters<typeof fixture>[0]) {
+  const made = await fixture(fetchOverride);
+  await made.pod.fetch(song("b"), {
+    method: "PUT",
+    headers: { "Content-Type": "audio/wav" },
+    body: sampleWav(),
+  });
+  return made;
+}
+it("starts a song that was fetched ahead at once, without another request or an empty element", async () => {
+  const requests: string[] = [];
+  const { engine, status } = await two((fetch) => (input, init) => {
+    requests.push(String(input));
+    return fetch(input, init);
+  });
+  await engine.load(song("a"));
+  engine.prepare(song("b"));
+  engine.prepare(song("b"));
+  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const emptied = vi.spyOn(window.HTMLMediaElement.prototype, "load").mockClear();
+  void engine.load(song("b"));
+  expect(status()).toMatchObject({ loading: false, playing: true });
+  expect(emptied).not.toHaveBeenCalled();
+  expect(requests).toHaveLength(2);
+  expect(URL.revokeObjectURL).toHaveBeenCalledOnce();
+});
+it("takes over a song that is still arriving, and gives up on one that is no longer next", async () => {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const arriving = deferred<void>();
+  const { engine, status } = await two((fetch) => async (input, init) => {
+    signals.push(init?.signal);
+    if (String(input) === song("b")) await arriving.promise;
+    return fetch(input, init);
+  });
+  await engine.load(song("a"));
+  engine.prepare(song("b"));
+  const loading = engine.load(song("b"));
+  expect(status().loading).toBe(true);
+  arriving.resolve();
+  await loading;
+  expect(status()).toMatchObject({ loading: false, playing: true });
+  expect(signals).toHaveLength(2);
+  engine.prepare(song("a"));
+  engine.prepare(undefined);
+  expect(signals[2]?.aborted).toBe(true);
+  // One that could not be fetched ahead is loaded, and explained, when its turn comes.
+  engine.prepare(song("missing"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(status()).toMatchObject({ playing: true, error: "" });
+  await engine.load(song("missing"));
+  expect(status()).toMatchObject({ playing: false, broken: true });
+});
+it("waits out a dropped connection and then plays, wherever it was to start", async () => {
+  let down = true;
+  let tries = 0;
+  const { engine, status, audio } = await fixture((fetch) => async (input, init) => {
+    tries += 1;
+    if (down) throw new TypeError("Failed to fetch");
+    return fetch(input, init);
+  });
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const loading = engine.load(song("a"), { at: 42 });
+  await vi.waitFor(() => expect(status().reconnecting).toBe(true));
+  expect(status()).toMatchObject({ loading: true, wantsPlay: true, error: "", elapsed: 42 });
+  window.dispatchEvent(new Event("online"));
+  await vi.waitFor(() => expect(tries).toBe(2));
+  down = false;
+  await vi.waitFor(() => expect(status().reconnecting).toBe(true));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  window.dispatchEvent(new Event("online"));
+  await loading;
+  audio.dispatchEvent(new Event("loadedmetadata"));
+  expect(status()).toMatchObject({ playing: true, reconnecting: false, elapsed: 42 });
+});
+it("tries a busy pod a few times before it says so, and stops trying when stopped", async () => {
+  vi.useFakeTimers();
+  try {
+    let tries = 0;
+    const { engine, status } = await fixture(() => async () => {
+      tries += 1;
+      return new Response(null, { status: 503 });
+    });
+    void engine.load(song("a"));
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(tries).toBe(5);
+    expect(status()).toMatchObject({ loading: false, broken: false });
+    expect(status().error).toContain("Couldn't load");
+    void engine.load(song("a"));
+    await vi.advanceTimersByTimeAsync(10);
+    engine.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(tries).toBe(6);
+    expect(status()).toMatchObject({ loading: false, reconnecting: false, error: "" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("says how much has arrived, and treats a file that stops arriving as a lost connection", async () => {
+  vi.useFakeTimers();
+  try {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const { engine, status } = await fixture(
+      () => async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              body = controller;
+            },
+          }),
+          { headers: { "Content-Type": "audio/wav", "Content-Length": "100" } },
+        ),
+    );
+    void engine.load(song("a"));
+    await vi.advanceTimersByTimeAsync(0);
+    body.enqueue(new Uint8Array(40));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status()).toMatchObject({ arrived: 0.4, loading: true });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(status()).toMatchObject({ reconnecting: true, loading: true });
+    engine.stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it.each([
+  ["is refused", async () => new Response(null, { status: 404 })],
+  ["can't be reached", async () => Promise.reject(new TypeError("Failed to fetch"))],
+])("asks once for a next song that %s, however often it is prepared", async (_how, answer) => {
+  const requests: string[] = [];
+  const { engine, status } = await two((fetch) => (input, init) => {
+    requests.push(String(input));
+    return String(input) === song("b") ? answer() : fetch(input, init);
+  });
+  await engine.load(song("a"));
+  // The player asks for the next song at every report of the one that plays.
+  for (let report = 0; report < 5; report++) {
+    engine.prepare(song("b"));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(requests).toEqual([song("a"), song("b")]);
+  expect(status()).toMatchObject({ playing: true, error: "" });
+  // Another song came between them, so it is worth asking again.
+  engine.prepare(song("a"));
+  engine.prepare(song("b"));
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+});
+it("stops the song before when the next one turns out not to be audio", async () => {
+  const { engine, pod, status, audio } = await two();
+  await pod.fetch(song("page"), {
+    method: "PUT",
+    headers: { "Content-Type": "text/html" },
+    body: "<p>Page</p>",
+  });
+  await engine.load(song("a"));
+  engine.prepare(song("page"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await engine.load(song("page"));
+  expect(status()).toMatchObject({ playing: false, broken: true });
+  expect(status().error).toContain("isn't an audio file");
+  expect(audio.hasAttribute("src")).toBe(false);
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:owned-audio");
+});
+it("earns permission to play with a moment of silence, once and without counting as a song", async () => {
+  const { engine, status } = await fixture();
+  vi.mocked(URL.createObjectURL).mockReturnValueOnce("blob:silence");
+  const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockClear();
+  play.mockRejectedValueOnce(new Error("Denied"));
+  engine.prime();
+  engine.prime();
+  expect(play).toHaveBeenCalledOnce();
+  const clip = vi.mocked(URL.createObjectURL).mock.calls[0]?.[0] as Blob;
+  const bytes = new Uint8Array(await clip.arrayBuffer());
+  expect(new TextDecoder().decode(bytes.subarray(0, 4))).toBe("RIFF");
+  expect(clip.type).toBe("audio/wav");
+  await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:silence"));
+  expect(status()).toBeUndefined();
+  // A song that is there already has earned it.
+  const other = await fixture();
+  await other.engine.load(song("a"));
+  play.mockClear();
+  other.engine.prime();
+  expect(play).not.toHaveBeenCalled();
+});
+it("begins where someone moves it while the file is on its way", async () => {
+  const response = deferred<Response>();
+  const { engine, pod, status, audio } = await fixture(() => () => response.promise);
+  const loading = engine.load(song("a"), { at: 42 });
+  engine.seek(50);
+  expect(status().elapsed).toBe(50);
+  response.resolve(await pod.fetch(song("a")));
+  await loading;
+  audio.dispatchEvent(new Event("loadedmetadata"));
+  expect(audio.currentTime).toBe(50);
+  // The browser can say so again, which must not move the song.
+  audio.currentTime = 60;
+  audio.dispatchEvent(new Event("loadedmetadata"));
+  expect(status().elapsed).toBe(60);
+});
+it("ignores what still arrives of a song that is no longer wanted", async () => {
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const late = deferred<Response>();
+  const { engine, status } = await two((fetch) => (input, init) => {
+    if (String(input) === song("late")) return late.promise;
+    return fetch(input, init);
+  });
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      body = controller;
+    },
+  });
+  engine.prepare(song("late"));
+  const loading = engine.load(song("late"));
+  late.resolve(new Response(stream, { headers: { "Content-Length": "10" } }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  body.enqueue(new Uint8Array(5));
+  engine.stop();
+  await loading;
+  expect(status()).toMatchObject({ arrived: undefined, loading: false, error: "" });
+});
+it("does not begin a song that was stopped at the moment its last part arrived", async () => {
+  let stop = () => {};
+  const inTheMeantime = <T>(value: T) => {
+    // After the answer has been taken, and before anything was done with it.
+    queueMicrotask(() => queueMicrotask(() => stop()));
+    return Promise.resolve(value);
+  };
+  const type = { headers: { "Content-Type": "audio/wav", "Content-Length": "4" } };
+  const file = new Blob([sampleWav()], { type: "audio/wav" });
+  const whole = Object.assign(new Response(null, type), { blob: () => inTheMeantime(file) });
+  const read = () => inTheMeantime({ done: false, value: new Uint8Array(4) });
+  const parts = Object.defineProperty(new Response(null, type), "body", {
+    value: { getReader: () => ({ read, cancel: async () => {} }) },
+  });
+  for (const response of [whole, parts]) {
+    const { engine, status } = await fixture(() => async () => response);
+    stop = engine.stop;
+    await engine.load(song("a"));
+    expect(status()).toMatchObject({ playing: false, loading: false, arrived: undefined });
+  }
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+});
+
+it("reads each file from the folder that it belongs to, and nothing outside that", async () => {
+  const theirs = "https://friend.test/music/shared/0123456789abcdef/";
+  const asked: string[] = [];
+  const engine = createAudioEngine(
+    async (input) => {
+      asked.push(String(input));
+      return new Response(sampleWav(), { headers: { "content-type": "audio/wav" } });
+    },
+    (url) => (url.startsWith(theirs) ? theirs : root),
+    () => {},
+    () => {},
+  );
+  disposals.push(engine.dispose);
+  await engine.load(`${theirs}a.wav`);
+  await engine.load("https://elsewhere.test/a.wav").catch(() => {});
+  expect(asked).toEqual([`${theirs}a.wav`]);
 });

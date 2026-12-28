@@ -27,6 +27,18 @@ For approval and record matching, `modesByType` includes only rules targeting th
 or a known alias. Never spread explicit resource permissions onto declared classes or add
 mixed-offer resource URLs to the approvable classes. Reject ambiguous policies and ambiguous target or
 action values on one permission. Deduplicate repeated rules for display.
+
+A request with no declared class whose target is inside `storage` is for that resource only
+(`requestedResources`, `assertSharable` in `requests-solid/resources.ts`). Never look it up in the
+Type Index, never combine it with a class (`isMixedRequest` is denied only), and never let it reach
+the places in `isKeptPlace` or what the profile links to. Add new places that control access or
+identity to `KEPT`. Editing goes through `assertEditable` (`controls.ts`) for every target. `companions` come from the owner's app, not the request, and are capped at the resource's
+role. New snapshots carry `projection` and `asked`; keep reading unstamped ones, and bump
+`PROJECTION_VERSION` if `modesByType` is ever read differently.
+`ownerFromProfile` (servers that name no owner) needs a root from `establishedRoot`
+(`storage-root.ts`), read only with `publicFetch`, and a profile that names it. Never assume a root.
+Deny with `deny()`, not `decide()`: it also works where no record can be kept.
+
 Approvals pinned before that rule (sst-03f1) may be wider than asked: find them with the
 read-only `auditClassApprovals` (README "Auditing approvals made under the old rule"). Keep
 it read-only and fail-closed: unmatched, unvalidated or provenance-less records, requests

@@ -46,6 +46,15 @@ function adapter(importer: IntegrationAdapter["import"]): IntegrationAdapter {
   };
 }
 
+describe("putting two pages of one list together", () => {
+  it("keeps every nameless description, since nothing says that two are the same", () => {
+    const { blankNode, literal, namedNode, quad } = DataFactory;
+    const says = (text: string) => quad(blankNode(text), namedNode(PROV), literal(text));
+    const merged = mergeItems(new Store([says("stored")]), new Store([says("incoming")]));
+    expect([...merged].map(({ object }) => object.value)).toEqual(["stored", "incoming"]);
+  });
+});
+
 describe("CON-02 incremental writes", () => {
   for (const source of [spotifyAdapter, githubAdapter]) {
     it(`re-imports ${source.metadata.id} without duplicate items or resources`, async () => {

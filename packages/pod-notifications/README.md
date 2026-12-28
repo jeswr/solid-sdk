@@ -104,7 +104,10 @@ The subscription becomes `live` once every topic socket opens. Close/error or 90
 without a message (including a ping) closes the sockets and enters `degraded`/`reconnecting`.
 Connection attempts also have a 90-second socket deadline. Retries sample full jitter from
 an exponential ceiling starting at one second and capped at 60 seconds, applying the ADR's
-one-second minimum; opening all sockets resets the retry count. Each retry rediscovers and
+one-second minimum; opening all sockets resets the retry count. A server that answers a
+subscription with 404, 405, 410 or 501 does not offer it for that topic (Community Solid Server
+for an access document). The subscription is retried once as usual, in case the server was only
+starting, and after a second such answer every 15 minutes. Each retry rediscovers and
 POSTs for fresh channel URLs. Successful reconnection emits `resync(sinceLastFrame)` so the
 consumer can reconcile missed changes; the initial uninterrupted connection does not emit it.
 With several sockets, the resync timestamp is the earliest last-frame time, preserved through
@@ -255,7 +258,9 @@ restricts service and deletion URLs to the storage origin and advertised service
 redirects and cookies, caps responses at 64 KiB and setup/cleanup at ten seconds. Solid RDF uses direct
 `@rdfjs/wrapper` vocabulary accessors and `n3.Writer`, with no handwritten model class; only the
 bundled W3C notification context is allowed (`.../solid/notification/v1`, and the older
-`.../solid/notifications-context/v1` name for compatibility). Server expiry and topic/inbox binding are validated.
-Failed setup attempts roll back validated channels. Removal validates the entire batch before
+`.../solid/notifications-context/v1` name for compatibility). Server expiry and topic/inbox binding are validated,
+comparing normalised URLs. Failed setup attempts roll back validated channels; if the pod does not confirm
+that, `subscribe` rejects with `WebhookCleanupError`, whose `channels` may keep sending to the inbox until
+they expire and whose `cause` is the first failure. Removal validates the entire batch before
 DELETE, accepts 404/410, skips expired channels, and rejects failures so callers retain metadata
 for retries. The caller owns renewal and bounded cleanup signals.

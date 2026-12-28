@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -131,7 +132,9 @@ it.each([
   );
   // Keep an ACL requirement without ever dispatching cleanup DELETE.
   f.after(async (url, method, response) => {
-    if (url === PRIVATE && method === "PUT") response.headers.delete("etag");
+    // Neither the reply nor a later read may name the version, or cleanup could be sent.
+    if (url === PRIVATE && (method === "PUT" || (method !== "DELETE" && f.pod.has(PRIVATE))))
+      response.headers.delete("etag");
     return response;
   });
   await expect(
@@ -241,6 +244,11 @@ function payloadWrites(text: string, name: string): string[] {
         expect(enclosing.getText(source)).toContain('"if-match": clear.etag');
         expect(enclosing.getText(source)).toContain("verifyHeaders: clear.verifyHeaders");
       } else expect(callee, `${name}: ${node.getText(source)}`).toBe("guardedWrite");
+      if (node.initializer.text === "PATCH") {
+        expect(name).toBe("file-description.ts");
+        expect(callee).toBe("guardedWrite");
+        expect(enclosing.arguments[0]?.getText(source)).toBe("destination.url");
+      }
       mutations.push(node.initializer.text);
     }
     ts.forEachChild(node, visit);
@@ -251,6 +259,7 @@ function payloadWrites(text: string, name: string): string[] {
 
 it.each([
   'http(url, { method: "PUT" })',
+  'http(destination.url, { method: "PATCH" })',
   'replayProtected(url, policy, { method: "POST" }); const replayProtected = async (url, policy, init) => { return http(url, init); }',
   'replayProtected(url, policy, { method: "PATCH" }); const replayProtected = async (url, policy, init) => { return guardedWrite(url, other); }',
   'replayOrQuarantine(url, policy, { method: "PUT" }); const replayOrQuarantine = async (url, policy, init) => { return replayProtected(url, policy, other); }',
@@ -267,7 +276,7 @@ it("every Drive payload PUT/POST/PATCH is sent through guardedWrite", () => {
     if (!name.endsWith(".ts") || name === "access.ts") continue;
     mutations.push(...payloadWrites(readFileSync(new URL(name, directory), "utf8"), name));
   }
-  expect(mutations).toEqual(["PUT", "PUT", "PUT", "PUT", "PUT"]);
+  expect(mutations.sort()).toEqual(["PATCH", "PUT", "PUT", "PUT", "PUT", "PUT"]);
 });
 async function trashedFolder() {
   const f = await wacPod();
@@ -407,11 +416,16 @@ it.each([
     release.resolve();
     await done;
   }
-  // A concurrent new member can make restore's final membership check conflict;
-  // either outcome must keep the upload behind the verified policy.
+  // Each checks the folder's version, so whichever writes second can be refused.
+  // Any outcome must keep the upload behind the verified policy, and say so if it was refused.
   if (fail) expect((await restoring).failed).toHaveLength(1);
-  expect((await done)[1]?.status).toBe(fail ? "rejected" : "fulfilled");
+  const upload = (await done)[1];
+  if (fail) expect(upload?.status).toBe("rejected");
+  if (upload?.status === "rejected" && !fail)
+    expect(upload.reason).toMatchObject({ kind: "conflict" });
   expect(f.exposures).toEqual([]);
+  // A refused upload leaves nothing at its address, not even an empty file.
+  expect(f.pod.has(`${PRIVATE}upload`)).toBe(upload?.status === "fulfilled");
   if (!fail) expect((await f.anonymous(`${PRIVATE}upload`)).status).toBe(403);
 });
 

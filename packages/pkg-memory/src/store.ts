@@ -22,8 +22,11 @@ import { createDefaultPolicy } from "./purpose.js";
 import { dateTime, graph, NS, putGraph, RdfNode, ReferenceStore as Store } from "./rdf.js";
 import {
   ensureOwnerOnlyContainer,
+  PrivateWriteError,
   protectOwnerOnlyResource,
+  removePrivateCopy,
   type WacDiscoveryOptions,
+  writeWithWac,
 } from "./wac.js";
 
 const encode = (body: string) => new TextEncoder().encode(body);
@@ -108,9 +111,15 @@ export class NanopubStore {
       // A writer may have completed since the mutation-free preflight above.
       await this.validatePut(parts, checked);
       for (const resource of resources) await this.writeNanopub(resource.url, resource.bytes);
-    } finally {
-      await this.pod.delete(lockUrl, condition);
+    } catch (error) {
+      try {
+        await this.pod.delete(lockUrl, condition);
+      } catch {
+        // A lock-release failure must never hide a possible disclosure.
+      }
+      throw error;
     }
+    await this.pod.delete(lockUrl, condition);
     return resources.map((resource) => resource.url);
   }
 
@@ -276,9 +285,9 @@ export class NanopubStore {
     const policy = createDefaultPolicy(this.policyUrl, this.owner);
     const bytes = encode(await policyToTurtle(policy));
     await this.initialize();
-    await this.protectResource(this.policyUrl, false);
+    const confirm = await this.protectResource(this.policyUrl, false);
     try {
-      await this.pod.write(this.policyUrl, bytes, "text/turtle", { ifNoneMatch: "*" });
+      await this.writePrivate(this.policyUrl, bytes, "text/turtle", confirm);
       return policy;
     } catch (error) {
       if (podStatus(error) !== 412) throw error;
@@ -298,7 +307,7 @@ export class NanopubStore {
     }
   }
   private condition(existing: { etag?: string }): PodConditions {
-    if (!existing.etag || !/^"[^"\r\n]*"(?![\s\S])/.test(existing.etag))
+    if (!existing.etag || !/^"[\x21\x23-\x7e\x80-\xff]*"(?![\s\S])/u.test(existing.etag))
       throw new Error("A strong ETag is required to replace a resource");
     return { ifMatch: existing.etag };
   }
@@ -320,21 +329,37 @@ export class NanopubStore {
   }
   private async protectResource(url: string, inherit: boolean) {
     try {
-      await protectOwnerOnlyResource(this.pod, url, inherit, this.options);
+      return await protectOwnerOnlyResource(this.pod, url, inherit, this.options);
     } catch (error) {
       if (error instanceof Error && error.message === "WAC protection unavailable")
         throw new Error("Memory protection unavailable");
       throw error;
     }
   }
+  private writePrivate(
+    url: string,
+    bytes: Uint8Array,
+    type: string,
+    confirm: () => Promise<void>,
+    condition: PodConditions = { ifNoneMatch: "*" },
+  ) {
+    return writeWithWac(
+      () => this.pod.write(url, bytes, type, condition),
+      confirm,
+      (ifMatch) => removePrivateCopy(this.pod, url, ifMatch),
+      this.options.beginPrivateWrite,
+    );
+  }
   private async writeNanopub(url: string, bytes: Uint8Array): Promise<void> {
     // A resource ACL overrides the container default, including orphan ACLs.
-    await this.protectResource(url, false);
+    const confirm = await this.protectResource(url, false);
+    let created: { etag?: string };
     try {
-      await this.pod.write(url, bytes, "application/trig", { ifNoneMatch: "*" });
+      created = await this.writePrivate(url, bytes, "application/trig", confirm);
     } catch (error) {
       if (podStatus(error) !== 415) throw error;
-      await this.pod.write(url, bytes, "application/octet-stream", { ifNoneMatch: "*" });
+      await confirm();
+      await this.writePrivate(url, bytes, "application/octet-stream", confirm);
       await this.verifyBytes(url, bytes);
       return;
     }
@@ -343,7 +368,18 @@ export class NanopubStore {
       !equalBytes(stored.body, bytes) ||
       stored.contentType.split(";")[0]?.trim().toLowerCase() !== "application/trig"
     ) {
-      await this.pod.write(url, bytes, "application/octet-stream", this.condition(stored));
+      // The read may be a concurrent edit rather than a server conversion.
+      // Only our own creation receipt authorizes a byte-preserving retry.
+      const condition = this.condition(created);
+      if (this.condition(stored).ifMatch !== condition.ifMatch)
+        throw new Error("Nanopublication changed after creation");
+      try {
+        await confirm();
+      } catch {
+        // Unlike a rejected media type, the first representation was stored.
+        throw new PrivateWriteError(false);
+      }
+      await this.writePrivate(url, bytes, "application/octet-stream", confirm, condition);
       await this.verifyBytes(url, bytes);
     }
   }

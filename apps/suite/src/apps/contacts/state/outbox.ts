@@ -1,8 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
+import type { ContactPointTypes } from "@jeswr/solid-task-model/contacts";
 import type { OutboxItem } from "@jeswr/suite-ui/sync";
 import { Store } from "n3";
 import type { ContactData, ContactGroupData } from "../lib/model";
 import type { Snapshot } from "../lib/model/transport";
+import { comparableTypes } from "../lib/points";
 import { applyContactPatch, type ContactPatch } from "./data";
 
 /**
@@ -25,12 +29,17 @@ export { CONTACTS_OUTBOX_PREFIX, contactsOutboxKey } from "./offline-cache";
 export const FIELDS = [
   "name",
   "organization",
+  "jobTitle",
   "emails",
+  "emailTypes",
   "phones",
+  "phoneTypes",
   "addresses",
+  "websites",
   "webId",
   "note",
   "birthday",
+  "birthdayMonthDay",
   "photo",
 ] as const;
 export type Field = (typeof FIELDS)[number];
@@ -40,9 +49,10 @@ export type StoredFields = Partial<Record<Field, unknown>>;
  * `attempts`: how many times the pod refused it with an error that may pass (a 5xx, 429…).
  * `at`: when it was queued (ISO 8601), for the shell's sync status.
  * `saved`: a tab saved it and will remove it after reloading; no tab writes or unqueues it again.
+ * `submitted`: the first draft when retrying an interrupted online save.
  */
 export type OutboxEntry = (
-  | { id: string; kind: "create"; url: string; data: StoredFields }
+  | { id: string; kind: "create"; url: string; data: StoredFields; submitted?: StoredFields }
   | { id: string; kind: "update"; url: string; patch: StoredFields; base: StoredFields }
   /** Add the contact at `url` to the label `label` (a group ID), or remove it. */
   | { id: string; kind: "label"; url: string; label: string; add: boolean }
@@ -68,7 +78,9 @@ const address = (value: unknown) => {
 };
 function validValue(field: Field, value: unknown) {
   if (value === null) return field !== "name";
-  if (field === "emails" || field === "phones") return strings(value);
+  if (field === "emails" || field === "phones" || field === "websites") return strings(value);
+  if (field === "emailTypes" || field === "phoneTypes")
+    return typeof value === "object" && Object.values(value as object).every(strings);
   if (field === "addresses") return Array.isArray(value) && value.every(address);
   return typeof value === "string";
 }
@@ -78,6 +90,9 @@ function validFields(value: unknown): value is StoredFields {
     ([key, item]) => (FIELDS as readonly string[]).includes(key) && validValue(key as Field, item),
   );
 }
+function validContact(value: unknown) {
+  return validFields(value) && typeof value.name === "string";
+}
 function validEntry(value: unknown): value is OutboxEntry {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
@@ -86,11 +101,12 @@ function validEntry(value: unknown): value is OutboxEntry {
   if (entry.at !== undefined && typeof entry.at !== "string") return false;
   if (entry.saved !== undefined && entry.saved !== true) return false;
   if (entry.kind === "create")
-    return validFields(entry.data) && typeof (entry.data as StoredFields).name === "string";
+    return (
+      validContact(entry.data) && (entry.submitted === undefined || validContact(entry.submitted))
+    );
   if (entry.kind === "label")
     return typeof entry.label === "string" && typeof entry.add === "boolean";
-  if (entry.kind === "delete")
-    return validFields(entry.snapshot) && typeof (entry.snapshot as StoredFields).name === "string";
+  if (entry.kind === "delete") return validContact(entry.snapshot);
   return entry.kind === "update" && validFields(entry.patch) && validFields(entry.base);
 }
 
@@ -119,7 +135,12 @@ export function withMember(members: readonly string[] | undefined, id: string, a
 }
 
 /** A value in a form that compares equal however the pod ordered a set's members. */
-function comparable(value: unknown): string {
+function comparable(field: Field, value: unknown): string {
+  if (field === "emailTypes" || field === "phoneTypes")
+    return comparableTypes(
+      field === "phoneTypes" ? "phones" : "emails",
+      (value ?? undefined) as ContactPointTypes | undefined,
+    );
   if (value === undefined || value === null || (Array.isArray(value) && !value.length)) return "";
   if (!Array.isArray(value)) return JSON.stringify(value);
   return JSON.stringify(
@@ -140,8 +161,10 @@ export function conflictingFields(
   current: ContactData,
 ): Field[] {
   return (Object.keys(entry.patch) as Field[]).filter((field) => {
-    const now = comparable(current[field]);
-    return now !== comparable(entry.patch[field]) && now !== comparable(entry.base[field]);
+    const now = comparable(field, current[field]);
+    return (
+      now !== comparable(field, entry.patch[field]) && now !== comparable(field, entry.base[field])
+    );
   });
 }
 
@@ -153,7 +176,41 @@ export function editConflicts(patch: ContactPatch, base: ContactData, current: C
 
 /** The fields of `current` that differ from a delete's `snapshot` (changed since it was queued). */
 export function changedSince(snapshot: StoredFields, current: ContactData): Field[] {
-  return FIELDS.filter((field) => comparable(current[field]) !== comparable(snapshot[field]));
+  return FIELDS.filter(
+    (field) => comparable(field, current[field]) !== comparable(field, snapshot[field]),
+  );
+}
+
+/** Only edits made since submitting a new contact, including fields cleared on the next try. */
+export function contactEdits(base: ContactData, draft: ContactData): ContactPatch {
+  return Object.fromEntries(
+    changedSince(storedContact(base), draft).map((field) => [field, draft[field]]),
+  );
+}
+
+export interface RetryReview {
+  entry: Extract<OutboxEntry, { kind: "create" }>;
+  current: ContactData;
+  mine: ContactData;
+  fields: Field[];
+}
+
+/** Compare with the recovered card, before the queued changes are shown over it. */
+export function retryReviews(
+  entries: readonly OutboxEntry[],
+  people: readonly Snapshot<ContactData>[],
+): RetryReview[] {
+  const reviews: RetryReview[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== "create" || !entry.submitted || entry.saved) continue;
+    const current = people.find((person) => person.url === entry.url)?.data;
+    if (!current) continue;
+    const base = contactOf(entry.submitted);
+    const mine = contactOf(entry.data);
+    const fields = editConflicts(contactEdits(base, mine), base, current);
+    if (fields.length) reviews.push({ entry, current, mine, fields });
+  }
+  return reviews;
 }
 
 /**
@@ -169,12 +226,15 @@ function rebased(entry: OutboxEntry, written: OutboxEntry): OutboxEntry {
   const {
     saved: _saved,
     attempts: _attempts,
+    submitted: _submitted,
     data,
     ...kept
   } = entry as Extract<OutboxEntry, { kind: "create" }>;
   const after = patchOf(data);
   const before = patchOf((written as typeof entry & { kind: "create" }).data);
-  const fields = FIELDS.filter((field) => comparable(after[field]) !== comparable(before[field]));
+  const fields = FIELDS.filter(
+    (field) => comparable(field, after[field]) !== comparable(field, before[field]),
+  );
   return {
     ...kept,
     kind: "update",
@@ -217,10 +277,30 @@ export class ContactsOutbox {
       return false;
     }
   }
-  queueCreate(url: string, data: ContactData): boolean {
+  /** A choice covers only the fields and versions shown, even if another tab edited the draft. */
+  resolveRetry({ entry, current, fields }: RetryReview, keepMine: boolean): boolean {
+    const entries = this.list();
+    const index = entries.findIndex((item) => item.id === entry.id);
+    if (JSON.stringify(entries[index]) !== JSON.stringify(entry)) return true;
+    const other = stored(current, fields);
+    entries[index] = {
+      ...entry,
+      submitted: { ...entry.submitted, ...other },
+      data: keepMine ? entry.data : { ...entry.data, ...other },
+    };
+    return this.save(entries);
+  }
+  queueCreate(url: string, data: ContactData, submitted?: ContactData): boolean {
     return this.save([
       ...this.list().filter((entry) => entry.url !== url),
-      { id: crypto.randomUUID(), kind: "create", url, data: storedContact(data), at: now() },
+      {
+        id: crypto.randomUUID(),
+        kind: "create",
+        url,
+        data: storedContact(data),
+        at: now(),
+        ...(submitted && { submitted: storedContact(submitted) }),
+      },
     ]);
   }
   /**
@@ -361,16 +441,17 @@ export class ContactsOutbox {
     if (!entries.length) return data;
     // Every queued edit of a contact, in order (a later one may wait behind one being saved).
     let people = data.people.map((person) => {
-      const edits = entries.filter(
-        (entry): entry is Extract<OutboxEntry, { kind: "update" }> =>
-          entry.kind === "update" && entry.url === person.url,
-      );
-      if (!edits.length) return person;
-      const shown = edits.reduce(
-        (shown, entry) => applyContactPatch(shown, patchOf(entry.patch)),
-        person.data,
-      );
-      return { ...person, data: shown };
+      let shown = person.data;
+      for (const entry of entries) {
+        if (entry.url !== person.url) continue;
+        if (entry.kind === "update") shown = applyContactPatch(shown, patchOf(entry.patch));
+        else if (entry.kind === "create" && entry.submitted)
+          shown = applyContactPatch(
+            shown,
+            contactEdits(contactOf(entry.submitted), contactOf(entry.data)),
+          );
+      }
+      return shown === person.data ? person : { ...person, data: shown };
     });
     for (const entry of entries) {
       if (entry.kind !== "create" || people.some((person) => person.url === entry.url)) continue;

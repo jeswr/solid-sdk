@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { expect, type Page, test as story } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import {
@@ -62,11 +63,20 @@ test("several contacts are labelled and deleted at once, and each can be undone"
   await openContacts(page);
   await select(page, ["Ada Fern", "Amir Vale"]);
   await accessible(page);
-  await bar(page).getByRole("button", { name: "Label", exact: true }).click();
-  await page.getByRole("menuitemcheckbox", { name: /Book club/ }).click();
-  await expect(contactRow(page, "Ada Fern")).toContainText("Book club");
+  const labels = bar(page).getByRole("button", { name: "Label", exact: true });
+  const club = page.getByRole("menuitemcheckbox", { name: "Book club", exact: true });
+  await labels.click();
+  await expect(club).toHaveAttribute("aria-checked", "false");
+  await club.click();
+  // The menu reports membership for both people, including on a phone without a Labels column.
+  await expect(club).toBeHidden();
+  await labels.click();
+  await expect(club).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(contactRow(page, "Ada Fern")).not.toContainText("Book club");
+  await labels.click();
+  await expect(club).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("Escape");
   await expect(page.locator(".con-save")).toHaveText("");
 
   await bar(page).getByRole("button", { name: "Delete", exact: true }).click();
@@ -86,7 +96,7 @@ test("several contacts are labelled and deleted at once, and each can be undone"
 
 test("jumping to a letter scrolls to it and focuses its first contact", async ({ page }) => {
   await openContacts(page);
-  await page.getByRole("button", { name: "Jump to a letter", exact: true }).click();
+  await page.getByRole("button", { name: "A–Z: jump to a letter", exact: true }).click();
   await accessible(page);
   await page.getByRole("button", { name: "M", exact: true }).click();
   await expect(contactRow(page, "Mira Quill")).toBeInViewport();
@@ -135,6 +145,11 @@ story.describe("with the demo's story", () => {
       "href",
       /^\/chat\//,
     );
+    const search = recent.getByRole("link", { name: "Search Mail for Carol Wilder", exact: true });
+    const link = new URL((await search.getAttribute("href")) as string, page.url());
+    expect(link.pathname).toBe("/mail/search");
+    expect(link.searchParams.get("q")).toContain('from:"carol.wilder@example.org"');
+    expect(link.searchParams.get("q")).toContain('to:"carol.wilder@example.org"');
     const mail = recent.getByRole("link", { name: /waffle/ });
     await expect(mail).toHaveAttribute("href", /^\/mail\//);
     await accessible(page);

@@ -1,14 +1,8 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
-import {
-  Button,
-  EmptyState,
-  ErrorState,
-  formatBytes,
-  IconButton,
-  LoadingSkeleton,
-} from "@jeswr/suite-ui";
+import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
+import { Button, EmptyState, formatBytes, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { HardDrive, RefreshCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -22,6 +16,7 @@ import {
   type UsageSource,
 } from "../lib/data/usage";
 import { usePhotos } from "../state/photos-context";
+import { LibraryFailure } from "./library-state";
 import { PhotoImage } from "./photo-image";
 import { mediaLabel, VideoBadge } from "./video-badge";
 
@@ -29,7 +24,7 @@ import { mediaLabel, VideoBadge } from "./video-badge";
 const PAGE = 25;
 type Measured =
   | { status: "loading" }
-  | { status: "error" }
+  | { status: "error"; failure: ErrorCategory }
   | { status: "ready"; library: UsageReport; trash: UsageReport };
 
 export function StorageScreen() {
@@ -77,8 +72,9 @@ export function StorageScreen() {
       .then(([library, trash]) => {
         if (!controller.signal.aborted) setMeasured({ status: "ready", library, trash });
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setMeasured({ status: "error" });
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          setMeasured({ status: "error", failure: classifyError(error) });
       })
       .finally(() => {
         if (!controller.signal.aborted) setRefreshing(false);
@@ -100,16 +96,19 @@ export function StorageScreen() {
 
   if (state.status === "loading" || (ready && measured.status === "loading"))
     return <LoadingSkeleton preset="list" label="Calculating storage…" />;
-  if (state.status === "error" || measured.status === "error")
+  const failure =
+    state.status === "error"
+      ? state.failure
+      : measured.status === "error"
+        ? measured.failure
+        : undefined;
+  if (failure)
     return (
       <div className="pho-page">
         <AppHeading>Storage</AppHeading>
-        <ErrorState
-          error="unreachable"
-          actions={{
-            retry: () =>
-              state.status === "error" ? void state.refresh() : setAttempt((n) => n + 1),
-          }}
+        <LibraryFailure
+          failure={failure}
+          retry={() => (state.status === "error" ? void state.refresh() : setAttempt((n) => n + 1))}
         />
       </div>
     );

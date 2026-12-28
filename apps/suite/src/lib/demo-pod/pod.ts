@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * An in-browser demo pod: a `fetch` implementation that behaves like a small
  * Solid (LDP) server over an in-memory resource map, so the suite's real data
@@ -34,7 +35,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Parser, Store, Writer } from "n3";
-import { assetOf, assetStream, storedSize } from "./assets";
+import { assetOf, assetStream, storedBody, storedSize } from "./assets";
 
 const LDP = "http://www.w3.org/ns/ldp#";
 const POSIX = "http://www.w3.org/ns/posix/stat#";
@@ -428,7 +429,8 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     return false;
   };
 
-  const read = async (url: string, head: boolean): Promise<Response> => {
+  const read = async (url: string, head: boolean, given: Headers): Promise<Response> => {
+    const known = etagList(given.get("if-none-match"));
     const resource = resources.get(url);
     if (resource) {
       const headers = {
@@ -439,9 +441,35 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
         link: linkHeader(url),
         "wac-allow": 'user="read write append control",public=""',
       };
+      if (known?.includes("*") || known?.includes(resource.etag)) return respond(304, headers);
       const asset = assetOf(resource.body);
+      // Music moves the stored recipe to Trash and back. Rendering every song in an
+      // album just to turn each WAV back into the same recipe can take minutes.
+      if (asset && "song" in asset && !head && given.get("x-solid-demo-copy") === "stored") {
+        return respond(
+          200,
+          { ...headers, "content-length": String(resource.body.byteLength) },
+          new Uint8Array(resource.body),
+        );
+      }
       if (asset) return respond(200, headers, head ? undefined : assetStream(asset));
-      return respond(200, headers, head ? undefined : new Uint8Array(resource.body));
+      const body = new Uint8Array(resource.body);
+      const part = head ? null : /^bytes=(\d+)-(\d*)$/.exec(given.get("range") ?? "");
+      if (part) {
+        const start = Number(part[1]);
+        const end = part[2] ? Number(part[2]) : body.length - 1;
+        // As strict as Community Solid Server, so that what works here works there.
+        if (start >= body.length || end >= body.length || (part[2] && end <= start))
+          return respond(416, { "content-range": `bytes */${body.length}` });
+        const some = body.slice(start, end + 1);
+        const range = `bytes ${start}-${start + some.length - 1}/${body.length}`;
+        return respond(
+          206,
+          { ...headers, "content-length": String(some.length), "content-range": range },
+          some,
+        );
+      }
+      return respond(200, headers, head ? undefined : body);
     }
     if (containers.has(url)) {
       const meta = containers.get(url) as { modified: number };
@@ -472,7 +500,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     if (reservedDescriptionPath(url)) return respond(409);
     // All asynchronous body work precedes the precondition and mutation. No
     // await is allowed in the critical section below (including notifications).
-    const body = await bodyBytes(init.body);
+    const body = await storedBody(await bodyBytes(init.body));
     if (preconditionFails(url, headers)) return respond(412);
     // A path through an existing file cannot become a container.
     for (let parent = parentOf(url); parent; parent = parentOf(parent)) {
@@ -489,6 +517,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
       return respond(201, {
         location: url,
         etag: containerEtag(url),
+        "last-modified": new Date(at).toUTCString(),
         link: linkHeader(url),
         ...receipt,
       });
@@ -500,7 +529,12 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     const receipt = parentValidators(url);
     notify(url);
     const etag = (resources.get(url) as DemoResource).etag;
-    return respond(existed ? 205 : 201, { location: url, etag, ...receipt });
+    return respond(existed ? 205 : 201, {
+      location: url,
+      etag,
+      "last-modified": new Date(at).toUTCString(),
+      ...receipt,
+    });
   };
 
   const post = async (url: string, init: RequestInit, headers: Headers): Promise<Response> => {
@@ -633,9 +667,9 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
         : init;
     switch (method) {
       case "GET":
-        return read(url, false);
+        return read(url, false, headers);
       case "HEAD":
-        return read(url, true);
+        return read(url, true, headers);
       case "PUT":
         return write(url, effectiveInit, headers);
       case "POST":

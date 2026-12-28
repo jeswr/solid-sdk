@@ -121,21 +121,147 @@ test("a link names the person to write to, and later opens the same conversation
   );
 });
 
-test("the phone emoji menu fits the screen and leaves the room's header in view", async ({
-  page,
-}) => {
+test("the emoji picker fits the screen and leaves the room's header in view", async ({ page }) => {
   await createRoom(page, "Emoji room");
   await page.getByRole("button", { name: "Insert emoji", exact: true }).click();
-  const menu = page.getByRole("menu");
-  await expect(menu).toBeVisible();
-  const box = await menu.boundingBox();
-  expect(box?.x).toBeGreaterThanOrEqual(0);
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
-  await menu
-    .getByRole("menuitem", { name: /^Insert/ })
-    .last()
-    .click();
+  const picker = page.getByRole("dialog", { name: "Insert emoji", exact: true });
+  await expect(picker.getByRole("gridcell").first()).toBeVisible();
+  // A sheet on a phone: it slides in, so wait until it is where it stays.
+  await expect(async () => {
+    const box = await picker.boundingBox();
+    const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect(box?.y).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height + 1);
+  }).toPass();
+  await picker.getByRole("gridcell").first().click();
+  await expect(picker).toBeHidden();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
   // Focus used to scroll the room itself, which cut its header off.
   expect(await page.locator(".chat-room").evaluate((room) => room.scrollTop)).toBe(0);
+});
+
+/** Enough to scroll, in few messages. */
+const long = (part: number) =>
+  Array.from({ length: 9 }, (_, line) => `Part ${part} line ${line}`).join("\n");
+
+test("a message arriving from another tab leaves the reader where they are", async ({
+  page,
+  context,
+}) => {
+  await createRoom(page, "Two tabs");
+  for (let part = 1; part <= 4; part += 1) await send(page, long(part));
+  const log = page.getByRole("log", { name: "Messages", exact: true });
+  await log.evaluate((node) => node.scrollTo({ top: 0 }));
+  await expect(page.getByRole("button", { name: /^Jump to latest|new message/ })).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await send(other, "From the other tab");
+  await expect(page.getByRole("article").filter({ hasText: "From the other tab" })).toHaveCount(1);
+  expect(await log.evaluate((node) => node.scrollTop)).toBeLessThan(20);
+  await page.getByRole("button", { name: /^Jump to latest|new message/ }).click();
+  await expect(
+    page.getByRole("article").filter({ hasText: "From the other tab" }),
+  ).toBeInViewport();
+});
+
+test("offline, the conversation stays and what is written is sent later", async ({
+  page,
+  context,
+}) => {
+  await createRoom(page, "Allotment");
+  await send(page, "Beans are up");
+  await context.setOffline(true);
+  await expect(page.getByText(/^Offline\. Messages you write are kept/)).toBeVisible();
+  await expect(page.getByRole("article").filter({ hasText: "Beans are up" })).toBeVisible();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(box).toBeEnabled();
+  await box.fill("Written on the train");
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  await expect(page.getByRole("article").filter({ hasText: "Written on the train" })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await context.setOffline(false);
+  await expect(page.getByText(/^Offline\. Messages you write are kept/)).toBeHidden();
+  await expect(
+    page.getByRole("article").filter({ hasText: "Written on the train" }).getByText("Sending…"),
+  ).toBeHidden();
+});
+
+test("a file keeps its own name, in any language", async ({ page }) => {
+  await createRoom(page, "Names");
+  const name = "Žluťoučký kůň 計画.txt";
+  await page
+    .locator(".chat-composer input[type=file]")
+    .setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("Fictional plan") });
+  await expect(page.getByRole("list", { name: "Attached files" })).toContainText(name);
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByRole("article").getByRole("link", { name })).toBeVisible();
+});
+
+test("a conversation can be pinned, muted, archived and searched from its menu", async ({
+  page,
+}) => {
+  await createRoom(page, "Garden club");
+  await send(page, "Beans are up");
+  await createRoom(page, "Book club");
+  await send(page, "Beans in chapter three");
+  const option = async (name: string) => {
+    await page.getByRole("button", { name: "Conversation options", exact: true }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await option("Search in this conversation");
+  await expect(page.getByRole("heading", { name: "Search in Book club", level: 1 })).toBeVisible();
+  const box = page.getByRole("searchbox", { name: "Search in this conversation", exact: true });
+  await expect(box).toBeFocused();
+  await box.fill("beans");
+  await box.press("Enter");
+  await expect(page.getByRole("list", { name: "Search results" }).getByRole("link")).toHaveCount(1);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole("link", { name: "Back to the conversation" }).click();
+  await option("Mute");
+  await expect(page.getByText("Muted", { exact: true })).toBeVisible();
+  await option("Archive");
+  await expect(page.getByText("Archived", { exact: true })).toBeVisible();
+  // What was chosen is kept in the pod, not on the page.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Book club", level: 1 })).toBeVisible();
+  if (narrow(page)) await page.getByRole("link", { name: "Back to conversations" }).click();
+  const row = conversations(page).getByRole("link", { name: /Book club/ });
+  await expect(row).toBeHidden();
+  await conversations(page).getByText("Archived (1)", { exact: true }).click();
+  await expect(row).toBeVisible();
+  await expect(row.getByLabel("Muted", { exact: true })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("a mention reads as a name while writing, and quoting starts a reply in a direct chat", async ({
+  page,
+}) => {
+  await page.goto(`/chat/new?${new URLSearchParams({ with: BOB }).toString()}`);
+  await page.getByRole("button", { name: "Start direct message", exact: true }).click();
+  await page.getByRole("button", { name: "Open conversation", exact: true }).click();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.click();
+  await page.keyboard.type("Ask @");
+  const first = page.getByRole("option").first();
+  await expect(first).toContainText("bob");
+  // Beside the words, and on the screen.
+  const [field, picker] = [await box.boundingBox(), await first.boundingBox()];
+  expect(picker?.x).toBeGreaterThanOrEqual(0);
+  expect((picker?.y ?? 0) + (picker?.height ?? 0)).toBeLessThanOrEqual(
+    (field?.y ?? 0) + (field?.height ?? 0),
+  );
+  await first.click();
+  await expect(box).toHaveValue(/^Ask @bob[^[\]]*$/);
+  await expect(box).toBeFocused();
+  await box.press("Enter");
+  const message = page.getByRole("article").filter({ hasText: "Ask" });
+  await expect(message).toBeVisible();
+  await message.hover();
+  await message.getByRole("button", { name: "Message actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Reply with a quote", exact: true }).click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue(/^> Ask/);
 });

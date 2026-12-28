@@ -98,13 +98,19 @@ Discovery retains support for legacy untyped indexes. Bootstrap requires reporte
 `allow` (a publicly listed one, to a session that signs only after a 401), the root's own access document may report
 them instead. A private document is then created only in a folder that does report them, which shows that anonymous
 readers are refused there (not that no other agent has access: use `checkOwnerOnly` for that); otherwise registration fails with `forbidden` and may leave an empty `settings/`.
-A server that reports `allow` nowhere (Community Solid Server with ACP) leaves both questions to the optional
-`ownerOnlyInside(container, signal, document?)`, which answers from the access documents with `@jeswr/pod-access`:
+A server that reports `allow` nowhere (Community Solid Server with ACP) leaves both questions to
+`ownerOnlyInside(container, signal, document?)`, which by default answers from the access documents with `@jeswr/pod-access`:
 `checkOwnerOnlyAuto({ …, url: container, forNewMember: true })` and, when it is given the private `document` about to
 be created, `checkPresetAccess({ …, url: document, acpDialect: "detect" })`, because rules may already wait under that
-name. Without it registration on such a pod fails with `forbidden` unless the index exists. It is not asked where the
+name. For a pod below its server's root, the first of these
+also asks without credentials, through the global `fetch`, whether a stranger can read inside it. When the answer is
+anything but `true`, registration on such a pod fails with `forbidden` unless the index exists. It is not asked where the
 root or its access document came with the session's own access. Rules the server's operator set above the pod can escape
 those checks.
+A session that signs every request sees its own access everywhere, also in a folder everyone can read. So with
+`publicFetch` (a transport that never signs in) or, without it, `fetch` (whose `WAC-Allow` header is read), a new private
+document is first made without its contents. If everyone can read it there, it is deleted and registration fails with
+`forbidden`. With neither, this is not checked.
 Only a confirmed 404 permits creation. `storage.create` uses a decoded `name` when it reproduces
 the target URL and `exactUrl` when encoding the name would change a link. Both use a Solid PUT
 with `If-None-Match: *`. Edits require a strong observed ETag and `writeRdf` with `ifMatch`;

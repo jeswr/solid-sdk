@@ -5,7 +5,20 @@
  * unit-testable without a pod. NOT part of the public surface — excluded from
  * the build entry; lives in `src/` only so the gate typechecks it.
  */
-import { Parser, Store } from "n3";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { Container, Resource } from "@solid/object";
+import { DataFactory, Parser, Store, Writer } from "n3";
+
+export function roomsListing(rooms: string, room: string, unrelated: string) {
+  const dataset = new Store();
+  new Container(new URL("../", rooms).href, dataset, DataFactory).contains.add(
+    new Resource(unrelated, dataset, DataFactory),
+  );
+  const folder = new Container(rooms, dataset, DataFactory);
+  folder.contains.add(new Resource(room, dataset, DataFactory));
+  folder.contains.add(new Resource(new URL("../another.ttl", rooms).href, dataset, DataFactory));
+  return new Writer().quadsToString([...dataset]);
+}
 
 /** Parse Turtle into an `n3.Store` rooted at `baseIRI` (relative IRIs resolve). */
 export function turtleToStore(turtle: string, baseIRI: string): Store {

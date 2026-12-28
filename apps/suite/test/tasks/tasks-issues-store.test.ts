@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { addIssueComment, issueComments } from "../../src/apps/tasks/lib/issues/model";
@@ -12,6 +13,15 @@ import { storage, webId } from "./pod";
 import { containerUrl, issuesFixture, trackerUrl } from "./tasks-issues-fixtures";
 
 describe("Issues store boundaries", () => {
+  it("never sends an Issues deletion to Tasks Trash", async () => {
+    const { store, pod, project } = await issuesFixture();
+    const issue = await store.createTask(project, { title: "Issue", state: "open" });
+    const onSkipped = vi.fn();
+    await store.deleteTask(issue, { trash: true, onSkipped });
+    expect(pod.files.has(issue.url)).toBe(false);
+    expect(pod.requests.some(({ url }) => url.includes("/.trash/"))).toBe(false);
+    expect(onSkipped).not.toHaveBeenCalled();
+  });
   it("rejects issue moves before writing or deleting any data", async () => {
     const { store, pod, project } = await issuesFixture();
     const inbox = await store.bootstrapInbox();

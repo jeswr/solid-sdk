@@ -15,6 +15,7 @@ export function itemFor(records: readonly MediaRecord[], ref: string | null) {
 const SOURCES: readonly (readonly [RegExp, string])[] = [
   [/(^|\.)(letterboxd\.com|boxd\.it)$/, "Letterboxd"],
   [/(^|\.)goodreads\.com$/, "Goodreads"],
+  [/(^|\.)openlibrary\.org$/, "Open Library"],
   [/(^|\.)netflix\.com$/, "Netflix"],
   [/(^|\.)steampowered\.com$/, "Steam"],
 ];

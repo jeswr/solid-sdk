@@ -13,6 +13,7 @@ import { useViewSearch } from "../../state/view-search";
 import { BulkToolbar } from "../bulk-toolbar";
 import { LabelFilterBar } from "../label-filter-bar";
 import { TaskList } from "../task-list";
+import { UnreadTasks, useUnreadTasks } from "../unread-tasks";
 import { NoTaskMatches } from "../view-search";
 import { ViewToolsSlot } from "../view-tools";
 import { ProjectError } from "./project-error";
@@ -45,6 +46,7 @@ export function CrossProjectView({
   headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const tasks = useTasks();
+  const unread = useUnreadTasks();
   const { query } = useViewSearch();
   useEffect(() => {
     setDocumentTitle(`${title} · Tasks · Solid Suite`);
@@ -97,9 +99,12 @@ export function CrossProjectView({
           loading && rows.length === 0 ? <LoadingSkeleton preset="list" count={8} /> : undefined,
         children: (
           <>
+            {unread && !(query && !rows.length) && (
+              <UnreadTasks empty={!rows.length} add={() => openAddTask()} />
+            )}
             {!loading && !rows.length && !failures.length && query ? (
               <NoTaskMatches />
-            ) : !loading && !rows.length && !failures.length && emptyTitle ? (
+            ) : !loading && !rows.length && !failures.length && !unread && emptyTitle ? (
               <EmptyState
                 icon={emptyIcon}
                 title={emptyTitle}

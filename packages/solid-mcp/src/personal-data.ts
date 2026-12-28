@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { NanopubStore } from "@jeswr/pkg-memory";
+import { parseWacAllow } from "@jeswr/storage-capabilities";
 import {
   CONNECTOR_CONTAINER,
   connectorHealthFolders,
@@ -41,6 +42,7 @@ export function personalAclOptions(pod: PodPort) {
   const root = new URL(personalDataRoot(pod));
   const prefixes = pathAliases(root);
   return {
+    privateWacAllow: (header: string) => parseWacAllow(header)?.public.length === 0,
     allowAclUrl(url: string): boolean {
       const target = new URL(url);
       return (

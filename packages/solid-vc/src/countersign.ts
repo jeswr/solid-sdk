@@ -37,6 +37,7 @@
 // `proof` is `[...existingProofs, newProof]` — the prior proof objects are the
 // same references (never re-serialised, never reordered, never dropped).
 
+import { uncoveredMember } from "./coverage.js";
 import { credentialToRdf } from "./credential.js";
 import { DataIntegritySuite, type ProofSuite } from "./proof.js";
 import { proofsOf, unsigned } from "./proof-set.js";
@@ -121,6 +122,12 @@ export async function countersign(
       "@jeswr/solid-vc: countersign requires a credential that already carries a proof " +
         "— use issue() to create the first signature, then countersign() to add another",
     );
+  }
+
+  // Producer guard 4: the co-signer attests the whole credential, so all of it is covered.
+  const uncovered = uncoveredMember(vc);
+  if (uncovered !== undefined) {
+    throw new Error(`@jeswr/solid-vc: refusing to countersign: ${uncovered}`);
   }
 
   const suite = opts?.suite ?? new DataIntegritySuite("eddsa-rdfc-2022");

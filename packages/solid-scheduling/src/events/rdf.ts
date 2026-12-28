@@ -32,6 +32,8 @@ import {
   type Calendar,
   type CalendarDate,
   type CalendarEvent,
+  isMonthlyWeekday,
+  type MonthlyWeekday,
   type RecurrenceRule,
   type Reminder,
   WEEKDAYS,
@@ -230,6 +232,19 @@ export class EventDoc extends ModelNode {
     this.fields.uid = v;
   }
 }
+/** The sector allows a weekday IRI or a text BYDAY such as "-1FR". */
+function readDay(t: TermWrapper): Weekday | MonthlyWeekday {
+  if (
+    t.termType === "Literal" &&
+    t.datatype.value === `${NS.XSD}string` &&
+    isMonthlyWeekday(t.value)
+  )
+    return t.value;
+  const iri = canonicalize(NamedNodeAs.string(t));
+  const day = (Object.keys(WEEKDAYS) as Weekday[]).find((d) => `${s}${WEEKDAYS[d]}` === iri);
+  if (!day) throw new TypeError("Invalid weekday IRI");
+  return day;
+}
 export function writeRule(node: ModelNode, rule: RecurrenceRule): void {
   validateRule(rule);
   node.types.add(`${c}RecurrenceRule`);
@@ -237,14 +252,13 @@ export function writeRule(node: ModelNode, rule: RecurrenceRule): void {
   node.setNumber(`${c}interval`, rule.interval, true);
   node.setNumber(`${c}count`, rule.count, true);
   node.setDate(`${c}until`, rule.until);
-  const days = SetFrom.subjectPredicate(
-    node,
-    `${s}byDay`,
-    NamedNodeAs.string,
-    NamedNodeFrom.string,
+  const days = SetFrom.subjectPredicate(node, `${s}byDay`, readDay, (day, factory) =>
+    isMonthlyWeekday(day)
+      ? LiteralFrom.string(day, factory)
+      : NamedNodeFrom.string(`${s}${WEEKDAYS[day]}`, factory),
   );
   node.clear(`${s}byDay`);
-  for (const day of rule.byDay ?? []) days.add(`${s}${WEEKDAYS[day]}`);
+  for (const day of rule.byDay ?? []) days.add(day);
   for (const [p, values] of [
     ["byMonthDay", rule.byMonthDay],
     ["byMonth", rule.byMonth],
@@ -272,12 +286,7 @@ export function readRule(node: ModelNode): RecurrenceRule {
     interval: node.number(`${c}interval`),
     count: node.number(`${c}count`),
     until: node.date(`${c}until`),
-    byDay: node.values(`${s}byDay`, (t) => {
-      const iri = canonicalize(NamedNodeAs.string(t));
-      const day = (Object.keys(WEEKDAYS) as Weekday[]).find((d) => `${s}${WEEKDAYS[d]}` === iri);
-      if (!day) throw new TypeError("Invalid weekday IRI");
-      return day;
-    }),
+    byDay: node.values(`${s}byDay`, readDay),
     byMonthDay: node.values(`${s}byMonthDay`, LiteralAs.number).sort((a, b) => a - b),
     byMonth: node.values(`${s}byMonth`, LiteralAs.number).sort((a, b) => a - b),
     exceptDate: node.values(`${s}exceptDate`, (t) => node.dateValue(t)),

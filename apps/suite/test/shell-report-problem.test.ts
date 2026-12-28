@@ -1,6 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it } from "vitest";
-import { redact, reportProblemUrl, routePattern } from "../src/shell/lib/report-problem";
+import {
+  problemDetails,
+  redact,
+  reportProblemUrl,
+  routePattern,
+} from "../src/shell/lib/report-problem";
 
 describe("problem reports", () => {
   it.each([
@@ -76,6 +81,11 @@ describe("problem reports", () => {
     const body = url.searchParams.get("body") ?? "";
     expect(body).toContain("Error type: Error");
     expect(body).not.toContain("Cannot read");
+  });
+  it("gives the same details as text, for people without a GitHub account", () => {
+    expect(
+      problemDetails({ app: "Docs", route: "/docs/d/SECRET", error: new TypeError("private") }),
+    ).toBe("App: Docs\nRoute: /docs/d/[ref]\nError ID: Not available\nError type: TypeError\n");
   });
   it("never forwards error messages or odd error ids", () => {
     const error = new Error("Authorization: Bearer SECRET refresh_token=SECRET");

@@ -14,10 +14,11 @@ import {
   registrationAvailable,
 } from "../src/shell/lib/registration-fixture";
 import {
-  displayNameFromUsername,
+  emailProblem,
   isValidUsername,
   PASSWORD_MIN,
   passwordStrength,
+  suggestUsername,
   USERNAME_MAX,
   usernameProblem,
   usernameRules,
@@ -80,10 +81,27 @@ describe("username rules", () => {
     expect(usernameProblem("sam-river")).toBeNull();
     expect(usernameProblem("sam")).toBeNull();
   });
-  it("prefills a display name from the username", () => {
-    expect(displayNameFromUsername("sam-river-2")).toBe("Sam River 2");
-    expect(displayNameFromUsername("--ana--")).toBe("Ana");
-    expect(displayNameFromUsername("")).toBe("");
+  it("suggests a username from the person's name", () => {
+    expect(suggestUsername("Sam River")).toBe("sam-river");
+    expect(suggestUsername("  Zoë O'Neil-Ångström ")).toBe("zoe-oneil-angstrom");
+    // Taken: the next ones are numbered, and never longer than a username may be.
+    expect(suggestUsername("Sam River", 2)).toBe("sam-river-2");
+    const long = suggestUsername("Maximiliana Featherstonehaugh Junior", 3);
+    expect(long).toHaveLength(USERNAME_MAX);
+    expect(long).toMatch(/-3$/u);
+    // Cut just after a word: no hyphen is left before the number.
+    expect(suggestUsername(`${"a".repeat(27)} bcd`, 2)).toBe(`${"a".repeat(27)}-2`);
+    for (const name of ["", "Al", "李小龙", "!!!"]) expect(suggestUsername(name)).toBe("");
+    for (const name of ["Sam River", "a b c d", "Ünal 3"])
+      expect(isValidUsername(suggestUsername(name))).toBe(true);
+  });
+  it("asks for a full email address and leaves the rest to the provider", () => {
+    expect(emailProblem(" sam@example.com ")).toBeNull();
+    expect(emailProblem("sam+pod@mail.example.co.uk")).toBeNull();
+    expect(emailProblem("  ")).toBe("Enter your email address.");
+    for (const wrong of ["sam", "sam@", "sam@example", "a@b@c.org", "sam @x.org", "sam@x..org"])
+      expect(emailProblem(wrong)).toMatch(/full email address/u);
+    expect(emailProblem(`${"s".repeat(250)}@example.com`)).toMatch(/full email address/u);
   });
   it("describes the live status for every check state", () => {
     expect(usernameStatus("", "available")).toBe("");

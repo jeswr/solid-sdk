@@ -51,6 +51,7 @@ import {
 } from "@jeswr/suite-ui";
 import { DriveApp } from "../src/apps/drive/components/drive-app";
 import { FolderView } from "../src/apps/drive/components/views";
+import * as operations from "../src/apps/drive/lib/operations/operations";
 import { DriveFocusBoundary } from "../src/apps/drive/state/app-focus";
 
 let session: PodSession;
@@ -191,6 +192,45 @@ function type(field: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
+
+it.each([
+  375, 1280,
+])("keeps a folder name through dismissal and failed creation at %i px", async (width) => {
+  viewport(width);
+  const view = await setup();
+  const open = async () => {
+    const upload = button("Upload", view.host);
+    await focus(upload);
+    await key(upload, "F", true);
+    const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+    const field = dialog.querySelector("input") as HTMLInputElement;
+    await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    return { field, dialog };
+  };
+  const draft = "  Receipts for Montréal  ";
+  const first = await open();
+  await act(async () => type(first.field, draft));
+  await closeOverlay(first.dialog);
+  const second = await open();
+  expect(second.field.value).toBe(draft);
+  await vi.waitFor(() => expect(second.field.selectionStart).toBe(draft.length));
+  vi.spyOn(operations, "createFolder").mockRejectedValueOnce(new Error("Offline"));
+  await click(button("Create", second.dialog));
+  await vi.waitFor(() => expect(second.dialog.querySelector('[role="alert"]')).not.toBeNull());
+  expect(second.field.value).toBe(draft);
+  await closeOverlay(second.dialog);
+  const third = await open();
+  expect(third.field.value).toBe(draft);
+  await click(button("Create", third.dialog));
+  await vi.waitFor(() => expect(third.dialog.isConnected).toBe(false));
+  const fourth = await open();
+  expect(fourth.field.value).toBe("Untitled folder");
+  await act(async () => type(fourth.field, "Discard me"));
+  await click(button("Cancel", fourth.dialog));
+  await vi.waitFor(() => expect(fourth.dialog.isConnected).toBe(false));
+  expect((await open()).field.value).toBe("Untitled folder");
+});
+
 it("says beside the name that a folder has it already, and keeps what was typed", async () => {
   viewport(1280);
   const view = await setup();

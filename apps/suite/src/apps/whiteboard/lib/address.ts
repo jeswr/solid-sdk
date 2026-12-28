@@ -8,6 +8,8 @@ const read = (name: string) =>
 const go = (how: "push" | "replace", url: string) =>
   how === "push" ? history.pushState(null, "", url) : history.replaceState(null, "", url);
 export const boardHref = (id: string) => `/whiteboard${query(id)}`;
+/** A board's whole address, to give to someone. */
+export const boardLink = (id: string) => new URL(boardHref(id), location.href).href;
 export const boardInAddress = () => read(PARAMETER);
 /** What the list of boards is searched for. */
 export const searchInAddress = () => read(SEARCH) ?? "";
@@ -20,8 +22,13 @@ export function searchBoardsInAddress(words: string): void {
   if (searchInAddress() === words) return;
   go("push", `${location.pathname}${words ? `?${new URLSearchParams({ [SEARCH]: words })}` : ""}`);
 }
-/** The address of a board linked to, when it is a file in the boards folder itself. */
+/**
+ * The address of a board linked to, when it is a file in the boards folder itself. A new board's
+ * own id also names its file, so a link copied before it was saved still finds it.
+ */
 export function boardUrlIn(folder: string, id: string): string | null {
+  const unsaved = /^local:([\da-f-]{36})$/.exec(id);
+  if (unsaved) return `${folder}${unsaved[1]}.ttl`;
   try {
     const url = new URL(id).href;
     return new URL(".", url).href === folder && url !== folder ? url : null;

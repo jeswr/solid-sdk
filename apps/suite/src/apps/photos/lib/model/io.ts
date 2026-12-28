@@ -20,7 +20,13 @@ import {
 import type { DatasetCore } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
-import { type ImageEncoder, type PreparedPhoto, preparePhoto, type UploadInput } from "./upload.js";
+import {
+  type ImageEncoder,
+  isThumbnailType,
+  type PreparedPhoto,
+  preparePhoto,
+  type UploadInput,
+} from "./upload.js";
 
 export class PhotoIoError extends Error {
   constructor(
@@ -255,7 +261,7 @@ export function photoStorage(
      */
     async replaceThumbnail(url: string, thumbnail: Blob) {
       const folder = new URL("thumbs/", root).href;
-      if (!url.startsWith(folder) || thumbnail.type !== "image/webp")
+      if (!url.startsWith(folder) || !isThumbnailType(thumbnail.type))
         throw new TypeError("Expected a thumbnail");
       await verified(options.verifyDestination, folder);
       const current = await scoped(url, {
@@ -265,16 +271,12 @@ export function photoStorage(
       if (!current.ok) throw new PhotoIoError(url, current.status);
       const etag = strongEtag(current.headers.get("etag"));
       if (!etag) throw new TypeError("Replacing a thumbnail requires a strong ETag");
-      await put(url, thumbnail, "image/webp", { etag });
+      await put(url, thumbnail, thumbnail.type, { etag });
     },
     async list(containerUrl: string): Promise<string[]> {
-      const { dataset } = await fetchRdf(containerUrl, {
-        fetch: scoped,
-        headers: { "cache-control": "no-cache" },
-      });
-      const container = new Container(containerUrl, dataset, DataFactory);
-      return [...container.contains].map((resource) => resource.id).sort();
+      return (await entries(containerUrl)).map(({ url }) => url);
     },
+    entries,
     async uploadPhotos(
       inputs: readonly UploadInput[],
       encoder: ImageEncoder,
@@ -299,6 +301,30 @@ export function photoStorage(
     uploadPrepared,
     confirmUploaded,
   };
+  /** What a folder holds, in order, with what it says about when and how each was last changed. */
+  async function entries(containerUrl: string): Promise<ListedResource[]> {
+    const { dataset } = await fetchRdf(containerUrl, {
+      fetch: scoped,
+      headers: { "cache-control": "no-cache" },
+    });
+    const container = new Container(containerUrl, dataset, DataFactory);
+    return [...container.contains]
+      .map((resource) => {
+        const optional = <T>(read: () => T | undefined) => {
+          try {
+            return read();
+          } catch {
+            return undefined; // A value of another kind says nothing.
+          }
+        };
+        return {
+          url: resource.id,
+          modified: optional(() => resource.modified),
+          size: optional(() => resource.size),
+        };
+      })
+      .sort((a, b) => (a.url < b.url ? -1 : 1));
+  }
   async function uploadPrepared<T extends PreparedPhoto>(
     items: readonly T[],
     verifyDestination: VerifyDestination,
@@ -319,7 +345,12 @@ export function photoStorage(
       const { contentUrl, thumbnailUrl } = prepared.photo;
       await presetVerified([contentUrl, thumbnailUrl as string, prepared.itemUrl]);
       const original = await put(contentUrl, prepared.original, prepared.original.type, create);
-      const thumbnail = await put(thumbnailUrl as string, prepared.thumbnail, "image/webp", create);
+      const thumbnail = await put(
+        thumbnailUrl as string,
+        prepared.thumbnail,
+        prepared.thumbnail.type,
+        create,
+      );
       const result = await put(
         prepared.itemUrl,
         await serializePhotos(buildPhoto(prepared.itemUrl, prepared.photo)),
@@ -371,5 +402,10 @@ function requireChecks(verify: unknown, confirm: unknown) {
   // Fail closed: a caller that omits an owner-only check must not write unchecked.
   if (typeof verify !== "function" || typeof confirm !== "function")
     throw new TypeError("Owner-only destination checks are required");
+}
+export interface ListedResource {
+  readonly url: string;
+  readonly modified: Date | undefined;
+  readonly size: number | undefined;
 }
 export type PhotoStorage = ReturnType<typeof photoStorage>;

@@ -1,4 +1,5 @@
 // @vitest-environment node
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 //
 // node (not jsdom): oauth4webapi + the dpop package need a same-realm
 // WebCrypto + fetch (jsdom's cross-realm typed arrays break
@@ -69,7 +70,10 @@
 //      the same issuer awaits a promise that can only resolve once THAT
 //      re-entrant call itself completes) — caught via a raced deadline with a
 //      descriptive error, never a bare timeout.
+import { NamedNodeFrom, OptionalAs, SetFrom, NamedNodeAs, TermWrapper } from "@rdfjs/wrapper";
+import { DataFactory, Store, Writer } from "n3";
 import { afterEach, describe, expect, it } from "vitest";
+import { as, rdf } from "./vocab";
 import {
   WebIdDPoPTokenProvider,
   type WebIdDPoPTokenProviderOptions,
@@ -99,12 +103,13 @@ const PROFILE_TURTLE = `
 const b64u = (s: string): string => Buffer.from(s).toString("base64url");
 
 /** An UNVERIFIED-signature ES256 id_token (oauth4webapi validates claims only). */
-function fakeIdToken(nonce: string): string {
+function fakeIdToken(nonce: string, webid: string): string {
   const now = Math.floor(Date.now() / 1000);
   const header = b64u(JSON.stringify({ alg: "ES256" }));
   const payload = b64u(
     JSON.stringify({
       iss: ISSUER,
+      webid,
       sub: "alice",
       aud: CLIENT_ID,
       exp: now + 3600,
@@ -133,7 +138,7 @@ interface Recorded {
  * Any unexpected URL fails loudly (a 500) so a routing regression can't
  * silently pass.
  */
-function makeMockWorld(): {
+function makeMockWorld(authenticated = WEBID, announcesIssuer = false): {
   baseFetch: typeof fetch;
   /**
    * The manager's OWN captured "before" transport, modelling a context that
@@ -171,6 +176,7 @@ function makeMockWorld(): {
           token_endpoint: `${ISSUER}/token`,
           jwks_uri: `${ISSUER}/jwks`,
           code_challenge_methods_supported: ["S256"],
+          ...(announcesIssuer ? { authorization_response_iss_parameter_supported: true } : {}),
           id_token_signing_alg_values_supported: ["ES256"],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -183,7 +189,7 @@ function makeMockWorld(): {
           token_type: "DPoP",
           expires_in: 3600,
           scope: "openid webid offline_access",
-          id_token: fakeIdToken(nonce),
+          id_token: fakeIdToken(nonce, authenticated),
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -192,6 +198,7 @@ function makeMockWorld(): {
       const authorization = request.headers.get("Authorization");
       if (!authorization) return new Response(null, { status: 401 });
       recorded.podAuthorization = authorization;
+      expect(request.redirect).toBe("error");
       return new Response(null, { status: 200 });
     }
     return new Response(`unexpected request in mock world: ${request.url}`, {
@@ -245,13 +252,18 @@ async function runLoginFlow(
       recorded.authorizeHops.push(authorizationUrl);
       setNonce(authorizationUrl.searchParams.get("nonce") ?? "");
       const state = authorizationUrl.searchParams.get("state") ?? "";
-      return `${CALLBACK_URI}?code=fake-code&state=${encodeURIComponent(state)}`;
+      return `${CALLBACK_URI}?code=fake-code&state=${encodeURIComponent(state)}&iss=${encodeURIComponent(ISSUER)}`;
     };
     const provider = new WebIdDPoPTokenProvider(
       CALLBACK_URI,
       getCode,
       () => Promise.resolve(WEBID),
-      { clientId: CLIENT_ID, allowInsecureLoopback: true, ...providerOptions(baseFetch) },
+      {
+        clientId: CLIENT_ID,
+        allowInsecureLoopback: true,
+        getStorage: () => POD_ROOT,
+        ...providerOptions(baseFetch),
+      },
     );
     const manager = new ReactiveFetchManager([provider]);
     const recordingWrapper: typeof fetch = (input, init) => {
@@ -298,6 +310,297 @@ async function runLoginFlow(
 afterEach(() => {
   // No global teardown hooks needed — runLoginFlow restores globalThis.fetch
   // itself in a `finally`, and each test builds a fresh mock world.
+});
+
+describe("the selected account and storage", () => {
+  const pod = `${POD_ROOT}alice/`;
+  function client(
+    getStorage: () => string | null,
+    change: (response: URL, attempt: number) => void = () => {},
+    authenticated = WEBID,
+    getAccount = () => WEBID,
+    announcesIssuer = false,
+  ) {
+    const { baseFetch, recorded, setNonce } = makeMockWorld(authenticated, announcesIssuer);
+    const saved: string[] = [];
+    const provider = new WebIdDPoPTokenProvider(
+      CALLBACK_URI,
+      async (authorization) => {
+        recorded.authorizeHops.push(authorization);
+        setNonce(authorization.searchParams.get("nonce")!);
+        const response = new URL(CALLBACK_URI);
+        response.searchParams.set("state", authorization.searchParams.get("state")!);
+        response.searchParams.set("code", "fake-code");
+        response.searchParams.set("iss", ISSUER);
+        change(response, recorded.authorizeHops.length);
+        return response.href;
+      },
+      async () => getAccount(),
+      {
+        getStorage,
+        clientId: CLIENT_ID,
+        profileFetch: baseFetch,
+        oauthFetch: baseFetch,
+        onSession: ({ issuer }) => saved.push(issuer),
+      },
+    );
+    return { provider, recorded, saved };
+  }
+
+  it("only offers sign-in inside the selected storage", async () => {
+    let root: string | null = null;
+    const { provider, recorded } = client(() => root);
+    expect(await provider.matches(new Request(pod))).toBe(false);
+    root = pod;
+    expect(await provider.matches(new Request(pod))).toBe(true);
+    expect(await provider.matches(new Request(`${pod}tracker/issue.ttl`))).toBe(true);
+    expect(await provider.matches(new Request(pod, { credentials: "omit" }))).toBe(false);
+    for (const url of [
+      POD_ROOT,
+      `${POD_ROOT}alice`,
+      `${POD_ROOT}bob/`,
+      "https://other.example/alice/",
+      "https://pod.example:8443/alice/",
+    ]) {
+      const request = new Request(url);
+      expect(await provider.matches(request)).toBe(false);
+      await expect(provider.upgrade(request)).rejects.toThrow();
+    }
+    root = "http://pod.example/alice/";
+    expect(await provider.matches(new Request(root))).toBe(false);
+    expect(recorded.baseUrls).toEqual([]);
+  });
+
+  it("signs only for the shared tracker opened this time, and stops when leaving it", async () => {
+    let root: string | null = pod;
+    const { provider, recorded } = client(() => root);
+    await provider.upgrade(new Request(pod));
+    const folder = "https://shared.example/team/";
+    const tracker = `${folder}tracker.ttl`;
+    const issue = `${folder}issues/one.ttl`;
+    expect(await provider.matches(new Request(issue))).toBe(false);
+    provider.selectSharedTracker(tracker);
+    for (const url of [
+      tracker,
+      issue,
+      `${folder}issues/`,
+      `${folder}activity/event.ttl`,
+      `${folder}attachments/photo.png`,
+    ]) {
+      const request = new Request(url);
+      expect(await provider.matches(request)).toBe(true);
+      expect((await provider.upgrade(request)).redirect).toBe("error");
+    }
+    expect(recorded.authorizeHops).toHaveLength(1);
+    for (const url of [
+      folder,
+      `${folder}other.ttl`,
+      `${folder}issues-archive/`,
+      "https://shared.example/issues/",
+      "https://other.example/team/issue.ttl",
+    ]) {
+      const request = new Request(url);
+      expect(await provider.matches(request)).toBe(false);
+      await expect(provider.upgrade(request)).rejects.toThrow();
+    }
+    expect(await provider.matches(new Request(issue, { credentials: "omit" }))).toBe(false);
+    root = `${POD_ROOT}other/`;
+    expect(await provider.matches(new Request(issue))).toBe(false);
+    root = pod;
+    const pending = provider.upgrade(new Request(issue));
+    provider.selectSharedTracker(null);
+    await expect(pending).rejects.toThrow();
+    expect(await provider.matches(new Request(issue))).toBe(false);
+    expect(await provider.matches(new Request(pod))).toBe(true);
+  });
+
+  it.each([
+    "",
+    "#it",
+  ])("sends a notification (%s) only to its recipient on this server", async (subject) => {
+    const { provider } = client(() => pod);
+    await provider.upgrade(new Request(pod));
+    const inbox = `${POD_ROOT}bob/inbox/`;
+    const bob = `${POD_ROOT}bob/profile/card#me`;
+    const dataset = new Store();
+    // Keep the sender and recipient absolute even when the destination varies.
+    const baseIRI = "urn:notice:";
+    const activity = new TermWrapper(baseIRI + subject, dataset, DataFactory);
+    const serialize = () =>
+      new Writer({ baseIRI, format: "text/turtle" }).quadsToString([...dataset]);
+    const send = (url: string, body = serialize()) =>
+      new Request(url, { method: "POST", headers: { "content-type": "text/turtle" }, body });
+    const actor = (value: string) =>
+      OptionalAs.object(activity, as("actor"), value, NamedNodeFrom.string);
+    OptionalAs.object(activity, rdf("type"), as("Announce"), NamedNodeFrom.string);
+    actor(WEBID);
+    const targets = SetFrom.subjectPredicate(
+      activity,
+      as("target"),
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+    targets.add(bob);
+    const post = send(inbox);
+    expect(await provider.matches(post)).toBe(true);
+    const signed = await provider.upgrade(post);
+    expect(signed.redirect).toBe("error");
+    expect(await signed.text()).toBe(serialize());
+    expect(await provider.matches(new Request(inbox))).toBe(false);
+    for (const wrong of [
+      send(inbox, "not a notification"),
+      send(`${POD_ROOT}carol/inbox/`),
+      send(`${inbox}private/`),
+      send("https://other.example/bob/inbox/"),
+      new Request(send(inbox), { credentials: "omit" }),
+    ]) {
+      expect(await provider.matches(wrong), wrong.url).toBe(false);
+      await expect(provider.upgrade(wrong)).rejects.toThrow();
+    }
+    actor(bob);
+    expect(await provider.matches(send(inbox))).toBe(false);
+    actor(WEBID);
+    targets.add(WEBID);
+    expect(await provider.matches(send(inbox))).toBe(false);
+  });
+
+  it("asks its own server for live updates, only about the selected storage", async () => {
+    const { provider } = client(() => pod);
+    const endpoint = `${POD_ROOT}.notifications/WebSocketChannel2023/`;
+    const type = "http://www.w3.org/ns/solid/notifications#WebSocketChannel2023";
+    const ask = (body: unknown, url = endpoint, contentType = "application/ld+json") =>
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": contentType },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      });
+    const good = { type, topic: `${pod}tracker/issues/` };
+    expect(await provider.matches(ask(good))).toBe(false);
+    await provider.upgrade(new Request(pod));
+    const request = ask(good);
+    expect(await provider.matches(request)).toBe(true);
+    const signed = await provider.upgrade(request);
+    expect(signed.redirect).toBe("error");
+    expect(await signed.json()).toEqual(good);
+    expect(await provider.matches(ask({ ...good, type: "WebSocketChannel2023" }))).toBe(true);
+    for (const wrong of [
+      ask({ ...good, topic: `${POD_ROOT}bob/` }),
+      ask({ ...good, topic: [good.topic] }),
+      ask({ ...good, topic: "not an address" }),
+      ask({ ...good, sendTo: "https://other.example/" }),
+      ask({ ...good, type: type.replace("WebSocket", "Webhook") }),
+      ask({ topic: good.topic }),
+      ask({ ...good, padding: "x".repeat(20_000) }),
+      ask("null"),
+      ask("not JSON"),
+      ask(good, endpoint, "text/turtle"),
+      ask(good, `${endpoint}one`),
+      ask(good, `${endpoint}?to=other`),
+      ask(good, `${POD_ROOT}.notifications/WebhookChannel2023/`),
+      ask(good, "https://other.example/.notifications/WebSocketChannel2023/"),
+      new Request(ask(good), { credentials: "omit" }),
+      new Request(endpoint),
+    ]) {
+      expect(await provider.matches(wrong)).toBe(false);
+      await expect(provider.upgrade(wrong)).rejects.toThrow();
+    }
+  });
+
+  it("checks again when the chosen storage changes during sign-in", async () => {
+    let root = pod;
+    const { provider, saved } = client(
+      () => root,
+      () => {
+        root = `${POD_ROOT}bob/`;
+      },
+    );
+    await expect(provider.upgrade(new Request(pod))).rejects.toThrow();
+    expect(root).toBe(`${POD_ROOT}bob/`);
+    expect(saved).toEqual([]);
+    expect(provider.authenticatedWebId()).toBeUndefined();
+  });
+
+  it("does not carry the last person's sign-in across accounts on the same storage", async () => {
+    let account = WEBID;
+    const { provider, saved } = client(
+      () => pod,
+      undefined,
+      WEBID,
+      () => account,
+    );
+    const first = await provider.upgrade(new Request(pod));
+    expect(first.redirect).toBe("error");
+    expect(saved).toHaveLength(1);
+    account = "https://bob.example/card#me";
+    await expect(provider.upgrade(new Request(pod))).rejects.toThrow();
+    expect(saved).toHaveLength(1);
+    expect(provider.authenticatedWebId()).toBeUndefined();
+  });
+
+  it("does not switch to another person's account in the popup", async () => {
+    const { provider } = client(() => pod, undefined, "https://other.example/card#me");
+    await expect(provider.upgrade(new Request(pod))).rejects.toThrow();
+    expect(provider.authenticatedWebId()).toBeUndefined();
+  });
+
+  it.each([
+    "unnamed",
+    "other",
+    "duplicate",
+    "origin",
+    "path",
+    "retry",
+  ])("stops when a sign-in is unconfirmed (%s)", async (kind) => {
+    const { provider, recorded } = client(
+      () => pod,
+      (response, attempt) => {
+        if (kind === "retry" && attempt === 1) {
+          response.searchParams.delete("code");
+          response.searchParams.set("error", "login_required");
+        } else if (kind === "unnamed" || kind === "retry") response.searchParams.delete("iss");
+        else if (kind === "other") response.searchParams.set("iss", "https://other.example");
+        else if (kind === "duplicate") response.searchParams.append("iss", ISSUER);
+        else if (kind === "origin") response.host = "other.example";
+        else response.pathname = "/different";
+      },
+    );
+    await expect(provider.upgrade(new Request(pod))).rejects.toThrow();
+    expect(recorded.authorizeHops).toHaveLength(kind === "retry" ? 2 : 1);
+    expect(recorded.baseUrls).not.toContain(`${ISSUER}/token`);
+    expect(provider.authenticatedWebId()).toBeUndefined();
+  });
+
+  // PodSpaces leaves the provider's name out when it needs the person. Refusing that answer would
+  // lock out everyone who is not already signed in there.
+  it.each([true, false])("asks the person when the provider needs them (announces iss: %s)", async (announced) => {
+    const { provider, recorded } = client(
+      () => pod,
+      (response, attempt) => {
+        if (attempt > 1) return;
+        response.searchParams.delete("iss");
+        response.searchParams.delete("code");
+        response.searchParams.set("error", "interaction_required");
+      },
+      WEBID,
+      () => WEBID,
+      announced,
+    );
+    await provider.upgrade(new Request(pod));
+    expect(recorded.authorizeHops.map((url) => url.searchParams.get("prompt"))).toEqual([
+      "none",
+      null,
+    ]);
+    expect(provider.authenticatedWebId()).toBe(WEBID);
+  });
+
+  it("keeps a shared tracker opened before the first sign-in", async () => {
+    const { provider } = client(() => pod);
+    const tracker = "https://shared.example/team/tracker.ttl";
+    provider.selectSharedTracker(tracker);
+    const request = new Request(tracker);
+    expect(await provider.matches(request)).toBe(true);
+    expect((await provider.upgrade(request)).headers.get("authorization")).toMatch(/^DPoP /);
+  });
 });
 
 describe("interactive login vs the reactive-authentication patched fetch (login-stall regression)", () => {

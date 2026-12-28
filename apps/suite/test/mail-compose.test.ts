@@ -579,6 +579,10 @@ describe("fail-closed validation", () => {
 });
 
 describe("reply, reply-all and forward drafts", () => {
+  it("doesn't quote the empty lines at the end of a message", () => {
+    const { text } = reply({ ...original, text: "Hello Bob!\r\n\r\n \r\n" }, [bob.email]);
+    expect(text.endsWith("wrote:\r\n> Hello Bob!")).toBe(true);
+  });
   it("replies to the sender, prefixes the subject, extends References and quotes all lines", () => {
     const draft = reply(
       {

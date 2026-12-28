@@ -10,7 +10,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Conformance
 
-Draft 0.5, 13 November 2026, revised 14 and 17 December 2026. The revisions are listed at
+Draft 0.5, 13 November 2026, revised 14, 17 and 24 December 2026. The revisions are listed at
 the end. The draft number is unchanged, as for the other documents revised on those dates.
 
 ## What a claim of conformance means
@@ -45,11 +45,11 @@ different things, or sent different data, can have the same outline.
 
 The reference implementation's published traces and outlines are that partial evidence
 and no more. They do not support a claim at level 1, for four reasons. The expectations
-have not been reviewed apart from the runs that produced them (CF-9). No test applies
-CORE-C-1c or the outcome table to the traces, and published traces break both: in
-`mortgage-main--baseline` one outbound gate run returns from message-stage disclosure to
-the mandate check, and several runs record an `ask-principal` verdict and a go in one
-gate run (CORE-C-2). The nine required baseline traces now record one commit, but no
+have not been reviewed apart from the runs that produced them (CF-9). The scenario runner
+now applies CORE-C-1c, CORE-C-1d and the part of CORE-C-3a that a trace can show to every
+gate run, but 15 published traces are older recordings that break them. Those need a proof
+adapter to be recorded again, and `test/gate-runs.test.ts` lists them. No test applies the
+whole outcome table. The nine required baseline traces now record one commit, but no
 claim binds that commit to their trace and expectation digests (CF-12a). The conformance matrix carries each of
 these. Until they are closed, the reference implementation's claim is at level 0 with
 outline equality as partial engine evidence, and a claim that rests on those outlines
@@ -588,3 +588,9 @@ recommendations (CORE-C-6, CORE-K-5).
   the nine required scenarios run under is an open question of the mortgage profile.
 - The draft number is restored to 0.5. The text of 14 December 2026 gave 0.6, which no
   published description names.
+
+## Revisions of 24 December 2026
+
+- Section 1 says which traces are checked, gate run by gate run, against CORE-C-1c,
+  CORE-C-1d and CORE-C-3a, and which older recordings are not sound yet. No rule changes,
+  and the draft number is unchanged.

@@ -1,28 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
-import {
-  Button,
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@jeswr/suite-ui";
+import { Explainer } from "@jeswr/suite-ui/sign-in";
 export function PodExplainer() {
   const t = useT();
-  return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button variant="link">{t("signin.podQuestion")}</Button>
-      </SheetTrigger>
-      <SheetContent side="bottom">
-        <SheetHeader>
-          <SheetTitle>{t("signin.podQuestion")}</SheetTitle>
-          <SheetDescription>{t("signin.podDescription")}</SheetDescription>
-        </SheetHeader>
-      </SheetContent>
-    </Sheet>
-  );
+  return <Explainer question={t("signin.podQuestion")} answer={t("signin.podDescription")} />;
 }

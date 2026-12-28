@@ -25,7 +25,8 @@ bearer and keeps CSS DPoP credentials server-side. Preserve read-only defaults.
 Fragment WebID login resolves the profile issuer and binds the callback to that exact
 verified WebID. A login address that fails returns the form with one fixed message and the same
 flow, CSRF secret and deadline; never say why it failed. Every line in src/consent.ts must be true
-of what solid-mcp enforces in that mode. Native continuation links preserve form-action 'self' without scripts.
+of what solid-mcp enforces in that mode. The flow keeps which list of changes the page showed;
+approve only that list, and only on a server whose present list is the same. Native continuation links preserve form-action 'self' without scripts.
 Keep the app's CSS adapter fail-closed: verify actual LDP types before translating
 create-only container conflicts, and byte-verify strong binary validators with unique
 memory-mutex ownership markers. Never adopt a replaced lock or a weak validator.

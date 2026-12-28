@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 // Access on an item that was copied from a shared folder, and stayed after the folder stopped
 // giving it: Permissions says so, and takes it off only when asked.
@@ -21,10 +22,16 @@ import {
   type WalkedAccess,
 } from "../src/apps/home/lib/permissions";
 import { leftOverPlaces, removeLeftOver } from "../src/apps/home/lib/permissions/left-over";
+import {
+  applyRevoke,
+  RestoreConflictError,
+  type RestoreDelta,
+} from "../src/apps/home/lib/permissions/revoke";
 import { cleanUpText, leftOverLines, leftOverText } from "../src/apps/home/lib/permissions/view";
 import { usePermissions } from "../src/apps/home/state/permissions";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { BUTTON_ONLY_TOAST } from "../src/shell/undo/toasts";
 
 const mocks = vi.hoisted(() => ({ session: undefined as unknown }));
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => mocks.session }));
@@ -76,6 +83,84 @@ async function setup() {
   return { pod, session, answers, share, unshare, load, row, holders };
 }
 const left = (row: AgentRow) => Object.fromEntries(leftOverPlaces(row.lines));
+
+describe("undoing a clean-up", () => {
+  async function stale() {
+    const context = await setup();
+    await context.share(folder, bob, "editor");
+    for (const url of [file, nested]) await context.share(url, { type: "webid", id: CAROL });
+    await context.unshare(folder, bob);
+    await context.share(folder, bob);
+    const found = await context.row();
+    const restore: RestoreDelta[] = [];
+    const clear = () =>
+      removeLeftOver(found, leftOverPlaces(found.lines), context.session, 1, (delta) =>
+        restore.push(delta),
+      );
+    const undo = (fetch = context.session.fetch) =>
+      applyRevoke({ changes: [], restore }, { webId: DEMO_WEBID, storage: DEMO_ROOT, fetch });
+    return { ...context, restore, clear, undo };
+  }
+
+  it("restores just the changes confirmed across several pages, including a lowered role", async () => {
+    const { clear, undo, restore, row, holders } = await stale();
+    const result = await clear();
+    expect(result.removed.sort()).toEqual([file, nested].sort());
+    expect(await holders(file)).toContain(`${BOB} viewer`);
+    expect(await holders(nested)).toContain(`${BOB} viewer`);
+    expect(restore.map((delta) => delta.source).sort()).toEqual(
+      [`${file}.acl`, `${nested}.acl`].sort(),
+    );
+    await undo();
+    for (const url of [file, nested]) {
+      expect(await holders(url)).toEqual(
+        [`${BOB} editor`, `${CAROL} viewer`, `${DEMO_WEBID} manager`].sort(),
+      );
+    }
+    expect(left(await row())).toEqual({ [folder]: [nested, file].sort() });
+  });
+
+  it("does not offer to restore a save the server acknowledged without keeping", async () => {
+    const { clear, undo, restore, answers, holders } = await stale();
+    answers.set(`PUT ${file}.acl`, 204);
+    const result = await clear();
+    expect(result.failed).toEqual([file]);
+    expect(result.removed).toEqual([nested]);
+    expect(restore.map((delta) => delta.source)).toEqual([`${nested}.acl`]);
+    answers.clear();
+    await undo();
+    expect(await holders(nested)).toContain(`${BOB} editor`);
+    expect(await holders(file)).toContain(`${BOB} editor`);
+  });
+
+  it.each([
+    "changed rules",
+    "changed link",
+    "changed system",
+  ] as const)("declines to restore a stale copy (%s)", async (kind) => {
+    const { clear, undo, restore, answers, session, holders, share } = await stale();
+    answers.set(`PUT ${nested}.acl`, 403);
+    expect((await clear()).removed).toEqual([file]);
+    answers.clear();
+    expect(restore).toHaveLength(1);
+    if (kind === "changed rules") await share(file, { type: "webid", id: "https://d.example/#me" });
+    let saves = 0;
+    const observe: typeof globalThis.fetch = async (input, init) => {
+      if (init?.method === "PUT") saves++;
+      if (kind !== "changed rules" && String(input) === file) {
+        const link =
+          kind === "changed link"
+            ? '<other.acl>; rel="acl"'
+            : `<${file}.acl>; rel="http://www.w3.org/ns/solid/acp#accessControl"`;
+        return new Response(null, { headers: { link } });
+      }
+      return session.fetch(input, init);
+    };
+    await expect(undo(observe)).rejects.toBeInstanceOf(RestoreConflictError);
+    expect(saves).toBe(0);
+    expect(await holders(file)).toContain(`${BOB} viewer`);
+  });
+});
 
 describe("finding left-over access", () => {
   it.each([
@@ -380,6 +465,124 @@ describe("on the Permissions page", () => {
     );
   }
 
+  it("keeps a clean-up's only Undo through a lost connection or a failed first save", async () => {
+    const { session, answers, share, unshare, holders } = await setup();
+    await share(folder, bob);
+    await share(file, { type: "webid", id: CAROL });
+    await unshare(folder, bob);
+    const writes: string[] = [];
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      if (init?.method === "PUT") writes.push(String(input));
+      return session.fetch(input, init);
+    };
+    mocks.session = { ...session, fetch, subscribe: () => () => {}, displayName: "Alice" };
+    render(<Page />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Remove left-over access for/ }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await waitFor(() => expect(screen.queryByText(/Left over from sharing/)).toBeNull());
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    fireEvent.click(undo);
+    await screen.findByText("You're offline. Connect and try again.");
+    expect(writes).toEqual([`${file}.acl`]);
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+    answers.set(`PUT ${file}.acl`, 503);
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText("Couldn't restore access. Try again.");
+    expect(await holders(file)).not.toContain(`${BOB} viewer`);
+    expect(writes).toHaveLength(2);
+    answers.clear();
+    const retry = await screen.findByRole("button", { name: "Undo" });
+    expect(retry.closest(`.${BUTTON_ONLY_TOAST}`)).toBeTruthy();
+    fireEvent.click(retry);
+    await screen.findByText("Access restored");
+    expect(writes).toHaveLength(3);
+    expect(await holders(file)).toContain(`${BOB} viewer`);
+  });
+
+  it("keeps Undo for the saved part of a clean-up and retries only what could not be restored", async () => {
+    const { session, share, unshare, holders } = await setup();
+    await share(folder, bob);
+    for (const url of [file, nested]) await share(url, { type: "webid", id: CAROL });
+    await unshare(folder, bob);
+    const writes: string[] = [];
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      if (init?.method === "PUT") {
+        writes.push(String(input));
+        if (writes.length === 4) return Promise.resolve(new Response(null, { status: 403 }));
+      }
+      return session.fetch(input, init);
+    };
+    mocks.session = { ...session, fetch, subscribe: () => () => {}, displayName: "Alice" };
+    render(<Page />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Remove left-over access for/ }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await waitFor(() => expect(screen.queryByText(/Left over from sharing/)).toBeNull());
+    expect(writes).toHaveLength(2);
+    fireEvent.click(undo);
+    const again = await screen.findByRole("button", { name: "Undo remaining" });
+    expect(again.closest(`.${BUTTON_ONLY_TOAST}`)).toBeTruthy();
+    expect(writes).toHaveLength(4);
+    fireEvent.click(again);
+    await screen.findByText("Access restored");
+    expect(writes).toHaveLength(5);
+    expect(writes[4]).toBe(writes[3]);
+    for (const url of [file, nested]) expect(await holders(url)).toContain(`${BOB} viewer`);
+  });
+
+  it.each([
+    "during removal",
+    "before",
+    "during",
+  ] as const)("stops a clean-up or its Undo on account change (%s)", async (when) => {
+    const { session, share, unshare, holders } = await setup();
+    await share(folder, bob);
+    await share(file, { type: "webid", id: CAROL });
+    await unshare(folder, bob);
+    const pause = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    let checking = false;
+    const saves: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (init?.method === "PUT") saves.push(String(input));
+      if (checking && String(input) === `${file}.acl` && (init?.method ?? "GET") === "GET") {
+        checking = false;
+        reading.resolve();
+        await pause.promise;
+      }
+      return session.fetch(input, init);
+    };
+    const owner = { ...session, fetch, subscribe: () => () => {}, displayName: "Alice" };
+    mocks.session = owner;
+    const view = render(<Page />);
+    const remove = await screen.findByRole("button", { name: /^Remove left-over access for/ });
+    checking = when === "during removal";
+    fireEvent.click(remove);
+    if (when === "during removal") {
+      await reading.promise;
+      mocks.session = { ...owner, webId: CAROL };
+      view.rerender(<Page />);
+      pause.resolve();
+      expect(await screen.findByText("Your account changed. Check access again.")).toBeTruthy();
+      expect(saves).toEqual([]);
+      expect(await holders(file)).toContain(`${BOB} viewer`);
+      return;
+    }
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await waitFor(() => expect(screen.queryByText(/Left over from sharing/)).toBeNull());
+    if (when === "during") {
+      checking = true;
+      fireEvent.click(undo);
+      await reading.promise;
+    }
+    mocks.session = { ...owner, webId: CAROL };
+    view.rerender(<Page />);
+    pause.resolve();
+    if (when === "before") fireEvent.click(undo);
+    expect(await screen.findByText("Your account changed. Check access again.")).toBeTruthy();
+    expect(saves).toEqual([`${file}.acl`]);
+    expect(await holders(file)).not.toContain(`${BOB} viewer`);
+  });
+
   it("says what is left over, removes it on one press, and says when that failed", async () => {
     const { answers, session, share, unshare, holders } = await setup();
     await share(folder, bob);
@@ -417,5 +620,15 @@ describe("on the Permissions page", () => {
     expect(await screen.findByText("Left-over access to budget.txt was removed.")).toBeTruthy();
     await waitFor(() => expect(screen.queryByText(/Left over from sharing/)).toBeNull());
     expect(await holders(file)).toEqual([`${CAROL} viewer`, `${DEMO_WEBID} manager`].sort());
+    const undo = screen.getByRole("button", { name: "Undo" });
+    expect(undo.closest(`.${BUTTON_ONLY_TOAST}`)).toBeTruthy();
+    fireEvent.click(undo);
+    expect(await screen.findByText("Access restored")).toBeTruthy();
+    expect(await holders(file)).toEqual(
+      [`${BOB} viewer`, `${CAROL} viewer`, `${DEMO_WEBID} manager`].sort(),
+    );
+    expect(
+      await screen.findByRole("button", { name: /^Remove left-over access for/ }),
+    ).toBeTruthy();
   });
 });

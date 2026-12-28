@@ -272,7 +272,7 @@ it("conservatively reports inactive modes and matcher enforcement in source dial
   for (const dialect of ["css", "ess"] as const) {
     for (const kind of ["owner", "creator", "issuer", "vc"] as const) {
       const { dataset, n } = graph();
-      const vocabulary = dialect === "css" ? ACL : ACP;
+      const vocabulary = ACL;
       n("urn:policy").add(`${ACP}allow`, `${vocabulary}Read`);
       n("urn:policy").add(`${ACP}deny`, `${vocabulary}Read`);
       if (kind === "owner" || kind === "creator")
@@ -295,7 +295,7 @@ it("conservatively reports inactive modes and matcher enforcement in source dial
     }
   }
   const { dataset, n } = graph();
-  n("urn:policy").add(`${ACP}allow`, `${ACL}Read`);
+  n("urn:policy").add(`${ACP}allow`, `${ACP}Read`);
   n("urn:matcher").add(`${ACP}agent`, stranger);
   const onInactive = vi.fn();
   expect(readAcp(dataset, resource, url, "ess", false, onInactive).grants).toEqual([]);
@@ -312,8 +312,8 @@ it("keeps ESS client activation narrow while retaining broad denial readings", (
   ]) {
     for (const attribute of ["client", "issuer", "vc"]) {
       const { dataset, n } = graph();
-      n("urn:policy").add(`${ACP}allow`, `${ACP}Read`);
-      n("urn:policy").add(`${ACP}deny`, `${ACP}Read`);
+      n("urn:policy").add(`${ACP}allow`, `${ACL}Read`);
+      n("urn:policy").add(`${ACP}deny`, `${ACL}Read`);
       n("urn:matcher").add(`${ACP}agent`, agent === stranger ? agent : ACP + agent);
       n("urn:matcher").add(
         ACP + attribute,
@@ -334,8 +334,8 @@ it("keeps ESS client activation narrow while retaining broad denial readings", (
   }
   for (const attribute of ["client", "issuer", "vc"]) {
     const { dataset, n } = graph();
-    n("urn:policy").add(`${ACP}allow`, `${ACP}Read`);
-    n("urn:policy").add(`${ACP}deny`, `${ACP}Read`);
+    n("urn:policy").add(`${ACP}allow`, `${ACL}Read`);
+    n("urn:policy").add(`${ACP}deny`, `${ACL}Read`);
     n("urn:matcher").add(ACP + attribute, "urn:condition");
     expect(readAcp(dataset, resource, url, "ess").grants[0]?.who).toEqual([]);
   }
@@ -345,7 +345,7 @@ it("never turns uncertain or conjunctive denial exemptions into broader exceptio
   for (const dialect of ["css", "ess"] as const) {
     for (const exclusion of ["issuer", "vc", "client", "owner", "creator", "agent"]) {
       const { dataset, n } = graph();
-      n("urn:policy").add(`${ACP}deny`, `${dialect === "css" ? ACL : ACP}Read`);
+      n("urn:policy").add(`${ACP}deny`, `${ACL}Read`);
       n("urn:matcher").add(`${ACP}agent`, `${ACP}PublicAgent`);
       n("urn:policy").add(`${ACP}noneOf`, "urn:excluded");
       n("urn:excluded").add(
@@ -395,8 +395,8 @@ it("writes ESS Control separately for resource, member and combined scopes", asy
 
 it("requires login for ESS grants when the client restriction is only in noneOf", () => {
   const { dataset, n } = graph();
-  n("urn:policy").add(`${ACP}allow`, `${ACP}Read`);
-  n("urn:policy").add(`${ACP}deny`, `${ACP}Read`);
+  n("urn:policy").add(`${ACP}allow`, `${ACL}Read`);
+  n("urn:policy").add(`${ACP}deny`, `${ACL}Read`);
   n("urn:matcher").add(`${ACP}agent`, `${ACP}PublicAgent`);
   n("urn:policy").add(`${ACP}noneOf`, "urn:excluded");
   n("urn:excluded").add(`${ACP}agent`, `${ACP}PublicAgent`);

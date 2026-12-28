@@ -7,6 +7,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GalleryAccessError, listGallery } from '../../src/ui/index.js';
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { albumListing } from '../helpers/album-listing.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -87,6 +89,18 @@ function statusFetch(status: number): typeof globalThis.fetch {
 }
 
 describe('listGallery', () => {
+  it('reads only photos belonging to the requested folder', async () => {
+    const url = 'https://pod.example/photos/';
+    const fetch = vi.fn(routerFetch({
+      [url]: await albumListing(url, 'https://pod.example:443/photos/aurora.ttl'),
+      [`${url}aurora.ttl`]: AURORA,
+      [`${url}sunset.ttl`]: SUNSET,
+    }));
+    const listing = await listGallery(url, { fetch });
+    expect(listing.photos.map((item) => item.photo.name)).toEqual(['Aurora']);
+    expect(fetch.mock.calls.map(([input]) => String(input))).toEqual([url, `${url}aurora.ttl`]);
+  });
+
   it('lists sub-folders and photos, sorted by name, with thumbnails + dimensions', async () => {
     const fetch = routerFetch({
       'https://pod.example/photos/': ROOT,

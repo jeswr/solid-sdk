@@ -1,3 +1,4 @@
+# AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 # AUTHORED-BY Claude Opus 5.5 (PR 885 review H1, M2, M4)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
@@ -1290,3 +1291,9 @@ awp:subjectConsentApprovalLevel a rdf:Property;
     rdfs:label "Subject consent approval level";
     rdfs:comment "The level stated in the subject's signed consent.";
     rdfs:domain awp:SubjectQueryRecord; rdfs:range xsd:string .
+
+awp:recordGateRun a rdf:Property;
+    rdfs:label "Recorded gate run";
+    rdfs:comment "A positive identifier for one evaluation by one agent and gate, shared by the checks and their decision.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.

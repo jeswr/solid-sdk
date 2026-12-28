@@ -44,6 +44,13 @@ describe("where imported data is shown", () => {
       { href: "/music", label: "Music" },
       { href: "/home/media", label: "Media" },
     ]);
+    // The app's own page for just this import, when it has one.
+    expect(resultLinks("bank-statements", [], "/money/transactions?period=all")).toEqual([
+      { href: "/money/transactions?period=all", label: "Money" },
+    ]);
+    expect(resultLinks("github", [media], "/elsewhere")).toEqual([
+      { href: "/home/media", label: "Media" },
+    ]);
     expect(resultLinks("github", [{ id: "work-study", label: "Work & Study" }])).toEqual([
       { href: "/home/work-study", label: "Work & Study" },
     ]);

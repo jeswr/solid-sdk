@@ -234,6 +234,11 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
   return {
     selection,
     selected,
+    /** Every note this view has, also those further down that are not drawn yet. */
+    selectAll: () => {
+      if (!busy) replaceKeys(new Set(visible.map((note) => note.url)));
+    },
+    all: visible.length > 0 && selected.length === visible.length,
     busy,
     run,
     failure,

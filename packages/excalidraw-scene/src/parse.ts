@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-import { ELEMENT_TYPES, LIMITS, type Scene } from "./types.js";
+import { ELEMENT_TYPES, FRAME_TYPES, LIMITS, type Scene, type SceneElement } from "./types.js";
 
 const originals = new WeakMap<Scene, { source: string; canonical: string }>();
 function fail(message: string): never {
@@ -37,13 +37,14 @@ function preflight(json: string) {
     } else if (c === "}" || c === "]") depth--;
   }
 }
-export function validateScene(value: unknown): asserts value is Scene {
+/** Checks that a value is plain, bounded JSON, and counts the values in it. */
+function countValues(value: unknown, room: number = LIMITS.nodes, from = 0): number {
   let count = 0;
-  const stack: { value: unknown; depth: number }[] = [{ value, depth: 0 }];
+  const stack: { value: unknown; depth: number }[] = [{ value, depth: from }];
   const seen = new Set<object>();
   while (stack.length) {
     const entry = stack.pop() as { value: unknown; depth: number };
-    if (++count > LIMITS.nodes) fail("document complexity limit");
+    if (++count > room) fail("document complexity limit");
     const v = entry.value;
     if (typeof v === "number" && !Number.isFinite(v)) fail("non-finite number");
     if (v && typeof v === "object") {
@@ -56,14 +57,17 @@ export function validateScene(value: unknown): asserts value is Scene {
         Object.getPrototypeOf(v) !== null
       )
         fail("non-JSON object");
-      if (Array.isArray(v) && v.length > LIMITS.nodes - count) fail("document complexity limit");
+      if (Array.isArray(v) && v.length > room - count) fail("document complexity limit");
       const children = Object.values(v);
-      if (children.length > LIMITS.nodes - count || stack.length + children.length > LIMITS.nodes)
+      if (children.length > room - count || stack.length + children.length > room)
         fail("document complexity limit");
       for (const child of children) stack.push({ value: child, depth: entry.depth + 1 });
     } else if (v !== null && !["number", "boolean", "string"].includes(typeof v))
       fail("non-JSON value");
   }
+  return count;
+}
+function checkOutline(value: unknown): asserts value is Scene {
   if (
     !record(value) ||
     value.type !== "excalidraw" ||
@@ -80,7 +84,7 @@ export function validateScene(value: unknown): asserts value is Scene {
   )
     fail("invalid background colour");
   const ids = new Set<string>();
-  for (const e of value.elements) {
+  for (const e of value.elements as unknown[]) {
     if (
       !record(e) ||
       typeof e.id !== "string" ||
@@ -93,64 +97,126 @@ export function validateScene(value: unknown): asserts value is Scene {
     )
       fail("invalid or duplicate element identity");
     ids.add(e.id);
-    // Future element types remain opaque; never interpret their properties.
-    if (!(ELEMENT_TYPES as readonly string[]).includes(e.type)) continue;
-    for (const key of ["x", "y", "width", "height", "angle"])
-      if (
-        typeof e[key] !== "number" ||
-        !Number.isFinite(e[key]) ||
-        Math.abs(e[key] as number) > LIMITS.coordinate
-      )
-        fail(`invalid ${key}`);
-    if ((e.width as number) < 0 || (e.height as number) < 0) fail("negative dimensions");
-    if (typeof e.strokeColor !== "string" || typeof e.backgroundColor !== "string")
-      fail("invalid element colour");
-    if (
-      typeof e.strokeWidth !== "number" ||
-      e.strokeWidth < 0 ||
-      e.strokeWidth > 100 ||
-      typeof e.opacity !== "number" ||
-      e.opacity < 0 ||
-      e.opacity > 100
-    )
-      fail("invalid style");
-    for (const key of ["version", "versionNonce", "updated"])
-      if (!Number.isSafeInteger(e[key]) || (e[key] as number) < 0) fail(`invalid ${key}`);
-    if (
-      typeof e.isDeleted !== "boolean" ||
-      !Array.isArray(e.groupIds) ||
-      e.groupIds.length > 100 ||
-      e.groupIds.some((id) => typeof id !== "string" || id.length > 256)
-    )
-      fail("invalid element flags");
-    if (e.points !== undefined || ["line", "arrow", "freedraw"].includes(e.type)) {
-      if (
-        !Array.isArray(e.points) ||
-        e.points.length < 1 ||
-        e.points.length > LIMITS.points ||
-        e.points.some(
-          (p) =>
-            !Array.isArray(p) ||
-            p.length !== 2 ||
-            p.some(
-              (n) =>
-                typeof n !== "number" || !Number.isFinite(n) || Math.abs(n) > LIMITS.coordinate,
-            ),
-        )
-      )
-        fail("invalid points");
-    }
-    if (
-      e.type === "text" &&
-      (typeof e.text !== "string" ||
-        typeof e.fontSize !== "number" ||
-        e.fontSize <= 0 ||
-        e.fontSize > 1000)
-    )
-      fail("invalid text");
-    if (e.type === "image" && e.fileId !== null && typeof e.fileId !== "string")
-      fail("invalid image reference");
   }
+}
+/** Checks the fields of an element of a type this package draws. */
+function checkFields(e: Record<string, unknown>) {
+  for (const key of ["x", "y", "width", "height", "angle"])
+    if (
+      typeof e[key] !== "number" ||
+      !Number.isFinite(e[key]) ||
+      Math.abs(e[key] as number) > LIMITS.coordinate
+    )
+      fail(`invalid ${key}`);
+  if ((e.width as number) < 0 || (e.height as number) < 0) fail("negative dimensions");
+  if (typeof e.strokeColor !== "string" || typeof e.backgroundColor !== "string")
+    fail("invalid element colour");
+  if (
+    typeof e.strokeWidth !== "number" ||
+    e.strokeWidth < 0 ||
+    e.strokeWidth > 100 ||
+    typeof e.opacity !== "number" ||
+    e.opacity < 0 ||
+    e.opacity > 100
+  )
+    fail("invalid style");
+  for (const key of ["version", "versionNonce", "updated"])
+    if (!Number.isSafeInteger(e[key]) || (e[key] as number) < 0) fail(`invalid ${key}`);
+  if (
+    typeof e.isDeleted !== "boolean" ||
+    !Array.isArray(e.groupIds) ||
+    e.groupIds.length > 100 ||
+    e.groupIds.some((id) => typeof id !== "string" || id.length > 256)
+  )
+    fail("invalid element flags");
+  if (e.points !== undefined || ["line", "arrow", "freedraw"].includes(e.type as string)) {
+    if (
+      !Array.isArray(e.points) ||
+      e.points.length < 1 ||
+      e.points.length > LIMITS.points ||
+      e.points.some(
+        (p) =>
+          !Array.isArray(p) ||
+          p.length !== 2 ||
+          p.some(
+            (n) => typeof n !== "number" || !Number.isFinite(n) || Math.abs(n) > LIMITS.coordinate,
+          ),
+      )
+    )
+      fail("invalid points");
+  }
+  if (
+    e.type === "text" &&
+    (typeof e.text !== "string" ||
+      typeof e.fontSize !== "number" ||
+      e.fontSize <= 0 ||
+      e.fontSize > 1000)
+  )
+    fail("invalid text");
+  if (e.type === "image" && e.fileId !== null && typeof e.fileId !== "string")
+    fail("invalid image reference");
+}
+const wellFormed = new WeakMap<object, boolean>();
+/**
+ * Whether this package draws and edits an element. Sections and embeds were once kept unread, so one
+ * with fields that make no sense is still kept as it is rather than refused.
+ */
+export function isKnown(e: Pick<SceneElement, "type">): boolean {
+  if ((ELEMENT_TYPES as readonly string[]).includes(e.type)) return true;
+  if (!(FRAME_TYPES as readonly string[]).includes(e.type)) return false;
+  let good = wellFormed.get(e);
+  if (good === undefined) {
+    try {
+      checkFields(e);
+      good = true;
+    } catch {
+      good = false;
+    }
+    wellFormed.set(e, good);
+  }
+  return good;
+}
+export function validateScene(value: unknown): asserts value is Scene {
+  countValues(value);
+  checkOutline(value);
+  // Future element types remain opaque; never interpret their properties.
+  for (const e of value.elements)
+    if ((ELEMENT_TYPES as readonly string[]).includes(e.type)) checkFields(e);
+}
+const checked = new WeakMap<object, { values: number; bytes: number }>();
+/**
+ * Checks a scene after an edit and returns about how many bytes it will take, looking only at the
+ * elements and files it has not seen. For editors that never change an element in place.
+ */
+export function checkEdited(scene: Scene): number {
+  checkOutline(scene);
+  const { elements, files, ...rest } = scene;
+  let values = countValues(rest);
+  let bytes = JSON.stringify(rest).length;
+  const add = (part: object, check: () => void) => {
+    let known = checked.get(part);
+    if (!known) {
+      // Two levels down, inside the scene and its list.
+      known = {
+        values: countValues(part, LIMITS.nodes, 2),
+        bytes: new TextEncoder().encode(JSON.stringify(part)).length + 1,
+      };
+      check();
+      checked.set(part, known);
+    }
+    values += known.values;
+    bytes += known.bytes;
+  };
+  for (const e of elements)
+    add(e, () => {
+      if ((ELEMENT_TYPES as readonly string[]).includes(e.type)) checkFields(e);
+    });
+  // Wrapped, as a file kept from elsewhere may be anything at all.
+  for (const file of Object.values(files))
+    add(file !== null && typeof file === "object" ? file : [file], () => {});
+  if (values > LIMITS.nodes) fail("document complexity limit");
+  if (bytes > LIMITS.bytes) fail("file is too large");
+  return bytes;
 }
 export function parseScene(json: string): Scene {
   if (typeof json !== "string") fail("expected JSON text");

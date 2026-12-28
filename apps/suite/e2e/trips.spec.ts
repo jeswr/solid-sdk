@@ -213,6 +213,69 @@ test("a trip's actions share one row", async ({ page }) => {
   expect(new Set(tops).size).toBe(1);
 });
 
+/** On a phone Share is in the menu, so that the actions keep to one line. */
+async function share(page: Page) {
+  const button = page.getByRole("button", { name: "Share", exact: true });
+  if (await button.isVisible()) await button.click();
+  else await choose(page, "More actions for this trip", "Share");
+  return page.getByRole("dialog", { name: new RegExp(lisbon) });
+}
+test("a trip is shared to view, and a booking added later is shared with one press", async ({
+  page,
+}) => {
+  // Adding someone looks for their account first.
+  await page.context().route("https://anna.example/**", (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      contentType: "text/turtle",
+      body: '<#me> <http://xmlns.com/foaf/0.1/name> "Anna" .',
+    }),
+  );
+  await open(page);
+  const dialog = await share(page);
+  const listed = dialog.getByRole("list", { name: "Bookings that are shared", exact: true });
+  await expect(listed).toContainText("Casa da Aurora (fictional)");
+  await expect(listed).toContainText("confirmation ");
+  const people = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await people.fill("https://anna.example/profile#me");
+  await people.press("Enter");
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(
+    dialog.getByRole("listitem").filter({ hasText: "anna.example" }).getByRole("combobox"),
+  ).toContainText("Viewer");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByText("Shared with 1 person", { exact: true })).toBeVisible();
+
+  await choose(page, "Add bookings", "Enter the details");
+  await page.getByLabel("Flight number", { exact: true }).fill("EX 9");
+  await page.getByLabel("To", { exact: true }).fill("Funchal");
+  await page.getByRole("button", { name: "Add booking", exact: true }).click();
+  const notice = page.getByRole("region", { name: "Sharing", exact: true });
+  await expect(notice).toContainText("1 booking isn't shared yet: Flight to Funchal.");
+  await saved(page);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await notice.getByRole("button", { name: "Share 1 booking", exact: true }).click();
+  await expect(notice.getByText("isn't shared yet")).toHaveCount(0);
+
+  // It can still be edited, deleted and put back.
+  await choose(page, "Actions for Flight to Funchal", "Delete");
+  await saved(page);
+  await message(page, "Deleted 'Flight to Funchal'")
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(message(page, "'Flight to Funchal' is back")).toBeVisible();
+  await expect(notice.getByText("isn't shared yet")).toHaveCount(0);
+});
+
+test("a link to a trip at an address that isn't public is never followed", async ({ page }) => {
+  await page.goto(`/trips?${new URLSearchParams({ trip: "http://10.0.0.1/trips/a.ttl" })}`);
+  await expect(page.getByText("This link can't be opened", { exact: true })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole("link", { name: "See your trips", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Upcoming trips" })).toBeVisible();
+});
+
 const markup = JSON.stringify([
   {
     "@context": "http://schema.org",
@@ -237,6 +300,31 @@ const markup = JSON.stringify([
     reservationFor: { "@type": "Hotel", name: "Hudson Example Hotel" },
   },
 ]);
+
+test("a return flight pasted as plain words gives both flights to check", async ({ page }) => {
+  await page.goto("/trips");
+  await choose(page, "Add bookings", "From an email or file");
+  await page.getByLabel("Confirmation email", { exact: true }).fill(`Your return flights to Lisbon
+Booking reference: EX4Q8R
+Outbound: Friday 8 October 2027
+Flight EX204 London Heathrow (LHR) to Lisbon (LIS)
+Departs 09:30 Arrives 12:15
+Return: Sunday 10 October 2027
+Flight EX205 Lisbon (LIS) to London Heathrow (LHR)
+Departs 13:00 Arrives 15:45`);
+  await page.getByRole("button", { name: "Find bookings", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Check your bookings" });
+  await expect(review).toContainText(
+    "Found 2 bookings in the words of your confirmation, so some of it may be wrong.",
+  );
+  await expect(review.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await review.getByRole("button", { name: "Add 2 bookings", exact: true }).click();
+  await saved(page);
+  await expect(page.getByRole("region", { name: /^Friday,? 8 October$/ })).toContainText("EX204");
+  const back = page.getByRole("region", { name: /^Sunday,? 10 October$/ });
+  await expect(back).toContainText("EX205");
+  await expect(back).toContainText("EX4Q8R");
+});
 
 test("a pasted confirmation becomes a trip without its HTML ever being shown", async ({ page }) => {
   const outside: string[] = [];

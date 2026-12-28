@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 import type { AgentRef } from "@jeswr/pod-access/roles";
 import type { SharingGeneralAccess, SharingGrantRestrictions } from "@jeswr/suite-ui";
@@ -40,6 +41,8 @@ export interface ShareCapabilities {
   managerRole: boolean;
 }
 export interface SharingAdapter {
+  /** A successful load reports every group with access to the item or its contents. */
+  readonly listsAllGroups?: boolean;
   load(url: string, signal: AbortSignal): Promise<SharingState>;
   setPerson(
     url: string,
@@ -72,6 +75,8 @@ export interface SharingAdapter {
   /** An adapter may narrow roles further, e.g. a document without a comments resource. */
   supportsCommenter?: boolean;
   supportsGeneralCommenter?: boolean;
+  /** AUTHORED-BY Claude Opus 5.6: false when only named people may edit, never the link. */
+  supportsGeneralEditor?: boolean;
 }
 export interface ShareWriteOptions {
   /** Refuse unless the resulting policy is a subset of the snapshot used for this write. */
@@ -93,7 +98,10 @@ export type ShareErrorCode =
   | "dependents-unavailable"
   | "would-grant";
 export class ShareError extends Error {
-  constructor(public readonly code: ShareErrorCode) {
+  constructor(
+    public readonly code: ShareErrorCode,
+    options?: ErrorOptions,
+  ) {
     super(
       {
         forbidden: "You can't change who has access to this",
@@ -106,6 +114,7 @@ export class ShareError extends Error {
         conflict: "Sharing changed somewhere else. Review the updated access and try again.",
         unsupported: "Not available on this storage",
       }[code],
+      options,
     );
   }
 }

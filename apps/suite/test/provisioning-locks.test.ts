@@ -116,7 +116,7 @@ it("demo writes use the explicit no-access-control response without rechecking e
   // avoids redundant ancestor probes while keeping the final identity check.
   expect(fetch.mock.calls.filter(([url]) => String(url) !== target)).toEqual([
     [ROOT, { method: "HEAD", cache: "no-store" }],
-    [`${DRIVE}folder/nested/`, { method: "HEAD" }],
+    [`${DRIVE}folder/nested/`, { method: "HEAD", cache: "no-store" }],
   ]);
   const writes = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
   expect(writes).toHaveLength(1);

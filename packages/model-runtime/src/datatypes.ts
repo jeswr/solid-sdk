@@ -18,7 +18,8 @@ import { isSafeAbsoluteIri, isXsdName } from "./guards.js";
 export const XSD = "http://www.w3.org/2001/XMLSchema#";
 
 /** The JS surface type a datatype maps to (drives text-only guards like sanitize). */
-export type JsType = "string" | "boolean" | "date" | "number";
+/** `link-or-text` is a field's, never a datatype's: `{ iri }` or `{ text }`. */
+export type JsType = "string" | "boolean" | "date" | "number" | "link-or-text";
 
 export interface DatatypeMapper {
   /** Term → JS value (read). */

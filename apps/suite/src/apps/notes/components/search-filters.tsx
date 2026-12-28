@@ -2,9 +2,9 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button } from "@jeswr/suite-ui";
-import { Bell, Image, Link as LinkIcon, ListChecks, X } from "lucide-react";
+import { Bell, Image, Link as LinkIcon, ListChecks, Mic, X } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { Note } from "../lib/model/note";
 import { NoteColour } from "../lib/model/prefs";
 import {
@@ -19,6 +19,7 @@ import {
 
 const types = {
   images: { label: "Images", icon: Image },
+  recordings: { label: "Recordings", icon: Mic },
   lists: { label: "Lists", icon: ListChecks },
   reminders: { label: "Reminders", icon: Bell },
   links: { label: "Links", icon: LinkIcon },
@@ -31,6 +32,7 @@ export function SearchFilters({
   labels,
   context,
   sharingPending = false,
+  onShow,
 }: {
   filters: NoteSearchFilters;
   notes: readonly Note[];
@@ -38,10 +40,14 @@ export function SearchFilters({
   context: NoteSearchContext;
   /** Sharing discovery is still running, so "none shared" is not known yet. */
   sharingPending?: boolean;
+  /** The filters show, or no longer do: what they offer depends on every note. */
+  onShow?: ((shown: boolean) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const browsing = !serializeNoteSearch(filters);
+  const shown = browsing || expanded;
+  useEffect(() => onShow?.(shown), [shown, onShow]);
   const available = notes.filter((note) => note.location !== "trashed");
   const colours = new Set(available.map((note) => context.prefs.colours[note.url] ?? "default"));
   // Only agents the URL parser accepts get a tile; any other would be a dead filter.
@@ -95,7 +101,7 @@ export function SearchFilters({
         </nav>
       )}
       <div id={id}>
-        {(browsing || expanded) && (
+        {shown && (
           <div className="notes-search-options">
             <section aria-label="Types">
               <h2>Types</h2>

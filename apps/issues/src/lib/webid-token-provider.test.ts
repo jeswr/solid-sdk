@@ -79,7 +79,8 @@ vi.mock("oauth4webapi", () => {
 
 // fetchRdf is the WebID-profile read inside #resolveIssuer — return an issuer so
 // beginRedirectLogin can proceed without a network call.
-vi.mock("@jeswr/fetch-rdf", () => ({
+vi.mock("@jeswr/fetch-rdf", async (original) => ({
+  ...(await original<typeof import("@jeswr/fetch-rdf")>()),
   fetchRdf: vi.fn(async () => ({ dataset: {} })),
 }));
 
@@ -92,6 +93,9 @@ vi.mock("./login-ux", () => ({
 import * as oauth from "oauth4webapi";
 import { webIdsEqual, WebIdDPoPTokenProvider } from "./webid-token-provider";
 
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+const RETURN =
+  "https://app.example/?code=auth-code&state=state-xyz&iss=https%3A%2F%2Fissuer.example%2F";
 const ALICE = "https://alice.example/profile/card#me";
 const MALLORY = "https://mallory.example/profile/card#me";
 
@@ -194,10 +198,33 @@ describe("completeRedirectLogin — WebID enforcement (invariant a) + seeding (i
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it.each([
+    "unnamed",
+    "different",
+    "duplicate",
+    "wrong origin",
+    "wrong callback",
+  ])("stops before continuing a redirect with an unconfirmed provider or address (%s)", async (caseName) => {
+    const { provider, onSession } = await beginThenSetOpClaim(store, ALICE, ALICE);
+    const returned = new URL(RETURN);
+    if (caseName === "unnamed") returned.searchParams.delete("iss");
+    else if (caseName === "different") returned.searchParams.set("iss", "https://other.example/");
+    else if (caseName === "duplicate")
+      returned.searchParams.append("iss", "https://issuer.example/");
+    else if (caseName === "wrong origin") returned.host = "other.example";
+    else returned.pathname = "/callback.html";
+    vi.mocked(oauth.authorizationCodeGrantRequest).mockClear();
+    await expect(provider.completeRedirectLogin(returned.href)).rejects.toThrow();
+    expect(oauth.authorizationCodeGrantRequest).not.toHaveBeenCalled();
+    expect(provider.authenticatedWebId()).toBeUndefined();
+    expect(onSession).not.toHaveBeenCalled();
+    expect(store.has("solid-issues.autologin.flow")).toBe(false);
+  });
+
   it("ESTABLISHES the session + emits it (invariant b) when the OP authenticated AS the requested WebID", async () => {
     const { provider, onSession } = await beginThenSetOpClaim(store, ALICE, ALICE);
     const result = await provider.completeRedirectLogin(
-      "https://app.example/?code=auth-code&state=state-xyz",
+      RETURN,
     );
     expect(result.webId).toBe(ALICE);
     // (b) the authenticated identity is published…
@@ -213,7 +240,7 @@ describe("completeRedirectLogin — WebID enforcement (invariant a) + seeding (i
     // The deep-link requested ALICE, but the OP's live session is MALLORY's.
     const { provider, onSession } = await beginThenSetOpClaim(store, ALICE, MALLORY);
     await expect(
-      provider.completeRedirectLogin("https://app.example/?code=auth-code&state=state-xyz"),
+      provider.completeRedirectLogin(RETURN),
     ).rejects.toThrow(/different WebID/i);
     // (a) NO identity published, NO session emitted — reset-clean, not half-established.
     expect(provider.authenticatedWebId()).toBeUndefined();
@@ -225,7 +252,7 @@ describe("completeRedirectLogin — WebID enforcement (invariant a) + seeding (i
   it("FAILS CLOSED when the id_token carries NO usable webid/sub claim", async () => {
     const { provider, onSession } = await beginThenSetOpClaim(store, ALICE, undefined);
     await expect(
-      provider.completeRedirectLogin("https://app.example/?code=auth-code&state=state-xyz"),
+      provider.completeRedirectLogin(RETURN),
     ).rejects.toThrow(/different WebID/i);
     expect(provider.authenticatedWebId()).toBeUndefined();
     expect(onSession).not.toHaveBeenCalled();
@@ -234,7 +261,7 @@ describe("completeRedirectLogin — WebID enforcement (invariant a) + seeding (i
   it("throws (no replay) when there is no persisted record to complete", async () => {
     const provider = newProvider();
     await expect(
-      provider.completeRedirectLogin("https://app.example/?code=auth-code&state=state-xyz"),
+      provider.completeRedirectLogin(RETURN),
     ).rejects.toThrow(/no pending redirect login/i);
   });
 });
@@ -269,7 +296,7 @@ describe("completeRedirectLogin — persisted client-registration round-trip (Me
     expect(flow.client.token_endpoint_auth_method).toBe("none");
     expect(flow.client.client_secret).toBeUndefined();
 
-    await provider.completeRedirectLogin("https://app.example/?code=auth-code&state=state-xyz");
+    await provider.completeRedirectLogin(RETURN);
 
     // The client handed to the token exchange is the SAME public client.
     const client = vi.mocked(oauth.authorizationCodeGrantRequest).mock.calls[0][1];
@@ -311,7 +338,7 @@ describe("completeRedirectLogin — persisted client-registration round-trip (Me
     expect(flow.client.require_auth_time).toBe(true);
 
     const result = await provider.completeRedirectLogin(
-      "https://app.example/?code=auth-code&state=state-xyz",
+      RETURN,
     );
     expect(result.webId).toBe(ALICE);
 
@@ -353,7 +380,7 @@ describe("completeRedirectLogin — persisted client-registration round-trip (Me
     expect(flow.client.client_secret).toBe("s3cr3t-no-method");
     expect(flow.client.token_endpoint_auth_method).toBeUndefined();
 
-    await provider.completeRedirectLogin("https://app.example/?code=auth-code&state=state-xyz");
+    await provider.completeRedirectLogin(RETURN);
 
     const client = vi.mocked(oauth.authorizationCodeGrantRequest).mock.calls[0][1];
     expect(client.token_endpoint_auth_method).toBe("client_secret_basic");
@@ -383,7 +410,7 @@ describe("completeRedirectLogin — persisted client-registration round-trip (Me
     expect(store.has("solid-issues.autologin.flow")).toBe(true);
 
     await expect(
-      provider.completeRedirectLogin("https://app.example/?code=auth-code&state=state-xyz"),
+      provider.completeRedirectLogin(RETURN),
     ).rejects.toThrow(/unsupported token-endpoint authentication method/i);
 
     // No token exchange attempted, no session published, record cleared (no replay).
@@ -403,7 +430,7 @@ describe("completeRedirectLogin — persisted client-registration round-trip (Me
     delete flow.client.client_secret;
     store.set("solid-issues.autologin.flow", JSON.stringify(flow));
 
-    await provider.completeRedirectLogin("https://app.example/?code=auth-code&state=state-xyz");
+    await provider.completeRedirectLogin(RETURN);
 
     const client = vi.mocked(oauth.authorizationCodeGrantRequest).mock.calls[0][1];
     expect(client.token_endpoint_auth_method).toBe("none");

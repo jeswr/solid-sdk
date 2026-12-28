@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import {
   Command,
+  CommandCount,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -234,4 +235,33 @@ it("a closed Select never makes another layer's hidden content inert", async () 
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(document.querySelectorAll("[inert]")).toHaveLength(0);
   hidden.remove();
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("the command input always names the chosen row, and the count of matches is announced", async () => {
+  render(
+    <Command label="Find an action">
+      <CommandInput aria-label="Find an action" />
+      <CommandCount />
+      <CommandList>
+        <CommandItem>Calendar</CommandItem>
+        <CommandItem>Drive</CommandItem>
+        <CommandItem>Recipes</CommandItem>
+      </CommandList>
+    </Command>,
+  );
+  const input = screen.getByRole("combobox");
+  const named = () => document.getElementById(input.getAttribute("aria-activedescendant") ?? "");
+  const chosen = () => document.querySelector('[cmdk-item][aria-selected="true"]');
+  await waitFor(() => expect(named()?.textContent).toBe("Calendar"));
+  expect(screen.getByRole("status").textContent).toBe("");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  await waitFor(() => expect(named()?.textContent).toBe("Drive"));
+  expect(named()).toBe(chosen());
+  fireEvent.change(input, { target: { value: "reci" } });
+  await waitFor(() => expect(named()?.textContent).toBe("Recipes"));
+  expect(screen.getByRole("status").textContent).toBe("1 result");
+  fireEvent.change(input, { target: { value: "nothing like it" } });
+  await waitFor(() => expect(input.hasAttribute("aria-activedescendant")).toBe(false));
+  expect(screen.getByRole("status").textContent).toMatch(/^(0 results|No results)/);
 });

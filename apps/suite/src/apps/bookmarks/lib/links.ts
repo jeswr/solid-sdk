@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { httpIriOrUndefined } from "@jeswr/solid-bookmark";
+import { type BookmarkData, httpIriOrUndefined } from "@jeswr/solid-bookmark";
 import type { BookmarkItem } from "./library";
 
 const bareHost = /^[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)*\.\p{L}{2,}(:\d+)?([/?#]\S*)?$/u;
@@ -21,6 +21,21 @@ export function parseQuickAdd(
   if (rest.some((word) => !/^#./.test(word))) return undefined;
   const url = httpIriOrUndefined(!strict && bareHost.test(link) ? `https://${link}` : link);
   return url ? { url, tags: rest.map((word) => word.slice(1)) } : undefined;
+}
+
+/**
+ * What another page or app hands over: a link, or words with a link in them, as many phone apps
+ * share. The words are kept when there is no link, for the person to see.
+ */
+export function sharedLink(text: string): string {
+  if (parseQuickAdd(text)) return text;
+  return text.match(/https?:\/\/\S+/i)?.[0].replace(/[)\]}>.,;:!?"'”’]+$/, "") ?? text;
+}
+
+/** A bookmark for the browser's own bar: pressed on any page, it opens Bookmarks with its link. The
+ * part after `#` never leaves the browser, so no server learns what is being saved. */
+export function saveButtonCode(origin: string): string {
+  return `javascript:(()=>{const p=new URLSearchParams({add:location.href,title:document.title,note:String(getSelection()).slice(0,2000)});open("${origin}/bookmarks#"+p,"_blank","noopener")})()`;
 }
 
 /** Route names that say nothing about the page. */
@@ -65,6 +80,35 @@ export function linkKey(url: string): string {
 export function findSaved(items: readonly BookmarkItem[], url: string): BookmarkItem | undefined {
   const wanted = linkKey(url);
   return items.find((item) => linkKey(item.data.url) === wanted);
+}
+
+/**
+ * What an import would add. One link in several folders becomes one bookmark with the tags of
+ * all of them; a link that is saved already is left as it is.
+ */
+export function newBookmarks(
+  imported: readonly BookmarkData[],
+  saved: readonly BookmarkItem[],
+): { fresh: BookmarkData[]; repeated: number; already: number } {
+  const known = new Set(saved.map((item) => linkKey(item.data.url)));
+  const fresh = new Map<string, BookmarkData>();
+  let repeated = 0;
+  let already = 0;
+  for (const data of imported) {
+    const key = linkKey(data.url);
+    const before = fresh.get(key);
+    if (known.has(key)) already++;
+    else if (!before) fresh.set(key, data);
+    else {
+      repeated++;
+      fresh.set(key, {
+        ...data,
+        ...before,
+        tags: [...new Set([...(before.tags ?? []), ...(data.tags ?? [])])].sort(),
+      });
+    }
+  }
+  return { fresh: [...fresh.values()], repeated, already };
 }
 
 /** Twelve of the suite's app colours, about 30 degrees apart so no two look like the same site. */

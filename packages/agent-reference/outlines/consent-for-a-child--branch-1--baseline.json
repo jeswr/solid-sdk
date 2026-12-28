@@ -95,14 +95,6 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "fail",
-      "reason": "approval-required"
-    },
-    {
-      "agent": "receiver-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "authority",
       "verdict": "ask-principal",
       "reason": "approval-required"
     },

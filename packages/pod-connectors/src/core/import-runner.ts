@@ -19,7 +19,11 @@ import { RunBudget, type RunLimits, stricterLimits } from "./budget.js";
 import { connectorStorageId } from "./container.js";
 import { IntegrationSyncError, PrivateDestinationError } from "./errors.js";
 import { fixtureFetch } from "./fixture-fetch.js";
-import { createImportSession, type StoredRecordOptions } from "./import-session.js";
+import {
+  createImportSession,
+  type RecordCounts,
+  type StoredRecordOptions,
+} from "./import-session.js";
 import { scopeList } from "./oauth.js";
 import { rehearsalWriter } from "./sample-data.js";
 import { budgetedFetch } from "./source-budget.js";
@@ -92,6 +96,8 @@ export interface ImportReport {
   counts?: ConnectorRunCounts;
   mode: ImportMode;
   written: WrittenDoc[];
+  /** What happened to the records a person would count: a film, a trip, a message. */
+  records?: RecordCounts;
   /** Distinct category ids that received data (for the success screen). */
   categories: string[];
   /** Cursor to persist for the next incremental import, if any. */
@@ -243,6 +249,7 @@ async function run(opts: RunImportOptions): Promise<ImportReport> {
       adapterId: id,
       mode,
       written: session.written,
+      records: session.records(),
       categories: [...new Set(session.written.map((w) => w.category))],
       cursor: state.cursor,
       skipped: outcome.skipped,

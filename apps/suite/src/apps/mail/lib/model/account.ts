@@ -22,7 +22,7 @@ function account(dataset: DatasetCore, root: string) {
   return new MailAccount(`${accountDocument(root)}#it`, dataset, DataFactory);
 }
 export async function readOwnerAddresses(store: MailStore, root: string): Promise<string[]> {
-  const loaded = await store.load(accountDocument(root), true);
+  const loaded = await store.recall(accountDocument(root), true);
   return [...account(loaded.mailbox, root).emails].sort();
 }
 function cleaned(addresses: readonly string[]): string[] {

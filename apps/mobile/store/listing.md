@@ -82,5 +82,5 @@ Solid Suite reads and writes a person's own Solid pod, so it needs an account wi
 
 Accounts belong to the provider, not to this app. Settings > Account links to the provider's own page for deleting one.
 
-The camera and microphone are used only when you choose "Take Photo or Video" in the system file picker. Push notifications are off until you turn them on in Settings.
+The camera and microphone are used only when you choose "Take Photo or Video" in the system file picker, or scan a card in Wallet. A scanned picture is read on your device and not kept. Push notifications are off until you turn them on in Settings.
 ```

@@ -22,6 +22,18 @@ export class JournalPrivacyError extends Error {
     super(message, options);
   }
 }
+/** A new photo that others may be able to see, and that could not be taken out of the pod again. */
+export class JournalPhotoLeftError extends JournalPrivacyError {
+  constructor(
+    readonly url: string,
+    options?: ErrorOptions,
+  ) {
+    super(
+      `A photo was uploaded, but we couldn't confirm that only you can see it, and couldn't delete it. It is still in your pod, and other people may be able to see it. Delete it in Drive: ${url}`,
+      options,
+    );
+  }
+}
 function explainPartialScope(error: unknown): never {
   if (isRoleError(error) && error.code === "partial-scope")
     throw new JournalPrivacyError(

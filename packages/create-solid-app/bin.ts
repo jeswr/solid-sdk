@@ -21,6 +21,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_DATA_MODEL, dataModelKeys, findDataModel } from "./src/data-models.ts";
 import { scaffold } from "./src/scaffold.ts";
@@ -192,6 +193,14 @@ async function main(): Promise<void> {
       process.stderr.write("✗ npm install failed — fix the error above and re-run.\n");
       process.exit(1);
     }
+    // `npm install` rewrites the git+https dependencies in package-lock.json to SSH, which
+    // the app's own `npm run lint` rejects. Put them back, so a new app starts clean.
+    const lockfile = spawnSync(
+      process.execPath,
+      [join("scripts", "check-lockfile-transport.mjs"), "--fix"],
+      { cwd: result.targetDir, encoding: "utf8" },
+    );
+    if (lockfile.status !== 0) process.stderr.write(lockfile.stderr);
     process.stdout.write("✔ Installed dependencies\n");
   } else {
     process.stdout.write("• Skipped install (--no-install)\n");
@@ -233,11 +242,13 @@ async function main(): Promise<void> {
   }
 
   process.stdout.write(`\n  Next:\n    cd ${appName}\n`);
-  if (!args.install) process.stdout.write("    npm install\n");
+  if (!args.install) process.stdout.write("    npm ci\n");
   process.stdout.write(
     "    npm run dev          # boots local pod (seeded) + app, prints logins\n",
   );
-  process.stdout.write("\n  Then open http://localhost:3200 and log in with the printed WebID.\n");
+  process.stdout.write(
+    "\n  Then open http://localhost:3200, enter a printed WebID, and sign in with its\n  printed email and password.\n",
+  );
 }
 
 // Run only when invoked as the CLI entry point (not when imported by a test for `parseArgs`).

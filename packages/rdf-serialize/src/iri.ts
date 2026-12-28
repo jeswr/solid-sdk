@@ -84,6 +84,14 @@ function hasEdgeControlOrSpace(value: string): boolean {
 }
 
 /**
+ * Does the string hold half of a surrogate pair? Such a string is not Unicode text: it has no
+ * UTF-8 form, no percent-encoding, and `serialize` refuses it in an IRI.
+ */
+function hasLoneSurrogate(value: string): boolean {
+  return /[\uD800-\uDFFF]/u.test(value);
+}
+
+/**
  * Purely LEXICAL percent-encoder of the full Turtle `IRIREF`-forbidden set: the
  * entire C0 control range U+0000–U+001F, SPACE (U+0020), and `< > " { } | ^ `
  * (backtick) and `\` (backslash).
@@ -126,7 +134,8 @@ export function escapeIri(value: string): string {
  * In this exact order:
  *  1. return `undefined` if `value` is not a string;
  *  2. return `undefined` if the RAW value has a leading OR trailing C0 control
- *     (charCode ≤ 0x1F) or SPACE (0x20) — a stripped-by-the-parser hostile form;
+ *     (charCode ≤ 0x1F) or SPACE (0x20) — a stripped-by-the-parser hostile form —
+ *     or holds half of a surrogate pair, which no document can carry;
  *  3. escape FIRST (`escapeIri`), so an embedded tab / newline / carriage-return
  *     / backslash becomes `%XX` and the WHATWG URL parser can neither strip it
  *     nor reinterpret it (a backslash is NOT silently turned into `/`);
@@ -159,7 +168,7 @@ export function safeHttpIri(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
-  if (hasEdgeControlOrSpace(value)) {
+  if (hasEdgeControlOrSpace(value) || hasLoneSurrogate(value)) {
     return undefined;
   }
   const escaped = escapeIri(value);
@@ -182,7 +191,7 @@ export function safeHttpIri(value: unknown): string | undefined {
 
 /**
  * The SCHEME-AGNOSTIC sibling of {@link safeHttpIri}: same escape-first +
- * leading/trailing-C0/space rejection, but it accepts ANY absolute `scheme:`
+ * leading/trailing-C0/space and lone-surrogate rejection, but it accepts ANY absolute `scheme:`
  * IRI — `urn:`, `did:`, `mailto:`, `http:`, … — rather than only http(s), and
  * does NOT require an authority (so authority-less schemes like `urn:` / `did:`
  * are accepted, not rejected).
@@ -205,7 +214,7 @@ export function safeIri(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
-  if (hasEdgeControlOrSpace(value)) {
+  if (hasEdgeControlOrSpace(value) || hasLoneSurrogate(value)) {
     return undefined;
   }
   const escaped = escapeIri(value);
@@ -222,8 +231,8 @@ export function safeIri(value: unknown): string | undefined {
 /**
  * A lexical SAFETY PREDICATE (NOT a canonical-equality check): `true` iff
  * `value` is a string, an absolute `http:`/`https:` URL, and contains NO raw
- * Turtle `IRIREF`-forbidden character (so it can be serialised inside `<…>`
- * without injecting).
+ * Turtle `IRIREF`-forbidden character or lone surrogate (so it can be serialised
+ * inside `<…>` without injecting).
  *
  * Like `value === safeHttpIri(value)`, this accepts safe lexical spellings:
  * a missing trailing slash, an upper-case host, or an explicit default port.
@@ -247,7 +256,7 @@ export function isHttpIri(value: unknown): value is string {
   if (typeof value !== "string") {
     return false;
   }
-  if (containsForbidden(value)) {
+  if (containsForbidden(value) || hasLoneSurrogate(value)) {
     return false;
   }
   let url: URL;

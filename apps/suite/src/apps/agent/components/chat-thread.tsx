@@ -1,23 +1,32 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Account, ActionProposal, ConversationTurn } from "@jeswr/agent-model";
-import { Button } from "@jeswr/suite-ui";
-import { ArrowDown } from "lucide-react";
+import { Button, IconButton, toast } from "@jeswr/suite-ui";
+import { ArrowDown, Copy, Pencil } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { additionFor } from "../lib/additions";
+import { canAnswerAgain } from "../lib/another-answer";
 import { type Outlook, proposalSentence } from "../lib/approval-details";
+import { messageFiles } from "../lib/attachments";
 import type { PendingTurn } from "../lib/chat-work";
+import { plainText } from "../lib/chips";
+import type { AgentClient } from "../lib/client";
 import { formatDay, formatTime, formatWhen } from "../lib/format";
 import type { StagedMemory } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
 import type { ProposalProgress } from "../lib/proposal-state";
+import type { AnswerProgress } from "../lib/readers";
+import type { Repeat } from "../lib/repeats";
 import type { Lookup } from "../lib/use-requests";
+import { AnotherAnswer, ReadAloud } from "./answer-actions";
+import { MessageFiles } from "./chat-files";
 import { ProposalCard } from "./chat-proposal";
 import { MessageText } from "./chat-text";
 import { type InlineMemoryState, MemoryInlineCard } from "./memories";
+import { RepeatQuestion } from "./repeat-question";
 
 /** Loaded when it is needed: it brings what writes to Tasks and Calendar. */
 const AdditionCard = dynamic(() => import("./chat-addition").then((module) => module.AdditionCard));
@@ -49,6 +58,16 @@ function answered(turns: readonly ConversationTurn[], index: number): Conversati
   return before.slice(before.findLastIndex((turn) => turn.role === "agent") + 1);
 }
 
+const REFUSED = {
+  full: "Your pod is full, so this wasn't sent. Make some room in it, then try again.",
+  large: "Your pod doesn't take files this large. Edit the message to leave one out.",
+};
+const DOING = {
+  looking: "Looking through your pod",
+  remembering: "Checking what it remembers",
+  proposing: "Preparing something for you to approve",
+  writing: "Writing",
+};
 /** How close to the end still counts as reading the newest message, in pixels. */
 const NEAR_END = 96;
 
@@ -57,24 +76,41 @@ export function Thread({
   pending,
   requests,
   session,
+  client,
   now,
+  at,
   waiting,
+  progress,
   notice,
   retry,
   discard,
+  again,
+  ask,
+  repeats,
 }: {
   /** Oldest first. */
   turns: ConversationTurn[];
   pending: readonly PendingTurn[];
   requests: ThreadRequests;
   session: PodSession;
+  client: AgentClient;
   now: number;
+  /** The number of the message to open at, when it was looked for. */
+  at?: string | undefined;
   /** The agent is running and owes an answer. */
   waiting: boolean;
+  /** What it is doing meanwhile, when it says so. */
+  progress?: AnswerProgress | undefined;
   /** Why no answer is coming for now, if that is so. */
   notice: ReactNode;
   retry(turn: PendingTurn): void;
   discard(turn: PendingTurn): void;
+  /** Put a sent message back in the box, to change it and ask again. */
+  again(turn: ConversationTurn): void;
+  /** Send words that the owner chose from a menu. */
+  ask(words: string): void;
+  /** The questions that the agent answers again at a set time. */
+  repeats: readonly Repeat[];
 }) {
   const storage = session.storageUrl;
   const box = useRef<HTMLDivElement>(null);
@@ -83,6 +119,11 @@ export function Thread({
   const follow = useRef(true);
   const [behind, setBehind] = useState(false);
   const newest = turns.at(-1);
+  const writing = waiting && !notice && progress?.text;
+  const readAlong = useRef(false);
+  useEffect(() => {
+    if (writing) readAlong.current = true;
+  }, [writing]);
   const toEnd = () => {
     follow.current = true;
     setBehind(false);
@@ -95,6 +136,13 @@ export function Thread({
     if (sent) toEnd();
   }, [sent]);
   const opened = useRef(false);
+  const target = at && turns.find(({ id }) => resourceSlug(id) === at)?.id;
+  useLayoutEffect(() => {
+    const row = target && box.current?.querySelector<HTMLElement>("[data-found]");
+    if (!row || !box.current) return;
+    follow.current = false;
+    box.current.scrollTop = row.offsetTop - box.current.clientHeight / 3;
+  }, [target]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs for each message that arrives
   useLayoutEffect(() => {
     const arrived = opened.current;
@@ -103,14 +151,16 @@ export function Thread({
       toEnd();
       const rows = box.current?.querySelectorAll<HTMLElement>(".agent-turns [data-role]");
       const row = rows?.[rows.length - 1];
-      // An answer longer than the screen is read from its start.
-      if (arrived && newest?.role === "agent" && box.current && row) {
+      // An answer longer than the screen is read from its start, unless it was read on the way.
+      const read = readAlong.current;
+      readAlong.current = false;
+      if (arrived && !read && newest?.role === "agent" && box.current && row) {
         if (row.offsetHeight > box.current.clientHeight - NEAR_END) {
           follow.current = false;
           box.current.scrollTop = row.offsetTop - 12;
         }
       }
-    } else if (newest?.role === "agent") setBehind(true);
+    } else if (arrived && newest?.role === "agent") setBehind(true);
   }, [newest?.id]);
   // Request cards fill in after their message, and the phone's keyboard shrinks the box.
   useEffect(() => {
@@ -150,67 +200,114 @@ export function Thread({
       >
         <div ref={content} className="agent-chat-content" role="log" aria-label="Conversation">
           <ol className="agent-turns">
-            {turns.map((turn, index) => (
-              <Fragment key={turn.id}>
-                {separator(turn.createdAt)}
-                <li data-role={turn.role}>
-                  <span className="sr-only">{turn.role === "owner" ? "You" : "Agent"}</span>
-                  <MessageText text={turn.text} storage={storage} />
-                  {[...new Set(turn.refersToProposal)].map((ref) => {
-                    // The card stands where the request was made. Later messages only mention it.
-                    const first = turn.role === "agent" && !introduced.has(ref);
-                    if (turn.role === "agent") introduced.add(ref);
-                    return (
-                      <Reference key={ref} id={ref} card={first} turn={turn} requests={requests} />
-                    );
-                  })}
-                  {/* The card stands under the answer to the message that asked for it. */}
-                  {turn.role === "agent" &&
-                    answered(turns, index)
-                      .flatMap(({ id }) => requests.memories(id))
-                      .map(({ stored, state, decide }) => (
-                        <MemoryInlineCard
-                          key={stored.terms.target}
-                          stored={stored}
-                          state={state}
-                          outlook={requests.outlook}
-                          busy={requests.busy}
-                          decide={decide}
-                        />
-                      ))}
-                  {/* The demo agent can't write to Tasks or Calendar, so the owner adds these. */}
-                  {session.mode === "demo" &&
-                    turn.role === "agent" &&
-                    answered(turns, index).map((asked) => {
-                      const addition = additionFor(asked);
+            {turns.map((turn, index) => {
+              const files = turn.role === "owner" ? messageFiles(turn) : [];
+              return (
+                <Fragment key={turn.id}>
+                  {separator(turn.createdAt)}
+                  <li data-role={turn.role} data-found={turn.id === target || undefined}>
+                    <span className="sr-only">{turn.role === "owner" ? "You" : "Agent"}</span>
+                    {files.length > 0 && <MessageFiles client={client} files={files} />}
+                    {turn.text.trim() && <MessageText text={turn.text} storage={storage} />}
+                    {[...new Set(turn.refersToProposal)].map((ref) => {
+                      // The card stands where the request was made. Later messages only mention it.
+                      const first = turn.role === "agent" && !introduced.has(ref);
+                      if (turn.role === "agent") introduced.add(ref);
                       return (
-                        addition && (
-                          <AdditionCard
-                            key={asked.id}
-                            turn={asked}
-                            addition={addition}
-                            session={session}
-                          />
-                        )
+                        <Reference
+                          key={ref}
+                          id={ref}
+                          card={first}
+                          turn={turn}
+                          requests={requests}
+                        />
                       );
                     })}
-                  <time dateTime={turn.createdAt} title={formatWhen(turn.createdAt, now)}>
-                    {formatTime(turn.createdAt)}
-                  </time>
-                </li>
-              </Fragment>
-            ))}
+                    {/* The card stands under the answer to the message that asked for it. */}
+                    {turn.role === "agent" &&
+                      answered(turns, index)
+                        .flatMap(({ id }) => requests.memories(id))
+                        .map(({ stored, state, decide }) => (
+                          <MemoryInlineCard
+                            key={stored.terms.target}
+                            stored={stored}
+                            state={state}
+                            outlook={requests.outlook}
+                            busy={requests.busy}
+                            decide={decide}
+                          />
+                        ))}
+                    {/* The demo agent can't write to Tasks or Calendar, so the owner adds these. */}
+                    {session.mode === "demo" &&
+                      turn.role === "agent" &&
+                      answered(turns, index).map((asked) => {
+                        const addition = !asked.attachments?.length && additionFor(asked);
+                        return (
+                          addition && (
+                            <AdditionCard
+                              key={asked.id}
+                              turn={asked}
+                              addition={addition}
+                              session={session}
+                            />
+                          )
+                        );
+                      })}
+                    <div className="agent-turn-foot">
+                      <time dateTime={turn.createdAt} title={formatWhen(turn.createdAt, now)}>
+                        {formatTime(turn.createdAt)}
+                      </time>
+                      {turn.role === "owner" && (
+                        <IconButton
+                          variant="ghost"
+                          size="icon-sm"
+                          label="Edit and send again"
+                          onClick={() => again(turn)}
+                        >
+                          <Pencil size={14} aria-hidden="true" />
+                        </IconButton>
+                      )}
+                      {turn.role === "owner" && <RepeatQuestion turn={turn} repeats={repeats} />}
+                      {turn.text.trim() && (
+                        <IconButton
+                          variant="ghost"
+                          size="icon-sm"
+                          label="Copy message"
+                          onClick={() =>
+                            void navigator.clipboard.writeText(plainText(turn.text)).then(
+                              () => toast.success("Message copied"),
+                              () =>
+                                toast.error("The message couldn't be copied. Select it instead."),
+                            )
+                          }
+                        >
+                          <Copy size={14} aria-hidden="true" />
+                        </IconButton>
+                      )}
+                      {turn.role === "agent" && turn.text.trim() && (
+                        <ReadAloud message={turn.id} text={turn.text} />
+                      )}
+                      {turn === newest && !pending.length && canAnswerAgain(turns) && (
+                        <AnotherAnswer ask={ask} />
+                      )}
+                    </div>
+                  </li>
+                </Fragment>
+              );
+            })}
             {pending.map((turn) => (
               <Fragment key={turn.key}>
                 {separator(turn.at)}
                 <li data-role="owner" data-pending={turn.failed ? "failed" : "saving"}>
                   <span className="sr-only">You</span>
-                  <MessageText text={turn.text} storage={storage} />
+                  {turn.files && <MessageFiles client={client} files={turn.files} />}
+                  {turn.text.trim() && <MessageText text={turn.text} storage={storage} />}
                   {turn.failed ? (
                     <div role="alert" className="agent-chat-failed">
                       <p>
-                        This may not have been sent. Check your connection and try again. Trying
-                        again won't send it twice.
+                        {turn.refused
+                          ? REFUSED[turn.refused]
+                          : "This may not have been sent. Check your connection and try again. Trying again won't send it twice."}
                       </p>
                       <Button size="sm" variant="outline" onClick={() => retry(turn)}>
                         Try again
@@ -225,12 +322,25 @@ export function Thread({
                 </li>
               </Fragment>
             ))}
+            {writing && (
+              // The log reads out the whole answer once it is there, and not each new word of it.
+              <li data-role="agent" data-writing aria-live="off">
+                <span className="sr-only">Agent</span>
+                <MessageText text={writing} storage={storage} />
+              </li>
+            )}
           </ol>
           {waiting && !notice && (
-            <p role="status" aria-label="Your agent is thinking" className="agent-typing">
+            <p
+              role="status"
+              aria-label={progress ? DOING[progress.step] : "Your agent is thinking"}
+              className="agent-typing"
+              data-writing={writing ? true : undefined}
+            >
               <span aria-hidden="true" />
               <span aria-hidden="true" />
               <span aria-hidden="true" />
+              {progress && !writing && <small aria-hidden="true">{DOING[progress.step]}</small>}
             </p>
           )}
           {notice}

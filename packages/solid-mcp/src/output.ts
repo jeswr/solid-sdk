@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 /** The sole projection from caller-authorized PodPort data to public pod output. */
 import { isContainerUrl } from "@jeswr/guarded-fetch";
+import { PrivateWriteError } from "@jeswr/pkg-memory";
 import {
   LiteralFrom,
   NamedNodeAs,
@@ -10,10 +11,10 @@ import {
   SetFrom,
   TermWrapper,
 } from "@rdfjs/wrapper";
-import { ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { podScopedUrlOrUndefined, requirePodScopedUrl, requirePodScopedWriteUrl } from "./auth.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
+import { listedContainer } from "./container-listing.js";
 import { requireContainerCreationBody } from "./container-mutation.js";
 import { MAX_CONTENT_BYTES, mediaType, RDF_MEDIA_TYPES, resourceTitle } from "./content.js";
 import {
@@ -154,6 +155,8 @@ export class PodOutput {
       if (podReadMode() !== "fetch-complete" && result.body.byteLength > cap)
         throw new Error("Resource exceeds the bounded read limit.");
       const finalUrl = this.target(result.url ?? target);
+      if (options?.redirect === "error" && finalUrl !== target)
+        throw new Error("Refusing a resource redirect");
       let output = result;
       // A redirect/alias is a separate resource, subject to the same purpose check.
       if (!isFetchPodRead(this.pod.read) && documentUrl(finalUrl) !== documentUrl(target)) {
@@ -180,7 +183,7 @@ export class PodOutput {
             mediaType(output.contentType),
             finalUrl,
           );
-          const identity = this.containerIdentity(dataset);
+          const identity = listedContainer(dataset, finalUrl);
           if (identity) this.target(identity);
         } catch (error) {
           if (isWithheld(error)) throw error;
@@ -289,8 +292,11 @@ export class PodOutput {
           this.pod.webId.split("#")[0] as string,
         );
         if (!discovered && profile) protectedUrls.push(profile);
-        for (const target of [...protectedUrls]) {
-          const metadata = await this.pod.head?.(target);
+        // Asked together, as in governingAuxiliaries: any failure still denies the mutation.
+        const answers = await Promise.all(
+          [...new Set(protectedUrls)].map(async (target) => this.pod.head?.(target)),
+        );
+        for (const metadata of answers) {
           if (metadata?.aclError) throw new Error(PERSONAL_DATA_DENIED);
           // Protect every governing association (WAC ACL, ACP ACRs, describedby, linkset).
           const auxiliaries = metadata?.auxiliaryResources ?? [
@@ -328,7 +334,13 @@ export class PodOutput {
     return places.health;
   }
 
-  async write(url: string, body: Uint8Array, contentType: string, cond: PodConditions) {
+  async write(
+    url: string,
+    body: Uint8Array,
+    contentType: string,
+    cond: PodConditions,
+    guard?: (send: () => Promise<{ etag?: string }>) => Promise<{ etag?: string }>,
+  ) {
     return this.mutate(url, async (target) => {
       if (!this.personal) {
         const metadata = await this.mutationMetadata(target);
@@ -338,7 +350,8 @@ export class PodOutput {
         await requireContainerCreationBody(target, body, contentType);
       }
       try {
-        return await this.pod.write(target, body, contentType, cond);
+        const send = () => this.pod.write(target, body, contentType, cond);
+        return await (guard ? guard(send) : send());
       } finally {
         noteRegistrationWrite();
       }
@@ -384,8 +397,11 @@ export class PodOutput {
         const parent = new URL(new URL(target).pathname.endsWith("/") ? "../" : ".", target).href;
         if (!this.pod.head) throw new Error();
         // Use the current port and data-access context, including decorators.
-        const metadata = await this.pod.head?.(target);
-        const parentMetadata = await this.pod.head?.(this.target(parent));
+        const { pod } = this;
+        const [metadata, parentMetadata] = await Promise.all([
+          pod.head?.(target),
+          pod.head?.(this.target(parent)),
+        ]);
         if (!metadata || !parentMetadata) throw new Error();
         requireDataMutationMetadata(target, metadata);
         requireDataMutationMetadata(target, parentMetadata);
@@ -426,15 +442,6 @@ export class PodOutput {
     return dataset;
   }
 
-  /** Recognize containers before interpreting or returning any server-rendered body. */
-  private containerIdentity(dataset: Store): string | undefined {
-    const typed = new ContainerDataset(dataset, DataFactory).container;
-    const membership = dataset
-      .getSubjects(DataFactory.namedNode(`${LDP}contains`), null, null)
-      .find((subject) => subject.termType === "NamedNode");
-    return typed?.id ?? membership?.value;
-  }
-
   async containerRdf(
     url: string,
     read: PodReadResult,
@@ -443,7 +450,8 @@ export class PodOutput {
     return withPodReadLimits(async () => {
       this.target(url);
       const finalUrl = this.target(read.url ?? url);
-      const identity = dataset && this.containerIdentity(dataset);
+      // Recognize containers before interpreting or returning any server-rendered body.
+      const identity = dataset && listedContainer(dataset, finalUrl);
       const containerAddress = (address: string) =>
         isContainerUrl(address) ||
         new URL(address).pathname === new URL(this.pod.root).pathname.slice(0, -1);
@@ -571,6 +579,14 @@ export async function withholdRegistered(
 }
 
 /** Fixed setup diagnostics. They name configuration and fixed pod paths, never values. */
+export const MEMORY_LOCK_UNCONFIRMED =
+  "The pod did not confirm ownership of the memory write lock. Check the lock before trying again.";
+export const MEMORY_LOCK_BUSY =
+  "The memory write lock is in use. Wait before trying again. If this continues, ask the pod owner to check the lock.";
+export const MEMORY_LOCK_RELEASE_UNCONFIRMED =
+  "Your memory change was saved, but the pod did not confirm release of the memory write lock. Do not repeat this change. Check the lock before saving more.";
+export const MEMORY_REMOVAL_UNCONFIRMED =
+  "The pod did not confirm that the memory was removed. Check the memory before trying again.";
 export const CLIENT_IRI_REQUIRED =
   "Personal tools require a configured client IRI: set SOLID_MCP_CLIENT_IRI (or config clientIri) for the stdio CLI, or clientInfo.clientId when embedding the server";
 export const POLICY_MISSING =
@@ -598,6 +614,7 @@ function chatRepairPendingMessage(error: unknown): string | undefined {
 
 /** Public diagnostics are fixed strings: backend errors may contain rejected values. */
 export function podOutputError(error: unknown): Error {
+  if (error instanceof PrivateWriteError) return new PrivateWriteError(error.removed);
   // Composed for the assistant by the everyday tools, never from a backend error.
   if (error instanceof EverydayToolError) return error;
   const repair = chatRepairPendingMessage(error);
@@ -609,6 +626,15 @@ export function podOutputError(error: unknown): Error {
     return new Error(message);
   if (message === "Audit protection unavailable") return new Error(message);
   if (message === "Memory protection unavailable") return new Error(message);
+  if (
+    [
+      MEMORY_LOCK_UNCONFIRMED,
+      MEMORY_LOCK_BUSY,
+      MEMORY_LOCK_RELEASE_UNCONFIRMED,
+      MEMORY_REMOVAL_UNCONFIRMED,
+    ].includes(message)
+  )
+    return new Error(message);
   if (message === "Chat protection unavailable") return new Error(message);
   if (
     [

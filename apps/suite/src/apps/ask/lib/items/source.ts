@@ -19,6 +19,8 @@ export interface PodOwner {
   storageUrl: string;
   webId: string;
   name: string;
+  /** The document that the WebID names, wherever it is. */
+  profile?: DatasetCore;
 }
 
 /** A folder, or one file, that the owner's Type Index names as the place for one class of thing. */

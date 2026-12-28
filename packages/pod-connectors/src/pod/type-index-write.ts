@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Type-Index write path — make sure a set of `(forClass, container)` pairs is
  * registered, bootstrapping a private index when the profile has none (CSS
@@ -49,6 +50,26 @@ export interface EnsureRegistrationsResult {
   bootstrapped: boolean;
 }
 
+interface EnsureRegistrationsOptions {
+  webId: string;
+  /** Host-resolved document URL; legacy direct callers default to the WebID document. */
+  profileDocumentUrl?: string;
+  podRoot: string;
+  registrations: DesiredRegistration[];
+  fetchImpl?: typeof fetch;
+  /** Storage-backed registration reuses the same document selection and validation. */
+  storageFor?: (url: string) => StorageClient;
+  signal?: AbortSignal;
+  finishMutations?: boolean;
+  guard?: MutationGuard;
+}
+
+/** How often registration starts again after somebody else changed the profile or the index. */
+const ATTEMPTS = 5;
+/** A conditional write refused because the document is no longer the one that was read. */
+const isStale = (error: unknown) =>
+  (error instanceof ResourceWriteError || error instanceof StorageError) && error.status === 412;
+
 const PREFIXES = { solid: "http://www.w3.org/ns/solid/terms#" };
 
 /**
@@ -83,20 +104,23 @@ export function validatedTypeIndexTarget(webId: string, profile: DatasetCore, po
  * Connector hosts supply the Pod transport explicitly. Only the profile document and
  * its selected index within an advertised storage (or `podRoot`, when the profile advertises
  * none) are accessible; redirects are refused.
+ *
+ * A profile or index that changes meanwhile (412) is read again, up to five times.
  */
-export async function ensureTypeRegistrations(opts: {
-  webId: string;
-  /** Host-resolved document URL; legacy direct callers default to the WebID document. */
-  profileDocumentUrl?: string;
-  podRoot: string;
-  registrations: DesiredRegistration[];
-  fetchImpl?: typeof fetch;
-  /** Storage-backed registration reuses the same document selection and validation. */
-  storageFor?: (url: string) => StorageClient;
-  signal?: AbortSignal;
-  finishMutations?: boolean;
-  guard?: MutationGuard;
-}): Promise<EnsureRegistrationsResult> {
+export async function ensureTypeRegistrations(
+  opts: EnsureRegistrationsOptions,
+): Promise<EnsureRegistrationsResult> {
+  for (let attempt = 1; ; attempt++)
+    try {
+      return await registerOnce(opts);
+    } catch (error) {
+      // The app that shows the import sets up the same profile and index, often in the same
+      // second. Start again from what is stored now; nothing is ever written over it.
+      if (!isStale(error) || attempt === ATTEMPTS) throw error;
+    }
+}
+
+async function registerOnce(opts: EnsureRegistrationsOptions): Promise<EnsureRegistrationsResult> {
   const { webId, podRoot, registrations } = opts;
   const profileDocument = documentUrl(opts.profileDocumentUrl ?? webId);
   const profileUrl = new URL(profileDocument);
@@ -232,7 +256,7 @@ async function createIndexDocument(
   } catch (e) {
     // 412 under If-None-Match:* = the document already exists (e.g. created
     // out-of-band but never linked) — that is fine, we link and reuse it.
-    if ((e instanceof ResourceWriteError || e instanceof StorageError) && e.status === 412) return;
+    if (isStale(e)) return;
     throw e;
   }
 }

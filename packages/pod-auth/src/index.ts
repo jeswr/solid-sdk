@@ -1,20 +1,22 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { type Identity as Claims, sameIssuer } from "@jeswr/reactive-authentication";
 import { createAgentAuth } from "./agent.js";
 import { storageDiscoveryOf } from "./boundary.js";
+import { abortable } from "./documents.js";
 import { ResourceGrantError } from "./grants.js";
 import {
   InjectedFetchError,
   InvalidInjectedResponseError,
   injectedFetchFailure,
 } from "./injected-fetch.js";
-import { StorageFailure } from "./kv.js";
+import { StorageFailure, UnlockRefusedError } from "./kv.js";
 import { accountMatches, extraResourceOrigins, secureUrl, validateOptions } from "./options.js";
-import { AmbiguousIssuerError, createProviders } from "./providers.js";
+import { AmbiguousIssuerError, createProviders, RevocationPendingError } from "./providers.js";
 import { decideSilentRestore } from "./session-restore.js";
 import { type LoginOwnership, OwnershipChangedError } from "./sessions.js";
 import type {
@@ -32,11 +34,14 @@ import type {
 export {
   InteractionRequiredError,
   IssuerNotAuthorizedError,
+  ProviderNotIdentifiedError,
   ReplayBodyTooLargeError,
+  UnboundTokenError,
 } from "@jeswr/reactive-authentication";
 export type { ResourceGrant, ResourceGrantRefusal } from "./grants.js";
 export { ResourceGrantError, withinResourceGrants } from "./grants.js";
 export type {
+  AboveStorage,
   AuthEvent,
   AuthEventType,
   AuthorizationRequestContext,
@@ -50,6 +55,7 @@ export type {
   KvStore,
   LoginHint,
   LoginOptions,
+  LogoutOptions,
   PodAuth,
   PodAuthOptions,
   RefreshTokenGrant,
@@ -62,7 +68,12 @@ export {
   InjectedFetchError,
   InvalidInjectedResponseError,
   OwnershipChangedError,
+  RevocationPendingError,
+  UnlockRefusedError,
 };
+
+/** How long {@link PodAuth.accessAboveStorage} waits for its answer. */
+const ABOVE_STORAGE_TIMEOUT_MS = 10_000;
 
 /** Snapshots and validates a login's observed ownership before any await. */
 function loginOwnership(options: LoginOptions | undefined, selected: LoginHint): LoginOwnership {
@@ -440,6 +451,10 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       restoring = shared;
       return join(shared);
     },
+    unlock: async () => {
+      lifetime.signal.throwIfAborted();
+      await providers.unlock();
+    },
     logout: (logoutOptions) => {
       if (lifetime.signal.aborted) return Promise.reject(lifetime.signal.reason);
       if (logoutOptions?.scope === "session" && options.sessionScope === undefined)
@@ -449,7 +464,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       current = null;
       durableSession = false;
       providers.boundary.clear();
-      const promise = providers.logout().finally(() => {
+      const promise = providers.logout(logoutOptions?.keepUnrevoked === true).finally(() => {
         observedFence = providers.fence.signal;
         current = null;
         emit("logout");
@@ -566,7 +581,10 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       // Transient activation is read before any await; it is what a consent click provides.
       const activation = (globalThis.navigator as { userActivation?: { isActive: boolean } })
         ?.userActivation;
-      if (activation !== undefined && !activation.isActive)
+      // An agreement the app kept stands for the click, for one exact resource and never a container.
+      const agreed =
+        grantOptions?.agreedBefore === true && typeof url === "string" && !url.endsWith("/");
+      if (!agreed && activation !== undefined && !activation.isActive)
         throw new ResourceGrantError("no-user-activation");
       lifetime.signal.throwIfAborted();
       const signal = AbortSignal.any([
@@ -595,12 +613,49 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
           !expired &&
           loggingOut === undefined &&
           !retiring,
+        agreed || grantOptions?.exact === true,
       );
     },
     revokeResource: (grant) =>
       providers.boundary.revoke(typeof grant === "string" ? grant : grant.root),
     grants: () => providers.boundary.grants(),
     isWithinGrantedScope: (url) => providers.boundary.withinGrants(url),
+    accessAboveStorage: async (storage, aboveOptions) => {
+      const abort = aboveOptions?.signal;
+      const signal = AbortSignal.any([
+        lifetime.signal,
+        AbortSignal.timeout(ABOVE_STORAGE_TIMEOUT_MS),
+        ...(abort === undefined ? [] : [abort]),
+      ]);
+      try {
+        return await abortable(signal, async () => {
+          const started = epoch;
+          // Durable reads detect a sign-out in another realm before its broadcast arrives.
+          await checkExpiry(started);
+          const account = await readIdentity();
+          if (account === null) return "unknown";
+          const generation = providers.fence.signal;
+          const assertSession = () => {
+            if (started !== epoch || !accountMatches(account, current))
+              throw new Error("Account session is unavailable");
+            generation.throwIfAborted();
+          };
+          assertSession();
+          const answer = await providers.accessAbove(
+            storage,
+            account,
+            assertSession,
+            AbortSignal.any([signal, generation]),
+          );
+          assertSession();
+          return answer;
+        });
+      } catch {
+        // No reason leaves this call: "unknown" is the only failure besides the caller's own abort.
+        abort?.throwIfAborted();
+        return "unknown";
+      }
+    },
     on: (event, handler) => {
       let handlers = listeners.get(event);
       if (!handlers) {

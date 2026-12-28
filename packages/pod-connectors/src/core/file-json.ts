@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2
 import { ChunkSlices } from "./chunk-slices.js";
+import { DamagedExportError } from "./errors.js";
 import type { ImportFile } from "./file-import.js";
 import { fileText } from "./file-stream.js";
 
@@ -118,15 +119,18 @@ class JsonReader {
       if (!quoted && /[\s\uFEFF{}[\],:"]/.test(char)) break;
       if (quoted) {
         if (unicode) {
-          if (!/[0-9a-fA-F]/.test(char)) throw new Error("Invalid JSON Unicode escape.");
+          if (!/[0-9a-fA-F]/.test(char))
+            throw new DamagedExportError("Invalid JSON Unicode escape.");
           unicode--;
         } else if (escaped) {
-          if (!'"\\/bfnrtu'.includes(char)) throw new Error("Invalid JSON string escape.");
+          if (!'"\\/bfnrtu'.includes(char))
+            throw new DamagedExportError("Invalid JSON string escape.");
           unicode = char === "u" ? 4 : 0;
           escaped = false;
         } else if (char === "\\") escaped = true;
         else if (char === '"') complete = true;
-        else if (char.charCodeAt(0) < 0x20) throw new Error("Invalid JSON string character.");
+        else if (char.charCodeAt(0) < 0x20)
+          throw new DamagedExportError("Invalid JSON string character.");
       }
       bytes += this.advance();
       if (bytes > MAX_JSON_TOKEN_BYTES && !tokenOversized) {
@@ -136,7 +140,7 @@ class JsonReader {
       }
       if (complete) break;
     }
-    if (quoted && !complete) throw new Error("Unterminated JSON string in export.");
+    if (quoted && !complete) throw new DamagedExportError("Unterminated JSON string in export.");
     if (retain() && this.offset > start) pieces.push(this.chunk.slice(start, this.offset));
     const raw = retain() ? pieces.text() : undefined;
     // A bare token holds no brackets, braces or quotes, so it parses to a number, boolean
@@ -178,11 +182,11 @@ export async function* jsonEntries(
   let selections = 0;
   const next = async (retainString = false): Promise<Token> => {
     const token = await reader.next(retainString);
-    if (!token) throw new Error("Unexpected end of JSON export.");
+    if (!token) throw new DamagedExportError("Unexpected end of JSON export.");
     return token;
   };
   const expect = (actual: Token, expected: string) => {
-    if (actual.kind !== expected) throw new Error("Invalid JSON export structure.");
+    if (actual.kind !== expected) throw new DamagedExportError("Invalid JSON export structure.");
   };
   // Validate the grammar even for discarded values. Keys inside selected or
   // ignored records need no allocation; only keys on selector paths are decoded.
@@ -246,7 +250,7 @@ export async function* jsonEntries(
         firstMember = false;
       }
     } else if (first.kind !== "string" && first.kind !== "scalar") {
-      throw new Error("Invalid JSON value.");
+      throw new DamagedExportError("Invalid JSON value.");
     }
   }
   async function* record(path: string, depth: number): AsyncGenerator<JsonEntry> {
@@ -266,7 +270,7 @@ export async function* jsonEntries(
   }
   try {
     yield* visit("", await next(), 0);
-    if (await reader.next()) throw new Error("Trailing data in JSON export.");
+    if (await reader.next()) throw new DamagedExportError("Trailing data in JSON export.");
   } finally {
     await reader.close();
   }

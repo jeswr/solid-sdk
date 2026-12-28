@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, toast } from "@jeswr/suite-ui";
@@ -32,7 +33,7 @@ interface Entry extends InsideWalk {
  * Walks run after the folder's own change is saved, so they never hold the dialog open. A walk
  * goes on when the dialog closes, and then says what is left in a toast.
  */
-export function useInsideAccess() {
+export function useInsideAccess(active?: () => boolean) {
   const [entries, setEntries] = useState<readonly Entry[]>([]);
   const running = useRef(new Map<string, AbortController>());
   const mounted = useRef(true);
@@ -52,11 +53,14 @@ export function useInsideAccess() {
   /** Show a finished entry, or, once the dialog has closed, say it in a toast. */
   const report = useCallback(
     (key: string, entry: Entry | undefined, attention: boolean) => {
+      // A warning can contain both a WebID and private file names. The
+      // dialog may have closed because a different account took over.
+      if (active?.() === false) return;
       if (mounted.current) set(key, entry);
       else if (entry && attention)
         toast.warning(entry.text, { duration: Number.POSITIVE_INFINITY });
     },
-    [set],
+    [set, active],
   );
   const start = useCallback(
     async (walk: InsideWalk, before?: InsideAccess) => {

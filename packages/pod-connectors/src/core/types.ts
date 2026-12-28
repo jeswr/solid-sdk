@@ -154,7 +154,7 @@ export interface NormalisedDoc {
   /**
    * Absolute IRIs of stored records that this document restates under another IRI or in another
    * document (a review now keyed by its diary entry, an activity whose type changed). They go
-   * without counting as lost records.
+   * without counting as lost records, and a merge takes them out of the stored document.
    */
   readonly superseded?: readonly string[];
   /**

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.5
 // DOC-04 (sst-9qg): the Docs image popover edits the caption and replaces the image.
+import { Dialog, DialogContent, DialogTitle } from "@jeswr/suite-ui";
 import { Editor } from "@tiptap/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -14,6 +15,7 @@ import {
 import { ImageUpload } from "../src/apps/docs/components/image-upload";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import type { DocumentPersistence } from "../src/apps/docs/editor/persistence";
+import { type PickRequest, setPickerHost } from "../src/shell/pickers/pick";
 
 HTMLElement.prototype.scrollIntoView = vi.fn();
 Object.defineProperty(Range.prototype, "getClientRects", { value: () => [new DOMRect()] });
@@ -69,11 +71,81 @@ it("edits the alt text and caption of the selected image", async () => {
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
+it("keeps typed details separate when another editor replaces the selected picture", async () => {
+  const close = vi.fn();
+  render(<ImageUpload editor={editor} runtime={runtime} file={null} figure close={close} />);
+  const caption = screen.getByLabelText("Caption (optional)") as HTMLInputElement;
+  fireEvent.change(caption, { target: { value: "Detail of the harbour" } });
+  await act(async () => {
+    editor.commands.updateAttributes("image", {
+      src: "https://pod.test/docs/plan/assets/map.png",
+      caption: "New map",
+    });
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save image details" }));
+  expect(imageAttrs().caption).toBe("New map");
+  expect(caption.value).toBe("Detail of the harbour");
+  expect(screen.getByRole("alert").textContent).toContain("picture");
+  expect(close).not.toHaveBeenCalled();
+});
+it("preserves an explicitly decorative picture when only the caption changes", () => {
+  editor.commands.updateAttributes("image", { alt: "" });
+  editor.commands.setNodeSelection(0);
+  const close = vi.fn();
+  render(<ImageUpload editor={editor} runtime={runtime} file={null} figure close={close} />);
+  expect((screen.getByRole("checkbox", { name: "Decorative" }) as HTMLInputElement).checked).toBe(
+    true,
+  );
+  fireEvent.change(screen.getByLabelText("Caption (optional)"), {
+    target: { value: "A quiet corner" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save image details" }));
+  expect(imageAttrs()).toMatchObject({ alt: "", caption: "A quiet corner" });
+  expect(close).toHaveBeenCalledOnce();
+});
 it("clears a caption left empty", async () => {
   render(<ImageUpload editor={editor} runtime={runtime} file={null} figure close={vi.fn()} />);
   fireEvent.change(screen.getByLabelText("Caption (optional)"), { target: { value: " " } });
   fireEvent.click(screen.getByRole("button", { name: "Save image details" }));
   expect(imageAttrs().caption).toBeNull();
+});
+
+it("closes the details of a picture in the document when the page is clicked", async () => {
+  const close = vi.fn();
+  render(<ImageUpload editor={editor} runtime={runtime} file={null} figure close={close} />);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  fireEvent.pointerDown(document.body);
+  fireEvent.click(document.body);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("offers Drive and Photos for a replacement, and stays open while one is chosen", async () => {
+  const close = vi.fn();
+  const host = vi.fn<(request: PickRequest) => void>();
+  const release = setPickerHost(host);
+  render(<ImageUpload editor={editor} runtime={runtime} file={null} figure close={close} />);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Replace image…" }));
+  release();
+  expect(host).toHaveBeenCalledWith(expect.objectContaining({ give: "files", multiple: false }));
+  // Opening it moves the focus out of the form.
+  render(
+    <Dialog open>
+      <DialogContent aria-describedby={undefined}>
+        <DialogTitle>Add a picture</DialogTitle>
+        <button type="button">hills.png</button>
+      </DialogContent>
+    </Dialog>,
+  );
+  const choice = await screen.findByRole("button", { name: "hills.png" });
+  act(() => choice.focus());
+  fireEvent.pointerDown(choice);
+  fireEvent.click(choice);
+  expect(close).not.toHaveBeenCalled();
 });
 
 it("replaces the image's bytes, keeping its size and alignment", async () => {
@@ -131,6 +203,27 @@ it("does not insert when the image was removed while its replacement uploaded", 
   expect(editor.getJSON().content?.some((node) => node.type === "image")).toBe(false);
 });
 
+it("rechecks the original image and caption after an in-flight replacement in an older file", async () => {
+  const gate = Promise.withResolvers<Response>();
+  fetchImpl.mockReturnValueOnce(gate.promise);
+  const close = vi.fn();
+  render(<ImageUpload editor={editor} runtime={runtime} file={null} figure close={close} />);
+  fireEvent.change(screen.getByLabelText("Replacement image"), {
+    target: { files: [new File(["image"], "new.png", { type: "image/png" })] },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Replace image" }));
+  const held = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const whileSending = held();
+  await act(async () => {
+    editor.commands.updateAttributes("image", { caption: "Afternoon map" });
+    gate.resolve(new Response(null, { status: 201 }));
+  });
+  expect(whileSending).toBe(true);
+  expect(held()).toBe(false);
+  expect(imageAttrs()).toMatchObject({ src, caption: "Afternoon map" });
+  expect(screen.getByRole("alert").textContent).toContain("picture");
+  expect(close).not.toHaveBeenCalled();
+});
 it("shows a replacement failure and retries", async () => {
   fetchImpl.mockResolvedValueOnce(new Response(null, { status: 500 }));
   const close = vi.fn();
@@ -153,25 +246,7 @@ it("shows a replacement failure and retries", async () => {
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
 });
 
-it("captions a newly inserted image and keeps the plain alt-text popover for other hosts", async () => {
-  editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-  const file = new File(["pixels"], "chart.png", { type: "image/png" });
-  const close = vi.fn();
-  const { unmount } = render(
-    <ImageUpload editor={editor} runtime={runtime} file={file} figure close={close} />,
-  );
-  expect((screen.getByLabelText("Caption (optional)") as HTMLInputElement).value).toBe("");
-  expect(screen.queryByRole("button", { name: "Replace image…" })).toBeNull();
-  fireEvent.change(screen.getByLabelText(/Describe this image/), { target: { value: "Chart" } });
-  fireEvent.change(screen.getByLabelText("Caption (optional)"), { target: { value: "Fig 1" } });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Insert image" }));
-  });
-  await waitFor(() => expect(close).toHaveBeenCalledOnce());
-  const inserted = editor.getJSON().content?.filter((node) => node.type === "image") ?? [];
-  expect(inserted).toHaveLength(2);
-  expect(inserted[1]?.attrs?.caption).toBe("Fig 1");
-  unmount();
+it("keeps the plain alt-text popover for other hosts", () => {
   render(<ImageUpload editor={editor} runtime={runtime} file={null} close={vi.fn()} />);
   expect(screen.getByRole("heading", { name: "Alt text" })).toBeTruthy();
   expect(screen.queryByLabelText("Caption (optional)")).toBeNull();

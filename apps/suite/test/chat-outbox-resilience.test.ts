@@ -11,6 +11,7 @@ import {
   box,
   idb,
   reopen,
+  required,
   result,
   room,
   sender,
@@ -62,7 +63,7 @@ describe("without a working IndexedDB (H1)", () => {
     await queue.ready;
     await first;
     expect(queue.snapshot().map((entry) => entry.status)).toEqual(["failed"]);
-    const failed = queue.snapshot()[0]!;
+    const failed = required(queue.snapshot()[0]);
     await queue.retry(failed.id);
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
@@ -78,7 +79,7 @@ describe("without a working IndexedDB (H1)", () => {
 
     send.mockRejectedValueOnce(unavailable());
     await queue.send(room, "discard me");
-    const discarded = queue.snapshot()[3]!;
+    const discarded = required(queue.snapshot()[3]);
     expect(discarded.status).toBe("failed");
     await queue.discard(discarded.id);
     expect(queue.snapshot().map((entry) => entry.draft)).toEqual([
@@ -131,7 +132,7 @@ describe("without a working IndexedDB (H1)", () => {
     });
     const sending = queue.send(room, "once");
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
-    await Promise.all([queue.flush(), queue.retry(queue.snapshot()[0]!.id)]);
+    await Promise.all([queue.flush(), queue.retry(required(queue.snapshot()[0]).id)]);
     finish();
     await sending;
     expect(send).toHaveBeenCalledOnce();
@@ -153,7 +154,7 @@ describe("delivery failures while online (M2)", () => {
     await queue.send(room, "server down");
     expect(queue.snapshot()[0]?.status).toBe("failed");
     expect(sdk.pending().map((item) => item.status)).toEqual(["failed"]);
-    await queue.retry(queue.snapshot()[0]!.id);
+    await queue.retry(required(queue.snapshot()[0]).id);
     expect(send).toHaveBeenCalledTimes(2);
     expect(queue.snapshot()[0]?.status).toBeUndefined();
     expect((await reopen()).pending()).toEqual([]);
@@ -175,16 +176,16 @@ describe("delivery failures while online (M2)", () => {
     expect(storage).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(queue.snapshot()[0]?.status).toBe("failed"));
     expect(send).not.toHaveBeenCalled();
-    await queue.retry(queue.snapshot()[0]!.id);
+    await queue.retry(required(queue.snapshot()[0]).id);
     expect(storage).toHaveBeenCalledTimes(2);
     expect(queue.snapshot()[0]?.status).toBe("failed");
     fail = false;
-    await queue.retry(queue.snapshot()[0]!.id);
+    await queue.retry(required(queue.snapshot()[0]).id);
     expect(send).toHaveBeenCalledOnce();
     await queue.send(room, "two");
     send.mockRejectedValueOnce(unavailable());
     await queue.send(room, "three");
-    await queue.retry(queue.snapshot()[2]!.id);
+    await queue.retry(required(queue.snapshot()[2]).id);
     await queue.flush();
     expect(storage).toHaveBeenCalledTimes(3);
     expect(queue.snapshot().map((entry) => entry.status)).toEqual([
@@ -227,7 +228,7 @@ describe("queue isolation and guard scope (M1)", () => {
       await queue.ready;
       await queue.send(room, "chat only");
       expect(sdk.pending().map((item) => item.url)).toEqual([
-        queue.snapshot()[0]!.id.split("#")[0],
+        required(queue.snapshot()[0]).id.split("#")[0],
       ]);
       expect(shell.pending().map((item) => item.id)).toEqual([drive.id]);
       online = true;
@@ -330,7 +331,7 @@ describe("legacy import (L2, L3, M1) and body reads (L4)", () => {
       ["old", "failed"],
       ["second", "failed"],
     ]);
-    await queue.discard(queue.snapshot()[0]!.id);
+    await queue.discard(required(queue.snapshot()[0]).id);
     expect(new ChatLocalState(webId).read("outbox", foreign)).toEqual([
       { ...entry, localId: "second" },
     ]);
@@ -338,7 +339,7 @@ describe("legacy import (L2, L3, M1) and body reads (L4)", () => {
     // Never sent by itself: that host is asked only once the person opens the room again.
     await queue.flush();
     expect(send).not.toHaveBeenCalled();
-    await queue.retry(queue.snapshot()[0]!.id);
+    await queue.retry(required(queue.snapshot()[0]).id);
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]?.[0]).toBe(foreign);
     expect(queue.snapshot().map((item) => item.status)).toEqual([undefined]);
@@ -522,7 +523,7 @@ describe("edge cases", () => {
     });
     const sending = queue.send(room, "discarded in flight");
     await step.active;
-    await queue.discard(queue.snapshot()[0]!.id);
+    await queue.discard(required(queue.snapshot()[0]).id);
     step.finish();
     await sending;
     expect(queue.snapshot()).toEqual([]);
@@ -578,13 +579,15 @@ describe("rooms outside the user's storage (H1, round 2)", () => {
       ["own pod", "sending", undefined],
       ["later", "failed", true],
     ]);
-    expect(sdk.pending().map((item) => item.url)).toEqual([queue.snapshot()[0]!.id.split("#")[0]]);
+    expect(sdk.pending().map((item) => item.url)).toEqual([
+      required(queue.snapshot()[0]).id.split("#")[0],
+    ]);
     online = true;
     await queue.flush();
     // The own-pod entry replays from the queue; the failed row waits for Retry.
     expect(send).toHaveBeenCalledTimes(2);
     expect(queue.snapshot().map((entry) => entry.status)).toEqual([undefined, "failed"]);
-    await queue.retry(queue.snapshot()[1]!.id);
+    await queue.retry(required(queue.snapshot()[1]).id);
     expect(send).toHaveBeenCalledTimes(3);
     expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
     expect(queue.snapshot().map((entry) => entry.status)).toEqual([undefined, undefined]);
@@ -651,7 +654,7 @@ describe("direct sends without IndexedDB (L1)", () => {
     const first = queue.send(room, "first");
     const second = queue.send(room, "second");
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
-    await queue.discard(queue.snapshot()[1]!.id);
+    await queue.discard(required(queue.snapshot()[1]).id);
     finish();
     await Promise.all([first, second]);
     expect(send).toHaveBeenCalledOnce();
@@ -678,17 +681,17 @@ describe("replay that keeps failing after IndexedDB opened (L5)", () => {
     online = true;
     await queue.flush();
     expect(queue.snapshot().map((entry) => entry.status)).toEqual(["failed", "failed"]);
-    await queue.discard(queue.snapshot()[1]!.id);
-    await queue.retry(queue.snapshot()[0]!.id);
+    await queue.discard(required(queue.snapshot()[1]).id);
+    await queue.retry(required(queue.snapshot()[0]).id);
     expect(queue.snapshot().map((entry) => entry.status)).toEqual(["failed"]);
     // Offline, the row waits for reconnection again rather than showing Retry.
     online = false;
-    await queue.retry(queue.snapshot()[0]!.id);
+    await queue.retry(required(queue.snapshot()[0]).id);
     expect(queue.snapshot()[0]?.status).toBe("sending");
     expect(send).not.toHaveBeenCalled();
     online = true;
     replay.mockRestore();
-    await queue.retry(queue.snapshot()[0]!.id);
+    await queue.retry(required(queue.snapshot()[0]).id);
     expect(send).toHaveBeenCalledOnce();
     expect(queue.snapshot().map((entry) => [entry.draft, entry.status])).toEqual([
       ["stuck", undefined],
@@ -744,7 +747,7 @@ describe("legacy localStorage entries without a working IndexedDB (F3)", () => {
     expect((local.read("outbox", room) as { localId: string }[]).map((e) => e.localId)).toEqual([
       "b",
     ]);
-    await queue.retry(queue.snapshot()[1]?.id as string);
+    await queue.retry(required(queue.snapshot()[1]).id);
     expect(send.mock.calls.map(([, text]) => text)).toEqual(["draft a", "draft b"]);
     expect(queue.snapshot().map((row) => row.status)).toEqual([undefined, undefined]);
     expect(local.pendingRooms()).toEqual([]);
@@ -764,7 +767,7 @@ describe("legacy localStorage entries without a working IndexedDB (F3)", () => {
     close();
     queue.connect();
     expect(queue.snapshot()).toHaveLength(1);
-    await queue.discard(queue.snapshot()[0]?.id as string);
+    await queue.discard(required(queue.snapshot()[0]).id);
     expect(queue.snapshot()).toEqual([]);
     expect(local.pendingRooms()).toEqual([]);
     expect(send).not.toHaveBeenCalled();

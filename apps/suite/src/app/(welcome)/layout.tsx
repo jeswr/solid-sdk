@@ -1,6 +1,9 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { LanguagePicker } from "@/shell/i18n";
 
 export default function WelcomeLayout({ children }: { children: ReactNode }) {
   return (
@@ -12,6 +15,7 @@ export default function WelcomeLayout({ children }: { children: ReactNode }) {
           </svg>
           Solid Suite
         </Link>
+        <LanguagePicker />
       </header>
       <main id="main-content" className="welcome-main">
         {children}

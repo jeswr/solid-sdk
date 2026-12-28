@@ -1,11 +1,13 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { SharingPerson } from "@jeswr/suite-ui";
+import { Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import type { PodSession } from "@/lib/session/pod-session";
+import { refusalMessage } from "@/lib/wac-view";
 import { GroupRemovalContext } from "@/shell/groups/group-sharing";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
+import { SAVE_WRITE_TIMEOUT_MS } from "@/shell/share/bounded";
 import { ShareError } from "@/shell/share/types";
 import { VerifiedWacSharingAdapter } from "@/shell/share/verified-wac-adapter";
 import { has, type Principal, sharedWith } from "../lib/data/access";
@@ -19,42 +21,6 @@ export type ShareTarget =
   | { readonly kind: "album"; readonly album: StoredAlbum }
   | { readonly kind: "photo"; readonly photo: LibraryPhoto };
 
-/** The people in the person's address book who can be shared with. */
-function useContacts(session: PodSession) {
-  const found = useMemo(
-    () =>
-      import("../lib/data/contacts")
-        .then(({ sharingContacts }) => sharingContacts(session))
-        // A person can still be added by their address.
-        .catch((): SharingPerson[] => []),
-    [session],
-  );
-  const [contacts, setContacts] = useState<SharingPerson[]>();
-  useEffect(() => {
-    let live = true;
-    void found.then((people) => live && setContacts(people));
-    return () => {
-      live = false;
-    };
-  }, [found]);
-  /** Names from the address book, unless reading it holds up the dialog. */
-  const names = useMemo(
-    () => async (): Promise<ReadonlyMap<string, string>> => {
-      const people = await Promise.race([
-        found,
-        new Promise<SharingPerson[]>((resolve) => setTimeout(resolve, 1500, [])),
-      ]);
-      return new Map([
-        ...people.flatMap(({ webId, displayName }) =>
-          displayName ? [[webId, displayName] as const] : [],
-        ),
-        [session.webId, session.displayName] as const,
-      ]);
-    },
-    [found, session],
-  );
-  return { contacts, names };
-}
 /** "Shared with 2 people", from the album's own access rules. */
 export function useSharedCount(url: string, changing: boolean): string | undefined {
   const { session } = usePhotos();
@@ -65,13 +31,55 @@ export function useSharedCount(url: string, changing: boolean): string | undefin
     setText(undefined);
     sharedWith(session, url).then(
       (who) => live && setText(sharedText(who)),
-      () => live && setText("Couldn't check who can open this"),
+      (error) => live && setText(refusalMessage(error) ?? "Couldn't check who can open this"),
     );
     return () => {
       live = false;
     };
   }, [session, url, changing]);
   return text;
+}
+/** What was last read about each album, so that a list seen again shows it at once. */
+const marks = new WeakMap<object, Map<string, string | undefined>>();
+
+/** Says on an album in a list that others can open it. Read once the album is on the screen. */
+export function SharedMark({ url }: { url: string }) {
+  const { session } = usePhotos();
+  const known = marks.get(session) ?? new Map<string, string | undefined>();
+  marks.set(session, known);
+  const [text, setText] = useState(known.get(url));
+  const place = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const node = place.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    let live = true;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
+      observer.disconnect();
+      sharedWith(session, url).then(
+        (who) => {
+          known.set(url, sharedText(who));
+          if (live) setText(known.get(url));
+        },
+        // The album's own page says when this can't be read. A list never says "private".
+        () => {},
+      );
+    });
+    observer.observe(node);
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [session, url, known]);
+  return (
+    <p ref={place} className="pho-shared">
+      {text && (
+        <>
+          <Users size={14} aria-hidden="true" /> {text}
+        </>
+      )}
+    </p>
+  );
 }
 export function sharedText(who: readonly Principal[]): string | undefined {
   if (who.some(({ type }) => type === "public")) return "Anyone with the link";
@@ -136,7 +144,6 @@ export async function refuseIfInSharedAlbum(
 }
 function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void }) {
   const { session, io, access } = usePhotos();
-  const { contacts, names } = useContacts(session);
   const album = target.kind === "album" ? target.album : undefined;
   const url = target.kind === "album" ? target.album.url : target.photo.url;
   const refs = useRef<readonly string[]>([]);
@@ -147,7 +154,9 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
       new PhotoSharingAdapter(
         url,
         new VerifiedWacSharingAdapter(session),
-        names,
+        // The dialog resolves account names and falls back to the address book.
+        // An alias here would hide the name on the account receiving access.
+        async () => new Map([[session.webId, session.displayName]]),
         async (change, write) => {
           const who = asPrincipal(change);
           if (change.view) {
@@ -188,7 +197,7 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
             );
         },
       ),
-    [session, url, single, io, access, names],
+    [session, url, single, io, access],
   );
   const count = album
     ? new Set(album.members).size - album.members.filter((ref) => !ref.startsWith(io.root)).length
@@ -205,7 +214,9 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
         refs: refs.current,
         who: [{ type: "group", id }],
       });
-      return () => void closing.run();
+      const sent = Date.now();
+      // Given up on for lack of an answer, the removal may still go through after this.
+      return () => void closing.run({ late: Date.now() - sent >= SAVE_WRITE_TIMEOUT_MS });
     },
     [access, url],
   );
@@ -229,7 +240,6 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
             window.location.href,
           ).href
         }
-        {...(contacts ? { contacts } : {})}
         groupSession={session}
         onSaved={({ change }) => {
           if (change !== "group") return;
@@ -263,9 +273,6 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
                 full size, with any location it holds.
               </li>
             )}
-            <li>
-              Send people the link: they aren't told. It opens in Solid Suite. Groups get a message.
-            </li>
           </ul>
         }
       />

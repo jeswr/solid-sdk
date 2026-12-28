@@ -2,7 +2,9 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { loadPermissions, type PermissionsSnapshot } from "../lib/permissions";
+import { wacView } from "@/lib/wac-view";
+import type { PermissionsSnapshot } from "../lib/permissions";
+import { loadPermissions } from "../lib/permissions/walk";
 import type { HomeSession } from "./use-domain-items";
 
 /** `partial` means a large pod wasn't checked to the end, so the counts are minimums. */
@@ -23,7 +25,7 @@ export function useHomeAccess(session: HomeSession, version: number) {
     if (checked.current !== account) setAccess(undefined);
     checked.current = account;
     loadPermissions({
-      fetch: session.fetch,
+      fetch: wacView(session.fetch, session.storageUrl),
       storage: session.storageUrl,
       webId: session.webId,
       signal: controller.signal,

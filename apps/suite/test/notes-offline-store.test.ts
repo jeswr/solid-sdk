@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { Store } from "n3";
 import { expect, it, vi } from "vitest";
 import { ResourceWriteError } from "../src/apps/docs/lib/model/errors";
@@ -34,6 +35,21 @@ it("creates a capture at a name derived from its key, once", async () => {
   expect((await store.list("active")).map((note) => note.url)).toEqual([first.url]);
 });
 
+it("adopts a matching write that won the race after the folder check", async () => {
+  const { store, fetchImpl } = fixture();
+  const pod = fetchImpl.getMockImplementation() as typeof fetch;
+  const other = createNotesStore({ fetch: pod, podRoot: POD, webId: WEBID });
+  const url = `${POD}notes/plan-3f2a9c1e7b4d.ttl`;
+  fetchImpl.mockImplementation(async (input, init) => {
+    if (String(input) === url && init?.method === "PUT")
+      await other.createOnce({ title: "Plan", body: "<p>Saved elsewhere</p>" }, KEY);
+    return pod(input, init);
+  });
+  const saved = await store.createOnce({ title: "Plan" }, KEY);
+  expect(saved).toMatchObject({ url, instanceId: KEY, body: "<p>Saved elsewhere</p>" });
+  expect(await other.list("active")).toHaveLength(1);
+});
+
 it("adopts its own note even when it was edited after the answer was lost", async () => {
   const { store } = fixture();
   const first = await store.createOnce({ title: "Plan", body: "<p>A</p>" }, KEY);
@@ -63,6 +79,32 @@ it("never adopts another note at the same name, and checks the suffixed names to
   expect((await store.list("active")).map((note) => note.url).sort()).toEqual(
     [other.url, mine.url].sort(),
   );
+});
+
+it.each([
+  "archive",
+  "trash",
+] as const)("adopts a moved capture by ID after %s and a filename collision", async (move) => {
+  const { store, fetchImpl } = fixture();
+  const other = createNotesStore({ fetch: fetchImpl, podRoot: POD, webId: WEBID });
+  const input = { title: "Plan" };
+  const first = await store.createOnce(input, KEY);
+  const neighbour = await other.createOnce(input, "3f2a9c1e-7b4d-0000-0000-000000000000");
+  await other[move](neighbour);
+  const moved = await other[move](first);
+  const edited = await other.save(moved, { title: "Changed" }, moved.etag);
+  const again = await store.createOnce(input, KEY);
+  expect(again).toMatchObject({ url: edited.url, instanceId: KEY, title: "Changed" });
+  expect(await store.list("active")).toEqual([]);
+});
+
+it("reserves an archived capture's name when two different IDs start alike", async () => {
+  const { store } = fixture();
+  const first = await store.createOnce({ title: "Plan" }, "3f2a9c1e-7b4d-0000-0000-000000000000");
+  await store.archive(first);
+  const next = await store.createOnce({ title: "Plan" }, KEY);
+  expect(next.url).toBe(`${POD}notes/plan-3f2a9c1e7b4d-2.ttl`);
+  expect((await store.archive(next)).url).toBe(`${POD}notes/archive/plan-3f2a9c1e7b4d-2.ttl`);
 });
 
 it("moves past a resource at that name that is not a note", async () => {

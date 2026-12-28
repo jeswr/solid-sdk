@@ -236,6 +236,21 @@ const manifest = {
           "kind": "iri",
           "collection": "set",
           "guards": {}
+        },
+        {
+          "name": "replyTo",
+          "predicate": "https://jeswr.org/ns/profiles/mail#replyTo",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        },
+        {
+          "name": "snoozedUntil",
+          "predicate": "https://jeswr.org/ns/profiles/mail#snoozedUntil",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
         }
       ]
     },
@@ -274,6 +289,28 @@ const manifest = {
           "maxCount": 1,
           "guards": {
             "sanitizeText": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "MailSettings",
+      "typeIris": [
+        "https://jeswr.org/ns/profiles/mail#MailSettings"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "signature",
+          "predicate": "https://jeswr.org/ns/profiles/mail#signature",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {
+            "sanitizeText": false,
+            "maxLength": 2000
           }
         }
       ]

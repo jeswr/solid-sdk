@@ -79,7 +79,7 @@
     }
   ],
   "generated": {
-    "commit": "00aef8d66451fd01e6c83a11b273e0dd45f8856e",
+    "commit": "6bc51d68b11a33844581bb7c5962c3263812a0e5",
     "core": "scripted",
     "statement": "sha-256:1e0bb4708cd6fe72f964cc103a39fbb804bfa068e592c777e574577024979921"
   },
@@ -339,7 +339,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1d27747c07c282b4997e03db532338ee1c2eab1b6c74899dc93b9726946fca70"
+        "sha-256:b4454d08bce79739c72bdb0cfa98d408d439293fe27b12f9b9183d6c3bd0af40"
       ]
     },
     {
@@ -664,7 +664,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e9adffc822bdcdebdbafcf6b29ec9b787db414b678e043e43e1108df54110342"
+        "sha-256:568f4b3b0dc0a0e3bd540a16109435ade4ed53754396ed31f71447d33b92c866"
       ]
     },
     {
@@ -876,7 +876,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5aa21884f006b107b2cfadaa56271b88c6f70f049b33f347e5657082d335fba6"
+        "sha-256:9fdfeb7bdac476875a40e0e43d11a47f76eaa47f4e9ddc80f4df9bfef773697d"
       ]
     },
     {
@@ -2021,7 +2021,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:eabc9f88a98ca06ce0e063590c2567b11e3265208cc2d904d9a8fac3f0832781"
+        "sha-256:f1ad22848ac0fc50db5ad0c8574e5869741a7cafab8a39c06aa916e636a21fc9"
       ]
     },
     {
@@ -2320,7 +2320,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1032409e50fb9e0a6ecef90888534c4836f699946ba1e44a5359be15947864ad"
+        "sha-256:6781dfb14bf2ef55057dd9f47f1dd91fd4109775060671d63c877c2e17a31602"
       ]
     },
     {
@@ -2716,7 +2716,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 3,
       "linked": [
-        "sha-256:274bbd5234431d73be4e6f3a72ef62f71d2d85bdc17c00edcb0b50a1302c1106"
+        "sha-256:6c1b66186102800ec8f96e9a2bda41041f8b5c0e31cbaa977ca36e8e3b11fa20"
       ]
     },
     {
@@ -2821,7 +2821,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 4,
       "linked": [
-        "sha-256:efa7f88416f832c25d1d72f82628cb98220ddcdc5634a7e2ec1a60c4510e52f5"
+        "sha-256:27c251ea8d97dac693ba000a5992fed662caa0adc724afe50989887b60bead12"
       ]
     }
   ],

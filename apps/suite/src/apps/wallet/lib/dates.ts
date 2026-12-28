@@ -31,6 +31,15 @@ export function addYears(day: string, years: number): string {
   if (date.getUTCMonth() !== month) date.setUTCDate(0);
   return storedDay(date);
 }
+/**
+ * The day a renewed card's years count from: the end of the old one, so that renewing early loses
+ * nothing, or today when that has passed. An ID runs from the day it is issued, whatever was left.
+ */
+export function renewsFrom(type: CardType, expires: Date | undefined, now: Date): string {
+  const today = localDay(now);
+  const end = expires && type.group !== "id" ? storedDay(expires) : today;
+  return end > today ? end : today;
+}
 /** "8 January 2027", in the person's own locale. */
 export function longDate(date: Date, locale = dateLocale()): string {
   return date.toLocaleDateString(locale, {

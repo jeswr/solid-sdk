@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex
 import { type ParseOptions, DOMParser as SchemaDOMParser } from "@tiptap/pm/model";
 import { type Extensions, getSchema, type JSONContent } from "@tiptap/react";
+import { footnotesFromHtml, takeFootnotes } from "./footnotes";
 
 const inertDocuments = new WeakMap<Document, Document>();
 
@@ -23,12 +24,22 @@ export function parseHtmlDocument(source: string) {
   };
 }
 
-/** Parse the intact DOM: generateJSON strips whitespace-only nodes between marks. */
+/**
+ * Parse the intact DOM: generateJSON strips whitespace-only nodes between marks. Notes after the
+ * text come back as `footnotes` beside the content.
+ */
 export function parseDocumentHtml(
   source: string,
   extensions: Extensions,
   options: ParseOptions = {},
 ): JSONContent {
   const dom = parseHtmlDocument(source);
-  return SchemaDOMParser.fromSchema(getSchema(extensions)).parse(dom.body, options).toJSON();
+  const parser = SchemaDOMParser.fromSchema(getSchema(extensions));
+  const taken = takeFootnotes(dom.body);
+  const json = parser.parse(dom.body, options).toJSON() as JSONContent;
+  if (!taken.size) return json;
+  const footnotes = footnotesFromHtml(taken, (html) =>
+    parser.parse(parseHtmlDocument(html).body).toJSON(),
+  );
+  return { ...json, footnotes };
 }

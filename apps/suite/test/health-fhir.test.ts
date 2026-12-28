@@ -441,7 +441,7 @@ describe("health FHIR R4 collection export", () => {
   it.each([
     "2026-02-30T12:00:00Z",
     "2026-13-01T12:00:00Z",
-    "2026-10-01",
+    "2026-10",
     "2026-10-01T12:00:00",
     "2026-10-01T24:00:00Z",
     "2026-10-01T12:60:00Z",
@@ -464,6 +464,8 @@ describe("health FHIR R4 collection export", () => {
     "2024-02-29T12:00:00.1+14:00",
     "2026-10-01T12:00:00.12-14:00",
     "2026-10-01T12:00:00+05:30",
+    // The date alone, for a reading nobody recorded a time for.
+    "2026-10-01",
   ])("preserves valid ISO timestamp %s", (effective) => {
     const bundle = buildFhirBundle(
       records({ observations: [{ ...observation, effective }] }),

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 
 import { SafeMarkdown } from "@jeswr/suite-ui";
@@ -17,4 +18,15 @@ it("uses the shared safe Markdown with entry headings below the page heading", (
   expect(html).toContain("Keep these words");
   for (const value of ["<script", "<iframe", "<img", "onclick", "javascript:", "foreign.example"])
     expect(html).not.toContain(value);
+});
+
+it.each([
+  "\\-",
+  "&#45;",
+  "&#x2d;",
+  "&#X2D;",
+])("recognises a %s escape in a link in the reader", (escaped) => {
+  const photo = "https://pod.example/journal/00000000-0000-4000-8000-000000000000.png";
+  const text = `[Only picture](${photo.replace("-", escaped)})`;
+  expect(renderToStaticMarkup(<SafeMarkdown>{text}</SafeMarkdown>)).toContain(`href="${photo}"`);
 });

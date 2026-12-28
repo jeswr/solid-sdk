@@ -1,14 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import sanitizeHtml from "sanitize-html";
-import { firstNoteImage } from "./images";
+import { firstNoteImage, noteRecordings } from "./images";
 import type { Note } from "./model/note";
 import { NoteColour, type NotesPreferences } from "./model/prefs";
 import { hasNoteReminder, selectNotes } from "./model/query";
 import { noteText } from "./model/text";
 import { checklistItems } from "./ui/checklist";
 
-export const noteSearchTypes = ["images", "lists", "reminders", "links"] as const;
+export const noteSearchTypes = ["images", "recordings", "lists", "reminders", "links"] as const;
 export type NoteSearchType = (typeof noteSearchTypes)[number];
 export interface NoteSearchFilters {
   q: string;
@@ -107,6 +107,12 @@ export function matchesNoteSearch(
           `images\n${context.podRoot}`,
           () => !!firstNoteImage(note.body, context.podRoot),
         ),
+      recordings: () =>
+        cachedType(
+          note,
+          `recordings\n${context.podRoot}`,
+          () => noteRecordings(note.body, context.podRoot).length > 0,
+        ),
       lists: () => cachedType(note, "lists", () => checklistItems(note.body).length > 0),
       reminders: () => hasNoteReminder(note),
       links: () => cachedType(note, "links", () => hasLink(note)),
@@ -126,6 +132,7 @@ export function matchesNoteSearch(
   const selected = selectNotes([note], context.prefs, {
     location: note.location,
     query: filters.q,
+    podRoot: context.podRoot,
     ...(filters.label === undefined ? {} : { labels: [filters.label] }),
   });
   return selected.pinned.length + selected.others.length > 0;

@@ -16,6 +16,8 @@ type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export interface NotesSnapshot {
   savedAt: string;
   notes: StoredNote[];
+  /** How many notes there were; more than `notes` holds once they no longer fit. */
+  total: number;
 }
 
 /** Namespaced by the full WebID and pod, so accounts never read each other's copy. */
@@ -28,6 +30,8 @@ const envelope = z.object({
   podRoot: z.string(),
   savedAt: z.string(),
   notes: z.array(storedNoteSchema),
+  // Absent from copies written before Notes said how much of the list it shows.
+  total: z.number().int().nonnegative().optional(),
 });
 
 const recency = (note: StoredNote) => Date.parse(note.modified ?? note.created ?? "") || 0;
@@ -73,6 +77,7 @@ export function writeNotesSnapshot(
         podRoot: account.podRoot,
         savedAt: now.toISOString(),
         notes: selectSnapshotNotes(notes),
+        total: notes.length,
       }),
     );
     return true;
@@ -101,14 +106,30 @@ export function readNotesSnapshot(
       parsed.data.podRoot !== account.podRoot
     )
       return undefined;
+    // Only notes inside this pod; anything else in device storage is ignored.
+    const notes = parsed.data.notes.filter((note) => note.url.startsWith(account.podRoot));
     return {
       savedAt: parsed.data.savedAt,
-      // Only notes inside this pod; anything else in device storage is ignored.
-      notes: parsed.data.notes.filter((note) => note.url.startsWith(account.podRoot)),
+      notes,
+      total: Math.max(notes.length, parsed.data.total ?? 0),
     };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The notes to show without the pod: the recent ones, then the older ones that the database of
+ * notes read before (`copies.ts`) still has. `missing` are those this device doesn't hold.
+ */
+export function notesOnDevice(
+  snapshot: NotesSnapshot,
+  copies: readonly { readonly note: StoredNote }[],
+): { notes: StoredNote[]; missing: number } {
+  const recent = new Set(snapshot.notes.map((note) => note.url));
+  const older = copies.map(({ note }) => note).filter((note) => !recent.has(note.url));
+  const notes = [...snapshot.notes, ...older];
+  return { notes, missing: Math.max(0, snapshot.total - notes.length) };
 }
 
 /** Remove the device copies of every account that is no longer signed in. */

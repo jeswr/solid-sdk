@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { oklchToHex, tokens } from "@jeswr/suite-ui/tokens";
 import type { MetadataRoute } from "next";
 import { START_PAGE } from "@/shell/lib/next";
@@ -39,6 +40,14 @@ export default function manifest(): MetadataRoute.Manifest {
         purpose: "monochrome",
       },
     ],
+    // Puts the installed app in a phone's share sheet for links. The service worker answers it, so
+    // what is shared never reaches a server (`shell/lib/service-worker.ts`).
+    share_target: {
+      action: "/bookmarks",
+      method: "POST",
+      enctype: "multipart/form-data",
+      params: { title: "title", text: "text", url: "url" },
+    },
     shortcuts: [
       { name: "Drive", url: "/drive/my" },
       { name: "Docs", url: "/docs" },

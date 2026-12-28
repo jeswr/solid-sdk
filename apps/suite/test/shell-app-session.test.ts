@@ -1,13 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 
-import { StrictMode, useEffect } from "react";
+import { type ReactNode, StrictMode, useEffect } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PodSessionProvider, usePodSessionState } from "../src/lib/session/pod-session";
+import { AppSessionGuard } from "../src/shell/app-frame";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import type { SuiteAccount } from "../src/shell/session/types";
 import { act, deferred, h, mount } from "./drive-ui-dom";
+
+vi.mock("../src/shell/app-frame-loaders", () => ({
+  LazyGuard: ({ children }: { children: ReactNode }) => h("aside", null, "Sign in", children),
+}));
 
 vi.mock("../src/lib/demo-pod/browser", () => ({
   getDemoPod: vi.fn(() => {
@@ -92,7 +97,10 @@ it("uses the authenticated account and bounded fetch, with credential-free publi
   const transport = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("public"));
   if (pod.mode !== "solid") throw new Error("Expected Solid");
   await pod.publicFetch(alice.webId, { credentials: "include" });
-  expect(transport).toHaveBeenCalledWith(alice.webId, { credentials: "omit" });
+  expect(transport).toHaveBeenCalledWith(alice.webId, {
+    cache: "no-store",
+    credentials: "omit",
+  });
   const listener = vi.fn();
   const stop = pod.subscribe(listener);
   await act(() => window.dispatchEvent(new Event("focus")));
@@ -122,6 +130,35 @@ it("keeps the same session for inert expired content while blocking its fetch ha
   expect(session()).toBe(pod);
   await expect(pod.fetch(alice.storageUrl)).rejects.toThrow("Sign in to continue");
   expect(value.fetch).not.toHaveBeenCalled();
+});
+
+it("does not open a cached app with a refused sign-in, even after switching storage", async () => {
+  const value = accounts();
+  const show = (account: AccountsContextValue) =>
+    h(AccountsContext, { value: account }, h(AppSessionGuard, null, h("input")));
+  const expired = { ...value, status: "expired" as const };
+  const view = await mount(show(expired));
+  expect(document.querySelector("input")).toBeNull();
+  expect(document.querySelector("aside")?.textContent).toBe("Sign in");
+
+  await view.render(show(value));
+  const input = document.querySelector("input") as HTMLInputElement;
+  input.value = "Words in an open app";
+  await view.render(show(expired));
+  expect(document.querySelector("input")).toBe(input);
+  expect(input.value).toBe("Words in an open app");
+  await view.render(
+    show({ ...expired, active: { ...alice, storageUrl: "https://other.example/" } }),
+  );
+  expect(document.querySelector("input")).toBeNull();
+  expect(document.querySelector("aside")?.textContent).toBe("Sign in");
+  await view.render(show(expired));
+  expect(document.querySelector("input")).toBeNull();
+  await view.render(show(value));
+  expect(document.querySelector("input")?.value).toBe("");
+  await view.render(show(accounts(null)));
+  await view.render(show(expired));
+  expect(document.querySelector("input")).toBeNull();
 });
 
 it("fences old requests and handles when the account switches or signs out", async () => {

@@ -37,6 +37,7 @@ export function AgentSidebar() {
     queue.status === "ready" ? loadedRecords(queue.data) : [],
     memories.status === "ready" ? loadedRecords(memories.data) : [],
   );
+  const count = waiting.requests.length + waiting.memories.length;
   return (
     <div className="agent-app agent-sidebar">
       <StatusPill status={status} />
@@ -50,11 +51,8 @@ export function AgentSidebar() {
               >
                 <Icon size={18} aria-hidden="true" />
                 <span>{label}</span>
-                {slug === "approvals" && queue.status === "ready" && (
-                  <CountBadge
-                    count={waiting.requests.length + waiting.memories.length}
-                    label="waiting for approval"
-                  />
+                {slug === "approvals" && queue.status === "ready" && count > 0 && (
+                  <CountBadge count={count} label="waiting for approval" />
                 )}
               </Link>
             </li>

@@ -63,6 +63,7 @@ export const appleHealthFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
   streaming: true,
+  paged: true,
   accept: ".xml,text/xml,application/xml",
   fileHint:
     "Apple Health → profile → Export All Health Data. Unzip the export.zip and select apple_health_export/export.xml (we read your workouts).",

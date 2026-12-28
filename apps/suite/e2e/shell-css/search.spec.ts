@@ -180,7 +180,13 @@ for (const keyboardOnly of [false, true]) {
     const opened = searchPod.files.find((file) => file.href === href);
     expect(opened).toBeDefined();
     if (!opened) throw new Error("Search result did not link to a seeded file");
-    await page.keyboard.press("ArrowDown");
+    // Groups come in the order of their best match, so others may stand before Files.
+    const before = await first.evaluate((option) =>
+      [...(option.closest("[role=listbox]")?.querySelectorAll("[role=option]") ?? [])].indexOf(
+        option,
+      ),
+    );
+    for (let step = 0; step <= before; step++) await page.keyboard.press("ArrowDown");
     await expect(first).toHaveAttribute("aria-selected", "true");
     await expect(input).toHaveAttribute(
       "aria-activedescendant",

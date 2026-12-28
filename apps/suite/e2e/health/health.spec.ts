@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
-import { accessible, ready, resetHealthDemo } from "./helpers";
+import { accessible, interceptHealthDemo, ready, resetHealthDemo } from "./helpers";
 
 // AUTHORED-BY Codex GPT-6.1-Sol
 test("diary meal and symptom keyboard logging, edit, undo, search and patterns", async ({
@@ -131,6 +132,30 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
   await resetHealthDemo(page);
 });
+
+test("early readings stay hidden until the Health folders pass the privacy check", async ({
+  page,
+}) => {
+  // Let the sample finish first. On the next opening hold only the access rules.
+  await ready(page, "/health", "Summary");
+  const medicine = page.getByRole("button", { name: "Taken Vitamin D", exact: true });
+  await expect(medicine).toBeVisible();
+  await interceptHealthDemo(page, "hold access");
+  await page.reload();
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-checking-access", "yes");
+  await expect(root).toHaveAttribute("data-read-health", "yes");
+  await expect(
+    page.getByRole("status", { name: "Preparing private Health storage" }),
+  ).toBeVisible();
+  await expect(medicine).toHaveCount(0);
+  await expect(page.getByText("Steps today", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Only you can see this", { exact: true })).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("releaseAccessCheck")));
+  await expect(medicine).toBeVisible();
+  await expect(page.getByText("Steps today", { exact: true }).first()).toBeVisible();
+});
+
 async function capture(page: Page, info: TestInfo, screen: string) {
   const directory = fileURLToPath(
     new URL("../../../../artifacts/screens/health/", import.meta.url),
@@ -142,21 +167,23 @@ async function capture(page: Page, info: TestInfo, screen: string) {
     fullPage: true,
   });
 }
-async function addWeight(page: Page, value: string) {
+async function addWeight(page: Page, value: string, confirm = false) {
   await page.getByRole("button", { name: "Add measurement", exact: true }).first().click();
   const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
   await sheet.getByLabel("Metric", { exact: true }).selectOption("weight");
   await sheet.getByLabel("Value", { exact: true }).fill(value);
   await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
+  if (confirm) {
+    await expect(sheet.getByText(/Your last weight was 76.3 kg/)).toBeVisible();
+    await sheet.getByRole("button", { name: "Save anyway" }).click();
+  }
   await expect(sheet).toBeHidden();
 }
 test("weight entry, chart and bucket table match, with keyboard and private dashboard", async ({
   page,
 }, info) => {
   await ready(page, "/health", "Summary");
-  await expect(page.getByRole("region", { name: "Medication reminders" })).toContainText(
-    "Vitamin D",
-  );
+  await expect(page.getByRole("region", { name: "Medicines" })).toContainText("Vitamin D");
   await accessible(page);
   await capture(page, info, "dashboard");
   const trigger = page.getByRole("button", { name: "Add measurement", exact: true }).first();
@@ -164,6 +191,7 @@ test("weight entry, chart and bucket table match, with keyboard and private dash
   await page.keyboard.press("Enter");
   const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
   await expect(sheet).toBeVisible();
+  await expect(sheet.getByLabel("Value", { exact: true })).toBeFocused();
   await accessible(page);
   await capture(page, info, "add-measurement");
   await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
@@ -173,7 +201,7 @@ test("weight entry, chart and bucket table match, with keyboard and private dash
   await addWeight(page, "76.3");
   await expect(page.getByTestId("health-card-weight")).toContainText("76.3");
   await page.clock.setFixedTime(new Date("2026-11-01T12:01:00Z"));
-  await addWeight(page, "84.1");
+  await addWeight(page, "84.1", true);
   await expect(page.getByTestId("health-card-weight")).toContainText("84.1");
   await page.getByTestId("health-card-weight").getByRole("link", { name: "Weight" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Weight", exact: true })).toBeVisible();
@@ -217,7 +245,7 @@ test("previews fifty Apple Health measurements, imports them and opens a GPX wor
   await accessible(page);
   await capture(page, info, "import");
   await page
-    .getByLabel("Choose or drop an XML file")
+    .getByLabel("Choose or drop your Apple Health export")
     .setInputFiles(fileURLToPath(new URL("fixtures/export.xml", import.meta.url)));
   await expect(page.getByRole("status", { name: "Apple Health preview status" })).toHaveText(
     "Apple Health preview complete. 50 measurements ready to import.",
@@ -254,22 +282,22 @@ test("previews fifty Apple Health measurements, imports them and opens a GPX wor
 test("edits private records, shows a due medication, and supports drawer navigation", async ({
   page,
 }, info) => {
-  await ready(page, "/health/medications", "Medications");
+  await ready(page, "/health/medications", "Medicines");
   await accessible(page);
   await capture(page, info, "medications");
-  await page.getByRole("button", { name: "Add medication", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Add medication", exact: true });
+  await page.getByRole("button", { name: "Add medicine", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Add medicine", exact: true });
   await sheet.getByLabel("Name", { exact: true }).fill("Morning record");
   await sheet.getByLabel("Dose", { exact: true }).fill("As prescribed");
-  await sheet.getByLabel("Reminder time", { exact: true }).fill("00:00");
+  await sheet.getByLabel("Dose time", { exact: true }).fill("00:00");
   await sheet.getByRole("button", { name: "Save record", exact: true }).click();
   await expect(sheet).toBeHidden();
   await page.getByRole("button", { name: "Morning record", exact: true }).click();
   const detail = page.getByRole("dialog", { name: "Morning record", exact: true });
   await expect(detail).toContainText("As prescribed · Every day at 0:00");
   await accessible(page);
-  await detail.getByRole("button", { name: "Edit medication", exact: true }).click();
-  const edit = page.getByRole("dialog", { name: "Edit medication", exact: true });
+  await detail.getByRole("button", { name: "Edit medicine", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit medicine", exact: true });
   await edit.getByLabel("Name", { exact: true }).fill("Morning record updated");
   await edit.getByRole("button", { name: "Save record", exact: true }).click();
   await expect(edit).toBeHidden();
@@ -283,7 +311,7 @@ test("edits private records, shows a due medication, and supports drawer navigat
       .getByRole("navigation", { name: "Health", exact: true })
       .getByRole("link", { name: "Summary", exact: true })
       .click();
-  await expect(page.getByRole("region", { name: "Medication reminders" })).toContainText(
+  await expect(page.getByRole("region", { name: "Medicines" })).toContainText(
     "Morning record updated",
   );
   for (const [path, heading] of [
@@ -296,12 +324,12 @@ test("edits private records, shows a due medication, and supports drawer navigat
   }
 });
 
-test("rejects zipped exports and malformed GPX without saving", async ({ page }) => {
+test("rejects a damaged Apple Health ZIP and malformed GPX without saving", async ({ page }) => {
   await ready(page, "/health/import", "Import");
   await page
-    .getByLabel("Choose or drop an XML file")
+    .getByLabel("Choose or drop your Apple Health export")
     .setInputFiles({ name: "export.zip", mimeType: "application/zip", buffer: Buffer.from("zip") });
-  await expect(page.getByText(/Unzip your Apple Health export/)).toBeVisible();
+  await expect(page.getByText(/^Couldn't read this ZIP file/)).toBeVisible();
   await page.getByLabel("Choose or drop GPX files").setInputFiles({
     name: "empty.gpx",
     mimeType: "application/gpx+xml",
@@ -330,6 +358,8 @@ for (const { zone, now, todayTime } of [
         await sheet.getByLabel("Value", { exact: true }).fill(value);
         await sheet.getByLabel("Date and time", { exact: true }).fill(date);
         await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
+        await expect(sheet.getByText(/Your last weight was/)).toBeVisible();
+        await sheet.getByRole("button", { name: "Save anyway" }).click();
         await expect(sheet).toBeHidden();
       };
       await addDatedWeight("86.7", "today");
@@ -369,7 +399,7 @@ test("exports a FHIR bundle for a date range and refuses a reversed range", asyn
   const summary = page.locator(".hlt-import-preview");
   for (const [label, type] of [
     ["Readings", "Observation"],
-    ["Medications", "MedicationStatement"],
+    ["Medicines", "MedicationStatement"],
     ["Doses", "MedicationAdministration"],
     ["Conditions", "Condition"],
   ] as const) {

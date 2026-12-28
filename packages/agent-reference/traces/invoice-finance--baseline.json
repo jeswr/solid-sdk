@@ -85,9 +85,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:fe71c7184e42745a318d9eb736da30dfe5fff614675a7068dd64d6729d8bde35"
+    "statement": "sha-256:f4433a34decd4566b84b2f1ce63d7394e779e5e20646efccbe2e18b40f4b78db"
   },
   "standIns": [
     {
@@ -257,7 +257,7 @@
       "caption": "The buyer's invoice valid statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8f9d965c279349aaeb00d8b0f0a32b6ad9038ae96cf66753045b84fe6ca52cb7"
+        "sha-256:588ad402336e274d380aca2e83d01014178ee70cb76233c7d5d7deaf9d05ed93"
       ]
     },
     {
@@ -494,13 +494,25 @@
       "part": "inbound-gate",
       "kind": "check",
       "gateRun": 1,
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid",
+      "caption": "The single-use register checks authority."
+    },
+    {
+      "seq": 17,
+      "step": 2,
+      "agent": "register",
+      "part": "inbound-gate",
+      "kind": "check",
+      "gateRun": 1,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The single-use register checks terms."
     },
     {
-      "seq": 17,
+      "seq": 18,
       "step": 2,
       "agent": "register",
       "part": "inbound-gate",
@@ -510,18 +522,6 @@
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The single-use register checks fitness."
-    },
-    {
-      "seq": 18,
-      "step": 2,
-      "agent": "register",
-      "part": "inbound-gate",
-      "kind": "check",
-      "gateRun": 1,
-      "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid",
-      "caption": "The single-use register checks authority."
     },
     {
       "seq": 19,
@@ -565,13 +565,25 @@
       "part": "inbound-gate",
       "kind": "check",
       "gateRun": 2,
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid",
+      "caption": "The single-use register checks authority."
+    },
+    {
+      "seq": 23,
+      "step": 2,
+      "agent": "register",
+      "part": "inbound-gate",
+      "kind": "check",
+      "gateRun": 2,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The single-use register checks terms."
     },
     {
-      "seq": 23,
+      "seq": 24,
       "step": 2,
       "agent": "register",
       "part": "inbound-gate",
@@ -581,18 +593,6 @@
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The single-use register checks fitness."
-    },
-    {
-      "seq": 24,
-      "step": 2,
-      "agent": "register",
-      "part": "inbound-gate",
-      "kind": "check",
-      "gateRun": 2,
-      "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid",
-      "caption": "The single-use register checks authority."
     },
     {
       "seq": 25,
@@ -665,7 +665,7 @@
       "caption": "The action goes: take the next step in Financing an invoice once with The first financier.",
       "gateRun": 1,
       "linked": [
-        "sha-256:201a2cc6cdb7b227959a2c850f365e12d34032e8702507361d3d29e2b913a7e3"
+        "sha-256:1f517789b2b2cd2886fdf5c4e81410850040764b739c2666d9ea11bdbe7de3eb"
       ]
     }
   ],

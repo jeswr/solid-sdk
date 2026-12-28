@@ -1,12 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { type CalendarEvent, calendarIO, exportICal, importICal } from "../lib/model";
 import type { CalendarAccount } from "./repository";
-import type { CalendarInfo } from "./view";
+import { accountOf, type CalendarInfo } from "./view";
 export async function exportCalendar(
   account: CalendarAccount,
   calendar: CalendarInfo,
 ): Promise<string> {
-  const io = calendarIO(account.fetch, account.storageUrl);
+  const { fetch, storageUrl } = accountOf(account, calendar);
+  const io = calendarIO(fetch, storageUrl);
   const events = [];
   for (const url of await io.listResources(calendar.container)) {
     const item = await io.loadEvent(url);

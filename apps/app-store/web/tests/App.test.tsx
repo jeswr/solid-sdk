@@ -125,7 +125,7 @@ describe("public App Store with shared sign-in", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Restoring your session…");
     await act(async () => restore.resolve(null));
     await openSignIn();
-    expect(screen.getByRole("textbox", { name: "WebID" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Account ID" })).toBeVisible();
     expect(fake.auth.fetch).not.toHaveBeenCalled();
     expect(globalThis.fetch).toBe(ambient);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));

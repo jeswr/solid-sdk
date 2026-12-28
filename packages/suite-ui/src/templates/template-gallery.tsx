@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
+import { useDirection } from "../components/direction.js";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 export interface TemplateGalleryItem {
@@ -43,6 +45,7 @@ export function TemplateGallery({
   onRetry,
   allowPreviewImage,
 }: TemplateGalleryProps) {
+  const forward = useDirection() === "rtl" ? "ArrowLeft" : "ArrowRight";
   const [category, setCategory] = useState("");
   const [source, setSource] = useState("all");
   const id = useId();
@@ -159,7 +162,7 @@ export function TemplateGallery({
                 : event.key === "End"
                   ? buttons.length - 1
                   : (index +
-                      (event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1) +
+                      (event.key === forward || event.key === "ArrowDown" ? 1 : -1) +
                       buttons.length) %
                     buttons.length;
             buttons[next]?.focus();

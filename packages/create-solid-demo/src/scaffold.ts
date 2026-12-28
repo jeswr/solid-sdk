@@ -140,6 +140,7 @@ enforced by \`parseWalkthrough\` / \`editorialFindings\` from @jeswr/solid-showc
 pnpm install
 pnpm lint && pnpm typecheck && pnpm test
 pnpm --filter @${spec.useCase}/app-tour dev     # the shell on :3000
+pnpm e2e:install && pnpm e2e                    # browser tests (installs Chromium once)
 \`\`\`
 
 > **Framework dependency status:** the @jeswr framework packages
@@ -150,9 +151,11 @@ pnpm --filter @${spec.useCase}/app-tour dev     # the shell on :3000
 
 ## Seed
 
-\`pnpm run seed\` generates the deterministic demo persona (seeds/persona.ts —
-keep it in sync with \`walkthrough.persona\`) and writes it to the pod named by
-\`${envPrefixFor(spec)}_SEED_POD_URL\` / \`${envPrefixFor(spec)}_SEED_WEBID\`.
+\`pnpm run seed\` generates the deterministic demo persona and writes it to the
+pod named by \`${envPrefixFor(spec)}_SEED_POD_URL\` / \`${envPrefixFor(spec)}_SEED_WEBID\`.
+To rename the persona, change three files together: \`persona\` in
+\`apps/tour/content/walkthrough.json\`, \`seeds/persona.ts\`, and
+\`packages/data-model/shapes/persona.ttl\` (it pins the identifier).
 
 ## Deploy
 

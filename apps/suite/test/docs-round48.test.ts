@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
 import { SolidUpdateStore } from "@jeswr/y-solid";
@@ -260,7 +261,7 @@ it("round48 draft discovery and promotion recover unmarked deltas", async () => 
   const draft = client();
   await draft.open();
   await orphanEdit(draft);
-  expect(await listLocalDrafts(session.webId)).toContainEqual({
+  expect(await listLocalDrafts(session.webId, session.storageUrl)).toContainEqual({
     id: draft.draftId,
     title: "Untitled document",
   });

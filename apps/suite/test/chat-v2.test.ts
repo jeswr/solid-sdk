@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { createHash } from "node:crypto";
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { AclResource, Authorization, Group } from "@solid/object";
@@ -15,10 +16,13 @@ import {
   buildRoomV2,
   ChatModelError,
   ChatNode,
+  castVote,
+  closeOwnPoll,
   createRoom,
   dayUrl,
   deleteOwnMessage,
   documentMember,
+  listMembers,
   loadChat,
   loadMessages,
   memberContainer,
@@ -26,6 +30,7 @@ import {
   NS,
   ownContainer,
   parseChat,
+  pollText,
   react,
   readMessages,
   readReactions,
@@ -35,11 +40,14 @@ import {
   saveChat,
   saveMessageEdit,
   saveMessageTask,
+  saveTyping,
   sendMessage,
   serializeChat,
+  typingUrl,
   unreact,
 } from "../src/apps/chat/lib/model";
 import { loadRoomFiles } from "../src/apps/chat/lib/model/extras";
+import { loadLatestMessage } from "../src/apps/chat/lib/model/latest";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://alice.example/";
@@ -335,7 +343,7 @@ it("merges member days, binds authors, drops forged messages/Like/Undo, and igno
     (await client.messages(ROOM, { before: AT, since: AT, days: 1 })).messages.find(
       (m) => m.id === id,
     )?.reactions,
-  ).toEqual([{ emoji: "👍", count: 1, reactedByMe: false }]);
+  ).toEqual([{ emoji: "👍", count: 1, reactedByMe: false, people: [ALICE] }]);
   expect(
     pod.calls
       .filter((c) => c.method === "GET" && /2026\/11\/11.ttl$/.test(c.url))
@@ -678,7 +686,9 @@ it.each(
     const page = await client.messages(ROOM, { before: AT, since: AT, days: 1 });
     expect(page.dropped).toBe(counted ? 1 : 0);
     expect(page.messages.map((m) => m.id)).toEqual([message.id]);
-    expect(page.messages[0]?.reactions).toEqual([{ emoji: "👍", count: 1, reactedByMe: true }]);
+    expect(page.messages[0]?.reactions).toEqual([
+      { emoji: "👍", count: 1, reactedByMe: true, people: [ALICE] },
+    ]);
     expect(await client.unreadCounts([{ url: ROOM }])).toEqual({ [ROOM]: 0 });
     const search = await client.search("garden", { days: 1, timeZone: "UTC" });
     expect(search.results.map((result) => result.message.id)).toEqual([message.id]);
@@ -829,6 +839,7 @@ it("preserves member-bound cached messages and reactions, reading index and targ
       emoji: "❤️",
       count: 1,
       reactedByMe: false,
+      people: [ALICE],
     });
   }
 });
@@ -1175,6 +1186,14 @@ it("requires a reader, and an absent one never makes a member container lenient"
   ).rejects.toMatchObject({ status: 403 });
   // @ts-expect-error a reader is required for member reads
   await expect(loadRoomFiles(pod.as(ALICE), ROOM, {})).rejects.toMatchObject({ status: 403 });
+  const requests = vi.fn(pod.as(ALICE));
+  await expect(loadLatestMessage(requests, ROOM, { reader: "" })).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(loadRoomFiles(requests, ROOM, { reader: "" })).rejects.toMatchObject({
+    status: 403,
+  });
+  expect(requests).not.toHaveBeenCalled();
   expect((await loadMessages(pod.as(ALICE), ROOM, AT, AT, 1, { reader: ALICE })).dropped).toBe(1);
 });
 
@@ -1334,4 +1353,155 @@ it("bounds reaction sources, keeping the most recently loaded documents", async 
   await client.messages(room, { before: last, since: last, days: 1 });
   expect(sources.size).toBe(512);
   expect(sources.has(dayUrl(room, last))).toBe(true);
+});
+
+it("gives a stranger no access to votes or typing, and limits a member to their own records", async () => {
+  const pod = wacPod();
+  const alice = pod.as(ALICE);
+  const bob = pod.as(BOB);
+  const stranger = pod.as(EVE);
+  await createRoom(alice, ROOT, "team", input);
+  const poll = { question: "Which day?", answers: ["Friday", "Saturday"], multiple: false };
+  const { url } = await sendMessage(bob, ROOM, {
+    author: BOB,
+    id: "when",
+    at: AT,
+    content: pollText(poll),
+    poll,
+  });
+  const message = `${url}#when`;
+  const vote = { message, id: "first", at: AT, actor: BOB, answers: [`${message}-answer-1`] };
+  await castVote(bob, ROOM, vote);
+  const own = { owner: BOB, url: await memberContainer(ROOM, BOB) };
+  const note = typingUrl(own.url);
+  await saveTyping(bob, ROOM, own, new Date());
+  for (const resource of [roomIndex(ROOM), url, note]) {
+    for (const method of ["GET", "HEAD", "PUT", "PATCH", "DELETE"]) {
+      expect((await stranger(resource, { method })).status).toBe(403);
+    }
+  }
+  await expect(castVote(stranger, ROOM, { ...vote, actor: EVE })).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(loadMessages(stranger, ROOM, AT, AT, 1, { reader: EVE })).rejects.toMatchObject({
+    status: 403,
+  });
+  // Even if the descriptor is accidentally readable, no days should be requested.
+  const allowed = vi.fn(alice);
+  expect(await loadMessages(allowed, ROOM, AT, AT, 1, { reader: EVE })).toMatchObject({
+    documents: [],
+    messages: [],
+  });
+  expect(allowed).toHaveBeenCalledTimes(1);
+  await expect(castVote(allowed, ROOM, { ...vote, actor: EVE })).rejects.toThrow("not-author");
+  expect(allowed).toHaveBeenCalledTimes(2);
+  expect(await loadLatestMessage(allowed, ROOM, { reader: EVE })).toBeUndefined();
+  expect(await loadRoomFiles(allowed, ROOM, { reader: EVE })).toEqual({ files: [], dropped: 0 });
+  expect(allowed.mock.calls.map(([url]) => url)).toEqual(Array(4).fill(roomIndex(ROOM)));
+  const aliceFolder = await memberContainer(ROOM, ALICE);
+  await expect(
+    saveTyping(bob, ROOM, { url: aliceFolder, owner: ALICE }, new Date()),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(castVote(bob, ROOM, { ...vote, actor: ALICE })).rejects.toMatchObject({
+    status: 403,
+  });
+  // Even a room owner cannot close Bob's poll as Alice.
+  await expect(closeOwnPoll(alice, ROOM, message, ALICE, AT)).rejects.toThrow("not-author");
+  await castVote(alice, ROOM, { ...vote, actor: ALICE });
+  const aliceDay = dayUrl(aliceFolder, AT);
+  for (const method of ["PUT", "PATCH", "DELETE"]) {
+    expect((await bob(aliceDay, { method })).status).toBe(403);
+  }
+  // Bob's own file can contain claims about Alice. They must not count.
+  const ownDay = await loadChat(bob, ROOM, url);
+  const forgery = new ChatNode(`${url}#forged`, ownDay.dataset, DataFactory);
+  forgery.types.add(`${NS.AS}Like`);
+  forgery.setIri(`${NS.AS}attributedTo`, ALICE);
+  forgery.setIri(`${NS.AS}object`, `${message}-answer-2`);
+  forgery.setDate(`${NS.AS}published`, new Date(AT.getTime() + 1));
+  await saveChat(bob, ROOM, url, ownDay.dataset, { ifMatch: ownDay.etag as string });
+  pod.calls.length = 0;
+  await closeOwnPoll(bob, ROOM, message, BOB, AT);
+  expect(pod.calls.filter(({ method }) => method !== "GET")).toEqual([
+    { method: "PUT", url, actor: BOB },
+  ]);
+  pod.calls.length = 0;
+  await closeOwnPoll(bob, ROOM, message, BOB, AT);
+  expect(pod.calls.map(({ url }) => url)).toEqual([roomIndex(ROOM), url]);
+  const client = new ChatClient(alice, ROOT, ALICE);
+  const { messages } = await client.messages(ROOM, { before: AT, days: 1 });
+  expect(messages[0]?.votes).toEqual([
+    { voter: ALICE, answers: vote.answers },
+    { voter: BOB, answers: vote.answers },
+  ]);
+});
+
+it("a name added to the descriptor without an access grant still gets nothing", async () => {
+  const pod = wacPod();
+  const alice = pod.as(ALICE);
+  const stranger = pod.as(EVE);
+  await createRoom(alice, ROOT, "team", input);
+  const poll = { question: "Which way?", answers: ["Left", "Right"], multiple: false };
+  const { url } = await sendMessage(alice, ROOM, {
+    id: "route",
+    author: ALICE,
+    at: AT,
+    content: pollText(poll),
+    poll,
+  });
+  // Simulate an edited membership list. No access rules have changed.
+  const index = await loadChat(alice, ROOT, roomIndex(ROOM));
+  await listMembers(index.dataset, ROOM, [EVE]);
+  await saveChat(alice, ROOT, index.url, index.dataset, { ifMatch: index.etag as string });
+  const descriptor = await readRoomLayout(ROOM, index.dataset);
+  expect(descriptor?.members).toContain(EVE);
+  const owner = { url: await memberContainer(ROOM, ALICE), owner: ALICE };
+  const uninvited = { url: await memberContainer(ROOM, EVE), owner: EVE };
+  expect(descriptor?.memberContainers).toContainEqual(uninvited);
+  await saveTyping(alice, ROOM, owner, new Date());
+  for (const resource of [index.url, url, typingUrl(owner.url), typingUrl(uninvited.url)]) {
+    expect((await stranger(resource)).status).toBe(403);
+  }
+  const message = `${url}#route`;
+  await expect(
+    castVote(stranger, ROOM, {
+      id: "vote",
+      message,
+      at: AT,
+      actor: EVE,
+      answers: [`${message}-answer-1`],
+    }),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(saveTyping(stranger, ROOM, uninvited, new Date())).rejects.toMatchObject({
+    status: 403,
+  });
+  const visitor = new ChatClient(stranger, ROOT, EVE);
+  await expect(visitor.room(ROOM)).rejects.toMatchObject({ status: 403 });
+  expect(visitor.knownRoom(ROOM)).toBeUndefined();
+  const before = pod.calls.length;
+  visitor.typing.typed(ROOM);
+  expect(await visitor.typing.refresh(ROOM, [ALICE])).toBe(false);
+  expect(await visitor.news(ROOM, { days: [AT] })).toBe(false);
+  expect(pod.calls).toHaveLength(before);
+  expect(pod.has(typingUrl(uninvited.url))).toBe(false);
+  expect(pod.has(dayUrl(uninvited.url, AT))).toBe(false);
+});
+
+it("keeps legacy shared days readable without claiming that votes can be verified", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const poll = { question: "When?", answers: ["Now", "Later"], multiple: false };
+  const request = { id: "when", author: ALICE, at: AT, poll, content: pollText(poll) };
+  await expect(sendMessage(pod.fetch, ROOM, request)).rejects.toThrow("read-only");
+  const day = dayUrl(ROOM, AT);
+  await saveChat(pod.fetch, ROOT, day, appendMessage(new Store(), ROOM, request), {
+    ifNoneMatch: "*",
+  });
+  const page = await loadMessages(pod.fetch, ROOM, AT, AT, 1, { reader: ALICE });
+  expect(page.messages[0]?.content).toBe(pollText(poll));
+  expect(page.messages[0]).not.toHaveProperty("poll");
+  const message = `${day}#when`;
+  await expect(
+    castVote(pod.fetch, ROOM, { message, id: "v", actor: ALICE, at: AT, answers: [] }),
+  ).rejects.toThrow("read-only");
+  await expect(closeOwnPoll(pod.fetch, ROOM, message, ALICE, AT)).rejects.toThrow("read-only");
 });

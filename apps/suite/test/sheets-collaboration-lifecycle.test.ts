@@ -132,6 +132,56 @@ function currencyQueue() {
   return { answers, currency };
 }
 
+it("uses a successful sync to confirm appends before the timer runs", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const { currency } = currencyQueue();
+  const runtime = memoryLog().open(currency);
+  await runtime.open(snapshot);
+  edit(runtime, "Saved");
+  await runtime.flush();
+  await runtime.sync();
+  await vi.advanceTimersByTimeAsync(2000);
+  await runtime.destroy();
+  expect(currency).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the retirement decision when an earlier check finishes later", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const { currency, answers } = currencyQueue();
+  const runtime = memoryLog().open(currency);
+  await runtime.open(snapshot);
+  edit(runtime, "Late change");
+  await runtime.flush();
+  const first = deferred<WorkbookCurrency>();
+  answers.push(first.promise, Promise.resolve("replaced"));
+  await vi.advanceTimersByTimeAsync(2000);
+  await runtime.sync();
+  expect(runtime.isRetired).toBe(true);
+  first.resolve("current");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(runtime.isRetired).toBe(true);
+  await runtime.destroy();
+});
+
+it("requires a successful check before treating an append as current", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const log = memoryLog();
+  let answer: WorkbookCurrency | "offline" = "current";
+  const runtime = log.open(async () => {
+    if (answer === "offline") throw new Error("Offline");
+    return answer;
+  });
+  await runtime.open(snapshot);
+  edit(runtime, "Late change");
+  await runtime.flush();
+  answer = "offline";
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(runtime.isRetired).toBe(false);
+  answer = "replaced";
+  await runtime.destroy();
+  expect(runtime.isRetired).toBe(true);
+});
+
 it("confirms appends with one check per cache period and re-arms for appends that land mid-check (sst-47g8)", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const log = memoryLog();

@@ -11,7 +11,8 @@
       "https://schema.org/url": {
         "name": "publicUrl",
         "links": "http"
-      }
+      },
+      "https://schema.org/dateDeleted": "deleted"
     },
     "https://schema.org/WebPage": {
       "https://schema.org/headline": "title",
@@ -27,15 +28,25 @@
         "name": "image",
         "links": "http"
       },
-      "https://schema.org/keywords": "keywords"
+      "https://schema.org/keywords": "keywords",
+      "https://schema.org/dateDeleted": "deleted"
+    },
+    "https://jeswr.org/ns/publish#SiteLook": {
+      "https://jeswr.org/ns/publish#accent": "accent",
+      "https://jeswr.org/ns/publish#footerLinks": "footerLinks",
+      "https://schema.org/image": {
+        "name": "picture",
+        "links": "http"
+      },
+      "http://purl.org/dc/terms/modified": "modified"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/publish",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "9b7b1061190c081edf12390ec8c636f8960f75b7cac557381d38c739b005d55d",
-      "ontology.shacl.ttl": "dce7b3147c844079637f78f2028a940c0b0fa55341217ebb8746438eaf85d9bd"
+      "ontology.ttl": "4e49ed3aa41ad724b720f1eba5b43985fa557e217088466aee2da72353bec2f9",
+      "ontology.shacl.ttl": "2cff2a9d0ea9cf292852c7ab20218ba5770c770534e0409518c493d4b72b6c08"
     }
   }
 }

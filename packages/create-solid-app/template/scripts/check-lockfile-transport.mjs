@@ -16,9 +16,12 @@
 // SSH git transport. stdlib-only Node ESM, no dependency, so it is safe under
 // ignore-scripts=true.
 //
-// Usage: node scripts/check-lockfile-transport.mjs
+// With --fix it rewrites those addresses to HTTPS instead and passes: run it after any
+// `npm install` that changes package-lock.json.
+//
+// Usage: node scripts/check-lockfile-transport.mjs [--fix]
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -87,13 +90,25 @@ if (lockfiles.length === 0) {
   process.exit(0);
 }
 
+const FIX = process.argv.includes("--fix");
+const SSH_ADDRESS = /(?:git\+)?ssh:\/\/git@github\.com[/:]/g;
+
 let bad = 0;
+let fixed = 0;
 for (const file of lockfiles) {
   let text;
   try {
     text = readFileSync(file, "utf8");
   } catch {
     continue;
+  }
+  if (FIX) {
+    const next = text.replace(SSH_ADDRESS, "git+https://github.com/");
+    if (next !== text) {
+      writeFileSync(file, next);
+      text = next;
+      fixed++;
+    }
   }
   const offending = text
     .split("\n")
@@ -109,14 +124,14 @@ for (const file of lockfiles) {
 if (bad > 0) {
   console.error(
     `\ncheck:lockfile-transport — ${bad} lockfile(s) contain an SSH git transport.\n` +
-      "  Rewrite each `git+ssh://git@github.com/...` (or `ssh://git@github...`) to\n" +
-      "  `git+https://github.com/...` and re-run. (This is the #78 bug class:\n" +
-      "  `npm install` rewrites @jeswr github: deps to SSH, which fails `npm ci`\n" +
-      "  in CI / Vercel without an SSH key.)",
+      "  Run `npm run fix:lockfile-transport` and commit the result. (`npm install`\n" +
+      "  rewrites the @jeswr GitHub addresses to SSH, and `npm ci` then fails in CI\n" +
+      "  and on Vercel, where there is no SSH key: the #78 bug class.)",
   );
   process.exit(1);
 }
 
+if (fixed > 0) console.log(`fix:lockfile-transport — moved ${fixed} lockfile(s) back to HTTPS.`);
 console.log(
   `check:lockfile-transport — OK (${lockfiles.length} lockfile(s) checked, no SSH git transport).`,
 );

@@ -9,6 +9,7 @@ cannot ship untested.
 | Check | What it proves | Where |
 |---|---|---|
 | Protocol | For every provider and app: discovery and its CORS, JWKS, the app's real authorization request reaching the login page, and token-endpoint CORS for DPoP. No account is needed. | `check.mjs`, job `protocol` in `.github/workflows/sign-in-live.yml` |
+| Storage | For the services Pod Migrator moves pods from and to: what a page may read and send there (status, CORS, `rel="acl"`). It prints every value it saw, so the log shows how those servers behave. No account is needed. | `check.mjs`, same job, from `storages` in `providers.json` |
 | Local CSS, full login | Drive signs in to an in-memory Community Solid Server through the real popup and lists a private container. | `apps/pod-drive/web/tests/e2e`, `.github/workflows/sign-in-local.yml` |
 
 The live workflow runs daily, on demand, and on changes to these files. It creates no accounts:

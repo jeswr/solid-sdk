@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // Home Permissions on an LWS storage (sst-65b3): grants read from the storage's ODRL grants
 // service through pod-access, and a grant's expiry changed by re-sharing, over the in-memory
@@ -25,11 +26,11 @@ const PURPOSE = "https://w3id.org/dpv#ServiceProvision";
 const BOOKMARK = "http://www.w3.org/2002/01/bookmark#Bookmark";
 const LATER = new Date("2031-01-01T00:00:00.000Z");
 
-async function setup() {
+async function setup(folderName = "notes") {
   const memory = createMemoryStorage({ protocol: "lws", root: ROOT, pageSize: 2 });
   const grants = (await memory.create(ROOT, null, { kind: "container" })).url;
   const requests = (await memory.create(ROOT, null, { kind: "container" })).url;
-  const folder = (await memory.create(ROOT, null, { kind: "container", name: "notes" })).url;
+  const folder = (await memory.create(ROOT, null, { kind: "container", name: folderName })).url;
   const note = (await memory.create(folder, "hi", { contentType: "text/plain" })).url;
   const other = (await memory.create(ROOT, "x", { contentType: "text/plain" })).url;
   memory.features.accessControl = {
@@ -61,6 +62,18 @@ async function setup() {
 }
 
 describe("reading LWS grants", () => {
+  it("keeps a Drive folder distinct from the data types of the files in it", async () => {
+    const { storage, access, folder, note } = await setup("drive");
+    for (const url of [folder, note]) await access.share(url, { agent: BOB, modes: ["read"] }, {});
+    const snapshot = await loadLwsPermissions({ storage, storageId: ID, webId: OWNER });
+    expect(snapshot.failures).toEqual([]);
+    const lines = snapshot.rows.find((row) => row.id === BOB)?.lines ?? [];
+    const type = (url: string) =>
+      lines.find((line) => line.resources.some((resource) => resource.url === url))?.dataType?.id;
+    expect(type(folder)).toBe("files");
+    expect(type(note)).toBe("bookmarks");
+  });
+
   it("lists each resource's grants with the expiry and purpose the storage enforces", async () => {
     const { storage, access, grants, folder, note, other } = await setup();
     await access.share(

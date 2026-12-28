@@ -80,6 +80,9 @@ export class MusicWriteError extends Error {
   }
 }
 
+/** A scheduled work item or a multi-status reply doesn't confirm that the file was stored. */
+export const putConfirmed = (status: number) => [200, 201, 204, 205].includes(status);
+
 export async function saveMusic(
   fetch: typeof globalThis.fetch,
   musicBase: string,
@@ -99,7 +102,8 @@ export async function saveMusic(
     headers,
     body: await serializeMusic(dataset),
   });
-  if (!response.ok) throw new MusicWriteError(response.status, response.headers.get("etag"));
+  if (!putConfirmed(response.status))
+    throw new MusicWriteError(response.status, response.headers.get("etag"));
   return response.headers.get("etag");
 }
 

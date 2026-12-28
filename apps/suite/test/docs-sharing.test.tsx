@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
@@ -196,15 +198,38 @@ it("updates the open share dialog when live co-editing becomes available", async
   await enabled();
   fireEvent.click(header());
   await loaded();
-  const unavailable = /Co-editing isn't available on this storage/;
-  expect(screen.getByText(unavailable)).toBeTruthy();
+  // It used to say that co-editing isn't available, on storage where it only takes a few seconds.
+  const slower = /Editors can work together\. Saved changes can take a few seconds to appear\./;
+  expect(screen.getByText(slower)).toBeTruthy();
   view.rerender(<Harness live />);
-  expect(screen.getByText("People you share with can edit at the same time.")).toBeTruthy();
-  expect(screen.queryByText(unavailable)).toBeNull();
+  expect(
+    screen.getByText(/Editors can work together\. This tab is connected for live editing\./),
+  ).toBeTruthy();
+  // Taking words out before sharing doesn't take them out of the versions that are shared too.
+  expect(screen.getByText(/can also see earlier versions of this document/)).toBeTruthy();
+  expect(screen.queryByText(slower)).toBeNull();
+});
+
+it("says beside Share who can open the document, and again after sharing changed", async () => {
+  render(<Harness />);
+  await enabled();
+  // Only its owner can open it: nothing is said.
+  expect(document.querySelector(".docs-shared-with")).toBeNull();
+  vi.mocked(checkDocumentSharing).mockResolvedValue({ canManage: true, shared: "Link" });
+  fireEvent.click(header());
+  await loaded();
+  makePublic();
+  await waitFor(() => expect(applySharing).toHaveBeenCalledOnce());
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByRole("button", { name: "Share", description: "Shared: Link" })).toBe(
+    header(),
+  );
 });
 
 it("opens the suite's share dialog from the header and File menu for the main resource", async () => {
-  render(<Harness />);
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null));
+  render(<Harness session={{ ...session, fetch: send }} />);
   expect(sharing.disabledReason).toBe("Checking sharing permissions…");
   await enabled();
   await act(() => header().focus());
@@ -212,10 +237,19 @@ it("opens the suite's share dialog from the header and File menu for the main re
   const dialog = await screen.findByRole("dialog", { name: "Share Plan" });
   expect(dialog.querySelector('[role="note"]')).toBeNull();
   await loaded();
+  expect(screen.getByRole("radio", { name: "Commenter" })).toBeTruthy();
   makePublic();
   await waitFor(() => expect(applySharing).toHaveBeenCalledOnce());
+  const transport = vi.mocked(applySharing).mock.calls[0]?.[0];
+  if (!transport) throw new Error("Missing document sharing transport");
+  expect(transport.fetch).not.toBe(send);
+  await transport.fetch(resource, { method: "HEAD" });
+  expect(send).toHaveBeenCalledExactlyOnceWith(resource, {
+    method: "HEAD",
+    signal: expect.any(AbortSignal),
+  });
   expect(applySharing).toHaveBeenCalledWith(
-    session,
+    { ...session, fetch: transport.fetch },
     expect.objectContaining({ resource }),
     expect.objectContaining({ link: "viewer", public: "viewer" }),
   );
@@ -247,6 +281,8 @@ it.each([
   act(() => sharing.open());
   expect(screen.queryByRole("dialog")).toBeNull();
   const wrapper = header().parentElement as HTMLElement;
+  // Tooltips open on focus that a key moved.
+  fireEvent.keyDown(document.body, { key: "Tab" });
   fireEvent.focus(wrapper);
   await screen.findByRole("tooltip");
   expect(screen.getByRole("tooltip").textContent).toBe(reason);
@@ -308,6 +344,12 @@ it.each([
   vi.mocked(loadSharing).mockRejectedValue(error);
   render(<Harness title="" />);
   await enabled();
+  const label = document.querySelector(".docs-shared-with");
+  expect(label?.textContent).toContain("Unknown");
+  expect(label?.getAttribute("data-shared")).toBe("unknown");
+  expect(await screen.findByRole("button", { name: "Share", description: "Sharing Unknown" })).toBe(
+    header(),
+  );
   // A detached invoking element must not break close-focus restoration.
   vi.spyOn(document, "activeElement", "get").mockReturnValue(null);
   act(() => sharing.open());

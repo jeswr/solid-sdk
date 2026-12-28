@@ -55,6 +55,7 @@ export {
 export { canonicalNQuads, dataIntegrityHash } from "./canonicalize.js";
 // --- countersigning (a Data Integrity proof SET — G15b) --------------------
 export { type CountersignOptions, countersign } from "./countersign.js";
+export { withoutEmptyMembers } from "./coverage.js";
 // --- data model + RDF ------------------------------------------------------
 export {
   agentAuthorizationFromRdf,
@@ -85,6 +86,17 @@ export {
   type SuiteKeyType,
 } from "./keys.js";
 export { base58btcDecode, base58btcEncode } from "./multibase.js";
+// --- presentations (a holder signs for one challenge and domain) -----------
+export {
+  type PresentationErrorCode,
+  type PresentationVerificationError,
+  type PresentationVerificationResult,
+  presentationToRdf,
+  type SignPresentationInput,
+  signPresentation,
+  type VerifyPresentationOptions,
+  verifyPresentation,
+} from "./presentation.js";
 // --- the pluggable proof-suite seam ----------------------------------------
 export {
   DataIntegritySuite,
@@ -132,6 +144,7 @@ export type {
   Presentation,
   PresentedResourceContent,
   RelatedResource,
+  TypedLiteral,
   VerifiableCredential,
   VerifiablePresentation,
   VerificationError,
@@ -176,6 +189,7 @@ export {
   type PublishVerificationMethodInput,
   publishVerificationMethod,
   type ResolvedWebIdKey,
+  type ResolveOneWebIdKeyOptions,
   type ResolveWebIdKeyOptions,
   resolveWebIdKey,
   type WebIdKeyResolver,

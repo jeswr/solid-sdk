@@ -2,19 +2,24 @@
 "use client";
 /** A presentation opened by its address: from a shared link, or kept outside the slides folder. */
 import { InvalidDeckError } from "@jeswr/solid-slides";
-import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, EmptyState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { useCapabilities } from "@jeswr/suite-ui/sync";
 import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
+import { mayOpenAddress } from "@/lib/other-pods/address";
+import { isAllowed, nameAgreement } from "@/lib/other-pods/agreements";
+import { rememberOpenedItem } from "@/lib/other-pods/opened-items";
 import { AppFrame } from "@/shell/app-frame";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
 import { plainFileHref } from "../../drive/lib/files/urls";
 import { useForeignOwner } from "../../drive/state/foreign-owner";
+import { turnedAway as accessDenied } from "../lib/access-error";
+import { commentsFolder } from "../lib/data/comment-access";
 import { forgetPictures } from "../lib/data/pictures";
-import { mayOpenDeck } from "../lib/deck-link";
-import { rememberSharedDeck } from "../state/shared-decks";
+import { downloadMarkdown } from "../lib/export";
 import { useSlides } from "../state/slides-context";
 import { DeckEditor } from "./deck-editor";
 import { SharedDeckContext } from "./slide-picture";
@@ -23,11 +28,13 @@ function Page({
   title,
   body,
   onBack,
+  earlier,
   children,
 }: {
   title: string;
   body: string;
   onBack: () => void;
+  earlier?: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -43,6 +50,7 @@ function Page({
           }
         />
         {children}
+        {earlier}
       </div>
     </AppFrame>
   );
@@ -68,13 +76,14 @@ export function OpenDeck({
   onBack: () => void;
   onOpen: (url: string) => void;
 }) {
-  const { store, repository, session, decks, refused, sharedKey, device } = useSlides();
+  const { store, repository, session, decks, refused, sharedKey, device, deviceError } =
+    useSlides();
   const item = decks.find((entry) => entry.url === url);
   const foreign = !repository.isOwn(url);
-  const allowedAddress = mayOpenDeck(session, url);
+  const allowedAddress = mayOpenAddress(session, url);
   const [attempt, setAttempt] = useState(0);
-  /** Whether the reader agreed to open this address with their account. */
-  const [consented, setConsented] = useState(false);
+  /** Whether it was last read with the reader's account, which they agreed to and which was allowed. */
+  const [known, setKnown] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const [allowed, setAllowed] = useState(0);
   /** Pictures its owner's pod keeps private: asked for together, by exact address. */
@@ -88,10 +97,12 @@ export function OpenDeck({
     repository.read(url, controller.signal).then(
       (opened) => {
         if (controller.signal.aborted) return;
-        // Without word from the pod, only a reader who agreed to be known there gets to try an
+        const asReader = isAllowed(session, url);
+        setKnown(asReader);
+        // Without word from the pod, only a reader whose account is sent there gets to try an
         // edit. If the pod then refuses to save it, the editor says so and keeps it.
         store.adopt(
-          foreign && opened.canWrite === undefined ? { ...opened, canWrite: consented } : opened,
+          foreign && opened.canWrite === undefined ? { ...opened, canWrite: asReader } : opened,
         );
       },
       (error: unknown) => {
@@ -99,23 +110,24 @@ export function OpenDeck({
       },
     );
     return () => controller.abort();
-  }, [url, attempt, consented, repository, store, foreign, allowedAddress]);
+  }, [url, attempt, session, repository, store, foreign, allowedAddress]);
   const agreed = () => {
     setAsking(false);
-    setConsented(true);
     setAttempt((count) => count + 1);
   };
   const owner = useForeignOwner(session, url, allowedAddress);
   const name = item?.deck.name;
   useEffect(() => {
     if (!foreign || name === undefined) return;
-    rememberSharedDeck(device, sharedKey, {
+    rememberOpenedItem(device, sharedKey, {
       url,
       name,
       ...(owner ? { owner } : {}),
       opened: Date.now(),
     });
-  }, [foreign, name, owner, url, sharedKey, device]);
+    nameAgreement(session, url, name);
+  }, [foreign, name, owner, url, sharedKey, device, session]);
+  const keep = { session, item: { url, kind: "presentation" } };
   const onPrivate = useCallback(
     (address: string) =>
       setHidden((before) => (before.includes(address) ? before : [...before, address])),
@@ -138,26 +150,63 @@ export function OpenDeck({
         onBack={onBack}
       />
     );
+  const parked = store.parkedDraft(url);
+  const keepEarlier = parked && (
+    <Button
+      size="sm"
+      onClick={() => {
+        if (!mayLeave()) return;
+        const copy = store.keepParked(url);
+        if (copy) onOpen(copy);
+      }}
+    >
+      Keep my earlier changes as a copy
+    </Button>
+  );
   if (!item) {
     if (failure === undefined) return <Opening />;
+    // Recovery from this device neither retries the read nor sends an account to the owner.
+    const recovery = {
+      onBack,
+      earlier: parked?.slides.length ? (
+        <Button
+          variant="outline"
+          onClick={() => {
+            const left = downloadMarkdown(parked);
+            if (left) toast.info(left);
+          }}
+        >
+          Download my earlier changes
+        </Button>
+      ) : (
+        keepEarlier
+      ),
+    };
     const grant = sharedLinkGrant(session, url, failure);
     if (grant)
       return (
         <Page
           title="This presentation is private"
           body="If it was shared with you, open it with your account."
-          onBack={onBack}
+          {...recovery}
         >
-          <OpenSharedLink grant={grant} addresses={[url]} kind="presentation" onGranted={agreed} />
+          <OpenSharedLink
+            grant={grant}
+            addresses={[url, commentsFolder(url)]}
+            pageOnly={[commentsFolder(url)]}
+            kind="presentation"
+            keep={keep}
+            onGranted={agreed}
+          />
         </Page>
       );
     const code = status(failure);
-    if (code === 401 || code === 403)
+    if (accessDenied(failure))
       return (
         <Page
           title="You don't have access to this presentation"
           body="Ask the person who sent the link to share it with your account."
-          onBack={onBack}
+          {...recovery}
         >
           {request.caps.accessRequests && <RequestAccess {...request} />}
         </Page>
@@ -167,7 +216,7 @@ export function OpenDeck({
         <Page
           title="This presentation isn't here any more"
           body="It may have been moved or deleted."
-          onBack={onBack}
+          {...recovery}
         />
       );
     if (failure instanceof InvalidDeckError)
@@ -175,7 +224,7 @@ export function OpenDeck({
         <Page
           title="This isn't a presentation"
           body="The link leads to a file that Slides can't open."
-          onBack={onBack}
+          {...recovery}
         >
           <Button asChild>
             <Link href={plainFileHref(url)}>Open in Drive</Link>
@@ -186,7 +235,7 @@ export function OpenDeck({
       <Page
         title="Couldn't open this presentation"
         body="Check your connection, then try again."
-        onBack={onBack}
+        {...recovery}
       >
         <Button onClick={() => setAttempt((count) => count + 1)}>Try again</Button>
       </Page>
@@ -195,14 +244,15 @@ export function OpenDeck({
   const readOnly = item.canWrite === false;
   const grant = foreign && session.mode === "solid" ? session.grantResource : undefined;
   const turnedAway = refused.includes(url);
-  const parked = store.parkedDraft(url);
   const notice = foreign && (
     <div className="sld-shared-notice">
       <p>
         <strong>{owner ?? new URL(url).host}</strong>
         {owner && ` (${new URL(url).host})`} shared this presentation.{" "}
         {turnedAway
-          ? "Your changes can't be saved to it any more. They are kept on this device."
+          ? deviceError
+            ? "Your changes can't be saved to it any more. Keep this page open."
+            : "Your changes can't be saved to it any more. They are kept on this device."
           : readOnly
             ? "You can view and present it."
             : "Your changes are saved to their copy."}
@@ -211,6 +261,7 @@ export function OpenDeck({
         <Button
           size="sm"
           onClick={() => {
+            if (!mayLeave()) return;
             const copy = store.keepRefused(url);
             if (copy) onOpen(copy);
           }}
@@ -218,30 +269,28 @@ export function OpenDeck({
           Keep my changes as a copy
         </Button>
       )}
-      {readOnly && parked && (
-        <Button
-          size="sm"
-          onClick={() => {
-            const copy = store.keepParked(url);
-            if (copy) onOpen(copy);
-          }}
-        >
-          Keep my earlier changes as a copy
-        </Button>
-      )}
-      {readOnly && grant && !asking && !consented && (
+      {readOnly && keepEarlier}
+      {readOnly && grant && !asking && !known && (
         <Button size="sm" variant="outline" onClick={() => setAsking(true)}>
           Can you edit this? Open it with your account
         </Button>
       )}
       {asking && grant && (
-        <OpenSharedLink grant={grant} addresses={[url]} kind="presentation" onGranted={agreed} />
+        <OpenSharedLink
+          grant={grant}
+          addresses={[url, commentsFolder(url)]}
+          pageOnly={[commentsFolder(url)]}
+          kind="presentation"
+          keep={keep}
+          onGranted={agreed}
+        />
       )}
       {hidden.length > 0 && grant && (
         <OpenSharedLink
           grant={grant}
           addresses={hidden}
           kind={hidden.length === 1 ? "picture" : "pictures"}
+          keep={keep}
           onGranted={() => {
             forgetPictures(session);
             setHidden([]);

@@ -54,6 +54,12 @@ export function messageResource(room: string, subject: string): string {
   target.hash = "";
   return target.href;
 }
+/** The UTC day whose document holds a message, going by its address; undefined where it says none. */
+export function messageDay(id: string): Date | undefined {
+  const [, year, month, day] = /\/(\d{4})\/(\d{2})\/(\d{2})(?:\/chat)?\.ttl#/.exec(id) ?? [];
+  const at = new Date(`${year}-${month}-${day}T00:00:00Z`);
+  return Number.isNaN(at.getTime()) ? undefined : at;
+}
 export interface DayPage {
   urls: string[];
   next: Date | null;

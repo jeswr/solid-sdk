@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
@@ -12,6 +13,8 @@ import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, it, vi } from "vitest";
 import { createLibraryStore } from "../src/apps/bookmarks/state/library-store";
 import { UNDO_MS } from "../src/apps/bookmarks/state/undo-window";
+import { BinUnavailableError } from "../src/lib/bin";
+import { PrivateContainerError } from "../src/lib/private-container-error";
 
 const record = (id = "one"): StoredBookmark => ({
   url: `https://pod.example/bookmarks/${id}.ttl`,
@@ -75,6 +78,16 @@ describe("optimistic bookmark library", () => {
     registering.resolve();
     await vi.waitFor(() => expect(store.getSnapshot().registration).toBe("failed"));
     expect(store.getSnapshot().items).toHaveLength(1);
+  });
+  it("doesn't republish the list when registration settled with the same status", async () => {
+    const { repo, store } = setup();
+    const registering = deferred<void>();
+    Object.assign(repo, { registrationSettled: registering.promise });
+    await store.load();
+    const loaded = store.getSnapshot();
+    registering.resolve();
+    await registering.promise;
+    expect(store.getSnapshot()).toBe(loaded);
   });
   it("tags an untagged record and drops edits to a create that failed", async () => {
     const { store, repo, first, failure } = setup();
@@ -295,6 +308,46 @@ describe("optimistic bookmark library", () => {
       vi.useRealTimers();
     }
   });
+  it("moves a deleted bookmark to the bin, and deletes it when the pod can't keep one", async () => {
+    vi.useFakeTimers();
+    try {
+      const { repo, failure, read, first } = setup();
+      const put = vi.fn(async (_item: { url: string; etag: string }) => {});
+      const unkept = vi.fn();
+      const store = createLibraryStore(repo, failure, read, { put }, unkept);
+      const removeNow = async () => {
+        await store.load();
+        store.remove([first.url], vi.fn());
+        await vi.advanceTimersByTimeAsync(UNDO_MS);
+        await store.settled();
+      };
+      await removeNow();
+      expect(put).toHaveBeenCalledExactlyOnceWith({ url: first.url, etag: first.etag });
+      expect(repo.remove).not.toHaveBeenCalled();
+      expect(store.getSnapshot().items).toEqual([]);
+      // Any other failure leaves the bookmark where it was.
+      put.mockRejectedValueOnce(new PrivateContainerError("bookmarks"));
+      await removeNow();
+      expect(repo.remove).not.toHaveBeenCalled();
+      expect(failure).toHaveBeenCalledOnce();
+      expect(store.getSnapshot().items).toHaveLength(1);
+      expect(unkept).not.toHaveBeenCalled();
+      put.mockRejectedValueOnce(new BinUnavailableError());
+      await removeNow();
+      expect(repo.remove).toHaveBeenCalledExactlyOnceWith(first);
+      expect(unkept).toHaveBeenCalledExactlyOnceWith(1);
+      const quiet = createLibraryStore(repo, failure, read, {
+        put: () => Promise.reject(new BinUnavailableError()),
+      });
+      await quiet.load();
+      quiet.remove([first.url], vi.fn());
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
+      await quiet.settled();
+      expect(repo.remove).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("fences editor changes against both refreshes and preceding optimistic writes", async () => {
     const { store, repo, first, failure } = setup();
     await store.load();
@@ -324,7 +377,9 @@ describe("optimistic bookmark library", () => {
   ])("stops terminal imports and retries only failed and unattempted bookmarks (%s)", async (error) => {
     const { store, repo, failure } = setup();
     await store.load();
-    const batch = ["saved", "failed", "unattempted"].map((id) => ({
+    // Six are sent at once, so four others are on their way when the second is refused.
+    const sent = ["saved", "failed", "third", "fourth", "fifth", "sixth"];
+    const batch = [...sent, "unattempted", "untouched"].map((id) => ({
       id,
       data: { url: `https://example.net/${id}` },
     }));
@@ -341,19 +396,100 @@ describe("optimistic bookmark library", () => {
       data: saved.data,
     });
     await importing;
-    expect(repo.create).toHaveBeenCalledTimes(2);
-    expect(failure).toHaveBeenCalledWith(error, { left: 2, total: 3 });
-    expect(store.getSnapshot().importRemaining).toBe(2);
+    expect(repo.create).toHaveBeenCalledTimes(6);
+    expect(failure).toHaveBeenCalledWith(error, { left: 3, total: 8 });
+    expect(store.getSnapshot().importRemaining).toBe(3);
     expect(store.getSnapshot().items.map(({ data }) => data.url)).toContain(saved.data.url);
     if (initialCreate) vi.mocked(repo.create).mockImplementation(initialCreate);
     await store.retryImport();
     expect(
       vi
         .mocked(repo.create)
-        .mock.calls.slice(2)
+        .mock.calls.slice(6)
         .map(([data]) => data),
-    ).toEqual(batch.slice(1).map(({ data }) => data));
+    ).toEqual([1, 6, 7].map((index) => batch[index]?.data));
     expect(store.getSnapshot().importRemaining).toBe(0);
+  });
+  it("changes many bookmarks six at a time and says how far it has come", async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, repo } = setup();
+      const many = Array.from({ length: 30 }, (_, index) => record(`many-${index}`));
+      vi.mocked(repo.list).mockResolvedValue({ items: many, skipped: [] });
+      await store.load();
+      let open = 0;
+      let most = 0;
+      vi.mocked(repo.update).mockImplementation(async (previous, patch) => {
+        most = Math.max(most, ++open);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        open--;
+        return { ...previous, data: { ...previous.data, ...patch } };
+      });
+      const seen: unknown[] = [];
+      const last = new Set<unknown>();
+      let renders = 0;
+      store.subscribe(() => {
+        renders++;
+        const { items, progress } = store.getSnapshot();
+        if (items[29]) last.add(items[29]);
+        if (progress) seen.push(progress);
+      });
+      const saving = store.tag(
+        many.map(({ url }) => url),
+        ["later"],
+      );
+      await vi.advanceTimersByTimeAsync(1500);
+      await saving;
+      expect(most).toBe(6);
+      expect(seen[0]).toEqual({ done: 7, total: 30 });
+      // Not once for each bookmark, which made a long change slower the longer it was.
+      expect(renders).toBeLessThan(10);
+      // The same object from the press to the end, so its row is drawn once and not at each step.
+      expect(last.size).toBe(1);
+      expect(store.getSnapshot()).toMatchObject({ saving: 0, progress: null });
+      expect(store.getSnapshot().items.every(({ data }) => data.tags?.includes("later"))).toBe(
+        true,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("shows what has arrived while a long list is opening, and only then", async () => {
+    const { store, repo, first } = setup();
+    const rest = deferred<BookmarkListing>();
+    let arrive: ((items: StoredBookmark[]) => void) | undefined;
+    vi.mocked(repo.list).mockImplementation(async (options) => {
+      arrive = options?.onProgress;
+      return rest.promise;
+    });
+    const loading = store.load();
+    arrive?.([]);
+    expect(store.getSnapshot().items).toHaveLength(0);
+    arrive?.([first]);
+    // Straight after: too soon to draw again.
+    arrive?.([first, record("two")]);
+    expect(store.getSnapshot()).toMatchObject({ status: "loading", items: [{ id: first.url }] });
+    expect(store.getSnapshot().items).toHaveLength(1);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600);
+    arrive?.([first, record("two")]);
+    expect(store.getSnapshot().items).toHaveLength(2);
+    // Each time it waits longer than the last.
+    clock.mockReturnValue(Date.now() + 600);
+    arrive?.([first]);
+    expect(store.getSnapshot().items).toHaveLength(2);
+    clock.mockRestore();
+    const item = store.getSnapshot().items[0];
+    rest.resolve({ items: [first, record("two")], skipped: [] });
+    await loading;
+    expect(store.getSnapshot()).toMatchObject({ status: "ready" });
+    expect(store.getSnapshot().items).toHaveLength(2);
+    // The same object, so its row is not drawn again.
+    expect(store.getSnapshot().items[0]).toBe(item);
+    const later = store.reload();
+    expect(repo.list).toHaveBeenLastCalledWith(expect.objectContaining({ onlyChanged: true }));
+    arrive?.([first]);
+    expect(store.getSnapshot().items).toHaveLength(2);
+    await later;
   });
   it("handles partial bulk failures and ignores missing records", async () => {
     const { store, repo, first } = setup();
@@ -465,6 +601,78 @@ describe("optimistic bookmark library", () => {
     expect(repo.update).toHaveBeenCalledTimes(2);
     expect(store.getSnapshot().items[0]?.data.title).toBe("Theirs");
   });
+  it("uses the matching read after a quick save with a weak version", async () => {
+    const { repo, store, first, read } = setup();
+    await store.load();
+    const fresh = {
+      ...first,
+      url: "https://pod.example/bookmarks/new.ttl",
+      etag: '"fresh"',
+      data: { url: first.data.url, title: "Saved just now" },
+    };
+    vi.mocked(repo.create).mockResolvedValueOnce({ ...fresh, etag: 'W/"old"' });
+    read.mockResolvedValue(fresh);
+    expect(await store.add([{ id: "quick", data: fresh.data }])).toBe(true);
+    expect(await store.edit(["quick"], { notes: "Additional details" })).toBe(true);
+    expect(repo.update).toHaveBeenCalledExactlyOnceWith(fresh, { notes: "Additional details" });
+  });
+
+  it.each([
+    "weak",
+    "unversioned",
+    "replaced",
+    "refused",
+  ])("doesn't delete a just-saved link on a %s read", async (step) => {
+    const { repo, store, first, read, failure } = setup();
+    await store.load();
+    const saved = { ...first, url: "https://pod.example/bookmarks/new.ttl", etag: 'W/"old"' };
+    vi.mocked(repo.create).mockResolvedValueOnce(saved);
+    await store.add([{ id: "quick", data: first.data }]);
+    if (step === "refused") read.mockRejectedValue(new Error("Can't read"));
+    else if (step === "replaced")
+      read.mockResolvedValue({
+        ...saved,
+        etag: '"new"',
+        data: { ...saved.data, notes: "Keep this" },
+      });
+    else read.mockResolvedValue({ ...saved, etag: step === "weak" ? 'W/"new"' : null });
+    vi.useFakeTimers();
+    try {
+      store.remove(["quick"], vi.fn());
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
+      await store.settled();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(failure).toHaveBeenCalledOnce();
+    expect(store.getSnapshot().items.find((item) => item.id === "quick")).toBeDefined();
+  });
+
+  it.each([
+    "gone",
+    "offline",
+  ])("handles a refresh after a conditional delete finds the link %s", async (state) => {
+    const { repo, store, first, read, failure } = setup();
+    await store.load();
+    vi.mocked(repo.remove).mockRejectedValueOnce(
+      new StorageError("precondition-failed", { url: first.url, method: "DELETE" }),
+    );
+    if (state === "gone") read.mockResolvedValueOnce(undefined);
+    else read.mockRejectedValueOnce(new Error("Offline"));
+    vi.useFakeTimers();
+    try {
+      store.remove([first.url], vi.fn());
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
+      await store.settled();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(repo.remove).toHaveBeenCalledExactlyOnceWith(first);
+    expect(failure).toHaveBeenCalledOnce();
+    expect(store.getSnapshot().items).toHaveLength(state === "gone" ? 0 : 1);
+  });
+
   it("adds several tags to a bookmark in one write", async () => {
     const { repo, store, first } = setup();
     await store.load();
@@ -486,4 +694,20 @@ describe("optimistic bookmark library", () => {
     expect(await store.edit([first.url], { title: "Mine" }, latest)).toBe(true);
     expect(repo.update).toHaveBeenLastCalledWith(newer, { title: "Mine" });
   });
+});
+
+it("never falls through to permanent delete when the second read still has no version", async () => {
+  const { read, repo, failure, first } = setup();
+  const missing = { ...first, etag: null };
+  vi.mocked(repo.list).mockResolvedValueOnce({ items: [missing], skipped: [] });
+  read.mockResolvedValue(missing);
+  const put = vi.fn();
+  const store = createLibraryStore(repo, failure, read, { put });
+  await store.load();
+  store.remove([first.url], vi.fn());
+  store.dispose();
+  await store.settled();
+  expect(failure).toHaveBeenCalledOnce();
+  expect(put).not.toHaveBeenCalled();
+  expect(repo.remove).not.toHaveBeenCalled();
 });

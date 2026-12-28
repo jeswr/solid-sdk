@@ -2,14 +2,24 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
-import { type AppSlug, LoadingSkeleton } from "@jeswr/suite-ui";
-import { type ComponentProps, type ReactNode, Suspense, useEffect } from "react";
+import type { AppSlug } from "@jeswr/suite-ui";
+import {
+  type ComponentProps,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { SuiteFrame, type SuiteFrameProps } from "@/components/interim-shell/suite-frame";
 import { appFolder, hasAppFolder } from "@/lib/app-folder";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { LazyGuard, LazyShell } from "./app-frame-loaders";
+import { BootFrame } from "./boot-frame";
+import { PickerHost } from "./pickers/picker-host";
 import { AppSearch } from "./search/app-search";
 import { useOptionalAccounts } from "./session/accounts-context";
+import type { SuiteAccount } from "./session/types";
 
 /** Whether this app uses the authenticated web shell rather than the preview frame. */
 export function useAppShell() {
@@ -32,11 +42,33 @@ type AppFrameProps = Omit<SuiteFrameProps, "app"> & {
 };
 
 /** Preserve standalone previews while real app routes share shell authentication. */
-export function AppSessionGuard({ children }: { children: React.ReactNode }) {
+export function AppSessionGuard({
+  children,
+  sidebar = true,
+}: {
+  children: React.ReactNode;
+  /** False for an app without a sidebar, so the outline that comes first has none either. */
+  sidebar?: boolean;
+}) {
+  const loading = <BootFrame sidebar={sidebar} />;
   const accounts = useOptionalAccounts();
-  return accounts && (accounts.status === "loading" || accounts.status === "signed-out") ? (
-    <Suspense>
-      <LazyGuard>{children}</LazyGuard>
+  const opened = useRef<SuiteAccount | null>(null);
+  const active = accounts?.active;
+  // An app that was open must keep its edits while sign-in is renewed. On a cold
+  // start, mounting it would expose cached data and enable window shortcuts and
+  // dialogs outside the shell's inert content before a sign-in was ever accepted.
+  const keepOpen =
+    accounts?.status === "expired" &&
+    active &&
+    opened.current?.id === active.id &&
+    opened.current.webId === active.webId &&
+    opened.current.storageUrl === active.storageUrl;
+  useLayoutEffect(() => {
+    if (!keepOpen) opened.current = accounts?.status === "ready" ? accounts.active : null;
+  }, [accounts, keepOpen]);
+  return accounts && accounts.status !== "ready" && !keepOpen ? (
+    <Suspense fallback={loading}>
+      <LazyGuard loading={loading}>{null}</LazyGuard>
     </Suspense>
   ) : (
     children
@@ -98,13 +130,14 @@ export function AppFrame({
 }: AppFrameProps) {
   const t = useT();
   const accounts = useOptionalAccounts();
+  const pod = usePodSessionState();
   useFolderCheck(props.app);
   const flush = flushProp || editor;
   const title = pageTitle ?? t(`apps.${props.app}`);
   if (!accounts) return <SuiteFrame {...props} context={props.context ?? title} />;
   return (
     // A cold load paints a placeholder while the shell chunk arrives (#620 F14).
-    <Suspense fallback={<LoadingSkeleton preset="list" label={t("common.loading")} />}>
+    <Suspense fallback={<BootFrame sidebar={props.sidebar !== null} />}>
       <LazyShell
         app={props.app}
         pageTitle={title}
@@ -143,6 +176,7 @@ export function AppFrame({
           : {})}
       >
         {props.children}
+        {pod.status === "ready" && <PickerHost session={pod.session} />}
       </LazyShell>
     </Suspense>
   );

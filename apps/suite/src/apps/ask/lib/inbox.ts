@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { NS } from "@jeswr/suite-vocab";
+import type { DatasetCore } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -38,6 +39,8 @@ const isTaskList = (containers: readonly string[], at: number): boolean =>
 interface InboxDiscovery {
   urls: readonly string[];
   unidentified: boolean;
+  /** The profile itself, for what it says about the owner. */
+  profile?: DatasetCore;
 }
 
 const PROFILE_TIMEOUT_MS = 10_000;
@@ -72,7 +75,7 @@ export async function profileInboxes(
       if (term.termType === "NamedNode" && URL.canParse(term.value)) urls.push(term.value);
       else unidentified = true;
     }
-    return { urls, unidentified };
+    return { urls, unidentified, profile: dataset };
   } catch {
     // Containers named inbox are still excluded.
     return { urls: [], unidentified: true };

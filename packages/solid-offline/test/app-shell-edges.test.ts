@@ -2,6 +2,7 @@
 /** App-shell edges: failing Cache API calls, bucket reconstruction choices, odd configs. */
 import { describe, expect, it } from 'vitest';
 import {
+  cleanupOldShellCaches,
   handleNavigation,
   handlePrecachedAsset,
   isPrecachedAsset,
@@ -223,5 +224,37 @@ describe('navigation and asset handlers', () => {
     });
     expect(result.source).toBe('asset-network');
     expect(await result.response.text()).toBe('js');
+  });
+});
+
+describe('shell answers with nothing to cache or remove', () => {
+  it('reports only the old buckets that were really deleted', async () => {
+    const caches = storage({ [name('v1')]: new Bucket(), [name('v2')]: new Bucket() });
+    caches.delete = async (bucket) => bucket !== name('v1');
+    expect(await cleanupOldShellCaches(caches, 'v3')).toEqual([name('v2')]);
+  });
+
+  it('asks the network for an uncached route when offline without a fallback', async () => {
+    const response = html('from network');
+    const result = await handleNavigation(new Request(`${ORIGIN}/deep/route`), {
+      caches: storage({ [name('v1')]: new Bucket() }),
+      config: config('v1', ['/index.html']),
+      fetch: async () => response,
+      isOnline: () => false,
+    });
+    expect(result.source).toBe('shell-miss');
+    expect(result.response).toBe(response);
+  });
+
+  it('returns a failed asset response without caching it', async () => {
+    const bucket = new Bucket();
+    const result = await handlePrecachedAsset(new Request(`${ORIGIN}/assets/app.js`), {
+      caches: storage({ [name('v1')]: bucket }),
+      config: config('v1', ['/assets/app.js']),
+      fetch: async () => new Response('gone', { status: 404 }),
+      isOnline: () => true,
+    });
+    expect(result.response.status).toBe(404);
+    expect(bucket.store.size).toBe(0);
   });
 });

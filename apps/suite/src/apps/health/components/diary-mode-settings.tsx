@@ -6,13 +6,16 @@
 import { TRIGGER_SLUGS, type TriggerSlug } from "@jeswr/solid-health-diary";
 import { Button } from "@jeswr/suite-ui";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
 import { useDiaryMode } from "../state/diary-mode-context";
+import { CoeliacDiagnosis, CoeliacForm } from "./coeliac-diagnosis";
 
 export function DiaryModeSettings() {
   const mode = useDiaryMode();
   const router = useRouter();
   const pathname = usePathname();
   const query = useSearchParams();
+  const [adding, setAdding] = useState(false);
   const disabled = mode.loading || mode.saving || mode.readError;
   return (
     <section className="hlt-diary-mode" aria-label="Food intolerance settings">
@@ -54,6 +57,7 @@ export function DiaryModeSettings() {
               </option>
             ))}
           </select>
+          {mode.trigger === "gluten" && <CoeliacDiagnosis onAdd={() => setAdding(true)} />}
         </>
       )}
       {mode.visitOnly && (
@@ -86,6 +90,7 @@ export function DiaryModeSettings() {
             Retry diary settings
           </Button>
         ))}
+      {adding && <CoeliacForm onClose={() => setAdding(false)} />}
     </section>
   );
 }

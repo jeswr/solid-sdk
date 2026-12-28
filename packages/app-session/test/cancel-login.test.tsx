@@ -33,7 +33,7 @@ async function ready() {
   await waitFor(() => expect(session.ready).toBe(true));
 }
 function submitWebId(value: string) {
-  const form = screen.getByRole("form", { name: "Sign in with your WebID" });
+  const form = screen.getByRole("form", { name: "Sign in with your account ID" });
   fireEvent.change(within(form).getByRole("textbox"), { target: { value } });
   fireEvent.submit(form);
 }

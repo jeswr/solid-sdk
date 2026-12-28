@@ -24,7 +24,16 @@ export interface PodGuardConfig {
   readonly allowedPodOrigins: readonly string[];
   /** Dev/e2e only — see the module header. */
   readonly allowInsecureLoopback?: boolean;
-  /** Trust X-Forwarded-* for htu reconstruction (TLS-terminating proxy only). */
+  /**
+   * The origin people reach this app at, e.g. `https://app.example`. When set, a caller's
+   * proof must be made for it, whatever `Host` and the forwarded headers say. Set it on
+   * every deployment with one fixed address.
+   */
+  readonly publicOrigin?: string;
+  /**
+   * Take the public host from X-Forwarded-*. Only behind a proxy that REPLACES any
+   * `X-Forwarded-Host` the client sent, as Vercel does. `publicOrigin` overrides this.
+   */
   readonly trustForwardedHeaders?: boolean;
 }
 
@@ -48,8 +57,8 @@ function forwardedHeadersTrusted(
 /**
  * Read the config from the environment under an app-chosen prefix, e.g.
  * `configFromEnv("MYAPP")` reads `MYAPP_TRUSTED_OIDC_ISSUERS`,
- * `MYAPP_POD_ALLOWED_ORIGINS`, `MYAPP_DEV_ALLOW_LOOPBACK`, and
- * `MYAPP_TRUST_FORWARDED_HEADERS`.
+ * `MYAPP_POD_ALLOWED_ORIGINS`, `MYAPP_DEV_ALLOW_LOOPBACK`,
+ * `MYAPP_PUBLIC_ORIGIN`, and `MYAPP_TRUST_FORWARDED_HEADERS`.
  */
 export function configFromEnv(
   envPrefix: string,
@@ -60,10 +69,12 @@ export function configFromEnv(
       `envPrefix must be a non-empty UPPER_SNAKE env-var prefix, got ${JSON.stringify(envPrefix)}`,
     );
   }
+  const publicOrigin = env[`${envPrefix}_PUBLIC_ORIGIN`]?.trim();
   return {
     trustedOidcIssuers: splitList(env[`${envPrefix}_TRUSTED_OIDC_ISSUERS`]),
     allowedPodOrigins: splitList(env[`${envPrefix}_POD_ALLOWED_ORIGINS`]),
     allowInsecureLoopback: env[`${envPrefix}_DEV_ALLOW_LOOPBACK`] === "1",
+    ...(publicOrigin ? { publicOrigin } : {}),
     // Vercel terminates TLS ahead of the function, so the forwarded headers are
     // authoritative there; anywhere else they are attacker-controlled (default off).
     // `vercel env pull` also writes VERCEL=1 into local .env files, so an explicit
