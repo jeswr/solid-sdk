@@ -53,6 +53,11 @@ test('the phone labels the mortgage evidence, its onward recipient and the valua
   assert.ok(rules.some((rule) => rule.startsWith('Pay the valuation fee')));
   assert.doesNotMatch(rules.join(' '), /unlabelled resource|pay pay/i);
   assert.match(base.events[0].rule.text, /pay Pay the valuation fee/);
+  // The engine writes "Sam, the fictional applicant's mandate lets the agent use Search mortgage products for Product Search".
+  const shown = phone.displayText(base, base.events[0].rule.text);
+  assert.match(shown, /^Sam's mandate lets the agent apply for a mortgage decision in principle with the fictional lender/);
+  assert.match(shown, /search mortgage products with the mortgage product index/);
+  assert.doesNotMatch(shown, /the fictional applicant|\buse [A-Z]| The (?:fictional|mortgage)/);
 
   const ask = indexOf(base, (e) => e.kind === 'ask-principal' && /pass them on/.test(e.chat.text));
   const screen = phone.model(base, ask, opt);

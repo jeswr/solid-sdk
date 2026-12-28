@@ -175,7 +175,7 @@ Under this draft the same fact is an entry in the continuity record.
   | The gate establishes that no route from an accepted root covers the sender, and the domain profile lets the principal decide (CORE-IN-19). | `ask-principal` with `source-unknown` on the trust framework check. The run ends in a hold under CORE-C-7, and TA-11 applies. |
   | A required lookup is unavailable and the gate has no usable current evidence. | `indeterminate` with `lookup-failed`. |
   | The identity path cannot establish the requested key, or the fetched binding is invalid. | `fail` with `unknown-key` for an unestablished key, or `sender-key-mismatch` when the authenticated identity binding contradicts the claimed signer. Use `evidence-invalid` for invalid delegation or authority evidence. |
-  | An authenticated answer denies the requested authority or shows it was withdrawn. | `fail` with `source-not-authoritative` for a denial or `status-withdrawn` for withdrawal. Apply `prohibited` for a current policy veto. |
+  | An authenticated answer denies the requested authority or shows it was withdrawn. | `fail` with `source-not-authoritative` for a denial, or for a register answer whose status is not the accepted one (TF-5). `fail` with `status-withdrawn` where a delegation or a credential was withdrawn. Apply `prohibited` for a current policy veto. |
 
 - **TA-10. Conflict and the gate boundary.** A profile MUST define the order of routes and how to
   handle conflicting answers. A route that cannot be reached is not a route that does not
