@@ -788,7 +788,7 @@
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "On the main path of the ten reviewed recordings (conformance/core-permitted-reasons.json), the record verifier (scripts/check-core.mjs --records) finds that a decision to send names the message while most of its questions, and any hold and answer, name only the action it carries out, that every message-out entry gives the digest of the message object while its decision gives that of the document sent, and that activity entries name no subject. A child's agent that waits for its principal gets no request entry (consent-for-a-child branch-1), the principal's answer about an unknown sender gets no entry (flat-share main and branch-1), a second ask for one action gets no second request entry (master-data-change main), the executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
+      "note": "On the main path of the ten reviewed recordings (conformance/core-permitted-reasons.json), the record verifier (scripts/check-core.mjs --records) finds that a decision to send names the message while most of its questions, and any hold and answer, name only the action it carries out, that every message-out entry gives the digest of the message object while its decision gives that of the document sent, and that activity entries name no subject. The executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
       "bead": "sst-ans.44"
     },
     {

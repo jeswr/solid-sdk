@@ -54,14 +54,18 @@ describe("the records that live runs write", () => {
           verdict ?? decision,
         ],
       );
+    expect(about("consent-for-a-child/branch-1/receiver-agent")).toEqual([
+      ["approval-requested", "message", "authority", "ask-principal"],
+    ]);
     expect(about("flat-share/main/blair-agent")).toEqual([
       ["trust-requested", "message", "source", "ask-principal"],
+      ["approval", "message", "source", "approve"],
     ]);
-    expect(about("master-data-change/main/finance-agent")).toEqual([
+    const twice = [
       ["approval-requested", "action", "limits-approval", "ask-principal"],
       ["organisation-approval", "action", "limits-approval", "approve"],
-      ["organisation-approval", "action", "limits-approval", "approve"],
-    ]);
+    ];
+    expect(about("master-data-change/main/finance-agent")).toEqual([...twice, ...twice]);
     // The text of a message is what the person approves here.
     expect(about("trip-booking/branch-1/owner-agent")).toEqual([
       ["approval-requested", "message", "data-terms", "ask-principal"],

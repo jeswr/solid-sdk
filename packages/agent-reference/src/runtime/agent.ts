@@ -4374,6 +4374,22 @@ export class AgentRuntime {
         !instantBefore(this.now(), hold.expiresAt)
       )
         return this.result("rejected", { reason: "approval-denied", outbound: [] });
+      const { id, decision, issuer } = approval.approval;
+      // The same answer can be tried again when the first try could not be finished.
+      if (
+        !this.ledger.entries().some(({ record: row }) => row.type === "approval" && row.id === id)
+      )
+        this.record({
+          type: "approval",
+          id,
+          actionDigest: hold.digest,
+          decision,
+          issuer,
+          proofDigest: digestOf(approvalJws),
+          at: this.now(),
+          ...this.aboutRow((row) => row.type === "trust-requested" && row.requestId === requestId),
+          reason: decision === "approve" ? "approval-given" : "approval-denied",
+        });
       if (approval.approval.decision === "deny") {
         this.state.usedApprovals[approval.approval.id] = true;
         delete this.state.trustHolds[requestId];
@@ -9056,6 +9072,7 @@ export class AgentRuntime {
           const detail = `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${handler.description.id}; message digest ${digestOf(msg)}.`;
           // The authority check has already recorded the ask (CORE-IN-22).
           this.inbound.decisionEvent("ask-principal", detail, "approval-required");
+          this.recordRequest(undefined, conv.id, { detail });
           return {
             disposition: "pending-approval" as const,
             outbound: [],
@@ -13260,6 +13277,12 @@ export class AgentRuntime {
           if (decision.outcome === "deny") this.state.organisationApprovals[a.actionDigest] = prior;
           const namedApproval = this.takeNamedApprovalQuestion(a.actionDigest);
           if (namedApproval) this.state.pending[a.actionDigest] = { ...waiting, namedApproval };
+          if (decision.outcome === "approval-required")
+            this.recordRequest(
+              a.actionDigest,
+              waiting.conversation,
+              this.unroutedApprovalRecord(namedApproval),
+            );
           this.persist();
           return this.result(
             decision.outcome === "approval-required" ? "pending-approval" : "rejected",
