@@ -133,6 +133,12 @@ export async function verifyFederationChain(
           answers,
           withdrawal: answer,
         };
+      // So does its answer that lists no such key, or none usable now, even when the party signed
+      // its own statement with that key and it can no longer be checked.
+      const usable = (set: readonly FederationKey[]) =>
+        set.find((key) => key.kid === policy.expectedSubjectKey && federationKeyCurrent(key, at));
+      const unusable = { ok: false, reason: "unknown-key", path, answers } as const;
+      if (i === statements.length - 2 && !usable(admitted.keys)) return unusable;
       if (last) {
         if (
           admitted.keys.length !== keys.length ||
@@ -141,11 +147,8 @@ export async function verifyFederationChain(
           return { ok: false, reason: "lookup-failed", path, answers };
         if (!node.strings("authority_hints").includes(path[path.length - 3]!))
           return { ok: false, reason: "lookup-failed", path, answers };
-        const [listed, own] = [keys, admitted.keys].map((set) =>
-          set.find(({ kid }) => kid === policy.expectedSubjectKey),
-        );
-        if (!listed || !own || !federationKeyCurrent(listed, at) || !federationKeyCurrent(own, at))
-          return { ok: false, reason: "unknown-key", path, answers };
+        const [listed, own] = [usable(keys), usable(admitted.keys)];
+        if (!listed || !own) return unusable;
         const nbf = Math.max(listed.nbf ?? 0, own.nbf ?? 0);
         const exp = Math.min(listed.exp ?? Infinity, own.exp ?? Infinity);
         expires = Math.min(expires, exp);

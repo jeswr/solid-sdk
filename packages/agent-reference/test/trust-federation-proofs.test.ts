@@ -269,6 +269,7 @@ async function editableChain(edit: (payloads: JsonObject[]) => void) {
     policy,
     signed,
     actor: actor!,
+    subjectKey: lender!.kid,
     subjects: payloads.map((payload) => payload.sub),
     check: (when = at) => verifyFederationChain(signed, policy, when),
   };
@@ -298,6 +299,17 @@ it("ID-4: keeps the window a register states for the subject's key", async () =>
   expect((await f.check(from)).ok).toBe(false); // The statements themselves start later.
   expect((await f.check("2026-11-13T09:59:59.000Z")).ok).toBe(true);
   expect(await f.check(until)).toMatchObject({ ok: false, reason: "unknown-key" });
+  // Also when the party signed its own statement with the key whose window has closed.
+  const signer = await editableChain((payloads) => {
+    windowKey(payloads[2], 0, { exp: seconds(until) });
+  });
+  const itself = { ...signer.policy, expectedSubjectKey: signer.subjectKey };
+  expect((await verifyFederationChain(signer.signed, itself, f.at)).ok).toBe(true);
+  expect(await verifyFederationChain(signer.signed, itself, until)).toMatchObject({
+    ok: false,
+    reason: "unknown-key",
+    path: { length: 3 },
+  });
   // A verified chain that lists no such key is an answer too, not a failed lookup.
   const other = { ...f.policy, expectedSubjectKey: "a-key-the-register-does-not-list" };
   expect(await verifyFederationChain(f.signed, other, f.at)).toMatchObject({
