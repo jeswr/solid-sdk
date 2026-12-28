@@ -350,7 +350,7 @@ it.each([
       expect(ledger.entries()).toContainEqual(
         expect.objectContaining({
           record: expect.objectContaining({
-            reason: "First-attempt authority provenance is missing.",
+            detail: "First-attempt authority provenance is missing.",
           }),
         }),
       );

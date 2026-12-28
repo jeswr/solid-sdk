@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { AnyMessage, JsonObject } from "../src/core/types.js";
+import { projectCore } from "../src/engine/core-projection.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { copyData } from "../src/model/copy.js";
@@ -161,13 +163,23 @@ it("keeps an approved held message usable until its conversation exists (sst-ans
 
 it("records a refused sender as one decision about the held message (sst-ans.346)", async () => {
   const f = await controlsFixture();
-  const make = () => f.make({ gates: trustGate });
+  const make = () => f.make({ gates: { ...trustGate, sink: f.trace.sink("receiver") } });
   let runtime = await make();
   const messages = [1, 2].map((id) => {
     const message = f.message(id);
     return { ...message, body: { ...message.body, purpose } } as AnyMessage;
   });
-  for (const message of messages) await runtime.receive(await craftSigned(f.peer, message));
+  const pending = { disposition: "pending-approval", reason: "source-unknown" };
+  const integrity = () =>
+    f.ledger.entries().filter(({ record }) => record.check === "integrity").length;
+  for (const message of messages) {
+    const wire = await craftSigned(f.peer, message);
+    expect(await runtime.receive(wire)).toMatchObject(pending);
+    // A second delivery changes nothing, so it is not evaluated again.
+    const checked = integrity();
+    expect(await runtime.receive(wire)).toMatchObject(pending);
+    expect(integrity()).toBe(checked);
+  }
   // The later message is refused by the process that received it, the earlier one after a restart.
   for (const message of messages.toReversed()) {
     const [id, hold] = required(
@@ -193,6 +205,10 @@ it("records a refused sender as one decision about the held message (sst-ans.346
         reason: "approval-denied",
         check: "source",
         messageId: message.id,
+        messageDigest: digestOf(message),
+        rule: "CORE-C-7",
+        configuration: CONFIG_ED25519,
+        checks: [],
       },
     ]);
     expect(f.onInvoke).toHaveBeenCalledTimes(calls);
@@ -200,6 +216,55 @@ it("records a refused sender as one decision about the held message (sst-ans.346
     runtime = await make();
   }
   expect(runtime.pendingTrustRequests()).toEqual({});
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+  const events = f.trace.events();
+  const { outcomes, reasons, approvals, gaps } = projectCore({
+    scenario: { id: "fixture", title: "Fixture" },
+    configuration: { id: "fixture", layers: {} as never },
+    events,
+  });
+  const refused = ["receiver#received-1", "receiver#received-3"];
+  expect(outcomes).toEqual([
+    { subject: refused[0], outcome: ["refuse"] },
+    { subject: "receiver#received-2", outcome: [], repeats: refused[0] },
+    { subject: refused[1], outcome: ["refuse"] },
+    { subject: "receiver#received-4", outcome: [], repeats: refused[1] },
+  ]);
+  expect(reasons.map(({ subject, at, code }) => [subject, at, code])).toEqual(
+    refused.map((subject) => [subject, "refuse", "approval-denied"]),
+  );
+  expect(approvals.map(({ subject, reply }) => [subject, reply])).toEqual(
+    refused.map((subject) => [subject, "deny"]),
+  );
+  // The trace does not repeat what the person was shown (`approval-content`), and nothing else.
+  expect(gaps.map(({ gap, subject }) => [gap, subject])).toEqual(
+    refused.map((subject) => ["approval-content", subject]),
+  );
+});
+
+it("evaluates a held message again when it comes back after its sender is trusted", async () => {
+  const f = await controlsFixture();
+  const handler: OperationHandler = { ...f.handler, onInvoke: () => ({ type: "none" }) };
+  const runtime = await f.make({ gates: trustGate, handlers: [handler] });
+  const [first, second] = [1, 2].map((id) => {
+    const message = f.message(id);
+    return { ...message, body: { ...message.body, purpose } } as AnyMessage;
+  });
+  for (const message of [first, second])
+    await runtime.receive(await craftSigned(f.peer, required(message)));
+  const approved = await (await approveSender(f, runtime, required(first))).submit();
+  expect(approved).toMatchObject({ disposition: "accepted", outbound: [] });
+  const before = f.ledger.entries().length;
+  expect(await runtime.receive(await craftSigned(f.peer, required(second)))).toMatchObject({
+    disposition: "accepted",
+  });
+  const checks = f.ledger
+    .entries()
+    .slice(before)
+    .filter(({ record }) => record.type === "gate-check" && record.gate === "inbound-gate")
+    .map(({ record }) => record.check);
+  expect(checks[0]).toBe("integrity");
+  expect(checks.filter((check) => check === "integrity")).toHaveLength(1);
 });
 
 /** A message that needs the principal's decision on its sender and then on its configuration. */

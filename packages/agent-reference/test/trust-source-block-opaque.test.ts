@@ -29,6 +29,7 @@ import { AgentRuntime } from "../src/runtime/agent.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { messageSubject } from "../src/trace/gate-subject.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 import { deferred } from "./helpers/deferred.js";
@@ -242,6 +243,7 @@ async function proofCheck({
     }),
   };
   const admission = inbound.claimChecks(
+    messageSubject(digestOf(item), "message-object"),
     item,
     subject,
     { task: "urn:proof:task", purpose },

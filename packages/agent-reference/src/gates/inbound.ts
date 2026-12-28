@@ -347,9 +347,8 @@ const OUTCOME_VERDICT: Record<InboundOutcome, Verdict> = {
 export class InboundGate {
   private activePaymentDocument: unknown;
   private recordSubject?: GateSubject;
-  /** The statement under check, by the digest of its bytes. */
-  private statementDigest?: string;
   private deferredTrace?: (() => void)[];
+  private repeatedChecks?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
   private readonly registrationRefused = new WeakSet<RepresentationAssessment>();
@@ -492,20 +491,33 @@ export class InboundGate {
     if (!sink) return;
     const input = {
       ...(this.recordSubject && (event.kind === "check" || event.kind === "decision")
-        ? {
-            recordSubject:
-              event.kind === "check" &&
-              this.statementDigest &&
-              this.recordSubject.digestBasis !== "statement"
-                ? { ...this.recordSubject, statementDigest: this.statementDigest }
-                : this.recordSubject,
-          }
+        ? { recordSubject: this.recordSubject }
         : {}),
       ...event,
       ...(this.activePaymentDocument ? { settlementDocument: this.activePaymentDocument } : {}),
     };
-    if (this.deferredTrace) this.deferredTrace.push(() => sink.emit(input, observation));
-    else sink.emit(input, observation);
+    const send = () => sink.emit(input, observation);
+    if (this.deferredTrace) this.deferredTrace.push(send);
+    else if (this.repeatedChecks && event.kind === "check") this.repeatedChecks.push(send);
+    else {
+      this.checkAgain();
+      send();
+    }
+  }
+
+  /**
+   * The message is held already, and this is a copy of it. Its checks are written down only when
+   * something comes of them, so a copy that changes nothing opens no gate run (CORE-C-1d).
+   */
+  awaitChange(): void {
+    this.repeatedChecks = [];
+  }
+
+  /** This copy is evaluated like any message, from the checks already made. */
+  checkAgain(): void {
+    const made = this.repeatedChecks ?? [];
+    this.repeatedChecks = undefined;
+    for (const send of made) send();
   }
 
   /** Integrity verified the message under this accepted configuration: records cite it. */
@@ -544,9 +556,28 @@ export class InboundGate {
     };
     const gate: InboundGate = Object.create(this, {
       deps: { value: deps },
+      repeatedChecks: { value: undefined, writable: true },
       mappingVersions: { value: new Map(this.mappingVersions) },
     });
     return { gate, deps };
+  }
+
+  /** Everything recorded meanwhile is about this subject, not about a message that came in. */
+  private async forSubject<T>(subject: GateSubject, run: () => Promise<T>): Promise<T> {
+    const outer = this.recordSubject;
+    this.recordSubject = subject;
+    try {
+      return await run();
+    } finally {
+      this.recordSubject = outer;
+    }
+  }
+
+  /** The message that came in has been dealt with. What the gate does next is not about it. */
+  leave(): void {
+    this.recordSubject = undefined;
+    this.activePaymentDocument = undefined;
+    this.repeatedChecks = undefined;
   }
 
   /** A wire unit arrived over the carriage. Opens its admission. */
@@ -597,7 +628,7 @@ export class InboundGate {
         caption: `${/^[aeiou]/.test(peek.kind) ? "An" : "A"} ${peek.kind} message from ${this.name(peek.from?.actor)} reaches the inbound gate.`,
       });
     }
-    return new Admission(this, this.deps, message.messageId, this.authorityByConversation);
+    return new Admission(this, this.deps, message, this.authorityByConversation);
   }
 
   /** Select a bucket without proof verification, identity discovery or payload admission. */
@@ -2265,14 +2296,21 @@ export class InboundGate {
    * joint session: one gate run with one decision. Within a message's evaluation the same
    * check is one more verdict of that run, and this is not used.
    */
-  async evaluateStatements<T>(
+  evaluateStatements<T>(
     check: () => Promise<T>,
     accepted: (result: T) => boolean = Boolean,
   ): Promise<T> {
+    // These statements are not the message that the gate is evaluating.
+    const statements = attemptSubject("evaluate-statements", this.deps.identity.actor);
+    return this.forSubject(statements, () => this.decideStatements(check, accepted));
+  }
+
+  private async decideStatements<T>(
+    check: () => Promise<T>,
+    accepted: (result: T) => boolean,
+  ): Promise<T> {
     const held: (() => void)[] = [];
     const outer = this.deferredTrace;
-    // These statements are not the message the gate evaluated last.
-    this.recordSubject = attemptSubject("evaluate-statements", this.deps.identity.actor);
     this.deferredTrace = held;
     let result: T;
     try {
@@ -2521,15 +2559,21 @@ export class InboundGate {
    * Runs one phase of a statement's checks. A proof uses up its request while the checks run,
    * so it cannot be presented twice. If the terms or fitness check then refuses the statement,
    * nothing relied on the proof, and its request can be answered again.
+   *
+   * @param about What is being evaluated: the message that carries the statement, in or out, or the
+   * statement itself.
    */
   async claimChecks(
+    about: GateSubject,
     ...args: Parameters<InboundGate["checkClaim"]>
   ): ReturnType<InboundGate["checkClaim"]> {
     const [item, , , phase, cache] = args;
-    this.statementDigest = digestBytes(item.value);
-    const passed = await this.checkClaim(...args).finally(() => {
-      this.statementDigest = undefined;
-    });
+    const passed = await this.forSubject(
+      about.digestBasis === "statement"
+        ? about
+        : { ...about, statementDigest: digestBytes(item.value) },
+      () => this.checkClaim(...args),
+    );
     if (phase !== "source") {
       if (!passed) this.releaseProofRequest(cache, item.value);
       else if (phase === "fitness") this.openProofs.get(cache)?.delete(item.value);
@@ -3646,7 +3690,7 @@ export class InboundGate {
             ),
           };
       }
-      const sourceOk = await this.claimChecks(ev, opts.subject, opts, "source", checked);
+      const sourceOk = await this.claimChecks(statement, ev, opts.subject, opts, "source", checked);
       if (!sourceOk && r.claim)
         this.deps.memory.refusals[
           `${this.deps.gate.taskId ?? opts.taskId ?? opts.task}|${r.claim.claimType}|${r.claim.subject ?? ""}`
@@ -3719,7 +3763,7 @@ export class InboundGate {
         : opts;
       const termsPassed =
         sourceOk &&
-        (await this.claimChecks(ev, opts.subject, termsNeed, "terms", checked, termsOk));
+        (await this.claimChecks(statement, ev, opts.subject, termsNeed, "terms", checked, termsOk));
       if (reference && termsPassed && !reference.evidenceSchema?.safeParse(r.claim).success)
         return {
           refusal: refuseReference(
@@ -3734,7 +3778,16 @@ export class InboundGate {
         this.claimFailure = sourceFailure;
         const ok =
           termsPassed &&
-          (await this.claimChecks(ev, opts.subject, opts, "fitness", checked, termsOk, candidates));
+          (await this.claimChecks(
+            statement,
+            ev,
+            opts.subject,
+            opts,
+            "fitness",
+            checked,
+            termsOk,
+            candidates,
+          ));
         if (!ok) {
           refused++;
           const reason =
@@ -3944,9 +3997,13 @@ export class Admission {
   constructor(
     private readonly gate: InboundGate,
     private readonly deps: InboundDeps,
-    readonly subject: string,
+    private about: GateSubject & { readonly messageId: string },
     private readonly authorityByConversation: Map<string, { id: string; party: string }>,
   ) {}
+
+  get subject(): string {
+    return this.about.messageId;
+  }
 
   get decided(): boolean {
     return this.outcome !== undefined;
@@ -4001,6 +4058,7 @@ export class Admission {
     this.done.add("integrity");
     this.signedBy = result.signedBy;
     const m = result.message;
+    this.about = { ...this.about, configuration: m.configuration };
     this.gate.bindVerifiedConfiguration(m.configuration);
     const signer = result.signedBy
       ? `signed with ${this.name(result.signedBy.subject)}'s pinned key (${result.signedBy.alg})`
@@ -4305,6 +4363,7 @@ export class Admission {
         continue;
       }
       const ok = await this.gate.claimChecks(
+        this.about,
         item,
         msg.from.onBehalfOf,
         {
@@ -4729,6 +4788,7 @@ export class Admission {
       const passed = claims.filter((item) => this.claimCache.get(item.value)?.verdict === "pass");
       for (const item of passed)
         await this.gate.claimChecks(
+          this.about,
           item,
           msg.from.onBehalfOf,
           need,
@@ -4776,6 +4836,7 @@ export class Admission {
         }
         const r = this.claimCache.get(item.value);
         const ok = await this.gate.claimChecks(
+          this.about,
           item,
           msg.from.onBehalfOf,
           need,

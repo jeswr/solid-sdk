@@ -125,6 +125,7 @@ import type {
   RepresentationAssessment,
   VerificationResult,
 } from "../core/types.js";
+import { REASON_CODES } from "../core/types.js";
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
 import { resultSupportsSubject, SPARQ_ZK_RESULT } from "../derive/adapters/sparq-zk-result.js";
 import { evaluateRule, isBooleanRule, queryFor } from "../derive/rules.js";
@@ -804,6 +805,25 @@ const PRINCIPAL_KEY = "_principal";
 const INTERRUPTED_KEY = "_interruptedStep";
 /** Rows with a sequence above `after`, up to and including `until`. */
 type InterruptedStep = { after: number; until: number };
+/** The reason recorded for an effect that did not come out as asked, whoever says so. */
+const UNSUCCESSFUL = { "not-executed": "execution-failed", uncertain: "result-uncertain" } as const;
+/** How an effect came out. The words of its adapter are the `detail`, never the reason. */
+type EffectEnding =
+  | Extract<EffectResult, { conclusion: "completed" }>
+  | (Exclude<EffectResult, { conclusion: "completed" }> & { readonly detail?: string });
+const isReasonCode = (reason: string | undefined): reason is ReasonCode =>
+  (REASON_CODES as readonly (string | undefined)[]).includes(reason);
+/** The reason is a registered code (CORE-R-2). What was said in other words is kept beside it. */
+const endingFields = (
+  said: Exclude<EffectEnding, { conclusion: "completed" }>,
+  /** The reason of the decision, for an effect that never started. */
+  decided?: string,
+) => ({
+  reason: [said.reason, decided].find(isReasonCode) ?? UNSUCCESSFUL[said.conclusion],
+  ...(isReasonCode(said.reason) ? {} : { detail: said.reason }),
+  ...(said.detail ? { detail: said.detail } : {}),
+});
+
 /** What a gate row is about, which the entries that follow from it repeat. */
 const ROW_ABOUT = [
   "messageId",
@@ -1208,14 +1228,11 @@ export class AgentRuntime {
               : event.actionDigest
                 ? actionSubject(event.actionDigest)
                 : attemptSubject(`evaluate:${event.part}`, event.messageId ?? this.identity.actor));
-          const {
-            configuration: subjectConfiguration,
-            statementDigest,
-            ...evaluated
-          } = attribution;
+          const { configuration: evaluatedUnder, statementDigest, ...evaluated } = attribution;
           const checks = recordChecks[event.part] ?? [];
           const answered =
             event.kind === "decision" && !checks.length ? this.answerTo(evaluated) : undefined;
+          const subjectConfiguration = evaluatedUnder ?? answered?.configuration;
           const subject = answered?.subject ?? evaluated;
           const subjectId = "messageId" in subject ? subject.messageId : subject.actionId;
           // The configuration in force is the receiver's own (PR 885 review H1): the
@@ -1256,6 +1273,7 @@ export class AgentRuntime {
             ruleClause ??
             (event.check ? CHECK_CLAUSE[event.check] : undefined) ??
             matched?.rule ??
+            (answered?.denied && reason === "approval-denied" ? "CORE-C-7" : undefined) ??
             (event.part === "inbound-gate"
               ? "CORE-IN-16"
               : event.part === "outbound-gate"
@@ -4526,6 +4544,7 @@ export class AgentRuntime {
       this.record({
         type: "outcome",
         activity,
+        ...this.aboutAction(decision.actionDigest),
         conclusion,
         ...(reason ? { reason } : { observed: { grant: pointer.id } }),
         method: "direct-response",
@@ -4548,6 +4567,7 @@ export class AgentRuntime {
       return false;
     }
     try {
+      this.recordStart({ activity, activityType: WITHDRAW_ACCESS });
       // A crash from here on must not take the go out of the record (CORE-OUT-9a).
       this.persist();
     } catch {
@@ -4821,7 +4841,7 @@ export class AgentRuntime {
       // The same answer can be tried again when the first try could not be finished.
       if (
         !this.ledger.entries().some(({ record: row }) => row.type === "approval" && row.id === id)
-      )
+      ) {
         this.record({
           type: "approval",
           id,
@@ -4833,7 +4853,14 @@ export class AgentRuntime {
           ...this.aboutRow((row) => row.type === "trust-requested" && row.requestId === requestId),
           reason: decision === "approve" ? "approval-given" : "approval-denied",
         });
-      if (approval.approval.decision === "deny") {
+        this.outbound.principal(
+          approval.approval.note ??
+            (decision === "approve" ? "Yes, trust this key." : "No, do not trust this key."),
+          `${decision === "approve" ? "Trusts" : "Declines to trust"} the sender's key by signing an answer bound to this question.`,
+          { actionDigest: hold.digest, decision },
+        );
+      }
+      if (decision === "deny") {
         this.state.usedApprovals[approval.approval.id] = true;
         delete this.state.trustHolds[requestId];
         this.state.trustRefusals[digestOf(hold.message)] = true;
@@ -4844,10 +4871,13 @@ export class AgentRuntime {
           verdict: "fail",
           outcome: "refuse",
           reason: "approval-denied",
+          messageId: hold.message.id,
           caption: "The held message is refused.",
-          recordSubject:
-            this.answerTo({ actionDigest: hold.digest }).subject ??
-            messageSubject(digestOf(hold.message), "message-object", hold.message.id),
+          recordSubject: {
+            ...messageSubject(digestOf(hold.message), "message-object", hold.message.id),
+            // Held only once this was verified and accepted.
+            configuration: hold.message.configuration,
+          },
         });
         this.persist();
         return this.result("rejected", { reason: "approval-denied", outbound: [] });
@@ -5607,8 +5637,24 @@ export class AgentRuntime {
     item: Iri,
   ) {
     const fail = (reason: string) => {
-      this.inbound.verdictEvent("source", "fail", `Resource read failed: ${reason}.`, { reason });
-      this.inbound.decisionEvent("refuse", "The reference is not admitted.", reason);
+      const recordSubject = messageSubject(
+        digestOf(reference),
+        "access-pointer",
+        isIri(reference.ref) ? reference.ref : undefined,
+      );
+      this.inbound.verdictEvent("source", "fail", `Resource read failed: ${reason}.`, {
+        reason,
+        recordSubject,
+      });
+      this.inbound.emit({
+        part: "inbound-gate",
+        kind: "decision",
+        verdict: "fail",
+        outcome: "refuse",
+        reason,
+        caption: "The reference is not admitted.",
+        recordSubject,
+      });
       this.record({
         type: "resource-read-result",
         ref: reference.ref,
@@ -7768,6 +7814,7 @@ export class AgentRuntime {
     } finally {
       this.gateMemory.receivingReceipt = undefined;
       this.admission = undefined;
+      this.inbound.leave();
     }
   }
 
@@ -7981,6 +8028,14 @@ export class AgentRuntime {
         replayIdentity,
       );
     }
+    const heldAlready =
+      Object.values(this.state.trustHolds).some(
+        ({ message }) => message.id === msg.id && digestOf(message) === msgDigest,
+      ) ||
+      Object.values(this.state.configurationHolds ?? {}).some(
+        ({ messageId, intent }) => messageId === msg.id && intent.parameters.message === msgDigest,
+      );
+    if (heldAlready && !this.trustRetry && !configurationDecision) this.inbound.awaitChange();
     admission.passIntegrity(checked);
     if (senderBlocked) return refuseBlockedSender(senderBlocked);
     if (this.options.gates?.trust && checked.signedBy) {
@@ -8015,6 +8070,7 @@ export class AgentRuntime {
         if (prior) {
           if (digestOf(prior.message) !== digestOf(msg))
             this.reject("replay-conflict", "held message id reused with different bytes");
+          this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
           return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
         }
         for (const [id, hold] of Object.entries(this.state.trustHolds))
@@ -8124,6 +8180,7 @@ export class AgentRuntime {
       }
       return blocked;
     }
+    this.inbound.checkAgain();
     this.gateMemory.rememberIdentifiers(msg.conversation, peerConfigurationNotice(msg) ?? msg);
     const rememberCredentials = isMessagePacket(wire)
       ? this.inbound.stageCredentials(msg)
@@ -8624,7 +8681,7 @@ export class AgentRuntime {
         offered: msg.configuration,
         at: this.now(),
       });
-    }
+    } else this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
     this.persist();
     return this.result("pending-approval", {
       conversation: msg.conversation,
@@ -11399,11 +11456,15 @@ export class AgentRuntime {
     };
   }
 
-  private async callAdapter(op: () => Promise<EffectResult>, what: string): Promise<EffectResult> {
+  private async callAdapter(op: () => Promise<EffectResult>, what: string): Promise<EffectEnding> {
     const ms = this.options.effectTimeoutMs ?? DEFAULT_EFFECT_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const inItsWords = (result: EffectResult): EffectEnding =>
+      result.conclusion === "completed"
+        ? result
+        : { ...result, reason: UNSUCCESSFUL[result.conclusion], detail: result.reason };
     try {
-      return await Promise.race([
+      const result = await Promise.race([
         op(),
         new Promise<EffectResult>((resolve) => {
           timer = setTimeout(
@@ -11412,8 +11473,10 @@ export class AgentRuntime {
           );
         }),
       ]);
+      return inItsWords(result);
     } catch (error) {
-      return { conclusion: "uncertain", reason: `${what} error: ${(error as Error).message}` };
+      const reason = `${what} error: ${(error as Error).message}`;
+      return inItsWords({ conclusion: "uncertain", reason });
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -12211,14 +12274,15 @@ export class AgentRuntime {
         );
       if (written) return;
     }
+    const about = this.decidedOn(effect);
     const entry = this.recordEnding({
       type: "outcome",
       activity: effect.activity,
-      ...this.decidedOn(effect),
+      ...about,
       conclusion: result.conclusion,
       ...(result.conclusion === "completed"
         ? { observed: result.observed }
-        : { reason: result.reason }),
+        : endingFields(result, effect.attempts === 0 ? about.reason : undefined)),
       method,
       at,
     });
@@ -12228,7 +12292,7 @@ export class AgentRuntime {
       this.options.gates?.sink?.emit({
         part: "record",
         kind: "record",
-        reason: result.conclusion === "uncertain" ? "result-uncertain" : "execution-failed",
+        reason: UNSUCCESSFUL[result.conclusion],
         actionDigest: effect.intentDigest,
         ...this.linkedRecord(entry),
         caption:
@@ -12270,7 +12334,10 @@ export class AgentRuntime {
   }
 
   /** That an attempt of an effect starts, in the write of the go that allows it (CORE-E-4). */
-  private recordStart({ activity, activityType }: EffectState): void {
+  private recordStart({
+    activity,
+    activityType,
+  }: Pick<EffectState, "activity" | "activityType">): void {
     this.record({
       type: "activity",
       id: activity,
@@ -12292,8 +12359,13 @@ export class AgentRuntime {
             type === "activity" && id === effect.activity && status === "started",
         ),
       };
+    return this.aboutAction(effect.intentDigest);
+  }
+
+  /** What the latest decision says of this action, if it is about it. */
+  private aboutAction(actionDigest: string): RowAbout {
     const about = this.decided?.about;
-    return about?.actionDigest === effect.intentDigest ? about : actionSubject(effect.intentDigest);
+    return about?.actionDigest === actionDigest ? about : actionSubject(actionDigest);
   }
 
   /**
@@ -12303,7 +12375,7 @@ export class AgentRuntime {
    */
   private async conclude(
     { unrecorded, ...effect }: EffectState,
-    result: EffectResult,
+    result: EffectEnding,
     method: "direct-response" | "reconciliation" | "recovery",
     final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
@@ -12565,7 +12637,7 @@ export class AgentRuntime {
               activity: effect.activity,
               ...this.decidedOn(effect),
               conclusion: result.conclusion,
-              reason: result.reason,
+              ...endingFields(result),
               method: "reconciliation",
               at: this.now(),
             });
@@ -13774,7 +13846,7 @@ export class AgentRuntime {
 
   /** The question a person has answered about this action or message, and what was held for it. */
   private answerTo(decided: { actionDigest?: string; messageDigest?: string }) {
-    const { messageId, messageDigest, digestBasis, check } = this.aboutRow(
+    const { messageId, messageDigest, digestBasis, check, configuration, reason } = this.aboutRow(
       (row) =>
         row.type === "approval" &&
         (decided.actionDigest
@@ -13786,6 +13858,8 @@ export class AgentRuntime {
         ? { subject: { messageId, messageDigest, digestBasis: digestBasis as MessageDigestBasis } }
         : {}),
       check,
+      configuration,
+      denied: reason === "approval-denied",
     };
   }
 
@@ -15283,7 +15357,7 @@ export class AgentRuntime {
           : {}),
         ...(supplementaryEvidence.length > 0 ? { evidence: copyData(supplementaryEvidence) } : {}),
       } as unknown as AnyMessage);
-    this.outbound.bindMessage(message);
+    const outgoing = this.outbound.bindMessage(message);
     if (opts.authoredText) {
       const part = message.content?.[0];
       // Fresh replies are built from the plan. Restored replies must match the saved intent.
@@ -15467,6 +15541,7 @@ export class AgentRuntime {
           const cache = new Map([[evidence.value, checkedEvidence]]);
           if (
             !(await this.inbound.claimChecks(
+              outgoing,
               evidence,
               scope?.sourceSubject,
               { task: releaseTask, taskId: releaseTask, purpose: purposeOfRelease },

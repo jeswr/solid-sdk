@@ -162,7 +162,10 @@ export interface EffectState {
   readonly emailChallenge?: EmailChallenge;
   /** An observed result of the latest attempt, until its row is in the record (CORE-R-1). */
   readonly unrecorded?: {
-    readonly result: import("../runtime/operations.js").EffectResult;
+    readonly result: import("../runtime/operations.js").EffectResult & {
+      /** What the adapter said in its own words. */
+      readonly detail?: string;
+    };
     readonly method: "direct-response" | "reconciliation" | "recovery";
     readonly at: string;
     /** Where the ledger stood before the row, so an earlier outcome is not taken for it. */

@@ -10,12 +10,15 @@ import { required } from "./helpers/runtime-controls.js";
 const root = new URL("../", import.meta.url).pathname;
 type Kept = { entries: readonly LedgerEntry[]; report: RecordReport };
 const kept = new Map<string, Kept>();
-/** What a record lacks, apart from the link between an action and the message that carries it. */
+/** One gate run checks an action and the message that carries it, so it has two subjects, and the
+ * decision about the message rests on questions about the action. */
+const TWO_SUBJECTS = new Set(["question-elsewhere", "run-shared"]);
+/** What a record lacks, apart from that. */
 const lacks = (key: string) => {
   const own = kept.get(key);
   if (!own) throw new Error(`${key} has no record`);
   return own.report.findings
-    .filter(({ problem }) => problem !== "question-elsewhere")
+    .filter(({ problem }) => !TWO_SUBJECTS.has(problem))
     .map(({ clause, problem, detail }) => `${clause} ${problem}: ${detail.slice(0, 30)}`);
 };
 const rows = (key: string, ...types: string[]) =>
@@ -51,7 +54,9 @@ describe("the records that live runs write", () => {
       expect(report.clauses["CORE-R-2"], key).not.toBe("fails");
       expect(report.clauses["CORE-R-3"], key).not.toBe("fails");
       expect(report.clauses["CORE-E-4"], key).not.toBe("fails");
-      expect(report.clauses["CORE-E-1"], key).not.toBe("fails");
+      // The statement that a better source replaced passes with a reason that is not one to pass.
+      const open = key.startsWith("credit-file-dispute/") && key.endsWith("/owner-agent");
+      expect(report.clauses["CORE-E-1"] === "fails", key).toBe(open);
     }
   });
 
@@ -209,6 +214,9 @@ describe("the records that live runs write", () => {
         ...(found === "completed" ? [] : ["not-executed", "started"]),
         "completed",
       ]);
+      // The reason is the registered code, and what the adapter said stands beside it.
+      expect(later[1]).toMatchObject({ reason: "result-uncertain", detail: "provider timed out" });
+      expect(later[2]).toMatchObject({ reason: began.reason });
       expect(execute).toHaveBeenCalledTimes(found === "completed" ? 1 : 2);
       for (const { configuration, actionDigest } of later)
         expect({ configuration, actionDigest }).toEqual({

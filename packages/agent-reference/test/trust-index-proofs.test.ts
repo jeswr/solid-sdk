@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 import { expect, it } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
@@ -9,6 +10,7 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { buildIndexLog } from "../src/standins/trusted-index.js";
 import { checkIndexReceipt } from "../src/suites/trust-index.js";
+import { messageSubject } from "../src/trace/gate-subject.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
@@ -161,6 +163,7 @@ it("attributes receipt and index authority failures to the index after verifying
       },
     });
     const accepted = await gate.claimChecks(
+      messageSubject(digestOf(receipts), "message-object"),
       product,
       lender,
       { task: "urn:task", carriedBy: index, messageEvidence: withReceipt ? receipts : [] },
