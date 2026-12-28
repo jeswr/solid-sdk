@@ -321,7 +321,10 @@ Brief 12 adds the following bounded capabilities without new dependencies:
     covers the operation the conversation is about. Either must name the key that signed the
     message. An operation that requires a representation of its own always needs one that
     passes. What a mandate covers is read from the principal's signed representation statement,
-    not from the rules inside the mandate.
+    not from the rules inside the mandate. A receiver does not compare the two.
+  - The specification does not fix the written form of a status answer, of `statusKey` or of
+    `statusPlace`, nor what counts as an action with lasting effect. The forms here are this
+    package's own, so another implementation of 0.2 cannot be expected to read them.
   - A lasting message on someone's behalf with no mandate shown, now or earlier in the
     conversation, is `indeterminate` (`lookup-failed`). Turn the option on for agents whose
     peers all use version 0.2.
@@ -330,19 +333,32 @@ Brief 12 adds the following bounded capabilities without new dependencies:
     or is taken under that mandate. A withdrawal of a mandate the agent has not kept counts
     only when the mandate is given with it; otherwise the call returns `false` and keeps
     nothing. A withdrawal of the own mandate also ends a wait for a status place. The call
-    returns after the turn that is running, or at once from inside a turn.
+    returns after the turn that is running, or at once from inside a turn. A withdrawal counts
+    whatever time of making it states, and also when its mandate has not started yet. It must
+    not have expired. An answer that says in force and is dated ahead of the clock is not used.
+  - Withdrawals are kept until the mandate's end date: 64 for each pair of principal and agent.
+    Past that, no mandate from that principal for that agent is in force (`lookup-failed`)
+    until the last of the ones not kept has ended, so none comes back. The principal's other
+    agents are not affected. Withdrawals for this agent itself, by its own principal, are all
+    kept. There is no limit on how many agents a principal can name, so a host that passes on
+    withdrawals from outside should limit how many it takes.
   - Use `checkedOutbound()` to list messages to hand over. `undeliveredOutbound` cannot ask, so
     it leaves out lasting ones. A place that is slow or fails holds back its own messages only.
   - The host's resolver does the fetch, of an address that the other party chose. It MUST refuse
     private, loopback and link-local addresses (also after redirects and name resolution), stay
     on `https`, send no credentials, limit redirects and cap the size of an answer.
-    `@jeswr/guarded-fetch` does this when the host adds no credentials to the request. This package limits the time for one answer (`timeoutMs`), the
-    time spent waiting for one principal (`maxWaitPerPrincipalMs`) and the number of fetches for
-    each principal and host. The agent's own mandate has only the first of these limits.
-  - Known limits: messages wait for a status in turn, so other principals' slow places can
-    together delay an agent, each up to its limit. The limit for a host is shared, so several
-    principals who name the same host can use it up for one another. Their messages are then
-    `indeterminate`.
+    `@jeswr/guarded-fetch` does this when the host adds no credentials to the request.
+  - Limits: one answer may take 5 seconds (`timeoutMs`). In each sender window (60 seconds) the
+    package makes at most 120 fetches for one other principal and 600 from one host. That
+    principal's places can keep the agent waiting for at most 30 seconds of it in total
+    (`maxWaitPerPrincipalMs`), and one place that fails or times out for at most half of that.
+    Waits at the same time count once. Waits that end in an answer count towards the total only,
+    so a place that takes 300 ms can be waited for about 100 times in turn. A fetch over a limit
+    is `lookup-failed`. The agent's own mandate has only the limit of 5 seconds for each answer.
+  - Known limits: messages wait for a status in turn, so the slow places of several principals
+    add up, each to its own total: four principals can together take two minutes. The limit for
+    a host is shared, so several principals who name the same host can use it up for one
+    another. Their messages are then `indeterminate`.
   - Not covered: these do not check a status. `storeInEvidencePod()`, `readByReference()`, an
     incoming request for a named approval, an approval received from another agent
     (`submitOrganisationApproval()`), `derivationRelease()`, `proveDerived()` and
