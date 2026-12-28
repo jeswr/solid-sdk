@@ -565,7 +565,13 @@ export interface GateContext {
       | { readonly ok: true; readonly key: import("../mechanisms/trust.js").PinnedKey }
       | {
           readonly ok: false;
-          readonly reason: "sender-key-mismatch" | "lookup-failed" | "unknown-key" | "expired";
+          readonly reason:
+            | "sender-key-mismatch"
+            | "lookup-failed"
+            | "unknown-key"
+            | "expired"
+            | "source-not-authoritative"
+            | "status-withdrawn";
           /**
            * The directory positively withdraws this key: a signed suspension, withdrawal or
            * revocation, or the principal's own block. Never set for a missing entry or a lookup

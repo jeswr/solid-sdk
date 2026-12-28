@@ -324,7 +324,11 @@ interface FactUseRequest {
 const discoveryFailure = (reason: ReasonCode): string =>
   reason === "lookup-failed"
     ? "The sender's key lookup could not be completed."
-    : "The resolved identity document does not match the independently signed key commitment.";
+    : reason === "source-not-authoritative"
+      ? "The register asked for the sender's key does not vouch for the sender."
+      : reason === "status-withdrawn"
+        ? "The delegation behind the sender's key has been withdrawn."
+        : "The resolved identity document does not match the independently signed key commitment.";
 
 type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
 

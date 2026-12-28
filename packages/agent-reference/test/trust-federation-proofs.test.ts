@@ -269,6 +269,7 @@ async function editableChain(edit: (payloads: JsonObject[]) => void) {
     policy,
     signed,
     actor: actor!,
+    subjects: payloads.map((payload) => payload.sub),
     check: (when = at) => verifyFederationChain(signed, policy, when),
   };
 }
@@ -296,7 +297,20 @@ it("ID-4: keeps the window a register states for the subject's key", async () =>
   // Start inclusive, end exclusive.
   expect((await f.check(from)).ok).toBe(false); // The statements themselves start later.
   expect((await f.check("2026-11-13T09:59:59.000Z")).ok).toBe(true);
-  expect(await f.check(until)).toMatchObject({ ok: false, reason: "lookup-failed" });
+  expect(await f.check(until)).toMatchObject({ ok: false, reason: "unknown-key" });
+  // A verified chain that lists no such key is an answer too, not a failed lookup.
+  const other = { ...f.policy, expectedSubjectKey: "a-key-the-register-does-not-list" };
+  expect(await verifyFederationChain(f.signed, other, f.at)).toMatchObject({
+    ok: false,
+    reason: "unknown-key",
+  });
+  const resolver = new PresentedFederationResolver(
+    { principal: "Sam", trust: TrustStore.empty("urn:sam"), name: String },
+    other,
+  );
+  await resolver.present(f.signed, f.at);
+  const task = { party: other.subject, task: "urn:mortgage", taskLabel: "a mortgage", at: f.at };
+  expect(resolver.resolveRecipient(task).outcome).toBe("not-accepted");
 });
 
 it.each([
@@ -332,30 +346,38 @@ it("ID-4: a subject cannot widen its key's window, and may narrow it", async () 
 });
 
 it("ID-4: refuses a statement signed with a key outside the window its superior stated", async () => {
-  for (const window of [
-    { exp: seconds("2026-11-13T09:00:00.000Z") },
-    { nbf: seconds("2026-11-13T09:00:01.000Z") },
-  ]) {
+  for (const [window, ok] of [
+    [{ exp: seconds("2026-11-13T09:00:01.000Z") }, true],
+    [{ exp: seconds("2026-11-13T09:00:00.000Z") }, false],
+    [{ nbf: seconds("2026-11-13T09:00:00.000Z") }, true],
+    [{ nbf: seconds("2026-11-13T09:00:01.000Z") }, false],
+  ] as const) {
     const f = await editableChain((payloads) => windowKey(payloads[1], 0, window));
-    expect(await f.check()).toMatchObject({ ok: false, reason: "lookup-failed" });
+    const checked = await f.check();
+    expect(checked.ok, JSON.stringify(window)).toBe(ok);
+    if (!ok) expect(checked.reason).toBe("lookup-failed");
   }
 });
 
 it.each([
   "suspended",
   "withdrawn",
-])("TF-5: refuses a chain whose register answer is signed as %s", async (status) => {
-  for (const index of [1, 2]) {
+])("refuses a chain with a registration (TF-5) or a delegation (TA-9) signed as %s", async (status) => {
+  for (const [index, reason] of [
+    [1, "status-withdrawn"],
+    [2, "source-not-authoritative"],
+  ] as const) {
     const f = await editableChain((payloads) => setStatus(payloads[index], status));
     expect(await f.check(), `statement ${index}`).toMatchObject({
       ok: false,
-      reason: "status-withdrawn",
+      reason,
+      withdrawal: { subject: f.subjects[index], status },
     });
     const resolver = new PresentedFederationResolver(
       { principal: "Sam", trust: TrustStore.empty("urn:sam"), name: String },
       f.policy,
     );
-    expect(await resolver.present(f.signed, f.at)).toMatchObject({ reason: "status-withdrawn" });
+    expect(await resolver.present(f.signed, f.at)).toMatchObject({ reason });
     expect(
       resolver.resolveRecipient({
         party: f.policy.subject,
@@ -373,7 +395,7 @@ it("TF-5: reads the register's signed status before the asked key and the party'
       setStatus(payloads[2], "suspended");
       edit(payloads);
     });
-  const withdrawn = { ok: false, reason: "status-withdrawn" };
+  const withdrawn = { ok: false, reason: "source-not-authoritative", path: { length: 3 } };
   const unlisted = await suspended();
   const other = { ...unlisted.policy, expectedSubjectKey: "a-key-the-register-no-longer-lists" };
   expect(await verifyFederationChain(unlisted.signed, other, unlisted.at)).toMatchObject(withdrawn);

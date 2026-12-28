@@ -118,10 +118,13 @@ it("requires explicit registered-role evidence even with a matching own-list ent
   expect(roleOf(lender, "2026-11-20T12:01:00Z")).toBe("not-accepted");
 });
 
+// Only the lookup that failed changed: `unknown-key` was already a fail, and is the control.
 it.each([
-  ["lookup-failed", "indeterminate"],
-  ["unknown-key", "fail"],
-] as const)("records a sender lookup that ends in %s as %s and refuses the message", async (reason, verdict) => {
+  ["lookup-failed", "indeterminate", /lookup could not be completed/],
+  ["unknown-key", "fail", /does not match/],
+  ["source-not-authoritative", "fail", /does not vouch for the sender/],
+  ["status-withdrawn", "fail", /delegation .* has been withdrawn/],
+] as const)("records a sender lookup that ends in %s as %s and refuses the message", async (reason, verdict, detail) => {
   const f = await controlsFixture();
   const runtime = await f.make({
     gates: {
@@ -145,7 +148,5 @@ it.each([
     outcome: "refuse",
     reason,
   });
-  expect(records.find((r) => r.type === "rejection")?.detail).toMatch(
-    reason === "lookup-failed" ? /lookup could not be completed/ : /does not match/,
-  );
+  expect(records.find((r) => r.type === "rejection")?.detail).toMatch(detail);
 });

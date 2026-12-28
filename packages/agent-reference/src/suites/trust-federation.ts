@@ -34,15 +34,27 @@ export interface FederationSubjectKey extends PublicKeyRecord {
   readonly validUntil?: string;
 }
 const withdrawn = ({ status }: FederationAnswer) => status !== undefined && status !== "authorized";
+export type FederationReason =
+  /** Something needed could not be read or verified. */
+  | "lookup-failed"
+  /** The verified chain lists no key under the asked thumbprint, or none usable now. */
+  | "unknown-key"
+  /** The register does not vouch for the party: its status, claims or purposes (TF-5). */
+  | "source-not-authoritative"
+  /** An issuer withdrew the delegation the chain rests on (TA-9). */
+  | "status-withdrawn";
 export async function verifyFederationChain(
   evidence: readonly EvidenceItem[],
   policy: FederationPolicy,
   at: string,
 ): Promise<{
   ok: boolean;
-  reason?: "lookup-failed" | "source-not-authoritative" | "status-withdrawn";
+  reason?: FederationReason;
   path: readonly string[];
+  /** The statements verified, in order, up to where the check stopped. */
   answers: readonly FederationAnswer[];
+  /** The verified statement whose signed status refused the chain. */
+  withdrawal?: FederationAnswer;
   expires?: number;
   key?: FederationSubjectKey;
 }> {
@@ -79,17 +91,19 @@ export async function verifyFederationChain(
       } else if (last) {
         if (iss !== policy.subject || sub !== policy.subject)
           return { ok: false, reason: "lookup-failed", path, answers };
-      } else if (iss === sub) return { ok: false, reason: "lookup-failed", path, answers };
+      } else if (iss === sub || (i === statements.length - 2 && sub !== policy.subject))
+        return { ok: false, reason: "lookup-failed", path, answers };
       const md = node.node("metadata")?.node("answerable");
       if (!md) return { ok: false, reason: "lookup-failed", path, answers };
       const status = md.string("status");
-      answers.push({
+      const answer: FederationAnswer = {
         issuer: iss,
         subject: sub,
         issuedAt: node.number("iat")!,
         expires: Math.min(node.number("exp")!, LAST_EXPIRY_SECONDS),
         ...(status === undefined ? {} : { status }),
-      });
+      };
+      answers.push(answer);
       if (i > 0) {
         claims.push([...md.strings("claim_types")]);
         purposes.push([...md.strings("purposes")]);
@@ -109,10 +123,16 @@ export async function verifyFederationChain(
         issuer = sub;
       }
       path.push(sub);
-      // The register's signed word about the party stands whichever key was asked for and
-      // whatever the party states about itself.
-      if (i === statements.length - 2 && sub === policy.subject && answers.some(withdrawn))
-        return { ok: false, reason: "status-withdrawn", path, answers };
+      // An issuer's signed word stands whichever key was asked for and whatever comes after it.
+      // About the party it is the registration's status; about anyone else, a delegation's.
+      if (withdrawn(answer))
+        return {
+          ok: false,
+          reason: sub === policy.subject ? "source-not-authoritative" : "status-withdrawn",
+          path,
+          answers,
+          withdrawal: answer,
+        };
       if (last) {
         if (
           admitted.keys.length !== keys.length ||
@@ -125,7 +145,7 @@ export async function verifyFederationChain(
           set.find(({ kid }) => kid === policy.expectedSubjectKey),
         );
         if (!listed || !own || !federationKeyCurrent(listed, at) || !federationKeyCurrent(own, at))
-          return { ok: false, reason: "lookup-failed", path, answers };
+          return { ok: false, reason: "unknown-key", path, answers };
         const nbf = Math.max(listed.nbf ?? 0, own.nbf ?? 0);
         const exp = Math.min(listed.exp ?? Infinity, own.exp ?? Infinity);
         expires = Math.min(expires, exp);
@@ -139,7 +159,6 @@ export async function verifyFederationChain(
       }
       keys = admitted.keys;
     }
-    if (answers.some(withdrawn)) return { ok: false, reason: "status-withdrawn", path, answers };
     if (
       !purposes.every((p) => [policy.purpose].flat().every((purpose) => p.includes(purpose))) ||
       !claims.every((c) => policy.claimTypes.every((t) => c.includes(t)))
@@ -178,9 +197,7 @@ export class PresentedFederationResolver extends TrustResolver {
   }
 
   private result(question: string, at: string, scope: boolean): Resolution {
-    const refused =
-      this.checked?.reason === "source-not-authoritative" ||
-      this.checked?.reason === "status-withdrawn";
+    const refused = !!this.checked?.reason && this.checked.reason !== "lookup-failed";
     const ok =
       this.checked?.ok === true && scope && Date.parse(at) < (this.checked.expires ?? 0) * 1000;
     if (ok) {
@@ -209,11 +226,13 @@ export class PresentedFederationResolver extends TrustResolver {
       ],
       answer: ok
         ? "Accepted within the presented federation policy."
-        : this.checked?.reason === "status-withdrawn"
-          ? "The federation states that this registration is suspended or withdrawn."
-          : refused || !scope
-            ? "The federation policy does not cover this claim or purpose."
-            : "The presented federation chain cannot be established.",
+        : this.checked?.withdrawal
+          ? "The federation states that this registration, or a delegation behind it, is suspended or withdrawn."
+          : this.checked?.reason === "unknown-key"
+            ? "The federation lists no key for this party that is usable now."
+            : refused || !scope
+              ? "The federation policy does not cover this claim or purpose."
+              : "The presented federation chain cannot be established.",
       outcome: ok ? "accepted" : refused || !scope ? "not-accepted" : "unresolved",
       checkedAt: at,
     };
