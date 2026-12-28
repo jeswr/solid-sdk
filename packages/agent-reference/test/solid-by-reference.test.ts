@@ -765,6 +765,40 @@ it.each([
   );
 }, 300_000);
 
+it.each([
+  "withdrawn",
+  "unreachable",
+] as const)("withdraws a due grant when the signed mandate status is %s", async (kind) => {
+  let fixture: Fixture | undefined;
+  await run(
+    async (input) => {
+      if (input.step.id !== "balance-read") return;
+      fixture = input;
+      const sender = input.runtimes.get("sam-agent")!;
+      if (kind === "withdrawn")
+        expect(await sender.revokeMandate()).toMatchObject({ revoked: true });
+      input.advance(59 * day + 1);
+      await sender.dischargeDuties();
+    },
+    {
+      stopAfter: "balance-read",
+      change: (scenario) => {
+        scenario.mandateStatusAnswers = {
+          withoutPlace: [],
+          changes: [{ at: "balance-read", agent: "sam-agent", kind }],
+        };
+      },
+    },
+  );
+  const kept = records(fixture!, "sam-agent");
+  expect(kept).toContainEqual(expect.objectContaining({ type: "mandate-status-answer" }));
+  expect(kept).toContainEqual(
+    expect.objectContaining({ type: "access-withdrawn", reason: "expiry" }),
+  );
+  const reader = fixture!.pod.storage.client(lender, await testKey("engine/north-agent/actor"));
+  expect((await reader(resource)).status).toBe(403);
+}, 300_000);
+
 solidTest("retries a due withdrawal that was stopped before execution", async () => {
   const release = OutboundGate.prototype.release;
   let stopped = false;

@@ -2,9 +2,11 @@
 /** Faults an independent review found in the status answer of `mandate-signed` 0.2. */
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
+import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction, signStatement, TYP } from "../src/mechanisms/statements.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
+import type { MandateStatusGate } from "../src/runtime/mandate-status-gate.js";
 import { APPLY, ASK, statusFixture, type Who } from "./helpers/mandate-status.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -129,19 +131,30 @@ describe("while the record is written", () => {
   });
 
   it("runs no effect when the peer withdrew while the store was down", async () => {
-    let turn = () => {};
-    const f = await statusFixture({ performs: () => turn() });
-    const record = store(f);
-    turn = () => {
-      record.down = true;
-      record.onRecover = () => withdraw(f, "sam");
-    };
-    const sam = await f.make("sam");
-    const bank = await f.make("bank", { gates: { recordMirror: record.mirror } });
-    const done = await bank.receive(f.first(await f.propose(sam)).wire);
-    expect(kinds(done)).toContain("accept");
-    expect(kinds(done)).not.toContain("deliver");
-    expect(f.executed).toEqual([]);
+    // Fail each write between the acceptance and the effect in turn.
+    let failing = 0;
+    for (let write = 0; write >= failing; ) {
+      failing++;
+      write = 0;
+      let turn = () => {};
+      const f = await statusFixture({ performs: () => turn() });
+      const record = store(f);
+      turn = () => {
+        record.during = () => {
+          if (f.executed.length === 0 && ++write === failing) record.down = true;
+        };
+        record.onRecover = () => withdraw(f, "sam");
+      };
+      const sam = await f.make("sam");
+      const bank = await f.make("bank", { gates: { recordMirror: record.mirror } });
+      const done = await bank.receive(f.first(await f.propose(sam)).wire);
+      expect(kinds(done)).toContain("accept");
+      if (write < failing) break;
+      // The delivery is sent before the effect, so only an earlier failure holds it back too.
+      if (failing === 1) expect(kinds(done)).not.toContain("deliver");
+      expect(f.executed, `write ${failing}`).toEqual([]);
+    }
+    expect(failing).toBeGreaterThan(2);
   });
 
   it("runs no effect on an answer that expired during a slow write", async () => {
@@ -474,6 +487,33 @@ describe("a delivery to someone who asked", () => {
   });
 });
 
+describe("a delivery that carries out no stated action", () => {
+  it.each<[string, (f: F) => void, string]>([
+    ["withdrawn", (f) => withdraw(f, "bank"), "fail: mandate-withdrawn"],
+    [
+      "of unknown status",
+      (f) => {
+        f.places.bank = async () => undefined;
+      },
+      "indeterminate: lookup-failed",
+    ],
+  ])("is stopped by the gate's mandate check when the mandate is %s", async (_, arrange, why) => {
+    const f = await statusFixture({ unstated: true });
+    const [sam, bank] = [await f.make("sam"), await f.make("bank")];
+    const [first, second] = [await f.question(sam), await f.question(sam)];
+    expect(kinds(await bank.receive(f.first(first).wire))).toEqual(["deliver"]);
+    arrange(f);
+    f.advance(1);
+    const before = f.trace.events().length;
+    expect(kinds(await bank.receive(f.first(second).wire))).not.toContain("deliver");
+    const after = f.trace.events().slice(before);
+    const at = after.findIndex((e) => e.agent === "bank" && e.check === "mandate");
+    expect(`${after[at]?.verdict}: ${after[at]?.reason}`).toBe(why);
+    // Never a "go" that something later has to take back.
+    expect(after.slice(at).find((e) => e.outcome)?.outcome).toBe("stop");
+  });
+});
+
 /** An agreement between Sam and the bank, with both agents still running. */
 async function agreed(f: F, extra: Parameters<F["make"]>[1] = {}) {
   const [sam, bank] = [await f.make("sam", extra), await f.make("bank", extra)];
@@ -553,6 +593,111 @@ describe("a mandate shown earlier", () => {
     expect(kept()).toEqual(before);
   });
 });
+
+describe("two reads in one turn", () => {
+  it("make a withdrawal that the later one finds count for what the earlier one allowed", async () => {
+    for (const who of ["sam", "bank"] as const) {
+      const f = await statusFixture();
+      const { bank, conversation } = await agreed(f);
+      const { statusAnswers } = bank as unknown as { statusAnswers: MandateStatusGate };
+      await statusAnswers.read("first", conversation);
+      expect(statusAnswers.refusal("first")).toBeUndefined();
+      withdraw(f, who);
+      await statusAnswers.read("second", conversation);
+      for (const action of ["first", "second"])
+        expect(statusAnswers.refusal(action)).toEqual({
+          reason: "mandate-withdrawn",
+          party: f.people[who].party,
+        });
+    }
+  });
+});
+
+describe("a held action released by someone else's approval", () => {
+  const cases = [
+    ["are still in force", () => {}, ["accept"]],
+    ["include one the peer's principal withdrew", (f: F) => withdraw(f, "sam"), []],
+    ["include one its own principal withdrew", (f: F) => withdraw(f, "bank"), []],
+  ] as const;
+  it.each(cases)("asks again whether the mandates %s", async (_, arrange, sent) => {
+    const f = await statusFixture({ held: true, countersigned: true });
+    const [sam, bank] = [await f.make("sam"), await f.make("bank")];
+    const held = await bank.receive(f.first(await f.propose(sam)).wire);
+    expect(held.disposition).toBe("pending-approval");
+    f.advance(1000);
+    arrange(f);
+    const asked = f.asked.bank.length;
+    const approval = {
+      type: "OrganisationApproval",
+      id: "urn:approval:harbour",
+      signer: "urn:party:harbour-bank",
+      actor: f.people.bank.actor,
+      actionDigest: required(held.pendingApproval).actionDigest,
+      conversation: required(held.conversation),
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + MINUTE).toISOString(),
+    };
+    const resumed = await bank.submitOrganisationApproval(
+      await signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, approval),
+    );
+    expect(kinds(resumed)).toEqual(sent);
+    expect(f.asked.bank.length).toBeGreaterThan(asked);
+  });
+});
+
+/** Sam's agent holds its next message for Sam, as when no rule decides what it uses. */
+async function undecided(f: F) {
+  const sam = await f.make("sam");
+  const { outbound } = sam as unknown as {
+    outbound: { checkMessage(...args: unknown[]): { outcome: string } };
+  };
+  const check = outbound.checkMessage.bind(outbound);
+  outbound.checkMessage = (...args) => {
+    outbound.checkMessage = check;
+    return {
+      ...check(...args),
+      outcome: "ask-principal",
+      reason: "approval-required",
+      undecidedUse: true,
+    };
+  };
+  const held = await f.propose(sam);
+  expect(kinds(held)).toEqual([]);
+  f.advance(1000);
+  return {
+    release: async () =>
+      sam.submitApproval(
+        await f.cast.approval(
+          "sam",
+          required(held.pendingApproval).actionDigest,
+          required(held.conversation),
+        ),
+      ),
+  };
+}
+
+describe("a message held because no rule decides what it uses", () => {
+  it("leaves on an answer made after the principal approved it", async () => {
+    const f = await statusFixture();
+    const { release } = await undecided(f);
+    expect(kinds(await release())).toEqual(["propose"]);
+  });
+
+  it("stays when the mandate was withdrawn meanwhile, or nobody can say", async () => {
+    for (const arrange of [
+      (f: F) => withdraw(f, "sam"),
+      (f: F) => {
+        f.places.sam = async () => undefined;
+      },
+    ]) {
+      const f = await statusFixture();
+      const { release } = await undecided(f);
+      arrange(f);
+      expect(await release()).toMatchObject({ disposition: "rejected", outbound: [] });
+    }
+  });
+});
+
 /** Sam's agent not bound by 0.2, so that a message under a withdrawn mandate still leaves it. */
 const other01 = { gates: { mandateStatusAnswers: undefined } };
 
@@ -664,6 +809,34 @@ describe("a message handed over again", () => {
     expect(sends).toEqual([]);
     inside.transmitStart = start;
     expect((await sam.transmit(request, io)).status).toBe("sent");
+  });
+
+  it("is checked before it is transmitted, also when it carries out no stated action", async () => {
+    for (const stated of [true, false]) {
+      const f = await statusFixture();
+      const sam = await f.make("sam");
+      const opened = f.first(await f.propose(sam)) as never as {
+        wire: never;
+        message: { id: string };
+      };
+      const { outbox } = (sam as unknown as { state: { outbox: Record<string, object> } }).state;
+      const entry = required(outbox[opened.message.id]) as { intent?: unknown };
+      if (!stated) delete entry.intent;
+      const { wireDigest } = await import("../src/runtime/transmission.js");
+      const request = {
+        messageId: opened.message.id,
+        binding: "test",
+        externalId: "urn:test:1",
+        wireDigest: wireDigest(opened.wire),
+      };
+      expect(await sam.checkTransmission(request)).toEqual({ ok: true });
+      withdraw(f, "sam");
+      f.advance(1);
+      expect(await sam.checkTransmission(request)).toMatchObject({
+        status: "refused",
+        detail: expect.stringContaining("mandate-withdrawn"),
+      });
+    }
   });
 });
 
