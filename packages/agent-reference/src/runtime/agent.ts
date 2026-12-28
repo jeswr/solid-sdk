@@ -9261,6 +9261,31 @@ export class AgentRuntime {
   }
 
   /**
+   * A held reply whose signed validity window has passed can never be released. Sending the reply
+   * again replaces it with a document under a new window, which needs its own approval.
+   */
+  private dropExpiredReplyHold(held: PendingAction): boolean {
+    const hold = held.continuation as unknown as Continuation;
+    if (
+      hold.type !== "release-message" ||
+      !hold.replyDigest ||
+      Date.parse(hold.message.expiresAt) > Date.parse(this.now())
+    )
+      return false;
+    delete this.state.pending[held.actionDigest];
+    this.record({
+      type: "plan-message-blocked",
+      conversation: held.conversation,
+      ...(hold.message.inReplyTo ? { inReplyTo: hold.message.inReplyTo } : {}),
+      kind: "deliver",
+      reason: "expired",
+      at: this.now(),
+    });
+    this.persist();
+    return true;
+  }
+
+  /**
    * A scripted or model core can propose a follow-up only through this executor.
    * Compact JWS is for the existing W17 carrier on an explicitly authorised follow-up.
    */
@@ -9286,7 +9311,8 @@ export class AgentRuntime {
         )
           return this.result("rejected", { reason: "not-authorised", outbound: [] });
       }
-      const held = (proposed.reply || options?.compactJws) && findPending();
+      let held = (proposed.reply || options?.compactJws) && findPending();
+      if (held && proposed.reply && this.dropExpiredReplyHold(held)) held = undefined;
       if (held)
         return this.result("pending-approval", {
           conversation,
@@ -12750,6 +12776,8 @@ export class AgentRuntime {
             undefined,
             waiting.conversation,
             "approval",
+            // Role approvals cannot release a held prose reply: only the owner's answer to the
+            // exact document can, so a partial quorum must not look like progress (sst-ans.116).
             continuation.type === "release-message" && continuation.replyDigest
               ? REPLY_ACTION_APPROVAL_UNAVAILABLE
               : undefined,
@@ -12831,6 +12859,23 @@ export class AgentRuntime {
   async preflightApproval(jws: string): Promise<ApprovalPreflightResult> {
     const check = this.checkApproval(await this.verifyOwnerApproval(jws));
     return check.ok ? { ok: true } : { ok: false, reason: check.reason };
+  }
+
+  /**
+   * Record an owner approval that the host refuses because it does not answer the question
+   * shown. It is verified and logged, never applied or used up, and resumes nothing, even when
+   * it names another action that is waiting.
+   */
+  refuseApproval(jws: string): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const verified = await this.verifyOwnerApproval(jws);
+      this.record(verified.verification);
+      const reason = verified.ok ? "approval-mismatch" : "approval-denied";
+      if (verified.ok)
+        this.record({ type: "approval-refused", reason, id: verified.approval.id, at: this.now() });
+      this.persist();
+      return this.result("rejected", { reason, outbound: [] });
+    });
   }
 
   /** Submit an owner approval (or denial) JWS; resumes the matching pending action. */

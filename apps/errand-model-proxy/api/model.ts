@@ -4,12 +4,14 @@ import {
   createMemorySpendStore,
   createModelProxy,
   createUpstashStores,
+  estimateReservation,
   type FetchTransport,
   type ModelParams,
 } from "@jeswr/agent-model-anthropic/proxy";
 
 export const modelPath = "/api/model";
 export const maxBodyBytes = 64 * 1024;
+const maxTokensCap = 2048;
 
 const onVercel = process.env.VERCEL === "1";
 const requestContextSymbol = Symbol.for("@vercel/request-context");
@@ -37,6 +39,9 @@ function waitUntil(promise: Promise<void>) {
 const modelParams: Readonly<Record<string, ModelParams>> = {
   "claude-sonnet-5-5": { thinking: { type: "between_tools" } },
 };
+
+/** Room for the server-owned fields the proxy adds to an admitted body. */
+const modelParamBytes = 256;
 
 function invalidConfiguration(): never {
   throw new Error("Model proxy unavailable");
@@ -118,26 +123,33 @@ function configure(env: NodeJS.ProcessEnv) {
     )
       return undefined;
 
+    // A zero rate would leave that usage unpriced; the proxy also rejects cache writes priced
+    // below input.
+    const input = integer(env.ERRAND_MODEL_INPUT_PRICE, 1);
+    const price = {
+      input,
+      output: integer(env.ERRAND_MODEL_OUTPUT_PRICE, 1),
+      cacheRead: integer(env.ERRAND_MODEL_CACHE_READ_PRICE, 1),
+      cacheWrite: integer(env.ERRAND_MODEL_CACHE_WRITE_PRICE, input),
+    };
     const dailyCapMicroDollars = integer(env.ERRAND_MODEL_DAILY_CAP_MICRODOLLARS, 1);
-    // One address (IPv4 address or IPv6 /48) may hold at most this share of the day's budget.
+    // One address (IPv4 address or IPv6 /48) may hold at most this share of the day's budget. The
+    // default leaves room for one request of the largest admitted size, which a tenth of a small
+    // daily cap would refuse all day. (Numbers like 1e20 grow when the body is written again, so
+    // a request made mostly of those can still be refused.)
     const addressDailyCapMicroDollars = optionalInteger(
       env.ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS,
-      Math.max(1, Math.floor(dailyCapMicroDollars / 10)),
+      Math.min(
+        dailyCapMicroDollars,
+        Math.max(
+          Math.floor(dailyCapMicroDollars / 10),
+          estimateReservation(maxBodyBytes + modelParamBytes, maxTokensCap, price),
+        ),
+      ),
       1,
       dailyCapMicroDollars,
     );
     const maxRequests = optionalInteger(env.ERRAND_MODEL_RATE_PER_MINUTE, 10, 1, 60);
-    // A zero rate would leave that usage unpriced; the proxy also rejects cache writes priced
-    // below input.
-    const input = integer(env.ERRAND_MODEL_INPUT_PRICE, 1);
-    const prices = {
-      [model]: {
-        input,
-        output: integer(env.ERRAND_MODEL_OUTPUT_PRICE, 1),
-        cacheRead: integer(env.ERRAND_MODEL_CACHE_READ_PRICE, 1),
-        cacheWrite: integer(env.ERRAND_MODEL_CACHE_WRITE_PRICE, input),
-      },
-    };
 
     const params = Object.hasOwn(modelParams, model) ? modelParams[model] : undefined;
     const fetch = globalThis.fetch.bind(globalThis);
@@ -152,7 +164,7 @@ function configure(env: NodeJS.ProcessEnv) {
       allowedModels: [model],
       ...(params ? { modelParams: { [model]: params } } : {}),
       maxBodyBytes,
-      maxTokensCap: 2048,
+      maxTokensCap,
       maxInFlight: 8,
       maxToolsPerRequest: 12,
       allowInMemoryStores: stores.allowInMemoryStores,
@@ -167,7 +179,7 @@ function configure(env: NodeJS.ProcessEnv) {
         store: stores.spendStore,
         dailyCapMicroDollars,
         addressDailyCapMicroDollars,
-        prices,
+        prices: { [model]: price },
       },
     });
   } catch {

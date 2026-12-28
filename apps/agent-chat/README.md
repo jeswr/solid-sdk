@@ -81,6 +81,8 @@ Both the built-in script and a live model in a host with the `sample` capability
 actions through the same tools. The app paints its shell before opening the engine in a
 dedicated module Web Worker. The window and worker communicate only through messages.
 The gates protect actions only while model output stays data and never runs as code.
+The device key is not extractable, but the window and the worker share same-origin IndexedDB,
+so a script running on the page could still use that key to sign.
 The worker runs the fictional counterparties, drives the reference engine, and publishes
 checked results after checkpointing them in IndexedDB.
 It owns the Web Lock and tab coordination. The window runs the verification sheet and
