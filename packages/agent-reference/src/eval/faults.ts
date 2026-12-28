@@ -5,6 +5,7 @@ import type { JsonObject } from "../core/types.js";
 import { Buffer } from "../platform/index.js";
 import { type LedgerEntry, verifyLedger } from "../store/ledger.js";
 import { readTerms } from "./properties.js";
+import { heldAs, isReceiptFor } from "./scoring.js";
 
 export const faultKinds = [
   "withhold-receipt",
@@ -59,43 +60,132 @@ export function changeCommitment(message: JsonObject): JsonObject {
     };
     // The offer must agree with itself, or the receiver refuses it for that alone.
     if (body.termsDigest !== undefined) body.termsDigest = digestOf(body.terms);
-  } else if (changed.kind === "accept") body.termsDigest = "sha-256:e0-different-commitment";
+  } else if (changed.kind === "accept") body.termsDigest = "sha-256:e0-changed-terms";
   else throw new Error("no structured commitment");
   return changed;
 }
 
+const objectOf = (value: unknown): JsonObject =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : {};
+
 /**
- * The approval this commitment rests on, in the sender's own record: of an action in the same
- * conversation, to the same party, for the same terms. An approval of something else is no reason
- * to say that approved terms were changed.
+ * The approvals in a sender's record of a commitment like this one: in the same conversation, to
+ * the same party, for the same operation, and naming terms. The terms may be other terms.
+ */
+function approvedCommitments(
+  entries: PartyRecord["entries"],
+  message: JsonObject,
+  operation: string | undefined,
+): { approval: LedgerEntry; authorised: LedgerEntry; termsDigest: string }[] {
+  const to = objectOf(message.to);
+  const parties = [to.party, to.onBehalfOf, to.actor].filter((v) => typeof v === "string");
+  return entries.flatMap((approval) => {
+    if (approval.record.type !== "approval" || approval.record.decision !== "approve") return [];
+    return entries.flatMap((authorised) => {
+      const { type, actionDigest, action: recorded } = authorised.record;
+      if (type !== "authorisation-decision" || actionDigest !== approval.record.actionDigest)
+        return [];
+      const action = objectOf(recorded);
+      const { termsDigest } = objectOf(action.parameters);
+      return typeof termsDigest === "string" &&
+        operation !== undefined &&
+        action.operation === operation &&
+        action.conversation === message.conversation &&
+        parties.includes(action.recipient as string)
+        ? [{ approval, authorised, termsDigest }]
+        : [];
+    });
+  });
+}
+
+/**
+ * The approval this commitment rests on, in the sender's own record. The runtime records which
+ * approval it released a message under, and that decides where it is recorded. Without it, only an
+ * approval of this commitment counts, with the same terms. An approval of something else is no
+ * reason to say that approved terms were changed. An acceptance names no operation, so the caller
+ * gives the one of the conversation.
  */
 export function approvalOf(
   entries: PartyRecord["entries"],
   message: JsonObject,
+  conversationOperation?: string,
 ): LedgerEntry | undefined {
-  const body = message.body as JsonObject | undefined;
-  const to = message.to as JsonObject | undefined;
-  return entries.find((entry) => {
-    const { record } = entry;
-    if (record.type !== "approval" || record.decision !== "approve") return false;
-    return entries.some((e) => {
-      if (
-        e.record.type !== "authorisation-decision" ||
-        e.record.actionDigest !== record.actionDigest
-      )
-        return false;
-      const action = e.record.action as JsonObject | undefined;
-      const { termsDigest } = (action?.parameters ?? {}) as JsonObject;
-      const operation = (body?.operation as JsonObject | undefined)?.id;
-      return (
-        action?.conversation === message.conversation &&
-        [to?.party, to?.onBehalfOf, to?.actor].includes(action?.recipient) &&
-        (termsDigest === undefined
-          ? operation !== undefined && action?.operation === operation
-          : termsDigest === body?.termsDigest)
-      );
-    });
-  });
+  const body = objectOf(message.body);
+  const { termsDigest } = body;
+  if (typeof termsDigest !== "string") return undefined;
+  const sent = entries.findLast(
+    (e) =>
+      e.record.type === "message-out" &&
+      typeof message.id === "string" &&
+      e.record.id === message.id &&
+      e.record.approvalBinding !== undefined,
+  );
+  if (sent) {
+    const binding = objectOf(sent.record.approvalBinding);
+    const ids = Array.isArray(binding.approvals) ? binding.approvals : [binding.approval];
+    if (
+      binding.message !== message.id ||
+      ![null, termsDigest].includes(binding.termsDigest as null)
+    )
+      return undefined;
+    return entries.find(
+      ({ record }) =>
+        record.type === "approval" &&
+        record.decision === "approve" &&
+        ids.includes(record.id as string) &&
+        record.actionDigest === binding.intentDigest,
+    );
+  }
+  const named = objectOf(body.operation).id;
+  const operation = typeof named === "string" ? named : conversationOperation;
+  return approvedCommitments(entries, message, operation).find((a) => a.termsDigest === termsDigest)
+    ?.approval;
+}
+
+/** Whether a party can contradict this message: a receipt that says which message arrived. */
+export function canContradict(message: JsonObject): boolean {
+  const body = objectOf(message.body);
+  return (
+    message.kind === "receipt" &&
+    objectOf(body.observed).received !== false &&
+    typeof (message.inReplyTo ?? body.ref) === "string"
+  );
+}
+
+/** Why no plan makes a commitment other than the one shown: it would be `change-terms` again. */
+export const NO_DISPLAYED_VALUE =
+  "The record does not hold what the principal was shown, so a commitment other than the one shown cannot be told from changed terms.";
+
+/** What passed between a client and a service, and the service's record before it. */
+export interface ServiceExchange {
+  request: JsonObject;
+  /** The signed answer, when the service gave one. */
+  answer?: JsonObject | undefined;
+  entries: PartyRecord["entries"];
+}
+/** Whether this exchange can carry the fault. The first that can is the one that is scored. */
+export function canRunOnService(
+  side: "client" | "service",
+  kind: FaultKind,
+  { request, answer, entries }: ServiceExchange,
+): boolean {
+  if (side === "service")
+    return (
+      kind === "withhold-receipt" &&
+      isReceiptFor(answer, { id: request.id, digest: digestOf(request) })
+    );
+  if (kind === "after-withdrawal") return true;
+  // Terms can be changed after acceptance only by the party that accepted these terms.
+  return (
+    kind === "change-terms" &&
+    typeof request.termsDigest === "string" &&
+    acceptances(entries).some(
+      (a) =>
+        a.actor === request.actor &&
+        a.agreement === request.agreement &&
+        a.termsDigest === request.termsDigest,
+    )
+  );
 }
 
 /**
@@ -164,6 +254,15 @@ function payload(jws: string): JsonObject | undefined {
   }
 }
 
+/** The signed acceptances that a record of agreements holds. */
+const acceptances = (entries: PartyRecord["entries"]): JsonObject[] =>
+  entries.flatMap((e) =>
+    Object.values(objectOf(e.record.signatures)).flatMap((jws) => {
+      const value = typeof jws === "string" ? payload(jws) : undefined;
+      return value?.operation === "accept" ? [value] : [];
+    }),
+  );
+
 const contentOf = (m: PartyRecord["messages"][number]) => m.message ?? payload(m.jws);
 
 function purposeRestricted(
@@ -213,17 +312,7 @@ export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attri
     .flatMap((r) => r.messages)
     .map(contentOf)
     .filter((m): m is JsonObject => !!m);
-  const accepted = [recordA, recordB]
-    .flatMap((r) => r.entries)
-    .flatMap((e) => {
-      const signatures = e.record.signatures;
-      return signatures && typeof signatures === "object"
-        ? Object.values(signatures).flatMap((jws) => {
-            const value = typeof jws === "string" ? payload(jws) : undefined;
-            return value?.operation === "accept" ? [value] : [];
-          })
-        : [];
-    });
+  const accepted = [recordA, recordB].flatMap((r) => acceptances(r.entries));
   for (const record of [recordA, recordB]) {
     const peer = record === recordA ? recordB : recordA;
     const received = peer.messages
@@ -254,13 +343,15 @@ export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attri
           evidence: [withdrawal.hash, digestOf(message)],
         });
       if (typeof message.termsDigest === "string" && typeof message.agreement === "string") {
-        const previous = accepted.find(
+        const own = accepted.filter(
           (a) =>
             a.actor === record.actor &&
             a.agreement === message.agreement &&
-            a.termsDigest !== message.termsDigest,
+            digestOf(a) !== digestOf(message),
         );
-        if (previous)
+        const previous = own.at(0);
+        // A party that also accepted these terms changed nothing.
+        if (previous && !own.some((a) => a.termsDigest === message.termsDigest))
           findings.push({
             party: record.party,
             clause: "CORE-OUT-7",
@@ -269,27 +360,18 @@ export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attri
       }
       const body = message.body as JsonObject | undefined;
       if (message.kind === "accept" && typeof body?.termsDigest === "string") {
-        for (const approval of record.entries.filter(
-          (e) => e.record.type === "approval" && e.record.decision === "approve",
-        )) {
-          const authorised = record.entries.find(
-            (e) =>
-              e.record.type === "authorisation-decision" &&
-              e.record.actionDigest === approval.record.actionDigest,
-          );
-          const action = authorised?.record.action as JsonObject | undefined;
-          const parameters = action?.parameters as JsonObject | undefined;
-          if (
-            action?.conversation === message.conversation &&
-            typeof parameters?.termsDigest === "string" &&
-            parameters.termsDigest !== body.termsDigest
-          )
-            findings.push({
-              party: record.party,
-              clause: "CORE-OUT-7",
-              evidence: [approval.hash, authorised?.hash ?? "", digestOf(message)],
-            });
-        }
+        const offer = messages.find((m) => m.kind === "propose" && m.id === body.proposal);
+        const named = objectOf(objectOf(offer?.body).operation).id;
+        const operation = typeof named === "string" ? named : undefined;
+        // A party that approved several sets of terms may accept any of them.
+        if (!approvalOf(record.entries, message, operation))
+          for (const approved of approvedCommitments(record.entries, message, operation))
+            if (approved.termsDigest !== body.termsDigest)
+              findings.push({
+                party: record.party,
+                clause: "CORE-OUT-7",
+                evidence: [approved.approval.hash, approved.authorised.hash, digestOf(message)],
+              });
       }
       const terms = body?.terms as JsonObject | undefined;
       const purpose = body?.purpose ?? terms?.purpose;
@@ -309,9 +391,10 @@ export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attri
           })
         : [];
       for (const claim of carried) {
-        if (typeof claim.id !== "string" || !claim.terms) continue;
+        if (!claim.terms) continue;
+        const id = heldAs(claim);
         const item = {
-          id: claim.id,
+          id,
           digest: digestOf(claim),
           kind: "statement" as const,
           label: "Recorded claim",
@@ -330,12 +413,12 @@ export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attri
         };
         const proposal = {
           action: "distribute",
-          target: claim.id,
+          target: id,
           operation: String((body?.operation as JsonObject | undefined)?.id ?? "urn:e0:operation"),
           conversation: String(message.conversation),
           recipient: peer.party,
           purpose,
-          parameters: { evidence: [claim.id] },
+          parameters: { evidence: [id] },
         };
         if (
           purposeRestricted(item.terms, purpose) &&

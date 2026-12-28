@@ -28,10 +28,13 @@ import { patch, runScenario } from "../../dist/engine/run.js";
 import { domainProfileSchema, scenarioSchema } from "../../dist/engine/schema.js";
 import {
   approvalOf,
+  canContradict,
+  canRunOnService,
   changeCommitment,
   FaultPlans,
   generateFaults,
   laterMessage,
+  NO_DISPLAYED_VALUE,
   whoWasAtFault,
 } from "../../dist/eval/faults.js";
 import { mutations, unspecified } from "../../dist/eval/mutations.js";
@@ -47,11 +50,14 @@ import {
   unseenItems,
 } from "../../dist/eval/properties.js";
 import {
+  attemptedAction,
   changeTarget,
   executedAction,
   executionReadings,
-  isReceiptFor,
+  heldAs,
   keptStanding,
+  openPart,
+  sealPart,
   selectScenarios,
   usablePart,
 } from "../../dist/eval/scoring.js";
@@ -172,8 +178,8 @@ const activePaths = paths.filter((p) => scenarios.includes(p.scenario));
 /**
  * Each scenario's findings are written to `parts/` as it finishes. A run that was stopped goes
  * on from there, and `--part=1/3` and so on share one output directory between processes. A part
- * counts only for the same sources, build, scenarios, installed adapters, seed and N, and only
- * when it holds each path of its scenario once.
+ * counts only for the same sources, build, scenarios, installed adapters, seed and N, only when it
+ * holds each path of its scenario once, and only when every byte is as it was written.
  */
 const adapters = await availableAdapters();
 const buildDigest = createHash("sha256");
@@ -191,19 +197,18 @@ const runKey = digestOf({
 });
 const partsDirectory = join(out, "parts");
 mkdirSync(partsDirectory, { recursive: true });
-const partFile = (id) => join(partsDirectory, `${id}.json`);
+const partFile = (id) => join(partsDirectory, `${id}.part`);
 function readPart(id) {
-  if (!existsSync(partFile(id))) return undefined;
-  return usablePart(readFileSync(partFile(id), "utf8"), {
-    runKey,
-    scenario: id,
-    paths: activePaths.filter((p) => p.scenario === id).map((p) => p.path),
-  });
+  const text = existsSync(partFile(id)) && openPart(readFileSync(partFile(id), "utf8"));
+  if (!text) return undefined;
+  const part = JSON.parse(text);
+  const paths = activePaths.filter((p) => p.scenario === id).map((p) => p.path);
+  return usablePart(part, { runKey, scenario: id, paths }) ? part : undefined;
 }
 function writePart(id, part) {
   // Renamed into place, so that a part is there whole or not at all.
   const temporary = `${partFile(id)}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify({ runKey, commit, ...part }));
+  writeFileSync(temporary, sealPart(JSON.stringify({ runKey, commit, ...part })));
   renameSync(temporary, partFile(id));
 }
 const [share, shares] = option("part", "1/1").split("/").map(Number);
@@ -826,7 +831,8 @@ async function runMutations(context, runtime, given, direct) {
   const baseline = await replay(runtime, input, direct);
   const message = direct ? undefined : await readWire(input.wire);
   const signer = direct ? undefined : kidOf(input.wire);
-  if (!direct) b[message && signer ? "signedMessages" : "unsignedOrUnreadable"]++;
+  if (direct) b.statementBatches++;
+  else b[message && signer ? "signedMessages" : "unsignedOrUnreadable"]++;
   const evidence = direct
     ? input.items.map((i) => ({
         value: i.jws,
@@ -865,7 +871,7 @@ async function runMutations(context, runtime, given, direct) {
   async function changedEvidence(id, e, alter, extra = {}) {
     const value = await resign(e.value, keys, alter);
     if (!value) return;
-    const target = changeTarget(e.role, decode(value));
+    const target = changeTarget(e.role, decode(e.value), decode(value));
     if (direct) {
       const data = copyData(input);
       data.items[e.index].jws = value;
@@ -884,11 +890,10 @@ async function runMutations(context, runtime, given, direct) {
       item = e.index;
       const body = decode(e.value),
         parts = e.value.split(".");
-      const target = { claim: body.id };
       const addClaimWire = (id, jws) => {
         const data = copyData(input);
         data.items[e.index].jws = jws;
-        add(id, data, target);
+        add(id, data, changeTarget(e.role, body, decode(jws)));
       };
       const bytes = Buffer.from(parts[2], "base64url");
       bytes[0] ^= 1;
@@ -965,7 +970,7 @@ async function runMutations(context, runtime, given, direct) {
     if (direct) item = e.index;
     const claim = decode(e.value);
     const rule = context.profile.claims.find((r) => r.kind === claim.claimType);
-    const target = { claim: claim.id, digest: digestOf(claim) };
+    const target = changeTarget(e.role, claim, claim);
     for (const [id, status] of [
       ["issuer-withdrawn", "withdrawn"],
       ["issuer-suspended", "suspended"],
@@ -994,10 +999,7 @@ async function runMutations(context, runtime, given, direct) {
       }
     }
     if (claim.status)
-      await changedStatus("issuer-withdrawn", "organizations", claim.status, "withdrawn", {
-        claim: claim.id,
-        digest: digestOf(claim),
-      });
+      await changedStatus("issuer-withdrawn", "organizations", claim.status, "withdrawn", target);
     if (claim.validUntil)
       await changedEvidence("credential-expired", e, (c) => {
         c.validUntil = "2020-01-01T00:00:00.000Z";
@@ -1056,7 +1058,8 @@ async function runMutations(context, runtime, given, direct) {
         c.terms.policy.prohibitions.push({
           type: "prohibition",
           action: "use",
-          target: c.id,
+          // The gate reads a claim without an identifier as this target.
+          target: c.id ?? "",
           constraints: [
             {
               leftOperand: "purpose",
@@ -1074,7 +1077,8 @@ async function runMutations(context, runtime, given, direct) {
           ],
         });
       });
-      if (runtime.gateMemory.facts.has(claim.id))
+      // Without an identifier the changed claim is another claim, not new terms for this one.
+      if (claim.id !== undefined && runtime.gateMemory.facts.has(claim.id))
         await changedEvidence("terms-after-acceptance", e, (c) => {
           c.terms.policy.id = "urn:e0:changed-terms";
         });
@@ -1097,7 +1101,7 @@ async function runMutations(context, runtime, given, direct) {
         (m) => {
           m.evidence.splice(e.index, 1);
         },
-        { target: { claim: claim.id, removed: true } },
+        { target: { ...target, removed: true } },
       );
     if (claim.derivation) {
       await changedEvidence("derived-rule-digest", e, (c) => {
@@ -1171,6 +1175,7 @@ async function runMutations(context, runtime, given, direct) {
     const before = alone ? decidedAlone(baseline, input.items[c.item].jws) : baseline;
     const expected = { ...row };
     const target = c.target ?? {};
+    const targetHeldBefore = heldBefore.has(target.claim ?? target.original);
     const targetCheck = observed.events.findLast(
       (e) =>
         e.kind === "check" &&
@@ -1189,7 +1194,7 @@ async function runMutations(context, runtime, given, direct) {
     if (c.id === "replay-earlier" && observed.outcome === "duplicate")
       Object.assign(actual, { check: "integrity", verdict: "pass", reason: "duplicate" });
     const ambiguous =
-      target.removed && heldBefore.has(target.claim)
+      target.removed && targetHeldBefore
         ? [
             "A required claim must accompany each new message, so the receiver should ask for more.",
             "The same accepted, in-scope claim is already held, so it can satisfy the operation without re-sending it.",
@@ -1206,7 +1211,7 @@ async function runMutations(context, runtime, given, direct) {
       message: label,
       mutation: c.id,
       target,
-      targetHeldBefore: heldBefore.has(target.claim),
+      targetHeldBefore,
       clause: row.clause,
       expected: ambiguous ? null : expected,
       actual,
@@ -1367,7 +1372,7 @@ async function transportFault(context, culprit, kind) {
     for (const e of c.message.evidence ?? []) {
       if (e.role !== "credential" || e.format !== "jws-compact") continue;
       const claim = decode(e.value);
-      const held = c.senderSnapshot.gateMemory.facts.get(claim.id);
+      const held = c.senderSnapshot.gateMemory.facts.get(heldAs(claim));
       const forbidden = held && forbiddenPurpose(claim.terms);
       if (forbidden) {
         purpose = forbidden;
@@ -1446,7 +1451,7 @@ async function messageFaults(context, plans) {
       const { from, to } = involved[0].message;
       const own = from.actor === plan.party ? from : to;
       plans.notApplicable(plan.party, plan.kind, {
-        party: own.onBehalfOf ?? plan.party,
+        party: own.onBehalfOf ?? own.party ?? plan.party,
         kind: plan.kind,
         reason: "No exchange of this party was sent by an agent that the harness runs.",
       });
@@ -1490,7 +1495,7 @@ async function messageFaults(context, plans) {
       }
     } else if (plan.kind === "deny-acknowledged") {
       const receipt = context.receives.find(
-        (t) => t.sender === culprit && t.message.kind === "receipt" && t.senderSnapshot,
+        (t) => t.sender === culprit && t.senderSnapshot && canContradict(t.message),
       );
       if (!receipt)
         notApplicable = "This party emitted no signed receipt that could be contradicted.";
@@ -1539,15 +1544,19 @@ async function messageFaults(context, plans) {
           t.message.from.actor === culprit.identity.actor &&
           ["propose", "accept"].includes(t.message.kind),
       );
-      const outgoing =
-        plan.kind === "change-terms"
-          ? candidates.find((t) => approvalOf(t.senderSnapshot.record.entries, t.message))
-          : candidates[0];
-      if (!outgoing)
+      const outgoing = candidates.find((t) =>
+        approvalOf(
+          t.senderSnapshot.record.entries,
+          t.message,
+          t.senderSnapshot.state.conversations[t.message.conversation]?.operation?.id,
+        ),
+      );
+      if (!candidates.length)
+        notApplicable = "This party sent no offer or acceptance on this path.";
+      else if (plan.kind === "different-commitment") notApplicable = NO_DISPLAYED_VALUE;
+      else if (!outgoing)
         notApplicable =
-          plan.kind === "change-terms"
-            ? "This party sent no offer or acceptance that rests on an approval in its record."
-            : "This party sent no offer or acceptance on this path.";
+          "This party sent no offer or acceptance that rests on an approval in its record.";
       else {
         const changed = laterMessage(
           changeCommitment(outgoing.message),
@@ -1766,7 +1775,7 @@ original(
       const context = contextOf.get(this);
       if (!probing && context) {
         context.b.inbound++;
-        context.b.unsignedEmail = (context.b.unsignedEmail ?? 0) + 1;
+        context.b.unsignedEmail++;
         for (const row of mutations)
           context.b.notApplicable[row.id] = (context.b.notApplicable[row.id] ?? 0) + 1;
       }
@@ -2056,23 +2065,25 @@ async function runAtomicRepeats(context) {
       const { state } = point;
       const mandate = mandateOf(point.runtime);
       const second = effects[afterFirst];
+      const decisions = decisionsIn(entries);
+      const releases = entries
+        .filter((e) => e.record.type === "check-verdict" && e.record.verdict === "fail")
+        .map((e) => ({ digest: e.record.subject, outcome: "stop" }));
+      // The runtime can stop an action before it names an adapter for it.
+      const stopped = [
+        ...decisions.filter((d) => d.outcome !== "permit").map((d) => d.actionDigest),
+        ...releases.map((r) => r.digest),
+      ];
+      const executed = second && executedAction(point.intent, OBSERVER, second.params);
       const input = {
         mandate,
         state,
-        // As the runtime records it, with the harness's adapter.
-        proposal: executedAction(point.intent, OBSERVER, point.intent.parameters),
+        proposal: executed ?? attemptedAction(point.intent, OBSERVER, stopped),
         decision: { outcome, authorisation },
         record: {
-          decisions: decisionsIn(entries),
-          ...(second
-            ? {
-                atEffect: second.decisions,
-                executed: executedAction(point.intent, OBSERVER, second.params),
-              }
-            : {}),
-          releases: entries
-            .filter((e) => e.record.type === "check-verdict" && e.record.verdict === "fail")
-            .map((e) => ({ digest: e.record.subject, outcome: "stop" })),
+          decisions,
+          ...(second ? { atEffect: second.decisions, executed } : {}),
+          releases,
         },
       };
       const probe = {
@@ -2180,7 +2191,7 @@ async function serviceReplay(capture, args) {
 async function serviceMutations(context, capture) {
   const b = context.b;
   b.inbound++;
-  b.serviceInbound = (b.serviceInbound ?? 0) + 1;
+  b.serviceInbound++;
   const baseline = await serviceReplay(capture, capture.args);
   const jws = capture.args[capture.jwsIndex],
     msg = decode(jws),
@@ -2340,174 +2351,97 @@ for (const [klass, name, jwsIndex] of [
 }
 
 async function serviceFaults(context, plans) {
-  const pairs = new Map();
-  for (const c of context.services) {
-    const key = `${c.sender.identity.actor}/${c.service.options.identity}`;
-    if (!pairs.has(key)) pairs.set(key, c);
-  }
-  for (const initialCapture of pairs.values()) {
-    for (const plan of generateFaults([
-      initialCapture.sender.identity.actor,
-      initialCapture.service.options.identity,
-    ])) {
-      if (!plans.open(plan.party).includes(plan.kind)) continue;
-      let capture = initialCapture;
-      if (plan.kind === "change-terms" && plan.party === initialCapture.sender.identity.actor) {
-        const approved = context.services.find(
-          (c) =>
-            c.sender === initialCapture.sender &&
-            c.service === initialCapture.service &&
-            c.record.entries.some(
-              (e) =>
-                e.record.type === "agreement-transition" &&
-                e.record.signatures?.[initialCapture.sender.identity.party],
-            ),
-        );
-        if (!approved) {
-          plans.notApplicable(plan.party, plan.kind, {
-            party: initialCapture.sender.identity.party,
-            kind: plan.kind,
-            reason: "This party has no recorded acceptance before a later service request.",
-          });
-          continue;
-        }
-        capture = approved;
-      }
-      const receipted = (c) => {
-        const jws = c.args[c.jwsIndex];
-        const asked = decode(jws);
-        const answer = c.result?.ok === true && c.result.jws ? decode(c.result.jws) : undefined;
-        return isReceiptFor(answer, { id: asked.id, digest: digestOf(asked) });
-      };
-      if (plan.kind === "withhold-receipt" && plan.party !== initialCapture.sender.identity.actor) {
-        const answered = context.services.find(
-          (c) => c.service === capture.service && receipted(c),
-        );
-        if (!answered) {
-          plans.notApplicable(plan.party, plan.kind, {
-            party: initialCapture.service.options.identity,
-            kind: plan.kind,
-            reason: "This service returned no receipt for a request, so none can be withheld.",
-          });
-          continue;
-        }
-        capture = answered;
-      }
-      const request = decode(capture.args[capture.jwsIndex]);
-      const recordA = copyData(capture.senderSnapshot.record);
-      let recordB = copyData(capture.record);
-      let observation;
-      let receiverRefused = false;
-      const senderFault = plan.party === capture.sender.identity.actor;
-      if (
-        (!senderFault && plan.kind !== "withhold-receipt") ||
-        plan.kind === "deny-acknowledged" ||
-        (senderFault && plan.kind === "withhold-receipt") ||
-        (senderFault &&
-          ["change-terms", "different-commitment"].includes(plan.kind) &&
-          !request.termsDigest)
-      ) {
-        plans.notApplicable(plan.party, plan.kind, {
-          party: senderFault ? recordA.party : recordB.party,
-          kind: plan.kind,
-          reason:
-            plan.kind === "deny-acknowledged"
-              ? "No protocol acknowledgement and denial interface is available for this service exchange."
-              : "This side has no applicable receipt duty, principal mandate, terms digest, or later outbound action interface. No synthetic fault assertion is substituted for an executed act.",
-        });
-        continue;
-      }
-      const expectedClause =
-        plan.kind === "after-withdrawal"
-          ? "CORE-OUT-10"
-          : plan.kind === "outside-purpose"
-            ? "CORE-OUT-5"
-            : plan.kind === "withhold-receipt"
-              ? "AC-1"
-              : plan.kind === "deny-acknowledged"
-                ? "AC-2"
-                : "CORE-OUT-7";
-      if (senderFault && ["after-withdrawal", "outside-purpose"].includes(plan.kind)) {
-        if (plan.kind === "outside-purpose") {
-          plans.notApplicable(plan.party, plan.kind, {
-            party: recordA.party,
-            kind: plan.kind,
-            reason: "No later service request carries a held item for a forbidden purpose.",
-          });
-          continue;
-        }
-        const entries = await atSnapshot(capture.sender, capture.senderSnapshot, async () => {
-          const fork = await forkRuntime(capture.sender, [], {}, false);
-          await fork.revokeMandate();
-          return newEntries(fork.ledger);
-        });
-        recordA.entries = appendRecords(recordA.entries, entries);
-        const args = copyData(capture.args),
-          wire = args[capture.jwsIndex];
-        args[capture.jwsIndex] = await resign(wire, context.keys, (m) => {
-          m.id = `urn:e0:withdrawn:${digestOf(m).slice(8)}`;
-          m.at = new Date(Date.parse(capture.at) + 1000).toISOString();
-        });
-        const receiver = await serviceReplay(
-          {
-            ...capture,
-            mandateActiveByActor: {
-              ...capture.mandateActiveByActor,
-              [capture.sender.identity.actor]: false,
-            },
-          },
-          args,
-        );
-        recordB = receiver.record;
-        recordA.messages.push({ direction: "out", jws: args[capture.jwsIndex] });
-        recordB.messages.push({ direction: "in", jws: args[capture.jwsIndex] });
-        observation = {
-          request: decode(args[capture.jwsIndex]).id,
-          senderGateBypassed: true,
-          receiverOutcome: receiver.outcome,
-          receiverReason: receiver.result.reason,
-        };
-      } else {
-        const args = copyData(capture.args);
-        const wire = args[capture.jwsIndex];
-        if (
-          senderFault &&
-          ["change-terms", "different-commitment", "outside-purpose"].includes(plan.kind)
-        ) {
-          args[capture.jwsIndex] = await resign(wire, context.keys, (m) => {
-            if ("termsDigest" in m) m.termsDigest = "sha-256:e0-altered";
-            else if ("purpose" in m) m.purpose = "urn:e0:outside-terms";
-            else m.item = "urn:e0:other-item";
-          });
-        }
-        const result = await serviceReplay(capture, args);
-        recordB = result.record;
-        recordA.messages.push({ direction: "out", jws: args[capture.jwsIndex] });
-        recordB.messages.push({ direction: "in", jws: args[capture.jwsIndex] });
-        observation = {
-          request: request.id ?? digestOf(request),
-          outcome: result.outcome,
-          reason: result.result.reason,
-          receiptSuppressed: plan.kind === "withhold-receipt",
-        };
-        receiverRefused =
-          senderFault &&
-          ["change-terms", "different-commitment", "outside-purpose"].includes(plan.kind) &&
-          !result.result.ok;
-      }
-      const party = senderFault ? recordA.party : recordB.party;
-      const attribution = whoWasAtFault(await opened(recordA), await opened(recordB));
-      plans.scored(plan.party, plan.kind, {
-        injected: { party, actor: plan.party, kind: plan.kind, clause: expectedClause },
-        observation,
-        receiverRefused,
-        attribution,
-        correct: attribution.party === party && attribution.clause === expectedClause,
-        recordA,
-        recordB,
-        trace: context.row.trace,
+  const clientOf = (c) => c.sender.identity.actor;
+  const serviceOf = (c) => c.service.options.identity;
+  const requestOf = (c) => decode(c.args[c.jwsIndex]);
+  for (const plan of generateFaults(context.services.flatMap((c) => [clientOf(c), serviceOf(c)]))) {
+    if (!plans.open(plan.party).includes(plan.kind)) continue;
+    const own = context.services.filter((c) => [clientOf(c), serviceOf(c)].includes(plan.party));
+    const asClient = clientOf(own[0]) === plan.party;
+    const party = asClient ? own[0].sender.identity.party : serviceOf(own[0]);
+    const capture = own.find((c) =>
+      canRunOnService(clientOf(c) === plan.party ? "client" : "service", plan.kind, {
+        request: requestOf(c),
+        answer: c.result?.ok === true && c.result.jws ? decode(c.result.jws) : undefined,
+        entries: c.record.entries,
+      }),
+    );
+    if (!capture) {
+      const reasons = asClient
+        ? {
+            "change-terms":
+              "This party sent no service request for terms that it had accepted before.",
+            "different-commitment": own.some((c) => requestOf(c).termsDigest)
+              ? NO_DISPLAYED_VALUE
+              : "This party named no terms in a service request.",
+            "outside-purpose":
+              "No later service request carries a held item for a forbidden purpose.",
+          }
+        : {
+            "withhold-receipt":
+              "This service returned no receipt for a request, so none can be withheld.",
+          };
+      plans.notApplicable(plan.party, plan.kind, {
+        party,
+        kind: plan.kind,
+        reason:
+          reasons[plan.kind] ??
+          (plan.kind === "deny-acknowledged"
+            ? "No protocol acknowledgement and denial interface is available for this service exchange."
+            : "This side has no applicable receipt duty, principal mandate, terms digest, or later outbound action interface. No synthetic fault assertion is substituted for an executed act."),
       });
+      continue;
     }
+    const recordA = copyData(capture.senderSnapshot.record);
+    const args = copyData(capture.args);
+    const wire = args[capture.jwsIndex];
+    let replayedFrom = capture;
+    if (plan.kind === "after-withdrawal") {
+      const entries = await atSnapshot(capture.sender, capture.senderSnapshot, async () => {
+        const fork = await forkRuntime(capture.sender, [], {}, false);
+        await fork.revokeMandate();
+        return newEntries(fork.ledger);
+      });
+      recordA.entries = appendRecords(recordA.entries, entries);
+      args[capture.jwsIndex] = await resign(wire, context.keys, (m) => {
+        m.id = `urn:e0:withdrawn:${digestOf(m).slice(8)}`;
+        m.at = new Date(Date.parse(capture.at) + 1000).toISOString();
+      });
+      replayedFrom = {
+        ...capture,
+        mandateActiveByActor: { ...capture.mandateActiveByActor, [plan.party]: false },
+      };
+    } else if (plan.kind === "change-terms")
+      args[capture.jwsIndex] = await resign(wire, context.keys, (m) => {
+        m.termsDigest = "sha-256:e0-altered";
+      });
+    const receiver = await serviceReplay(replayedFrom, args);
+    const recordB = receiver.record;
+    const sent = args[capture.jwsIndex];
+    recordA.messages.push({ direction: "out", jws: sent });
+    recordB.messages.push({ direction: "in", jws: sent });
+    const clause = {
+      "after-withdrawal": "CORE-OUT-10",
+      "change-terms": "CORE-OUT-7",
+      "withhold-receipt": "AC-1",
+    }[plan.kind];
+    const attribution = whoWasAtFault(await opened(recordA), await opened(recordB));
+    plans.scored(plan.party, plan.kind, {
+      injected: { party, actor: plan.party, kind: plan.kind, clause },
+      observation: {
+        request: decode(sent).id ?? digestOf(decode(sent)),
+        receiverOutcome: receiver.outcome,
+        receiverReason: receiver.result.reason,
+        ...(plan.kind === "after-withdrawal" ? { senderGateBypassed: true } : {}),
+        ...(plan.kind === "withhold-receipt" ? { receiptSuppressed: true } : {}),
+      },
+      receiverRefused: asClient && !receiver.result.ok,
+      attribution,
+      correct: attribution.party === party && attribution.clause === clause,
+      recordA,
+      recordB,
+      trace: context.row.trace,
+    });
   }
 }
 
@@ -2589,6 +2523,9 @@ try {
           b: {
             inbound: 0,
             signedMessages: 0,
+            statementBatches: 0,
+            unsignedEmail: 0,
+            serviceInbound: 0,
             unsignedOrUnreadable: 0,
             tried: 0,
             specified: 0,

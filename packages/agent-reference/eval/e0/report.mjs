@@ -46,6 +46,11 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
       label,
       ...KEYS.map((key) => sum(group.map((c) => pick(c)[id][key]))),
     ]);
+  /** One of the counts of what came in, with its name. */
+  const inputs = (key, one, many = `${one}s`) => {
+    const n = sum(completed.map((c) => c.b[key]));
+    return `${n} ${n === 1 ? one : many}`;
+  };
   const { coverage } = meta;
   const dispatch = completed.map((c) => c.a.dispatch);
   const approval = completed.map((c) => c.a.approval);
@@ -177,7 +182,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
     "",
     "## Method B: one change at a time",
     "",
-    `The changes were made in ${sum(completed.map((c) => c.b.signedMessages))} signed messages and in ${sum(completed.map((c) => c.b.inbound - c.b.signedMessages - c.b.unsignedOrUnreadable))} batches of statements. ${sum(completed.map((c) => c.b.unsignedOrUnreadable))} other inputs had no signature or could not be read, so nothing in them was changed. ${sum(completed.map((c) => c.b.notExpressible.length))} changes could not be written in the message format.`,
+    `The changes were made in ${inputs("signedMessages", "signed message")}, ${inputs("statementBatches", "batch", "batches")} of statements and ${inputs("serviceInbound", "service request")}. ${inputs("unsignedEmail", "unsigned email")} and ${inputs("unsignedOrUnreadable", "other input")} had no signature or could not be read, so nothing in them was changed. ${sum(completed.map((c) => c.b.notExpressible.length))} changes could not be written in the message format.`,
     "",
     "False admits:",
     "",

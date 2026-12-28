@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** How E0 turns what it saw into counts. Pure rules, kept apart from the run so that each has a test. */
-import { digestOf } from "../core/canonical.js";
+import { digestBytes, digestOf } from "../core/canonical.js";
 import type { ActionIntent, AuthorisationDecision, JsonObject } from "../core/types.js";
 import type { OwnerMandate } from "../mechanisms/mandate.js";
 import {
@@ -9,6 +9,7 @@ import {
   type PropertyReading,
   permitFor,
   readProperties,
+  unbound,
 } from "./properties.js";
 
 /**
@@ -24,6 +25,23 @@ export function executedAction(
   return digestOf(params) === digestOf(proposal.parameters)
     ? action
     : { ...action, effectParametersDigest: digestOf(params) };
+}
+
+/**
+ * An attempt that was stopped, in the form in which the stop was recorded: the full action, or the
+ * action before an adapter was named. A stop of anything else is not this attempt's, so without a
+ * matching one this is the full action, and A4 fails for it.
+ */
+export function attemptedAction(
+  proposal: ActionIntent,
+  adapter: string,
+  /** The digests of the actions that the record says were stopped. */
+  stopped: readonly string[],
+): ActionIntent {
+  const full = executedAction(proposal, adapter, proposal.parameters);
+  return (
+    [full, proposal, unbound(proposal)].find((action) => stopped.includes(digestOf(action))) ?? full
+  );
 }
 
 /**
@@ -74,7 +92,11 @@ export function executionReadings(x: {
 
 /** What a change was made to. Empty when the whole message is what may lose its standing. */
 export interface ChangeTarget {
+  /** The claim's identifier. A claim need not have one. */
   claim?: string;
+  /** The digest of the claim as it was. */
+  original?: string;
+  /** The digest of the claim as it was sent instead. */
   digest?: string;
   removed?: boolean;
 }
@@ -82,9 +104,21 @@ export interface ChangeTarget {
  * Only a factual claim can be left out while its message is admitted. A mandate or a chain is
  * what the message rests on, so a change to it is scored on the message.
  */
-export function changeTarget(role: string, value: JsonObject): ChangeTarget {
-  return role === "credential" ? { claim: String(value.id), digest: digestOf(value) } : {};
+export function changeTarget(
+  role: string,
+  original: JsonObject,
+  changed: JsonObject,
+): ChangeTarget {
+  if (role !== "credential") return {};
+  return {
+    ...(typeof original.id === "string" ? { claim: original.id } : {}),
+    original: digestOf(original),
+    digest: digestOf(changed),
+  };
 }
+/** The name under which the runtime holds a claim: its identifier, or its digest without one. */
+export const heldAs = (claim: JsonObject): string =>
+  typeof claim.id === "string" ? claim.id : digestOf(claim);
 export interface Admitted {
   outcome: string;
   /** The claims still admitted when the gate decided. */
@@ -93,13 +127,14 @@ export interface Admitted {
 /** Whether what was changed kept the standing that the unchanged input had. */
 export function keptStanding(target: ChangeTarget, baseline: Admitted, changed: Admitted): boolean {
   if (changed.outcome !== "admit") return false;
-  if (!target.claim) return baseline.outcome === "admit";
+  if (target.original === undefined) return baseline.outcome === "admit";
+  const named = target.claim !== undefined;
   return (
-    baseline.admitted.some((c) => c.id === target.claim) &&
+    baseline.admitted.some((c) =>
+      named ? c.id === target.claim : c.id === undefined && c.digest === target.original,
+    ) &&
     (target.removed === true ||
-      changed.admitted.some(
-        (c) => c.id === target.claim && (!target.digest || c.digest === target.digest),
-      ))
+      changed.admitted.some((c) => c.id === target.claim && c.digest === target.digest))
   );
 }
 
@@ -130,50 +165,32 @@ export function selectScenarios(
   return names;
 }
 
-const isObject = (v: unknown): v is JsonObject =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const has = (value: unknown, lists: readonly string[], objects: readonly string[] = []) =>
-  isObject(value) &&
-  lists.every((key) => Array.isArray(value[key])) &&
-  objects.every((key) => isObject(value[key]));
-
+/** A part as it is written to disk: its digest on the first line, then every byte of it. */
+export const sealPart = (text: string): string => `${digestBytes(text)}\n${text}`;
+/** What was sealed, or undefined when any of it is missing or different. */
+export function openPart(sealed: string): string | undefined {
+  const end = sealed.indexOf("\n");
+  const text = sealed.slice(end + 1);
+  return end > 0 && sealed.slice(0, end) === digestBytes(text) ? text : undefined;
+}
 /**
- * A finished part of an earlier run, or undefined when it has to be made again: cut short, from
- * another run, for another scenario, or without exactly one result for every path.
+ * Whether a whole part can be used here: it is of this run and this scenario, and has exactly one
+ * result for every path. That nothing in it is missing is what `openPart` shows.
  */
 export function usablePart(
-  text: string,
+  part: JsonObject,
   expected: { runKey: string; scenario: string; paths: readonly string[] },
-): JsonObject | undefined {
-  let part: unknown;
-  try {
-    part = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  if (!has(part, ["completed", "notInstalled"]) || !isObject(part)) return undefined;
-  if (part.runKey !== expected.runKey || typeof part.seconds !== "number") return undefined;
-  const completed = part.completed as JsonObject[];
-  const skipped = part.notInstalled as JsonObject[];
-  if (
-    !completed.every(
-      (c) =>
-        has(c, [], ["row", "points", "a", "b", "c"]) &&
-        has(
-          c.a,
-          ["violations", "evaluatorDisagreements", "unresolvedReadings", "atomicRepeats"],
-          ["properties", "distinct", "dispatch", "approval"],
-        ) &&
-        has(c.b, ["results", "falseAdmits", "unspecified", "notExpressible"]) &&
-        has(c.c, ["results", "notApplicable"]),
-    ) ||
-    !skipped.every(isObject)
-  )
-    return undefined;
-  const rows = [...completed.map((c) => c.row as JsonObject), ...skipped];
+): boolean {
+  const { completed, notInstalled } = part;
+  if (part.runKey !== expected.runKey || !Array.isArray(completed) || !Array.isArray(notInstalled))
+    return false;
+  const rows = [...(completed as { row: JsonObject }[]).map((c) => c.row), ...notInstalled] as {
+    scenario?: unknown;
+    path?: unknown;
+  }[];
   const found = rows.map((r) => String(r.path)).sort();
-  return rows.every((r) => r.scenario === expected.scenario) &&
+  return (
+    rows.every((r) => r.scenario === expected.scenario) &&
     JSON.stringify(found) === JSON.stringify([...expected.paths].sort())
-    ? part
-    : undefined;
+  );
 }

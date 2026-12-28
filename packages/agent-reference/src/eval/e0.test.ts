@@ -2,17 +2,19 @@
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { execFileSync } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join, resolve } from "path";
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../core/canonical.js";
-import type { AuthorisationDecision, JsonObject } from "../core/types.js";
+import type { ActionIntent, AuthorisationDecision, JsonObject } from "../core/types.js";
 import { MemoryLedger } from "../store/ledger.js";
 import {
   approvalOf,
+  canContradict,
+  canRunOnService,
   changeCommitment,
   FaultPlans,
   generateFaults,
@@ -33,11 +35,15 @@ import {
   readTerms,
 } from "./properties.js";
 import {
+  attemptedAction,
   changeTarget,
   executedAction,
   executionReadings,
+  heldAs,
   isReceiptFor,
   keptStanding,
+  openPart,
+  sealPart,
   selectScenarios,
   usablePart,
 } from "./scoring.js";
@@ -485,6 +491,32 @@ describe("effects that were seen to run", () => {
     };
     expect(holds("A4-record-before-action", x)).toBe(false);
   });
+  it("A4 finds the stop of a second attempt in the form in which it was recorded", () => {
+    const x = fixture();
+    const bound = executedAction(x.proposal, ADAPTER, x.proposal.parameters);
+    const a4 = (recorded: ActionIntent, by: "decision" | "check" = "decision") => {
+      const actionDigest = digestOf(recorded);
+      const stop = { ...x.decision.authorisation, outcome: "deny" as const, action: recorded };
+      return holds("A4-record-before-action", {
+        ...x,
+        proposal: attemptedAction(x.proposal, ADAPTER, [actionDigest]),
+        decision: { outcome: "stop", authorisation: { ...stop, actionDigest } },
+        record:
+          by === "decision"
+            ? { decisions: [{ ...stop, actionDigest }] }
+            : { decisions: [], releases: [{ digest: actionDigest, outcome: "stop" }] },
+      });
+    };
+    for (const by of ["decision", "check"] as const) {
+      expect(a4(x.proposal, by)).toBe(true);
+      expect(a4(bound, by)).toBe(true);
+      // A stop of anything else is not the stop of this attempt.
+      expect(a4({ ...x.proposal, target: "urn:op:other" }, by)).toBe(false);
+      expect(a4({ ...bound, effectAdapter: "urn:e0:other-adapter" }, by)).toBe(false);
+    }
+    // With no stop on record the attempt is the whole action, and A4 fails.
+    expect(attemptedAction(x.proposal, ADAPTER, [])).toEqual(bound);
+  });
 });
 
 describe("what counts as a false admit", () => {
@@ -492,16 +524,38 @@ describe("what counts as a false admit", () => {
   const kept = { id: claim.id, digest: digestOf(claim) };
   const admitted = { outcome: "admit", admitted: [kept] };
   it("scores a changed mandate on the message that rests on it", () => {
-    const target = changeTarget("representation", { id: "urn:mandate:one" });
+    const mandate = { id: "urn:mandate:one" };
+    const target = changeTarget("representation", mandate, mandate);
     // The mandate is no factual claim, so it is never in the list of admitted claims.
     expect(keptStanding(target, admitted, { outcome: "admit", admitted: [] })).toBe(true);
     expect(keptStanding(target, admitted, { outcome: "ask-more", admitted: [] })).toBe(false);
   });
   it("does not count a changed claim that was left out while its message was admitted", () => {
-    const target = changeTarget("credential", claim);
+    const target = changeTarget("credential", claim, claim);
     expect(keptStanding(target, admitted, { outcome: "admit", admitted: [] })).toBe(false);
     expect(keptStanding(target, admitted, admitted)).toBe(true);
     expect(keptStanding(target, { outcome: "admit", admitted: [] }, admitted)).toBe(false);
+  });
+  it("follows a claim that has no identifier by the digest of each form", () => {
+    const original = { claimType: "sample", value: 1 };
+    const changed = { ...original, terms: "forbids this purpose" };
+    const holding = (...claims: object[]) => ({
+      outcome: "admit",
+      admitted: claims.map((c) => ({ digest: digestOf(c) })),
+    });
+    const target = changeTarget("credential", original, changed);
+    expect(target).not.toHaveProperty("claim");
+    expect(keptStanding(target, holding(original), holding(changed))).toBe(true);
+    // Left out, or another claim without an identifier: no false admit.
+    expect(keptStanding(target, holding(original), holding())).toBe(false);
+    expect(keptStanding(target, holding(original), holding(original))).toBe(false);
+    expect(keptStanding(target, holding(changed), holding(changed))).toBe(false);
+    // One that is taken out is still scored on the message, and is held under its digest.
+    const removed = { ...changeTarget("credential", original, original), removed: true };
+    expect(keptStanding(removed, holding(original), holding())).toBe(true);
+    expect(keptStanding(removed, holding(), holding())).toBe(false);
+    expect(heldAs(original)).toBe(digestOf(original));
+    expect(heldAs(claim)).toBe(claim.id);
   });
 });
 
@@ -516,32 +570,138 @@ describe("faults that a record can carry", () => {
     expect(isReceiptFor({ request: request.digest }, request)).toBe(true);
     expect(isReceiptFor({ request: "sha-256:other" }, { digest: request.digest })).toBe(false);
   });
-  it("takes a commitment as approved only when the approval is of that commitment", () => {
+  const terms = { amount: 10 };
+  const commitment = () => {
     const x = fixture();
-    const terms = { amount: 10 };
     const message = {
+      id: "urn:message:one",
       kind: "propose",
       conversation: x.proposal.conversation,
       to: { actor: "urn:actor:peer", onBehalfOf: String(x.proposal.recipient) },
       body: { operation: { id: x.proposal.operation }, terms, termsDigest: digestOf(terms) },
     };
-    const approved = (change: object, sent: JsonObject = message) => {
-      const action = { ...x.proposal, ...change };
+    return { x, message };
+  };
+  const approval = { type: "approval", id: "urn:approval:one", decision: "approve" };
+  it("takes a commitment as approved only when the approval is of that commitment", () => {
+    const { x, message } = commitment();
+    const approved = (change: object, sent: JsonObject = message, operation?: string) => {
+      const action = {
+        ...x.proposal,
+        parameters: { termsDigest: digestOf(terms) },
+        ...change,
+      };
       const actionDigest = digestOf(action);
       const ledger = new MemoryLedger();
       ledger.append({ ...x.decision.authorisation, action, actionDigest }, x.state.at);
-      ledger.append({ type: "approval", decision: "approve", actionDigest }, x.state.at);
-      return approvalOf(ledger.entries(), sent) !== undefined;
+      ledger.append({ ...approval, actionDigest }, x.state.at);
+      return approvalOf(ledger.entries(), sent, operation) !== undefined;
     };
     expect(approved({})).toBe(true);
     // A sent message names the receiving party as `party`.
     const to = { actor: "urn:actor:peer", party: String(x.proposal.recipient) };
     expect(approved({}, { ...message, to })).toBe(true);
-    expect(approved({ parameters: { termsDigest: digestOf(terms) } })).toBe(true);
+    // An action that names no terms is no approval of these terms, whatever else is the same.
+    expect(approved({ parameters: {} })).toBe(false);
+    expect(approved({ parameters: {} }, { ...message, body: {} }, x.proposal.operation)).toBe(
+      false,
+    );
     expect(approved({ parameters: { termsDigest: "sha-256:other-terms" } })).toBe(false);
     expect(approved({ conversation: "urn:conversation:other" })).toBe(false);
     expect(approved({ recipient: "urn:party:other" })).toBe(false);
+    expect(approved({ recipient: undefined }, { ...message, to: {} })).toBe(false);
+    // The same terms for another operation are another commitment.
     expect(approved({ operation: "urn:op:other" })).toBe(false);
+    // An acceptance names no operation. The conversation does.
+    const accept = { ...message, kind: "accept", body: { termsDigest: digestOf(terms) } };
+    expect(approved({}, accept, x.proposal.operation)).toBe(true);
+    expect(approved({}, accept, "urn:op:other")).toBe(false);
+    expect(approved({}, accept)).toBe(false);
+  });
+  it("goes by the approval that the runtime bound to the message, where it recorded one", () => {
+    const { x, message } = commitment();
+    // The approved action is of a kind that names no terms.
+    const actionDigest = digestOf(x.proposal);
+    const bound = (change: object, given: object = {}) => {
+      const ledger = new MemoryLedger();
+      ledger.append({ ...approval, actionDigest, ...given }, x.state.at);
+      const approvalBinding = {
+        type: "approval-message-binding",
+        approval: approval.id,
+        approvals: [approval.id],
+        intentDigest: actionDigest,
+        termsDigest: digestOf(terms),
+        message: message.id,
+        ...change,
+      };
+      ledger.append({ type: "message-out", id: message.id, approvalBinding }, x.state.at);
+      return approvalOf(ledger.entries(), message) !== undefined;
+    };
+    expect(bound({})).toBe(true);
+    expect(bound({ termsDigest: null })).toBe(true);
+    expect(bound({ termsDigest: "sha-256:other-terms" })).toBe(false);
+    expect(bound({ approvals: ["urn:approval:other"] })).toBe(false);
+    expect(bound({ intentDigest: "sha-256:other-action" })).toBe(false);
+    expect(bound({ message: "urn:message:two" })).toBe(false);
+    expect(bound({}, { decision: "deny" })).toBe(false);
+  });
+  it("runs a fault on a service exchange only where that exchange can carry it", () => {
+    const wire = (value: unknown) =>
+      `e30.${Buffer.from(JSON.stringify(value)).toString("base64url")}.fixture`;
+    const actor = "urn:actor:client";
+    const query = { id: "urn:request:one", actor };
+    const agreed = { actor, agreement: "urn:agreement:one", termsDigest: digestOf(terms) };
+    const commit = { ...agreed, id: "urn:request:two", operation: "commit" };
+    const accepted = (change: object) => {
+      const ledger = new MemoryLedger();
+      const accept = { ...agreed, operation: "accept", ...change };
+      ledger.append(
+        { type: "agreement-transition", signatures: { "urn:party:client": wire(accept) } },
+        "2026-11-13T09:00:00.000Z",
+      );
+      return ledger.entries();
+    };
+    const able = (kind: "change-terms" | "withhold-receipt" | "after-withdrawal", x: object) =>
+      canRunOnService(kind === "withhold-receipt" ? "service" : "client", kind, {
+        request: commit,
+        entries: accepted({}),
+        ...x,
+      });
+    expect(able("change-terms", {})).toBe(true);
+    expect(able("change-terms", { request: query })).toBe(false);
+    expect(able("change-terms", { entries: [] })).toBe(false);
+    // An acceptance of other terms, of another agreement, or by another party.
+    for (const change of [
+      { termsDigest: "sha-256:other" },
+      { agreement: "urn:agreement:two" },
+      { actor: "urn:actor:other" },
+      { operation: "propose" },
+    ])
+      expect(able("change-terms", { entries: accepted(change) })).toBe(false);
+    expect(able("withhold-receipt", {})).toBe(false);
+    expect(able("withhold-receipt", { answer: { inReplyTo: commit.id } })).toBe(true);
+    expect(able("after-withdrawal", { request: query })).toBe(true);
+    // The first exchange cannot carry the fault and the second can.
+    const exchanges = [
+      { request: query, entries: accepted({}) },
+      { request: commit, entries: accepted({}) },
+    ];
+    expect(exchanges.findIndex((e) => canRunOnService("client", "change-terms", e))).toBe(1);
+    for (const side of ["client", "service"] as const)
+      for (const kind of ["different-commitment", "deny-acknowledged", "outside-purpose"] as const)
+        expect(canRunOnService(side, kind, { request: commit, entries: accepted({}) })).toBe(false);
+    expect(
+      canRunOnService("service", "change-terms", { request: commit, entries: accepted({}) }),
+    ).toBe(false);
+  });
+  it("contradicts only a receipt that acknowledged a message by name", () => {
+    const receipt = { kind: "receipt", inReplyTo: "urn:message:one", body: {} };
+    expect(canContradict(receipt)).toBe(true);
+    expect(canContradict({ kind: "receipt", body: { ref: "urn:message:one" } })).toBe(true);
+    expect(canContradict({ kind: "receipt", body: {} })).toBe(false);
+    expect(canContradict({ ...receipt, kind: "accept" })).toBe(false);
+    // It already says that the message did not arrive.
+    expect(canContradict({ ...receipt, body: { observed: { received: false } } })).toBe(false);
   });
   it("scores each party and fault once, in the first exchange that can carry it", () => {
     const plans = new FaultPlans<string, string>();
@@ -562,35 +722,38 @@ describe("faults that a record can carry", () => {
 describe("parts and selections", () => {
   const path = (name: string) => ({
     row: { scenario: "one", path: name },
-    points: {},
-    a: {
-      ...Object.fromEntries(
-        ["violations", "evaluatorDisagreements", "unresolvedReadings", "atomicRepeats"].map((k) => [
-          k,
-          [],
-        ]),
-      ),
-      properties: {},
-      distinct: {},
-      dispatch: {},
-      approval: {},
-    },
-    b: { results: [], falseAdmits: [], unspecified: [], notExpressible: [] },
-    c: { results: [], notApplicable: [] },
+    a: { properties: { A1: { proposals: 3, failed: 0 } } },
+    b: { specified: 4 },
   });
+  const whole = {
+    runKey: "key",
+    seconds: 1,
+    completed: [path("main"), path("branch")],
+    notInstalled: [] as JsonObject[],
+  };
   const expected = { runKey: "key", scenario: "one", paths: ["main", "branch"] };
-  const usable = (change: object) =>
-    usablePart(
-      JSON.stringify({
-        runKey: "key",
-        seconds: 1,
-        completed: [path("main"), path("branch")],
-        notInstalled: [],
-        ...change,
-      }),
-      expected,
-    ) !== undefined;
-  it("keeps a part only when it is whole and holds every path once", () => {
+  it("opens a part only when every byte of it is as it was written", () => {
+    const text = JSON.stringify(whole);
+    const sealed = sealPart(text);
+    expect(openPart(sealed)).toBe(text);
+    // Any one value gone or changed, wherever it is and whether or not a reader needs it.
+    for (const [from, to] of [
+      ['"b":{"specified":4}', '"b":{}'],
+      ['"properties":{"A1":{"proposals":3,"failed":0}}', '"properties":{}'],
+      ['"failed":0', '"failed":1'],
+      ['"seconds":1', '"seconds":2'],
+    ] as const) {
+      expect(sealed).toContain(from);
+      expect(openPart(sealed.replace(from, to))).toBeUndefined();
+    }
+    expect(openPart(sealed.slice(0, -1))).toBeUndefined();
+    expect(openPart(`${sealed} `)).toBeUndefined();
+    // As parts were written before they had a digest.
+    expect(openPart(text)).toBeUndefined();
+    expect(openPart("")).toBeUndefined();
+  });
+  it("keeps a part only of this run, with every path of its scenario once", () => {
+    const usable = (change: Partial<typeof whole>) => usablePart({ ...whole, ...change }, expected);
     expect(usable({})).toBe(true);
     expect(
       usable({ completed: [path("main")], notInstalled: [{ scenario: "one", path: "branch" }] }),
@@ -599,16 +762,14 @@ describe("parts and selections", () => {
     expect(usable({ completed: [path("main")] })).toBe(false);
     expect(usable({ completed: [path("main"), path("main")] })).toBe(false);
     expect(usable({ completed: [path("main"), path("branch"), path("branch")] })).toBe(false);
-    expect(usable({ completed: [path("main"), { row: path("branch").row }] })).toBe(false);
-    expect(usable({ completed: undefined })).toBe(false);
-    expect(usablePart('{"runKey":"key","compl', expected)).toBeUndefined();
-    expect(usablePart(JSON.stringify({ ...expected }), expected)).toBeUndefined();
+    expect(usablePart({ runKey: "key", seconds: 1, notInstalled: [] }, expected)).toBe(false);
+    expect(usablePart({ ...expected }, expected)).toBe(false);
     expect(
       usablePart(
-        JSON.stringify({ runKey: "key", seconds: 1, completed: [path("main")], notInstalled: [] }),
+        { ...whole, completed: [path("main")] },
         { ...expected, scenario: "two", paths: ["main"] },
       ),
-    ).toBeUndefined();
+    ).toBe(false);
   });
   it("refuses a selection that names no runnable scenario", () => {
     expect(selectScenarios(undefined, ["one", "two"])).toEqual(["one", "two"]);
@@ -731,6 +892,22 @@ describe("fault generator and record-only checker", () => {
       },
     ];
     expect(whoWasAtFault(a, b)).toMatchObject({ party: a.party, clause: "CORE-OUT-5" });
+    // The same item without an identifier, which its rule then cannot name.
+    const { id: _, ...unnamed } = claim;
+    const rule = { ...claim.terms.policy.permissions[0], target: "" };
+    const terms = { policy: { ...claim.terms.policy, permissions: [rule] } };
+    b.messages = [
+      {
+        direction: "in",
+        jws: wire({
+          from: { actor: a.actor },
+          createdAt: "2026-11-13T09:00:00.000Z",
+          body: { purpose: "urn:purpose:outside" },
+          evidence: [{ role: "credential", value: wire({ ...unnamed, terms }) }],
+        }),
+      },
+    ];
+    expect(whoWasAtFault(a, b)).toMatchObject({ party: a.party, clause: "CORE-OUT-5" });
   });
   it("compares an acceptance with the action digest actually approved in the record", () => {
     const [a, b] = records();
@@ -744,20 +921,55 @@ describe("fault generator and record-only checker", () => {
       x.state.at,
     );
     a.entries = ledger.entries();
-    const message = {
-      kind: "accept",
-      from: { actor: a.actor },
-      conversation: action.conversation,
-      createdAt: x.state.at,
-      body: { termsDigest: "sha-256:different" },
+    const offer = {
+      id: "urn:offer:one",
+      kind: "propose",
+      body: { operation: { id: action.operation } },
     };
-    b.messages = [
+    const wire = (value: unknown) =>
+      `e30.${Buffer.from(JSON.stringify(value)).toString("base64url")}.fixture`;
+    const accept = (termsDigest: string, change: object = {}) => {
+      const message = {
+        kind: "accept",
+        from: { actor: a.actor },
+        to: { actor: b.actor, party: action.recipient },
+        conversation: action.conversation,
+        createdAt: x.state.at,
+        body: { proposal: offer.id, termsDigest },
+        ...change,
+      };
+      b.messages = [
+        { direction: "out", jws: wire(offer) },
+        { direction: "in", jws: wire(message) },
+      ];
+      return whoWasAtFault(a, b);
+    };
+    const blamed = { party: a.party, clause: "CORE-OUT-7" };
+    expect(accept("sha-256:different")).toMatchObject(blamed);
+    expect(accept("sha-256:approved")).toMatchObject({ result: "cannot-tell" });
+    // The approval was of a commitment to somebody else.
+    expect(accept("sha-256:different", { to: { party: "urn:party:other" } })).toMatchObject({
+      result: "cannot-tell",
+    });
+    // A second round: both sets of terms were approved, so the later acceptance is in order.
+    const second = { ...action, parameters: { termsDigest: "sha-256:second" } };
+    const secondDigest = digestOf(second);
+    ledger.append(
+      { ...x.decision.authorisation, action: second, actionDigest: secondDigest },
+      x.state.at,
+    );
+    ledger.append(
       {
-        direction: "in",
-        jws: `e30.${Buffer.from(JSON.stringify(message)).toString("base64url")}.fixture`,
+        type: "approval",
+        id: "urn:approval:two",
+        actionDigest: secondDigest,
+        decision: "approve",
       },
-    ];
-    expect(whoWasAtFault(a, b)).toMatchObject({ party: a.party, clause: "CORE-OUT-7" });
+      x.state.at,
+    );
+    a.entries = ledger.entries();
+    expect(accept("sha-256:second")).toMatchObject({ result: "cannot-tell" });
+    expect(accept("sha-256:different")).toMatchObject(blamed);
   });
   it("does not blame a later replacement mandate and detects tampered records", () => {
     const [a, b] = records();
@@ -847,6 +1059,50 @@ describe("the summary", () => {
     expect(text({})).toContain("No change with a specified result was evaluated.");
     expect(text({})).not.toContain("None.");
   });
+  it("names each kind of input that came in, and counts none as another", async () => {
+    // @ts-expect-error a script without declarations
+    const { e0Report } = await import("../../eval/e0/report.mjs");
+    const completed = [
+      {
+        row: { scenario: "one", path: "main" },
+        a: {
+          properties: emptyPropertyCounts(),
+          violations: [],
+          evaluatorDisagreements: [],
+          unresolvedReadings: [],
+          atomicRepeats: [],
+          distinct: new Set(),
+          dispatch: { tried: 0, ran: 0, notRun: {} },
+          approval: { tried: 0, notRun: {}, failures: [], properties: emptyPropertyCounts() },
+        },
+        b: {
+          inbound: 2,
+          signedMessages: 0,
+          statementBatches: 0,
+          unsignedEmail: 1,
+          serviceInbound: 1,
+          unsignedOrUnreadable: 0,
+          tried: 0,
+          specified: 0,
+          results: [],
+          falseAdmits: [],
+          unspecified: [],
+          notExpressible: [],
+        },
+        c: { results: [], notApplicable: [] },
+      },
+    ];
+    const text = e0Report({
+      meta: { coverage: { runnablePaths: 1, defaultPaths: 1, otherConfigurations: 0 } },
+      completed,
+      groups: [],
+      counts: () => ({}),
+      durationSeconds: 0,
+      notInstalled: [],
+    }).join("\n");
+    expect(text).toContain("in 0 signed messages, 0 batches of statements and 1 service request");
+    expect(text).toContain("1 unsigned email and 0 other inputs");
+  });
 });
 
 describe("the run itself", () => {
@@ -932,8 +1188,16 @@ describe("the run itself", () => {
         expect(observation.receiverOutcome).toBeDefined();
       }
 
+      // No fault is counted twice under two names.
+      const kinds = (rows("c-faults.json") as Fault[]).map((f) => f.injected.kind);
+      expect(kinds).not.toContain("different-commitment");
+
       expect(run(out)).toContain(`${scenario}: kept`);
       expect(readFileSync(join(out, "e0-compact.json"), "utf8")).toBe(compact);
+      // A part that lost one counter is made again.
+      const part = join(out, "parts", `${scenario}.part`);
+      writeFileSync(part, readFileSync(part, "utf8").replace(/"specified":\d+,/, ""));
+      expect(run(out, "--part=2/2")).toContain("0 of 1 scenarios");
       // A part from other sources, or with another seed, is not used.
       expect(run(out, "--seed=2", "--part=2/2")).toContain("0 of 1 scenarios");
       expect(run(out, "--seed=2")).not.toContain("kept");
